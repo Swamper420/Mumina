@@ -184,6 +184,12 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3` & `v0.1.0-alpha.4` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4` & `v0.1.0-alpha.5` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **v0.1.0-alpha.5 fixes:**
+  - Chat list scrolling.
+  - Opt-in saved server passwords.
+  - Wayland portal capture: stream parsing bug fixed.
+  - X11 capture: no more `exit()` on XWayland.
+  - Voice mixer tolerates peers with a different Opus frame duration.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
