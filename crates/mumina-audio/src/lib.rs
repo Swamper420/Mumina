@@ -3,9 +3,11 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO Tauri dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
+pub mod dpdfnet;
 pub mod engine;
 pub mod jitter;
 pub mod mixer;
+pub mod model_manifest;
 pub mod opus_codec;
 pub mod pipeline;
 pub mod resampler;
@@ -14,11 +16,19 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use engine::{AudioEngine, AudioEngineConfig, LiveAudioParams};
+pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
+pub use engine::{AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 pub use mixer::VoiceMixer;
+pub use model_manifest::{
+    ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,
+    verify_model_sha256,
+};
 pub use opus_codec::{OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration};
-pub use pipeline::{CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame};
+pub use pipeline::{
+    CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame, SelfTestReport,
+    run_dsp_loopback_self_test,
+};
 pub use resampler::{LinearCubicResampler, interleaved_to_mono, mono_to_interleaved};
 
 /// Internal DSP sample rate used across DPDFNet, VAD, Opus, and the mixer.
@@ -46,9 +56,10 @@ pub enum DenoiserStatus {
     Bypassed,
     DpdfNetActive { model: String },
     ModelMissing { expected_path: String },
+    LoadError { model: String, reason: String },
 }
 
-/// Pluggable noise suppression contract implemented by `BypassDenoiser` and future `DpdfNetDenoiser`.
+/// Pluggable noise suppression contract implemented by `BypassDenoiser` and `DpdfNetDenoiser`.
 pub trait Denoiser: Send {
     /// Fixed processing frame size in samples at 48 kHz (480 samples = 10 ms for DPDFNet).
     fn frame_samples(&self) -> usize;
@@ -64,6 +75,17 @@ pub trait Denoiser: Send {
 
     /// Explicit status surfaced to telemetry and UI.
     fn status(&self) -> DenoiserStatus;
+
+    /// Adjust attenuation limit in dB (`6..=100`, where 100 disables attenuation cap).
+    fn set_attenuation_limit_db(&mut self, _limit_db: f32) {}
+
+    /// Adjust wet/dry mix percentage (`0..=100`).
+    fn set_wet_mix_pct(&mut self, _wet_mix_pct: u8) {}
+
+    /// Smoothed per-hop inference time in milliseconds (0.0 for bypass).
+    fn avg_inference_ms(&self) -> f32 {
+        0.0
+    }
 }
 
 /// Explicit no-op pass-through denoiser used when noise suppression is disabled or unconfigured.
@@ -411,5 +433,116 @@ mod tests {
             .expect("eos frame");
         assert!(eos.flags.contains(VoiceFlags::END_OF_STREAM));
         assert!(proc.process_frame(&silence, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn vorbis_stft_perfect_reconstruction_48khz() {
+        let mut stft = VorbisStftProcessor::new(960);
+        let hop = stft.hop();
+        assert_eq!(hop, DPDFNET_HOP_SAMPLES);
+        let mut spec = vec![0.0_f32; stft.freq_bins() * 2];
+        let mut out_hop = vec![0.0_f32; hop];
+
+        let mut max_err = 0.0_f32;
+        let mut prev_in = vec![0.0_f32; hop];
+        for frame_idx in 0..12 {
+            let cur_in = sine_frame(440.0, 0.5, frame_idx * hop, hop);
+            stft.analyze(&cur_in, &mut spec);
+            stft.synthesize(&spec, &mut out_hop);
+            if frame_idx >= 1 {
+                for (&got, &expected) in out_hop.iter().zip(prev_in.iter()) {
+                    max_err = max_err.max((got - expected).abs());
+                }
+            }
+            prev_in = cur_in;
+        }
+        assert!(
+            max_err < 1e-5,
+            "Vorbis STFT/ISTFT reconstruction error too high: {max_err}"
+        );
+    }
+
+    #[test]
+    fn model_manifest_has_verified_entries_and_sha256_check() {
+        let manifest = default_model_manifest();
+        assert!(manifest.models.len() >= 2);
+        let default_entry = find_model("dpdfnet2_48khz_hr").expect("default model in manifest");
+        assert_eq!(default_entry.sample_rate_hz, 48_000);
+        assert_eq!(default_entry.hop_samples, 480);
+        assert!(default_entry.sha256.is_some());
+
+        let tmp =
+            std::env::temp_dir().join(format!("mumina-manifest-test-{}.bin", std::process::id()));
+        std::fs::write(&tmp, b"hello mumina").expect("write temp file");
+        let digest = compute_file_sha256(&tmp).expect("sha256");
+        assert!(verify_model_sha256(&tmp, &digest).expect("verify match"));
+        assert!(!verify_model_sha256(&tmp, &"0".repeat(64)).expect("verify mismatch"));
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn dpdfnet_real_model_denoises_and_resets_cleanly() {
+        let candidate = std::env::var_os("MUMINA_DPDFNET_MODEL_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from("/tmp/mumina-dpdfnet/dpdfnet2_48khz_hr.onnx")
+            });
+        if !candidate.is_file() {
+            // Skip gracefully when running in CI without downloaded weights.
+            return;
+        }
+
+        let entry = find_model("dpdfnet2_48khz_hr").expect("manifest entry");
+        if let Some(expected) = entry.sha256.as_deref() {
+            assert!(
+                verify_model_sha256(&candidate, expected).expect("sha256"),
+                "model checksum mismatch at {}",
+                candidate.display()
+            );
+        }
+
+        let denoiser = DpdfNetDenoiser::load(DpdfNetConfig::new("dpdfnet2_48khz_hr", &candidate))
+            .expect("load DpdfNetDenoiser");
+        assert_eq!(denoiser.frame_samples(), DPDFNET_HOP_SAMPLES);
+        assert_eq!(
+            denoiser.status(),
+            DenoiserStatus::DpdfNetActive {
+                model: "dpdfnet2_48khz_hr".to_string()
+            }
+        );
+
+        // Deterministic pseudo-white noise (deterministic LCG)
+        let mut seed: u32 = 0x1234_5678;
+        let mut next_noise = || -> f32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let u = ((seed >> 8) as f32) / ((1u32 << 24) as f32);
+            (u * 2.0 - 1.0) * 0.08
+        };
+
+        let mut noisy_pcm = Vec::with_capacity(DPDFNET_HOP_SAMPLES * 40);
+        for _ in 0..(DPDFNET_HOP_SAMPLES * 40) {
+            noisy_pcm.push(next_noise());
+        }
+
+        let report = run_dsp_loopback_self_test(Box::new(denoiser), &noisy_pcm)
+            .expect("dsp loopback self test");
+        assert!(report.all_finite);
+        assert!(report.frames_processed >= 20);
+        assert!(
+            report.noise_reduction_db > 6.0,
+            "expected >6 dB noise reduction on stationary noise, got {} dB",
+            report.noise_reduction_db
+        );
+
+        // Verify reset() restores exact initial state determinism
+        let mut dn2 = DpdfNetDenoiser::load(DpdfNetConfig::new("dpdfnet2_48khz_hr", &candidate))
+            .expect("reload");
+        let mut f1 = noisy_pcm[..DPDFNET_HOP_SAMPLES].to_vec();
+        dn2.process_frame(&mut f1).expect("pass 1");
+        dn2.reset();
+        let mut f2 = noisy_pcm[..DPDFNET_HOP_SAMPLES].to_vec();
+        dn2.process_frame(&mut f2).expect("pass 2");
+        let diff: f32 = f1.iter().zip(f2.iter()).map(|(a, b)| (a - b).abs()).sum();
+        assert!(diff < 1e-6, "reset() should be deterministic, diff={diff}");
     }
 }

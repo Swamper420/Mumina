@@ -6,6 +6,7 @@ import type {
   ClientSnapshot,
   ConnectRequest,
   ConnectResult,
+  ModelInstallStatus,
   ParsedInviteUri,
   VoiceTelemetry,
 } from "./types";
@@ -82,6 +83,45 @@ let browserPreviewSnapshot: ClientSnapshot = {
     kind: "model_missing",
     expected_path: "~/.config/mumina/models/dpdfnet2_48khz_hr.onnx",
   },
+  models: [
+    {
+      id: "dpdfnet2_48khz_hr",
+      description: "Default streaming 48 kHz high-resolution DPDFNet2 model (~2.58M params, 10 ms hop)",
+      filename: "dpdfnet2_48khz_hr.onnx",
+      sample_rate_hz: 48000,
+      installed: false,
+      verified: false,
+      file_path: "~/.config/mumina/models/dpdfnet2_48khz_hr.onnx",
+      size_bytes: null,
+      expected_size_bytes: 10493337,
+      sha256: "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
+    },
+    {
+      id: "dpdfnet8_48khz_hr",
+      description: "Higher-capacity streaming 48 kHz DPDFNet8 model (~3.63M params, 10 ms hop)",
+      filename: "dpdfnet8_48khz_hr.onnx",
+      sample_rate_hz: 48000,
+      installed: false,
+      verified: false,
+      file_path: "~/.config/mumina/models/dpdfnet8_48khz_hr.onnx",
+      size_bytes: null,
+      expected_size_bytes: 14857107,
+      sha256: "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+    },
+    {
+      id: "dpdfnet_baseline",
+      description: "Lightweight 16 kHz DPDFNet baseline model (resampled from 48 kHz, fast-dpdfnet compatible)",
+      filename: "dpdfnet_baseline.onnx",
+      sample_rate_hz: 16000,
+      installed: false,
+      verified: false,
+      file_path: "~/.config/mumina/models/dpdfnet_baseline.onnx",
+      size_bytes: null,
+      expected_size_bytes: 8722707,
+      sha256: "371d26182aff0e1e0d31354e24c81f79cd57458f5a7dd003fc10a7ebf64255e0",
+    },
+  ],
+  loopback_active: false,
   hotkey_status: {
     kind: "fallback_window_focus",
     reason: "Browser preview mode",
@@ -193,6 +233,35 @@ export async function parseInviteUri(uri: string): Promise<ParsedInviteUri> {
     port: portStr ? Number(portStr) : 7474,
     fingerprint: fragment || null,
   };
+}
+
+export async function listModels(): Promise<ModelInstallStatus[]> {
+  if (isTauriRuntime()) {
+    return invoke<ModelInstallStatus[]>("list_models");
+  }
+  return browserPreviewSnapshot.models;
+}
+
+export async function downloadModel(modelId: string): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("download_model", { modelId });
+  }
+  throw new Error("Tauri runtime required to download DPDFNet models");
+}
+
+export async function deleteModel(modelId: string): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("delete_model", { modelId });
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function setLoopbackTest(enabled: boolean): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("set_loopback_test", { enabled });
+  }
+  browserPreviewSnapshot = { ...browserPreviewSnapshot, loopback_active: enabled };
+  return browserPreviewSnapshot;
 }
 
 export async function subscribeState(

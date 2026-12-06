@@ -5,6 +5,7 @@
 
 pub mod controller;
 pub mod hotkeys;
+pub mod models;
 pub mod session;
 pub mod settings;
 
@@ -21,6 +22,7 @@ pub use controller::{
     ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
 };
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
+pub use models::{ModelInstallStatus, ModelManager};
 pub use session::{ClientSession, ConnectParams, SessionEvent};
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
@@ -107,6 +109,16 @@ impl ClientEngine {
     }
 
     #[must_use]
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    #[must_use]
+    pub fn model_manager(&self) -> ModelManager {
+        ModelManager::new(&self.config_dir)
+    }
+
+    #[must_use]
     pub fn identity_fingerprint(&self) -> String {
         self.identity.fingerprint()
     }
@@ -154,12 +166,17 @@ impl ClientEngine {
         {
             return DenoiserStatus::Bypassed;
         }
-        let expected = self
-            .config_dir
-            .join("models")
-            .join(format!("{}.onnx", self.settings.dpdfnet_model));
-        DenoiserStatus::ModelMissing {
-            expected_path: expected.display().to_string(),
+        let (expected, _) = self
+            .model_manager()
+            .resolve_model(&self.settings.dpdfnet_model);
+        if expected.is_file() {
+            DenoiserStatus::DpdfNetActive {
+                model: self.settings.dpdfnet_model.clone(),
+            }
+        } else {
+            DenoiserStatus::ModelMissing {
+                expected_path: expected.display().to_string(),
+            }
         }
     }
 

@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
 use mumina_audio::{
-    AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserStatus, EncodedVoiceFrame,
-    JitterBufferConfig, JitterPacket, LiveAudioParams, OpusConfig, OpusFrameDuration,
-    list_audio_devices,
+    AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DenoiserStatus,
+    EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, OpusConfig,
+    OpusFrameDuration, list_audio_devices,
 };
 use mumina_crypto::{
     IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
@@ -23,8 +23,11 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
+use crate::models::{ModelInstallStatus, ModelManager};
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
-use crate::settings::{ClientSettings, OpusFrameDurationMs, ServerBookmark, VoiceActivationMode};
+use crate::settings::{
+    ClientSettings, DenoiserBackend, OpusFrameDurationMs, ServerBookmark, VoiceActivationMode,
+};
 use crate::{ClientEngine, ClientError, ConnectionState};
 
 /// Peer view DTO exposed to the UI channel tree.
@@ -57,6 +60,8 @@ pub struct ClientSnapshot {
     pub self_muted: bool,
     pub self_deafened: bool,
     pub denoiser_status: DenoiserStatus,
+    pub models: Vec<ModelInstallStatus>,
+    pub loopback_active: bool,
     pub hotkey_status: HotkeyBackendStatus,
     pub settings: ClientSettings,
     pub devices: AudioDeviceInventory,
@@ -99,6 +104,9 @@ pub enum ConnectResult {
 pub struct VoiceTelemetry {
     pub local_speaking: bool,
     pub input_level_db: f32,
+    pub pre_denoise_level_db: f32,
+    pub denoiser_inference_ms: f32,
+    pub loopback_active: bool,
     pub speaking_session_ids: Vec<SessionId>,
     pub rtt_ms: Option<u32>,
 }
@@ -210,6 +218,9 @@ struct ControllerState {
     rtt_ms: Option<u32>,
     audio_error: Option<String>,
     devices: AudioDeviceInventory,
+    models: Vec<ModelInstallStatus>,
+    loopback_active: bool,
+    loopback_task: Option<JoinHandle<()>>,
     local_speaking: bool,
     speaking_senders: Vec<SessionId>,
     tasks: Vec<JoinHandle<()>>,
@@ -224,9 +235,13 @@ impl ControllerState {
 
     fn stop_audio(&mut self) {
         self.active_channel_atomic.store(0, Ordering::Release);
+        if let Some(handle) = self.loopback_task.take() {
+            handle.abort();
+        }
         if let Some(mut audio) = self.audio.take() {
             audio.stop();
         }
+        self.loopback_active = false;
         self.local_speaking = false;
         self.speaking_senders.clear();
     }
@@ -265,6 +280,11 @@ impl ControllerState {
             _ => ConnectionState::Disconnected,
         };
 
+        let denoiser_status = match &self.audio {
+            Some(audio) => audio.denoiser_status(),
+            None => self.engine.denoiser_status(),
+        };
+
         ClientSnapshot {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             identity_fingerprint: self.engine.identity_fingerprint(),
@@ -276,7 +296,9 @@ impl ControllerState {
             peers,
             self_muted: self.self_muted,
             self_deafened: self.self_deafened,
-            denoiser_status: self.engine.denoiser_status(),
+            denoiser_status,
+            models: self.models.clone(),
+            loopback_active: self.loopback_active,
             hotkey_status: self.hotkey.status(),
             settings,
             devices: self.devices.clone(),
@@ -341,6 +363,7 @@ impl ClientController {
             Arc::clone(&hotkey_pressed),
         );
         let devices = list_audio_devices();
+        let models = engine.model_manager().list_models();
         let (events_tx, _) = broadcast::channel(128);
 
         let state = ControllerState {
@@ -359,6 +382,9 @@ impl ClientController {
             rtt_ms: None,
             audio_error: None,
             devices,
+            models,
+            loopback_active: false,
+            loopback_task: None,
             local_speaking: false,
             speaking_senders: Vec::new(),
             tasks: Vec::new(),
@@ -605,9 +631,13 @@ impl ClientController {
 
         let snapshot = {
             let mut guard = self.state.write().await;
+            let prev_channel = guard.current_channel_id;
             guard.current_channel_id = channel_id;
             match channel_id {
                 Some(cid) => {
+                    if prev_channel.is_none() && guard.loopback_active {
+                        guard.stop_audio();
+                    }
                     guard.active_channel_atomic.store(cid, Ordering::Release);
                     if guard.audio.is_none() {
                         Self::start_audio_locked(&mut guard, Arc::clone(&session));
@@ -740,6 +770,9 @@ impl ClientController {
 
             let needs_audio_restart = prev.input_device_id != saved.input_device_id
                 || prev.output_device_id != saved.output_device_id
+                || prev.noise_suppression_enabled != saved.noise_suppression_enabled
+                || prev.denoiser_backend != saved.denoiser_backend
+                || prev.dpdfnet_model != saved.dpdfnet_model
                 || prev.opus_frame_duration != saved.opus_frame_duration
                 || prev.opus_bitrate_kbps != saved.opus_bitrate_kbps
                 || prev.opus_vbr != saved.opus_vbr
@@ -754,8 +787,20 @@ impl ClientController {
                 && let Some(session) = guard.session.clone()
             {
                 if needs_audio_restart || guard.audio.is_none() {
+                    let keep_loopback = guard.loopback_active;
                     guard.stop_audio();
                     Self::start_audio_locked(&mut guard, session);
+                    if keep_loopback && let Some(audio) = &guard.audio {
+                        audio.set_loopback_enabled(true);
+                        guard.loopback_active = true;
+                    }
+                } else if let Some(audio) = &guard.audio {
+                    audio.apply_live_params(live_params_from_settings(&saved));
+                }
+            } else if guard.loopback_active {
+                if needs_audio_restart || guard.audio.is_none() {
+                    guard.stop_audio();
+                    self.start_loopback_locked(&mut guard);
                 } else if let Some(audio) = &guard.audio {
                     audio.apply_live_params(live_params_from_settings(&saved));
                 }
@@ -770,9 +815,204 @@ impl ClientController {
         Ok(snapshot)
     }
 
+    pub async fn list_models(&self) -> Vec<ModelInstallStatus> {
+        let manager = {
+            let guard = self.state.read().await;
+            guard.engine.model_manager()
+        };
+        let models = tokio::task::spawn_blocking(move || manager.list_models())
+            .await
+            .unwrap_or_default();
+        let snap = {
+            let mut guard = self.state.write().await;
+            guard.models.clone_from(&models);
+            guard.build_snapshot().await
+        };
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snap)));
+        models
+    }
+
+    pub async fn download_model(&self, model_id: String) -> Result<ClientSnapshot, ClientError> {
+        let manager = {
+            let guard = self.state.read().await;
+            guard.engine.model_manager()
+        };
+        manager.download_model(&model_id).await?;
+        let mgr_refresh = manager.clone();
+        let models = tokio::task::spawn_blocking(move || mgr_refresh.list_models())
+            .await
+            .unwrap_or_default();
+
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.models = models;
+            let active_model_matches = guard.engine.settings().dpdfnet_model == model_id
+                && guard.engine.settings().noise_suppression_enabled
+                && guard.engine.settings().denoiser_backend == DenoiserBackend::DpdfNet;
+            if active_model_matches {
+                if guard.current_channel_id.is_some()
+                    && let Some(session) = guard.session.clone()
+                {
+                    let keep_loopback = guard.loopback_active;
+                    guard.stop_audio();
+                    Self::start_audio_locked(&mut guard, session);
+                    if keep_loopback && let Some(audio) = &guard.audio {
+                        audio.set_loopback_enabled(true);
+                        guard.loopback_active = true;
+                    }
+                } else if guard.loopback_active {
+                    guard.stop_audio();
+                    self.start_loopback_locked(&mut guard);
+                }
+            }
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    pub async fn delete_model(&self, model_id: String) -> Result<ClientSnapshot, ClientError> {
+        let manager = {
+            let guard = self.state.read().await;
+            guard.engine.model_manager()
+        };
+        let del_id = model_id.clone();
+        let models =
+            tokio::task::spawn_blocking(move || -> Result<Vec<ModelInstallStatus>, ClientError> {
+                manager.delete_model(&del_id)?;
+                Ok(manager.list_models())
+            })
+            .await
+            .map_err(|e| ClientError::InvalidInput(format!("model task panicked: {e}")))??;
+
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.models = models;
+            if guard.engine.settings().dpdfnet_model == model_id {
+                if guard.current_channel_id.is_some()
+                    && let Some(session) = guard.session.clone()
+                {
+                    let keep_loopback = guard.loopback_active;
+                    guard.stop_audio();
+                    Self::start_audio_locked(&mut guard, session);
+                    if keep_loopback && let Some(audio) = &guard.audio {
+                        audio.set_loopback_enabled(true);
+                        guard.loopback_active = true;
+                    }
+                } else if guard.loopback_active {
+                    guard.stop_audio();
+                    self.start_loopback_locked(&mut guard);
+                }
+            }
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    pub async fn set_loopback_test(&self, enabled: bool) -> Result<ClientSnapshot, ClientError> {
+        let mut start_err: Option<String> = None;
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            if enabled {
+                if guard.current_channel_id.is_some()
+                    && let Some(audio) = &guard.audio
+                {
+                    audio.set_loopback_enabled(true);
+                    guard.loopback_active = true;
+                } else {
+                    guard.stop_audio();
+                    self.start_loopback_locked(&mut guard);
+                    if !guard.loopback_active {
+                        start_err = guard.audio_error.clone();
+                    }
+                }
+            } else if guard.current_channel_id.is_some() {
+                if let Some(audio) = &guard.audio {
+                    audio.set_loopback_enabled(false);
+                }
+                guard.loopback_active = false;
+            } else {
+                guard.stop_audio();
+                guard.audio_error = None;
+            }
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+
+        if let Some(err) = start_err {
+            return Err(ClientError::Audio(mumina_audio::AudioError::DeviceError(
+                err,
+            )));
+        }
+        Ok(snapshot)
+    }
+
+    fn start_loopback_locked(&self, guard: &mut ControllerState) {
+        let settings = guard.engine.settings();
+        let manager = guard.engine.model_manager();
+        let cfg = audio_config_from_settings(settings, &manager);
+        match AudioEngine::start_loopback(cfg) {
+            Ok(audio) => {
+                audio.set_muted(guard.self_muted);
+                audio.set_deafened(guard.self_deafened);
+                guard.audio = Some(audio);
+                guard.audio_error = None;
+                guard.loopback_active = true;
+
+                let state_tick = Arc::clone(&self.state);
+                let tx_tick = self.events_tx.clone();
+                guard.loopback_task = Some(tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(Duration::from_millis(60));
+                    loop {
+                        interval.tick().await;
+                        let telemetry = {
+                            let guard = state_tick.read().await;
+                            if !guard.loopback_active || guard.session.is_some() {
+                                break;
+                            }
+                            if let Some(audio) = &guard.audio {
+                                VoiceTelemetry {
+                                    local_speaking: audio.local_speaking(),
+                                    input_level_db: audio.input_level_db(),
+                                    pre_denoise_level_db: audio.pre_denoise_level_db(),
+                                    denoiser_inference_ms: audio.denoiser_inference_ms(),
+                                    loopback_active: true,
+                                    speaking_session_ids: Vec::new(),
+                                    rtt_ms: None,
+                                }
+                            } else {
+                                break;
+                            }
+                        };
+                        let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(telemetry));
+                    }
+                }));
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to start loopback audio engine");
+                guard.audio = None;
+                guard.loopback_active = false;
+                guard.audio_error = Some(err.to_string());
+            }
+        }
+    }
+
     fn start_audio_locked(guard: &mut ControllerState, session: Arc<ClientSession>) {
         let settings = guard.engine.settings();
-        let cfg = audio_config_from_settings(settings);
+        let manager = guard.engine.model_manager();
+        let cfg = audio_config_from_settings(settings, &manager);
         let (encoded_tx, encoded_rx) = std::sync::mpsc::sync_channel::<EncodedVoiceFrame>(128);
 
         match AudioEngine::start(cfg, encoded_tx) {
@@ -910,7 +1150,16 @@ impl ClientController {
                 interval.tick().await;
                 tick_count = tick_count.wrapping_add(1);
 
-                let (local_speaking, input_level_db, speaking_senders, rtt_ms, changed) = {
+                let (
+                    local_speaking,
+                    input_level_db,
+                    pre_denoise_level_db,
+                    denoiser_inference_ms,
+                    loopback_active,
+                    speaking_senders,
+                    rtt_ms,
+                    changed,
+                ) = {
                     let guard = state_tick.read().await;
                     if guard.session.is_none() {
                         break;
@@ -921,12 +1170,32 @@ impl ClientController {
                         audio.set_ptt_pressed(pressed);
                         let ls = audio.local_speaking();
                         let lvl = audio.input_level_db();
+                        let pre_lvl = audio.pre_denoise_level_db();
+                        let inf_ms = audio.denoiser_inference_ms();
                         let ss = audio.speaking_senders();
                         let edge = ls != prev_local_speaking || ss != prev_speaking_senders;
-                        (ls, lvl, ss, guard.rtt_ms, edge)
+                        (
+                            ls,
+                            lvl,
+                            pre_lvl,
+                            inf_ms,
+                            guard.loopback_active,
+                            ss,
+                            guard.rtt_ms,
+                            edge,
+                        )
                     } else {
                         let edge = prev_local_speaking || !prev_speaking_senders.is_empty();
-                        (false, -100.0, Vec::new(), guard.rtt_ms, edge)
+                        (
+                            false,
+                            -100.0,
+                            -100.0,
+                            0.0,
+                            guard.loopback_active,
+                            Vec::new(),
+                            guard.rtt_ms,
+                            edge,
+                        )
                     }
                 };
 
@@ -945,6 +1214,9 @@ impl ClientController {
                     let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(VoiceTelemetry {
                         local_speaking,
                         input_level_db,
+                        pre_denoise_level_db,
+                        denoiser_inference_ms,
+                        loopback_active,
                         speaking_session_ids: speaking_senders,
                         rtt_ms,
                     }));
@@ -956,13 +1228,19 @@ impl ClientController {
     }
 }
 
-fn audio_config_from_settings(settings: &ClientSettings) -> AudioEngineConfig {
+fn audio_config_from_settings(
+    settings: &ClientSettings,
+    model_manager: &ModelManager,
+) -> AudioEngineConfig {
     let frame_duration = match settings.opus_frame_duration {
         OpusFrameDurationMs::Ms10 => OpusFrameDuration::Ms10,
         OpusFrameDurationMs::Ms20 => OpusFrameDuration::Ms20,
         OpusFrameDurationMs::Ms40 => OpusFrameDuration::Ms40,
     };
     let frame_ms = frame_duration.ms() as u16;
+    let (model_path, expected_sha256) = model_manager.resolve_model(&settings.dpdfnet_model);
+    let denoiser_enabled =
+        settings.noise_suppression_enabled && settings.denoiser_backend == DenoiserBackend::DpdfNet;
     AudioEngineConfig {
         input_device_id: settings.input_device_id.clone(),
         output_device_id: settings.output_device_id.clone(),
@@ -979,6 +1257,14 @@ fn audio_config_from_settings(settings: &ClientSettings) -> AudioEngineConfig {
             target_delay_ms: settings.jitter_target_ms,
             max_delay_ms: settings.jitter_max_ms,
             frame_ms,
+        },
+        denoiser: DenoiserEngineConfig {
+            enabled: denoiser_enabled,
+            model_id: settings.dpdfnet_model.clone(),
+            model_path: Some(model_path),
+            expected_sha256,
+            attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,
+            wet_mix_pct: settings.dpdfnet_wet_mix_pct,
         },
         soft_limiter: settings.soft_limiter_enabled,
         input_gain_pct: settings.input_volume_pct,
@@ -1003,6 +1289,8 @@ fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioParams {
         vad_hold_ms: settings.vad_hold_ms,
         high_pass_filter_hz: settings.high_pass_filter_hz,
         soft_limiter: settings.soft_limiter_enabled,
+        denoiser_attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,
+        denoiser_wet_mix_pct: settings.dpdfnet_wet_mix_pct,
     }
 }
 

@@ -60,7 +60,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 # Audio
 audiopus = "0.2"
 cpal = "0.15"
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 ringbuf = "0.4"
+rustfft = "6"
+
+# HTTP client
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
 
 # CLI, paths & storage
 clap = { version = "4", features = ["derive"] }

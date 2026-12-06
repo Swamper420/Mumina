@@ -6,8 +6,9 @@
 //! - Dedicated OS threads (`mumina-audio-capture`, `mumina-audio-playback`) run
 //!   resampling, HPF, Denoiser, VAD/PTT, Opus encode/decode, jitter buffering, and mixing.
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,12 +19,40 @@ use mumina_protocol::SessionId;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
+use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::mixer::VoiceMixer;
+use crate::model_manifest::verify_model_sha256;
 use crate::opus_codec::{OpusConfig, OpusEncoder};
 use crate::pipeline::{CaptureProcessor, EncodedVoiceFrame};
 use crate::resampler::LinearCubicResampler;
-use crate::{AudioError, BypassDenoiser, INTERNAL_SAMPLE_RATE_HZ, VadGate};
+use crate::{
+    AudioError, BypassDenoiser, Denoiser, DenoiserStatus, INTERNAL_SAMPLE_RATE_HZ, VadGate,
+};
+
+/// Configuration for client-side noise suppression inside `AudioEngine`.
+#[derive(Debug, Clone)]
+pub struct DenoiserEngineConfig {
+    pub enabled: bool,
+    pub model_id: String,
+    pub model_path: Option<PathBuf>,
+    pub expected_sha256: Option<String>,
+    pub attenuation_limit_db: f32,
+    pub wet_mix_pct: u8,
+}
+
+impl Default for DenoiserEngineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model_id: "dpdfnet2_48khz_hr".to_string(),
+            model_path: None,
+            expected_sha256: None,
+            attenuation_limit_db: 100.0,
+            wet_mix_pct: 100,
+        }
+    }
+}
 
 /// Configuration used to start `AudioEngine` capture & playback threads.
 #[derive(Debug, Clone)]
@@ -32,6 +61,7 @@ pub struct AudioEngineConfig {
     pub output_device_id: Option<String>,
     pub opus_config: OpusConfig,
     pub jitter_config: JitterBufferConfig,
+    pub denoiser: DenoiserEngineConfig,
     pub soft_limiter: bool,
     pub input_gain_pct: u16,
     pub output_volume_pct: u16,
@@ -50,6 +80,7 @@ impl Default for AudioEngineConfig {
             output_device_id: None,
             opus_config: OpusConfig::default(),
             jitter_config: JitterBufferConfig::default(),
+            denoiser: DenoiserEngineConfig::default(),
             soft_limiter: true,
             input_gain_pct: 100,
             output_volume_pct: 100,
@@ -75,6 +106,8 @@ pub struct LiveAudioParams {
     pub vad_hold_ms: u32,
     pub high_pass_filter_hz: u16,
     pub soft_limiter: bool,
+    pub denoiser_attenuation_limit_db: f32,
+    pub denoiser_wet_mix_pct: u8,
 }
 
 enum PlaybackCommand {
@@ -109,13 +142,20 @@ struct SharedAudioState {
     vad_hold_ms: AtomicU32,
     hpf_hz: AtomicU16,
     vad_dirty: AtomicBool,
+    denoiser_atten_x10: AtomicU32,
+    denoiser_wet_mix_pct: AtomicU8,
+    denoiser_dirty: AtomicBool,
+    loopback_enabled: AtomicBool,
     local_speaking: AtomicBool,
     input_level_db_x10: AtomicI32,
+    pre_denoise_level_db_x10: AtomicI32,
+    denoiser_inference_us: AtomicU32,
+    denoiser_status: std::sync::Mutex<DenoiserStatus>,
     speaking_senders: std::sync::Mutex<Vec<SessionId>>,
 }
 
 impl SharedAudioState {
-    fn from_config(cfg: &AudioEngineConfig) -> Self {
+    fn from_config(cfg: &AudioEngineConfig, loopback_enabled: bool) -> Self {
         Self {
             stop: AtomicBool::new(false),
             muted: AtomicBool::new(false),
@@ -130,8 +170,17 @@ impl SharedAudioState {
             vad_hold_ms: AtomicU32::new(cfg.vad_hold_ms),
             hpf_hz: AtomicU16::new(cfg.high_pass_filter_hz),
             vad_dirty: AtomicBool::new(false),
+            denoiser_atten_x10: AtomicU32::new(
+                (cfg.denoiser.attenuation_limit_db.clamp(6.0, 100.0) * 10.0).round() as u32,
+            ),
+            denoiser_wet_mix_pct: AtomicU8::new(cfg.denoiser.wet_mix_pct.min(100)),
+            denoiser_dirty: AtomicBool::new(false),
+            loopback_enabled: AtomicBool::new(loopback_enabled),
             local_speaking: AtomicBool::new(false),
             input_level_db_x10: AtomicI32::new(-1000),
+            pre_denoise_level_db_x10: AtomicI32::new(-1000),
+            denoiser_inference_us: AtomicU32::new(0),
+            denoiser_status: std::sync::Mutex::new(DenoiserStatus::Bypassed),
             speaking_senders: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -151,17 +200,37 @@ impl AudioEngine {
         config: AudioEngineConfig,
         encoded_tx: SyncSender<EncodedVoiceFrame>,
     ) -> Result<Self, AudioError> {
-        let shared = Arc::new(SharedAudioState::from_config(&config));
+        Self::start_inner(config, Some(encoded_tx), false)
+    }
+
+    /// Start `AudioEngine` in local microphone loopback self-test mode (no network TX).
+    pub fn start_loopback(config: AudioEngineConfig) -> Result<Self, AudioError> {
+        Self::start_inner(config, None, true)
+    }
+
+    fn start_inner(
+        config: AudioEngineConfig,
+        encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
+        loopback_enabled: bool,
+    ) -> Result<Self, AudioError> {
+        let shared = Arc::new(SharedAudioState::from_config(&config, loopback_enabled));
         let (cap_ready_tx, cap_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let (play_ready_tx, play_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let (playback_tx, playback_rx) = mpsc::sync_channel::<PlaybackCommand>(512);
 
         let cap_shared = Arc::clone(&shared);
         let cap_cfg = config.clone();
+        let cap_loopback_tx = playback_tx.clone();
         let capture_thread = thread::Builder::new()
             .name("mumina-audio-capture".to_string())
             .spawn(move || {
-                run_capture_thread(cap_cfg, cap_shared, encoded_tx, cap_ready_tx);
+                run_capture_thread(
+                    cap_cfg,
+                    cap_shared,
+                    encoded_tx,
+                    cap_loopback_tx,
+                    cap_ready_tx,
+                );
             })
             .map_err(|e| AudioError::DeviceError(format!("spawn capture thread: {e}")))?;
 
@@ -261,6 +330,15 @@ impl AudioEngine {
         self.shared.ptt_pressed.store(pressed, Ordering::Relaxed);
     }
 
+    pub fn set_loopback_enabled(&self, enabled: bool) {
+        self.shared
+            .loopback_enabled
+            .store(enabled, Ordering::Release);
+        if !enabled && let Some(tx) = &self.playback_tx {
+            let _ = tx.try_send(PlaybackCommand::RemoveSender(0));
+        }
+    }
+
     pub fn apply_live_params(&self, params: LiveAudioParams) {
         self.shared
             .input_gain_pct
@@ -289,6 +367,14 @@ impl AudioEngine {
             .hpf_hz
             .store(params.high_pass_filter_hz, Ordering::Relaxed);
         self.shared.vad_dirty.store(true, Ordering::Release);
+        self.shared.denoiser_atten_x10.store(
+            (params.denoiser_attenuation_limit_db.clamp(6.0, 100.0) * 10.0).round() as u32,
+            Ordering::Relaxed,
+        );
+        self.shared
+            .denoiser_wet_mix_pct
+            .store(params.denoiser_wet_mix_pct.min(100), Ordering::Relaxed);
+        self.shared.denoiser_dirty.store(true, Ordering::Release);
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::SetSoftLimiter(params.soft_limiter));
         }
@@ -302,6 +388,25 @@ impl AudioEngine {
     #[must_use]
     pub fn input_level_db(&self) -> f32 {
         self.shared.input_level_db_x10.load(Ordering::Relaxed) as f32 / 10.0
+    }
+
+    #[must_use]
+    pub fn pre_denoise_level_db(&self) -> f32 {
+        self.shared.pre_denoise_level_db_x10.load(Ordering::Relaxed) as f32 / 10.0
+    }
+
+    #[must_use]
+    pub fn denoiser_inference_ms(&self) -> f32 {
+        self.shared.denoiser_inference_us.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
+    #[must_use]
+    pub fn denoiser_status(&self) -> DenoiserStatus {
+        self.shared
+            .denoiser_status
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or(DenoiserStatus::Bypassed)
     }
 
     #[must_use]
@@ -580,10 +685,74 @@ fn build_playback_stream(
     Ok(stream)
 }
 
+fn build_denoiser(cfg: &DenoiserEngineConfig) -> (Box<dyn Denoiser>, DenoiserStatus) {
+    if !cfg.enabled {
+        return (Box::new(BypassDenoiser), DenoiserStatus::Bypassed);
+    }
+    let Some(path) = cfg.model_path.as_ref() else {
+        return (
+            Box::new(BypassDenoiser),
+            DenoiserStatus::ModelMissing {
+                expected_path: format!("{}.onnx", cfg.model_id),
+            },
+        );
+    };
+    if !path.is_file() {
+        return (
+            Box::new(BypassDenoiser),
+            DenoiserStatus::ModelMissing {
+                expected_path: path.display().to_string(),
+            },
+        );
+    }
+    if let Some(expected_sha) = cfg.expected_sha256.as_deref() {
+        match verify_model_sha256(path, expected_sha) {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    Box::new(BypassDenoiser),
+                    DenoiserStatus::LoadError {
+                        model: cfg.model_id.clone(),
+                        reason: "SHA-256 verification failed".to_string(),
+                    },
+                );
+            }
+            Err(err) => {
+                return (
+                    Box::new(BypassDenoiser),
+                    DenoiserStatus::LoadError {
+                        model: cfg.model_id.clone(),
+                        reason: err.to_string(),
+                    },
+                );
+            }
+        }
+    }
+
+    let mut dpdf_cfg = DpdfNetConfig::new(cfg.model_id.clone(), path);
+    dpdf_cfg.attenuation_limit_db = cfg.attenuation_limit_db;
+    dpdf_cfg.wet_mix_pct = cfg.wet_mix_pct;
+
+    match DpdfNetDenoiser::load(dpdf_cfg) {
+        Ok(denoiser) => {
+            let status = denoiser.status();
+            (Box::new(denoiser), status)
+        }
+        Err(err) => (
+            Box::new(BypassDenoiser),
+            DenoiserStatus::LoadError {
+                model: cfg.model_id.clone(),
+                reason: err.to_string(),
+            },
+        ),
+    }
+}
+
 fn run_capture_thread(
     config: AudioEngineConfig,
     shared: Arc<SharedAudioState>,
-    encoded_tx: SyncSender<EncodedVoiceFrame>,
+    encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
+    loopback_tx: SyncSender<PlaybackCommand>,
     ready_tx: SyncSender<Result<(), AudioError>>,
 ) {
     let setup =
@@ -602,8 +771,12 @@ fn run_capture_thread(
                 config.vad_hold_ms,
                 encoder.frame_ms(),
             );
+            let (denoiser, denoiser_status) = build_denoiser(&config.denoiser);
+            if let Ok(mut guard) = shared.denoiser_status.lock() {
+                *guard = denoiser_status;
+            }
             let processor = CaptureProcessor::new(
-                Box::new(BypassDenoiser),
+                denoiser,
                 vad,
                 encoder,
                 f32::from(config.input_gain_pct) / 100.0,
@@ -653,6 +826,11 @@ fn run_capture_thread(
                 let hold = shared.vad_hold_ms.load(Ordering::Relaxed);
                 processor.update_vad(open, close, hold);
             }
+            if shared.denoiser_dirty.swap(false, Ordering::AcqRel) {
+                let atten = shared.denoiser_atten_x10.load(Ordering::Relaxed) as f32 / 10.0;
+                let wet = shared.denoiser_wet_mix_pct.load(Ordering::Relaxed);
+                processor.set_denoiser_params(atten, wet);
+            }
 
             let gain = f32::from(shared.input_gain_pct.load(Ordering::Relaxed)) / 100.0;
             processor.set_input_gain(gain);
@@ -664,10 +842,13 @@ fn run_capture_thread(
             let muted =
                 shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed);
             let ptt_mode = shared.ptt_mode.load(Ordering::Relaxed);
+            let loopback = shared.loopback_enabled.load(Ordering::Relaxed);
 
             let ptt_gate = if muted {
                 ptt_hold_remaining_ms = 0;
                 Some(false)
+            } else if loopback {
+                Some(true)
             } else if ptt_mode {
                 if shared.ptt_pressed.load(Ordering::Relaxed) {
                     ptt_hold_remaining_ms = shared.ptt_release_delay_ms.load(Ordering::Relaxed);
@@ -684,12 +865,37 @@ fn run_capture_thread(
 
             if let Ok(outcome) = processor.process_frame_with_metrics(frame_slice, ptt_gate) {
                 let db_x10 = (outcome.rms_db * 10.0).round().clamp(-1000.0, 0.0) as i32;
+                let pre_db_x10 = (outcome.pre_denoise_rms_db * 10.0)
+                    .round()
+                    .clamp(-1000.0, 0.0) as i32;
+                let inf_us = (outcome.denoiser_inference_ms * 1000.0)
+                    .round()
+                    .clamp(0.0, 1_000_000.0) as u32;
                 shared.input_level_db_x10.store(db_x10, Ordering::Relaxed);
+                shared
+                    .pre_denoise_level_db_x10
+                    .store(pre_db_x10, Ordering::Relaxed);
+                shared
+                    .denoiser_inference_us
+                    .store(inf_us, Ordering::Relaxed);
                 shared
                     .local_speaking
                     .store(outcome.speaking && !muted, Ordering::Relaxed);
                 if let Some(encoded) = outcome.encoded {
-                    let _ = encoded_tx.try_send(encoded);
+                    if loopback {
+                        let _ = loopback_tx.try_send(PlaybackCommand::PushPacket {
+                            sender_id: 0,
+                            packet: JitterPacket {
+                                seq: encoded.seq,
+                                timestamp: encoded.timestamp,
+                                flags: encoded.flags,
+                                payload: encoded.opus_payload.clone(),
+                            },
+                        });
+                    }
+                    if let Some(tx) = &encoded_tx {
+                        let _ = tx.try_send(encoded);
+                    }
                 }
             }
 
@@ -699,6 +905,10 @@ fn run_capture_thread(
 
     shared.local_speaking.store(false, Ordering::Relaxed);
     shared.input_level_db_x10.store(-1000, Ordering::Relaxed);
+    shared
+        .pre_denoise_level_db_x10
+        .store(-1000, Ordering::Relaxed);
+    shared.denoiser_inference_us.store(0, Ordering::Relaxed);
 }
 
 fn run_playback_thread(

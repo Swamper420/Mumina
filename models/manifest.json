@@ -1,26 +1,45 @@
 {
   "schema_version": 1,
-  "note": "Binary ONNX/DPDFNet weights are never committed to Git. Milestone 3 populates verified SHA-256 checksums and automated download/verification into the OS app data directory.",
+  "note": "Binary ONNX/DPDFNet weights are never committed to Git. Verified SHA-256 checksums are downloaded and verified into the OS app data directory.",
   "models": [
     {
       "id": "dpdfnet2_48khz_hr",
       "description": "Default streaming 48 kHz high-resolution DPDFNet2 model (~2.58M params, 10 ms hop)",
+      "filename": "dpdfnet2_48khz_hr.onnx",
       "sample_rate_hz": 48000,
       "hop_samples": 480,
-      "source_repo": "https://github.com/ceva-ip/DPDFNet",
+      "source_repo": "https://github.com/suyash-singh101/fast-dpdfnet",
+      "download_url": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet2_48khz_hr.onnx",
       "preferred_runtime": "fast-dpdfnet / ort",
-      "sha256": null,
-      "status": "pending_milestone_3"
+      "size_bytes": 10493337,
+      "sha256": "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
+      "status": "verified"
     },
     {
       "id": "dpdfnet8_48khz_hr",
       "description": "Higher-capacity streaming 48 kHz DPDFNet8 model (~3.63M params, 10 ms hop)",
+      "filename": "dpdfnet8_48khz_hr.onnx",
       "sample_rate_hz": 48000,
       "hop_samples": 480,
-      "source_repo": "https://github.com/ceva-ip/DPDFNet",
+      "source_repo": "https://github.com/suyash-singh101/fast-dpdfnet",
+      "download_url": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet8_48khz_hr.onnx",
       "preferred_runtime": "fast-dpdfnet / ort",
-      "sha256": null,
-      "status": "pending_milestone_3"
+      "size_bytes": 14857107,
+      "sha256": "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+      "status": "verified"
+    },
+    {
+      "id": "dpdfnet_baseline",
+      "description": "Lightweight 16 kHz DPDFNet baseline model (resampled from 48 kHz, fast-dpdfnet compatible)",
+      "filename": "dpdfnet_baseline.onnx",
+      "sample_rate_hz": 16000,
+      "hop_samples": 160,
+      "source_repo": "https://github.com/suyash-singh101/fast-dpdfnet",
+      "download_url": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/baseline.onnx",
+      "preferred_runtime": "fast-dpdfnet / ort",
+      "size_bytes": 8722707,
+      "sha256": "371d26182aff0e1e0d31354e24c81f79cd57458f5a7dd003fc10a7ebf64255e0",
+      "status": "verified"
     }
   ]
 }

@@ -6,10 +6,21 @@ import type {
   DenoiserStatus,
   HotkeyBackendStatus,
   LinuxHotkeyMode,
+  ModelInstallStatus,
   OpusFrameDurationMs,
   ServerBookmark,
   VoiceActivationMode,
+  VoiceTelemetry,
 } from "./types";
+
+function levelDbToPercent(db: number): number {
+  if (!Number.isFinite(db) || db <= -70) return 0;
+  return Math.max(0, Math.min(100, Math.round(((db + 70) / 70) * 100)));
+}
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 type SettingsTab =
   | "general"
@@ -27,8 +38,15 @@ interface SettingsDialogProps {
   devices: AudioDeviceInventory;
   identityFingerprint: string;
   denoiserStatus: DenoiserStatus;
+  models: ModelInstallStatus[];
+  loopbackActive: boolean;
+  audioError: string | null;
+  telemetry: VoiceTelemetry;
   hotkeyStatus: HotkeyBackendStatus;
   onRefreshDevices: () => Promise<void>;
+  onDownloadModel: (modelId: string) => Promise<void>;
+  onDeleteModel: (modelId: string) => Promise<void>;
+  onToggleLoopback: (enabled: boolean) => Promise<void>;
   onSave: (next: ClientSettings) => Promise<void>;
   onClose: () => void;
 }
@@ -38,18 +56,62 @@ export function SettingsDialog({
   devices,
   identityFingerprint,
   denoiserStatus,
+  models,
+  loopbackActive,
+  audioError,
+  telemetry,
   hotkeyStatus,
   onRefreshDevices,
+  onDownloadModel,
+  onDeleteModel,
+  onToggleLoopback,
   onSave,
   onClose,
 }: SettingsDialogProps) {
   const [draft, setDraft] = useState<ClientSettings>(initialSettings);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [saving, setSaving] = useState(false);
+  const [busyModelId, setBusyModelId] = useState<string | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
   const [newBmLabel, setNewBmLabel] = useState("");
   const [newBmHost, setNewBmHost] = useState("");
   const [newBmPort, setNewBmPort] = useState(7474);
+
+  const selectedModelInfo = models.find((m) => m.id === draft.dpdfnet_model) ?? null;
+
+  const handleDownload = async (modelId: string) => {
+    setBusyModelId(modelId);
+    setModelError(null);
+    try {
+      await onDownloadModel(modelId);
+    } catch (err) {
+      setModelError(String(err));
+    } finally {
+      setBusyModelId(null);
+    }
+  };
+
+  const handleDelete = async (modelId: string) => {
+    setBusyModelId(modelId);
+    setModelError(null);
+    try {
+      await onDeleteModel(modelId);
+    } catch (err) {
+      setModelError(String(err));
+    } finally {
+      setBusyModelId(null);
+    }
+  };
+
+  const handleLoopbackClick = async () => {
+    setModelError(null);
+    try {
+      await onToggleLoopback(!loopbackActive);
+    } catch (err) {
+      setModelError(String(err));
+    }
+  };
 
   useEffect(() => {
     if (!capturingKey) return;
@@ -475,7 +537,65 @@ export function SettingsDialog({
                       />
                       Enable client-side DPDFNet noise suppression
                     </label>
+
+                    <span className="field-label">Denoiser Status</span>
+                    <div className="field-inline">
+                      <span className="mono" style={{ flex: 1 }}>
+                        {denoiserStatus.kind === "bypassed" && "Bypassed"}
+                        {denoiserStatus.kind === "dpdf_net_active" &&
+                          `Active (${denoiserStatus.model})`}
+                        {denoiserStatus.kind === "model_missing" && "Model weights not installed"}
+                        {denoiserStatus.kind === "load_error" &&
+                          `Error: ${denoiserStatus.reason}`}
+                      </span>
+                      {selectedModelInfo && !selectedModelInfo.installed && (
+                        <button
+                          type="button"
+                          className="aero-btn aero-btn-primary"
+                          disabled={busyModelId !== null}
+                          onClick={() => void handleDownload(selectedModelInfo.id)}
+                        >
+                          {busyModelId === selectedModelInfo.id
+                            ? "Downloading..."
+                            : `Download (${formatMb(selectedModelInfo.expected_size_bytes)})`}
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="field-label">Mic Loopback Self-Test</span>
+                    <div className="field-inline">
+                      <button
+                        type="button"
+                        className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                        onClick={() => void handleLoopbackClick()}
+                      >
+                        {loopbackActive ? "Stop Mic Test" : "Test Microphone (Loopback)"}
+                      </button>
+                      {loopbackActive && (
+                        <span className="mono">
+                          Pre {telemetry.pre_denoise_level_db.toFixed(1)} dB | Post{" "}
+                          {telemetry.input_level_db.toFixed(1)} dB
+                        </span>
+                      )}
+                    </div>
                   </div>
+                  {(modelError || audioError) && (
+                    <div className="voice-audio-warn" style={{ marginTop: 6 }}>
+                      {modelError ?? audioError}
+                    </div>
+                  )}
+                  {loopbackActive && (
+                    <div style={{ marginTop: 8 }}>
+                      <div className="input-meter" title="Post-DPDFNet Mic Level">
+                        <div
+                          className={`input-meter-fill ${
+                            telemetry.local_speaking ? "is-speaking" : ""
+                          }`}
+                          style={{ width: `${levelDbToPercent(telemetry.input_level_db)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -547,74 +667,184 @@ export function SettingsDialog({
             )}
 
             {tab === "dpdfnet" && (
-              <div className="settings-group">
-                <h3 className="settings-group-title">Client-Side DPDFNet Configuration</h3>
-                <div className="field-grid">
-                  <span className="field-label">Runtime Status</span>
-                  <span className="mono">
-                    {denoiserStatus.kind === "bypassed" && "Bypassed"}
-                    {denoiserStatus.kind === "dpdf_net_active" &&
-                      `Active (${denoiserStatus.model})`}
-                    {denoiserStatus.kind === "model_missing" &&
-                      `Model weights not installed (${denoiserStatus.expected_path})`}
-                  </span>
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Client-Side DPDFNet Configuration</h3>
+                  <div className="field-grid">
+                    <span className="field-label">Runtime Status</span>
+                    <span className="mono">
+                      {denoiserStatus.kind === "bypassed" && "Bypassed"}
+                      {denoiserStatus.kind === "dpdf_net_active" &&
+                        `Active (${denoiserStatus.model})`}
+                      {denoiserStatus.kind === "model_missing" &&
+                        `Model weights not installed (${denoiserStatus.expected_path})`}
+                      {denoiserStatus.kind === "load_error" &&
+                        `Load error (${denoiserStatus.model}): ${denoiserStatus.reason}`}
+                    </span>
 
-                  <label className="field-label" htmlFor="dn-backend">
-                    Denoiser Backend
-                  </label>
-                  <select
-                    id="dn-backend"
-                    className="aero-select"
-                    value={draft.denoiser_backend}
-                    onChange={(e) =>
-                      setField("denoiser_backend", e.target.value as DenoiserBackend)
-                    }
-                  >
-                    <option value="dpdf_net">DPDFNet (fast-dpdfnet / ONNX)</option>
-                    <option value="bypass">Bypass (Raw Microphone)</option>
-                  </select>
+                    <span className="field-label">Inference Timing</span>
+                    <span className="mono">
+                      {telemetry.denoiser_inference_ms > 0
+                        ? `${telemetry.denoiser_inference_ms.toFixed(2)} ms / 10 ms hop (RTF ${(
+                            telemetry.denoiser_inference_ms / 10
+                          ).toFixed(3)})`
+                        : "Idle (start voice or loopback test to measure)"}
+                    </span>
 
-                  <label className="field-label" htmlFor="dn-model">
-                    Model Variant
-                  </label>
-                  <select
-                    id="dn-model"
-                    className="aero-select"
-                    value={draft.dpdfnet_model}
-                    onChange={(e) => setField("dpdfnet_model", e.target.value)}
-                  >
-                    <option value="dpdfnet2_48khz_hr">dpdfnet2_48khz_hr (Default, fast)</option>
-                    <option value="dpdfnet8_48khz_hr">dpdfnet8_48khz_hr (Heavy, max quality)</option>
-                  </select>
+                    <label className="field-label" htmlFor="dn-backend">
+                      Denoiser Backend
+                    </label>
+                    <select
+                      id="dn-backend"
+                      className="aero-select"
+                      value={draft.denoiser_backend}
+                      onChange={(e) =>
+                        setField("denoiser_backend", e.target.value as DenoiserBackend)
+                      }
+                    >
+                      <option value="dpdf_net">DPDFNet (fast-dpdfnet / ONNX)</option>
+                      <option value="bypass">Bypass (Raw Microphone)</option>
+                    </select>
 
-                  <label className="field-label" htmlFor="dn-atten">
-                    Attenuation Limit (dB)
-                  </label>
-                  <input
-                    id="dn-atten"
-                    type="number"
-                    className="aero-input"
-                    min={6}
-                    max={100}
-                    value={draft.dpdfnet_attenuation_limit_db}
-                    onChange={(e) =>
-                      setField("dpdfnet_attenuation_limit_db", Number(e.target.value))
-                    }
-                  />
+                    <label className="field-label" htmlFor="dn-model">
+                      Model Variant
+                    </label>
+                    <select
+                      id="dn-model"
+                      className="aero-select"
+                      value={draft.dpdfnet_model}
+                      onChange={(e) => setField("dpdfnet_model", e.target.value)}
+                    >
+                      <option value="dpdfnet2_48khz_hr">
+                        dpdfnet2_48khz_hr (Default 48 kHz, RTF &lt; 0.4)
+                      </option>
+                      <option value="dpdfnet8_48khz_hr">
+                        dpdfnet8_48khz_hr (Heavy 48 kHz, max quality)
+                      </option>
+                      <option value="dpdfnet_baseline">
+                        dpdfnet_baseline (Lightweight 16 kHz)
+                      </option>
+                    </select>
 
-                  <label className="field-label" htmlFor="dn-wet">
-                    Wet / Dry Mix ({draft.dpdfnet_wet_mix_pct}%)
-                  </label>
-                  <input
-                    id="dn-wet"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={draft.dpdfnet_wet_mix_pct}
-                    onChange={(e) => setField("dpdfnet_wet_mix_pct", Number(e.target.value))}
-                  />
+                    <label className="field-label" htmlFor="dn-atten">
+                      Attenuation Limit (dB)
+                    </label>
+                    <input
+                      id="dn-atten"
+                      type="number"
+                      className="aero-input"
+                      min={6}
+                      max={100}
+                      value={draft.dpdfnet_attenuation_limit_db}
+                      onChange={(e) =>
+                        setField("dpdfnet_attenuation_limit_db", Number(e.target.value))
+                      }
+                    />
+
+                    <label className="field-label" htmlFor="dn-wet">
+                      Wet / Dry Mix ({draft.dpdfnet_wet_mix_pct}%)
+                    </label>
+                    <input
+                      id="dn-wet"
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={draft.dpdfnet_wet_mix_pct}
+                      onChange={(e) => setField("dpdfnet_wet_mix_pct", Number(e.target.value))}
+                    />
+                  </div>
                 </div>
-              </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Model Weights (SHA-256 Verified)</h3>
+                  {models.map((m) => (
+                    <div key={m.id} className="bookmark-row">
+                      <div style={{ flex: 1 }}>
+                        <div>
+                          <strong className="mono">{m.id}</strong>{" "}
+                          <span style={{ color: "var(--text-muted)" }}>
+                            ({m.sample_rate_hz / 1000} kHz, {formatMb(m.expected_size_bytes)})
+                          </span>
+                        </div>
+                        <div className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                          {m.verified
+                            ? "Installed & SHA-256 verified"
+                            : m.installed
+                            ? "Installed (checksum mismatch — re-download recommended)"
+                            : "Not installed"}
+                        </div>
+                      </div>
+                      <div className="aero-toolbar-group">
+                        {(!m.installed || !m.verified) && (
+                          <button
+                            type="button"
+                            className="aero-btn aero-btn-primary"
+                            disabled={busyModelId !== null}
+                            onClick={() => void handleDownload(m.id)}
+                          >
+                            {busyModelId === m.id ? "Downloading..." : "Download"}
+                          </button>
+                        )}
+                        {m.installed && (
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            disabled={busyModelId !== null}
+                            onClick={() => void handleDelete(m.id)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {(modelError || audioError) && (
+                    <div className="voice-audio-warn" style={{ marginTop: 6 }}>
+                      {modelError ?? audioError}
+                    </div>
+                  )}
+                </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Loopback Self-Test (Pre / Post DPDFNet)</h3>
+                  <div className="field-inline" style={{ marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                      onClick={() => void handleLoopbackClick()}
+                    >
+                      {loopbackActive ? "Stop Loopback Test" : "Start Loopback Test"}
+                    </button>
+                    <span className="mono" style={{ color: "var(--text-muted)" }}>
+                      {loopbackActive
+                        ? "Listening to denoised mic output"
+                        : "Routes Capture -> DPDFNet -> Opus -> Playback locally"}
+                    </span>
+                  </div>
+                  <div className="field-grid">
+                    <span className="field-label">
+                      Pre-DPDFNet ({telemetry.pre_denoise_level_db.toFixed(1)} dBFS)
+                    </span>
+                    <div className="input-meter">
+                      <div
+                        className="input-meter-fill"
+                        style={{ width: `${levelDbToPercent(telemetry.pre_denoise_level_db)}%` }}
+                      />
+                    </div>
+                    <span className="field-label">
+                      Post-DPDFNet ({telemetry.input_level_db.toFixed(1)} dBFS)
+                    </span>
+                    <div className="input-meter">
+                      <div
+                        className={`input-meter-fill ${
+                          telemetry.local_speaking ? "is-speaking" : ""
+                        }`}
+                        style={{ width: `${levelDbToPercent(telemetry.input_level_db)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </>
             )}
 
             {tab === "vad_ptt" && (

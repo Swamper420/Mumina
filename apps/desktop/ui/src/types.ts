@@ -90,7 +90,21 @@ export type ConnectionState =
 export type DenoiserStatus =
   | { kind: "bypassed" }
   | { kind: "dpdf_net_active"; model: string }
-  | { kind: "model_missing"; expected_path: string };
+  | { kind: "model_missing"; expected_path: string }
+  | { kind: "load_error"; model: string; reason: string };
+
+export interface ModelInstallStatus {
+  id: string;
+  description: string;
+  filename: string;
+  sample_rate_hz: number;
+  installed: boolean;
+  verified: boolean;
+  file_path: string;
+  size_bytes: number | null;
+  expected_size_bytes: number;
+  sha256: string | null;
+}
 
 export type HotkeyBackendStatus =
   | { kind: "active"; backend: string }
@@ -130,6 +144,8 @@ export interface ClientSnapshot {
   self_muted: boolean;
   self_deafened: boolean;
   denoiser_status: DenoiserStatus;
+  models: ModelInstallStatus[];
+  loopback_active: boolean;
   hotkey_status: HotkeyBackendStatus;
   settings: ClientSettings;
   devices: AudioDeviceInventory;
@@ -159,6 +175,9 @@ export type ConnectResult =
 export interface VoiceTelemetry {
   local_speaking: boolean;
   input_level_db: number;
+  pre_denoise_level_db: number;
+  denoiser_inference_ms: number;
+  loopback_active: boolean;
   speaking_session_ids: number[];
   rtt_ms: number | null;
 }

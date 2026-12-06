@@ -10,7 +10,8 @@ use std::sync::Arc;
 use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     ClientController, ClientSettings, ClientSnapshot, ConnectRequest, ConnectResult,
-    ControllerEvent, ParsedInviteUri, parse_invite_uri as core_parse_invite_uri,
+    ControllerEvent, ModelInstallStatus, ParsedInviteUri,
+    parse_invite_uri as core_parse_invite_uri,
 };
 use tauri::{Emitter, State};
 use tokio::sync::broadcast::error::RecvError;
@@ -118,6 +119,47 @@ fn parse_invite_uri(uri: String) -> Result<ParsedInviteUri, String> {
     core_parse_invite_uri(&uri).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelInstallStatus>, String> {
+    Ok(state.controller.list_models().await)
+}
+
+#[tauri::command]
+async fn download_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .download_model(model_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .delete_model(model_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_loopback_test(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .set_loopback_test(enabled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -163,7 +205,11 @@ fn main() {
             set_deafen,
             set_peer_volume,
             set_manual_ptt,
-            parse_invite_uri
+            parse_invite_uri,
+            list_models,
+            download_model,
+            delete_model,
+            set_loopback_test
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mumina desktop application");

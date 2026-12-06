@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { ConnectDialog } from "./ConnectDialog";
 import {
+  deleteModel,
   disconnectServer,
+  downloadModel,
   getState,
   joinChannel,
   listAudioDevices,
   setDeafen,
+  setLoopbackTest,
   setManualPtt,
   setMute,
   setPeerVolume,
@@ -41,6 +44,9 @@ export function App() {
   const [telemetry, setTelemetry] = useState<VoiceTelemetry>({
     local_speaking: false,
     input_level_db: -100,
+    pre_denoise_level_db: -100,
+    denoiser_inference_ms: 0,
+    loopback_active: false,
     speaking_session_ids: [],
     rtt_ms: null,
   });
@@ -188,6 +194,21 @@ export function App() {
     setSnapshot((prev) => (prev ? { ...prev, devices } : prev));
   };
 
+  const handleDownloadModel = async (modelId: string) => {
+    const next = await downloadModel(modelId);
+    setSnapshot(next);
+  };
+
+  const handleDeleteModel = async (modelId: string) => {
+    const next = await deleteModel(modelId);
+    setSnapshot(next);
+  };
+
+  const handleToggleLoopback = async (enabled: boolean) => {
+    const next = await setLoopbackTest(enabled);
+    setSnapshot(next);
+  };
+
   const handleJoinChannel = async (channelId: number) => {
     setError(null);
     try {
@@ -247,6 +268,8 @@ export function App() {
         return `DPDFNet: ${snapshot.denoiser_status.model}`;
       case "model_missing":
         return "DPDFNet: Weights Missing";
+      case "load_error":
+        return "DPDFNet: Load Error";
     }
   };
 
@@ -256,6 +279,7 @@ export function App() {
       case "dpdf_net_active":
         return "led-online";
       case "model_missing":
+      case "load_error":
         return "led-warn";
       case "bypassed":
         return "led-offline";
@@ -298,6 +322,12 @@ export function App() {
             <span className={`led ${denoiserLedClass()}`} />
             {denoiserLabel()}
           </span>
+          {snapshot?.loopback_active && (
+            <span className="aero-pill">
+              <span className="led led-warn" />
+              Loopback Self-Test
+            </span>
+          )}
         </div>
 
         <div className="aero-toolbar-group">
@@ -649,8 +679,15 @@ export function App() {
           devices={snapshot.devices}
           identityFingerprint={snapshot.identity_fingerprint}
           denoiserStatus={snapshot.denoiser_status}
+          models={snapshot.models}
+          loopbackActive={snapshot.loopback_active}
+          audioError={snapshot.audio_error}
+          telemetry={telemetry}
           hotkeyStatus={snapshot.hotkey_status}
           onRefreshDevices={handleRefreshDevices}
+          onDownloadModel={handleDownloadModel}
+          onDeleteModel={handleDeleteModel}
+          onToggleLoopback={handleToggleLoopback}
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}
         />
