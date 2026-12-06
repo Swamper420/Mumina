@@ -321,6 +321,11 @@ export function App() {
     setSnapshot(next);
   };
 
+  const handleSetMicTest = async (enabled: boolean, playback: boolean) => {
+    const next = await setLoopbackTest(enabled, playback);
+    setSnapshot(next);
+  };
+
   const handleJoinChannel = async (channelId: number) => {
     setError(null);
     try {
@@ -373,6 +378,15 @@ export function App() {
 
   const denoiserLabel = () => {
     if (!snapshot) return "Loading...";
+    const install = snapshot.model_auto_install;
+    if (install.kind === "installing" && snapshot.denoiser_status.kind !== "dpdf_net_active") {
+      return install.source === "bundled"
+        ? "DPDFNet: Installing bundled model..."
+        : `DPDFNet: Downloading model (${(install.expected_size_bytes / (1024 * 1024)).toFixed(1)} MB)...`;
+    }
+    if (install.kind === "failed" && snapshot.denoiser_status.kind === "model_missing") {
+      return "DPDFNet: Model install failed (see Settings)";
+    }
     switch (snapshot.denoiser_status.kind) {
       case "bypassed":
         return "Denoiser: Bypass";
@@ -866,6 +880,9 @@ export function App() {
           denoiserStatus={snapshot.denoiser_status}
           models={snapshot.models}
           loopbackActive={snapshot.loopback_active}
+          loopbackPlayback={snapshot.loopback_playback}
+          voiceActive={snapshot.current_channel_id !== null}
+          modelAutoInstall={snapshot.model_auto_install}
           audioError={snapshot.audio_error}
           telemetry={telemetry}
           hotkeyStatus={snapshot.hotkey_status}
@@ -873,6 +890,7 @@ export function App() {
           onDownloadModel={handleDownloadModel}
           onDeleteModel={handleDeleteModel}
           onToggleLoopback={handleToggleLoopback}
+          onSetMicTest={handleSetMicTest}
           onIdentityImported={(next) => setSnapshot(next)}
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}

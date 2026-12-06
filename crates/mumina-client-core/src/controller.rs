@@ -40,6 +40,8 @@ use crate::settings::{
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
+mod model_install;
+
 /// Peer view DTO exposed to the UI channel tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerView {
@@ -73,10 +75,40 @@ pub struct ClientSnapshot {
     pub denoiser_status: DenoiserStatus,
     pub models: Vec<ModelInstallStatus>,
     pub loopback_active: bool,
+    /// Whether the active loopback test plays the mic back (false = silent level monitor).
+    pub loopback_playback: bool,
+    pub model_auto_install: ModelAutoInstallState,
     pub hotkey_status: HotkeyBackendStatus,
     pub settings: ClientSettings,
     pub devices: AudioDeviceInventory,
     pub audio_error: Option<String>,
+}
+
+/// Where an automatic DPDFNet model install is sourcing its weights from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelInstallSource {
+    /// Weights shipped inside the desktop installer (copied + SHA-256 verified).
+    Bundled,
+    /// SHA-256-verified download from the URL pinned in `models/manifest.json`.
+    Download,
+}
+
+/// Background auto-install state of the selected DPDFNet model, surfaced to the UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelAutoInstallState {
+    #[default]
+    Idle,
+    Installing {
+        model_id: String,
+        source: ModelInstallSource,
+        expected_size_bytes: u64,
+    },
+    Failed {
+        model_id: String,
+        reason: String,
+    },
 }
 
 /// Request parameters for connecting to a Mumina server.
@@ -275,7 +307,11 @@ struct ControllerState {
     devices: AudioDeviceInventory,
     models: Vec<ModelInstallStatus>,
     loopback_active: bool,
+    loopback_playback: bool,
     loopback_task: Option<JoinHandle<()>>,
+    bundled_models_dir: Option<PathBuf>,
+    model_auto_install_enabled: bool,
+    model_auto_install: ModelAutoInstallState,
     local_speaking: bool,
     speaking_senders: Vec<SessionId>,
     last_telemetry: Arc<std::sync::Mutex<VoiceTelemetry>>,
@@ -302,6 +338,15 @@ impl ControllerState {
         self.loopback_active = false;
         self.local_speaking = false;
         self.speaking_senders.clear();
+    }
+
+    /// Re-enable loopback on a freshly (re)started engine, preserving the playback mode.
+    fn resume_loopback(&mut self) {
+        if let Some(audio) = &self.audio {
+            audio.set_loopback_enabled(true);
+            audio.set_loopback_playback(self.loopback_playback);
+            self.loopback_active = true;
+        }
     }
 
     async fn build_snapshot(&self) -> ClientSnapshot {
@@ -364,6 +409,8 @@ impl ControllerState {
             denoiser_status,
             models: self.models.clone(),
             loopback_active: self.loopback_active,
+            loopback_playback: self.loopback_playback,
+            model_auto_install: self.model_auto_install.clone(),
             hotkey_status: self.hotkey.status(),
             settings,
             devices: self.devices.clone(),
@@ -454,7 +501,11 @@ impl ClientController {
             devices,
             models,
             loopback_active: false,
+            loopback_playback: true,
             loopback_task: None,
+            bundled_models_dir: None,
+            model_auto_install_enabled: false,
+            model_auto_install: ModelAutoInstallState::Idle,
             local_speaking: false,
             speaking_senders: Vec::new(),
             last_telemetry: Arc::new(std::sync::Mutex::new(VoiceTelemetry::default())),
@@ -957,7 +1008,7 @@ impl ClientController {
         &self,
         next: ClientSettings,
     ) -> Result<ClientSnapshot, ClientError> {
-        let snapshot = {
+        let (snapshot, model_recheck) = {
             let mut guard = self.state.write().await;
             let prev = guard.engine.settings().clone();
             let saved = guard.engine.update_settings(next)?;
@@ -972,6 +1023,17 @@ impl ClientController {
                 && let Err(msg) = guard.hotkey.set_keybind(&saved.ptt_hotkey)
             {
                 warn!("PTT keybind update rejected: {msg}");
+            }
+
+            let model_recheck = guard.model_auto_install_enabled
+                && model_install::model_settings_changed(&prev, &saved);
+            if model_recheck
+                && matches!(
+                    guard.model_auto_install,
+                    ModelAutoInstallState::Failed { .. }
+                )
+            {
+                guard.model_auto_install = ModelAutoInstallState::Idle;
             }
 
             let needs_audio_restart = prev.input_device_id != saved.input_device_id
@@ -999,9 +1061,8 @@ impl ClientController {
                     let keep_loopback = guard.loopback_active;
                     guard.stop_audio();
                     Self::start_audio_locked(&mut guard, session);
-                    if keep_loopback && let Some(audio) = &guard.audio {
-                        audio.set_loopback_enabled(true);
-                        guard.loopback_active = true;
+                    if keep_loopback {
+                        guard.resume_loopback();
                     }
                 } else if let Some(audio) = &guard.audio {
                     audio.apply_live_params(live_params_from_settings(&saved));
@@ -1015,12 +1076,15 @@ impl ClientController {
                 }
             }
 
-            guard.build_snapshot().await
+            (guard.build_snapshot().await, model_recheck)
         };
 
         let _ = self
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        if model_recheck {
+            self.spawn_model_auto_install();
+        }
         Ok(snapshot)
     }
 
@@ -1041,48 +1105,6 @@ impl ClientController {
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snap)));
         models
-    }
-
-    pub async fn download_model(&self, model_id: String) -> Result<ClientSnapshot, ClientError> {
-        let manager = {
-            let guard = self.state.read().await;
-            guard.engine.model_manager()
-        };
-        manager.download_model(&model_id).await?;
-        let mgr_refresh = manager.clone();
-        let models = tokio::task::spawn_blocking(move || mgr_refresh.list_models())
-            .await
-            .unwrap_or_default();
-
-        let snapshot = {
-            let mut guard = self.state.write().await;
-            guard.models = models;
-            let active_model_matches = guard.engine.settings().dpdfnet_model == model_id
-                && guard.engine.settings().noise_suppression_enabled
-                && guard.engine.settings().denoiser_backend == DenoiserBackend::DpdfNet;
-            if active_model_matches {
-                if guard.current_channel_id.is_some()
-                    && let Some(session) = guard.session.clone()
-                {
-                    let keep_loopback = guard.loopback_active;
-                    guard.stop_audio();
-                    Self::start_audio_locked(&mut guard, session);
-                    if keep_loopback && let Some(audio) = &guard.audio {
-                        audio.set_loopback_enabled(true);
-                        guard.loopback_active = true;
-                    }
-                } else if guard.loopback_active {
-                    guard.stop_audio();
-                    self.start_loopback_locked(&mut guard);
-                }
-            }
-            guard.build_snapshot().await
-        };
-
-        let _ = self
-            .events_tx
-            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
-        Ok(snapshot)
     }
 
     pub async fn delete_model(&self, model_id: String) -> Result<ClientSnapshot, ClientError> {
@@ -1109,9 +1131,8 @@ impl ClientController {
                     let keep_loopback = guard.loopback_active;
                     guard.stop_audio();
                     Self::start_audio_locked(&mut guard, session);
-                    if keep_loopback && let Some(audio) = &guard.audio {
-                        audio.set_loopback_enabled(true);
-                        guard.loopback_active = true;
+                    if keep_loopback {
+                        guard.resume_loopback();
                     }
                 } else if guard.loopback_active {
                     guard.stop_audio();
@@ -1128,15 +1149,28 @@ impl ClientController {
     }
 
     pub async fn set_loopback_test(&self, enabled: bool) -> Result<ClientSnapshot, ClientError> {
+        self.set_mic_test(enabled, true).await
+    }
+
+    /// Start/stop the local mic self-test. With `playback == false` the capture pipeline and
+    /// level meters run without playing the mic back (VAD calibration through speakers).
+    /// Self-test audio is never transmitted to the channel.
+    pub async fn set_mic_test(
+        &self,
+        enabled: bool,
+        playback: bool,
+    ) -> Result<ClientSnapshot, ClientError> {
         let mut start_err: Option<String> = None;
         let snapshot = {
             let mut guard = self.state.write().await;
             if enabled {
-                if guard.current_channel_id.is_some()
+                guard.loopback_playback = playback;
+                if guard.loopback_active
                     && let Some(audio) = &guard.audio
                 {
-                    audio.set_loopback_enabled(true);
-                    guard.loopback_active = true;
+                    audio.set_loopback_playback(playback);
+                } else if guard.current_channel_id.is_some() && guard.audio.is_some() {
+                    guard.resume_loopback();
                 } else {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
@@ -1169,6 +1203,14 @@ impl ClientController {
     }
 
     fn start_loopback_locked(&self, guard: &mut ControllerState) {
+        Self::start_loopback_with(&self.state, &self.events_tx, guard);
+    }
+
+    fn start_loopback_with(
+        state: &Arc<RwLock<ControllerState>>,
+        events_tx: &broadcast::Sender<ControllerEvent>,
+        guard: &mut ControllerState,
+    ) {
         let settings = guard.engine.settings();
         let manager = guard.engine.model_manager();
         let cfg = audio_config_from_settings(settings, &manager);
@@ -1176,12 +1218,13 @@ impl ClientController {
             Ok(audio) => {
                 audio.set_muted(guard.self_muted);
                 audio.set_deafened(guard.self_deafened);
+                audio.set_loopback_playback(guard.loopback_playback);
                 guard.audio = Some(audio);
                 guard.audio_error = None;
                 guard.loopback_active = true;
 
-                let state_tick = Arc::clone(&self.state);
-                let tx_tick = self.events_tx.clone();
+                let state_tick = Arc::clone(state);
+                let tx_tick = events_tx.clone();
                 let last_telemetry = Arc::clone(&guard.last_telemetry);
                 guard.loopback_task = Some(tokio::spawn(async move {
                     let mut interval = tokio::time::interval(Duration::from_millis(60));

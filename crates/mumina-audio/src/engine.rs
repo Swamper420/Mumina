@@ -156,6 +156,9 @@ struct SharedAudioState {
     denoiser_wet_mix_pct: AtomicU8,
     denoiser_dirty: AtomicBool,
     loopback_enabled: AtomicBool,
+    /// When false, loopback still runs the full capture pipeline (meters) but does not play
+    /// the mic back, so level checks/VAD calibration through speakers cannot feed back.
+    loopback_playback: AtomicBool,
     local_speaking: AtomicBool,
     input_level_db_x10: AtomicI32,
     input_peak_db_x10: AtomicI32,
@@ -189,6 +192,7 @@ impl SharedAudioState {
             denoiser_wet_mix_pct: AtomicU8::new(cfg.denoiser.wet_mix_pct.min(100)),
             denoiser_dirty: AtomicBool::new(false),
             loopback_enabled: AtomicBool::new(loopback_enabled),
+            loopback_playback: AtomicBool::new(true),
             local_speaking: AtomicBool::new(false),
             input_level_db_x10: AtomicI32::new(-1000),
             input_peak_db_x10: AtomicI32::new(-1000),
@@ -352,6 +356,21 @@ impl AudioEngine {
         if !enabled && let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::RemoveSender(0));
         }
+    }
+
+    /// Enable or disable playing the loopback signal back to the output device.
+    pub fn set_loopback_playback(&self, playback: bool) {
+        self.shared
+            .loopback_playback
+            .store(playback, Ordering::Release);
+        if !playback && let Some(tx) = &self.playback_tx {
+            let _ = tx.try_send(PlaybackCommand::RemoveSender(0));
+        }
+    }
+
+    #[must_use]
+    pub fn loopback_playback(&self) -> bool {
+        self.shared.loopback_playback.load(Ordering::Relaxed)
     }
 
     pub fn apply_live_params(&self, params: LiveAudioParams) {
@@ -971,17 +990,20 @@ fn run_capture_thread(
                     .store(outcome.speaking && !muted, Ordering::Relaxed);
                 if let Some(encoded) = outcome.encoded {
                     if loopback {
-                        let _ = loopback_tx.try_send(PlaybackCommand::PushPacket {
-                            sender_id: 0,
-                            packet: JitterPacket {
-                                seq: encoded.seq,
-                                timestamp: encoded.timestamp,
-                                flags: encoded.flags,
-                                payload: encoded.opus_payload.clone(),
-                            },
-                        });
-                    }
-                    if let Some(tx) = &encoded_tx {
+                        // Self-test frames stay local: the gate is forced open in loopback,
+                        // so forwarding them would broadcast an open mic to the channel.
+                        if shared.loopback_playback.load(Ordering::Relaxed) {
+                            let _ = loopback_tx.try_send(PlaybackCommand::PushPacket {
+                                sender_id: 0,
+                                packet: JitterPacket {
+                                    seq: encoded.seq,
+                                    timestamp: encoded.timestamp,
+                                    flags: encoded.flags,
+                                    payload: encoded.opus_payload,
+                                },
+                            });
+                        }
+                    } else if let Some(tx) = &encoded_tx {
                         let _ = tx.try_send(encoded);
                     }
                 }

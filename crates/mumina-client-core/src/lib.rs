@@ -10,6 +10,7 @@ pub mod hotkeys;
 pub mod models;
 pub mod session;
 pub mod settings;
+pub mod vad_calibration;
 
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,8 @@ pub use chat::{
 };
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
-    ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
+    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VoiceTelemetry,
+    parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
@@ -33,8 +35,11 @@ pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::AttachmentMetaDto;
 pub use session::{ChatHistoryPageRaw, ClientSession, ConnectParams, SessionEvent};
 pub use settings::{
-    ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
-    VoiceActivationMode,
+    ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, OpusFrameDurationMs,
+    SETTINGS_SCHEMA_VERSION, ServerBookmark, VoiceActivationMode,
+};
+pub use vad_calibration::{
+    MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,
 };
 
 #[derive(Debug, Error)]

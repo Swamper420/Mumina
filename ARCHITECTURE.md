@@ -156,7 +156,7 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
    ├── 2. Input Gain + Optional High-Pass Filter (80 Hz)
    ├── 3. Noise Suppressor (Denoiser trait: DPDFNet 48kHz / Bypass)
    ├── 4. Voice Gate: Push-to-Talk (global hotkey) OR VAD (open/close dB hysteresis + hold/release ms)
-   └── 5. Opus Encoder (48 kHz mono, 20ms default; configurable 10/20/40ms, bitrate, FEC, DTX)
+   └── 5. Opus Encoder (48 kHz mono, 20ms + 128 kbps (max) default; configurable 10/20/40ms, 16–128 kbps, FEC, DTX)
    │  (bounded crossbeam/tokio channel)
    ▼
 [mumina-net QUIC Datagram Sender]
@@ -196,6 +196,7 @@ pub trait Denoiser: Send {
   2. `DpdfNetDenoiser`: Targets [`suyash-singh101/fast-dpdfnet`](https://github.com/suyash-singh101/fast-dpdfnet) (or ONNX Runtime via `ort` loading official [`Ceva-IP/DPDFNet`](https://github.com/ceva-ip/DPDFNet) streaming models such as `dpdfnet2_48khz_hr.onnx` as default, with `dpdfnet8_48khz_hr` / 16 kHz options selectable in Advanced Settings).
 - **Frame Alignment:** DPDFNet uses a **10 ms hop (480 samples @ 48 kHz)**; Opus defaults to **20 ms frames (960 samples)**. The DSP worker runs 2× 10 ms DPDFNet hops per 20 ms Opus packet cleanly with zero extra framing delay beyond DPDFNet's inherent STFT overlap (~20–30 ms).
 - **Performance Budget:** Single client stream inference must average **< 4 ms per 10 ms hop** (RTF < 0.4) on a mid-range desktop CPU. Model weights are never committed to Git; `models/manifest.json` tracks URLs and SHA-256 checksums, and weights are downloaded/verified into the app data directory (or bundled in release installers).
+- **Model Auto-Install:** The desktop host opts in via `ClientController::enable_model_auto_install(<resources>/models)` (headless tests never touch the network). When DPDFNet is enabled and the selected model is not installed and verified, the controller first copies installer-bundled weights (release CI fetches `dpdfnet2_48khz_hr` from the manifest URL and checks its SHA-256 before bundling). If no bundled copy exists, it downloads from the pinned manifest URL, provided `ClientSettings::auto_install_models` is on (the default). Each path re-verifies size + SHA-256 before an atomic rename, and progress/failure is surfaced as `ClientSnapshot::model_auto_install`.
 
 ### 6.3 Push-to-Talk (PTT) Cross-Platform Abstraction
 Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mumina-client-core` defines a `HotkeyBackend` trait with platform implementations:
@@ -243,23 +244,24 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + per-user right-click volume slider; Text channels with unread badge).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
-  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
+  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video (`mp4`/`webm`/`ogg`/`mov` when the WebView reports `canPlayType` support; decrypted on demand into a revocable `blob:` URL, CSP `media-src 'self' blob:`), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode
-Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities.
+Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. The file carries `schema_version` (currently `2`); `ClientSettings::migrate()` upgrades older files on load. It only changes values the user never customised: v1→v2 moves the old 48 kbps default to 128 kbps.
 
 - **Basic Mode (Default):**
   - Server bookmarks & display nickname
   - Input & Output audio devices + Input/Output volume sliders
-  - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider)
-  - Noise Suppression: On / Off (DPDFNet)
+  - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)
+  - Noise Suppression: On / Off (DPDFNet) + "Automatically download the noise-cancellation model" (`auto_install_models`)
   - Desktop notifications & sound cues (join/leave/PTT beep)
   - Prominent **"Advanced Mode"** checkbox in settings footer/header
 - **Advanced Mode (Unlocked):**
   - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet).
   - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
-  - **Voice Activation (VAD) & PTT:** Open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
-  - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle.
+  - **Voice Activation (VAD) & PTT:** VAD threshold helper, open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
+  - **VAD Threshold Helper** (`VadHelper.tsx`): live post-DPDFNet RMS meter (the VAD's input signal) over static ignored/hold/transmit zones. The open/close markers can be dragged. A "Would transmit" LED mirrors `VadGate` hysteresis + hold against the *unsaved* draft values. **Auto-Calibrate** samples 3 s of silence and then 4 s of speech; `mumina_client_core::suggest_vad_thresholds` (IPC `suggest_vad_thresholds`) derives the thresholds from the noise p90 / speech p75 levels. The helper uses a silent mic monitor (`set_loopback_test { playback: false }`, i.e. `ClientController::set_mic_test`) so it never plays the mic through speakers. Mic self-test audio is never transmitted to the channel.
+  - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`, default 128), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle.
   - **Network & Telemetry:** QUIC keepalive, max datagram size, reconnect backoff, live stats overlay (RTT, jitter, packet loss %, tx/rx kbps, active talkers).
   - **Identity & Security:** Ed25519 fingerprint viewer, export/import `identity.key`, TOFU pinned server certificate manager (view/revoke).
   - **Diagnostics & Logs:** Log level (`error/warn/info/debug/trace`), open log folder, export diagnostic bundle (redacted).

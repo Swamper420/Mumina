@@ -14,6 +14,7 @@ export interface ServerBookmark {
 }
 
 export interface ClientSettings {
+  schema_version: number;
   // Basic
   nickname: string;
   advanced_mode: boolean;
@@ -25,6 +26,7 @@ export interface ClientSettings {
   ptt_hotkey: string;
   vad_sensitivity_db: number;
   noise_suppression_enabled: boolean;
+  auto_install_models: boolean;
   desktop_notifications: boolean;
   sound_cues: boolean;
   bookmarks: ServerBookmark[];
@@ -106,6 +108,28 @@ export interface ModelInstallStatus {
   sha256: string | null;
 }
 
+export type ModelInstallSource = "bundled" | "download";
+
+export type ModelAutoInstallState =
+  | { kind: "idle" }
+  | {
+      kind: "installing";
+      model_id: string;
+      source: ModelInstallSource;
+      expected_size_bytes: number;
+    }
+  | { kind: "failed"; model_id: string; reason: string };
+
+export type VadCalibrationQuality = "good" | "low_separation" | "no_speech_detected";
+
+export interface VadCalibrationResult {
+  noise_floor_db: number;
+  speech_level_db: number;
+  open_threshold_db: number;
+  close_threshold_db: number;
+  quality: VadCalibrationQuality;
+}
+
 export type HotkeyBackendStatus =
   | { kind: "active"; backend: string }
   | { kind: "fallback_window_focus"; reason: string }
@@ -147,6 +171,8 @@ export interface ClientSnapshot {
   denoiser_status: DenoiserStatus;
   models: ModelInstallStatus[];
   loopback_active: boolean;
+  loopback_playback: boolean;
+  model_auto_install: ModelAutoInstallState;
   hotkey_status: HotkeyBackendStatus;
   settings: ClientSettings;
   devices: AudioDeviceInventory;

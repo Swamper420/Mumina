@@ -134,8 +134,31 @@ jobs:
           unzip -q -o ort.nupkg '${{ matrix.ort_native }}'
           mkdir -p apps/desktop/src-tauri/ort-runtime
           cp '${{ matrix.ort_native }}' 'apps/desktop/src-tauri/ort-runtime/${{ matrix.ort_target }}'
-          printf '{"bundle":{"resources":{"ort-runtime/%s":"%s"}}}\n' \
-            '${{ matrix.ort_target }}' '${{ matrix.ort_target }}' > apps/desktop/src-tauri/ort-bundle.conf.json
+
+      # Ship the default DPDFNet weights inside the installer so noise cancellation works
+      # offline on first launch. URL + SHA-256 come from models/manifest.json (never committed
+      # to Git); the client re-verifies the checksum before installing into its app data dir.
+      - name: Fetch default DPDFNet model (manifest SHA-256 pinned)
+        run: |
+          MODEL_ID=dpdfnet2_48khz_hr
+          read -r MODEL_FILE MODEL_URL MODEL_SHA < <(node -e '
+            const m = require("./models/manifest.json").models.find((e) => e.id === process.argv[1]);
+            if (!m || !m.sha256) { console.error("model missing from manifest"); process.exit(1); }
+            console.log(m.filename, m.download_url, m.sha256);
+          ' "$MODEL_ID")
+          mkdir -p apps/desktop/src-tauri/bundled-models
+          curl -sSfL -o "apps/desktop/src-tauri/bundled-models/${MODEL_FILE}" "$MODEL_URL"
+          echo "${MODEL_SHA}  apps/desktop/src-tauri/bundled-models/${MODEL_FILE}" | sha256sum -c -
+          node -e '
+            const [ortTarget, modelFile] = process.argv.slice(1);
+            const resources = {};
+            resources[`ort-runtime/${ortTarget}`] = ortTarget;
+            resources[`bundled-models/${modelFile}`] = `models/${modelFile}`;
+            require("fs").writeFileSync(
+              "apps/desktop/src-tauri/ort-bundle.conf.json",
+              JSON.stringify({ bundle: { resources } }) + "\n",
+            );
+          ' '${{ matrix.ort_target }}' "$MODEL_FILE"
           cat apps/desktop/src-tauri/ort-bundle.conf.json
 
       - name: Build Tauri desktop bundles

@@ -64,7 +64,7 @@ impl Default for OpusConfig {
     fn default() -> Self {
         Self {
             frame_duration: OpusFrameDuration::Ms20,
-            bitrate_kbps: 48,
+            bitrate_kbps: 128,
             vbr: true,
             inband_fec: true,
             expected_packet_loss_pct: 5,

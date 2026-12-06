@@ -17,6 +17,7 @@ import type {
   SavedMediaInfo,
   UploadMediaRequest,
   VoiceTelemetry,
+  VadCalibrationResult,
 } from "./types";
 
 function isTauriRuntime(): boolean {
@@ -24,6 +25,7 @@ function isTauriRuntime(): boolean {
 }
 
 const FALLBACK_SETTINGS: ClientSettings = {
+  schema_version: 2,
   nickname: "Guest",
   advanced_mode: false,
   input_device_id: null,
@@ -34,6 +36,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
   ptt_hotkey: "ControlLeft",
   vad_sensitivity_db: -38,
   noise_suppression_enabled: true,
+  auto_install_models: true,
   desktop_notifications: true,
   sound_cues: true,
   bookmarks: [
@@ -61,7 +64,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
   ptt_release_delay_ms: 120,
   linux_hotkey_mode: "auto",
   opus_frame_duration: "ms20",
-  opus_bitrate_kbps: 48,
+  opus_bitrate_kbps: 128,
   opus_vbr: true,
   opus_inband_fec: true,
   opus_expected_packet_loss_pct: 5,
@@ -131,6 +134,8 @@ let browserPreviewSnapshot: ClientSnapshot = {
     },
   ],
   loopback_active: false,
+  loopback_playback: true,
+  model_auto_install: { kind: "idle" },
   hotkey_status: {
     kind: "fallback_window_focus",
     reason: "Browser preview mode",
@@ -265,12 +270,33 @@ export async function deleteModel(modelId: string): Promise<ClientSnapshot> {
   return browserPreviewSnapshot;
 }
 
-export async function setLoopbackTest(enabled: boolean): Promise<ClientSnapshot> {
+/** Start/stop the mic self-test. `playback = false` meters the mic silently (VAD calibration). */
+export async function setLoopbackTest(
+  enabled: boolean,
+  playback = true
+): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<ClientSnapshot>("set_loopback_test", { enabled });
+    return invoke<ClientSnapshot>("set_loopback_test", { enabled, playback });
   }
-  browserPreviewSnapshot = { ...browserPreviewSnapshot, loopback_active: enabled };
+  browserPreviewSnapshot = {
+    ...browserPreviewSnapshot,
+    loopback_active: enabled,
+    loopback_playback: playback,
+  };
   return browserPreviewSnapshot;
+}
+
+export async function suggestVadThresholds(
+  noiseLevelsDb: number[],
+  speechLevelsDb: number[]
+): Promise<VadCalibrationResult> {
+  if (isTauriRuntime()) {
+    return invoke<VadCalibrationResult>("suggest_vad_thresholds", {
+      noiseLevelsDb,
+      speechLevelsDb,
+    });
+  }
+  throw new Error("Tauri runtime required for VAD calibration");
 }
 
 export async function subscribeState(

@@ -106,8 +106,10 @@ pub fn guess_mime_from_filename(filename: &str) -> String {
         Some("mp3") => "audio/mpeg",
         Some("ogg") => "audio/ogg",
         Some("wav") => "audio/wav",
-        Some("mp4") => "video/mp4",
+        Some("mp4") | Some("m4v") => "video/mp4",
         Some("webm") => "video/webm",
+        Some("ogv") => "video/ogg",
+        Some("mov") => "video/quicktime",
         _ => "application/octet-stream",
     }
     .to_string()

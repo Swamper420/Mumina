@@ -7,6 +7,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
 
+/// Highest Opus voice bitrate the client exposes (and the default). Mono 48 kHz voice is
+/// transparent here, and a 40 ms frame (~640 bytes) still fits the default 1200-byte datagram.
+pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
+
+/// Current on-disk settings schema version. Bump when a default changes and old files need a
+/// one-time migration in [`ClientSettings::migrate`].
+pub const SETTINGS_SCHEMA_VERSION: u32 = 2;
+
+/// Settings files written before `schema_version` existed are treated as version 1.
+const fn legacy_schema_version() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceActivationMode {
@@ -50,6 +63,9 @@ pub struct ServerBookmark {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClientSettings {
+    #[serde(default = "legacy_schema_version")]
+    pub schema_version: u32,
+
     // --- Basic Mode ---
     pub nickname: String,
     pub advanced_mode: bool,
@@ -61,6 +77,9 @@ pub struct ClientSettings {
     pub ptt_hotkey: String,
     pub vad_sensitivity_db: f32,
     pub noise_suppression_enabled: bool,
+    /// Install the selected DPDFNet model automatically (bundled copy first, then a
+    /// SHA-256-verified download) when it is missing.
+    pub auto_install_models: bool,
     pub desktop_notifications: bool,
     pub sound_cues: bool,
     pub bookmarks: Vec<ServerBookmark>,
@@ -110,6 +129,7 @@ pub struct ClientSettings {
 impl Default for ClientSettings {
     fn default() -> Self {
         Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
             nickname: "Guest".to_string(),
             advanced_mode: false,
             input_device_id: None,
@@ -120,6 +140,7 @@ impl Default for ClientSettings {
             ptt_hotkey: "ControlLeft".to_string(),
             vad_sensitivity_db: -38.0,
             noise_suppression_enabled: true,
+            auto_install_models: true,
             desktop_notifications: true,
             sound_cues: true,
             bookmarks: vec![ServerBookmark {
@@ -145,7 +166,7 @@ impl Default for ClientSettings {
             ptt_release_delay_ms: 120,
             linux_hotkey_mode: LinuxHotkeyMode::Auto,
             opus_frame_duration: OpusFrameDurationMs::Ms20,
-            opus_bitrate_kbps: 48,
+            opus_bitrate_kbps: MAX_OPUS_BITRATE_KBPS,
             opus_vbr: true,
             opus_inband_fec: true,
             opus_expected_packet_loss_pct: 5,
@@ -163,6 +184,18 @@ impl Default for ClientSettings {
 }
 
 impl ClientSettings {
+    /// Upgrade settings written by an older client to the current schema, changing only
+    /// values the user never customised (i.e. values still equal to the old default).
+    pub fn migrate(&mut self) {
+        if self.schema_version < 2 {
+            // v1 defaulted to 48 kbps; v2 defaults to the highest quality voice bitrate.
+            if self.opus_bitrate_kbps == 48 {
+                self.opus_bitrate_kbps = MAX_OPUS_BITRATE_KBPS;
+            }
+        }
+        self.schema_version = SETTINGS_SCHEMA_VERSION;
+    }
+
     /// Clamp invariants so corrupted or out-of-range UI inputs stay safe.
     pub fn sanitize(&mut self) {
         self.nickname = self.nickname.trim().chars().take(32).collect();
@@ -205,7 +238,7 @@ impl ClientSettings {
         self.vad_release_ms = self.vad_release_ms.min(500);
         self.ptt_release_delay_ms = self.ptt_release_delay_ms.min(1000);
 
-        self.opus_bitrate_kbps = self.opus_bitrate_kbps.clamp(16, 128);
+        self.opus_bitrate_kbps = self.opus_bitrate_kbps.clamp(16, MAX_OPUS_BITRATE_KBPS);
         self.opus_expected_packet_loss_pct = self.opus_expected_packet_loss_pct.min(50);
         self.jitter_min_ms = self.jitter_min_ms.clamp(10, 120);
         self.jitter_max_ms = self.jitter_max_ms.clamp(self.jitter_min_ms, 500);
@@ -230,6 +263,7 @@ impl ClientSettings {
         }
         let raw = fs::read_to_string(path)?;
         let mut settings: Self = toml::from_str(&raw)?;
+        settings.migrate();
         settings.sanitize();
         Ok(settings)
     }
@@ -241,5 +275,52 @@ impl ClientSettings {
         let rendered = toml::to_string_pretty(self)?;
         fs::write(path, rendered)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_path(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("mumina-settings-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir.join("settings.toml")
+    }
+
+    #[test]
+    fn default_uses_highest_opus_bitrate() {
+        let s = ClientSettings::default();
+        assert_eq!(s.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
+        assert_eq!(s.schema_version, SETTINGS_SCHEMA_VERSION);
+        assert!(s.auto_install_models);
+    }
+
+    #[test]
+    fn legacy_file_with_old_default_bitrate_is_migrated() {
+        let path = settings_path("legacy-default");
+        fs::write(&path, "nickname = \"Old\"\nopus_bitrate_kbps = 48\n").expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(loaded.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
+        assert_eq!(loaded.schema_version, SETTINGS_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn legacy_file_with_custom_bitrate_is_preserved() {
+        let path = settings_path("legacy-custom");
+        fs::write(&path, "opus_bitrate_kbps = 64\n").expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(loaded.opus_bitrate_kbps, 64);
+    }
+
+    #[test]
+    fn current_schema_file_keeps_explicit_48_kbps() {
+        let path = settings_path("current-48");
+        let raw = format!("schema_version = {SETTINGS_SCHEMA_VERSION}\nopus_bitrate_kbps = 48\n");
+        fs::write(&path, raw).expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(loaded.opus_bitrate_kbps, 48);
     }
 }

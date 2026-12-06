@@ -15,10 +15,12 @@ use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
     ConnectRequest, ConnectResult, ControllerEvent, DiagnosticBundleInfo, ModelInstallStatus,
-    ParsedInviteUri, SavedMediaInfo, parse_invite_uri as core_parse_invite_uri,
+    ParsedInviteUri, SavedMediaInfo, VadCalibrationResult,
+    parse_invite_uri as core_parse_invite_uri,
+    suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -221,16 +223,26 @@ async fn delete_model(
         .map_err(|e| e.to_string())
 }
 
+/// `playback = false` runs the mic meters without playing the mic back (VAD calibration).
 #[tauri::command]
 async fn set_loopback_test(
     state: State<'_, AppState>,
     enabled: bool,
+    playback: Option<bool>,
 ) -> Result<ClientSnapshot, String> {
     state
         .controller
-        .set_loopback_test(enabled)
+        .set_mic_test(enabled, playback.unwrap_or(true))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn suggest_vad_thresholds(
+    noise_levels_db: Vec<f32>,
+    speech_levels_db: Vec<f32>,
+) -> Result<VadCalibrationResult, String> {
+    core_suggest_vad_thresholds(&noise_levels_db, &speech_levels_db).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -424,6 +436,7 @@ fn main() {
         .init();
 
     let event_controller = Arc::clone(&controller);
+    let install_controller = Arc::clone(&controller);
 
     tauri::Builder::default()
         .manage(AppState {
@@ -431,6 +444,15 @@ fn main() {
             log_reload,
         })
         .setup(move |app| {
+            // Release bundles ship SHA-256-pinned DPDFNet weights under `<resources>/models`;
+            // otherwise the controller falls back to a verified download (if enabled).
+            let bundled_models_dir = app.path().resource_dir().ok().map(|d| d.join("models"));
+            tauri::async_runtime::spawn(async move {
+                install_controller
+                    .enable_model_auto_install(bundled_models_dir)
+                    .await;
+            });
+
             let app_handle = app.handle().clone();
             let mut rx = event_controller.subscribe_events();
             tauri::async_runtime::spawn(async move {
@@ -478,6 +500,7 @@ fn main() {
             download_model,
             delete_model,
             set_loopback_test,
+            suggest_vad_thresholds,
             fetch_chat_history,
             send_chat_message,
             edit_chat_message,

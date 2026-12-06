@@ -1,6 +1,7 @@
 //! DPDFNet model storage, download, and SHA-256 verification manager.
 
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -162,6 +163,35 @@ impl ModelManager {
         Ok(self.status_for_entry(entry))
     }
 
+    /// Whether the manifest entry for `model_id` is installed with a matching SHA-256.
+    #[must_use]
+    pub fn is_verified(&self, model_id: &str) -> bool {
+        find_model(model_id).is_some_and(|entry| self.status_for_entry(entry).verified)
+    }
+
+    /// Install a model from a local copy (e.g. weights bundled with the desktop installer),
+    /// verifying size and SHA-256 against `models/manifest.json` before atomically moving it
+    /// into place. Blocking: call from `spawn_blocking`.
+    pub fn install_from_file(
+        &self,
+        model_id: &str,
+        source: &Path,
+    ) -> Result<ModelInstallStatus, ClientError> {
+        let entry = find_model(model_id)
+            .ok_or_else(|| ClientError::InvalidInput(format!("unknown model '{model_id}'")))?;
+        let expected_sha = entry.sha256.as_deref().ok_or_else(|| {
+            ClientError::InvalidInput(format!("model '{model_id}' has no pinned SHA-256"))
+        })?;
+        install_verified_copy(
+            source,
+            &self.models_dir,
+            &entry.filename,
+            expected_sha,
+            entry.size_bytes,
+        )?;
+        Ok(self.status_for_entry(entry))
+    }
+
     /// Delete an installed model file from disk.
     pub fn delete_model(&self, model_id: &str) -> Result<ModelInstallStatus, ClientError> {
         let entry = find_model(model_id)
@@ -171,5 +201,117 @@ impl ModelManager {
             fs::remove_file(&dest)?;
         }
         Ok(self.status_for_entry(entry))
+    }
+}
+
+/// Stream `source` into `<dest_dir>/<filename>.part` while hashing, then rename into place
+/// only if the SHA-256 (and, when non-zero, the byte size) match.
+fn install_verified_copy(
+    source: &Path,
+    dest_dir: &Path,
+    filename: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> Result<(), ClientError> {
+    fs::create_dir_all(dest_dir)?;
+    let dest = dest_dir.join(filename);
+    let tmp_dest = dest_dir.join(format!("{filename}.part"));
+
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::File::create(&tmp_dest)?;
+    let mut hasher = Sha256::new();
+    let mut total: u64 = 0;
+    let mut buf = vec![0_u8; 64 * 1024];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    output.flush()?;
+    drop(output);
+
+    let actual = hex::encode(hasher.finalize());
+    let mismatch = if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
+        Some(format!(
+            "SHA-256 mismatch for {filename}: expected {expected_sha256}, got {actual}"
+        ))
+    } else if expected_size > 0 && total != expected_size {
+        Some(format!(
+            "size mismatch for {filename}: expected {expected_size} bytes, got {total}"
+        ))
+    } else {
+        None
+    };
+    if let Some(reason) = mismatch {
+        let _ = fs::remove_file(&tmp_dest);
+        return Err(ClientError::InvalidInput(reason));
+    }
+
+    if dest.exists() {
+        fs::remove_file(&dest)?;
+    }
+    fs::rename(&tmp_dest, &dest)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mumina-models-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn verified_copy_installs_matching_file() {
+        let dir = temp_dir("copy-ok");
+        let src = dir.join("source.onnx");
+        let payload = b"fake model weights for checksum test";
+        fs::write(&src, payload).expect("write source");
+        let sha = hex::encode(Sha256::digest(payload));
+
+        let dest_dir = dir.join("models");
+        install_verified_copy(&src, &dest_dir, "m.onnx", &sha, payload.len() as u64)
+            .expect("install");
+        assert_eq!(fs::read(dest_dir.join("m.onnx")).expect("read"), payload);
+        assert!(!dest_dir.join("m.onnx.part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verified_copy_rejects_checksum_mismatch_without_leaving_files() {
+        let dir = temp_dir("copy-bad");
+        let src = dir.join("source.onnx");
+        fs::write(&src, b"tampered").expect("write source");
+
+        let dest_dir = dir.join("models");
+        let err = install_verified_copy(&src, &dest_dir, "m.onnx", &"0".repeat(64), 0)
+            .expect_err("must reject");
+        assert!(err.to_string().contains("SHA-256 mismatch"));
+        assert!(!dest_dir.join("m.onnx").exists());
+        assert!(!dest_dir.join("m.onnx.part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_from_file_rejects_wrong_bundled_weights() {
+        let dir = temp_dir("bundle-bad");
+        let src = dir.join("dpdfnet2_48khz_hr.onnx");
+        fs::write(&src, b"not the real model").expect("write source");
+        let manager = ModelManager::new(&dir);
+        assert!(
+            manager
+                .install_from_file("dpdfnet2_48khz_hr", &src)
+                .is_err()
+        );
+        assert!(!manager.is_verified("dpdfnet2_48khz_hr"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

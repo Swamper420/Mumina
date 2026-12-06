@@ -6,6 +6,7 @@ import {
   importIdentityKey,
   openLogFolder,
 } from "./ipc";
+import { VadHelper } from "./VadHelper";
 import type {
   AudioDeviceInventory,
   ClientSettings,
@@ -15,6 +16,7 @@ import type {
   DiagnosticBundleInfo,
   HotkeyBackendStatus,
   LinuxHotkeyMode,
+  ModelAutoInstallState,
   ModelInstallStatus,
   OpusFrameDurationMs,
   ServerBookmark,
@@ -49,6 +51,10 @@ interface SettingsDialogProps {
   denoiserStatus: DenoiserStatus;
   models: ModelInstallStatus[];
   loopbackActive: boolean;
+  loopbackPlayback: boolean;
+  /** Voice engine running in a channel (live levels without the mic self-test). */
+  voiceActive: boolean;
+  modelAutoInstall: ModelAutoInstallState;
   audioError: string | null;
   telemetry: VoiceTelemetry;
   hotkeyStatus: HotkeyBackendStatus;
@@ -56,6 +62,7 @@ interface SettingsDialogProps {
   onDownloadModel: (modelId: string) => Promise<void>;
   onDeleteModel: (modelId: string) => Promise<void>;
   onToggleLoopback: (enabled: boolean) => Promise<void>;
+  onSetMicTest: (enabled: boolean, playback: boolean) => Promise<void>;
   onIdentityImported: (snapshot: ClientSnapshot) => void;
   onSave: (next: ClientSettings) => Promise<void>;
   onClose: () => void;
@@ -68,6 +75,9 @@ export function SettingsDialog({
   denoiserStatus,
   models,
   loopbackActive,
+  loopbackPlayback,
+  voiceActive,
+  modelAutoInstall,
   audioError,
   telemetry,
   hotkeyStatus,
@@ -75,6 +85,7 @@ export function SettingsDialog({
   onDownloadModel,
   onDeleteModel,
   onToggleLoopback,
+  onSetMicTest,
   onIdentityImported,
   onSave,
   onClose,
@@ -263,6 +274,44 @@ export function SettingsDialog({
       ),
     }));
   };
+
+  const setVadThresholds = (openDb: number, closeDb: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      vad_sensitivity_db: openDb,
+      vad_open_threshold_db: openDb,
+      vad_close_threshold_db: Math.min(openDb, closeDb),
+    }));
+  };
+
+  const vadHelper = (
+    <VadHelper
+      openDb={draft.vad_open_threshold_db}
+      closeDb={draft.vad_close_threshold_db}
+      holdMs={draft.vad_hold_ms}
+      telemetry={telemetry}
+      levelsLive={loopbackActive || voiceActive}
+      micTestActive={loopbackActive}
+      micTestPlayback={loopbackPlayback}
+      onSetMicTest={onSetMicTest}
+      onThresholdsChange={setVadThresholds}
+    />
+  );
+
+  const autoInstallNote = (() => {
+    switch (modelAutoInstall.kind) {
+      case "idle":
+        return null;
+      case "installing":
+        return modelAutoInstall.source === "bundled"
+          ? `Installing bundled ${modelAutoInstall.model_id} weights (verifying SHA-256)...`
+          : `Downloading ${modelAutoInstall.model_id} (${formatMb(
+              modelAutoInstall.expected_size_bytes
+            )}, SHA-256 verified)...`;
+      case "failed":
+        return `Automatic install of ${modelAutoInstall.model_id} failed: ${modelAutoInstall.reason}`;
+    }
+  })();
 
   const setField = <K extends keyof ClientSettings>(
     key: K,
@@ -612,6 +661,8 @@ export function SettingsDialog({
                             }));
                           }}
                         />
+                        <span className="field-label">Threshold Helper</span>
+                        {vadHelper}
                       </>
                     )}
 
@@ -625,6 +676,16 @@ export function SettingsDialog({
                       Enable client-side DPDFNet noise suppression
                     </label>
 
+                    <span className="field-label" />
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.auto_install_models}
+                        onChange={(e) => setField("auto_install_models", e.target.checked)}
+                      />
+                      Automatically download the noise-cancellation model if missing
+                    </label>
+
                     <span className="field-label">Denoiser Status</span>
                     <div className="field-inline">
                       <span className="mono" style={{ flex: 1 }}>
@@ -635,7 +696,9 @@ export function SettingsDialog({
                         {denoiserStatus.kind === "load_error" &&
                           `Error: ${denoiserStatus.reason}`}
                       </span>
-                      {selectedModelInfo && !selectedModelInfo.installed && (
+                      {selectedModelInfo &&
+                        !selectedModelInfo.verified &&
+                        modelAutoInstall.kind !== "installing" && (
                         <button
                           type="button"
                           className="aero-btn aero-btn-primary"
@@ -644,10 +707,22 @@ export function SettingsDialog({
                         >
                           {busyModelId === selectedModelInfo.id
                             ? "Downloading..."
-                            : `Download (${formatMb(selectedModelInfo.expected_size_bytes)})`}
+                            : `${modelAutoInstall.kind === "failed" ? "Retry Download" : "Download"} (${formatMb(selectedModelInfo.expected_size_bytes)})`}
                         </button>
                       )}
                     </div>
+                    {autoInstallNote && (
+                      <>
+                        <span className="field-label" />
+                        <span
+                          className={
+                            modelAutoInstall.kind === "failed" ? "voice-audio-warn" : "mono"
+                          }
+                        >
+                          {autoInstallNote}
+                        </span>
+                      </>
+                    )}
 
                     <span className="field-label">Mic Loopback Self-Test</span>
                     <div className="field-inline">
@@ -870,6 +945,25 @@ export function SettingsDialog({
 
                 <div className="settings-group">
                   <h3 className="settings-group-title">Model Weights (SHA-256 Verified)</h3>
+                  <label className="checkbox-label" style={{ marginBottom: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.auto_install_models}
+                      onChange={(e) => setField("auto_install_models", e.target.checked)}
+                    />
+                    Auto-install the selected model (installer-bundled copy first, then a
+                    SHA-256-verified download from the pinned manifest URL)
+                  </label>
+                  {autoInstallNote && (
+                    <div
+                      className={
+                        modelAutoInstall.kind === "failed" ? "voice-audio-warn" : "mono"
+                      }
+                      style={{ marginBottom: 6 }}
+                    >
+                      {autoInstallNote}
+                    </div>
+                  )}
                   {models.map((m) => (
                     <div key={m.id} className="bookmark-row">
                       <div style={{ flex: 1 }}>
@@ -961,6 +1055,11 @@ export function SettingsDialog({
             )}
 
             {tab === "vad_ptt" && (
+              <>
+              <div className="settings-group">
+                <h3 className="settings-group-title">Voice Activation Threshold Helper</h3>
+                {vadHelper}
+              </div>
               <div className="settings-group">
                 <h3 className="settings-group-title">VAD Hysteresis &amp; Global Hotkeys</h3>
                 <div className="field-grid">
@@ -1056,6 +1155,7 @@ export function SettingsDialog({
                   </select>
                 </div>
               </div>
+              </>
             )}
 
             {tab === "opus_jitter" && (
@@ -1079,7 +1179,8 @@ export function SettingsDialog({
                   </select>
 
                   <label className="field-label" htmlFor="opus-br">
-                    Bitrate ({draft.opus_bitrate_kbps} kbps)
+                    Bitrate ({draft.opus_bitrate_kbps} kbps
+                    {draft.opus_bitrate_kbps === 128 ? ", maximum quality" : ""})
                   </label>
                   <input
                     id="opus-br"
