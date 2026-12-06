@@ -122,11 +122,22 @@ static void note_load_error(const char *what) {
     std::snprintf(g_load_err, sizeof(g_load_err), "%s: Win32 error %lu", what,
                   static_cast<unsigned long>(GetLastError()));
 }
-static LibHandle open_lib(const char *path) {
+static LibHandle open_lib(const char *raw_path) {
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR requires a fully qualified path with backslashes.
+    char path[1024];
+    std::snprintf(path, sizeof(path), "%s", raw_path);
+    for (char *p = path; *p; ++p) {
+        if (*p == '/') {
+            *p = '\\';
+        }
+    }
     HMODULE h = LoadLibraryExA(path, nullptr,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!h && GetLastError() != ERROR_MOD_NOT_FOUND) {
-        note_load_error(path);
+    if (!h) {
+        // 126 here means the file or one of its dependencies is missing; keep the first error.
+        if (g_load_err[0] == 0 || GetLastError() != ERROR_MOD_NOT_FOUND) {
+            note_load_error(path);
+        }
     }
     return h;
 }
