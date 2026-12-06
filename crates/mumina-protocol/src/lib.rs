@@ -21,6 +21,12 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024; // 1 MiB
 /// Maximum UTF-8 byte length of a single chat message body.
 pub const MAX_CHAT_BODY_BYTES: usize = 16 * 1024; // 16 KiB
 
+/// Maximum character length of a channel name.
+pub const MAX_CHANNEL_NAME_CHARS: usize = 48;
+
+/// Maximum character length of a channel description.
+pub const MAX_CHANNEL_DESCRIPTION_CHARS: usize = 200;
+
 /// Ephemeral per-connection numeric ID stamped on voice datagrams by the server.
 pub type SessionId = u16;
 
@@ -211,6 +217,26 @@ pub enum ControlMessage {
     },
     JoinChannel {
         channel_id: Option<ChannelId>,
+    },
+    CreateChannel {
+        name: String,
+        description: String,
+    },
+    UpdateChannel {
+        channel_id: ChannelId,
+        name: String,
+        description: String,
+    },
+    DeleteChannel {
+        channel_id: ChannelId,
+    },
+    ChannelCreated(ChannelInfo),
+    ChannelUpdated(ChannelInfo),
+    ChannelDeleted {
+        channel_id: ChannelId,
+    },
+    ControlError {
+        message: String,
     },
     VoiceStateUpdate {
         self_muted: bool,
@@ -517,5 +543,44 @@ mod tests {
         let dec_dl_resp: MediaDownloadResponse =
             decode_cbor_payload(&enc_dl_resp[4..]).expect("decode dl_resp");
         assert_eq!(dec_dl_resp, dl_resp);
+    }
+
+    #[test]
+    fn channel_crud_control_messages_round_trip() {
+        let msgs = [
+            ControlMessage::CreateChannel {
+                name: "Gaming".to_string(),
+                description: "Late night games".to_string(),
+            },
+            ControlMessage::UpdateChannel {
+                channel_id: 3,
+                name: "Gaming 2".to_string(),
+                description: "Updated".to_string(),
+            },
+            ControlMessage::DeleteChannel { channel_id: 3 },
+            ControlMessage::ChannelCreated(ChannelInfo {
+                id: 3,
+                name: "Gaming".to_string(),
+                description: "Late night games".to_string(),
+                is_default: false,
+            }),
+            ControlMessage::ChannelUpdated(ChannelInfo {
+                id: 3,
+                name: "Gaming 2".to_string(),
+                description: "Updated".to_string(),
+                is_default: false,
+            }),
+            ControlMessage::ChannelDeleted { channel_id: 3 },
+            ControlMessage::ControlError {
+                message: "permission denied".to_string(),
+            },
+        ];
+
+        for msg in msgs {
+            let encoded = encode_cbor_frame(&msg).expect("encode control msg");
+            let decoded: ControlMessage =
+                decode_cbor_payload(&encoded[4..]).expect("decode control msg");
+            assert_eq!(decoded, msg);
+        }
     }
 }

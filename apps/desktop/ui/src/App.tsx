@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChannelDialog, type ChannelDialogMode } from "./ChannelDialog";
 import { ChatPane } from "./ChatPane";
 import { ConnectDialog } from "./ConnectDialog";
+import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import {
+  createChannel,
+  deleteChannel,
   deleteModel,
   disconnectServer,
   downloadModel,
@@ -20,6 +24,7 @@ import {
   subscribeChatUpdated,
   subscribeState,
   subscribeTelemetry,
+  updateChannel,
   updateSettings,
 } from "./ipc";
 import { SettingsDialog } from "./SettingsDialog";
@@ -68,7 +73,8 @@ export function App() {
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [editingPeer, setEditingPeer] = useState<PeerView | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [channelDialog, setChannelDialog] = useState<ChannelDialogMode | null>(null);
   const [messagesByChannel, setMessagesByChannel] = useState<
     Record<number, ChatMessageView[]>
   >({});
@@ -83,6 +89,7 @@ export function App() {
 
   const selectedChannelIdRef = useRef<number | null>(null);
   const loadedChannelsRef = useRef<Set<number>>(new Set());
+  const peerVolSeqRef = useRef<number>(0);
 
   useEffect(() => {
     selectedChannelIdRef.current = selectedChannelId;
@@ -119,17 +126,18 @@ export function App() {
     void subscribeState((next) => {
       if (!mounted) return;
       setSnapshot(next);
-      if (next.current_channel_id !== null) {
-        setSelectedChannelId(next.current_channel_id);
-      } else if (next.channels.length > 0) {
-        setSelectedChannelId((prev) =>
-          prev !== null && next.channels.some((c) => c.id === prev)
-            ? prev
-            : next.channels[0].id
-        );
-      } else {
-        setSelectedChannelId(null);
-      }
+      setSelectedChannelId((prev) => {
+        if (prev !== null && next.channels.some((c) => c.id === prev)) {
+          return prev;
+        }
+        if (
+          next.current_channel_id !== null &&
+          next.channels.some((c) => c.id === next.current_channel_id)
+        ) {
+          return next.current_channel_id;
+        }
+        return next.channels.length > 0 ? next.channels[0].id : null;
+      });
     }).then((fn) => {
       if (mounted) unlistenState = fn;
       else fn();
@@ -229,7 +237,8 @@ export function App() {
       snapshot.current_channel_id === null ||
       snapshot.settings.voice_mode !== "push_to_talk" ||
       connectOpen ||
-      settingsOpen
+      settingsOpen ||
+      channelDialog !== null
     ) {
       return;
     }
@@ -294,6 +303,7 @@ export function App() {
     snapshot?.settings.ptt_hotkey,
     connectOpen,
     settingsOpen,
+    channelDialog,
   ]);
 
   const handleSaveSettings = async (next: ClientSettings) => {
@@ -351,8 +361,63 @@ export function App() {
     setError(null);
     const next = await disconnectServer();
     setSnapshot(next);
-    setEditingPeer(null);
+    setContextMenu(null);
+    setChannelDialog(null);
   };
+
+  const handleSetPeerVolume = useCallback(
+    (sessionId: number, volumePct: number, localMuted: boolean) => {
+      const seq = ++peerVolSeqRef.current;
+      const clamped = Math.max(0, Math.min(200, Math.round(volumePct)));
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              peers: prev.peers.map((p) =>
+                p.session_id === sessionId
+                  ? { ...p, local_volume_pct: clamped, local_muted: localMuted }
+                  : p
+              ),
+            }
+          : prev
+      );
+      void setPeerVolume(sessionId, clamped, localMuted)
+        .then((next) => {
+          if (seq === peerVolSeqRef.current) {
+            setSnapshot(next);
+          }
+        })
+        .catch((err: unknown) => setError(String(err)));
+    },
+    []
+  );
+
+  const handleCreateChannel = async (name: string, description: string) => {
+    setError(null);
+    await createChannel(name, description);
+  };
+
+  const handleUpdateChannel = async (
+    channelId: number,
+    name: string,
+    description: string
+  ) => {
+    setError(null);
+    await updateChannel(channelId, name, description);
+  };
+
+  const handleDeleteChannel = async (channelId: number) => {
+    setError(null);
+    await deleteChannel(channelId);
+  };
+
+  const handleCopyFingerprint = useCallback((fingerprint: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(fingerprint).catch((err: unknown) => {
+        setError(`Failed to copy fingerprint: ${String(err)}`);
+      });
+    }
+  }, []);
 
   const handleToggleMute = async () => {
     if (!snapshot) return;
@@ -430,6 +495,8 @@ export function App() {
       setHasMoreByChannel({});
       setUnreadByChannel({});
       setLoadingHistory(false);
+      setContextMenu(null);
+      setChannelDialog(null);
       return;
     }
 
@@ -599,11 +666,34 @@ export function App() {
 
       <main className="aero-main">
         <aside className="aero-sidebar">
-          <div className="aero-section-header">
+          <div
+            className="aero-section-header"
+            onContextMenu={(e) => {
+              if (!isConnected) return;
+              e.preventDefault();
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                target: { kind: "channel-area" },
+              });
+            }}
+          >
             {isConnected ? `Channels (${snapshot?.peers.length ?? 0} online)` : "Channels"}
           </div>
 
-          <div className="channel-tree">
+          <div
+            className="channel-tree"
+            onScroll={() => setContextMenu(null)}
+            onContextMenu={(e) => {
+              if (!isConnected) return;
+              e.preventDefault();
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                target: { kind: "channel-area" },
+              });
+            }}
+          >
             {!isConnected && (
               <div className="sidebar-empty">
                 Not connected. Click <strong>Connect...</strong> to join a Mumina server.
@@ -623,13 +713,26 @@ export function App() {
                       className={`channel-row ${
                         selectedChannelId === ch.id ? "is-selected" : ""
                       }`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          target: { kind: "channel", channelId: ch.id },
+                        });
+                      }}
                     >
                       <button
                         type="button"
                         className="channel-item"
                         onClick={() => setSelectedChannelId(ch.id)}
                         onDoubleClick={() => void handleJoinChannel(ch.id)}
-                        title={ch.description || "Double-click to join voice channel"}
+                        title={
+                          ch.description
+                            ? `${ch.description} — Double-click to join; right-click for options`
+                            : "Double-click to join voice; right-click for options"
+                        }
                       >
                         <span>{isJoined ? "[*]" : "[V]"}</span>
                         <span style={{ flex: 1 }}>{ch.name}</span>
@@ -656,16 +759,20 @@ export function App() {
                           return (
                             <div
                               key={peer.session_id}
-                              className={`peer-row ${
-                                !isSelf ? "is-clickable" : ""
-                              }`}
-                              onClick={() => {
-                                if (!isSelf) setEditingPeer(peer);
+                              className="peer-row is-clickable"
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setContextMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  target: { kind: "peer", sessionId: peer.session_id },
+                                });
                               }}
                               title={
                                 isSelf
-                                  ? `Fingerprint: ${peer.pubkey_fingerprint}`
-                                  : `Click to adjust local volume (${peer.pubkey_fingerprint})`
+                                  ? `Right-click for audio options (${peer.pubkey_fingerprint})`
+                                  : `Right-click for volume & options (${peer.pubkey_fingerprint})`
                               }
                             >
                               <span
@@ -703,70 +810,45 @@ export function App() {
                   <div className="lobby-unassigned-title">In Lobby (No Voice)</div>
                   {snapshot.peers
                     .filter((p) => p.channel_id === null)
-                    .map((peer) => (
-                      <div key={peer.session_id} className="peer-row">
-                        <span className="led led-offline" />
-                        <span>
-                          {peer.nickname}
-                          {peer.session_id === snapshot.session_id ? " (you)" : ""}
-                        </span>
-                      </div>
-                    ))}
+                    .map((peer) => {
+                      const isSelf = peer.session_id === snapshot.session_id;
+                      return (
+                        <div
+                          key={peer.session_id}
+                          className="peer-row is-clickable"
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              target: { kind: "peer", sessionId: peer.session_id },
+                            });
+                          }}
+                          title={
+                            isSelf
+                              ? `Right-click for audio options (${peer.pubkey_fingerprint})`
+                              : `Right-click for volume & options (${peer.pubkey_fingerprint})`
+                          }
+                        >
+                          <span className="led led-offline" />
+                          <span style={{ flex: 1 }}>
+                            {peer.nickname}
+                            {isSelf ? " (you)" : ""}
+                          </span>
+                          <span className="peer-badges mono">
+                            {peer.is_admin ? "[A]" : ""}
+                            {peer.local_muted ? "[LM]" : ""}
+                            {!isSelf && peer.local_volume_pct !== 100
+                              ? ` ${peer.local_volume_pct}%`
+                              : ""}
+                          </span>
+                        </div>
+                      );
+                    })}
                 </div>
               )}
           </div>
-
-          {editingPeer && (
-            <div className="peer-volume-panel">
-              <div className="peer-volume-head">
-                <strong>{editingPeer.nickname}</strong>
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs"
-                  onClick={() => setEditingPeer(null)}
-                >
-                  X
-                </button>
-              </div>
-              <div className="voice-meta">
-                <span>Local Volume</span>
-                <span className="mono">{editingPeer.local_volume_pct}%</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={200}
-                value={editingPeer.local_volume_pct}
-                onChange={(e) => {
-                  const vol = Number(e.target.value);
-                  const updated = { ...editingPeer, local_volume_pct: vol };
-                  setEditingPeer(updated);
-                  void setPeerVolume(
-                    editingPeer.session_id,
-                    vol,
-                    editingPeer.local_muted
-                  ).then(setSnapshot);
-                }}
-              />
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={editingPeer.local_muted}
-                  onChange={(e) => {
-                    const lm = e.target.checked;
-                    const updated = { ...editingPeer, local_muted: lm };
-                    setEditingPeer(updated);
-                    void setPeerVolume(
-                      editingPeer.session_id,
-                      editingPeer.local_volume_pct,
-                      lm
-                    ).then(setSnapshot);
-                  }}
-                />
-                Mute locally
-              </label>
-            </div>
-          )}
 
           <div className="voice-dock">
             <div className="voice-meta">
@@ -851,18 +933,34 @@ export function App() {
         />
       </main>
 
-      <footer className="aero-statusbar">
-        <span>
-          Identity:{" "}
-          <span className="mono">
-            {snapshot?.identity_fingerprint ?? "initializing..."}
-          </span>
-        </span>
-        <span>
-          Mumina v{snapshot?.app_version ?? "0.1.0"} | Transport: QUIC/TLS 1.3 |
-          Animations: Off
-        </span>
-      </footer>
+      {contextMenu && snapshot && isConnected && (
+        <ContextMenu
+          menu={contextMenu}
+          snapshot={snapshot}
+          onClose={() => setContextMenu(null)}
+          onJoinChannel={(channelId) => void handleJoinChannel(channelId)}
+          onLeaveVoice={() => void handleLeaveVoice()}
+          onSelectChannel={(channelId) => setSelectedChannelId(channelId)}
+          onCreateChannel={() => setChannelDialog({ kind: "create" })}
+          onEditChannel={(channel) => setChannelDialog({ kind: "edit", channel })}
+          onDeleteChannel={(channel) => setChannelDialog({ kind: "delete", channel })}
+          onSetPeerVolume={handleSetPeerVolume}
+          onToggleMute={() => void handleToggleMute()}
+          onToggleDeafen={() => void handleToggleDeafen()}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onCopyFingerprint={handleCopyFingerprint}
+        />
+      )}
+
+      {channelDialog && snapshot && isConnected && (
+        <ChannelDialog
+          mode={channelDialog}
+          onCreate={handleCreateChannel}
+          onUpdate={handleUpdateChannel}
+          onDelete={handleDeleteChannel}
+          onClose={() => setChannelDialog(null)}
+        />
+      )}
 
       {connectOpen && snapshot && (
         <ConnectDialog

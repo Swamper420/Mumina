@@ -356,7 +356,7 @@ impl ControllerState {
                 Some(sess.session_id()),
                 Some(sess.server_name().to_string()),
                 Some(sess.max_upload_bytes()),
-                sess.channels().to_vec(),
+                sess.channels().await,
                 sess.peers().await,
             ),
             None => (None, None, None, Vec::new(), Vec::new()),
@@ -752,7 +752,7 @@ impl ClientController {
         };
 
         if let Some(cid) = channel_id
-            && !session.channels().iter().any(|c| c.id == cid)
+            && !session.channels().await.iter().any(|c| c.id == cid)
         {
             return Err(ClientError::InvalidInput(format!(
                 "unknown channel id {cid}"
@@ -792,6 +792,53 @@ impl ClientController {
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    pub async fn create_channel(
+        &self,
+        name: String,
+        description: String,
+    ) -> Result<(), ClientError> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(ClientError::InvalidInput(
+                "channel name cannot be empty".into(),
+            ));
+        }
+        let session = {
+            let guard = self.state.read().await;
+            guard.session.clone().ok_or(ClientError::NotConnected)?
+        };
+        session.create_channel(trimmed, description).await
+    }
+
+    pub async fn update_channel(
+        &self,
+        channel_id: ChannelId,
+        name: String,
+        description: String,
+    ) -> Result<(), ClientError> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(ClientError::InvalidInput(
+                "channel name cannot be empty".into(),
+            ));
+        }
+        let session = {
+            let guard = self.state.read().await;
+            guard.session.clone().ok_or(ClientError::NotConnected)?
+        };
+        session
+            .update_channel(channel_id, trimmed, description)
+            .await
+    }
+
+    pub async fn delete_channel(&self, channel_id: ChannelId) -> Result<(), ClientError> {
+        let session = {
+            let guard = self.state.read().await;
+            guard.session.clone().ok_or(ClientError::NotConnected)?
+        };
+        session.delete_channel(channel_id).await
     }
 
     pub async fn fetch_chat_history(
@@ -1392,7 +1439,16 @@ impl ClientController {
                 match evt {
                     SessionEvent::PeerJoined(_) | SessionEvent::PeerUpdated(_) => {
                         let mut guard = state_ctrl.write().await;
-                        guard.current_channel_id = sess_ctrl.current_channel().await;
+                        let prev_channel = guard.current_channel_id;
+                        let next_channel = sess_ctrl.current_channel().await;
+                        guard.current_channel_id = next_channel;
+                        if prev_channel.is_some() && next_channel.is_none() {
+                            if let Some(target) = &mut guard.reconnect_target {
+                                target.last_channel_id = None;
+                            }
+                            guard.stop_audio();
+                            guard.audio_error = None;
+                        }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
@@ -1405,6 +1461,31 @@ impl ClientController {
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::ChannelCreated(_) | SessionEvent::ChannelUpdated(_) => {
+                        let guard = state_ctrl.read().await;
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::ChannelDeleted { channel_id } => {
+                        let mut guard = state_ctrl.write().await;
+                        if let Some(target) = &mut guard.reconnect_target
+                            && target.last_channel_id == Some(channel_id)
+                        {
+                            target.last_channel_id = None;
+                        }
+                        if guard.current_channel_id == Some(channel_id) {
+                            guard.current_channel_id = None;
+                            guard.stop_audio();
+                            guard.audio_error = None;
+                        }
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::ControlError { message } => {
+                        let _ = tx_ctrl.send(ControllerEvent::ChatError { message });
                     }
                     SessionEvent::Pong { rtt, .. } => {
                         let mut guard = state_ctrl.write().await;
@@ -1816,7 +1897,7 @@ async fn run_reconnect_loop(
             Ok(ConnectAttemptOutcome::Connected(session)) => {
                 let mut rejoined_channel = None;
                 if let Some(cid) = active_target.last_channel_id
-                    && session.channels().iter().any(|c| c.id == cid)
+                    && session.channels().await.iter().any(|c| c.id == cid)
                     && session.join_channel(Some(cid)).await.is_ok()
                 {
                     rejoined_channel = Some(cid);

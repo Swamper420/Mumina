@@ -51,9 +51,11 @@ impl MuminaServer {
             config.max_upload_bytes,
             config.max_media_storage_bytes,
         )?;
+        let initial_channels = store.load_channels_sync()?;
         let state = Arc::new(RwLock::new(ServerState::new(
             config.max_users,
             config.admin_pubkeys.clone(),
+            initial_channels,
         )));
 
         Ok(Self {
@@ -318,6 +320,91 @@ async fn handle_connection(
                 };
                 if let Some((updated_peer, targets)) = update {
                     broadcast_control(&targets, ControlMessage::PeerUpdated(updated_peer)).await;
+                }
+            }
+            ControlMessage::CreateChannel { name, description } => {
+                let allowed = state.read().await.can_manage_channels(session_id);
+                if !allowed {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can create channels".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                match store.create_channel(name, description).await {
+                    Ok(channel) => {
+                        let targets = state.write().await.add_channel(channel.clone());
+                        broadcast_control(&targets, ControlMessage::ChannelCreated(channel)).await;
+                    }
+                    Err(err) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError {
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ControlMessage::UpdateChannel {
+                channel_id,
+                name,
+                description,
+            } => {
+                let allowed = state.read().await.can_manage_channels(session_id);
+                if !allowed {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can edit channels".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                match store.update_channel(channel_id, name, description).await {
+                    Ok(channel) => {
+                        let targets = state.write().await.update_channel(channel.clone());
+                        broadcast_control(&targets, ControlMessage::ChannelUpdated(channel)).await;
+                    }
+                    Err(err) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError {
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ControlMessage::DeleteChannel { channel_id } => {
+                let allowed = state.read().await.can_manage_channels(session_id);
+                if !allowed {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can delete channels".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                match store.delete_channel(channel_id).await {
+                    Ok(deleted_id) => {
+                        let (evicted, targets) = state.write().await.remove_channel(deleted_id);
+                        for peer in evicted {
+                            broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+                        }
+                        broadcast_control(
+                            &targets,
+                            ControlMessage::ChannelDeleted {
+                                channel_id: deleted_id,
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError {
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
                 }
             }
             ControlMessage::VoiceStateUpdate {

@@ -1,45 +1,69 @@
-/* Windows 7 Aero design tokens — strictly ZERO animations everywhere */
+/* Windows 7 Dark Aero + Carbon Fibre design tokens — strictly ZERO animations everywhere */
 
 :root {
+  color-scheme: dark;
   --font-ui: "Segoe UI", Tahoma, "Noto Sans", "Liberation Sans", sans-serif;
   --font-mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
 
-  /* Window & Panel Surfaces */
-  --aero-frame-top: #dce8f6;
-  --aero-frame-mid: #c1d8f0;
-  --aero-frame-bot: #a6c4e4;
-  --aero-surface: #f0f4fa;
-  --aero-panel: #ffffff;
-  --aero-sidebar: #e9eff7;
-  --aero-statusbar: #e1eaf4;
+  /* Carbon Fibre Woven Surface */
+  --carbon-bg-color: #13161b;
+  --carbon-bg-image:
+    linear-gradient(27deg, #16191f 5px, transparent 5px),
+    linear-gradient(207deg, #16191f 5px, transparent 5px),
+    linear-gradient(27deg, #21252e 5px, transparent 5px),
+    linear-gradient(207deg, #21252e 5px, transparent 5px),
+    linear-gradient(90deg, #1a1e25 10px, transparent 10px),
+    linear-gradient(
+      #1d2129 25%,
+      #171a20 25%,
+      #171a20 50%,
+      transparent 50%,
+      transparent 75%,
+      #232832 75%,
+      #232832
+    );
+  --carbon-bg-position: 0 5px, 10px 0, 0 10px, 10px 5px, 0 0, 0 0;
+  --carbon-bg-size: 20px 20px;
+
+  /* Window & Panel Surfaces (Dark Aero) */
+  --aero-frame-top: #2a313c;
+  --aero-frame-mid: #1f252e;
+  --aero-frame-bot: #171b22;
+  --aero-surface: #171b21;
+  --aero-panel: #15191f;
+  --aero-sidebar: #1a1f27;
+  --aero-statusbar: #1d222b;
 
   /* Borders & Specular Highlights */
-  --border-dark: #7a8fa6;
-  --border-control: #707070;
-  --border-accent: #3c7fb1;
-  --border-inset: #828790;
-  --inner-highlight: rgba(255, 255, 255, 0.78);
+  --border-dark: #0d1015;
+  --border-subtle: #2d3542;
+  --border-control: #495364;
+  --border-accent: #5aa3e0;
+  --border-inset: #3b4454;
+  --inner-highlight: rgba(255, 255, 255, 0.14);
+  --inner-highlight-strong: rgba(255, 255, 255, 0.22);
 
   /* Text */
-  --text-primary: #16202c;
-  --text-secondary: #49596b;
-  --text-muted: #6c7a89;
+  --text-primary: #e6edf5;
+  --text-secondary: #a5b3c4;
+  --text-muted: #788699;
+  --text-accent: #8dc5f8;
 
-  /* Buttons (Classic Win7 Aero gradient) */
-  --btn-bg: linear-gradient(180deg, #f6f8fa 0%, #ebebeb 49%, #dddddd 50%, #cfcfcf 100%);
-  --btn-hover-bg: linear-gradient(180deg, #eaf6fd 0%, #d9f0fc 49%, #bee6fd 50%, #a7d9f5 100%);
-  --btn-active-bg: linear-gradient(180deg, #c2e4f6 0%, #98d1ef 50%, #73bce4 100%);
-  --btn-primary-bg: linear-gradient(180deg, #e5f3fc 0%, #cbe6f9 49%, #9ecff2 50%, #86c0ec 100%);
+  /* Buttons (Dark Win7 Aero glossy split-gradient) */
+  --btn-bg: linear-gradient(180deg, #3f4754 0%, #303742 49%, #232831 50%, #2a303b 100%);
+  --btn-hover-bg: linear-gradient(180deg, #3d5d7d 0%, #2c4b6b 49%, #1f3a56 50%, #294c70 100%);
+  --btn-active-bg: linear-gradient(180deg, #1b3045 0%, #24405c 50%, #2b4d70 100%);
+  --btn-primary-bg: linear-gradient(180deg, #3d6b96 0%, #2b5680 49%, #1f4469 50%, #2a5987 100%);
 
-  /* Toolbar Strip */
-  --toolbar-bg: linear-gradient(180deg, #f3f7fc 0%, #e1ecf8 48%, #d2e2f4 50%, #dce8f6 100%);
-  --titlebar-bg: linear-gradient(180deg, #d7e7f8 0%, #b4d0ee 48%, #9cc0e6 50%, #bad4f0 100%);
+  /* Toolbar & Titlebar Strips */
+  --toolbar-bg: linear-gradient(180deg, #363e4b 0%, #262c36 48%, #1b2028 50%, #242a34 100%);
+  --titlebar-bg: linear-gradient(180deg, #3b4c61 0%, #253345 48%, #1a2636 50%, #243448 100%);
 
   /* Status LEDs */
-  --led-online: #2ea83b;
-  --led-warn: #d89614;
-  --led-offline: #8b96a3;
-  --led-danger: #c6362c;
+  --led-online: #34c749;
+  --led-warn: #f0ad28;
+  --led-offline: #687382;
+  --led-danger: #e0463c;
 }
 
 /* NON-NEGOTIABLE INVARIANT: strictly zero animations or transitions */
@@ -63,6 +87,9 @@ body,
   font-size: 12.5px;
   line-height: 1.35;
   color: var(--text-primary);
-  background: var(--aero-surface);
+  background-color: var(--carbon-bg-color);
+  background-image: var(--carbon-bg-image);
+  background-position: var(--carbon-bg-position);
+  background-size: var(--carbon-bg-size);
   user-select: none;
 }

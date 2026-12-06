@@ -122,7 +122,7 @@ async fn two_client_quic_sfu_voice_loopback() {
         .expect("bob connect");
 
     assert_ne!(alice.session_id(), bob.session_id());
-    assert!(!alice.channels().is_empty());
+    assert!(!alice.channels().await.is_empty());
 
     // 4. Both join channel 1 (Lobby).
     alice.join_channel(Some(1)).await.expect("alice join");

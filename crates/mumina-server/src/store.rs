@@ -11,7 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
 use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ChatMessageDto, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
+    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, MAX_CHANNEL_DESCRIPTION_CHARS,
+    MAX_CHANNEL_NAME_CHARS, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -62,6 +63,13 @@ impl ServerStore {
              PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
 
+             CREATE TABLE IF NOT EXISTS channels (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL,
+                 is_default INTEGER NOT NULL DEFAULT 0
+             );
+
              CREATE TABLE IF NOT EXISTS known_peers (
                  pubkey BLOB PRIMARY KEY,
                  last_nickname TEXT NOT NULL,
@@ -100,6 +108,19 @@ impl ServerStore {
                  ON messages (channel_id, id DESC);",
         )?;
 
+        let channel_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
+        if channel_count == 0 {
+            conn.execute(
+                "INSERT INTO channels (id, name, description, is_default) VALUES (?1, ?2, ?3, ?4)",
+                params![1i64, "Lobby", "Default voice and chat channel", 1i64],
+            )?;
+            conn.execute(
+                "INSERT INTO channels (id, name, description, is_default) VALUES (?1, ?2, ?3, ?4)",
+                params![2i64, "Voice 1", "Secondary voice room", 0i64],
+            )?;
+        }
+
         Ok(Self {
             inner: Arc::new(ServerStoreInner {
                 conn: Mutex::new(conn),
@@ -109,6 +130,148 @@ impl ServerStore {
                 max_media_storage_bytes,
             }),
         })
+    }
+
+    /// Synchronously load all persisted channels (used during server startup).
+    pub fn load_channels_sync(&self) -> Result<Vec<ChannelInfo>, ServerError> {
+        let conn = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, description, is_default FROM channels ORDER BY is_default DESC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id_i64: i64 = row.get(0)?;
+            let name: String = row.get(1)?;
+            let description: String = row.get(2)?;
+            let is_default_i64: i64 = row.get(3)?;
+            Ok(ChannelInfo {
+                id: id_i64 as ChannelId,
+                name,
+                description,
+                is_default: is_default_i64 != 0,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub async fn create_channel(
+        &self,
+        name: String,
+        description: String,
+    ) -> Result<ChannelInfo, ServerError> {
+        let clean_name = sanitize_channel_name(&name)?;
+        let clean_desc = sanitize_channel_description(&description);
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
+            if count >= 64 {
+                return Err(ServerError::Store(
+                    "maximum channel limit (64) reached".into(),
+                ));
+            }
+            conn.execute(
+                "INSERT INTO channels (name, description, is_default) VALUES (?1, ?2, 0)",
+                params![clean_name, clean_desc],
+            )?;
+            let id_i64 = conn.last_insert_rowid();
+            let id = ChannelId::try_from(id_i64)
+                .map_err(|_| ServerError::Store("channel ID overflow".into()))?;
+            Ok(ChannelInfo {
+                id,
+                name: clean_name,
+                description: clean_desc,
+                is_default: false,
+            })
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
+    }
+
+    pub async fn update_channel(
+        &self,
+        channel_id: ChannelId,
+        name: String,
+        description: String,
+    ) -> Result<ChannelInfo, ServerError> {
+        let clean_name = sanitize_channel_name(&name)?;
+        let clean_desc = sanitize_channel_description(&description);
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let is_default: Option<i64> = conn
+                .query_row(
+                    "SELECT is_default FROM channels WHERE id = ?1",
+                    params![i64::from(channel_id)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(is_default) = is_default else {
+                return Err(ServerError::Store(format!(
+                    "channel {channel_id} not found"
+                )));
+            };
+            conn.execute(
+                "UPDATE channels SET name = ?1, description = ?2 WHERE id = ?3",
+                params![clean_name, clean_desc, i64::from(channel_id)],
+            )?;
+            Ok(ChannelInfo {
+                id: channel_id,
+                name: clean_name,
+                description: clean_desc,
+                is_default: is_default != 0,
+            })
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
+    }
+
+    pub async fn delete_channel(&self, channel_id: ChannelId) -> Result<ChannelId, ServerError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let is_default: Option<i64> = conn
+                .query_row(
+                    "SELECT is_default FROM channels WHERE id = ?1",
+                    params![i64::from(channel_id)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(is_default) = is_default else {
+                return Err(ServerError::Store(format!(
+                    "channel {channel_id} not found"
+                )));
+            };
+            if is_default != 0 {
+                return Err(ServerError::Store(
+                    "cannot delete the default channel".into(),
+                ));
+            }
+            conn.execute(
+                "DELETE FROM channels WHERE id = ?1",
+                params![i64::from(channel_id)],
+            )?;
+            Ok(channel_id)
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
     }
 
     pub async fn upsert_known_peer(
@@ -996,6 +1159,27 @@ pub fn sanitize_mime_type(raw: &str) -> String {
     }
 }
 
+fn sanitize_channel_name(raw: &str) -> Result<String, ServerError> {
+    let trimmed: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_CHANNEL_NAME_CHARS)
+        .collect();
+    if trimmed.is_empty() {
+        return Err(ServerError::Store("channel name cannot be empty".into()));
+    }
+    Ok(trimmed)
+}
+
+fn sanitize_channel_description(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control() || *c == ' ')
+        .take(MAX_CHANNEL_DESCRIPTION_CHARS)
+        .collect()
+}
+
 fn unix_now_ms() -> i64 {
     i64::try_from(
         SystemTime::now()
@@ -1183,6 +1367,65 @@ mod tests {
             .expect("open tampered");
         let first_chunk = bad_rx.recv().await.expect("first chunk result");
         assert!(first_chunk.is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn channel_crud_and_persistence() {
+        let dir = temp_dir("channels");
+        let _ = fs::remove_dir_all(&dir);
+        let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open store");
+
+        let initial = store.load_channels_sync().expect("load initial");
+        assert_eq!(initial.len(), 2);
+        assert_eq!(initial[0].name, "Lobby");
+        assert!(initial[0].is_default);
+
+        // Reject empty name
+        assert!(
+            store
+                .create_channel("   ".into(), "desc".into())
+                .await
+                .is_err()
+        );
+
+        let created = store
+            .create_channel("Gaming".into(), "Squad room".into())
+            .await
+            .expect("create channel");
+        assert_eq!(created.name, "Gaming");
+        assert_eq!(created.description, "Squad room");
+        assert!(!created.is_default);
+
+        let updated = store
+            .update_channel(created.id, "Co-op".into(), "Updated".into())
+            .await
+            .expect("update channel");
+        assert_eq!(updated.name, "Co-op");
+        assert_eq!(updated.description, "Updated");
+
+        // Default channel cannot be deleted
+        assert!(store.delete_channel(initial[0].id).await.is_err());
+
+        // Reopen store to verify persistence
+        drop(store);
+        let reopened =
+            ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("reopen store");
+        let after_reopen = reopened.load_channels_sync().expect("load after reopen");
+        assert!(
+            after_reopen
+                .iter()
+                .any(|c| c.id == created.id && c.name == "Co-op")
+        );
+
+        let deleted_id = reopened
+            .delete_channel(created.id)
+            .await
+            .expect("delete channel");
+        assert_eq!(deleted_id, created.id);
+        let final_list = reopened.load_channels_sync().expect("load final");
+        assert!(!final_list.iter().any(|c| c.id == created.id));
 
         let _ = fs::remove_dir_all(&dir);
     }

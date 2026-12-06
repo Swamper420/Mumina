@@ -134,7 +134,7 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - **Server Access Control:**
   - Server holds an **Argon2id hash** of the shared server password (`server_password_hash` in `mumina-server.toml`, generated via `mumina-server init` or `mumina-server hash-password`).
   - Optional `require_password_for_known_keys` (default `false` or `true`—configurable): once a pubkey has authenticated with the server password, the server records it in `known_peers` with last-seen nickname.
-  - Admin privileges: list of trusted Ed25519 public key fingerprints in `admin_pubkeys` inside `mumina-server.toml`. Admins can create/delete channels, kick/ban pubkeys, and server-mute users.
+  - Admin privileges: list of trusted Ed25519 public key fingerprints in `admin_pubkeys` inside `mumina-server.toml`. Admins can create/edit/delete channels, kick/ban pubkeys, and server-mute users. When `admin_pubkeys` is empty (default small-group setup), any authenticated peer may create/edit/delete non-default channels.
 - **Auth Handshake (`Control` stream):**
   1. Server → Client: `ServerHello { protocol_version, server_name, nonce: [u8; 32], max_upload_bytes, features }`.
   2. Client → Server: `ClientAuth { pubkey: [u8; 32], nickname, password: Option<String>, signature }` where `signature = Ed25519::sign(privkey, b"mumina-auth-v1" || nonce || server_cert_sha256)`.
@@ -225,7 +225,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 - **Message Body Encryption:**
   - Algorithm: **`XChaCha20-Poly1305`** (random 192-bit nonce per message, generated via `OsRng`).
   - Associated Data (AAD): `b"mumina-msg-v1" || channel_id || message_id || sender_pubkey` (prevents ciphertext swapping across channels or messages).
-  - SQLite stores plaintext operational metadata (`id`, `channel_id`, `sender_pubkey`, `created_at`, `edited_at`, `deleted_at`, `attachment_id`) and encrypted `body_nonce` + `body_ciphertext`.
+  - SQLite stores persisted channels (`channels` table, seeded with default `Lobby` + `Voice 1`), `known_peers`, plaintext operational message metadata (`id`, `channel_id`, `sender_pubkey`, `created_at`, `edited_at`, `deleted_at`, `attachment_id`), and encrypted `body_nonce` + `body_ciphertext`.
 - **Media Blob Encryption:**
   - Streaming chunked `XChaCha20-Poly1305` (64 KiB plaintext chunks).
   - Per-file random 256-bit data encryption key (DEK) wrapped with `storage.key` (stored in SQLite `attachments` table alongside encrypted original filename & MIME type).
@@ -242,7 +242,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - **Strict Zero Animations:** Global stylesheet enforces `transition: none !important; animation: none !important;`. Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
 - **Main Window Layout (Simple & Focused):**
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
-  - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + per-user right-click volume slider; Text channels with unread badge).
+  - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–200% + local mute + reset + copy fingerprint, and self audio toggles).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
   - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video (`mp4`/`webm`/`ogg`/`mov` when the WebView reports `canPlayType` support; decrypted on demand into a revocable `blob:` URL, CSP `media-src 'self' blob:`), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 

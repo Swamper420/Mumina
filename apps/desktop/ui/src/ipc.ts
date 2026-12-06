@@ -194,6 +194,31 @@ export async function joinChannel(
   return browserPreviewSnapshot;
 }
 
+export async function createChannel(
+  name: string,
+  description: string
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("create_channel", { name, description });
+  }
+}
+
+export async function updateChannel(
+  channelId: number,
+  name: string,
+  description: string
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("update_channel", { channelId, name, description });
+  }
+}
+
+export async function deleteChannel(channelId: number): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("delete_channel", { channelId });
+  }
+}
+
 export async function setMute(muted: boolean): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
     return invoke<ClientSnapshot>("set_mute", { muted });

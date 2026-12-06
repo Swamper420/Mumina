@@ -44,6 +44,14 @@ pub enum SessionEvent {
     PeerLeft {
         session_id: SessionId,
     },
+    ChannelCreated(ChannelInfo),
+    ChannelUpdated(ChannelInfo),
+    ChannelDeleted {
+        channel_id: ChannelId,
+    },
+    ControlError {
+        message: String,
+    },
     Pong {
         nonce: u64,
         rtt: Duration,
@@ -94,7 +102,7 @@ pub struct ClientSession {
     server_cert_fingerprint: [u8; 32],
     max_upload_bytes: u64,
     max_datagram_bytes: u16,
-    channels: Vec<ChannelInfo>,
+    channels: Arc<RwLock<Vec<ChannelInfo>>>,
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
@@ -194,6 +202,7 @@ impl ClientSession {
             peer_map.insert(peer.session_id, peer);
         }
         let peers = Arc::new(RwLock::new(peer_map));
+        let channels = Arc::new(RwLock::new(channels));
         let current_channel = Arc::new(RwLock::new(None));
         let pending_pings: Arc<Mutex<HashMap<u64, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
 
@@ -211,6 +220,7 @@ impl ClientSession {
         });
 
         let reader_peers = Arc::clone(&peers);
+        let reader_channels = Arc::clone(&channels);
         let reader_channel = Arc::clone(&current_channel);
         let reader_pings = Arc::clone(&pending_pings);
         let reader_events = event_tx.clone();
@@ -242,6 +252,41 @@ impl ClientSession {
                             .send(SessionEvent::PeerLeft {
                                 session_id: left_id,
                             })
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ChannelCreated(channel))) => {
+                        {
+                            let mut guard = reader_channels.write().await;
+                            if !guard.iter().any(|c| c.id == channel.id) {
+                                guard.push(channel.clone());
+                            }
+                        }
+                        let _ = reader_events
+                            .send(SessionEvent::ChannelCreated(channel))
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ChannelUpdated(channel))) => {
+                        {
+                            let mut guard = reader_channels.write().await;
+                            if let Some(existing) = guard.iter_mut().find(|c| c.id == channel.id) {
+                                *existing = channel.clone();
+                            } else {
+                                guard.push(channel.clone());
+                            }
+                        }
+                        let _ = reader_events
+                            .send(SessionEvent::ChannelUpdated(channel))
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ChannelDeleted { channel_id })) => {
+                        reader_channels.write().await.retain(|c| c.id != channel_id);
+                        let _ = reader_events
+                            .send(SessionEvent::ChannelDeleted { channel_id })
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ControlError { message })) => {
+                        let _ = reader_events
+                            .send(SessionEvent::ControlError { message })
                             .await;
                     }
                     Ok(Some(ControlMessage::Pong { nonce })) => {
@@ -414,9 +459,8 @@ impl ClientSession {
         self.max_upload_bytes
     }
 
-    #[must_use]
-    pub fn channels(&self) -> &[ChannelInfo] {
-        &self.channels
+    pub async fn channels(&self) -> Vec<ChannelInfo> {
+        self.channels.read().await.clone()
     }
 
     pub async fn peers(&self) -> Vec<PeerInfo> {
@@ -432,6 +476,40 @@ impl ClientSession {
     pub async fn join_channel(&self, channel_id: Option<ChannelId>) -> Result<(), ClientError> {
         self.control_tx
             .send(ControlMessage::JoinChannel { channel_id })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn create_channel(
+        &self,
+        name: String,
+        description: String,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::CreateChannel { name, description })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn update_channel(
+        &self,
+        channel_id: ChannelId,
+        name: String,
+        description: String,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::UpdateChannel {
+                channel_id,
+                name,
+                description,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn delete_channel(&self, channel_id: ChannelId) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::DeleteChannel { channel_id })
             .await
             .map_err(|_| ClientError::ChannelClosed)
     }

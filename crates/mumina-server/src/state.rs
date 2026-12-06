@@ -37,22 +37,7 @@ pub struct ServerState {
 
 impl ServerState {
     #[must_use]
-    pub fn new(max_users: u16, admin_pubkeys: Vec<String>) -> Self {
-        let channels = vec![
-            ChannelInfo {
-                id: 1,
-                name: "Lobby".to_string(),
-                description: "Default voice and chat channel".to_string(),
-                is_default: true,
-            },
-            ChannelInfo {
-                id: 2,
-                name: "Voice 1".to_string(),
-                description: "Secondary voice room".to_string(),
-                is_default: false,
-            },
-        ];
-
+    pub fn new(max_users: u16, admin_pubkeys: Vec<String>, channels: Vec<ChannelInfo>) -> Self {
         Self {
             channels,
             sessions: HashMap::new(),
@@ -61,6 +46,46 @@ impl ServerState {
             max_users: max_users.max(1),
             admin_pubkeys,
         }
+    }
+
+    /// Allow channel management for configured admins, or any authenticated peer when
+    /// `admin_pubkeys` is empty (default small-group setup).
+    #[must_use]
+    pub fn can_manage_channels(&self, session_id: SessionId) -> bool {
+        if self.admin_pubkeys.is_empty() {
+            return self.sessions.contains_key(&session_id);
+        }
+        self.sessions
+            .get(&session_id)
+            .is_some_and(|s| s.peer.is_admin)
+    }
+
+    pub fn add_channel(&mut self, channel: ChannelInfo) -> Vec<mpsc::Sender<ControlMessage>> {
+        self.channels.push(channel);
+        self.all_control_txs()
+    }
+
+    pub fn update_channel(&mut self, channel: ChannelInfo) -> Vec<mpsc::Sender<ControlMessage>> {
+        if let Some(existing) = self.channels.iter_mut().find(|c| c.id == channel.id) {
+            *existing = channel;
+        }
+        self.all_control_txs()
+    }
+
+    /// Remove a channel and move any peers currently inside it back to the lobby (`None`).
+    pub fn remove_channel(
+        &mut self,
+        channel_id: ChannelId,
+    ) -> (Vec<PeerInfo>, Vec<mpsc::Sender<ControlMessage>>) {
+        self.channels.retain(|c| c.id != channel_id);
+        let mut evicted = Vec::new();
+        for session in self.sessions.values_mut() {
+            if session.peer.channel_id == Some(channel_id) {
+                session.peer.channel_id = None;
+                evicted.push(session.peer.clone());
+            }
+        }
+        (evicted, self.all_control_txs())
     }
 
     #[must_use]

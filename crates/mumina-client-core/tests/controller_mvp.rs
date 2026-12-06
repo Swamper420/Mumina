@@ -301,3 +301,117 @@ async fn connect_via_localhost_domain_name_falls_back_across_resolved_addrs() {
     let _ = std::fs::remove_dir_all(&srv_dir);
     let _ = std::fs::remove_dir_all(&dir_c);
 }
+
+#[tokio::test]
+async fn channel_crud_broadcasts_and_evicts_on_delete() {
+    let password = "channel-crud-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let expected_fp_str = format_cert_fingerprint(&cert.fingerprint_sha256);
+
+    let srv_dir = temp_dir("ch-crud-server");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let port = server.local_addr().expect("local_addr").port();
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let dir_a = temp_dir("ch-crud-alice");
+    let dir_b = temp_dir("ch-crud-bob");
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+
+    let alice = ClientController::open_in_dir(&dir_a).expect("open alice");
+    let bob = ClientController::open_in_dir(&dir_b).expect("open bob");
+
+    let req = ConnectRequest {
+        host: "127.0.0.1".to_string(),
+        port,
+        password: Some(password.to_string()),
+        expected_fingerprint: Some(expected_fp_str),
+        save_bookmark: false,
+        bookmark_label: None,
+    };
+    assert!(matches!(
+        alice.connect(req.clone()).await.expect("alice connect"),
+        ConnectResult::Connected { .. }
+    ));
+    assert!(matches!(
+        bob.connect(req).await.expect("bob connect"),
+        ConnectResult::Connected { .. }
+    ));
+
+    // Alice creates a new channel; Bob should see it broadcast.
+    alice
+        .create_channel("Squad".to_string(), "Co-op voice".to_string())
+        .await
+        .expect("create channel");
+
+    let mut created_id = None;
+    for _ in 0..40 {
+        let snap = bob.snapshot().await;
+        if let Some(ch) = snap.channels.iter().find(|c| c.name == "Squad") {
+            assert_eq!(ch.description, "Co-op voice");
+            created_id = Some(ch.id);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let ch_id = created_id.expect("bob should receive ChannelCreated");
+
+    // Bob joins the new channel, then Alice renames it.
+    bob.join_channel(Some(ch_id)).await.expect("bob join");
+    alice
+        .update_channel(ch_id, "Squad 2".to_string(), "Renamed".to_string())
+        .await
+        .expect("update channel");
+
+    let mut saw_rename = false;
+    for _ in 0..40 {
+        let snap = bob.snapshot().await;
+        if snap
+            .channels
+            .iter()
+            .any(|c| c.id == ch_id && c.name == "Squad 2" && c.description == "Renamed")
+        {
+            saw_rename = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(saw_rename, "bob should receive ChannelUpdated");
+
+    // Alice deletes the channel; Bob should be evicted from voice and channel removed.
+    alice.delete_channel(ch_id).await.expect("delete channel");
+
+    let mut saw_delete = false;
+    for _ in 0..40 {
+        let snap = bob.snapshot().await;
+        if !snap.channels.iter().any(|c| c.id == ch_id) && snap.current_channel_id.is_none() {
+            saw_delete = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(saw_delete, "bob should be evicted and see ChannelDeleted");
+
+    alice.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}

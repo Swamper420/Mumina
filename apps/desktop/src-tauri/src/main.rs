@@ -152,6 +152,42 @@ async fn join_channel(
 }
 
 #[tauri::command]
+async fn create_channel(
+    state: State<'_, AppState>,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    state
+        .controller
+        .create_channel(name, description)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_channel(
+    state: State<'_, AppState>,
+    channel_id: u16,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    state
+        .controller
+        .update_channel(channel_id, name, description)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_channel(state: State<'_, AppState>, channel_id: u16) -> Result<(), String> {
+    state
+        .controller
+        .delete_channel(channel_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn set_mute(state: State<'_, AppState>, muted: bool) -> Result<ClientSnapshot, String> {
     state
         .controller
@@ -491,6 +527,9 @@ fn main() {
             connect_server,
             disconnect_server,
             join_channel,
+            create_channel,
+            update_channel,
+            delete_channel,
             set_mute,
             set_deafen,
             set_peer_volume,
