@@ -210,6 +210,11 @@ jobs:
               f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
               cp -L "$f" apps/desktop/src-tauri/ffmpeg-runtime/
             done
+            # Prebuilt libs carry no RPATH: let them (and linuxdeploy's dependency scan)
+            # resolve each other from the bundle directory.
+            for f in apps/desktop/src-tauri/ffmpeg-runtime/lib*.so.*; do
+              patchelf --set-rpath '$ORIGIN' "$f"
+            done
           fi
           cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" apps/desktop/src-tauri/ffmpeg-runtime/FFMPEG-LICENSE.txt
           ls -la apps/desktop/src-tauri/ffmpeg-runtime
@@ -248,8 +253,8 @@ jobs:
       - name: Build Tauri desktop bundles
         working-directory: apps/desktop
         env:
-          # linuxdeploy's bundled `strip` cannot parse the prebuilt FFmpeg libraries (newer
-          # ELF relocation sections); they are already stripped upstream.
+          # The prebuilt FFmpeg libraries are already stripped upstream; don't let linuxdeploy's
+          # older `strip` rewrite them.
           NO_STRIP: "true"
         run: npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} build --verbose --config src-tauri/ort-bundle.conf.json
 
