@@ -171,7 +171,40 @@ impl ClientSettings {
         }
         self.input_volume_pct = self.input_volume_pct.min(200);
         self.output_volume_pct = self.output_volume_pct.min(200);
+
+        if self.preferred_sample_rate_hz != 44_100 && self.preferred_sample_rate_hz != 48_000 {
+            self.preferred_sample_rate_hz = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
+        }
+        self.audio_buffer_ms = self.audio_buffer_ms.clamp(5, 60);
+        self.high_pass_filter_hz = self.high_pass_filter_hz.min(300);
+
+        if !self.dpdfnet_attenuation_limit_db.is_finite() {
+            self.dpdfnet_attenuation_limit_db = 100.0;
+        } else {
+            self.dpdfnet_attenuation_limit_db = self.dpdfnet_attenuation_limit_db.clamp(6.0, 100.0);
+        }
         self.dpdfnet_wet_mix_pct = self.dpdfnet_wet_mix_pct.min(100);
+
+        if !self.vad_sensitivity_db.is_finite() {
+            self.vad_sensitivity_db = -38.0;
+        } else {
+            self.vad_sensitivity_db = self.vad_sensitivity_db.clamp(-80.0, 0.0);
+        }
+        if !self.vad_open_threshold_db.is_finite() {
+            self.vad_open_threshold_db = -36.0;
+        } else {
+            self.vad_open_threshold_db = self.vad_open_threshold_db.clamp(-80.0, 0.0);
+        }
+        if !self.vad_close_threshold_db.is_finite() {
+            self.vad_close_threshold_db = -44.0;
+        }
+        self.vad_close_threshold_db = self
+            .vad_close_threshold_db
+            .clamp(-80.0, self.vad_open_threshold_db);
+        self.vad_hold_ms = self.vad_hold_ms.min(2000);
+        self.vad_release_ms = self.vad_release_ms.min(500);
+        self.ptt_release_delay_ms = self.ptt_release_delay_ms.min(1000);
+
         self.opus_bitrate_kbps = self.opus_bitrate_kbps.clamp(16, 128);
         self.opus_expected_packet_loss_pct = self.opus_expected_packet_loss_pct.min(50);
         self.jitter_min_ms = self.jitter_min_ms.clamp(10, 120);
@@ -179,9 +212,16 @@ impl ClientSettings {
         self.jitter_target_ms = self
             .jitter_target_ms
             .clamp(self.jitter_min_ms, self.jitter_max_ms);
-        if self.vad_close_threshold_db > self.vad_open_threshold_db {
-            self.vad_close_threshold_db = self.vad_open_threshold_db;
-        }
+
+        self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
+        self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
+        self.reconnect_max_backoff_secs = self.reconnect_max_backoff_secs.clamp(2, 120);
+
+        let lvl = self.log_level.trim().to_ascii_lowercase();
+        self.log_level = match lvl.as_str() {
+            "error" | "warn" | "info" | "debug" | "trace" => lvl,
+            _ => "info".to_string(),
+        };
     }
 
     pub fn load_or_default(path: &Path) -> Result<Self, ClientError> {

@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 use mumina_audio::EncodedVoiceFrame;
 use mumina_crypto::{IdentityKeypair, MEDIA_CHUNK_PLAINTEXT_LEN};
 use mumina_net::{
-    TofuPolicy, bind_client_endpoint_for, build_tofu_client_config, peer_cert_fingerprint, quinn,
-    read_cbor_frame, recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
+    ClientTransportOptions, TofuPolicy, bind_client_endpoint_for,
+    build_tofu_client_config_with_options, peer_cert_fingerprint, quinn, read_cbor_frame,
+    recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
 };
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
     MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
-    PROTOCOL_VERSION, PeerInfo, SessionId, StreamKind, VoiceDatagram,
+    PROTOCOL_VERSION, PeerInfo, SessionId, StreamKind, VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -72,6 +73,17 @@ pub struct ChatHistoryPageRaw {
 
 type PendingHistoryMap = HashMap<u64, oneshot::Sender<Result<ChatHistoryPageRaw, ClientError>>>;
 
+/// Snapshot of live QUIC and voice-datagram transport statistics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionNetworkStats {
+    pub quic_rtt_ms: u32,
+    pub quic_lost_packets: u64,
+    pub quic_sent_packets: u64,
+    pub voice_tx_bytes: u64,
+    pub voice_rx_bytes: u64,
+    pub current_mtu: u16,
+}
+
 /// Active authenticated QUIC session to a `MuminaServer`.
 pub struct ClientSession {
     endpoint: quinn::Endpoint,
@@ -81,6 +93,7 @@ pub struct ClientSession {
     server_name: String,
     server_cert_fingerprint: [u8; 32],
     max_upload_bytes: u64,
+    max_datagram_bytes: u16,
     channels: Vec<ChannelInfo>,
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
@@ -89,6 +102,8 @@ pub struct ClientSession {
     next_chat_req_id: AtomicU64,
     pending_history: Arc<Mutex<PendingHistoryMap>>,
     pending_pings: Arc<Mutex<HashMap<u64, Instant>>>,
+    tx_voice_bytes: AtomicU64,
+    rx_voice_bytes: Arc<AtomicU64>,
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
     voice_rx: Mutex<mpsc::Receiver<VoiceDatagram>>,
     tasks: Vec<JoinHandle<()>>,
@@ -101,7 +116,14 @@ impl ClientSession {
         settings: &ClientSettings,
         params: ConnectParams,
     ) -> Result<Self, ClientError> {
-        let client_cfg = build_tofu_client_config(params.tofu_policy)?;
+        let max_datagram_bytes = settings.max_datagram_bytes.clamp(512, 1450);
+        let client_cfg = build_tofu_client_config_with_options(
+            params.tofu_policy,
+            ClientTransportOptions {
+                keepalive_secs: settings.quic_keepalive_secs,
+                max_datagram_bytes,
+            },
+        )?;
         let endpoint = bind_client_endpoint_for(params.server_addr, client_cfg)?;
 
         let conn = endpoint
@@ -322,8 +344,14 @@ impl ClientSession {
         });
 
         let dgram_conn = conn.clone();
+        let rx_voice_bytes = Arc::new(AtomicU64::new(0));
+        let rx_counter = Arc::clone(&rx_voice_bytes);
         let dgram_task = tokio::spawn(async move {
             while let Ok(dgram) = recv_voice_datagram(&dgram_conn).await {
+                rx_counter.fetch_add(
+                    (VOICE_DATAGRAM_HEADER_LEN + dgram.opus_payload.len()) as u64,
+                    Ordering::Relaxed,
+                );
                 if voice_tx.try_send(dgram).is_err() {
                     // Drop excess voice frames if consumer lags rather than blocking QUIC RX.
                 }
@@ -338,6 +366,7 @@ impl ClientSession {
             server_name,
             server_cert_fingerprint,
             max_upload_bytes,
+            max_datagram_bytes,
             channels,
             peers,
             current_channel,
@@ -346,6 +375,8 @@ impl ClientSession {
             next_chat_req_id: AtomicU64::new(1),
             pending_history,
             pending_pings,
+            tx_voice_bytes: AtomicU64::new(0),
+            rx_voice_bytes,
             event_rx: Mutex::new(event_rx),
             voice_rx: Mutex::new(voice_rx),
             tasks: vec![
@@ -806,6 +837,13 @@ impl ClientSession {
         channel_id: ChannelId,
         frame: EncodedVoiceFrame,
     ) -> Result<(), ClientError> {
+        let total_bytes = VOICE_DATAGRAM_HEADER_LEN + frame.opus_payload.len();
+        if total_bytes > usize::from(self.max_datagram_bytes) {
+            return Err(ClientError::InvalidInput(format!(
+                "voice datagram ({total_bytes} B) exceeds configured max_datagram_bytes ({} B)",
+                self.max_datagram_bytes
+            )));
+        }
         let dgram = VoiceDatagram {
             version: PROTOCOL_VERSION,
             flags: frame.flags,
@@ -816,7 +854,22 @@ impl ClientSession {
             opus_payload: frame.opus_payload,
         };
         send_voice_datagram(&self.conn, &dgram)?;
+        self.tx_voice_bytes
+            .fetch_add(total_bytes as u64, Ordering::Relaxed);
         Ok(())
+    }
+
+    #[must_use]
+    pub fn network_stats(&self) -> SessionNetworkStats {
+        let stats = self.conn.stats();
+        SessionNetworkStats {
+            quic_rtt_ms: self.conn.rtt().as_millis() as u32,
+            quic_lost_packets: stats.path.lost_packets,
+            quic_sent_packets: stats.path.sent_packets,
+            voice_tx_bytes: self.tx_voice_bytes.load(Ordering::Relaxed),
+            voice_rx_bytes: self.rx_voice_bytes.load(Ordering::Relaxed),
+            current_mtu: stats.path.current_mtu,
+        }
     }
 
     pub async fn recv_voice_datagram(&self) -> Option<VoiceDatagram> {

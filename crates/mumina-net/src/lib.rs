@@ -232,9 +232,33 @@ impl ServerCertVerifier for TofuCertVerifier {
     }
 }
 
+/// Client-side QUIC transport tuning options wired from `ClientSettings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientTransportOptions {
+    pub keepalive_secs: u16,
+    pub max_datagram_bytes: u16,
+}
+
+impl Default for ClientTransportOptions {
+    fn default() -> Self {
+        Self {
+            keepalive_secs: 10,
+            max_datagram_bytes: 1200,
+        }
+    }
+}
+
 /// Build a `quinn::ClientConfig` enforcing TLS 1.3 + TOFU fingerprint pinning + datagrams.
 pub fn build_tofu_client_config(
     policy: Arc<dyn TofuPolicy>,
+) -> Result<quinn::ClientConfig, NetError> {
+    build_tofu_client_config_with_options(policy, ClientTransportOptions::default())
+}
+
+/// Build a `quinn::ClientConfig` with explicit keepalive and datagram MTU options.
+pub fn build_tofu_client_config_with_options(
+    policy: Arc<dyn TofuPolicy>,
+    options: ClientTransportOptions,
 ) -> Result<quinn::ClientConfig, NetError> {
     let provider = tls_crypto_provider();
     let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
@@ -248,7 +272,7 @@ pub fn build_tofu_client_config(
     let quic_tls =
         QuicClientConfig::try_from(tls_config).map_err(|e| NetError::QuicConfig(e.to_string()))?;
     let mut client_config = quinn::ClientConfig::new(Arc::new(quic_tls));
-    client_config.transport_config(Arc::new(default_transport_config()));
+    client_config.transport_config(Arc::new(client_transport_config(options)));
     Ok(client_config)
 }
 
@@ -261,12 +285,21 @@ fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 fn default_transport_config() -> quinn::TransportConfig {
+    client_transport_config(ClientTransportOptions::default())
+}
+
+fn client_transport_config(options: ClientTransportOptions) -> quinn::TransportConfig {
+    let keepalive = u64::from(options.keepalive_secs.clamp(2, 60));
+    let idle_secs = keepalive.saturating_mul(3).max(30);
     let mut transport = quinn::TransportConfig::default();
-    transport.keep_alive_interval(Some(Duration::from_secs(10)));
-    if let Ok(timeout) = Duration::from_secs(30).try_into() {
+    transport.keep_alive_interval(Some(Duration::from_secs(keepalive)));
+    if let Ok(timeout) = Duration::from_secs(idle_secs).try_into() {
         transport.max_idle_timeout(Some(timeout));
     }
+    // QUIC RFC 9000 requires initial_mtu >= 1200; app-layer cap handles smaller limits.
+    transport.initial_mtu(options.max_datagram_bytes.clamp(1200, 1450));
     transport.datagram_receive_buffer_size(Some(64 * 1024));
+    transport.datagram_send_buffer_size(64 * 1024);
     transport
 }
 
@@ -408,5 +441,25 @@ mod tests {
         let pinned_bad = TofuProbePolicy::pinned(other);
         assert!(!pinned_bad.verify_fingerprint(&actual));
         assert_eq!(pinned_bad.observed(), Some(actual));
+    }
+
+    #[test]
+    fn client_transport_options_build_for_boundaries() {
+        for (ka, mtu) in [(2, 512), (10, 1200), (60, 1450)] {
+            let policy = Arc::new(PinnedFingerprintPolicy {
+                expected_sha256: [0x55; 32],
+            });
+            let cfg = build_tofu_client_config_with_options(
+                policy,
+                ClientTransportOptions {
+                    keepalive_secs: ka,
+                    max_datagram_bytes: mtu,
+                },
+            );
+            assert!(
+                cfg.is_ok(),
+                "expected config to build for ka={ka}, mtu={mtu}"
+            );
+        }
     }
 }

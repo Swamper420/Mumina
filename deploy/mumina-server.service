@@ -1,0 +1,31 @@
+[Unit]
+Description=Mumina Private QUIC VoIP & Messaging Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mumina
+Group=mumina
+StateDirectory=mumina
+WorkingDirectory=/var/lib/mumina
+ExecStart=/usr/local/bin/mumina-server run --config /var/lib/mumina/mumina-server.toml
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/mumina
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

@@ -874,3 +874,35 @@
   border: 1px solid #9eb5ce;
   background: #ffffff;
 }
+
+/* Live Telemetry Strip (Win7 Aero crisp bar) */
+.telemetry-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: #e6eff9;
+  border-bottom: 1px solid #9eb5ce;
+  box-shadow: inset 0 1px 0 #ffffff;
+  color: #16385c;
+}
+
+.telemetry-item {
+  padding: 1px 6px;
+  background: #f8fbff;
+  border: 1px solid #b5c7db;
+  border-radius: 2px;
+}
+
+.diag-ok {
+  padding: 6px 8px;
+  margin-top: 6px;
+  background: #edf7ed;
+  border: 1px solid #6ea872;
+  border-radius: 2px;
+  font-size: 11.5px;
+  color: #1b4d1e;
+  word-break: break-all;
+}

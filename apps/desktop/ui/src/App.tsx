@@ -51,11 +51,19 @@ export function App() {
   const [telemetry, setTelemetry] = useState<VoiceTelemetry>({
     local_speaking: false,
     input_level_db: -100,
+    input_peak_db: -100,
     pre_denoise_level_db: -100,
     denoiser_inference_ms: 0,
     loopback_active: false,
     speaking_session_ids: [],
     rtt_ms: null,
+    jitter_ms: 0,
+    packet_loss_pct: 0,
+    tx_kbps: 0,
+    rx_kbps: 0,
+    active_talkers: 0,
+    plc_frames: 0,
+    late_dropped: 0,
   });
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -391,6 +399,7 @@ export function App() {
   };
 
   const isConnected = snapshot?.connection.status === "connected";
+  const isConnecting = snapshot?.connection.status === "connecting";
   const rttDisplay =
     telemetry.rtt_ms ??
     (snapshot?.connection.status === "connected" ? snapshot.connection.rtt_ms : null);
@@ -487,11 +496,17 @@ export function App() {
         <div className="aero-toolbar-group">
           <span className="aero-brand">Mumina</span>
           <span className="aero-pill">
-            <span className={`led ${isConnected ? "led-online" : "led-offline"}`} />
+            <span
+              className={`led ${
+                isConnected ? "led-online" : isConnecting ? "led-warn" : "led-offline"
+              }`}
+            />
             {isConnected
               ? `${snapshot?.server_name ?? "Connected"}${
                   rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
                 }`
+              : isConnecting && snapshot?.connection.status === "connecting"
+              ? `Reconnecting (${snapshot.connection.server})...`
               : "Disconnected"}
           </span>
           <span className="aero-pill">
@@ -535,6 +550,38 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {snapshot?.settings.show_telemetry_overlay &&
+        (isConnected || snapshot.loopback_active) && (
+          <div className="telemetry-strip mono" aria-label="Live voice telemetry">
+            <span className="telemetry-item">
+              RTT: {rttDisplay !== null ? `${rttDisplay} ms` : "—"}
+            </span>
+            <span className="telemetry-item">
+              Jitter: {telemetry.jitter_ms.toFixed(1)} ms
+            </span>
+            <span className="telemetry-item">
+              Loss: {telemetry.packet_loss_pct.toFixed(1)}%
+            </span>
+            <span className="telemetry-item">
+              TX/RX: {telemetry.tx_kbps.toFixed(1)} / {telemetry.rx_kbps.toFixed(1)} kbps
+            </span>
+            <span className="telemetry-item">
+              Talkers: {telemetry.active_talkers}
+            </span>
+            <span className="telemetry-item">
+              DPDFNet: {telemetry.denoiser_inference_ms.toFixed(2)} ms (RTF{" "}
+              {(telemetry.denoiser_inference_ms / 10).toFixed(2)})
+            </span>
+            <span className="telemetry-item">
+              Mic: {telemetry.input_level_db.toFixed(1)} / Peak{" "}
+              {telemetry.input_peak_db.toFixed(1)} dB
+            </span>
+            <span className="telemetry-item">
+              PLC/Late: {telemetry.plc_frames}/{telemetry.late_dropped}
+            </span>
+          </div>
+        )}
 
       <main className="aero-main">
         <aside className="aero-sidebar">
@@ -826,6 +873,7 @@ export function App() {
           onDownloadModel={handleDownloadModel}
           onDeleteModel={handleDeleteModel}
           onToggleLoopback={handleToggleLoopback}
+          onIdentityImported={(next) => setSnapshot(next)}
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}
         />

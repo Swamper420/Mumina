@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
+import {
+  exportDiagnosticBundle,
+  exportIdentityKey,
+  getLogDir,
+  importIdentityKey,
+  openLogFolder,
+} from "./ipc";
 import type {
   AudioDeviceInventory,
   ClientSettings,
+  ClientSnapshot,
   DenoiserBackend,
   DenoiserStatus,
+  DiagnosticBundleInfo,
   HotkeyBackendStatus,
   LinuxHotkeyMode,
   ModelInstallStatus,
@@ -47,6 +56,7 @@ interface SettingsDialogProps {
   onDownloadModel: (modelId: string) => Promise<void>;
   onDeleteModel: (modelId: string) => Promise<void>;
   onToggleLoopback: (enabled: boolean) => Promise<void>;
+  onIdentityImported: (snapshot: ClientSnapshot) => void;
   onSave: (next: ClientSettings) => Promise<void>;
   onClose: () => void;
 }
@@ -65,6 +75,7 @@ export function SettingsDialog({
   onDownloadModel,
   onDeleteModel,
   onToggleLoopback,
+  onIdentityImported,
   onSave,
   onClose,
 }: SettingsDialogProps) {
@@ -77,6 +88,14 @@ export function SettingsDialog({
   const [newBmLabel, setNewBmLabel] = useState("");
   const [newBmHost, setNewBmHost] = useState("");
   const [newBmPort, setNewBmPort] = useState(7474);
+  const [exportedKey, setExportedKey] = useState<string | null>(null);
+  const [importKeyInput, setImportKeyInput] = useState("");
+  const [identityMsg, setIdentityMsg] = useState<string | null>(null);
+  const [identityErr, setIdentityErr] = useState<string | null>(null);
+  const [logDir, setLogDir] = useState<string>("Loading...");
+  const [diagBundle, setDiagBundle] = useState<DiagnosticBundleInfo | null>(null);
+  const [diagErr, setDiagErr] = useState<string | null>(null);
+  const [busyDiag, setBusyDiag] = useState(false);
 
   const selectedModelInfo = models.find((m) => m.id === draft.dpdfnet_model) ?? null;
 
@@ -143,6 +162,74 @@ export function SettingsDialog({
       window.removeEventListener("mousedown", onMouseDown, true);
     };
   }, [capturingKey]);
+
+  useEffect(() => {
+    if (tab === "diagnostics") {
+      void getLogDir()
+        .then(setLogDir)
+        .catch(() => setLogDir("Unavailable"));
+    }
+  }, [tab]);
+
+  const handleCopyText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setIdentityMsg(`Copied ${label} to clipboard.`);
+      setIdentityErr(null);
+    } catch {
+      setIdentityErr("Clipboard access unavailable.");
+    }
+  };
+
+  const handleExportIdentity = async () => {
+    setIdentityErr(null);
+    setIdentityMsg(null);
+    try {
+      const key = await exportIdentityKey();
+      setExportedKey(key);
+    } catch (err) {
+      setIdentityErr(String(err));
+    }
+  };
+
+  const handleImportIdentity = async () => {
+    const trimmed = importKeyInput.trim();
+    if (!trimmed) return;
+    setIdentityErr(null);
+    setIdentityMsg(null);
+    try {
+      const next = await importIdentityKey(trimmed);
+      onIdentityImported(next);
+      setImportKeyInput("");
+      setExportedKey(null);
+      setIdentityMsg(`Imported identity (${next.identity_fingerprint}).`);
+    } catch (err) {
+      setIdentityErr(String(err));
+    }
+  };
+
+  const handleOpenLogFolder = async () => {
+    setDiagErr(null);
+    try {
+      const opened = await openLogFolder();
+      setLogDir(opened);
+    } catch (err) {
+      setDiagErr(String(err));
+    }
+  };
+
+  const handleExportDiagnostics = async () => {
+    setBusyDiag(true);
+    setDiagErr(null);
+    try {
+      const info = await exportDiagnosticBundle();
+      setDiagBundle(info);
+    } catch (err) {
+      setDiagErr(String(err));
+    } finally {
+      setBusyDiag(false);
+    }
+  };
 
   const handleAddBookmark = () => {
     const host = newBmHost.trim();
@@ -601,69 +688,95 @@ export function SettingsDialog({
             )}
 
             {tab === "audio_io" && (
-              <div className="settings-group">
-                <h3 className="settings-group-title">Low-Level Audio I/O &amp; Pre-Processing</h3>
-                <div className="field-grid">
-                  <label className="field-label" htmlFor="sr">
-                    Preferred Sample Rate (Hz)
-                  </label>
-                  <select
-                    id="sr"
-                    className="aero-select"
-                    value={draft.preferred_sample_rate_hz}
-                    onChange={(e) => setField("preferred_sample_rate_hz", Number(e.target.value))}
-                  >
-                    <option value={48000}>48000 Hz (Native Opus / DPDFNet)</option>
-                    <option value={44100}>44100 Hz (Resampled)</option>
-                  </select>
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Low-Level Audio I/O &amp; Pre-Processing</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="sr">
+                      Preferred Sample Rate (Hz)
+                    </label>
+                    <select
+                      id="sr"
+                      className="aero-select"
+                      value={draft.preferred_sample_rate_hz}
+                      onChange={(e) => setField("preferred_sample_rate_hz", Number(e.target.value))}
+                    >
+                      <option value={48000}>48000 Hz (Native Opus / DPDFNet)</option>
+                      <option value={44100}>44100 Hz (Resampled)</option>
+                    </select>
 
-                  <label className="field-label" htmlFor="buf-ms">
-                    Device Buffer Target (ms)
-                  </label>
-                  <input
-                    id="buf-ms"
-                    type="number"
-                    className="aero-input"
-                    min={5}
-                    max={60}
-                    value={draft.audio_buffer_ms}
-                    onChange={(e) => setField("audio_buffer_ms", Number(e.target.value))}
-                  />
-
-                  <label className="field-label" htmlFor="hpf">
-                    High-Pass Filter Cutoff (Hz)
-                  </label>
-                  <input
-                    id="hpf"
-                    type="number"
-                    className="aero-input"
-                    min={0}
-                    max={300}
-                    value={draft.high_pass_filter_hz}
-                    onChange={(e) => setField("high_pass_filter_hz", Number(e.target.value))}
-                  />
-
-                  <span className="field-label">WASAPI Exclusive (Windows)</span>
-                  <label className="checkbox-label">
+                    <label className="field-label" htmlFor="buf-ms">
+                      Device Buffer Target (ms)
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={draft.wasapi_exclusive_mode}
-                      onChange={(e) => setField("wasapi_exclusive_mode", e.target.checked)}
+                      id="buf-ms"
+                      type="number"
+                      className="aero-input"
+                      min={5}
+                      max={60}
+                      value={draft.audio_buffer_ms}
+                      onChange={(e) => setField("audio_buffer_ms", Number(e.target.value))}
                     />
-                    Request exclusive low-latency audio stream
-                  </label>
 
-                  <span className="field-label">Output Soft Limiter</span>
-                  <label className="checkbox-label">
+                    <label className="field-label" htmlFor="hpf">
+                      High-Pass Filter Cutoff (Hz)
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={draft.soft_limiter_enabled}
-                      onChange={(e) => setField("soft_limiter_enabled", e.target.checked)}
+                      id="hpf"
+                      type="number"
+                      className="aero-input"
+                      min={0}
+                      max={300}
+                      value={draft.high_pass_filter_hz}
+                      onChange={(e) => setField("high_pass_filter_hz", Number(e.target.value))}
                     />
-                    Prevent clipping when multiple peers speak simultaneously
-                  </label>
+
+                    <span className="field-label">WASAPI Exclusive (Windows)</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.wasapi_exclusive_mode}
+                        onChange={(e) => setField("wasapi_exclusive_mode", e.target.checked)}
+                      />
+                      Request exclusive low-latency audio stream
+                    </label>
+
+                    <span className="field-label">Output Soft Limiter</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.soft_limiter_enabled}
+                        onChange={(e) => setField("soft_limiter_enabled", e.target.checked)}
+                      />
+                      Prevent clipping when multiple peers speak simultaneously
+                    </label>
+                  </div>
                 </div>
-              </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Loopback RMS / Peak Meter</h3>
+                  <div className="field-inline" style={{ marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                      onClick={() => void handleLoopbackClick()}
+                    >
+                      {loopbackActive ? "Stop Loopback Test" : "Start Loopback Test"}
+                    </button>
+                    <span className="mono" style={{ color: "var(--text-muted)" }}>
+                      {loopbackActive
+                        ? `RMS ${telemetry.input_level_db.toFixed(1)} dB | Peak ${telemetry.input_peak_db.toFixed(1)} dB`
+                        : "Start loopback to inspect live RMS and Peak levels"}
+                    </span>
+                  </div>
+                  <div className="input-meter" title="Post-DPDFNet RMS">
+                    <div
+                      className={`input-meter-fill ${telemetry.local_speaking ? "is-speaking" : ""}`}
+                      style={{ width: `${levelDbToPercent(telemetry.input_level_db)}%` }}
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             {tab === "dpdfnet" && (
@@ -1055,96 +1168,309 @@ export function SettingsDialog({
             )}
 
             {tab === "network" && (
-              <div className="settings-group">
-                <h3 className="settings-group-title">QUIC Transport &amp; Telemetry</h3>
-                <div className="field-grid">
-                  <label className="field-label" htmlFor="q-ka">
-                    Keepalive Interval (s)
-                  </label>
-                  <input
-                    id="q-ka"
-                    type="number"
-                    className="aero-input"
-                    min={2}
-                    max={60}
-                    value={draft.quic_keepalive_secs}
-                    onChange={(e) => setField("quic_keepalive_secs", Number(e.target.value))}
-                  />
-
-                  <label className="field-label" htmlFor="q-mtu">
-                    Max Datagram Size (bytes)
-                  </label>
-                  <input
-                    id="q-mtu"
-                    type="number"
-                    className="aero-input"
-                    min={512}
-                    max={1450}
-                    value={draft.max_datagram_bytes}
-                    onChange={(e) => setField("max_datagram_bytes", Number(e.target.value))}
-                  />
-
-                  <label className="field-label" htmlFor="q-backoff">
-                    Max Reconnect Backoff (s)
-                  </label>
-                  <input
-                    id="q-backoff"
-                    type="number"
-                    className="aero-input"
-                    min={2}
-                    max={120}
-                    value={draft.reconnect_max_backoff_secs}
-                    onChange={(e) =>
-                      setField("reconnect_max_backoff_secs", Number(e.target.value))
-                    }
-                  />
-
-                  <span className="field-label">Telemetry Overlay</span>
-                  <label className="checkbox-label">
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">QUIC Transport &amp; Telemetry</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="q-ka">
+                      Keepalive Interval (s)
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={draft.show_telemetry_overlay}
-                      onChange={(e) => setField("show_telemetry_overlay", e.target.checked)}
+                      id="q-ka"
+                      type="number"
+                      className="aero-input"
+                      min={2}
+                      max={60}
+                      value={draft.quic_keepalive_secs}
+                      onChange={(e) => setField("quic_keepalive_secs", Number(e.target.value))}
                     />
-                    Display live RTT, jitter, packet loss, and bitrate in toolbar
-                  </label>
+
+                    <label className="field-label" htmlFor="q-mtu">
+                      Max Datagram Size (bytes)
+                    </label>
+                    <input
+                      id="q-mtu"
+                      type="number"
+                      className="aero-input"
+                      min={512}
+                      max={1450}
+                      value={draft.max_datagram_bytes}
+                      onChange={(e) => setField("max_datagram_bytes", Number(e.target.value))}
+                    />
+
+                    <label className="field-label" htmlFor="q-backoff">
+                      Max Reconnect Backoff (s)
+                    </label>
+                    <input
+                      id="q-backoff"
+                      type="number"
+                      className="aero-input"
+                      min={2}
+                      max={120}
+                      value={draft.reconnect_max_backoff_secs}
+                      onChange={(e) =>
+                        setField("reconnect_max_backoff_secs", Number(e.target.value))
+                      }
+                    />
+
+                    <span className="field-label">Telemetry Overlay</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.show_telemetry_overlay}
+                        onChange={(e) => setField("show_telemetry_overlay", e.target.checked)}
+                      />
+                      Display live RTT, jitter, packet loss, and bitrate in toolbar
+                    </label>
+                  </div>
                 </div>
-              </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Live Connection Metrics</h3>
+                  <div className="field-grid">
+                    <span className="field-label">Round-Trip Time (RTT)</span>
+                    <span className="mono">
+                      {telemetry.rtt_ms !== null ? `${telemetry.rtt_ms} ms` : "Disconnected"}
+                    </span>
+                    <span className="field-label">Jitter Buffer Avg</span>
+                    <span className="mono">{telemetry.jitter_ms.toFixed(1)} ms</span>
+                    <span className="field-label">Packet Loss</span>
+                    <span className="mono">{telemetry.packet_loss_pct.toFixed(2)}%</span>
+                    <span className="field-label">Voice Bitrate (TX / RX)</span>
+                    <span className="mono">
+                      {telemetry.tx_kbps.toFixed(1)} / {telemetry.rx_kbps.toFixed(1)} kbps
+                    </span>
+                    <span className="field-label">Active Talkers</span>
+                    <span className="mono">{telemetry.active_talkers}</span>
+                  </div>
+                </div>
+              </>
             )}
 
             {tab === "identity" && (
-              <div className="settings-group">
-                <h3 className="settings-group-title">Ed25519 Client Identity &amp; TOFU</h3>
-                <div className="field-grid">
-                  <span className="field-label">Public Key Fingerprint</span>
-                  <span className="mono">{identityFingerprint}</span>
-                  <span className="field-label">Key Storage</span>
-                  <span>Stored locally in OS config directory (`identity.key`, 0600)</span>
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Ed25519 Client Identity</h3>
+                  <div className="field-grid">
+                    <span className="field-label">Public Key Fingerprint</span>
+                    <div className="field-inline">
+                      <span className="mono" style={{ flex: 1 }}>
+                        {identityFingerprint}
+                      </span>
+                      <button
+                        type="button"
+                        className="aero-btn"
+                        onClick={() => void handleCopyText(identityFingerprint, "fingerprint")}
+                      >
+                        Copy
+                      </button>
+                    </div>
+
+                    <span className="field-label">Key Storage</span>
+                    <span>Stored locally in OS config directory (`identity.key`, 0600)</span>
+
+                    <span className="field-label">Export Identity Key</span>
+                    <div className="field-inline">
+                      {exportedKey ? (
+                        <>
+                          <input
+                            className="aero-input mono"
+                            style={{ flex: 1 }}
+                            readOnly
+                            value={exportedKey}
+                          />
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            onClick={() => void handleCopyText(exportedKey, "identity key")}
+                          >
+                            Copy
+                          </button>
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            onClick={() => setExportedKey(null)}
+                          >
+                            Hide
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="aero-btn"
+                          onClick={() => void handleExportIdentity()}
+                        >
+                          Reveal Secret Key for Backup...
+                        </button>
+                      )}
+                    </div>
+
+                    <label className="field-label" htmlFor="import-id-key">
+                      Import Identity Key
+                    </label>
+                    <div className="field-inline">
+                      <input
+                        id="import-id-key"
+                        className="aero-input mono"
+                        style={{ flex: 1 }}
+                        placeholder="mumina-id-v1:..."
+                        value={importKeyInput}
+                        onChange={(e) => setImportKeyInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="aero-btn aero-btn-primary"
+                        disabled={!importKeyInput.trim()}
+                        onClick={() => void handleImportIdentity()}
+                      >
+                        Import Key
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11, marginTop: 6 }}>
+                    Keep exported keys private. Importing a key disconnects any active server session.
+                  </div>
+                  {identityMsg && <div className="diag-ok">{identityMsg}</div>}
+                  {identityErr && (
+                    <div className="voice-audio-warn" style={{ marginTop: 6 }}>
+                      {identityErr}
+                    </div>
+                  )}
                 </div>
-              </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Pinned TOFU Server Certificates</h3>
+                  {draft.bookmarks.filter((b) => b.pinned_fingerprint !== null).length === 0 ? (
+                    <div style={{ color: "var(--text-muted)" }}>
+                      No pinned server certificates.
+                    </div>
+                  ) : (
+                    draft.bookmarks
+                      .filter((b) => b.pinned_fingerprint !== null)
+                      .map((bm) => (
+                        <div key={bm.id} className="bookmark-row">
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div>
+                              <strong>{bm.label}</strong>{" "}
+                              <span className="mono">
+                                ({bm.host}:{bm.port})
+                              </span>
+                            </div>
+                            <div
+                              className="mono"
+                              style={{
+                                color: "var(--text-muted)",
+                                fontSize: 11,
+                                wordBreak: "break-all",
+                              }}
+                            >
+                              {bm.pinned_fingerprint}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            onClick={() => handleUnpinBookmark(bm.id)}
+                          >
+                            Revoke Pin
+                          </button>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </>
             )}
 
             {tab === "diagnostics" && (
-              <div className="settings-group">
-                <h3 className="settings-group-title">Logging &amp; Diagnostics</h3>
-                <div className="field-grid">
-                  <label className="field-label" htmlFor="log-lvl">
-                    Log Verbosity
-                  </label>
-                  <select
-                    id="log-lvl"
-                    className="aero-select"
-                    value={draft.log_level}
-                    onChange={(e) => setField("log_level", e.target.value)}
-                  >
-                    <option value="error">error</option>
-                    <option value="warn">warn</option>
-                    <option value="info">info</option>
-                    <option value="debug">debug</option>
-                    <option value="trace">trace</option>
-                  </select>
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Logging &amp; Diagnostic Bundle</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="log-lvl">
+                      Log Verbosity
+                    </label>
+                    <select
+                      id="log-lvl"
+                      className="aero-select"
+                      value={draft.log_level}
+                      onChange={(e) => setField("log_level", e.target.value)}
+                    >
+                      <option value="error">error</option>
+                      <option value="warn">warn</option>
+                      <option value="info">info</option>
+                      <option value="debug">debug</option>
+                      <option value="trace">trace</option>
+                    </select>
+
+                    <span className="field-label">Log Directory</span>
+                    <div className="field-inline">
+                      <span className="mono" style={{ flex: 1, wordBreak: "break-all" }}>
+                        {logDir}
+                      </span>
+                      <button
+                        type="button"
+                        className="aero-btn"
+                        onClick={() => void handleOpenLogFolder()}
+                      >
+                        Open Log Folder
+                      </button>
+                    </div>
+
+                    <span className="field-label">Support Bundle</span>
+                    <div className="field-inline">
+                      <button
+                        type="button"
+                        className="aero-btn aero-btn-primary"
+                        disabled={busyDiag}
+                        onClick={() => void handleExportDiagnostics()}
+                      >
+                        {busyDiag ? "Exporting..." : "Export Diagnostic Bundle (Redacted)"}
+                      </button>
+                    </div>
+                  </div>
+                  {diagBundle && (
+                    <div className="diag-ok">
+                      Exported {diagBundle.byte_len} bytes to{" "}
+                      <span className="mono">{diagBundle.path}</span>
+                    </div>
+                  )}
+                  {diagErr && (
+                    <div className="voice-audio-warn" style={{ marginTop: 6 }}>
+                      {diagErr}
+                    </div>
+                  )}
                 </div>
-              </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Live Engine Snapshot</h3>
+                  <div className="field-grid">
+                    <span className="field-label">RTT / Jitter / Loss</span>
+                    <span className="mono">
+                      {telemetry.rtt_ms !== null ? `${telemetry.rtt_ms} ms` : "—"} |{" "}
+                      {telemetry.jitter_ms.toFixed(1)} ms |{" "}
+                      {telemetry.packet_loss_pct.toFixed(2)}%
+                    </span>
+                    <span className="field-label">Voice Throughput</span>
+                    <span className="mono">
+                      TX {telemetry.tx_kbps.toFixed(1)} kbps / RX {telemetry.rx_kbps.toFixed(1)} kbps
+                    </span>
+                    <span className="field-label">Jitter PLC / Late Drops</span>
+                    <span className="mono">
+                      {telemetry.plc_frames} PLC / {telemetry.late_dropped} late
+                    </span>
+                    <span className="field-label">DPDFNet Timing</span>
+                    <span className="mono">
+                      {telemetry.denoiser_inference_ms.toFixed(2)} ms / 10 ms hop
+                    </span>
+                    <span className="field-label">Hotkey Backend</span>
+                    <span className="mono">
+                      {hotkeyStatus.kind === "active"
+                        ? hotkeyStatus.backend
+                        : `${hotkeyStatus.kind}: ${hotkeyStatus.reason}`}
+                    </span>
+                  </div>
+                </div>
+              </>
             )}
           </section>
         </div>

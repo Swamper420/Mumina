@@ -6,7 +6,10 @@ use bytes::Bytes;
 use mumina_protocol::VoiceFlags;
 
 use crate::opus_codec::{OpusConfig, OpusDecoder, OpusEncoder};
-use crate::{AudioError, DPDFNET_HOP_SAMPLES, Denoiser, DenoiserStatus, VadGate, compute_rms_db};
+use crate::{
+    AudioError, DPDFNET_HOP_SAMPLES, Denoiser, DenoiserStatus, VadGate, compute_peak_db,
+    compute_rms_db,
+};
 
 /// Encoded Opus packet produced by `CaptureProcessor` ready for QUIC datagram transmission.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,7 @@ pub struct EncodedVoiceFrame {
 pub struct CaptureFrameOutcome {
     pub encoded: Option<EncodedVoiceFrame>,
     pub rms_db: f32,
+    pub peak_db: f32,
     pub pre_denoise_rms_db: f32,
     pub denoiser_inference_ms: f32,
     pub speaking: bool,
@@ -91,6 +95,22 @@ impl CaptureProcessor {
             .reconfigure(open_db, close_db, hold_ms, self.encoder.frame_ms());
     }
 
+    pub fn update_vad_with_release(
+        &mut self,
+        open_db: f32,
+        close_db: f32,
+        hold_ms: u32,
+        release_ms: u32,
+    ) {
+        self.vad.reconfigure_with_release(
+            open_db,
+            close_db,
+            hold_ms,
+            release_ms,
+            self.encoder.frame_ms(),
+        );
+    }
+
     pub fn set_denoiser_params(&mut self, attenuation_limit_db: f32, wet_mix_pct: u8) {
         self.denoiser.set_attenuation_limit_db(attenuation_limit_db);
         self.denoiser.set_wet_mix_pct(wet_mix_pct);
@@ -140,6 +160,7 @@ impl CaptureProcessor {
             self.denoiser.process_frame(chunk)?;
         }
         let denoiser_inference_ms = self.denoiser.avg_inference_ms();
+        let peak_db = compute_peak_db(&self.scratch_pcm);
 
         let (speaking, rms_db) = match ptt_active {
             Some(active) => {
@@ -148,7 +169,16 @@ impl CaptureProcessor {
                 }
                 (active, compute_rms_db(&self.scratch_pcm))
             }
-            None => self.vad.process_frame(&self.scratch_pcm),
+            None => {
+                let (open, rms_db, release_gain) =
+                    self.vad.process_frame_with_gain(&self.scratch_pcm);
+                if open && release_gain < 1.0 {
+                    for s in &mut self.scratch_pcm {
+                        *s *= release_gain;
+                    }
+                }
+                (open, rms_db)
+            }
         };
 
         let timestamp = self.timestamp;
@@ -170,6 +200,7 @@ impl CaptureProcessor {
                     opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
                 }),
                 rms_db,
+                peak_db,
                 pre_denoise_rms_db,
                 denoiser_inference_ms,
                 speaking: true,
@@ -190,6 +221,7 @@ impl CaptureProcessor {
                     opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
                 }),
                 rms_db,
+                peak_db,
                 pre_denoise_rms_db,
                 denoiser_inference_ms,
                 speaking: false,
@@ -198,6 +230,7 @@ impl CaptureProcessor {
             Ok(CaptureFrameOutcome {
                 encoded: None,
                 rms_db,
+                peak_db,
                 pre_denoise_rms_db,
                 denoiser_inference_ms,
                 speaking: false,

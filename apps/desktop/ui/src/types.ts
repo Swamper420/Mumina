@@ -176,11 +176,25 @@ export type ConnectResult =
 export interface VoiceTelemetry {
   local_speaking: boolean;
   input_level_db: number;
+  input_peak_db: number;
   pre_denoise_level_db: number;
   denoiser_inference_ms: number;
   loopback_active: boolean;
   speaking_session_ids: number[];
   rtt_ms: number | null;
+  jitter_ms: number;
+  packet_loss_pct: number;
+  tx_kbps: number;
+  rx_kbps: number;
+  active_talkers: number;
+  plc_frames: number;
+  late_dropped: number;
+}
+
+export interface DiagnosticBundleInfo {
+  path: string;
+  byte_len: number;
+  created_at_unix_ms: number;
 }
 
 export interface ParsedInviteUri {

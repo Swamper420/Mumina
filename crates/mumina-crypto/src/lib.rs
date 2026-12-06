@@ -118,6 +118,38 @@ impl IdentityKeypair {
         write_secret_file(path, &kp.secret_bytes())?;
         Ok(kp)
     }
+
+    /// Persist this identity keypair to disk with restricted permissions (`0600` on Unix).
+    pub fn save(&self, path: &Path) -> Result<(), CryptoError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_secret_file(path, &self.secret_bytes())
+    }
+
+    /// Export this identity's 32-byte Ed25519 secret key as `mumina-id-v1:<hex>`.
+    #[must_use]
+    pub fn export_hex(&self) -> String {
+        format!("mumina-id-v1:{}", hex::encode(self.secret_bytes()))
+    }
+
+    /// Import an identity keypair from `mumina-id-v1:<64-hex>` or bare 64-char hex.
+    pub fn import_hex(raw: &str) -> Result<Self, CryptoError> {
+        let trimmed = raw.trim();
+        let hex_part =
+            if trimmed.len() >= 13 && trimmed[..13].eq_ignore_ascii_case("mumina-id-v1:") {
+                &trimmed[13..]
+            } else {
+                trimmed
+            }
+            .trim();
+        let decoded = hex::decode(hex_part)
+            .map_err(|_| CryptoError::InvalidKey("invalid identity key hex".into()))?;
+        let bytes: [u8; 32] = decoded
+            .try_into()
+            .map_err(|_| CryptoError::InvalidKey("identity key must be 32 bytes".into()))?;
+        Ok(Self::from_secret_bytes(bytes))
+    }
 }
 
 /// Verify an Ed25519 auth challenge signature bound to nonce + server TLS cert fingerprint.
@@ -572,5 +604,42 @@ mod tests {
                 .decrypt_attachment_meta("media-999", &nonce, &ct)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn identity_export_import_and_save_round_trip() {
+        let kp = IdentityKeypair::generate();
+        let exported = kp.export_hex();
+        assert!(exported.starts_with("mumina-id-v1:"));
+
+        let reimported = IdentityKeypair::import_hex(&exported).expect("import prefixed");
+        assert_eq!(reimported.public_key_bytes(), kp.public_key_bytes());
+        assert_eq!(reimported.fingerprint(), kp.fingerprint());
+
+        let bare_upper = exported
+            .strip_prefix("mumina-id-v1:")
+            .unwrap()
+            .to_uppercase();
+        let reimported_bare =
+            IdentityKeypair::import_hex(&format!("  {bare_upper}  ")).expect("import bare");
+        assert_eq!(reimported_bare.public_key_bytes(), kp.public_key_bytes());
+
+        let mixed_prefix = format!(
+            "MUMINA-ID-V1:{}",
+            exported.strip_prefix("mumina-id-v1:").unwrap()
+        );
+        let reimported_mixed = IdentityKeypair::import_hex(&mixed_prefix).expect("import mixed");
+        assert_eq!(reimported_mixed.public_key_bytes(), kp.public_key_bytes());
+
+        assert!(IdentityKeypair::import_hex("mumina-id-v1:deadbeef").is_err());
+        assert!(IdentityKeypair::import_hex("not-hex").is_err());
+
+        let dir = std::env::temp_dir().join(format!("mumina-id-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key_path = dir.join("nested/identity.key");
+        kp.save(&key_path).expect("save");
+        let loaded = IdentityKeypair::load_or_create(&key_path).expect("load");
+        assert_eq!(loaded.public_key_bytes(), kp.public_key_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

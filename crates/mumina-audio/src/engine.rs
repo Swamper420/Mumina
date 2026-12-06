@@ -14,14 +14,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream, StreamConfig};
+use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
 use mumina_protocol::SessionId;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
 use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
-use crate::mixer::VoiceMixer;
+use crate::mixer::{MixerTelemetry, VoiceMixer};
 use crate::model_manifest::verify_model_sha256;
 use crate::opus_codec::{OpusConfig, OpusEncoder};
 use crate::pipeline::{CaptureProcessor, EncodedVoiceFrame};
@@ -59,6 +59,9 @@ impl Default for DenoiserEngineConfig {
 pub struct AudioEngineConfig {
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
+    pub preferred_sample_rate_hz: u32,
+    pub audio_buffer_ms: u16,
+    pub wasapi_exclusive_mode: bool,
     pub opus_config: OpusConfig,
     pub jitter_config: JitterBufferConfig,
     pub denoiser: DenoiserEngineConfig,
@@ -70,6 +73,7 @@ pub struct AudioEngineConfig {
     pub vad_open_db: f32,
     pub vad_close_db: f32,
     pub vad_hold_ms: u32,
+    pub vad_release_ms: u32,
     pub high_pass_filter_hz: u16,
 }
 
@@ -78,6 +82,9 @@ impl Default for AudioEngineConfig {
         Self {
             input_device_id: None,
             output_device_id: None,
+            preferred_sample_rate_hz: INTERNAL_SAMPLE_RATE_HZ,
+            audio_buffer_ms: 10,
+            wasapi_exclusive_mode: false,
             opus_config: OpusConfig::default(),
             jitter_config: JitterBufferConfig::default(),
             denoiser: DenoiserEngineConfig::default(),
@@ -89,6 +96,7 @@ impl Default for AudioEngineConfig {
             vad_open_db: -36.0,
             vad_close_db: -44.0,
             vad_hold_ms: 250,
+            vad_release_ms: 80,
             high_pass_filter_hz: 80,
         }
     }
@@ -104,6 +112,7 @@ pub struct LiveAudioParams {
     pub vad_open_db: f32,
     pub vad_close_db: f32,
     pub vad_hold_ms: u32,
+    pub vad_release_ms: u32,
     pub high_pass_filter_hz: u16,
     pub soft_limiter: bool,
     pub denoiser_attenuation_limit_db: f32,
@@ -140,6 +149,7 @@ struct SharedAudioState {
     vad_open_db_x10: AtomicI32,
     vad_close_db_x10: AtomicI32,
     vad_hold_ms: AtomicU32,
+    vad_release_ms: AtomicU32,
     hpf_hz: AtomicU16,
     vad_dirty: AtomicBool,
     denoiser_atten_x10: AtomicU32,
@@ -148,10 +158,12 @@ struct SharedAudioState {
     loopback_enabled: AtomicBool,
     local_speaking: AtomicBool,
     input_level_db_x10: AtomicI32,
+    input_peak_db_x10: AtomicI32,
     pre_denoise_level_db_x10: AtomicI32,
     denoiser_inference_us: AtomicU32,
     denoiser_status: std::sync::Mutex<DenoiserStatus>,
     speaking_senders: std::sync::Mutex<Vec<SessionId>>,
+    mixer_telemetry: std::sync::Mutex<MixerTelemetry>,
 }
 
 impl SharedAudioState {
@@ -168,6 +180,7 @@ impl SharedAudioState {
             vad_open_db_x10: AtomicI32::new((cfg.vad_open_db * 10.0).round() as i32),
             vad_close_db_x10: AtomicI32::new((cfg.vad_close_db * 10.0).round() as i32),
             vad_hold_ms: AtomicU32::new(cfg.vad_hold_ms),
+            vad_release_ms: AtomicU32::new(cfg.vad_release_ms),
             hpf_hz: AtomicU16::new(cfg.high_pass_filter_hz),
             vad_dirty: AtomicBool::new(false),
             denoiser_atten_x10: AtomicU32::new(
@@ -178,10 +191,12 @@ impl SharedAudioState {
             loopback_enabled: AtomicBool::new(loopback_enabled),
             local_speaking: AtomicBool::new(false),
             input_level_db_x10: AtomicI32::new(-1000),
+            input_peak_db_x10: AtomicI32::new(-1000),
             pre_denoise_level_db_x10: AtomicI32::new(-1000),
             denoiser_inference_us: AtomicU32::new(0),
             denoiser_status: std::sync::Mutex::new(DenoiserStatus::Bypassed),
             speaking_senders: std::sync::Mutex::new(Vec::new()),
+            mixer_telemetry: std::sync::Mutex::new(MixerTelemetry::default()),
         }
     }
 }
@@ -364,6 +379,9 @@ impl AudioEngine {
             .vad_hold_ms
             .store(params.vad_hold_ms, Ordering::Relaxed);
         self.shared
+            .vad_release_ms
+            .store(params.vad_release_ms, Ordering::Relaxed);
+        self.shared
             .hpf_hz
             .store(params.high_pass_filter_hz, Ordering::Relaxed);
         self.shared.vad_dirty.store(true, Ordering::Release);
@@ -391,6 +409,11 @@ impl AudioEngine {
     }
 
     #[must_use]
+    pub fn input_peak_db(&self) -> f32 {
+        self.shared.input_peak_db_x10.load(Ordering::Relaxed) as f32 / 10.0
+    }
+
+    #[must_use]
     pub fn pre_denoise_level_db(&self) -> f32 {
         self.shared.pre_denoise_level_db_x10.load(Ordering::Relaxed) as f32 / 10.0
     }
@@ -415,6 +438,15 @@ impl AudioEngine {
             .speaking_senders
             .lock()
             .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn mixer_telemetry(&self) -> MixerTelemetry {
+        self.shared
+            .mixer_telemetry
+            .lock()
+            .map(|g| *g)
             .unwrap_or_default()
     }
 
@@ -509,19 +541,50 @@ fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, Audi
         .ok_or_else(|| AudioError::DeviceError("no audio output device available".to_string()))
 }
 
-fn pick_input_config(device: &cpal::Device) -> Result<(StreamConfig, SampleFormat), AudioError> {
+fn apply_buffer_hint(
+    mut cfg: StreamConfig,
+    buffer_size_range: cpal::SupportedBufferSize,
+    buffer_ms: u16,
+) -> StreamConfig {
+    let desired = (cfg.sample_rate.0 * u32::from(buffer_ms.clamp(5, 60))) / 1000;
+    if let cpal::SupportedBufferSize::Range { min, max } = buffer_size_range
+        && desired >= min
+        && desired <= max
+        && desired > 0
+    {
+        cfg.buffer_size = BufferSize::Fixed(desired);
+    }
+    cfg
+}
+
+fn pick_input_config(
+    device: &cpal::Device,
+    preferred_rate_hz: u32,
+    buffer_ms: u16,
+) -> Result<(StreamConfig, SampleFormat), AudioError> {
     let default_cfg = device
         .default_input_config()
         .map_err(|e| AudioError::DeviceError(format!("default input config: {e}")))?;
 
+    let target_rates = if preferred_rate_hz == INTERNAL_SAMPLE_RATE_HZ {
+        [INTERNAL_SAMPLE_RATE_HZ, INTERNAL_SAMPLE_RATE_HZ]
+    } else {
+        [preferred_rate_hz, INTERNAL_SAMPLE_RATE_HZ]
+    };
+
     if let Ok(ranges) = device.supported_input_configs() {
-        for r in ranges {
-            if r.sample_format() == SampleFormat::F32
-                && r.min_sample_rate().0 <= INTERNAL_SAMPLE_RATE_HZ
-                && r.max_sample_rate().0 >= INTERNAL_SAMPLE_RATE_HZ
-            {
-                let chosen = r.with_sample_rate(cpal::SampleRate(INTERNAL_SAMPLE_RATE_HZ));
-                return Ok((chosen.into(), SampleFormat::F32));
+        let collected: Vec<_> = ranges.collect();
+        for target_rate in target_rates {
+            for r in &collected {
+                if r.sample_format() == SampleFormat::F32
+                    && r.min_sample_rate().0 <= target_rate
+                    && r.max_sample_rate().0 >= target_rate
+                {
+                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
+                    let buf_range = *chosen.buffer_size();
+                    let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
+                    return Ok((cfg, SampleFormat::F32));
+                }
             }
         }
     }
@@ -530,19 +593,34 @@ fn pick_input_config(device: &cpal::Device) -> Result<(StreamConfig, SampleForma
     Ok((default_cfg.into(), fmt))
 }
 
-fn pick_output_config(device: &cpal::Device) -> Result<(StreamConfig, SampleFormat), AudioError> {
+fn pick_output_config(
+    device: &cpal::Device,
+    preferred_rate_hz: u32,
+    buffer_ms: u16,
+) -> Result<(StreamConfig, SampleFormat), AudioError> {
     let default_cfg = device
         .default_output_config()
         .map_err(|e| AudioError::DeviceError(format!("default output config: {e}")))?;
 
+    let target_rates = if preferred_rate_hz == INTERNAL_SAMPLE_RATE_HZ {
+        [INTERNAL_SAMPLE_RATE_HZ, INTERNAL_SAMPLE_RATE_HZ]
+    } else {
+        [preferred_rate_hz, INTERNAL_SAMPLE_RATE_HZ]
+    };
+
     if let Ok(ranges) = device.supported_output_configs() {
-        for r in ranges {
-            if r.sample_format() == SampleFormat::F32
-                && r.min_sample_rate().0 <= INTERNAL_SAMPLE_RATE_HZ
-                && r.max_sample_rate().0 >= INTERNAL_SAMPLE_RATE_HZ
-            {
-                let chosen = r.with_sample_rate(cpal::SampleRate(INTERNAL_SAMPLE_RATE_HZ));
-                return Ok((chosen.into(), SampleFormat::F32));
+        let collected: Vec<_> = ranges.collect();
+        for target_rate in target_rates {
+            for r in &collected {
+                if r.sample_format() == SampleFormat::F32
+                    && r.min_sample_rate().0 <= target_rate
+                    && r.max_sample_rate().0 >= target_rate
+                {
+                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
+                    let buf_range = *chosen.buffer_size();
+                    let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
+                    return Ok((cfg, SampleFormat::F32));
+                }
             }
         }
     }
@@ -758,17 +836,22 @@ fn run_capture_thread(
     let setup =
         (|| -> Result<(Stream, u32, ringbuf::HeapCons<f32>, CaptureProcessor), AudioError> {
             let device = select_input_device(config.input_device_id.as_deref())?;
-            let (stream_cfg, sample_format) = pick_input_config(&device)?;
+            let (stream_cfg, sample_format) = pick_input_config(
+                &device,
+                config.preferred_sample_rate_hz,
+                config.audio_buffer_ms,
+            )?;
             let device_rate = stream_cfg.sample_rate.0;
             let rb = HeapRb::<f32>::new(device_rate as usize);
             let (prod, cons) = rb.split();
             let stream = build_capture_stream(&device, &stream_cfg, sample_format, prod)?;
 
             let encoder = OpusEncoder::new(config.opus_config)?;
-            let vad = VadGate::new(
+            let vad = VadGate::new_with_release(
                 config.vad_open_db,
                 config.vad_close_db,
                 config.vad_hold_ms,
+                config.vad_release_ms,
                 encoder.frame_ms(),
             );
             let (denoiser, denoiser_status) = build_denoiser(&config.denoiser);
@@ -824,7 +907,8 @@ fn run_capture_thread(
                 let open = shared.vad_open_db_x10.load(Ordering::Relaxed) as f32 / 10.0;
                 let close = shared.vad_close_db_x10.load(Ordering::Relaxed) as f32 / 10.0;
                 let hold = shared.vad_hold_ms.load(Ordering::Relaxed);
-                processor.update_vad(open, close, hold);
+                let release = shared.vad_release_ms.load(Ordering::Relaxed);
+                processor.update_vad_with_release(open, close, hold, release);
             }
             if shared.denoiser_dirty.swap(false, Ordering::AcqRel) {
                 let atten = shared.denoiser_atten_x10.load(Ordering::Relaxed) as f32 / 10.0;
@@ -865,6 +949,7 @@ fn run_capture_thread(
 
             if let Ok(outcome) = processor.process_frame_with_metrics(frame_slice, ptt_gate) {
                 let db_x10 = (outcome.rms_db * 10.0).round().clamp(-1000.0, 0.0) as i32;
+                let peak_db_x10 = (outcome.peak_db * 10.0).round().clamp(-1000.0, 0.0) as i32;
                 let pre_db_x10 = (outcome.pre_denoise_rms_db * 10.0)
                     .round()
                     .clamp(-1000.0, 0.0) as i32;
@@ -872,6 +957,9 @@ fn run_capture_thread(
                     .round()
                     .clamp(0.0, 1_000_000.0) as u32;
                 shared.input_level_db_x10.store(db_x10, Ordering::Relaxed);
+                shared
+                    .input_peak_db_x10
+                    .store(peak_db_x10, Ordering::Relaxed);
                 shared
                     .pre_denoise_level_db_x10
                     .store(pre_db_x10, Ordering::Relaxed);
@@ -905,6 +993,7 @@ fn run_capture_thread(
 
     shared.local_speaking.store(false, Ordering::Relaxed);
     shared.input_level_db_x10.store(-1000, Ordering::Relaxed);
+    shared.input_peak_db_x10.store(-1000, Ordering::Relaxed);
     shared
         .pre_denoise_level_db_x10
         .store(-1000, Ordering::Relaxed);
@@ -919,7 +1008,11 @@ fn run_playback_thread(
 ) {
     let setup = (|| -> Result<(Stream, u32, ringbuf::HeapProd<f32>, VoiceMixer), AudioError> {
         let device = select_output_device(config.output_device_id.as_deref())?;
-        let (stream_cfg, sample_format) = pick_output_config(&device)?;
+        let (stream_cfg, sample_format) = pick_output_config(
+            &device,
+            config.preferred_sample_rate_hz,
+            config.audio_buffer_ms,
+        )?;
         let device_rate = stream_cfg.sample_rate.0;
         let rb = HeapRb::<f32>::new(device_rate as usize);
         let (prod, cons) = rb.split();
@@ -943,8 +1036,11 @@ fn run_playback_thread(
 
     let frame_samples = config.opus_config.frame_duration.samples();
     let frame_duration = Duration::from_millis(u64::from(config.opus_config.frame_duration.ms()));
-    let target_device_buffer =
-        ((device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000) * 3;
+    let min_device_buffer =
+        ((device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000) * 2;
+    let configured_buffer =
+        ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3;
+    let target_device_buffer = configured_buffer.max(min_device_buffer);
     let mut resampler = LinearCubicResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
     let mut mixed_48k = vec![0.0_f32; frame_samples];
     let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 2);
@@ -1006,6 +1102,9 @@ fn run_playback_thread(
                 } else {
                     mixer.speaking_senders()
                 };
+            }
+            if let Ok(mut guard) = shared.mixer_telemetry.lock() {
+                *guard = mixer.telemetry();
             }
         }
 

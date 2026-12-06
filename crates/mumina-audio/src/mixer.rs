@@ -3,10 +3,24 @@
 use std::collections::HashMap;
 
 use mumina_protocol::{SessionId, VoiceFlags};
+use serde::{Deserialize, Serialize};
 
 use crate::AudioError;
 use crate::jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop};
 use crate::opus_codec::OpusDecoder;
+
+/// Aggregated jitter-buffer and packet-loss telemetry across all active remote senders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MixerTelemetry {
+    pub active_senders: u16,
+    pub packets_received: u64,
+    pub packets_popped: u64,
+    pub plc_frames: u64,
+    pub late_dropped: u64,
+    pub overflow_dropped: u64,
+    pub avg_jitter_buffer_ms: f32,
+    pub packet_loss_pct: f32,
+}
 
 struct SenderChannel {
     jitter: JitterBuffer,
@@ -117,6 +131,41 @@ impl VoiceMixer {
         out
     }
 
+    /// Aggregate jitter-buffer delay and packet-loss statistics across all tracked senders.
+    #[must_use]
+    pub fn telemetry(&self) -> MixerTelemetry {
+        let mut out = MixerTelemetry {
+            active_senders: u16::try_from(self.senders.len()).unwrap_or(u16::MAX),
+            ..MixerTelemetry::default()
+        };
+        if self.senders.is_empty() {
+            return out;
+        }
+
+        let mut total_buffered_packets = 0usize;
+        for ch in self.senders.values() {
+            let st = ch.jitter.stats();
+            out.packets_received = out.packets_received.saturating_add(st.packets_pushed);
+            out.packets_popped = out.packets_popped.saturating_add(st.packets_popped);
+            out.plc_frames = out.plc_frames.saturating_add(st.plc_frames);
+            out.late_dropped = out.late_dropped.saturating_add(st.late_dropped);
+            out.overflow_dropped = out.overflow_dropped.saturating_add(st.overflow_dropped);
+            total_buffered_packets =
+                total_buffered_packets.saturating_add(ch.jitter.buffered_packets());
+        }
+
+        let frame_ms = f32::from(self.jitter_config.frame_ms.max(1));
+        out.avg_jitter_buffer_ms =
+            (total_buffered_packets as f32 / self.senders.len() as f32) * frame_ms;
+
+        let lost = out.plc_frames + out.late_dropped + out.overflow_dropped;
+        let denom = out.packets_popped + lost;
+        if denom > 0 {
+            out.packet_loss_pct = (lost as f32 / denom as f32) * 100.0;
+        }
+        out
+    }
+
     /// Decode and mix one frame across all active senders into `out_pcm`.
     pub fn mix_frame(&mut self, out_pcm: &mut [f32]) -> Result<usize, AudioError> {
         if out_pcm.len() < self.frame_samples {
@@ -183,5 +232,64 @@ fn soft_limit_sample(x: f32) -> f32 {
     } else {
         let excess = (abs - KNEE) / (1.0 - KNEE);
         x.signum() * (KNEE + (1.0 - KNEE) * excess.tanh())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::opus_codec::{OpusConfig, OpusEncoder};
+
+    #[test]
+    fn mixer_telemetry_reports_jitter_and_loss() {
+        let enc = OpusEncoder::new(OpusConfig::default()).expect("encoder");
+        let frame_samples = enc.frame_samples();
+        let mut mixer = VoiceMixer::new(frame_samples, JitterBufferConfig::default(), true);
+        assert_eq!(mixer.telemetry(), MixerTelemetry::default());
+
+        let mut enc = enc;
+        let pcm = vec![0.1_f32; frame_samples];
+        let mut opus = vec![0u8; 512];
+        let len = enc.encode_frame(&pcm, &mut opus).expect("encode");
+        let payload = bytes::Bytes::copy_from_slice(&opus[..len]);
+
+        // Push seq 1 and seq 3 (skip seq 2 so PLC triggers once after buffering)
+        mixer
+            .push_packet(
+                7,
+                JitterPacket {
+                    seq: 1,
+                    timestamp: 0,
+                    flags: VoiceFlags::NONE,
+                    payload: payload.clone(),
+                },
+            )
+            .expect("push 1");
+        mixer
+            .push_packet(
+                7,
+                JitterPacket {
+                    seq: 3,
+                    timestamp: 1920,
+                    flags: VoiceFlags::NONE,
+                    payload,
+                },
+            )
+            .expect("push 3");
+
+        let pre_pop = mixer.telemetry();
+        assert_eq!(pre_pop.active_senders, 1);
+        assert_eq!(pre_pop.packets_received, 2);
+        assert!(pre_pop.avg_jitter_buffer_ms >= 40.0);
+
+        let mut out = vec![0.0_f32; frame_samples];
+        mixer.mix_frame(&mut out).expect("pop seq 1");
+        mixer.mix_frame(&mut out).expect("pop seq 2 -> PLC");
+        mixer.mix_frame(&mut out).expect("pop seq 3");
+
+        let post = mixer.telemetry();
+        assert_eq!(post.packets_popped, 2);
+        assert_eq!(post.plc_frames, 1);
+        assert!((post.packet_loss_pct - (100.0 / 3.0)).abs() < 0.1);
     }
 }

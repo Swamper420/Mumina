@@ -5,6 +5,7 @@
 
 pub mod chat;
 pub mod controller;
+pub mod diagnostics;
 pub mod hotkeys;
 pub mod models;
 pub mod session;
@@ -26,6 +27,7 @@ pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
     ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
 };
+pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::AttachmentMetaDto;
@@ -124,6 +126,11 @@ impl ClientEngine {
     }
 
     #[must_use]
+    pub fn log_dir(&self) -> PathBuf {
+        self.config_dir.join("logs")
+    }
+
+    #[must_use]
     pub fn model_manager(&self) -> ModelManager {
         ModelManager::new(&self.config_dir)
     }
@@ -131,6 +138,19 @@ impl ClientEngine {
     #[must_use]
     pub fn identity_fingerprint(&self) -> String {
         self.identity.fingerprint()
+    }
+
+    #[must_use]
+    pub fn export_identity_key(&self) -> String {
+        self.identity.export_hex()
+    }
+
+    pub fn import_identity_key(&mut self, raw: &str) -> Result<String, ClientError> {
+        let next = IdentityKeypair::import_hex(raw)?;
+        next.save(&self.config_dir.join("identity.key"))?;
+        let fp = next.fingerprint();
+        self.identity = next;
+        Ok(fp)
     }
 
     #[must_use]

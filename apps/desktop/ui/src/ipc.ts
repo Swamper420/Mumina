@@ -10,6 +10,7 @@ import type {
   ClientSnapshot,
   ConnectRequest,
   ConnectResult,
+  DiagnosticBundleInfo,
   DownloadedMediaDto,
   ModelInstallStatus,
   ParsedInviteUri,
@@ -407,4 +408,41 @@ export async function subscribeChatError(
   return listen<string>("mumina://chat-error", (event) => {
     handler(event.payload);
   });
+}
+
+export async function exportIdentityKey(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("export_identity_key");
+  }
+  throw new Error("Tauri runtime required to export identity key");
+}
+
+export async function importIdentityKey(
+  keyMaterial: string
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("import_identity_key", { keyMaterial });
+  }
+  throw new Error("Tauri runtime required to import identity key");
+}
+
+export async function getLogDir(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("get_log_dir");
+  }
+  return "~/.config/mumina/logs";
+}
+
+export async function openLogFolder(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("open_log_folder");
+  }
+  throw new Error("Tauri runtime required to open log folder");
+}
+
+export async function exportDiagnosticBundle(): Promise<DiagnosticBundleInfo> {
+  if (isTauriRuntime()) {
+    return invoke<DiagnosticBundleInfo>("export_diagnostic_bundle");
+  }
+  throw new Error("Tauri runtime required to export diagnostic bundle");
 }

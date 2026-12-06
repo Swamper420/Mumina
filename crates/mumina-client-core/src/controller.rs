@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use directories::UserDirs;
 use mumina_audio::{
     AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DenoiserStatus,
-    EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, OpusConfig,
-    OpusFrameDuration, list_audio_devices,
+    EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, MixerTelemetry,
+    OpusConfig, OpusFrameDuration, list_audio_devices,
 };
 use mumina_crypto::{
     IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
@@ -28,6 +28,9 @@ use tracing::{debug, info, warn};
 use crate::chat::{
     ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, SavedMediaInfo,
     to_chat_message_view, unique_destination_path,
+};
+use crate::diagnostics::{
+    DiagnosticBundle, DiagnosticBundleInfo, now_unix_ms, read_log_tail, write_diagnostic_bundle,
 };
 use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
 use crate::models::{ModelInstallStatus, ModelManager};
@@ -107,16 +110,46 @@ pub enum ConnectResult {
     },
 }
 
-/// High-frequency voice telemetry emitted to update speaking LEDs and mic input meters.
+/// High-frequency voice telemetry emitted to update speaking LEDs, meters, and network diagnostics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceTelemetry {
     pub local_speaking: bool,
     pub input_level_db: f32,
+    pub input_peak_db: f32,
     pub pre_denoise_level_db: f32,
     pub denoiser_inference_ms: f32,
     pub loopback_active: bool,
     pub speaking_session_ids: Vec<SessionId>,
     pub rtt_ms: Option<u32>,
+    pub jitter_ms: f32,
+    pub packet_loss_pct: f32,
+    pub tx_kbps: f32,
+    pub rx_kbps: f32,
+    pub active_talkers: u16,
+    pub plc_frames: u64,
+    pub late_dropped: u64,
+}
+
+impl Default for VoiceTelemetry {
+    fn default() -> Self {
+        Self {
+            local_speaking: false,
+            input_level_db: -100.0,
+            input_peak_db: -100.0,
+            pre_denoise_level_db: -100.0,
+            denoiser_inference_ms: 0.0,
+            loopback_active: false,
+            speaking_session_ids: Vec::new(),
+            rtt_ms: None,
+            jitter_ms: 0.0,
+            packet_loss_pct: 0.0,
+            tx_kbps: 0.0,
+            rx_kbps: 0.0,
+            active_talkers: 0,
+            plc_frames: 0,
+            late_dropped: 0,
+        }
+    }
 }
 
 /// Events emitted by `ClientController` to subscribers (e.g. Tauri IPC event emitter).
@@ -214,6 +247,15 @@ impl Default for PeerAudioOverride {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ReconnectTarget {
+    host: String,
+    port: u16,
+    password: Option<String>,
+    pinned_fingerprint: [u8; 32],
+    last_channel_id: Option<ChannelId>,
+}
+
 struct ControllerState {
     engine: ClientEngine,
     downloads_dir: PathBuf,
@@ -236,6 +278,9 @@ struct ControllerState {
     loopback_task: Option<JoinHandle<()>>,
     local_speaking: bool,
     speaking_senders: Vec<SessionId>,
+    last_telemetry: Arc<std::sync::Mutex<VoiceTelemetry>>,
+    reconnect_target: Option<ReconnectTarget>,
+    reconnect_task: Option<JoinHandle<()>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -291,7 +336,12 @@ impl ControllerState {
                 server: ep.clone(),
                 rtt_ms: self.rtt_ms.unwrap_or(0),
             },
-            _ => ConnectionState::Disconnected,
+            _ => match self.engine.connection() {
+                ConnectionState::Connecting { server } => ConnectionState::Connecting {
+                    server: server.clone(),
+                },
+                _ => ConnectionState::Disconnected,
+            },
         };
 
         let denoiser_status = match &self.audio {
@@ -407,6 +457,9 @@ impl ClientController {
             loopback_task: None,
             local_speaking: false,
             speaking_senders: Vec::new(),
+            last_telemetry: Arc::new(std::sync::Mutex::new(VoiceTelemetry::default())),
+            reconnect_target: None,
+            reconnect_task: None,
             tasks: Vec::new(),
         };
 
@@ -525,7 +578,8 @@ impl ClientController {
             }
         };
 
-        let server_fp_str = format_cert_fingerprint(&session.server_cert_fingerprint());
+        let server_fp_bytes = session.server_cert_fingerprint();
+        let server_fp_str = format_cert_fingerprint(&server_fp_bytes);
         let snapshot = {
             let mut guard = self.state.write().await;
             let mut next_settings = guard.engine.settings().clone();
@@ -581,7 +635,16 @@ impl ClientController {
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
-            guard.tasks = self.spawn_session_tasks(
+            guard.reconnect_target = Some(ReconnectTarget {
+                host,
+                port: req.port,
+                password: req.password,
+                pinned_fingerprint: server_fp_bytes,
+                last_channel_id: None,
+            });
+            guard.tasks = Self::spawn_session_tasks(
+                Arc::clone(&self.state),
+                self.events_tx.clone(),
                 Arc::clone(&session),
                 Arc::clone(&guard.hotkey_pressed),
                 Arc::clone(&guard.manual_ptt),
@@ -606,6 +669,10 @@ impl ClientController {
     async fn disconnect_locked(&self) -> ClientSnapshot {
         let (session_opt, snapshot) = {
             let mut guard = self.state.write().await;
+            guard.reconnect_target = None;
+            if let Some(handle) = guard.reconnect_task.take() {
+                handle.abort();
+            }
             guard.clear_session_tasks();
             guard.stop_audio();
             let sess = guard.session.take();
@@ -653,6 +720,9 @@ impl ClientController {
             let mut guard = self.state.write().await;
             let prev_channel = guard.current_channel_id;
             guard.current_channel_id = channel_id;
+            if let Some(target) = &mut guard.reconnect_target {
+                target.last_channel_id = channel_id;
+            }
             match channel_id {
                 Some(cid) => {
                     if prev_channel.is_none() && guard.loopback_active {
@@ -906,6 +976,9 @@ impl ClientController {
 
             let needs_audio_restart = prev.input_device_id != saved.input_device_id
                 || prev.output_device_id != saved.output_device_id
+                || prev.preferred_sample_rate_hz != saved.preferred_sample_rate_hz
+                || prev.audio_buffer_ms != saved.audio_buffer_ms
+                || prev.wasapi_exclusive_mode != saved.wasapi_exclusive_mode
                 || prev.noise_suppression_enabled != saved.noise_suppression_enabled
                 || prev.denoiser_backend != saved.denoiser_backend
                 || prev.dpdfnet_model != saved.dpdfnet_model
@@ -1109,6 +1182,7 @@ impl ClientController {
 
                 let state_tick = Arc::clone(&self.state);
                 let tx_tick = self.events_tx.clone();
+                let last_telemetry = Arc::clone(&guard.last_telemetry);
                 guard.loopback_task = Some(tokio::spawn(async move {
                     let mut interval = tokio::time::interval(Duration::from_millis(60));
                     loop {
@@ -1119,19 +1193,31 @@ impl ClientController {
                                 break;
                             }
                             if let Some(audio) = &guard.audio {
+                                let ls = audio.local_speaking();
                                 VoiceTelemetry {
-                                    local_speaking: audio.local_speaking(),
+                                    local_speaking: ls,
                                     input_level_db: audio.input_level_db(),
+                                    input_peak_db: audio.input_peak_db(),
                                     pre_denoise_level_db: audio.pre_denoise_level_db(),
                                     denoiser_inference_ms: audio.denoiser_inference_ms(),
                                     loopback_active: true,
                                     speaking_session_ids: Vec::new(),
                                     rtt_ms: None,
+                                    jitter_ms: 0.0,
+                                    packet_loss_pct: 0.0,
+                                    tx_kbps: 0.0,
+                                    rx_kbps: 0.0,
+                                    active_talkers: u16::from(ls),
+                                    plc_frames: 0,
+                                    late_dropped: 0,
                                 }
                             } else {
                                 break;
                             }
                         };
+                        if let Ok(mut lt) = last_telemetry.lock() {
+                            *lt = telemetry.clone();
+                        }
                         let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(telemetry));
                     }
                 }));
@@ -1183,16 +1269,85 @@ impl ClientController {
         }
     }
 
+    /// Export the local Ed25519 identity secret key (`mumina-id-v1:<hex>`) for machine migration.
+    pub async fn export_identity_key(&self) -> String {
+        self.state.read().await.engine.export_identity_key()
+    }
+
+    /// Replace the local Ed25519 identity keypair, disconnecting any active session first.
+    pub async fn import_identity_key(&self, raw: String) -> Result<ClientSnapshot, ClientError> {
+        let _conn_guard = self.connect_lock.lock().await;
+        let _ = self.disconnect_locked().await;
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.engine.import_identity_key(&raw)?;
+            guard.build_snapshot().await
+        };
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    /// Return the resolved client log directory path.
+    pub async fn log_dir_path(&self) -> String {
+        self.state
+            .read()
+            .await
+            .engine
+            .log_dir()
+            .display()
+            .to_string()
+    }
+
+    /// Export a redacted JSON diagnostic bundle into the client log directory.
+    pub async fn export_diagnostic_bundle(&self) -> Result<DiagnosticBundleInfo, ClientError> {
+        let (snapshot, telemetry, log_dir) = {
+            let guard = self.state.read().await;
+            let snapshot = guard.build_snapshot().await;
+            let telemetry = guard
+                .last_telemetry
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let log_dir = guard.engine.log_dir();
+            (snapshot, telemetry, log_dir)
+        };
+
+        tokio::task::spawn_blocking(move || {
+            let recent_logs = read_log_tail(&log_dir.join("mumina.log"), 200);
+            let bundle = DiagnosticBundle {
+                app_version: snapshot.app_version,
+                os: std::env::consts::OS.to_string(),
+                arch: std::env::consts::ARCH.to_string(),
+                created_at_unix_ms: now_unix_ms(),
+                identity_fingerprint: snapshot.identity_fingerprint,
+                connection: snapshot.connection,
+                server_name: snapshot.server_name,
+                current_channel_id: snapshot.current_channel_id,
+                denoiser_status: snapshot.denoiser_status,
+                hotkey_status: snapshot.hotkey_status,
+                devices: snapshot.devices,
+                models: snapshot.models,
+                settings: snapshot.settings,
+                telemetry,
+                recent_logs,
+            };
+            write_diagnostic_bundle(&log_dir, &bundle)
+        })
+        .await
+        .map_err(|e| ClientError::InvalidInput(format!("diagnostics task panicked: {e}")))?
+    }
+
     fn spawn_session_tasks(
-        &self,
+        state: Arc<RwLock<ControllerState>>,
+        events_tx: broadcast::Sender<ControllerEvent>,
         session: Arc<ClientSession>,
         hotkey_pressed: Arc<AtomicBool>,
         manual_ptt: Arc<AtomicBool>,
     ) -> Vec<JoinHandle<()>> {
-        let events_tx = self.events_tx.clone();
-
         // 1. Control Event Pump
-        let state_ctrl = Arc::clone(&self.state);
+        let state_ctrl = Arc::clone(&state);
         let sess_ctrl = Arc::clone(&session);
         let tx_ctrl = events_tx.clone();
         let ctrl_task = tokio::spawn(async move {
@@ -1257,15 +1412,31 @@ impl ClientController {
                     }
                     SessionEvent::Disconnected { reason } => {
                         debug!(reason = %reason, "session control stream ended");
-                        let mut guard = state_ctrl.write().await;
-                        guard.stop_audio();
-                        guard.session = None;
-                        guard.current_channel_id = None;
-                        guard.connected_endpoint = None;
-                        guard.rtt_ms = None;
-                        guard.engine.set_connection(ConnectionState::Disconnected);
-                        let snap = guard.build_snapshot().await;
-                        drop(guard);
+                        let snap = {
+                            let mut guard = state_ctrl.write().await;
+                            guard.stop_audio();
+                            guard.session = None;
+                            guard.current_channel_id = None;
+                            guard.connected_endpoint = None;
+                            guard.rtt_ms = None;
+                            if let Some(target) = guard.reconnect_target.clone() {
+                                let server_label = format!("{}:{}", target.host, target.port);
+                                guard.engine.set_connection(ConnectionState::Connecting {
+                                    server: server_label,
+                                });
+                                if let Some(prev) = guard.reconnect_task.take() {
+                                    prev.abort();
+                                }
+                                let state_reconn = Arc::clone(&state_ctrl);
+                                let tx_reconn = tx_ctrl.clone();
+                                guard.reconnect_task = Some(tokio::spawn(async move {
+                                    run_reconnect_loop(state_reconn, tx_reconn, target).await;
+                                }));
+                            } else {
+                                guard.engine.set_connection(ConnectionState::Disconnected);
+                            }
+                            guard.build_snapshot().await
+                        };
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                         break;
                     }
@@ -1288,7 +1459,7 @@ impl ClientController {
         });
 
         // 3. Voice Datagram RX Pump
-        let state_rx = Arc::clone(&self.state);
+        let state_rx = Arc::clone(&state);
         let sess_rx = Arc::clone(&session);
         let voice_rx_task = tokio::spawn(async move {
             while let Some(dgram) = sess_rx.recv_voice_datagram().await {
@@ -1308,26 +1479,48 @@ impl ClientController {
         });
 
         // 4. PTT Sync & Speaking/Telemetry Ticker (15 ms PTT sync, ~60 ms telemetry or instant edge)
-        let state_tick = Arc::clone(&self.state);
+        let state_tick = Arc::clone(&state);
+        let sess_tick = Arc::clone(&session);
         let tx_tick = events_tx;
         let tick_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(15));
             let mut prev_local_speaking = false;
             let mut prev_speaking_senders: Vec<SessionId> = Vec::new();
             let mut tick_count: u32 = 0;
+            let mut prev_bw_at = Instant::now();
+            let mut prev_tx_bytes: u64 = 0;
+            let mut prev_rx_bytes: u64 = 0;
+            let mut cached_tx_kbps: f32 = 0.0;
+            let mut cached_rx_kbps: f32 = 0.0;
 
             loop {
                 interval.tick().await;
                 tick_count = tick_count.wrapping_add(1);
 
+                let net_stats = sess_tick.network_stats();
+                let now = Instant::now();
+                let dt_secs = now.duration_since(prev_bw_at).as_secs_f32();
+                if dt_secs >= 0.25 {
+                    let tx_delta = net_stats.voice_tx_bytes.saturating_sub(prev_tx_bytes);
+                    let rx_delta = net_stats.voice_rx_bytes.saturating_sub(prev_rx_bytes);
+                    cached_tx_kbps = (tx_delta as f32 * 8.0) / (dt_secs * 1000.0);
+                    cached_rx_kbps = (rx_delta as f32 * 8.0) / (dt_secs * 1000.0);
+                    prev_tx_bytes = net_stats.voice_tx_bytes;
+                    prev_rx_bytes = net_stats.voice_rx_bytes;
+                    prev_bw_at = now;
+                }
+
                 let (
                     local_speaking,
                     input_level_db,
+                    input_peak_db,
                     pre_denoise_level_db,
                     denoiser_inference_ms,
                     loopback_active,
                     speaking_senders,
                     rtt_ms,
+                    mixer_telemetry,
+                    last_telemetry_arc,
                     changed,
                 ) = {
                     let guard = state_tick.read().await;
@@ -1336,22 +1529,28 @@ impl ClientController {
                     }
                     let pressed = hotkey_pressed.load(Ordering::Relaxed)
                         || manual_ptt.load(Ordering::Relaxed);
+                    let effective_rtt = guard.rtt_ms.or(Some(net_stats.quic_rtt_ms));
                     if let Some(audio) = &guard.audio {
                         audio.set_ptt_pressed(pressed);
                         let ls = audio.local_speaking();
                         let lvl = audio.input_level_db();
+                        let peak = audio.input_peak_db();
                         let pre_lvl = audio.pre_denoise_level_db();
                         let inf_ms = audio.denoiser_inference_ms();
                         let ss = audio.speaking_senders();
+                        let mixer = audio.mixer_telemetry();
                         let edge = ls != prev_local_speaking || ss != prev_speaking_senders;
                         (
                             ls,
                             lvl,
+                            peak,
                             pre_lvl,
                             inf_ms,
                             guard.loopback_active,
                             ss,
-                            guard.rtt_ms,
+                            effective_rtt,
+                            mixer,
+                            Arc::clone(&guard.last_telemetry),
                             edge,
                         )
                     } else {
@@ -1360,10 +1559,13 @@ impl ClientController {
                             false,
                             -100.0,
                             -100.0,
+                            -100.0,
                             0.0,
                             guard.loopback_active,
                             Vec::new(),
-                            guard.rtt_ms,
+                            effective_rtt,
+                            MixerTelemetry::default(),
+                            Arc::clone(&guard.last_telemetry),
                             edge,
                         )
                     }
@@ -1381,20 +1583,136 @@ impl ClientController {
                 }
 
                 if changed || tick_count.is_multiple_of(4) {
-                    let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(VoiceTelemetry {
+                    let active_talkers = u16::from(local_speaking)
+                        + u16::try_from(speaking_senders.len()).unwrap_or(0);
+                    let telemetry = VoiceTelemetry {
                         local_speaking,
                         input_level_db,
+                        input_peak_db,
                         pre_denoise_level_db,
                         denoiser_inference_ms,
                         loopback_active,
                         speaking_session_ids: speaking_senders,
                         rtt_ms,
-                    }));
+                        jitter_ms: mixer_telemetry.avg_jitter_buffer_ms,
+                        packet_loss_pct: mixer_telemetry.packet_loss_pct,
+                        tx_kbps: cached_tx_kbps,
+                        rx_kbps: cached_rx_kbps,
+                        active_talkers,
+                        plc_frames: mixer_telemetry.plc_frames,
+                        late_dropped: mixer_telemetry.late_dropped,
+                    };
+                    if let Ok(mut lt) = last_telemetry_arc.lock() {
+                        *lt = telemetry.clone();
+                    }
+                    let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(telemetry));
                 }
             }
         });
 
         vec![ctrl_task, ping_task, voice_rx_task, tick_task]
+    }
+}
+
+async fn run_reconnect_loop(
+    state: Arc<RwLock<ControllerState>>,
+    events_tx: broadcast::Sender<ControllerEvent>,
+    target: ReconnectTarget,
+) {
+    let mut backoff_secs: u64 = 1;
+    let addr_display = format!("{}:{}", target.host, target.port);
+
+    loop {
+        tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+
+        let (identity, settings, active_target) = {
+            let guard = state.read().await;
+            if guard.session.is_some() {
+                return;
+            }
+            let Some(cur_target) = guard.reconnect_target.clone() else {
+                return;
+            };
+            (
+                IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes()),
+                guard.engine.settings().clone(),
+                cur_target,
+            )
+        };
+
+        let max_backoff = u64::from(settings.reconnect_max_backoff_secs.clamp(2, 120));
+        let Ok(mut addrs) =
+            tokio::net::lookup_host((active_target.host.as_str(), active_target.port)).await
+        else {
+            backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
+            continue;
+        };
+        let Some(server_addr) = addrs.next() else {
+            backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
+            continue;
+        };
+
+        let policy = Arc::new(TofuProbePolicy::pinned(active_target.pinned_fingerprint));
+        match ClientSession::connect(
+            &identity,
+            &settings,
+            ConnectParams {
+                server_addr,
+                server_name: active_target.host.clone(),
+                password: active_target.password.clone(),
+                tofu_policy: policy as _,
+            },
+        )
+        .await
+        {
+            Ok(session) => {
+                let session = Arc::new(session);
+                let mut rejoined_channel = None;
+                if let Some(cid) = active_target.last_channel_id
+                    && session.channels().iter().any(|c| c.id == cid)
+                    && session.join_channel(Some(cid)).await.is_ok()
+                {
+                    rejoined_channel = Some(cid);
+                }
+
+                let snap = {
+                    let mut guard = state.write().await;
+                    if guard.reconnect_target.is_none() || guard.session.is_some() {
+                        session.close();
+                        return;
+                    }
+                    guard.engine.set_connection(ConnectionState::Connected {
+                        server: addr_display.clone(),
+                        rtt_ms: 0,
+                    });
+                    guard.connected_endpoint = Some(addr_display);
+                    guard.session = Some(Arc::clone(&session));
+                    guard.current_channel_id = rejoined_channel;
+                    guard.rtt_ms = None;
+                    guard.audio_error = None;
+                    guard.reconnect_task = None;
+                    if let Some(cid) = rejoined_channel {
+                        guard.active_channel_atomic.store(cid, Ordering::Release);
+                        ClientController::start_audio_locked(&mut guard, Arc::clone(&session));
+                    }
+                    guard.tasks = ClientController::spawn_session_tasks(
+                        Arc::clone(&state),
+                        events_tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&guard.hotkey_pressed),
+                        Arc::clone(&guard.manual_ptt),
+                    );
+                    guard.build_snapshot().await
+                };
+                info!(server = %session.server_name(), "reconnected to Mumina server");
+                let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                return;
+            }
+            Err(err) => {
+                debug!(error = %err, backoff_secs, "reconnect attempt failed");
+                backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
+            }
+        }
     }
 }
 
@@ -1414,6 +1732,9 @@ fn audio_config_from_settings(
     AudioEngineConfig {
         input_device_id: settings.input_device_id.clone(),
         output_device_id: settings.output_device_id.clone(),
+        preferred_sample_rate_hz: settings.preferred_sample_rate_hz,
+        audio_buffer_ms: settings.audio_buffer_ms,
+        wasapi_exclusive_mode: settings.wasapi_exclusive_mode,
         opus_config: OpusConfig {
             frame_duration,
             bitrate_kbps: settings.opus_bitrate_kbps,
@@ -1444,6 +1765,7 @@ fn audio_config_from_settings(
         vad_open_db: settings.vad_open_threshold_db,
         vad_close_db: settings.vad_close_threshold_db,
         vad_hold_ms: settings.vad_hold_ms,
+        vad_release_ms: settings.vad_release_ms,
         high_pass_filter_hz: settings.high_pass_filter_hz,
     }
 }
@@ -1457,6 +1779,7 @@ fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioParams {
         vad_open_db: settings.vad_open_threshold_db,
         vad_close_db: settings.vad_close_threshold_db,
         vad_hold_ms: settings.vad_hold_ms,
+        vad_release_ms: settings.vad_release_ms,
         high_pass_filter_hz: settings.high_pass_filter_hz,
         soft_limiter: settings.soft_limiter_enabled,
         denoiser_attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,

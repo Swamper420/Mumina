@@ -1,0 +1,32 @@
+# Mumina Server Configuration Example
+# Generated configs can also be created automatically via:
+#   mumina-server init --data-dir /var/lib/mumina --password "<your-shared-password>"
+
+# Human-readable server name displayed in client toolbars and bookmarks
+server_name = "Mumina Private Server"
+
+# Single UDP port for QUIC (TLS 1.3 control, chat, media, and voice datagrams)
+listen_addr = "0.0.0.0:7474"
+
+# Directory holding mumina.db (SQLite WAL), storage.key, TLS keys, and media/ blobs
+data_dir = "/var/lib/mumina"
+
+# Small-group hard cap (recommended <= 10)
+max_users = 10
+
+# Per-upload attachment cap (25 MiB default)
+max_upload_bytes = 26214400
+
+# Total encrypted media quota on disk (2 GiB default)
+max_media_storage_bytes = 2147483648
+
+# Argon2id hash generated via `mumina-server hash-password --password "..."`
+server_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$REPLACE_WITH_HASH"
+
+# Optional list of Ed25519 public key fingerprints granted admin privileges
+admin_pubkeys = []
+
+# Optional operator-provided DER-encoded TLS cert and PKCS#8 key.
+# Leave omitted to use auto-generated self-signed TOFU certs in `data_dir`.
+# tls_cert_path = "/var/lib/mumina/server.crt.der"
+# tls_key_path = "/var/lib/mumina/server.key.der"

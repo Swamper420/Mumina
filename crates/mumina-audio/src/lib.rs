@@ -19,7 +19,7 @@ use thiserror::Error;
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 pub use engine::{AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
-pub use mixer::VoiceMixer;
+pub use mixer::{MixerTelemetry, VoiceMixer};
 pub use model_manifest::{
     ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,
     verify_model_sha256,
@@ -118,14 +118,17 @@ impl Denoiser for BypassDenoiser {
     }
 }
 
-/// Hysteresis-based Voice Activity Detection gate (allocation-free in `process_frame`).
+/// Hysteresis-based Voice Activity Detection gate with configurable release ramp
+/// (allocation-free in `process_frame`).
 #[derive(Debug, Clone)]
 pub struct VadGate {
     open_threshold_db: f32,
     close_threshold_db: f32,
     hold_frames: u32,
+    release_frames: u32,
     is_open: bool,
     remaining_hold: u32,
+    remaining_release: u32,
 }
 
 impl VadGate {
@@ -136,14 +139,28 @@ impl VadGate {
         hold_ms: u32,
         frame_ms: u32,
     ) -> Self {
+        Self::new_with_release(open_threshold_db, close_threshold_db, hold_ms, 0, frame_ms)
+    }
+
+    #[must_use]
+    pub fn new_with_release(
+        open_threshold_db: f32,
+        close_threshold_db: f32,
+        hold_ms: u32,
+        release_ms: u32,
+        frame_ms: u32,
+    ) -> Self {
         let safe_frame_ms = frame_ms.max(1);
         let hold_frames = hold_ms.div_ceil(safe_frame_ms);
+        let release_frames = release_ms.div_ceil(safe_frame_ms);
         Self {
             open_threshold_db,
             close_threshold_db: close_threshold_db.min(open_threshold_db),
             hold_frames,
+            release_frames,
             is_open: false,
             remaining_hold: 0,
+            remaining_release: 0,
         }
     }
 
@@ -155,36 +172,70 @@ impl VadGate {
         hold_ms: u32,
         frame_ms: u32,
     ) {
+        self.reconfigure_with_release(open_threshold_db, close_threshold_db, hold_ms, 0, frame_ms);
+    }
+
+    /// Update VAD thresholds, hold duration, and release ramp live.
+    pub fn reconfigure_with_release(
+        &mut self,
+        open_threshold_db: f32,
+        close_threshold_db: f32,
+        hold_ms: u32,
+        release_ms: u32,
+        frame_ms: u32,
+    ) {
         let safe_frame_ms = frame_ms.max(1);
         self.open_threshold_db = open_threshold_db;
         self.close_threshold_db = close_threshold_db.min(open_threshold_db);
         self.hold_frames = hold_ms.div_ceil(safe_frame_ms);
+        self.release_frames = release_ms.div_ceil(safe_frame_ms);
         if self.remaining_hold > self.hold_frames {
             self.remaining_hold = self.hold_frames;
+        }
+        if self.remaining_release > self.release_frames {
+            self.remaining_release = self.release_frames;
         }
     }
 
     /// Evaluate one PCM frame and return `(gate_open, rms_db)`.
     pub fn process_frame(&mut self, samples: &[f32]) -> (bool, f32) {
+        let (open, rms_db, _) = self.process_frame_with_gain(samples);
+        (open, rms_db)
+    }
+
+    /// Evaluate one PCM frame and return `(gate_open, rms_db, release_gain)` where
+    /// `release_gain` ramps linearly from `1.0 -> 0.0` during the release tail.
+    pub fn process_frame_with_gain(&mut self, samples: &[f32]) -> (bool, f32, f32) {
         let rms_db = compute_rms_db(samples);
+        let mut gain = 1.0_f32;
         if self.is_open {
             if rms_db >= self.close_threshold_db {
                 self.remaining_hold = self.hold_frames;
+                self.remaining_release = self.release_frames;
             } else if self.remaining_hold > 0 {
                 self.remaining_hold -= 1;
+                self.remaining_release = self.release_frames;
+            } else if self.remaining_release > 0 {
+                gain = self.remaining_release as f32 / (self.release_frames as f32 + 1.0);
+                self.remaining_release -= 1;
             } else {
                 self.is_open = false;
+                gain = 0.0;
             }
         } else if rms_db >= self.open_threshold_db {
             self.is_open = true;
             self.remaining_hold = self.hold_frames;
+            self.remaining_release = self.release_frames;
+        } else {
+            gain = 0.0;
         }
-        (self.is_open, rms_db)
+        (self.is_open, rms_db, gain)
     }
 
     pub fn reset(&mut self) {
         self.is_open = false;
         self.remaining_hold = 0;
+        self.remaining_release = 0;
     }
 }
 
@@ -200,6 +251,24 @@ pub fn compute_rms_db(samples: &[f32]) -> f32 {
         -100.0
     } else {
         20.0 * rms.log10()
+    }
+}
+
+/// Compute peak amplitude in dBFS (clamped at -100 dBFS for silence).
+#[must_use]
+pub fn compute_peak_db(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return -100.0;
+    }
+    let peak = samples
+        .iter()
+        .copied()
+        .map(f32::abs)
+        .fold(0.0_f32, f32::max);
+    if peak <= 1e-5 {
+        -100.0
+    } else {
+        20.0 * peak.log10()
     }
 }
 
@@ -293,6 +362,32 @@ mod tests {
         assert!(vad.process_frame(&silence).0);
         // Closes once hold expires
         assert!(!vad.process_frame(&silence).0);
+    }
+
+    #[test]
+    fn vad_gate_release_ramp_tapers_before_closing() {
+        let mut vad = VadGate::new_with_release(-30.0, -40.0, 10, 30, 10);
+        let silence = vec![0.0_f32; DPDFNET_HOP_SAMPLES];
+        let loud = vec![0.25_f32; DPDFNET_HOP_SAMPLES];
+
+        assert_eq!(vad.process_frame_with_gain(&loud).2, 1.0);
+        // 1 frame hold (10ms)
+        let (open_hold, _, gain_hold) = vad.process_frame_with_gain(&silence);
+        assert!(open_hold);
+        assert_eq!(gain_hold, 1.0);
+        // 3 release frames (30ms) tapering smoothly down
+        let (o1, _, g1) = vad.process_frame_with_gain(&silence);
+        let (o2, _, g2) = vad.process_frame_with_gain(&silence);
+        let (o3, _, g3) = vad.process_frame_with_gain(&silence);
+        assert!(o1 && o2 && o3);
+        assert!(g1 < 1.0 && g1 > g2 && g2 > g3 && g3 > 0.0);
+        // Closes on next frame
+        let (o4, _, g4) = vad.process_frame_with_gain(&silence);
+        assert!(!o4);
+        assert_eq!(g4, 0.0);
+
+        assert!(compute_peak_db(&silence) <= -100.0);
+        assert!((compute_peak_db(&loud) - (-12.04)).abs() < 0.2);
     }
 
     #[test]

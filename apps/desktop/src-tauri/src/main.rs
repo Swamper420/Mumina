@@ -5,18 +5,25 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
-    ConnectRequest, ConnectResult, ControllerEvent, ModelInstallStatus, ParsedInviteUri,
-    SavedMediaInfo, parse_invite_uri as core_parse_invite_uri,
+    ConnectRequest, ConnectResult, ControllerEvent, DiagnosticBundleInfo, ModelInstallStatus,
+    ParsedInviteUri, SavedMediaInfo, parse_invite_uri as core_parse_invite_uri,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 use tokio::sync::broadcast::error::RecvError;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::reload;
+use tracing_subscriber::util::SubscriberInitExt;
 
 #[derive(Debug, Deserialize)]
 struct UploadMediaRequest {
@@ -35,8 +42,52 @@ struct DownloadedMediaDto {
     data_base64: String,
 }
 
+type LogReloadHandle = reload::Handle<EnvFilter, tracing_subscriber::Registry>;
+
+#[derive(Clone)]
+struct TeeLogWriter {
+    file: Option<Arc<StdMutex<File>>>,
+}
+
+struct TeeGuard {
+    file: Option<Arc<StdMutex<File>>>,
+}
+
+impl Write for TeeGuard {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let _ = io::stderr().write_all(buf);
+        if let Some(f) = &self.file
+            && let Ok(mut guard) = f.lock()
+        {
+            let _ = guard.write_all(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let _ = io::stderr().flush();
+        if let Some(f) = &self.file
+            && let Ok(mut guard) = f.lock()
+        {
+            let _ = guard.flush();
+        }
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeLogWriter {
+    type Writer = TeeGuard;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        TeeGuard {
+            file: self.file.clone(),
+        }
+    }
+}
+
 struct AppState {
     controller: Arc<ClientController>,
+    log_reload: LogReloadHandle,
 }
 
 #[tauri::command]
@@ -54,11 +105,14 @@ async fn update_settings(
     state: State<'_, AppState>,
     settings: ClientSettings,
 ) -> Result<ClientSnapshot, String> {
-    state
+    let snapshot = state
         .controller
         .update_settings(settings)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let next_filter = EnvFilter::new(&snapshot.settings.log_level);
+    let _ = state.log_reload.reload(next_filter);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -281,20 +335,101 @@ async fn save_media_to_downloads(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn export_identity_key(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state.controller.export_identity_key().await)
+}
+
+#[tauri::command]
+async fn import_identity_key(
+    state: State<'_, AppState>,
+    key_material: String,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .import_identity_key(key_material)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_log_dir(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state.controller.log_dir_path().await)
+}
+
+#[tauri::command]
+async fn open_log_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let dir = state.controller.log_dir_path().await;
+    let path = PathBuf::from(&dir);
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        let cmd = std::process::Command::new("xdg-open").arg(&path).spawn();
+        #[cfg(target_os = "windows")]
+        let cmd = std::process::Command::new("explorer").arg(&path).spawn();
+        #[cfg(target_os = "macos")]
+        let cmd = std::process::Command::new("open").arg(&path).spawn();
+        cmd.map_err(|e| format!("failed to open log folder: {e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(dir)
+}
+
+#[tauri::command]
+async fn export_diagnostic_bundle(
+    state: State<'_, AppState>,
+) -> Result<DiagnosticBundleInfo, String> {
+    state
+        .controller
+        .export_diagnostic_bundle()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn open_log_file(log_dir: &str) -> Option<Arc<StdMutex<File>>> {
+    let dir = PathBuf::from(log_dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("mumina.log"))
+        .ok()?;
+    Some(Arc::new(StdMutex::new(file)))
+}
+
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+    let controller =
+        Arc::new(ClientController::open_default().expect("failed to initialize Mumina client"));
+    let (initial_level, log_dir) = tauri::async_runtime::block_on(async {
+        let settings = controller.settings().await;
+        let dir = controller.log_dir_path().await;
+        (settings.log_level, dir)
+    });
+
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&initial_level));
+    let (filter_layer, log_reload) = reload::Layer::new(env_filter);
+    let writer = TeeLogWriter {
+        file: open_log_file(&log_dir),
+    };
+    tracing_subscriber::registry()
+        .with(filter_layer)
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false),
         )
         .init();
 
-    let controller =
-        Arc::new(ClientController::open_default().expect("failed to initialize Mumina client"));
     let event_controller = Arc::clone(&controller);
 
     tauri::Builder::default()
-        .manage(AppState { controller })
+        .manage(AppState {
+            controller,
+            log_reload,
+        })
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let mut rx = event_controller.subscribe_events();
@@ -349,7 +484,12 @@ fn main() {
             delete_chat_message,
             upload_media,
             download_media,
-            save_media_to_downloads
+            save_media_to_downloads,
+            export_identity_key,
+            import_identity_key,
+            get_log_dir,
+            open_log_folder,
+            export_diagnostic_bundle
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mumina desktop application");
