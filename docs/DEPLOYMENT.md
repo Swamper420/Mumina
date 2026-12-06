@@ -121,12 +121,12 @@ Install frontend dependencies once:
 npm --prefix apps/desktop/ui ci
 ```
 
-- **Linux (`.deb` / `.AppImage`):**
+- **Linux (`.AppImage`, the only Linux client package):**
   Requires WebKitGTK 4.1, ALSA, and Opus build prerequisites (`libwebkit2gtk-4.1-dev`, `libasound2-dev`, `libssl-dev`, `libopus-dev`, `cmake`).
   ```bash
   cargo tauri build
   ```
-  Outputs land under `target/release/bundle/deb/` and `target/release/bundle/appimage/`.
+  Output lands under `target/release/bundle/appimage/`.
 
 - **Windows (`.msi` / NSIS `.exe`):**
   Requires MSVC Build Tools, WebView2 (pre-installed on Windows 10/11), and CMake.
