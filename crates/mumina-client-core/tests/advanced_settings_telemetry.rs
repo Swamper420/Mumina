@@ -153,6 +153,7 @@ async fn telemetry_and_redacted_diagnostics_bundle_work_end_to_end() {
             expected_fingerprint: Some(expected_fp),
             save_bookmark: true,
             bookmark_label: Some("DiagSrv".to_string()),
+            remember_password: false,
         })
         .await
         .expect("connect");
@@ -253,6 +254,7 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
             expected_fingerprint: Some(expected_fp),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("connect");

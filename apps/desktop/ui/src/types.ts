@@ -16,6 +16,8 @@ export interface ServerBookmark {
   host: string;
   port: number;
   pinned_fingerprint: string | null;
+  /** Remembered server password (absent when not saved). */
+  saved_password?: string | null;
 }
 
 export interface ClientSettings {
@@ -278,6 +280,7 @@ export interface ConnectRequest {
   expected_fingerprint: string | null;
   save_bookmark: boolean;
   bookmark_label: string | null;
+  remember_password: boolean;
 }
 
 export type ConnectResult =

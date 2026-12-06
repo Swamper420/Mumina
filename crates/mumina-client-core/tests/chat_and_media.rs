@@ -98,6 +98,7 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
             expected_fingerprint: Some(cert_fp.clone()),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("connect alice");
@@ -116,6 +117,7 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
             expected_fingerprint: Some(cert_fp.clone()),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("connect bob");
@@ -292,6 +294,7 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
             expected_fingerprint: Some(cert_fp),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("reconnect alice");

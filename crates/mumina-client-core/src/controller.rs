@@ -145,6 +145,9 @@ pub struct ConnectRequest {
     pub expected_fingerprint: Option<String>,
     pub save_bookmark: bool,
     pub bookmark_label: Option<String>,
+    /// Store `password` in the server's bookmark for next time (clears it when `false`).
+    #[serde(default)]
+    pub remember_password: bool,
 }
 
 /// Explicit outcome of a TOFU-verified connection attempt.
@@ -728,6 +731,11 @@ impl ClientController {
 
         let server_fp_bytes = session.server_cert_fingerprint();
         let server_fp_str = format_cert_fingerprint(&server_fp_bytes);
+        let password_to_save = if req.remember_password {
+            req.password.clone().filter(|p| !p.is_empty())
+        } else {
+            None
+        };
         let snapshot = {
             let mut guard = self.state.write().await;
             let mut next_settings = guard.engine.settings().clone();
@@ -748,6 +756,10 @@ impl ClientController {
                     existing.label = label.trim().to_string();
                     settings_changed = true;
                 }
+                if existing.saved_password != password_to_save {
+                    existing.saved_password = password_to_save;
+                    settings_changed = true;
+                }
             } else if req.save_bookmark {
                 let label = req
                     .bookmark_label
@@ -763,6 +775,7 @@ impl ClientController {
                     host: host.clone(),
                     port: req.port,
                     pinned_fingerprint: Some(server_fp_str),
+                    saved_password: password_to_save,
                 });
                 settings_changed = true;
             }
@@ -1529,7 +1542,7 @@ impl ClientController {
                 hotkey_status: snapshot.hotkey_status,
                 devices: snapshot.devices,
                 models: snapshot.models,
-                settings: snapshot.settings,
+                settings: snapshot.settings.redacted(),
                 telemetry,
                 recent_logs,
             };

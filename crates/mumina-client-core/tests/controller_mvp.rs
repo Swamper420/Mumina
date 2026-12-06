@@ -72,6 +72,7 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             expected_fingerprint: None,
             save_bookmark: true,
             bookmark_label: Some("Loopback".to_string()),
+            remember_password: false,
         })
         .await
         .expect("probe attempt");
@@ -99,6 +100,7 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             expected_fingerprint: Some(wrong_fp.clone()),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("mismatch attempt");
@@ -124,6 +126,7 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             expected_fingerprint: Some(expected_fp_str.clone()),
             save_bookmark: true,
             bookmark_label: Some("Loopback".to_string()),
+            remember_password: false,
         })
         .await
         .expect("alice connect");
@@ -142,7 +145,17 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             && b.pinned_fingerprint.as_deref() == Some(expected_fp_str.as_str())
     }));
 
-    // 4. Reconnect Alice with expected_fingerprint: None -> succeeds via saved bookmark pin!
+    assert!(
+        snap_a
+            .settings
+            .bookmarks
+            .iter()
+            .all(|b| b.saved_password.is_none()),
+        "password must not be stored unless requested"
+    );
+
+    // 4. Reconnect Alice with expected_fingerprint: None -> succeeds via saved bookmark pin,
+    //    and "Remember password" stores the password on that bookmark.
     alice.disconnect().await;
     let reconnected_a = alice
         .connect(ConnectRequest {
@@ -152,10 +165,52 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             expected_fingerprint: None,
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: true,
         })
         .await
         .expect("alice reconnect with saved pin");
-    assert!(matches!(reconnected_a, ConnectResult::Connected { .. }));
+    let ConnectResult::Connected { snapshot: snap_a } = reconnected_a else {
+        panic!("expected Connected, got {reconnected_a:?}");
+    };
+    let saved_bm = |snap: &mumina_client_core::ClientSnapshot| {
+        snap.settings
+            .bookmarks
+            .iter()
+            .find(|b| b.host == "127.0.0.1" && b.port == port)
+            .and_then(|b| b.saved_password.clone())
+    };
+    assert_eq!(saved_bm(&snap_a).as_deref(), Some(password));
+    assert_eq!(
+        alice
+            .settings()
+            .await
+            .redacted()
+            .bookmarks
+            .iter()
+            .find(|b| b.port == port)
+            .and_then(|b| b.saved_password.clone())
+            .as_deref(),
+        Some("[REDACTED]")
+    );
+
+    // Unticking "Remember password" forgets it again.
+    alice.disconnect().await;
+    let reconnected_a = alice
+        .connect(ConnectRequest {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: None,
+            save_bookmark: false,
+            bookmark_label: None,
+            remember_password: false,
+        })
+        .await
+        .expect("alice reconnect forgetting password");
+    let ConnectResult::Connected { snapshot: snap_a } = reconnected_a else {
+        panic!("expected Connected, got {reconnected_a:?}");
+    };
+    assert_eq!(saved_bm(&snap_a), None);
 
     // 5. Connect Bob using invite URI parser.
     let invite = format!("mumina://127.0.0.1:{port}#{expected_fp_str}");
@@ -168,6 +223,7 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
             expected_fingerprint: parsed.fingerprint,
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("bob connect");
@@ -282,6 +338,7 @@ async fn connect_via_localhost_domain_name_falls_back_across_resolved_addrs() {
             expected_fingerprint: Some(expected_fp_str),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("connect via localhost");
@@ -339,6 +396,7 @@ async fn channel_crud_broadcasts_and_evicts_on_delete() {
         expected_fingerprint: Some(expected_fp_str),
         save_bookmark: false,
         bookmark_label: None,
+        remember_password: false,
     };
     assert!(matches!(
         alice.connect(req.clone()).await.expect("alice connect"),

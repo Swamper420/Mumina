@@ -72,6 +72,10 @@ pub struct ServerBookmark {
     pub host: String,
     pub port: u16,
     pub pinned_fingerprint: Option<String>,
+    /// Server password remembered for this bookmark (opt-in via "Remember password").
+    /// Kept in the user-only settings file and masked in diagnostic bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_password: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,6 +190,7 @@ impl Default for ClientSettings {
                 host: "127.0.0.1".to_string(),
                 port: mumina_net::DEFAULT_PORT,
                 pinned_fingerprint: None,
+                saved_password: None,
             }],
             preferred_sample_rate_hz: mumina_audio::INTERNAL_SAMPLE_RATE_HZ,
             audio_buffer_ms: 10,
@@ -350,9 +355,44 @@ impl ClientSettings {
             fs::create_dir_all(parent)?;
         }
         let rendered = toml::to_string_pretty(self)?;
-        fs::write(path, rendered)?;
+        write_user_private(path, rendered.as_bytes())?;
         Ok(())
     }
+
+    /// Copy of these settings with secrets (saved server passwords) masked, for diagnostics.
+    #[must_use]
+    pub fn redacted(&self) -> Self {
+        let mut out = self.clone();
+        for bm in &mut out.bookmarks {
+            if bm.saved_password.is_some() {
+                bm.saved_password = Some("[REDACTED]".to_string());
+            }
+        }
+        out
+    }
+}
+
+/// Write `bytes` so only the current user can read them: the settings file may hold saved
+/// server passwords. Pre-existing files are tightened too.
+#[cfg(unix)]
+fn write_user_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)
+}
+
+/// On Windows the settings live under the per-user `%APPDATA%`, which is user-only by ACL.
+#[cfg(not(unix))]
+fn write_user_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fs::write(path, bytes)
 }
 
 #[cfg(test)]
@@ -428,5 +468,40 @@ mod tests {
         fs::write(&path, raw).expect("write");
         let loaded = ClientSettings::load_or_default(&path).expect("load");
         assert_eq!(loaded.opus_bitrate_kbps, 48);
+    }
+
+    #[test]
+    fn saved_passwords_are_redacted_and_settings_file_is_user_only() {
+        let dir = std::env::temp_dir().join(format!("mumina-settings-pw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("settings.toml");
+
+        let mut s = ClientSettings::default();
+        s.bookmarks[0].saved_password = Some("hunter2".to_string());
+        s.save(&path).expect("save");
+
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(
+            loaded.bookmarks[0].saved_password.as_deref(),
+            Some("hunter2")
+        );
+        let redacted = loaded.redacted();
+        assert_eq!(
+            redacted.bookmarks[0].saved_password.as_deref(),
+            Some("[REDACTED]")
+        );
+        assert!(
+            !toml::to_string(&redacted)
+                .expect("toml")
+                .contains("hunter2")
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

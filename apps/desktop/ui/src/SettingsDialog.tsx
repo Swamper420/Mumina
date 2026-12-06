@@ -268,6 +268,15 @@ export function SettingsDialog({
     }));
   };
 
+  const handleForgetBookmarkPassword = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      bookmarks: prev.bookmarks.map((b) =>
+        b.id === id ? { ...b, saved_password: null } : b
+      ),
+    }));
+  };
+
   const handleUnpinBookmark = (id: string) => {
     setDraft((prev) => ({
       ...prev,
@@ -482,9 +491,19 @@ export function SettingsDialog({
                         </span>
                         <span style={{ color: "var(--text-muted)" }}>
                           {bm.pinned_fingerprint ? "TOFU pinned" : "Unpinned"}
+                          {bm.saved_password ? " | password saved" : ""}
                         </span>
                       </div>
                       <div className="aero-toolbar-group">
+                        {bm.saved_password && (
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            onClick={() => handleForgetBookmarkPassword(bm.id)}
+                          >
+                            Forget Password
+                          </button>
+                        )}
                         {bm.pinned_fingerprint && (
                           <button
                             type="button"

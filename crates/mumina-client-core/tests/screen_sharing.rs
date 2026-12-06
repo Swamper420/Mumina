@@ -126,6 +126,7 @@ async fn connect_client(
             expected_fingerprint: Some(server.fingerprint.clone()),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("connect")
@@ -194,6 +195,7 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
             expected_fingerprint: Some(expected_fp.clone()),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("alice connect")
@@ -210,6 +212,7 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
             expected_fingerprint: Some(expected_fp),
             save_bookmark: false,
             bookmark_label: None,
+            remember_password: false,
         })
         .await
         .expect("bob connect")

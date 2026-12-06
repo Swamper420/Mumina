@@ -20,7 +20,8 @@ export function ConnectDialog({
   const [inviteUri, setInviteUri] = useState("");
   const [host, setHost] = useState(initialBm?.host ?? "127.0.0.1");
   const [port, setPort] = useState(initialBm?.port ?? 7474);
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(initialBm?.saved_password ?? "");
+  const [rememberPassword, setRememberPassword] = useState(true);
   const [expectedFingerprint, setExpectedFingerprint] = useState(
     initialBm?.pinned_fingerprint ?? ""
   );
@@ -52,6 +53,7 @@ export function ConnectDialog({
       setPort(bm.port);
       setBookmarkLabel(bm.label);
       setExpectedFingerprint(bm.pinned_fingerprint ?? "");
+      setPassword(bm.saved_password ?? "");
     }
   };
 
@@ -90,6 +92,7 @@ export function ConnectDialog({
         expected_fingerprint: fpToUse,
         save_bookmark: saveBookmark,
         bookmark_label: bookmarkLabel.trim() || null,
+        remember_password: rememberPassword,
       });
 
       switch (result.outcome) {
@@ -216,6 +219,16 @@ export function ConnectDialog({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+
+              <span className="field-label">Remember Password</span>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={rememberPassword}
+                  onChange={(e) => setRememberPassword(e.target.checked)}
+                />
+                Save password with the bookmark (stored in your user-only settings file)
+              </label>
 
               <label className="field-label" htmlFor="srv-fp">
                 Pinned Fingerprint
