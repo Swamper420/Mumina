@@ -1,0 +1,40 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Frontend / Tauri
+node_modules/
+apps/desktop/ui/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Secrets, runtime data, certificates, databases
+*.key
+*.key.pem
+*.pem
+*.crt
+*.db
+*.db-shm
+*.db-wal
+mumina-server.toml
+/data/
+/media/
+
+# Neural model weights (tracked by SHA-256 in models/manifest.json)
+*.onnx
+*.onnx.data
+*.bin
+*.pt
+*.safetensors
+
+# Graphify generated heavy visuals & internal caches (keep graph.json & GRAPH_REPORT.md)
+graphify-out/graph.html
+graphify-out/cache/
+graphify-out/.graphify_*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

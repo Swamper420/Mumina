@@ -1,0 +1,307 @@
+# Mumina Architecture
+
+Mumina is a private, self-hosted VoIP and persistent messaging application built for small trusted groups (target scale: **up to 10 concurrent users**, hard-capped conservatively in config). It prioritizes **low voice latency**, **effortless Linux self-hosting**, **lightweight native desktop clients (Linux & Windows)**, **modern client-side neural noise cancellation (DPDFNet)**, and a **fast, animation-free Windows 7 Aero interface** with an exhaustive Advanced Settings mode.
+
+---
+
+## 1. Design Principles & Explicit Non-Goals
+
+### Core Principles
+1. **Small-group simplicity beats enterprise scale.** Optimize for 1–10 users on a single modest Linux host (even a 1-vCPU VPS or home mini-PC). No microservices, no Redis, no external database server, no TURN/STUN/ICE WebRTC circus.
+2. **Lowest possible voice latency.** Client-side DPDFNet denoising + single Opus encode → QUIC Datagram → server packet forwarding (SFU) → client Opus decode + jitter buffer. Zero server-side audio transcoding.
+3. **Single-port self-hosting.** One UDP port (`7474/udp` default) carries TLS 1.3 encrypted control, chat, media, voice datagrams, and future video via QUIC. Works directly on a raw IP using Trust-On-First-Use (TOFU) certificate pinning.
+4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The Tauri frontend is a strictly thin presentation layer.
+5. **Zero visual fluff.** Classic Windows 7 Aero styling with **strictly zero animations or transitions**—instant feedback, low idle CPU/GPU, crisp information density.
+
+### Explicit Non-Goals
+- Federation, multi-tenant cloud hosting, or public server directories.
+- Account registration flows, email verification, OAuth/OIDC, or complex RBAC hierarchies.
+- Full Signal/MLS end-to-end encryption (ratchets, multi-device key sync, safety numbers). Transport TLS 1.3 + server-side encryption at rest ("slight encryption") is the intentional security boundary.
+- Mobile (iOS/Android) or browser web clients.
+- Full WebRTC stack.
+
+---
+
+## 2. Technology Stack
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.90+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
+| Desktop Shell | **Tauri v2** (Linux & Windows) | Uses OS WebView (WebView2 / WebKitGTK) for small binaries while keeping all heavy lifting in Rust. |
+| Frontend UI | **React + TypeScript + Vite + plain CSS** | Universally understood by AI agents, fast builds, pixel-accurate Win7 Aero CSS without heavy frameworks, native media previews & future `<video>` rendering. |
+| Network Transport | **QUIC (`quinn`)** over single UDP port | Built-in TLS 1.3, unreliable RFC 9221 Datagrams for voice (no head-of-line blocking), multiplexed reliable streams for control/chat/media, connection migration. |
+| Audio I/O | **`cpal`** + **`ringbuf`** + **`rubato`** | Cross-platform WASAPI (Windows) & PipeWire/ALSA/Pulse (Linux), lock-free SPSC queues, high-quality resampling to 48 kHz. |
+| Voice Codec | **Opus** (`audiopus` / statically linked `libopus`) | Industry-standard low-latency speech codec (10/20/40 ms frames, FEC, DTX, 48 kHz). |
+| Noise Cancellation | **Client-side DPDFNet** behind a pluggable `Denoiser` trait | Targets [`fast-dpdfnet`](https://github.com/suyash-singh101/fast-dpdfnet) / [`Ceva-IP/DPDFNet`](https://github.com/ceva-ip/DPDFNet) (`dpdfnet2_48khz_hr` default, ONNX Runtime `ort` or native fast backend). Runs *before* VAD and Opus so VAD never false-triggers on keyboard/fan noise. |
+| Cryptography | **RustCrypto** (`ed25519-dalek`, `chacha20poly1305`, `argon2`, `blake3`, `rcgen`) | Audited pure-Rust primitives, zero OpenSSL cross-compile pain. |
+| Server Persistence | **SQLite** (`rusqlite`, bundled, WAL mode) + encrypted disk blobs | Single-file backup, zero daemon overhead, fast pagination. |
+| Codebase Intelligence | **Graphify** (`graphify update .` / `graphify extract . --code-only --cargo`) + Cargo/Clippy/TSC | Cross-language (Rust + TS + Markdown) structural graph for AI agents; Cargo & TSC verify types/traits. |
+
+---
+
+## 3. Repository & Workspace Layout
+
+```text
+/
+├── Cargo.toml                     # Cargo workspace root & shared dependency versions
+├── AGENTS.md                      # AI agent engineering rules, invariants, & shipping workflow
+├── ARCHITECTURE.md                # System blueprint (this document)
+├── .graphifyignore                # Excludes build artifacts, model weights, media blobs
+├── crates/
+│   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
+│   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
+│   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
+│   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
+│   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
+│   └── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
+├── apps/
+│   └── desktop/
+│       ├── src-tauri/             # Thin Tauri v2 adapter (IPC commands/events, tray icon, window management)
+│       └── ui/                    # React + TypeScript + Vite + plain Win7 Aero CSS (ZERO animations)
+├── deploy/                        # systemd unit, example mumina-server.toml, optional Dockerfile
+├── models/                        # DPDFNet model manifest & SHA-256 checksums (binary weights gitignored)
+├── docs/
+│   └── adr/                       # Architecture Decision Records for non-trivial changes
+└── graphify-out/                  # Generated Graphify knowledge graph (refreshed by git hooks)
+```
+
+### Strict Dependency DAG
+
+```text
+mumina-protocol  (leaf: serde, bytes, thiserror — NO tokio, NO I/O)
+mumina-crypto    (leaf: RustCrypto crates — NO tokio, NO net)
+       ▲                  ▲
+       │                  │
+       ├──────┬───────────┤
+       │      │           │
+mumina-audio  │      mumina-net
+(NO net,      │      (quinn, rustls, protocol, crypto)
+ NO tauri)    │           ▲
+       ▲      │           │
+       │      │     ┌─────┴───────────────┐
+       │      │     │                     │
+mumina-client-core  │              mumina-server
+(audio, net, crypto,│              (net, crypto, protocol,
+ protocol, hotkeys) │               rusqlite, clap, toml)
+       ▲
+       │
+apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
+```
+
+**No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` (the server never decodes or encodes audio). `mumina-audio` must never depend on `quinn` or `tauri`.
+
+---
+
+## 4. Networking, Transport & Wire Protocol
+
+### 4.1 Single-Port QUIC Transport
+- **Default Port:** `7474/udp` (configurable in `mumina-server.toml`).
+- **TLS 1.3 & Certificate Model (TOFU):**
+  - On first boot, `mumina-server` auto-generates a self-signed Ed25519/ECDSA X.509 certificate (`server.crt` / `server.key.pem`) and prints its **SHA-256 fingerprint** (`mumina://host:7474#<fingerprint>`).
+  - Clients validate the server certificate via **Trust-On-First-Use (TOFU)** pinning (Mumble/SSH model): on first connect, the UI displays the fingerprint for confirmation (or auto-verifies if pasted via an invite URI) and pins it locally per `host:port`. Mismatches hard-fail with a prominent warning.
+  - Optional `tls_cert_path` / `tls_key_path` allow standard CA/Let's Encrypt certificates for operators with a domain.
+- **Keepalive & Migration:** QUIC idle timeout `30s`, keepalive interval `10s`. Client handles reconnect with bounded exponential backoff (`1s` → `15s`) and re-joins its previous voice channel automatically unless manually disconnected.
+
+### 4.2 Voice Datagrams (Unreliable, Low-Latency)
+Voice audio travels over **QUIC Unreliable Datagrams (RFC 9221)**—never over reliable streams—to avoid TCP-style head-of-line blocking.
+
+Compact binary header (big-endian, fixed 14 bytes + payload):
+```text
++---------+------------+-----------+-----------+---------+----------+-----------------+
+| Version | Flags      | ChannelId | SenderId  | Seq     | Timestamp| Opus Payload    |
+| u8 (1B) | u8 (1B)    | u16 (2B)  | u16 (2B)  | u32 (4B)| u32 (4B) | [u8; N]         |
++---------+------------+-----------+-----------+---------+----------+-----------------+
+```
+- `SenderId`: Ephemeral `u16` assigned by server on handshake (client sends `0` or its assigned ID; server overwrites/validates before forwarding to prevent spoofing).
+- `Flags`: Bit 0 = end-of-talkspurt (`EOS`, triggers clean jitter-buffer drain and speaking-LED off), Bit 1 = DTX/silence frame, Bits 2–7 reserved.
+- `Timestamp`: Monotonic 48 kHz sample counter (`u32`, wrapping).
+- **Server SFU Forwarding:** On receiving a voice datagram from authenticated session `S` in channel `C`, the server validates `S` is not server-muted, checks `ChannelId == C`, stamps `SenderId = S`, and immediately calls `send_datagram()` to every other active session in channel `C`. Zero decoding, zero mixing, sub-millisecond forwarding.
+
+### 4.3 Reliable Multiplexed Streams
+Every QUIC stream opens with a 1-byte `StreamKind` tag:
+- `0x01` **`Control`** (long-lived bidirectional): Auth handshake, channel list/CRUD, presence (join/leave/mute/deafen), admin actions (kick/ban), server config caps, ping/stats. Framed with `u32` big-endian length prefix + CBOR (`ciborium`) payload.
+- `0x02` **`Chat`** (bidirectional): Send text message, edit/delete own message, paginate channel history (`before_id`, `limit`), receive live message broadcasts.
+- `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `blake3_hash`) followed by raw byte stream; server replies with `MediaId` on completion.
+- `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `MediaId` (optional byte range or thumbnail flag) → server streams decrypted bytes over TLS.
+- `0x10` **`VideoTrack`** (*Reserved for Milestone 6 screensharing*): Unidirectional media stream for future screen-share video frames/metadata without breaking protocol compatibility.
+
+---
+
+## 5. Authentication & Identity (Minimalist Mumble-Style)
+
+- **No account registration database.**
+- **Client Identity:** On first launch, `mumina-client-core` generates an **Ed25519 keypair** saved in the OS config directory (`identity.key`, `0600` on Linux). The user's stable identity is their 32-byte public key (displayed as a short hex/base32 fingerprint). Users can export/import this key in Advanced Settings to migrate machines.
+- **Server Access Control:**
+  - Server holds an **Argon2id hash** of the shared server password (`server_password_hash` in `mumina-server.toml`, generated via `mumina-server init` or `mumina-server hash-password`).
+  - Optional `require_password_for_known_keys` (default `false` or `true`—configurable): once a pubkey has authenticated with the server password, the server records it in `known_peers` with last-seen nickname.
+  - Admin privileges: list of trusted Ed25519 public key fingerprints in `admin_pubkeys` inside `mumina-server.toml`. Admins can create/delete channels, kick/ban pubkeys, and server-mute users.
+- **Auth Handshake (`Control` stream):**
+  1. Server → Client: `ServerHello { protocol_version, server_name, nonce: [u8; 32], max_upload_bytes, features }`.
+  2. Client → Server: `ClientAuth { pubkey: [u8; 32], nickname, password: Option<String>, signature }` where `signature = Ed25519::sign(privkey, b"mumina-auth-v1" || nonce || server_cert_sha256)`.
+  3. Server verifies signature (prevents replay & binds to TLS cert), checks banlist, validates Argon2id password (via `spawn_blocking` to never block async runtime), checks user cap, and responds with `AuthOk { session_id, is_admin, channels, online_peers }` or `AuthErr`.
+
+---
+
+## 6. Client-Side Audio Engine & DPDFNet Pipeline
+
+### 6.1 Threading & Real-Time Safety Contract
+Audio glitches happen when real-time callbacks block. Mumina strictly isolates real-time I/O from DSP and networking:
+
+```text
+[cpal Capture Callback (RT Thread)]
+   │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
+   ▼
+[Audio Capture & DSP Worker Thread (dedicated OS thread)]
+   ├── 1. Resampler (device rate → 48 kHz mono via rubato)
+   ├── 2. Input Gain + Optional High-Pass Filter (80 Hz)
+   ├── 3. Noise Suppressor (Denoiser trait: DPDFNet 48kHz / Bypass)
+   ├── 4. Voice Gate: Push-to-Talk (global hotkey) OR VAD (open/close dB hysteresis + hold/release ms)
+   └── 5. Opus Encoder (48 kHz mono, 20ms default; configurable 10/20/40ms, bitrate, FEC, DTX)
+   │  (bounded crossbeam/tokio channel)
+   ▼
+[mumina-net QUIC Datagram Sender]
+
+
+[mumina-net QUIC Datagram Receiver]
+   │  (bounded channel)
+   ▼
+[Audio Playback & Mixer Thread (dedicated OS thread)]
+   ├── 1. Per-Sender Adaptive Jitter Buffer (reordering, PLC trigger, configurable min/target/max ms)
+   ├── 2. Per-Sender Opus Decoder (48 kHz)
+   ├── 3. Per-Sender Gain / Local Mute + Summing Mixer + Soft Limiter (tanh/knee)
+   └── 4. Resampler (48 kHz → output device rate, stereo duplication)
+   │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
+   ▼
+[cpal Playback Callback (RT Thread)]
+```
+
+### 6.2 `Denoiser` Trait & DPDFNet Integration
+All noise suppression lives behind a clean trait in `mumina-audio`:
+
+```rust
+pub trait Denoiser: Send {
+    /// Fixed processing frame size in samples at 48 kHz (480 samples = 10 ms for DPDFNet).
+    fn frame_samples(&self) -> usize;
+    /// Algorithmic lookahead/filter latency in milliseconds for telemetry.
+    fn latency_ms(&self) -> f32;
+    /// Denoise one 48 kHz mono frame in-place (f32 in [-1.0, 1.0]).
+    fn process_frame(&mut self, frame: &mut [f32]) -> Result<(), AudioError>;
+    /// Reset internal RNN/DPRNN hidden states on talkspurt/device reset.
+    fn reset(&mut self);
+}
+```
+
+- **Implementations:**
+  1. `BypassDenoiser`: Zero-cost pass-through (used when noise suppression is off or before weights are installed).
+  2. `DpdfNetDenoiser`: Targets [`suyash-singh101/fast-dpdfnet`](https://github.com/suyash-singh101/fast-dpdfnet) (or ONNX Runtime via `ort` loading official [`Ceva-IP/DPDFNet`](https://github.com/ceva-ip/DPDFNet) streaming models such as `dpdfnet2_48khz_hr.onnx` as default, with `dpdfnet8_48khz_hr` / 16 kHz options selectable in Advanced Settings).
+- **Frame Alignment:** DPDFNet uses a **10 ms hop (480 samples @ 48 kHz)**; Opus defaults to **20 ms frames (960 samples)**. The DSP worker runs 2× 10 ms DPDFNet hops per 20 ms Opus packet cleanly with zero extra framing delay beyond DPDFNet's inherent STFT overlap (~20–30 ms).
+- **Performance Budget:** Single client stream inference must average **< 4 ms per 10 ms hop** (RTF < 0.4) on a mid-range desktop CPU. Model weights are never committed to Git; `models/manifest.json` tracks URLs and SHA-256 checksums, and weights are downloaded/verified into the app data directory (or bundled in release installers).
+
+### 6.3 Push-to-Talk (PTT) Cross-Platform Abstraction
+Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mumina-client-core` defines a `HotkeyBackend` trait with platform implementations:
+- **Windows:** Win32 `WH_KEYBOARD_LL` / raw-input listener on a lightweight thread (captures keyboard + side mouse buttons like Mouse4/Mouse5).
+- **Linux X11:** XInput2 / `XQueryKeymap` polling/event listener.
+- **Linux Wayland:** Primary via `xdg-desktop-portal` `GlobalShortcuts` (`ashpd`) so Wayland compositors (KDE, GNOME, Hyprland, Sway) work natively without root; optional opt-in `evdev` fallback for users in the `input` group when portals lack mouse-button or hold-release semantics.
+
+---
+
+## 7. Server Persistence & "Slight" Encryption at Rest
+
+The server stores persistent state under a single data directory (`data_dir`, e.g., `/var/lib/mumina`):
+
+```text
+/var/lib/mumina/
+├── mumina-server.toml   # Operator config (port, password hash, admin pubkeys, limits)
+├── server.crt           # TLS cert (auto-generated self-signed or operator-provided)
+├── server.key.pem       # TLS private key (0600)
+├── storage.key          # 256-bit random master key for at-rest AEAD (0600), OR derived via env passphrase
+├── mumina.db            # SQLite database (WAL mode)
+└── media/               # Encrypted media blobs (<uuid>.enc)
+```
+
+### Encryption at Rest Design (`mumina-crypto`)
+- **Why App-Level AEAD instead of SQLCipher:** Zero C/OpenSSL build dependencies, deterministic Rust cross-compilation, fast indexed queries on metadata, and unified encryption for both database text and filesystem media blobs.
+- **Message Body Encryption:**
+  - Algorithm: **`XChaCha20-Poly1305`** (random 192-bit nonce per message, generated via `OsRng`).
+  - Associated Data (AAD): `b"mumina-msg-v1" || channel_id || message_id || sender_pubkey` (prevents ciphertext swapping across channels or messages).
+  - SQLite stores plaintext operational metadata (`id`, `channel_id`, `sender_pubkey`, `created_at`, `edited_at`, `deleted_at`, `attachment_id`) and encrypted `body_nonce` + `body_ciphertext`.
+- **Media Blob Encryption:**
+  - Streaming chunked `XChaCha20-Poly1305` (64 KiB plaintext chunks).
+  - Per-file random 256-bit data encryption key (DEK) wrapped with `storage.key` (stored in SQLite `attachments` table alongside encrypted original filename & MIME type).
+  - Each chunk uses a deterministic nonce derived from `(file_nonce_prefix || chunk_index_u64 || is_final_u8)` and AAD = `(media_id || chunk_index || is_final)` so files stream with O(1) RAM and detect truncation or reordering.
+- **Media Safety:** Enforce configurable `max_upload_bytes` (default `25 MiB`) and total `max_media_storage_bytes` (default `2 GiB`), sanitize filenames, never execute uploaded content, and serve images/files through Tauri IPC / custom asset protocol with safe MIME handling.
+
+---
+
+## 8. Desktop UI Architecture (Windows 7 Aero, Zero Animations)
+
+### Visual & Interaction Rules
+- **Theme:** Classic **Windows 7 Aero** aesthetic:
+  - Cool steel-blue / frosted-silver linear gradients, crisp 1px outer dark border (`#3c7fb1` / `#707070`) with 1px inner glossy specular highlight (`rgba(255,255,255,0.65)`), beveled buttons with active pressed inset state, classic sunken white text inputs, crisp Segoe UI / system sans-serif typography (`12px–13px`), classic status LEDs.
+  - **Strict Zero Animations:** Global stylesheet enforces `transition: none !important; animation: none !important;`. Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
+- **Main Window Layout (Simple & Focused):**
+  - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
+  - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + per-user right-click volume slider; Text channels with unread badge).
+  - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
+  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
+
+### Settings Page: Basic vs. Exhaustive Advanced Mode
+Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities.
+
+- **Basic Mode (Default):**
+  - Server bookmarks & display nickname
+  - Input & Output audio devices + Input/Output volume sliders
+  - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider)
+  - Noise Suppression: On / Off (DPDFNet)
+  - Desktop notifications & sound cues (join/leave/PTT beep)
+  - Prominent **"Advanced Mode"** checkbox in settings footer/header
+- **Advanced Mode (Unlocked):**
+  - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet).
+  - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
+  - **Voice Activation (VAD) & PTT:** Open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
+  - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle.
+  - **Network & Telemetry:** QUIC keepalive, max datagram size, reconnect backoff, live stats overlay (RTT, jitter, packet loss %, tx/rx kbps, active talkers).
+  - **Identity & Security:** Ed25519 fingerprint viewer, export/import `identity.key`, TOFU pinned server certificate manager (view/revoke).
+  - **Diagnostics & Logs:** Log level (`error/warn/info/debug/trace`), open log folder, export diagnostic bundle (redacted).
+
+---
+
+## 9. Self-Hosting & Deployment
+
+- **Server (`mumina-server`):**
+  - Target: Linux (`x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu`).
+  - First run: `mumina-server init --data-dir /var/lib/mumina` interactively sets the shared server password, generates TLS cert + `storage.key`, and prints the connection URI + cert fingerprint.
+  - Runtime: `mumina-server run --config /var/lib/mumina/mumina-server.toml`.
+  - Ships with a hardened `deploy/mumina-server.service` systemd unit and a minimal `deploy/Dockerfile`.
+  - Firewall requirement: **Open 1 port: `7474/udp`.**
+- **Client (`apps/desktop`):**
+  - Windows: `.msi` / NSIS `.exe` via `cargo tauri build`.
+  - Linux: `.AppImage` / `.deb` via `cargo tauri build`.
+
+---
+
+## 10. Codebase Intelligence: Graphify vs. Alternatives
+
+Mumina uses **Graphify** as its primary repository-wide knowledge graph, complemented by Rust and TypeScript compiler tooling:
+
+- **Why Graphify fits Mumina well:**
+  - Supports **Rust (`--cargo` crate dependency graph + Tree-sitter AST) + TypeScript + Markdown docs** in one unified graph (`graphify-out/graph.json`).
+  - Deterministic incremental updates (`graphify update .`) and Cargo crate-dependency extraction (`graphify extract . --code-only --cargo`) require **zero LLM calls**, and stay automatically fresh via git hooks (`graphify hook install`).
+  - Gives AI agents fast blast-radius queries (`graphify affected`), architecture hubs (`graphify god-nodes`), and cross-doc-to-code lookups (`graphify query`) while drastically lowering token burn across sessions.
+- **Where Graphify is NOT enough (and what covers the gap):**
+  - Tree-sitter AST parsing does not resolve Rust trait dispatch, proc-macros (`#[tauri::command]`, `#[derive(Serialize)]`), or borrow-checker/type constraints.
+  - Therefore, **`cargo check` / `cargo clippy` / `cargo test`** and **`tsc --noEmit`** remain the mandatory source of truth for type/trait verification. (If an agent host supports MCP LSP servers like `serena` + `rust-analyzer`, it can optionally be used alongside Graphify for symbol-level refactoring, but is never required to work on this repo.)
+
+---
+
+## 11. Vertical-Slice Shipping Roadmap
+
+Every milestone must end in a **working, testable build**—never accumulate half-built layers.
+
+1. **Milestone 0 — Repo & Toolchain Boot:** Cargo workspace crates compile, Tauri v2 desktop window opens with Win7 Aero shell (zero animations), CI/local verify script passes, Graphify graph builds.
+2. **Milestone 1 — Headless Voice Loop:** `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, `mumina-audio` (Opus + `BypassDenoiser`), and `mumina-client-core` pass an automated two-client loopback voice test over QUIC with TOFU + Mumble-style auth.
+3. **Milestone 2 — Desktop Voice MVP:** Win7 Aero UI connects to `mumina-server`, displays channel tree & speaking indicators, supports real mic/speaker I/O, PTT (Windows + Linux), VAD, and Basic Settings. Usable for real calls!
+4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
+5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
+6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
+7. **Milestone 6 (Deferred) — Screensharing:** Implemented over the reserved `StreamKind::VideoTrack` stream once Milestones 1–5 are rock-solid in daily use.

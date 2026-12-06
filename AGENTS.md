@@ -1,0 +1,180 @@
+# AGENTS.md — Mumina Engineering & Shipping Guide
+
+This repository (**Mumina**) is an AI-agent-built, private, self-hosted VoIP and persistent messaging application for small trusted groups (**≤10 concurrent users**).
+
+Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system blueprint. This file defines the **rules, invariants, Graphify workflow, and verification gates** every agent must follow so the codebase stays maintainable and ships working software.
+
+---
+
+## 1. Prime Directive & Scope Discipline
+
+1. **Ship vertical slices, not horizontal frameworks.** Follow the Milestones in `ARCHITECTURE.md` §11 in order. Never start Milestone N+1 until Milestone N builds, passes tests, and works end-to-end.
+2. **Optimize for ≤10 users.** Reject enterprise bloat. Do NOT introduce:
+   - Microservices, Docker-only dependencies, Redis, Postgres, or external DB servers (SQLite only).
+   - Account registration systems, OAuth/OIDC, email verification, or complex RBAC.
+   - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
+   - WebRTC (transport is single-port QUIC via `quinn`).
+   - CSS frameworks (Tailwind, MUI, Chakra, shadcn) or UI animation libraries (Framer Motion, etc.).
+   - Screensharing before Milestone 5 is shipped (keep `StreamKind::VideoTrack` reserved only).
+3. **Keep `mumina-server` audio-blind.** The server is a pure SFU packet forwarder for voice datagrams. NEVER decode, mix, or run noise suppression on the server.
+4. **No fake implementations.** Never silently stub out cryptography, TOFU verification, or DPDFNet denoising as "working" when it is a no-op. If a feature is gated (e.g., `BypassDenoiser` when model weights are absent), surface that state explicitly in types and UI.
+
+---
+
+## 2. Codebase Intelligence: Graphify-First Workflow
+
+This repo uses **Graphify** (`graphify-out/graph.json`) as its structural map across Rust crates, TypeScript UI, and Markdown docs.
+
+### Before Exploring or Refactoring
+Always query the graph before doing broad directory scans or reading many files:
+```bash
+graphify query "how does voice datagram forwarding work"
+graphify explain "DpdfNetDenoiser"
+graphify affected "crates/mumina-protocol/src/lib.rs"
+graphify god-nodes
+```
+- Use `graphify affected <file-or-symbol>` **before** changing any public struct, trait, wire message, or Tauri IPC DTO.
+- Use `graphify save-result` when you uncover a non-obvious architectural invariant or dead end so future sessions inherit it.
+
+### Keeping Graphify Fresh
+- Git hooks (`graphify hook install`) refresh the graph automatically on commits.
+- After structural changes (new files, modules, traits, or doc edits), run:
+  ```bash
+  graphify update .
+  ```
+- When adding/changing Cargo workspace crates or `Cargo.toml` dependencies, run:
+  ```bash
+  graphify extract . --code-only --cargo
+  ```
+- **Know Graphify's limits:** Graphify parses ASTs (Tree-sitter) + `Cargo.toml` crate edges; it does **not** evaluate Rust trait resolution, lifetimes, or proc-macros (`#[tauri::command]`). Always verify types and call sites with `cargo check` / `cargo clippy` and `tsc --noEmit`.
+
+---
+
+## 3. Repository Map & Strict Crate Boundaries
+
+```text
+crates/
+  mumina-protocol/      Pure wire types, datagram/stream codecs, protocol version. ZERO I/O, ZERO tokio.
+  mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD, Argon2id. ZERO net/tokio.
+  mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/tauri.
+  mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
+  mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
+  mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
+apps/
+  desktop/
+    src-tauri/          Thin Tauri v2 bridge (IPC commands/events, tray, window). NO business logic.
+    ui/                 Thin React + TypeScript + Vite + plain Win7 Aero CSS. NO net/audio/crypto/disk logic.
+```
+
+### Enforced Boundary Rules
+- **Respect the DAG:** `mumina-protocol` and `mumina-crypto` are leaf crates. Never invert dependencies.
+- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` so it can be integration-tested against `mumina-server` via `cargo test` without launching Tauri or a display server.
+- **Typed IPC boundary:** `apps/desktop/src-tauri` exposes explicit typed DTOs to `apps/desktop/ui`. Never pass opaque `serde_json::Value` blobs for core state or settings.
+- **No giant files:** Keep modules focused (~300–500 LOC target). Split cleanly by responsibility when a file grows beyond ~600 LOC.
+
+---
+
+## 4. Non-Negotiable Technical Invariants
+
+### 4.1 Real-Time Audio Safety (`mumina-audio`)
+Inside `cpal` input/output audio callbacks (real-time OS audio threads), you **MUST NEVER**:
+- Allocate or deallocate heap memory (`Vec::push`, `String`, `Box`, `format!`, `Arc::new`).
+- Lock a blocking mutex (`std::sync::Mutex`, `RwLock`) or wait on channels/condvars.
+- Perform logging (`tracing::*`, `println!`), file I/O, or network I/O.
+- Run Opus or DPDFNet inference directly inside the `cpal` callback.
+
+Instead: transfer audio samples between `cpal` callbacks and dedicated OS DSP/mixer threads exclusively through pre-allocated lock-free SPSC ring buffers (`ringbuf`).
+
+### 4.2 Async Runtime Hygiene (`tokio`)
+Never block Tokio worker threads with CPU-heavy or synchronous operations:
+- DPDFNet inference, Opus encode/decode, and resampling run on **dedicated OS audio threads** (not Tokio tasks).
+- Argon2id password hashing/verification, SQLite queries (`rusqlite`), and file I/O run inside `tokio::task::spawn_blocking`.
+
+### 4.3 DPDFNet Noise Cancellation Contract
+- Always implement noise cancellation behind the `Denoiser` trait in `mumina-audio` (`BypassDenoiser`, `DpdfNetDenoiser`).
+- Target [`suyash-singh101/fast-dpdfnet`](https://github.com/suyash-singh101/fast-dpdfnet) / [`Ceva-IP/DPDFNet`](https://github.com/ceva-ip/DPDFNet) streaming 48 kHz models (10 ms hop = 480 samples; default `dpdfnet2_48khz_hr`).
+- Run DPDFNet **before** VAD and Opus encoding on the client.
+- Keep inference budget **< 4 ms per 10 ms hop** (RTF < 0.4) on standard desktop CPUs; write a benchmark/unit test verifying latency and finite non-NaN output on synthetic PCM audio.
+- **Never commit binary `.onnx` / model weight files to Git.** Track URLs and SHA-256 checksums in `models/manifest.json` and load verified weights from the OS app data directory.
+
+### 4.4 Security & Cryptography (`mumina-crypto`)
+- Use only audited RustCrypto crates (`ed25519-dalek`, `chacha20poly1305`, `argon2`, `blake3`, `rcgen`, `rustls`). Never write custom cryptographic primitives.
+- Always generate nonces/keys with `OsRng`. Never reuse a nonce under the same key.
+- Always bind Associated Data (AAD) for `XChaCha20-Poly1305`:
+  - Chat messages: bind `channel_id`, `message_id`, `sender_pubkey`.
+  - Chunked media blobs: bind `media_id`, `chunk_index`, and `is_final` flag.
+- Auth challenge signatures MUST bind both the server nonce AND the server TLS certificate SHA-256 fingerprint (prevents MITM relay).
+- Server MUST overwrite/validate `SenderId` on forwarded voice datagrams using the authenticated QUIC session—never trust client-claimed sender IDs.
+- Never log plaintext passwords, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
+- Enforce server-side upload size limits (`max_upload_bytes`), storage quotas, and safe filename sanitization.
+
+### 4.5 Cross-Platform Client Discipline (Linux + Windows)
+- `mumina-server` targets Linux; all client crates (`mumina-audio`, `mumina-client-core`, `apps/desktop`) MUST compile cleanly on both **Linux** and **Windows**.
+- Isolate OS-specific code (global PTT hotkeys, WASAPI/PipeWire device quirks, config paths) behind traits with clean `#[cfg(target_os = "windows")]` and `#[cfg(target_os = "linux")]` modules.
+- **Linux Wayland PTT:** Do not assume X11-only global hooks work everywhere. Support `xdg-desktop-portal` `GlobalShortcuts` (`ashpd`) on Wayland alongside X11 and optional `evdev` fallback.
+- Never hardcode `/` path separators or home paths—use `std::path::PathBuf` and `directories::ProjectDirs`.
+
+### 4.6 UI Rules (Windows 7 Aero, Strictly Zero Animations)
+- **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`).
+- **STRICTLY ZERO ANIMATIONS:** Keep `* { transition: none !important; animation: none !important; }` in the root stylesheet. Do NOT add CSS transitions, keyframe animations, smooth scrolling, spinners with CSS animations, or animated skeletons.
+- **Simple Main Screen, Exhaustive Advanced Settings:**
+  - Keep the main chat + voice window compact and uncluttered.
+  - Settings defaults to **Basic Mode** (devices, volume, PTT/VAD, noise cancellation toggle, bookmarks, nickname).
+  - Turning on **Advanced Mode** reveals comprehensive DSP, DPDFNet, Opus, jitter buffer, VAD hysteresis, network/telemetry, identity/TOFU, and diagnostic controls—all bound directly to the typed `ClientSettings` struct in `mumina-client-core`.
+- **Plain CSS only:** Use CSS custom properties (`tokens.css`) and modular plain CSS files. No Tailwind, no CSS-in-JS, no third-party component kits.
+
+---
+
+## 5. Development Workflow & Definition of Done
+
+Every change MUST leave the repository in a **buildable, tested, clean** state.
+
+### Mandatory Verification Checklist (Run Before Completing Any Task)
+1. **Format & Lint (Rust):**
+   ```bash
+   cargo fmt --all -- --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   ```
+2. **Tests (Rust):**
+   ```bash
+   cargo test --workspace
+   ```
+3. **Frontend Checks (once `apps/desktop/ui` exists):**
+   ```bash
+   npm --prefix apps/desktop/ui run typecheck
+   npm --prefix apps/desktop/ui run build
+   ```
+4. **Graphify Sync (when code structure or docs changed):**
+   ```bash
+   graphify update .
+   # Or, if Cargo.toml crate dependencies changed:
+   graphify extract . --code-only --cargo
+   ```
+5. **Documentation Sync:** If you changed crate boundaries, wire protocol messages, SQLite schema, or settings schema, update `ARCHITECTURE.md` (and add a short ADR under `docs/adr/` for major architectural pivots) in the same commit.
+
+### Commit & Change Hygiene
+- Keep changes tightly scoped to one task or sub-milestone.
+- Prefer real unit + loopback integration tests over mocks for `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, and `mumina-client-core`.
+- Treat compiler warnings as errors (`-D warnings`). Never silence warnings with blanket `#[allow(...)]` unless accompanied by a brief justification comment.
+
+---
+
+## 6. Common Agent Pitfalls (Explicitly Avoid)
+
+| Pitfall | Correct Approach |
+|---|---|
+| Putting audio or QUIC logic inside `apps/desktop/src-tauri` | Put it in `mumina-audio` / `mumina-client-core`; keep `src-tauri` a thin IPC wrapper. |
+| Calling `rusqlite` or `argon2` directly inside an `async fn` | Wrap in `tokio::task::spawn_blocking`. |
+| Using `Mutex` or `Vec::push` inside `cpal` audio callbacks | Pre-allocate buffers and use lock-free SPSC `ringbuf`. |
+| Sending voice over reliable QUIC streams | Voice ALWAYS uses QUIC unreliable datagrams (`send_datagram` / `read_datagram`). |
+| Relying on `serde` untyped JSON for wire protocol or IPC | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
+| Adding fade/hover animations "to make Win7 Aero feel polished" | Violates core spec. Zero animations everywhere. |
+| Committing `*.onnx`, `*.db`, `*.key`, or `graphify-out/graph.html` bloat | Keep `.gitignore` and `.graphifyignore` respected at all times. |
+
+---
+
+## 7. Current Project Status & Next Milestone
+
+- **Current Milestone:** **Milestone 0 — Repo & Toolchain Boot** (foundation docs & Graphify configured; no crates scaffolded yet).
+- **Next Action:** Scaffold the Cargo workspace (`Cargo.toml` + `crates/*`) and the minimal Tauri v2 Win7 Aero shell (`apps/desktop`), verify `cargo check`, `cargo test`, UI typecheck/build, and refresh `graphify extract . --code-only --cargo`.
+- Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
