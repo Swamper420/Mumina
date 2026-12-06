@@ -3,15 +3,16 @@
 //! 2. X11 via dynamically loaded `libX11.so.6` (`x11-dl`) + XRandR monitor enumeration
 //! 3. wlroots Wayland fallback via `grim` when PipeWire/GStreamer is unavailable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::ffi::CStr;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::fd::AsRawFd;
+use std::os::raw::c_int;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use dbus::arg::{OwnedFd, PropMap, RefArg, Variant};
@@ -75,16 +76,34 @@ pub fn list_linux_sources() -> Vec<ScreenSource> {
         }
     }
 
-    if has_x11_display() {
-        for mut src in list_x11_monitors() {
-            if is_wayland_session() {
-                src.is_primary = false;
-            }
-            sources.push(src);
-        }
+    // Under a Wayland session `DISPLAY` points at rootless XWayland, whose root window cannot
+    // be read back (`XGetImage` fails with BadMatch) and which only ever contains X11 clients.
+    // The desktop portal is the only correct capture path there.
+    if has_x11_display() && !is_wayland_session() {
+        sources.extend(list_x11_monitors());
     }
 
     sources
+}
+
+/// Strip environment variables that an AppImage runtime pointed into its own mount (`$APPDIR`)
+/// so system helpers such as `gst-launch-1.0` load the system's libraries and plugins.
+fn scrub_appimage_env(cmd: &mut Command) {
+    let Some(appdir) = env::var_os("APPDIR") else {
+        return;
+    };
+    let appdir = appdir.to_string_lossy().into_owned();
+    if appdir.is_empty() {
+        return;
+    }
+    for (key, value) in env::vars_os() {
+        if key == "PATH" {
+            continue;
+        }
+        if value.to_string_lossy().contains(appdir.as_str()) {
+            cmd.env_remove(&key);
+        }
+    }
 }
 
 pub fn open_linux_capturer(
@@ -130,11 +149,43 @@ pub fn open_linux_capturer(
 // 1. Wayland Desktop Portal (D-Bus ScreenCast) + GStreamer pipewiresrc
 // ---------------------------------------------------------------------------
 
+/// Most recent stderr lines from a helper process, kept for error reports.
+type StderrTail = Arc<Mutex<VecDeque<String>>>;
+
+const STDERR_TAIL_LINES: usize = 12;
+
+fn spawn_stderr_collector(stderr: std::process::ChildStderr) -> StderrTail {
+    let tail: StderrTail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+    let sink = Arc::clone(&tail);
+    let spawned = std::thread::Builder::new()
+        .name("mumina-gst-stderr".into())
+        .spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    continue;
+                }
+                debug!(target: "mumina_video::gst", "{line}");
+                let mut guard = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                if guard.len() == STDERR_TAIL_LINES {
+                    guard.pop_front();
+                }
+                guard.push_back(line);
+            }
+        });
+    if let Err(err) = spawned {
+        warn!(error = %err, "could not spawn gst-launch stderr reader");
+    }
+    tail
+}
+
 struct WaylandPortalCapturer {
     conn: DbusConnection,
     session_handle: String,
     child: Child,
     stdout: ChildStdout,
+    stderr_tail: StderrTail,
     width: u32,
     height: u32,
     source_label: String,
@@ -217,7 +268,9 @@ impl WaylandPortalCapturer {
             Duration::from_secs(120),
         )?;
 
-        let (node_id, reported_size) = start_resp.stream.ok_or(VideoError::Cancelled)?;
+        let (node_id, reported_size) = start_resp.stream.unwrap_or(Err(
+            VideoError::CaptureFailed("desktop portal Start response contained no streams".into()),
+        ))?;
 
         // Step 4: OpenPipeWireRemote -> OwnedFd
         let empty_opts: PropMap = HashMap::new();
@@ -268,6 +321,9 @@ impl WaylandPortalCapturer {
             &format!("fd={dup_fd}"),
             &format!("path={node_id}"),
             "do-timestamp=true",
+            // Compositors only emit frames on damage; resend the last one every second so a
+            // static screen still reaches viewers who start watching later.
+            "keepalive-time=1000",
             "!",
             "videoconvert",
             "!",
@@ -283,7 +339,8 @@ impl WaylandPortalCapturer {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
+        scrub_appimage_env(&mut cmd);
 
         let spawn_res = cmd.spawn();
         // Close parent's inherited duplicate immediately after spawn.
@@ -299,6 +356,10 @@ impl WaylandPortalCapturer {
         let stdout = child.stdout.take().ok_or_else(|| {
             VideoError::CaptureFailed("gst-launch-1.0 stdout pipe unavailable".into())
         })?;
+        let stderr_tail = match child.stderr.take() {
+            Some(stderr) => spawn_stderr_collector(stderr),
+            None => Arc::default(),
+        };
 
         debug!(
             node_id,
@@ -311,6 +372,7 @@ impl WaylandPortalCapturer {
             session_handle,
             child,
             stdout,
+            stderr_tail,
             width: u32::from(out_w),
             height: u32::from(out_h),
             source_label: format!("Wayland Screen ({out_w}x{out_h})"),
@@ -332,9 +394,32 @@ impl ScreenCapturer for WaylandPortalCapturer {
     }
 
     fn next_frame(&mut self, _timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
-        self.stdout
-            .read_exact(&mut self.frame_buf)
-            .map_err(|e| VideoError::CaptureFailed(format!("PipeWire video stream ended: {e}")))?;
+        if let Err(err) = self.stdout.read_exact(&mut self.frame_buf) {
+            // Give gst-launch a moment to exit and flush its diagnostics.
+            std::thread::sleep(Duration::from_millis(100));
+            let status = self
+                .child
+                .try_wait()
+                .ok()
+                .flatten()
+                .map_or_else(|| "still running".to_string(), |s| s.to_string());
+            let tail = self
+                .stderr_tail
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let detail = if tail.is_empty() {
+                String::new()
+            } else {
+                format!("; gst-launch-1.0: {tail}")
+            };
+            return Err(VideoError::CaptureFailed(format!(
+                "PipeWire video stream ended ({err}; gst-launch-1.0 {status}){detail}"
+            )));
+        }
         Ok(Some(CapturedFrame {
             width: self.width,
             height: self.height,
@@ -367,8 +452,12 @@ fn next_token(prefix: &str) -> String {
 
 struct PortalResponseData {
     session_handle: Option<String>,
-    stream: Option<(u32, Option<(u32, u32)>)>,
+    /// Parsed `streams` entry (`None` when the response carries no `streams` key).
+    stream: Option<Result<PortalStream, VideoError>>,
 }
+
+/// PipeWire node id plus the stream's reported size, if any.
+type PortalStream = (u32, Option<(u32, u32)>);
 
 fn portal_call_and_wait<A: dbus::arg::AppendAll>(
     conn: &DbusConnection,
@@ -390,7 +479,9 @@ fn portal_call_and_wait<A: dbus::arg::AppendAll>(
                 session_handle: results
                     .get("session_handle")
                     .and_then(|v| v.as_str().map(ToString::to_string)),
-                stream: extract_portal_stream(&results).ok(),
+                stream: results
+                    .contains_key("streams")
+                    .then(|| extract_portal_stream(&results)),
             };
             if let Ok(mut guard) = slot_cb.lock() {
                 *guard = Some((code, parsed));
@@ -438,14 +529,21 @@ fn portal_call_and_wait<A: dbus::arg::AppendAll>(
     }
 }
 
-fn extract_portal_stream(results: &PropMap) -> Result<(u32, Option<(u32, u32)>), VideoError> {
+/// Parse the `streams` (`a(ua{sv})`) entry of a ScreenCast `Start` response.
+fn extract_portal_stream(results: &PropMap) -> Result<PortalStream, VideoError> {
     let streams_var = results.get("streams").ok_or_else(|| {
         VideoError::CaptureFailed("desktop portal Start response contained no streams".into())
     })?;
-    let mut outer = streams_var.as_iter().ok_or_else(|| {
-        VideoError::CaptureFailed("desktop portal streams value is not iterable".into())
+    // `PropMap` values are `Variant`s, and `Variant::as_iter` yields the wrapped value itself, so
+    // iterate the inner array (`.0`) to reach the stream structs. Iterating the variant directly
+    // made the code read the first *struct* as the node id, and that parse failure was reported
+    // as "cancelled by user".
+    let mut outer = streams_var.0.as_iter().ok_or_else(|| {
+        VideoError::CaptureFailed("desktop portal streams value is not an array".into())
     })?;
-    let first_stream = outer.next().ok_or(VideoError::Cancelled)?;
+    let first_stream = outer.next().ok_or_else(|| {
+        VideoError::CaptureFailed("desktop portal returned an empty stream list".into())
+    })?;
     let mut fields = first_stream.as_iter().ok_or_else(|| {
         VideoError::CaptureFailed("desktop portal stream entry is not a struct".into())
     })?;
@@ -484,6 +582,103 @@ fn extract_portal_stream(results: &PropMap) -> Result<(u32, Option<(u32, u32)>),
 // 2. X11 Screen Capture via dynamic x11-dl (zero link-time X11 dev deps)
 // ---------------------------------------------------------------------------
 
+type XErrorHandlerFn =
+    unsafe extern "C" fn(*mut x11_dl::xlib::Display, *mut x11_dl::xlib::XErrorEvent) -> c_int;
+
+/// Display whose protocol errors are currently being trapped by an [`XErrorTrap`].
+static X_TRAP_DISPLAY: AtomicPtr<x11_dl::xlib::Display> = AtomicPtr::new(ptr::null_mut());
+/// First X error code seen on [`X_TRAP_DISPLAY`] while trapped (0 = none).
+static X_TRAP_ERROR: AtomicU8 = AtomicU8::new(0);
+/// Handler that was installed before the trap; errors on other displays are forwarded to it.
+static X_TRAP_PREV: Mutex<Option<XErrorHandlerFn>> = Mutex::new(None);
+/// Serialises traps: the Xlib error handler is process-global.
+static X_TRAP_LOCK: Mutex<()> = Mutex::new(());
+
+#[allow(unsafe_code)] // Justification: Xlib error callback; only reads the event it is given.
+unsafe extern "C" fn x_trap_handler(
+    display: *mut x11_dl::xlib::Display,
+    event: *mut x11_dl::xlib::XErrorEvent,
+) -> c_int {
+    if !display.is_null() && display == X_TRAP_DISPLAY.load(Ordering::Acquire) {
+        // SAFETY: Xlib passes a valid event pointer for the duration of the callback.
+        let code = if event.is_null() {
+            u8::MAX
+        } else {
+            unsafe { (*event).error_code }
+        };
+        let _ = X_TRAP_ERROR.compare_exchange(0, code.max(1), Ordering::AcqRel, Ordering::Acquire);
+        return 0;
+    }
+    let prev = *X_TRAP_PREV.lock().unwrap_or_else(PoisonError::into_inner);
+    match prev {
+        // SAFETY: forwarding to the handler Xlib had installed before the trap.
+        Some(handler) => unsafe { handler(display, event) },
+        None => 0,
+    }
+}
+
+/// Scoped guard that keeps X protocol errors on one display from reaching Xlib's default
+/// handler, which prints the error and calls `exit()`, killing the whole app.
+struct XErrorTrap<'a> {
+    xlib: &'a x11_dl::xlib::Xlib,
+    display: *mut x11_dl::xlib::Display,
+    prev: Option<XErrorHandlerFn>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl<'a> XErrorTrap<'a> {
+    fn new(xlib: &'a x11_dl::xlib::Xlib, display: *mut x11_dl::xlib::Display) -> Self {
+        let lock = X_TRAP_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        X_TRAP_ERROR.store(0, Ordering::Release);
+        X_TRAP_DISPLAY.store(display, Ordering::Release);
+        #[allow(unsafe_code)]
+        // SAFETY: installs a valid `extern "C"` handler; restored in `Drop`.
+        let prev = unsafe { (xlib.XSetErrorHandler)(Some(x_trap_handler)) };
+        *X_TRAP_PREV.lock().unwrap_or_else(PoisonError::into_inner) = prev;
+        Self {
+            xlib,
+            display,
+            prev,
+            _lock: lock,
+        }
+    }
+
+    /// Flush outstanding requests and return the first trapped X error code, if any.
+    fn check(&self) -> Option<u8> {
+        #[allow(unsafe_code)]
+        // SAFETY: `display` is the live connection this trap was created for.
+        unsafe {
+            (self.xlib.XSync)(self.display, 0);
+        }
+        match X_TRAP_ERROR.load(Ordering::Acquire) {
+            0 => None,
+            code => Some(code),
+        }
+    }
+}
+
+impl Drop for XErrorTrap<'_> {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        // SAFETY: restores the handler that was installed before this trap.
+        unsafe {
+            (self.xlib.XSetErrorHandler)(self.prev);
+        }
+        *X_TRAP_PREV.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        X_TRAP_DISPLAY.store(ptr::null_mut(), Ordering::Release);
+    }
+}
+
+fn x_error_name(code: u8) -> &'static str {
+    match code {
+        2 => "BadValue",
+        3 => "BadWindow",
+        8 => "BadMatch",
+        11 => "BadAlloc",
+        _ => "X protocol error",
+    }
+}
+
 #[derive(Clone)]
 struct X11Region {
     id: String,
@@ -505,6 +700,7 @@ fn list_x11_regions() -> Vec<X11Region> {
         if display.is_null() {
             return Vec::new();
         }
+        let trap = XErrorTrap::new(&xlib, display);
         let screen = (xlib.XDefaultScreen)(display);
         let root = (xlib.XRootWindow)(display, screen);
         let mut attrs = std::mem::MaybeUninit::<x11_dl::xlib::XWindowAttributes>::zeroed();
@@ -567,7 +763,16 @@ fn list_x11_regions() -> Vec<X11Region> {
             });
         }
 
+        let failed = trap.check();
+        drop(trap);
         (xlib.XCloseDisplay)(display);
+        if let Some(code) = failed {
+            warn!(
+                error = x_error_name(code),
+                "X11 monitor enumeration failed; no X11 capture sources"
+            );
+            return Vec::new();
+        }
         regions
     }
 }
@@ -681,6 +886,7 @@ impl ScreenCapturer for X11ScreenCapturer {
 
         #[allow(unsafe_code)]
         unsafe {
+            let trap = XErrorTrap::new(&self.xlib, self.display);
             let img = (self.xlib.XGetImage)(
                 self.display,
                 self.root,
@@ -691,6 +897,17 @@ impl ScreenCapturer for X11ScreenCapturer {
                 (self.xlib.XAllPlanes)(),
                 x11_dl::xlib::ZPixmap,
             );
+            let failed = trap.check();
+            drop(trap);
+            if let Some(code) = failed {
+                if !img.is_null() {
+                    (self.xlib.XDestroyImage)(img);
+                }
+                return Err(VideoError::CaptureFailed(format!(
+                    "X11 XGetImage failed ({}); the screen region may have changed or is not readable",
+                    x_error_name(code)
+                )));
+            }
             if img.is_null() {
                 return Err(VideoError::CaptureFailed("XGetImage returned null".into()));
             }
@@ -878,4 +1095,102 @@ fn parse_ppm_p6(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), VideoError> {
         return Err(VideoError::InvalidFrame("truncated PPM payload".into()));
     }
     Ok((w, h, bytes[i..i + expected].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a ScreenCast `Start` response the way the portal sends it and read it back through
+    /// the D-Bus wire format, so the parser sees the real nested `Variant` representation.
+    fn start_response_roundtrip(streams: Vec<(u32, PropMap)>) -> PropMap {
+        let mut results: PropMap = HashMap::new();
+        results.insert("streams".to_string(), Variant(Box::new(streams)));
+        let msg = dbus::Message::new_signal(
+            "/org/freedesktop/portal/desktop/request/x/y",
+            "org.freedesktop.portal.Request",
+            "Response",
+        )
+        .expect("signal")
+        .append2(0u32, results);
+        let mut msg = msg;
+        msg.set_serial(1); // libdbus refuses to marshal a message without a serial.
+        let mut bytes = Vec::new();
+        msg.marshal(|chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok::<(), ()>(())
+        })
+        .expect("marshal");
+        let msg = dbus::Message::demarshal(&bytes).expect("demarshal");
+        let (_code, results): (u32, PropMap) = msg.read2().expect("read");
+        results
+    }
+
+    #[test]
+    fn portal_stream_parses_node_id_and_size() {
+        let mut props: PropMap = HashMap::new();
+        props.insert("size".to_string(), Variant(Box::new((2560i32, 1440i32))));
+        props.insert("source_type".to_string(), Variant(Box::new(1u32)));
+        let results = start_response_roundtrip(vec![(73u32, props)]);
+
+        let (node_id, size) = extract_portal_stream(&results).expect("parse");
+        assert_eq!(node_id, 73);
+        assert_eq!(size, Some((2560, 1440)));
+    }
+
+    #[test]
+    fn portal_stream_without_size_still_yields_node() {
+        let results = start_response_roundtrip(vec![(5u32, HashMap::new())]);
+        assert_eq!(extract_portal_stream(&results).expect("parse"), (5, None));
+    }
+
+    #[test]
+    fn portal_empty_stream_list_is_an_error_not_cancel() {
+        let results = start_response_roundtrip(Vec::new());
+        assert!(matches!(
+            extract_portal_stream(&results),
+            Err(VideoError::CaptureFailed(_))
+        ));
+    }
+
+    /// Regression: an X protocol error used to hit Xlib's default handler, which calls `exit()`
+    /// and killed the app. Reading an off-screen region always fails with BadMatch.
+    #[test]
+    fn x11_protocol_error_is_reported_not_fatal() {
+        if !has_x11_display() {
+            return; // No X server (e.g. CI): nothing to exercise.
+        }
+        let Ok(mut cap) = X11ScreenCapturer::open(None, 30) else {
+            return;
+        };
+        cap.region.x = 1 << 20;
+        cap.region.y = 1 << 20;
+        cap.region.width = 16;
+        cap.region.height = 16;
+        cap.rgb_buf = vec![0; 16 * 16 * 3];
+        let err = cap.next_frame(Duration::from_millis(50));
+        assert!(matches!(err, Err(VideoError::CaptureFailed(_))), "{err:?}");
+        // The connection stays usable after a trapped error.
+        assert!(matches!(
+            cap.next_frame(Duration::from_millis(50)),
+            Err(VideoError::CaptureFailed(_))
+        ));
+    }
+
+    /// Interactive end-to-end check of the Wayland portal path (opens the compositor's picker):
+    /// `cargo test -p mumina-video --lib portal_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "interactive: needs a Wayland session and a click in the portal picker"]
+    fn portal_live_capture_produces_frames() {
+        let config = CaptureConfig::default();
+        let mut cap = open_linux_capturer(Some("wayland:portal"), &config).expect("portal open");
+        for _ in 0..3 {
+            let frame = cap
+                .next_frame(Duration::from_secs(5))
+                .expect("frame")
+                .expect("some frame");
+            assert_eq!(frame.data.len(), frame.stride * frame.height as usize);
+            eprintln!("portal frame {}x{}", frame.width, frame.height);
+        }
+    }
 }
