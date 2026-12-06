@@ -2,22 +2,28 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mumina_audio::EncodedVoiceFrame;
-use mumina_crypto::IdentityKeypair;
+use mumina_crypto::{IdentityKeypair, MEDIA_CHUNK_PLAINTEXT_LEN};
 use mumina_net::{
     TofuPolicy, bind_client_endpoint_for, build_tofu_client_config, peer_cert_fingerprint, quinn,
     read_cbor_frame, recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
 };
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ControlMessage, PROTOCOL_VERSION, PeerInfo, SessionId, StreamKind,
-    VoiceDatagram,
+    AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
+    MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
+    PROTOCOL_VERSION, PeerInfo, SessionId, StreamKind, VoiceDatagram,
 };
-use tokio::sync::{Mutex, RwLock, mpsc};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::chat::{DownloadedMedia, guess_mime_from_filename};
 use crate::{ClientError, ClientSettings};
 
 /// Parameters required to establish a headless QUIC session to a Mumina server.
@@ -29,15 +35,42 @@ pub struct ConnectParams {
     pub tofu_policy: Arc<dyn TofuPolicy>,
 }
 
-/// Asynchronous control-plane and connection lifecycle events emitted by `ClientSession`.
+/// Asynchronous control-plane, chat, and connection lifecycle events emitted by `ClientSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
     PeerJoined(PeerInfo),
     PeerUpdated(PeerInfo),
-    PeerLeft { session_id: SessionId },
-    Pong { nonce: u64, rtt: Duration },
-    Disconnected { reason: String },
+    PeerLeft {
+        session_id: SessionId,
+    },
+    Pong {
+        nonce: u64,
+        rtt: Duration,
+    },
+    ChatMessage(ChatMessageDto),
+    ChatMessageUpdated(ChatMessageDto),
+    ChatMessageDeleted {
+        channel_id: ChannelId,
+        message_id: i64,
+        deleted_at_unix_ms: i64,
+    },
+    ChatError {
+        message: String,
+    },
+    Disconnected {
+        reason: String,
+    },
 }
+
+/// Raw paginated chat history returned from `ClientSession::fetch_chat_history`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatHistoryPageRaw {
+    pub channel_id: ChannelId,
+    pub messages: Vec<ChatMessageDto>,
+    pub has_more: bool,
+}
+
+type PendingHistoryMap = HashMap<u64, oneshot::Sender<Result<ChatHistoryPageRaw, ClientError>>>;
 
 /// Active authenticated QUIC session to a `MuminaServer`.
 pub struct ClientSession {
@@ -47,10 +80,14 @@ pub struct ClientSession {
     is_admin: bool,
     server_name: String,
     server_cert_fingerprint: [u8; 32],
+    max_upload_bytes: u64,
     channels: Vec<ChannelInfo>,
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
+    chat_tx: mpsc::Sender<ChatFrame>,
+    next_chat_req_id: AtomicU64,
+    pending_history: Arc<Mutex<PendingHistoryMap>>,
     pending_pings: Arc<Mutex<HashMap<u64, Instant>>>,
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
     voice_rx: Mutex<mpsc::Receiver<VoiceDatagram>>,
@@ -86,7 +123,7 @@ impl ClientSession {
             protocol_version,
             server_name,
             nonce,
-            max_upload_bytes: _,
+            max_upload_bytes,
         } = hello_msg
         else {
             return Err(ClientError::UnexpectedProtocolMessage(format!(
@@ -204,6 +241,86 @@ impl ClientSession {
                 .await;
         });
 
+        let (mut chat_send, mut chat_recv) =
+            conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut chat_send, StreamKind::Chat).await?;
+
+        let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
+        let pending_history: Arc<Mutex<PendingHistoryMap>> = Arc::new(Mutex::new(HashMap::new()));
+
+        let chat_writer_task = tokio::spawn(async move {
+            while let Some(frame) = chat_rx.recv().await {
+                if write_cbor_frame(&mut chat_send, &frame).await.is_err() {
+                    break;
+                }
+            }
+            let _ = chat_send.finish();
+        });
+
+        let chat_events = event_tx.clone();
+        let chat_pending = Arc::clone(&pending_history);
+        let chat_reader_task = tokio::spawn(async move {
+            while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut chat_recv).await {
+                match frame {
+                    ChatFrame::MessageBroadcast(msg) => {
+                        let _ = chat_events.send(SessionEvent::ChatMessage(msg)).await;
+                    }
+                    ChatFrame::MessageUpdated(msg) => {
+                        let _ = chat_events
+                            .send(SessionEvent::ChatMessageUpdated(msg))
+                            .await;
+                    }
+                    ChatFrame::MessageDeleted {
+                        channel_id,
+                        message_id,
+                        deleted_at_unix_ms,
+                    } => {
+                        let _ = chat_events
+                            .send(SessionEvent::ChatMessageDeleted {
+                                channel_id,
+                                message_id,
+                                deleted_at_unix_ms,
+                            })
+                            .await;
+                    }
+                    ChatFrame::HistoryPage {
+                        request_id,
+                        channel_id,
+                        messages,
+                        has_more,
+                    } => {
+                        if let Some(waiter) = chat_pending.lock().await.remove(&request_id) {
+                            let _ = waiter.send(Ok(ChatHistoryPageRaw {
+                                channel_id,
+                                messages,
+                                has_more,
+                            }));
+                        }
+                    }
+                    ChatFrame::Error {
+                        request_id: Some(req_id),
+                        message,
+                    } => {
+                        if let Some(waiter) = chat_pending.lock().await.remove(&req_id) {
+                            let _ = waiter.send(Err(ClientError::ChatError(message)));
+                        }
+                    }
+                    ChatFrame::Error {
+                        request_id: None,
+                        message,
+                    } => {
+                        let _ = chat_events.send(SessionEvent::ChatError { message }).await;
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut pending = chat_pending.lock().await;
+            for (_, waiter) in pending.drain() {
+                let _ = waiter.send(Err(ClientError::ChannelClosed));
+            }
+        });
+
         let dgram_conn = conn.clone();
         let dgram_task = tokio::spawn(async move {
             while let Ok(dgram) = recv_voice_datagram(&dgram_conn).await {
@@ -220,14 +337,24 @@ impl ClientSession {
             is_admin,
             server_name,
             server_cert_fingerprint,
+            max_upload_bytes,
             channels,
             peers,
             current_channel,
             control_tx,
+            chat_tx,
+            next_chat_req_id: AtomicU64::new(1),
+            pending_history,
             pending_pings,
             event_rx: Mutex::new(event_rx),
             voice_rx: Mutex::new(voice_rx),
-            tasks: vec![writer_task, reader_task, dgram_task],
+            tasks: vec![
+                writer_task,
+                reader_task,
+                chat_writer_task,
+                chat_reader_task,
+                dgram_task,
+            ],
         })
     }
 
@@ -249,6 +376,11 @@ impl ClientSession {
     #[must_use]
     pub const fn server_cert_fingerprint(&self) -> [u8; 32] {
         self.server_cert_fingerprint
+    }
+
+    #[must_use]
+    pub const fn max_upload_bytes(&self) -> u64 {
+        self.max_upload_bytes
     }
 
     #[must_use]
@@ -296,6 +428,376 @@ impl ClientSession {
             .send(ControlMessage::Ping { nonce })
             .await
             .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn send_chat_message(
+        &self,
+        channel_id: ChannelId,
+        body: String,
+        attachment_id: Option<String>,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::SendMessage {
+                channel_id,
+                body,
+                attachment_id,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn edit_chat_message(
+        &self,
+        message_id: i64,
+        body: String,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::EditMessage { message_id, body })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn delete_chat_message(&self, message_id: i64) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::DeleteMessage { message_id })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn fetch_chat_history(
+        &self,
+        channel_id: ChannelId,
+        before_id: Option<i64>,
+        limit: u16,
+    ) -> Result<ChatHistoryPageRaw, ClientError> {
+        let request_id = self.next_chat_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending_history.lock().await.insert(request_id, tx);
+
+        if self
+            .chat_tx
+            .send(ChatFrame::FetchHistory {
+                request_id,
+                channel_id,
+                before_id,
+                limit,
+            })
+            .await
+            .is_err()
+        {
+            self.pending_history.lock().await.remove(&request_id);
+            return Err(ClientError::ChannelClosed);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(ClientError::ChannelClosed),
+            Err(_) => {
+                self.pending_history.lock().await.remove(&request_id);
+                Err(ClientError::ChatError(
+                    "timed out waiting for chat history page".into(),
+                ))
+            }
+        }
+    }
+
+    pub async fn upload_media_bytes(
+        &self,
+        channel_id: ChannelId,
+        filename: String,
+        mime_type: String,
+        data: Vec<u8>,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        let byte_len = data.len() as u64;
+        if byte_len == 0 {
+            return Err(ClientError::MediaError("cannot upload empty file".into()));
+        }
+        if byte_len > self.max_upload_bytes {
+            return Err(ClientError::MediaError(format!(
+                "file size ({byte_len} bytes) exceeds server limit ({} bytes)",
+                self.max_upload_bytes
+            )));
+        }
+
+        let content_sha256: [u8; 32] = Sha256::digest(&data).into();
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
+        write_cbor_frame(
+            &mut send,
+            &MediaUploadRequest {
+                channel_id,
+                filename,
+                mime_type,
+                byte_len,
+                content_sha256,
+            },
+        )
+        .await?;
+
+        let mut write_err: Option<ClientError> = None;
+        for chunk in data.chunks(MEDIA_CHUNK_PLAINTEXT_LEN) {
+            if let Err(err) = send.write_all(chunk).await {
+                write_err = Some(ClientError::Net(err.into()));
+                break;
+            }
+        }
+        if write_err.is_none() {
+            let _ = send.finish();
+        }
+
+        match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
+            Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
+            Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
+            Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
+            Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
+        }
+    }
+
+    pub async fn upload_media_file(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        mime_type: Option<String>,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        let meta = tokio::fs::metadata(path).await?;
+        let byte_len = meta.len();
+        if byte_len == 0 {
+            return Err(ClientError::MediaError("cannot upload empty file".into()));
+        }
+        if byte_len > self.max_upload_bytes {
+            return Err(ClientError::MediaError(format!(
+                "file size ({byte_len} bytes) exceeds server limit ({} bytes)",
+                self.max_upload_bytes
+            )));
+        }
+
+        let filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        let resolved_mime = mime_type.unwrap_or_else(|| guess_mime_from_filename(&filename));
+
+        let mut hash_file = tokio::fs::File::open(path).await?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
+        loop {
+            let n = hash_file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let content_sha256: [u8; 32] = hasher.finalize().into();
+
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
+        write_cbor_frame(
+            &mut send,
+            &MediaUploadRequest {
+                channel_id,
+                filename,
+                mime_type: resolved_mime,
+                byte_len,
+                content_sha256,
+            },
+        )
+        .await?;
+
+        let mut file = tokio::fs::File::open(path).await?;
+        let mut write_err: Option<ClientError> = None;
+        loop {
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            if let Err(err) = send.write_all(&buf[..n]).await {
+                write_err = Some(ClientError::Net(err.into()));
+                break;
+            }
+        }
+        if write_err.is_none() {
+            let _ = send.finish();
+        }
+
+        match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
+            Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
+            Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
+            Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
+            Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
+        }
+    }
+
+    pub async fn download_media_bytes(
+        &self,
+        media_id: &str,
+    ) -> Result<DownloadedMedia, ClientError> {
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, StreamKind::MediaDownload).await?;
+        write_cbor_frame(
+            &mut send,
+            &MediaDownloadRequest {
+                media_id: media_id.to_string(),
+            },
+        )
+        .await?;
+        let _ = send.finish();
+
+        let (meta, expected_sha) = match read_cbor_frame::<MediaDownloadResponse>(&mut recv).await?
+        {
+            Some(MediaDownloadResponse::Ok {
+                meta,
+                content_sha256,
+            }) => (meta, content_sha256),
+            Some(MediaDownloadResponse::Err { reason }) => {
+                return Err(ClientError::MediaError(reason));
+            }
+            None => return Err(ClientError::ChannelClosed),
+        };
+
+        if meta.byte_len > self.max_upload_bytes.max(64 * 1024 * 1024) {
+            return Err(ClientError::MediaError(
+                "downloaded media exceeds safety cap".into(),
+            ));
+        }
+
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.byte_len).unwrap_or(0));
+        let mut hasher = Sha256::new();
+        let mut chunk = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
+
+        while (bytes.len() as u64) < meta.byte_len {
+            let remaining = (meta.byte_len - bytes.len() as u64) as usize;
+            let to_read = remaining.min(chunk.len());
+            match recv
+                .read(&mut chunk[..to_read])
+                .await
+                .map_err(|e| ClientError::MediaError(format!("media download read error: {e}")))?
+            {
+                Some(n) => {
+                    hasher.update(&chunk[..n]);
+                    bytes.extend_from_slice(&chunk[..n]);
+                }
+                None => {
+                    return Err(ClientError::MediaError(
+                        "media download stream truncated".into(),
+                    ));
+                }
+            }
+        }
+
+        let actual_sha: [u8; 32] = hasher.finalize().into();
+        if actual_sha != expected_sha {
+            return Err(ClientError::MediaError(
+                "downloaded media SHA-256 verification failed".into(),
+            ));
+        }
+
+        Ok(DownloadedMedia { meta, bytes })
+    }
+
+    pub async fn download_media_to_path(
+        &self,
+        media_id: &str,
+        dest_path: &Path,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, StreamKind::MediaDownload).await?;
+        write_cbor_frame(
+            &mut send,
+            &MediaDownloadRequest {
+                media_id: media_id.to_string(),
+            },
+        )
+        .await?;
+        let _ = send.finish();
+
+        let (meta, expected_sha) = match read_cbor_frame::<MediaDownloadResponse>(&mut recv).await?
+        {
+            Some(MediaDownloadResponse::Ok {
+                meta,
+                content_sha256,
+            }) => (meta, content_sha256),
+            Some(MediaDownloadResponse::Err { reason }) => {
+                return Err(ClientError::MediaError(reason));
+            }
+            None => return Err(ClientError::ChannelClosed),
+        };
+
+        if let Some(parent) = dest_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+
+        let tmp_name = format!(
+            ".{}.part.{}",
+            dest_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("mumina"),
+            std::process::id()
+        );
+        let tmp_path = dest_path.with_file_name(tmp_name);
+
+        let stream_res = async {
+            let mut file = tokio::fs::File::create(&tmp_path).await?;
+            let mut hasher = Sha256::new();
+            let mut written: u64 = 0;
+            let mut chunk = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
+
+            while written < meta.byte_len {
+                let remaining = (meta.byte_len - written) as usize;
+                let to_read = remaining.min(chunk.len());
+                match recv.read(&mut chunk[..to_read]).await.map_err(|e| {
+                    ClientError::MediaError(format!("media download read error: {e}"))
+                })? {
+                    Some(n) => {
+                        hasher.update(&chunk[..n]);
+                        file.write_all(&chunk[..n]).await?;
+                        written += n as u64;
+                    }
+                    None => {
+                        return Err(ClientError::MediaError(
+                            "media download stream truncated".into(),
+                        ));
+                    }
+                }
+            }
+
+            let actual_sha: [u8; 32] = hasher.finalize().into();
+            if actual_sha != expected_sha {
+                return Err(ClientError::MediaError(
+                    "downloaded media SHA-256 verification failed".into(),
+                ));
+            }
+
+            file.flush().await?;
+            file.sync_all().await?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = stream_res {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(err);
+        }
+
+        tokio::fs::rename(&tmp_path, dest_path).await?;
+        Ok(meta)
     }
 
     /// Wrap an `EncodedVoiceFrame` in a `VoiceDatagram` and transmit over QUIC unreliable datagrams.

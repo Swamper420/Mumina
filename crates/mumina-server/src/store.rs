@@ -1,0 +1,1189 @@
+//! SQLite persistence and XChaCha20-Poly1305 AEAD storage for chat history and media blobs.
+//!
+//! Invariant: all `rusqlite` and filesystem operations run inside `tokio::task::spawn_blocking`
+//! so Tokio async worker threads are never blocked.
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
+use mumina_protocol::{
+    AttachmentMetaDto, ChannelId, ChatMessageDto, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
+};
+use rand::RngCore;
+use rand::rngs::OsRng;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::mpsc;
+
+use crate::config::ServerError;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredAttachmentMeta {
+    filename: String,
+    mime_type: String,
+}
+
+struct ServerStoreInner {
+    conn: Mutex<Connection>,
+    media_dir: PathBuf,
+    storage_key: Arc<StorageKey>,
+    max_upload_bytes: u64,
+    max_media_storage_bytes: u64,
+}
+
+/// Persistent SQLite + encrypted filesystem store for `MuminaServer`.
+#[derive(Clone)]
+pub struct ServerStore {
+    inner: Arc<ServerStoreInner>,
+}
+
+impl ServerStore {
+    /// Open (or initialize) `mumina.db`, `storage.key`, and `media/` inside `data_dir`.
+    pub fn open(
+        data_dir: &Path,
+        max_upload_bytes: u64,
+        max_media_storage_bytes: u64,
+    ) -> Result<Self, ServerError> {
+        fs::create_dir_all(data_dir)?;
+        let media_dir = data_dir.join("media");
+        fs::create_dir_all(&media_dir)?;
+
+        let storage_key = Arc::new(StorageKey::load_or_create(&data_dir.join("storage.key"))?);
+        let db_path = data_dir.join("mumina.db");
+        let conn = Connection::open(db_path)?;
+
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA synchronous = NORMAL;
+
+             CREATE TABLE IF NOT EXISTS known_peers (
+                 pubkey BLOB PRIMARY KEY,
+                 last_nickname TEXT NOT NULL,
+                 first_seen_ms INTEGER NOT NULL,
+                 last_seen_ms INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS attachments (
+                 media_id TEXT PRIMARY KEY,
+                 channel_id INTEGER NOT NULL,
+                 uploader_pubkey BLOB NOT NULL,
+                 byte_len INTEGER NOT NULL,
+                 content_sha256 BLOB NOT NULL,
+                 file_nonce_prefix BLOB NOT NULL,
+                 dek_nonce BLOB NOT NULL,
+                 dek_ciphertext BLOB NOT NULL,
+                 meta_nonce BLOB NOT NULL,
+                 meta_ciphertext BLOB NOT NULL,
+                 created_at_ms INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS messages (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 channel_id INTEGER NOT NULL,
+                 sender_pubkey BLOB NOT NULL,
+                 sender_nickname TEXT NOT NULL,
+                 created_at_ms INTEGER NOT NULL,
+                 edited_at_ms INTEGER,
+                 deleted_at_ms INTEGER,
+                 body_nonce BLOB NOT NULL,
+                 body_ciphertext BLOB NOT NULL,
+                 attachment_id TEXT REFERENCES attachments(media_id)
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_messages_channel_id_id
+                 ON messages (channel_id, id DESC);",
+        )?;
+
+        Ok(Self {
+            inner: Arc::new(ServerStoreInner {
+                conn: Mutex::new(conn),
+                media_dir,
+                storage_key,
+                max_upload_bytes,
+                max_media_storage_bytes,
+            }),
+        })
+    }
+
+    pub async fn upsert_known_peer(
+        &self,
+        pubkey: PublicKeyBytes,
+        nickname: String,
+    ) -> Result<(), ServerError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let now = unix_now_ms();
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            conn.execute(
+                "INSERT INTO known_peers (pubkey, last_nickname, first_seen_ms, last_seen_ms)
+                 VALUES (?1, ?2, ?3, ?3)
+                 ON CONFLICT(pubkey) DO UPDATE SET
+                     last_nickname = excluded.last_nickname,
+                     last_seen_ms = excluded.last_seen_ms",
+                params![pubkey.as_slice(), nickname, now],
+            )?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
+    }
+
+    pub async fn insert_message(
+        &self,
+        channel_id: ChannelId,
+        sender_pubkey: PublicKeyBytes,
+        sender_nickname: String,
+        body: String,
+        attachment_id: Option<String>,
+    ) -> Result<ChatMessageDto, ServerError> {
+        if body.len() > MAX_CHAT_BODY_BYTES {
+            return Err(ServerError::Store(format!(
+                "message exceeds maximum length ({MAX_CHAT_BODY_BYTES} bytes)"
+            )));
+        }
+        if body.trim().is_empty() && attachment_id.is_none() {
+            return Err(ServerError::Store(
+                "cannot send an empty message without an attachment".into(),
+            ));
+        }
+        if let Some(ref aid) = attachment_id
+            && !is_valid_media_id(aid)
+        {
+            return Err(ServerError::Store("invalid attachment id".into()));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let now = unix_now_ms();
+            let mut conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let tx = conn.transaction()?;
+
+            let attachment = if let Some(ref aid) = attachment_id {
+                let meta =
+                    load_attachment_meta_in_tx(&tx, &inner.storage_key, aid, Some(channel_id))?;
+                Some(meta)
+            } else {
+                None
+            };
+
+            tx.execute(
+                "INSERT INTO messages (
+                     channel_id, sender_pubkey, sender_nickname,
+                     created_at_ms, edited_at_ms, deleted_at_ms,
+                     body_nonce, body_ciphertext, attachment_id
+                 ) VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7)",
+                params![
+                    i64::from(channel_id),
+                    sender_pubkey.as_slice(),
+                    &sender_nickname,
+                    now,
+                    &[][..],
+                    &[][..],
+                    attachment_id.as_deref(),
+                ],
+            )?;
+            let message_id = tx.last_insert_rowid();
+
+            let (nonce, ciphertext) = inner.storage_key.encrypt_message(
+                channel_id,
+                message_id,
+                &sender_pubkey,
+                body.as_bytes(),
+            )?;
+
+            tx.execute(
+                "UPDATE messages SET body_nonce = ?1, body_ciphertext = ?2 WHERE id = ?3",
+                params![nonce.as_slice(), ciphertext.as_slice(), message_id],
+            )?;
+
+            tx.commit()?;
+
+            Ok(ChatMessageDto {
+                id: message_id,
+                channel_id,
+                sender_pubkey,
+                sender_nickname,
+                created_at_unix_ms: now,
+                edited_at_unix_ms: None,
+                deleted_at_unix_ms: None,
+                body,
+                attachment,
+            })
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("insert_message task failed: {e}")))?
+    }
+
+    pub async fn edit_message(
+        &self,
+        message_id: i64,
+        requester_pubkey: PublicKeyBytes,
+        new_body: String,
+    ) -> Result<ChatMessageDto, ServerError> {
+        if new_body.trim().is_empty() {
+            return Err(ServerError::Store(
+                "edited message body cannot be empty".into(),
+            ));
+        }
+        if new_body.len() > MAX_CHAT_BODY_BYTES {
+            return Err(ServerError::Store(format!(
+                "message exceeds maximum length ({MAX_CHAT_BODY_BYTES} bytes)"
+            )));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let now = unix_now_ms();
+            let mut conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let tx = conn.transaction()?;
+
+            let row = tx
+                .query_row(
+                    "SELECT channel_id, sender_pubkey, sender_nickname, created_at_ms,
+                            deleted_at_ms, attachment_id
+                     FROM messages WHERE id = ?1",
+                    params![message_id],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Vec<u8>>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, Option<i64>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+
+            let Some((
+                channel_raw,
+                sender_blob,
+                sender_nickname,
+                created_at_ms,
+                deleted_at,
+                att_id,
+            )) = row
+            else {
+                return Err(ServerError::Store("message not found".into()));
+            };
+
+            let channel_id = u16::try_from(channel_raw)
+                .map_err(|_| ServerError::Store("corrupt channel_id".into()))?;
+            let sender_pubkey: PublicKeyBytes = sender_blob
+                .try_into()
+                .map_err(|_| ServerError::Store("corrupt sender_pubkey".into()))?;
+
+            if sender_pubkey != requester_pubkey {
+                return Err(ServerError::Store(
+                    "only the message author can edit this message".into(),
+                ));
+            }
+            if deleted_at.is_some() {
+                return Err(ServerError::Store("cannot edit a deleted message".into()));
+            }
+
+            let (nonce, ciphertext) = inner.storage_key.encrypt_message(
+                channel_id,
+                message_id,
+                &sender_pubkey,
+                new_body.as_bytes(),
+            )?;
+
+            tx.execute(
+                "UPDATE messages
+                 SET body_nonce = ?1, body_ciphertext = ?2, edited_at_ms = ?3
+                 WHERE id = ?4",
+                params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
+            )?;
+
+            let attachment = if let Some(ref aid) = att_id {
+                Some(load_attachment_meta_in_tx(
+                    &tx,
+                    &inner.storage_key,
+                    aid,
+                    None,
+                )?)
+            } else {
+                None
+            };
+
+            tx.commit()?;
+
+            Ok(ChatMessageDto {
+                id: message_id,
+                channel_id,
+                sender_pubkey,
+                sender_nickname,
+                created_at_unix_ms: created_at_ms,
+                edited_at_unix_ms: Some(now),
+                deleted_at_unix_ms: None,
+                body: new_body,
+                attachment,
+            })
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("edit_message task failed: {e}")))?
+    }
+
+    pub async fn delete_message(
+        &self,
+        message_id: i64,
+        requester_pubkey: PublicKeyBytes,
+        is_admin: bool,
+    ) -> Result<(ChannelId, i64, i64), ServerError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let now = unix_now_ms();
+            let mut conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let tx = conn.transaction()?;
+
+            let row = tx
+                .query_row(
+                    "SELECT channel_id, sender_pubkey, deleted_at_ms
+                     FROM messages WHERE id = ?1",
+                    params![message_id],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Vec<u8>>(1)?,
+                            r.get::<_, Option<i64>>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+
+            let Some((channel_raw, sender_blob, deleted_at)) = row else {
+                return Err(ServerError::Store("message not found".into()));
+            };
+
+            let channel_id = u16::try_from(channel_raw)
+                .map_err(|_| ServerError::Store("corrupt channel_id".into()))?;
+            let sender_pubkey: PublicKeyBytes = sender_blob
+                .try_into()
+                .map_err(|_| ServerError::Store("corrupt sender_pubkey".into()))?;
+
+            if sender_pubkey != requester_pubkey && !is_admin {
+                return Err(ServerError::Store(
+                    "permission denied to delete message".into(),
+                ));
+            }
+            if deleted_at.is_some() {
+                return Err(ServerError::Store("message already deleted".into()));
+            }
+
+            let (nonce, ciphertext) =
+                inner
+                    .storage_key
+                    .encrypt_message(channel_id, message_id, &sender_pubkey, b"")?;
+
+            tx.execute(
+                "UPDATE messages
+                 SET body_nonce = ?1, body_ciphertext = ?2, deleted_at_ms = ?3, attachment_id = NULL
+                 WHERE id = ?4",
+                params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
+            )?;
+
+            tx.commit()?;
+            Ok((channel_id, message_id, now))
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("delete_message task failed: {e}")))?
+    }
+
+    pub async fn fetch_history(
+        &self,
+        channel_id: ChannelId,
+        before_id: Option<i64>,
+        limit: u16,
+    ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
+        let clamped_limit = usize::from(if limit == 0 { 50 } else { limit.min(100) });
+        let fetch_limit = i64::try_from(clamped_limit + 1).unwrap_or(101);
+        let inner = Arc::clone(&self.inner);
+
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+
+            let mut out = Vec::new();
+            let mut stmt = if before_id.is_some() {
+                conn.prepare(
+                    "SELECT m.id, m.sender_pubkey, m.sender_nickname, m.created_at_ms,
+                            m.edited_at_ms, m.deleted_at_ms, m.body_nonce, m.body_ciphertext,
+                            m.attachment_id, a.byte_len, a.meta_nonce, a.meta_ciphertext
+                     FROM messages m
+                     LEFT JOIN attachments a ON m.attachment_id = a.media_id
+                     WHERE m.channel_id = ?1 AND m.id < ?2
+                     ORDER BY m.id DESC
+                     LIMIT ?3",
+                )?
+            } else {
+                conn.prepare(
+                    "SELECT m.id, m.sender_pubkey, m.sender_nickname, m.created_at_ms,
+                            m.edited_at_ms, m.deleted_at_ms, m.body_nonce, m.body_ciphertext,
+                            m.attachment_id, a.byte_len, a.meta_nonce, a.meta_ciphertext
+                     FROM messages m
+                     LEFT JOIN attachments a ON m.attachment_id = a.media_id
+                     WHERE m.channel_id = ?1
+                     ORDER BY m.id DESC
+                     LIMIT ?2",
+                )?
+            };
+
+            let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<RawMessageRow> {
+                Ok(RawMessageRow {
+                    id: r.get(0)?,
+                    sender_pubkey: r.get(1)?,
+                    sender_nickname: r.get(2)?,
+                    created_at_ms: r.get(3)?,
+                    edited_at_ms: r.get(4)?,
+                    deleted_at_ms: r.get(5)?,
+                    body_nonce: r.get(6)?,
+                    body_ciphertext: r.get(7)?,
+                    attachment_id: r.get(8)?,
+                    attachment_byte_len: r.get(9)?,
+                    attachment_meta_nonce: r.get(10)?,
+                    attachment_meta_ct: r.get(11)?,
+                })
+            };
+
+            let rows: Vec<RawMessageRow> = if let Some(bid) = before_id {
+                stmt.query_map(params![i64::from(channel_id), bid, fetch_limit], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map(params![i64::from(channel_id), fetch_limit], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+
+            let has_more = rows.len() > clamped_limit;
+            for row in rows.into_iter().take(clamped_limit) {
+                let sender_pubkey: PublicKeyBytes = row
+                    .sender_pubkey
+                    .try_into()
+                    .map_err(|_| ServerError::Store("corrupt sender_pubkey".into()))?;
+                let nonce: [u8; 24] = row
+                    .body_nonce
+                    .try_into()
+                    .map_err(|_| ServerError::Store("corrupt body_nonce".into()))?;
+
+                let plaintext = inner.storage_key.decrypt_message(
+                    channel_id,
+                    row.id,
+                    &sender_pubkey,
+                    &nonce,
+                    &row.body_ciphertext,
+                )?;
+                let body = if row.deleted_at_ms.is_some() {
+                    String::new()
+                } else {
+                    String::from_utf8(plaintext)
+                        .map_err(|_| ServerError::Store("corrupt UTF-8 message body".into()))?
+                };
+
+                let attachment = if row.deleted_at_ms.is_some() {
+                    None
+                } else if let (Some(aid), Some(byte_len), Some(mn), Some(mct)) = (
+                    row.attachment_id,
+                    row.attachment_byte_len,
+                    row.attachment_meta_nonce,
+                    row.attachment_meta_ct,
+                ) {
+                    Some(decode_attachment_meta(
+                        &inner.storage_key,
+                        &aid,
+                        byte_len,
+                        &mn,
+                        &mct,
+                    )?)
+                } else {
+                    None
+                };
+
+                out.push(ChatMessageDto {
+                    id: row.id,
+                    channel_id,
+                    sender_pubkey,
+                    sender_nickname: row.sender_nickname,
+                    created_at_unix_ms: row.created_at_ms,
+                    edited_at_unix_ms: row.edited_at_ms,
+                    deleted_at_unix_ms: row.deleted_at_ms,
+                    body,
+                    attachment,
+                });
+            }
+
+            out.reverse();
+            Ok((out, has_more))
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("fetch_history task failed: {e}")))?
+    }
+
+    /// Check upload size and aggregate media storage quota before receiving stream payload.
+    pub async fn check_media_quota(&self, byte_len: u64) -> Result<(), ServerError> {
+        if byte_len == 0 {
+            return Err(ServerError::Store("cannot upload empty file".into()));
+        }
+        if byte_len > self.inner.max_upload_bytes {
+            return Err(ServerError::Store(format!(
+                "file size ({byte_len} bytes) exceeds max_upload_bytes ({})",
+                self.inner.max_upload_bytes
+            )));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let used: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(byte_len), 0) FROM attachments",
+                [],
+                |r| r.get(0),
+            )?;
+            let used_u64 = u64::try_from(used).unwrap_or(0);
+            if used_u64.saturating_add(byte_len) > inner.max_media_storage_bytes {
+                return Err(ServerError::Store(format!(
+                    "server media storage quota exceeded ({used_u64} + {byte_len} > {})",
+                    inner.max_media_storage_bytes
+                )));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("quota check task failed: {e}")))?
+    }
+
+    /// Stream plaintext chunks from `chunk_rx`, encrypt with a per-file DEK, verify SHA-256, and persist.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn store_media_stream(
+        &self,
+        channel_id: ChannelId,
+        uploader_pubkey: PublicKeyBytes,
+        filename: String,
+        mime_type: String,
+        expected_byte_len: u64,
+        expected_sha256: [u8; 32],
+        mut chunk_rx: mpsc::Receiver<Vec<u8>>,
+    ) -> Result<AttachmentMetaDto, ServerError> {
+        if expected_byte_len == 0 || expected_byte_len > self.inner.max_upload_bytes {
+            return Err(ServerError::Store(format!(
+                "invalid upload byte_len {expected_byte_len}"
+            )));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let media_id = generate_media_id();
+            let dek = StorageKey::generate();
+            let mut file_nonce_prefix = [0u8; 15];
+            OsRng.fill_bytes(&mut file_nonce_prefix);
+
+            let tmp_path = inner.media_dir.join(format!("{media_id}.enc.tmp"));
+            let final_path = inner.media_dir.join(format!("{media_id}.enc"));
+
+            let write_res = (|| -> Result<(), ServerError> {
+                let file = File::create(&tmp_path)?;
+                let mut writer = BufWriter::new(file);
+                let mut hasher = Sha256::new();
+                let mut bytes_written: u64 = 0;
+                let mut chunk_index: u64 = 0;
+
+                while let Some(chunk) = chunk_rx.blocking_recv() {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    if chunk.len() > MEDIA_CHUNK_PLAINTEXT_LEN {
+                        return Err(ServerError::Store("chunk exceeds 64 KiB limit".into()));
+                    }
+                    let next_total = bytes_written.saturating_add(chunk.len() as u64);
+                    if next_total > expected_byte_len {
+                        return Err(ServerError::Store(
+                            "uploaded stream exceeded declared byte_len".into(),
+                        ));
+                    }
+                    let is_final = next_total == expected_byte_len;
+                    if !is_final && chunk.len() != MEDIA_CHUNK_PLAINTEXT_LEN {
+                        return Err(ServerError::Store(
+                            "non-final media chunk must be full 64 KiB".into(),
+                        ));
+                    }
+
+                    hasher.update(&chunk);
+                    let encrypted = dek.encrypt_media_chunk(
+                        &media_id,
+                        &file_nonce_prefix,
+                        chunk_index,
+                        is_final,
+                        &chunk,
+                    )?;
+                    writer.write_all(&encrypted)?;
+                    bytes_written = next_total;
+                    chunk_index += 1;
+                }
+
+                if bytes_written != expected_byte_len {
+                    return Err(ServerError::Store(format!(
+                        "upload truncated: expected {expected_byte_len} bytes, got {bytes_written}"
+                    )));
+                }
+
+                let actual_sha256: [u8; 32] = hasher.finalize().into();
+                if actual_sha256 != expected_sha256 {
+                    return Err(ServerError::Store(
+                        "upload SHA-256 checksum mismatch".into(),
+                    ));
+                }
+
+                writer.flush()?;
+                writer.get_ref().sync_all()?;
+                Ok(())
+            })();
+
+            if let Err(err) = write_res {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+
+            let safe_filename = sanitize_filename(&filename);
+            let safe_mime = sanitize_mime_type(&mime_type);
+            let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
+                filename: safe_filename.clone(),
+                mime_type: safe_mime.clone(),
+            })
+            .map_err(|e| ServerError::Store(format!("metadata encode failed: {e}")))?;
+
+            let (dek_nonce, dek_ciphertext) = inner.storage_key.wrap_dek(&media_id, &dek)?;
+            let (meta_nonce, meta_ciphertext) = inner
+                .storage_key
+                .encrypt_attachment_meta(&media_id, &meta_bytes)?;
+
+            if let Err(err) = fs::rename(&tmp_path, &final_path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(ServerError::Io(err));
+            }
+
+            let db_res = (|| -> Result<(), ServerError> {
+                let now = unix_now_ms();
+                let mut conn = inner
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+                let tx = conn.transaction()?;
+                let used: i64 = tx.query_row(
+                    "SELECT COALESCE(SUM(byte_len), 0) FROM attachments",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let used_u64 = u64::try_from(used).unwrap_or(0);
+                if used_u64.saturating_add(expected_byte_len) > inner.max_media_storage_bytes {
+                    return Err(ServerError::Store(
+                        "server media storage quota exceeded".into(),
+                    ));
+                }
+
+                let byte_len_i64 = i64::try_from(expected_byte_len)
+                    .map_err(|_| ServerError::Store("byte_len overflows i64".into()))?;
+
+                tx.execute(
+                    "INSERT INTO attachments (
+                         media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
+                         file_nonce_prefix, dek_nonce, dek_ciphertext,
+                         meta_nonce, meta_ciphertext, created_at_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![
+                        &media_id,
+                        i64::from(channel_id),
+                        uploader_pubkey.as_slice(),
+                        byte_len_i64,
+                        expected_sha256.as_slice(),
+                        file_nonce_prefix.as_slice(),
+                        dek_nonce.as_slice(),
+                        dek_ciphertext.as_slice(),
+                        meta_nonce.as_slice(),
+                        meta_ciphertext.as_slice(),
+                        now,
+                    ],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })();
+
+            if let Err(err) = db_res {
+                let _ = fs::remove_file(&final_path);
+                return Err(err);
+            }
+
+            Ok(AttachmentMetaDto {
+                media_id,
+                filename: safe_filename,
+                mime_type: safe_mime,
+                byte_len: expected_byte_len,
+            })
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("store_media_stream task failed: {e}")))?
+    }
+
+    /// Look up attachment metadata and spawn a blocking chunked AEAD decryptor stream.
+    pub async fn open_media_download(
+        &self,
+        media_id: String,
+    ) -> Result<
+        (
+            AttachmentMetaDto,
+            [u8; 32],
+            mpsc::Receiver<Result<Vec<u8>, ServerError>>,
+        ),
+        ServerError,
+    > {
+        if !is_valid_media_id(&media_id) {
+            return Err(ServerError::Store("invalid media_id".into()));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        let lookup_id = media_id.clone();
+        let (meta, content_sha256, dek, file_nonce_prefix) =
+            tokio::task::spawn_blocking(move || {
+                let conn = inner
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+
+                let row = conn
+                    .query_row(
+                        "SELECT byte_len, content_sha256, file_nonce_prefix,
+                            dek_nonce, dek_ciphertext, meta_nonce, meta_ciphertext
+                     FROM attachments WHERE media_id = ?1",
+                        params![&lookup_id],
+                        |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, Vec<u8>>(1)?,
+                                r.get::<_, Vec<u8>>(2)?,
+                                r.get::<_, Vec<u8>>(3)?,
+                                r.get::<_, Vec<u8>>(4)?,
+                                r.get::<_, Vec<u8>>(5)?,
+                                r.get::<_, Vec<u8>>(6)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+
+                let Some((byte_len_i64, sha_blob, prefix_blob, dn, dct, mn, mct)) = row else {
+                    return Err(ServerError::Store("attachment not found".into()));
+                };
+
+                let meta = decode_attachment_meta(
+                    &inner.storage_key,
+                    &lookup_id,
+                    byte_len_i64,
+                    &mn,
+                    &mct,
+                )?;
+                let content_sha256: [u8; 32] = sha_blob
+                    .try_into()
+                    .map_err(|_| ServerError::Store("corrupt content_sha256".into()))?;
+                let file_nonce_prefix: [u8; 15] = prefix_blob
+                    .try_into()
+                    .map_err(|_| ServerError::Store("corrupt file_nonce_prefix".into()))?;
+                let dek_nonce: [u8; 24] = dn
+                    .try_into()
+                    .map_err(|_| ServerError::Store("corrupt dek_nonce".into()))?;
+                let dek = inner.storage_key.unwrap_dek(&lookup_id, &dek_nonce, &dct)?;
+
+                Ok((meta, content_sha256, dek, file_nonce_prefix))
+            })
+            .await
+            .map_err(|e| ServerError::Store(format!("media lookup failed: {e}")))??;
+
+        let blob_path = self.inner.media_dir.join(format!("{media_id}.enc"));
+        let total_plain_len = meta.byte_len;
+        let (chunk_tx, chunk_rx) = mpsc::channel::<Result<Vec<u8>, ServerError>>(4);
+
+        tokio::task::spawn_blocking(move || {
+            let result = (|| -> Result<(), ServerError> {
+                let file = File::open(&blob_path)?;
+                let mut reader = BufReader::new(file);
+                let mut offset: u64 = 0;
+                let mut chunk_index: u64 = 0;
+
+                while offset < total_plain_len {
+                    let remaining = total_plain_len - offset;
+                    let plain_len =
+                        usize::try_from(remaining.min(MEDIA_CHUNK_PLAINTEXT_LEN as u64))
+                            .unwrap_or(MEDIA_CHUNK_PLAINTEXT_LEN);
+                    let is_final = remaining <= MEDIA_CHUNK_PLAINTEXT_LEN as u64;
+                    let mut ct = vec![0u8; plain_len + AEAD_TAG_LEN];
+                    reader.read_exact(&mut ct)?;
+
+                    let plaintext = dek.decrypt_media_chunk(
+                        &media_id,
+                        &file_nonce_prefix,
+                        chunk_index,
+                        is_final,
+                        &ct,
+                    )?;
+                    if plaintext.len() != plain_len {
+                        return Err(ServerError::Store("decrypted chunk length mismatch".into()));
+                    }
+
+                    if chunk_tx.blocking_send(Ok(plaintext)).is_err() {
+                        return Ok(());
+                    }
+
+                    offset += plain_len as u64;
+                    chunk_index += 1;
+                }
+
+                let mut trailing = [0u8; 1];
+                if reader.read(&mut trailing)? != 0 {
+                    return Err(ServerError::Store(
+                        "unexpected trailing bytes in encrypted media blob".into(),
+                    ));
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = result {
+                let _ = chunk_tx.blocking_send(Err(err));
+            }
+        });
+
+        Ok((meta, content_sha256, chunk_rx))
+    }
+}
+
+struct RawMessageRow {
+    id: i64,
+    sender_pubkey: Vec<u8>,
+    sender_nickname: String,
+    created_at_ms: i64,
+    edited_at_ms: Option<i64>,
+    deleted_at_ms: Option<i64>,
+    body_nonce: Vec<u8>,
+    body_ciphertext: Vec<u8>,
+    attachment_id: Option<String>,
+    attachment_byte_len: Option<i64>,
+    attachment_meta_nonce: Option<Vec<u8>>,
+    attachment_meta_ct: Option<Vec<u8>>,
+}
+
+fn load_attachment_meta_in_tx(
+    conn: &Connection,
+    storage_key: &StorageKey,
+    media_id: &str,
+    expected_channel: Option<ChannelId>,
+) -> Result<AttachmentMetaDto, ServerError> {
+    let row = conn
+        .query_row(
+            "SELECT channel_id, byte_len, meta_nonce, meta_ciphertext
+             FROM attachments WHERE media_id = ?1",
+            params![media_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, Vec<u8>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    let Some((att_channel, byte_len_i64, mn, mct)) = row else {
+        return Err(ServerError::Store(format!(
+            "referenced attachment '{media_id}' not found"
+        )));
+    };
+
+    if let Some(expected) = expected_channel
+        && att_channel != i64::from(expected)
+    {
+        return Err(ServerError::Store(
+            "attachment does not belong to target channel".into(),
+        ));
+    }
+
+    decode_attachment_meta(storage_key, media_id, byte_len_i64, &mn, &mct)
+}
+
+fn decode_attachment_meta(
+    storage_key: &StorageKey,
+    media_id: &str,
+    byte_len_i64: i64,
+    meta_nonce: &[u8],
+    meta_ct: &[u8],
+) -> Result<AttachmentMetaDto, ServerError> {
+    let byte_len =
+        u64::try_from(byte_len_i64).map_err(|_| ServerError::Store("corrupt byte_len".into()))?;
+    let nonce: [u8; 24] = meta_nonce
+        .try_into()
+        .map_err(|_| ServerError::Store("corrupt meta_nonce".into()))?;
+    let raw = storage_key.decrypt_attachment_meta(media_id, &nonce, meta_ct)?;
+    let stored: StoredAttachmentMeta = serde_json::from_slice(&raw)
+        .map_err(|e| ServerError::Store(format!("corrupt attachment metadata: {e}")))?;
+    Ok(AttachmentMetaDto {
+        media_id: media_id.to_string(),
+        filename: stored.filename,
+        mime_type: stored.mime_type,
+        byte_len,
+    })
+}
+
+fn generate_media_id() -> String {
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+#[must_use]
+pub fn is_valid_media_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[must_use]
+pub fn sanitize_filename(raw: &str) -> String {
+    let tail = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = tail
+        .chars()
+        .filter(|c| !c.is_control() && *c != '\0')
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.');
+    let truncated: String = trimmed.chars().take(180).collect();
+    let final_name = truncated.trim();
+    if final_name.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        final_name.to_string()
+    }
+}
+
+#[must_use]
+pub fn sanitize_mime_type(raw: &str) -> String {
+    let lowered = raw.trim().to_ascii_lowercase();
+    let base = lowered.split(';').next().unwrap_or("").trim();
+    let valid = base.contains('/')
+        && base.len() <= 128
+        && base.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'/' | b'-' | b'.' | b'+')
+        });
+    if valid {
+        base.to_string()
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+fn unix_now_ms() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("mumina-store-{tag}-{}", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn message_crud_pagination_and_encryption_at_rest() {
+        let dir = temp_dir("msg-crud");
+        let _ = fs::remove_dir_all(&dir);
+
+        let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open store");
+        let alice = [0x11u8; 32];
+        let bob = [0x22u8; 32];
+
+        let m1 = store
+            .insert_message(1, alice, "Alice".into(), "secret-alpha".into(), None)
+            .await
+            .expect("insert m1");
+        let m2 = store
+            .insert_message(1, bob, "Bob".into(), "secret-beta".into(), None)
+            .await
+            .expect("insert m2");
+        let m3 = store
+            .insert_message(1, alice, "Alice".into(), "secret-gamma".into(), None)
+            .await
+            .expect("insert m3");
+
+        // Verify SQLite does not store plaintext message bodies.
+        {
+            let conn = Connection::open(dir.join("mumina.db")).expect("raw sqlite");
+            let ct: Vec<u8> = conn
+                .query_row(
+                    "SELECT body_ciphertext FROM messages WHERE id = ?1",
+                    params![m1.id],
+                    |r| r.get(0),
+                )
+                .expect("raw row");
+            assert!(
+                !ct.windows(b"secret-alpha".len())
+                    .any(|w| w == b"secret-alpha")
+            );
+        }
+
+        // Bob cannot edit Alice's message.
+        assert!(
+            store
+                .edit_message(m1.id, bob, "hijacked".into())
+                .await
+                .is_err()
+        );
+
+        let edited = store
+            .edit_message(m1.id, alice, "secret-alpha-edited".into())
+            .await
+            .expect("edit m1");
+        assert!(edited.edited_at_unix_ms.is_some());
+        assert_eq!(edited.body, "secret-alpha-edited");
+
+        let (page1, has_more1) = store.fetch_history(1, None, 2).await.expect("page1");
+        assert!(has_more1);
+        assert_eq!(page1.len(), 2);
+        assert_eq!(page1[0].id, m2.id);
+        assert_eq!(page1[1].id, m3.id);
+
+        let (page2, has_more2) = store
+            .fetch_history(1, Some(page1[0].id), 2)
+            .await
+            .expect("page2");
+        assert!(!has_more2);
+        assert_eq!(page2.len(), 1);
+        assert_eq!(page2[0].body, "secret-alpha-edited");
+
+        let (ch, del_id, del_ts) = store
+            .delete_message(m2.id, bob, false)
+            .await
+            .expect("delete");
+        assert_eq!(ch, 1);
+        assert_eq!(del_id, m2.id);
+        assert!(del_ts > 0);
+
+        let (all, _) = store.fetch_history(1, None, 10).await.expect("all");
+        assert_eq!(all[1].body, "");
+        assert!(all[1].deleted_at_unix_ms.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn media_streaming_encryption_tamper_detection_and_quota() {
+        let dir = temp_dir("media");
+        let _ = fs::remove_dir_all(&dir);
+
+        let max_upload = 256 * 1024;
+        let max_total = 250 * 1024;
+        let store = ServerStore::open(&dir, max_upload, max_total).expect("open store");
+        let alice = [0x33u8; 32];
+
+        // Build >2 chunks (150 KiB) of recognizable repeating ASCII payload.
+        let payload: Vec<u8> = b"MUMINA_SECRET_MEDIA_PATTERN_"
+            .iter()
+            .copied()
+            .cycle()
+            .take(150 * 1024)
+            .collect();
+        let expected_sha: [u8; 32] = Sha256::digest(&payload).into();
+
+        store
+            .check_media_quota(payload.len() as u64)
+            .await
+            .expect("quota ok");
+
+        let (tx, rx) = mpsc::channel(4);
+        let payload_clone = payload.clone();
+        tokio::spawn(async move {
+            for chunk in payload_clone.chunks(MEDIA_CHUNK_PLAINTEXT_LEN) {
+                let _ = tx.send(chunk.to_vec()).await;
+            }
+        });
+
+        let meta = store
+            .store_media_stream(
+                1,
+                alice,
+                "../../etc/passwd\\..\\evil.png".into(),
+                "IMAGE/PNG; charset=utf-8".into(),
+                payload.len() as u64,
+                expected_sha,
+                rx,
+            )
+            .await
+            .expect("store media");
+
+        assert!(is_valid_media_id(&meta.media_id));
+        assert_eq!(meta.filename, "evil.png");
+        assert_eq!(meta.mime_type, "image/png");
+        assert_eq!(meta.byte_len, payload.len() as u64);
+
+        // Verify disk blob does not leak plaintext.
+        let enc_path = dir.join("media").join(format!("{}.enc", meta.media_id));
+        let disk_bytes = fs::read(&enc_path).expect("read enc blob");
+        assert!(
+            !disk_bytes
+                .windows(b"MUMINA_SECRET_MEDIA_PATTERN_".len())
+                .any(|w| w == b"MUMINA_SECRET_MEDIA_PATTERN_")
+        );
+
+        // Download and verify byte-exact round trip.
+        let (dl_meta, dl_sha, mut dl_rx) = store
+            .open_media_download(meta.media_id.clone())
+            .await
+            .expect("open download");
+        assert_eq!(dl_meta, meta);
+        assert_eq!(dl_sha, expected_sha);
+
+        let mut recovered = Vec::new();
+        while let Some(res) = dl_rx.recv().await {
+            recovered.extend_from_slice(&res.expect("chunk ok"));
+        }
+        assert_eq!(recovered, payload);
+
+        // Second upload of same size exceeds 300 KiB total quota.
+        assert!(store.check_media_quota(payload.len() as u64).await.is_err());
+
+        // Tampering with encrypted blob on disk must fail AEAD authentication.
+        let mut tampered = disk_bytes;
+        tampered[10] ^= 0xff;
+        fs::write(&enc_path, tampered).expect("write tampered");
+
+        let (_, _, mut bad_rx) = store
+            .open_media_download(meta.media_id)
+            .await
+            .expect("open tampered");
+        let first_chunk = bad_rx.recv().await.expect("first chunk result");
+        assert!(first_chunk.is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -23,6 +23,10 @@ pub enum ServerError {
     Net(#[from] mumina_net::NetError),
     #[error("protocol error: {0}")]
     Protocol(#[from] mumina_protocol::ProtocolError),
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("storage error: {0}")]
+    Store(String),
     #[error("invalid server configuration: {0}")]
     InvalidConfig(String),
 }

@@ -2,11 +2,12 @@
 //! live `AudioEngine` lifecycle, PTT hotkeys, and typed UI state/telemetry snapshots.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
+use directories::UserDirs;
 use mumina_audio::{
     AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DenoiserStatus,
     EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, OpusConfig,
@@ -16,12 +17,18 @@ use mumina_crypto::{
     IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
 };
 use mumina_net::{DEFAULT_PORT, TofuProbePolicy};
-use mumina_protocol::{ChannelId, ChannelInfo, PeerInfo, SessionId};
+use mumina_protocol::{
+    AttachmentMetaDto, ChannelId, ChannelInfo, PeerInfo, PublicKeyBytes, SessionId,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, broadcast};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
+use crate::chat::{
+    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, SavedMediaInfo,
+    to_chat_message_view, unique_destination_path,
+};
 use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
 use crate::models::{ModelInstallStatus, ModelManager};
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
@@ -54,6 +61,7 @@ pub struct ClientSnapshot {
     pub connection: ConnectionState,
     pub session_id: Option<SessionId>,
     pub server_name: Option<String>,
+    pub max_upload_bytes: Option<u64>,
     pub current_channel_id: Option<ChannelId>,
     pub channels: Vec<ChannelInfo>,
     pub peers: Vec<PeerView>,
@@ -117,6 +125,10 @@ pub struct VoiceTelemetry {
 pub enum ControllerEvent {
     StateChanged(Box<ClientSnapshot>),
     VoiceTelemetry(VoiceTelemetry),
+    ChatMessage(ChatMessageView),
+    ChatMessageUpdated(ChatMessageView),
+    ChatMessageDeleted(ChatMessageDeletedEvent),
+    ChatError { message: String },
 }
 
 /// Parsed components of a `mumina://host:port#sha256:...` invite URI.
@@ -204,6 +216,7 @@ impl Default for PeerAudioOverride {
 
 struct ControllerState {
     engine: ClientEngine,
+    downloads_dir: PathBuf,
     session: Option<Arc<ClientSession>>,
     audio: Option<AudioEngine>,
     hotkey: Box<dyn HotkeyBackend>,
@@ -248,14 +261,15 @@ impl ControllerState {
 
     async fn build_snapshot(&self) -> ClientSnapshot {
         let settings = self.engine.settings().clone();
-        let (session_id, server_name, channels, raw_peers) = match &self.session {
+        let (session_id, server_name, max_upload_bytes, channels, raw_peers) = match &self.session {
             Some(sess) => (
                 Some(sess.session_id()),
                 Some(sess.server_name().to_string()),
+                Some(sess.max_upload_bytes()),
                 sess.channels().to_vec(),
                 sess.peers().await,
             ),
-            None => (None, None, Vec::new(), Vec::new()),
+            None => (None, None, None, Vec::new(), Vec::new()),
         };
 
         let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
@@ -291,6 +305,7 @@ impl ControllerState {
             connection,
             session_id,
             server_name,
+            max_upload_bytes,
             current_channel_id: self.current_channel_id,
             channels,
             peers,
@@ -345,15 +360,19 @@ pub struct ClientController {
 impl ClientController {
     pub fn open_default() -> Result<Self, ClientError> {
         let engine = ClientEngine::open_default()?;
-        Ok(Self::from_engine(engine))
+        let downloads_dir = UserDirs::new()
+            .and_then(|u| u.download_dir().map(Path::to_path_buf))
+            .unwrap_or_else(|| engine.config_dir().join("downloads"));
+        Ok(Self::from_engine(engine, downloads_dir))
     }
 
     pub fn open_in_dir(config_dir: &Path) -> Result<Self, ClientError> {
         let engine = ClientEngine::open_in_dir(config_dir)?;
-        Ok(Self::from_engine(engine))
+        let downloads_dir = config_dir.join("downloads");
+        Ok(Self::from_engine(engine, downloads_dir))
     }
 
-    fn from_engine(engine: ClientEngine) -> Self {
+    fn from_engine(engine: ClientEngine, downloads_dir: PathBuf) -> Self {
         let settings = engine.settings().clone();
         let hotkey_pressed = Arc::new(AtomicBool::new(false));
         let manual_ptt = Arc::new(AtomicBool::new(false));
@@ -368,6 +387,7 @@ impl ClientController {
 
         let state = ControllerState {
             engine,
+            downloads_dir,
             session: None,
             audio: None,
             hotkey,
@@ -657,6 +677,122 @@ impl ClientController {
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    pub async fn fetch_chat_history(
+        &self,
+        channel_id: ChannelId,
+        before_id: Option<i64>,
+        limit: u16,
+    ) -> Result<ChatHistoryPageView, ClientError> {
+        let (session, own_pubkey) = self.active_session_and_pubkey().await?;
+        let page = session
+            .fetch_chat_history(channel_id, before_id, limit)
+            .await?;
+        let messages = page
+            .messages
+            .into_iter()
+            .map(|dto| to_chat_message_view(dto, &own_pubkey))
+            .collect();
+        Ok(ChatHistoryPageView {
+            channel_id: page.channel_id,
+            messages,
+            has_more: page.has_more,
+        })
+    }
+
+    pub async fn send_chat_message(
+        &self,
+        channel_id: ChannelId,
+        body: String,
+        attachment_id: Option<String>,
+    ) -> Result<(), ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session
+            .send_chat_message(channel_id, body, attachment_id)
+            .await
+    }
+
+    pub async fn edit_chat_message(
+        &self,
+        message_id: i64,
+        body: String,
+    ) -> Result<(), ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.edit_chat_message(message_id, body).await
+    }
+
+    pub async fn delete_chat_message(&self, message_id: i64) -> Result<(), ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.delete_chat_message(message_id).await
+    }
+
+    pub async fn upload_media_bytes(
+        &self,
+        channel_id: ChannelId,
+        filename: String,
+        mime_type: String,
+        bytes: Vec<u8>,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session
+            .upload_media_bytes(channel_id, filename, mime_type, bytes)
+            .await
+    }
+
+    pub async fn upload_media_file(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        mime_type: Option<String>,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.upload_media_file(channel_id, path, mime_type).await
+    }
+
+    pub async fn download_media_bytes(
+        &self,
+        media_id: &str,
+    ) -> Result<DownloadedMedia, ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.download_media_bytes(media_id).await
+    }
+
+    pub async fn save_media_to_downloads(
+        &self,
+        media_id: &str,
+    ) -> Result<SavedMediaInfo, ClientError> {
+        let (session, downloads_dir) = {
+            let guard = self.state.read().await;
+            let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
+            (sess, guard.downloads_dir.clone())
+        };
+
+        tokio::fs::create_dir_all(&downloads_dir).await?;
+        let tmp_dest = downloads_dir.join(format!(".{media_id}.download.{}", std::process::id()));
+        let meta = session.download_media_to_path(media_id, &tmp_dest).await?;
+        let final_dest = unique_destination_path(&downloads_dir, &meta.filename);
+        if let Err(err) = tokio::fs::rename(&tmp_dest, &final_dest).await {
+            let _ = tokio::fs::remove_file(&tmp_dest).await;
+            return Err(ClientError::Io(err));
+        }
+
+        Ok(SavedMediaInfo {
+            media_id: meta.media_id,
+            filename: meta.filename,
+            path: final_dest.display().to_string(),
+            byte_len: meta.byte_len,
+        })
+    }
+
+    async fn active_session_and_pubkey(
+        &self,
+    ) -> Result<(Arc<ClientSession>, PublicKeyBytes), ClientError> {
+        let guard = self.state.read().await;
+        let session = guard.session.clone().ok_or(ClientError::NotConnected)?;
+        let pubkey = IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
+            .public_key_bytes();
+        Ok((session, pubkey))
     }
 
     pub async fn set_mute(&self, muted: bool) -> Result<ClientSnapshot, ClientError> {
@@ -1084,6 +1220,40 @@ impl ClientController {
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::ChatMessage(dto) => {
+                        let own_pubkey = {
+                            let guard = state_ctrl.read().await;
+                            IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
+                                .public_key_bytes()
+                        };
+                        let view = to_chat_message_view(dto, &own_pubkey);
+                        let _ = tx_ctrl.send(ControllerEvent::ChatMessage(view));
+                    }
+                    SessionEvent::ChatMessageUpdated(dto) => {
+                        let own_pubkey = {
+                            let guard = state_ctrl.read().await;
+                            IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
+                                .public_key_bytes()
+                        };
+                        let view = to_chat_message_view(dto, &own_pubkey);
+                        let _ = tx_ctrl.send(ControllerEvent::ChatMessageUpdated(view));
+                    }
+                    SessionEvent::ChatMessageDeleted {
+                        channel_id,
+                        message_id,
+                        deleted_at_unix_ms,
+                    } => {
+                        let _ = tx_ctrl.send(ControllerEvent::ChatMessageDeleted(
+                            ChatMessageDeletedEvent {
+                                channel_id,
+                                message_id,
+                                deleted_at_unix_ms,
+                            },
+                        ));
+                    }
+                    SessionEvent::ChatError { message } => {
+                        let _ = tx_ctrl.send(ControllerEvent::ChatError { message });
                     }
                     SessionEvent::Disconnected { reason } => {
                         debug!(reason = %reason, "session control stream ended");

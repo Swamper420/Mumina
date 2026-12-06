@@ -2664,6 +2664,7 @@ dependencies = [
 name = "mumina-client-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "directories",
  "hex",
@@ -2699,6 +2700,7 @@ dependencies = [
 name = "mumina-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "mumina-audio",
  "mumina-client-core",
  "serde",
@@ -2741,12 +2743,15 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "clap",
+ "hex",
  "mumina-crypto",
  "mumina-net",
  "mumina-protocol",
  "rand 0.8.8",
  "rusqlite",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",

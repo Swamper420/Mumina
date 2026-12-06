@@ -26,6 +26,14 @@ use thiserror::Error;
 const AUTH_DOMAIN_SEPARATOR: &[u8] = b"mumina-auth-v1";
 const MESSAGE_AAD_PREFIX: &[u8] = b"mumina-msg-v1";
 const MEDIA_AAD_PREFIX: &[u8] = b"mumina-media-v1";
+const DEK_AAD_PREFIX: &[u8] = b"mumina-dek-v1";
+const ATTACHMENT_META_AAD_PREFIX: &[u8] = b"mumina-attmeta-v1";
+
+/// Plaintext chunk size (64 KiB) used for streaming encrypted media blobs.
+pub const MEDIA_CHUNK_PLAINTEXT_LEN: usize = 64 * 1024;
+
+/// Poly1305 authentication tag overhead (16 bytes) appended to each encrypted chunk.
+pub const AEAD_TAG_LEN: usize = 16;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -306,6 +314,97 @@ impl StorageKey {
             )
             .map_err(|_| CryptoError::DecryptFailed)
     }
+
+    /// Wrap a per-file 256-bit data encryption key (DEK) with this master `StorageKey`.
+    pub fn wrap_dek(
+        &self,
+        media_id: &str,
+        dek: &StorageKey,
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        let aad = prefixed_media_id_aad(DEK_AAD_PREFIX, media_id);
+        self.encrypt_with_aad(&aad, &dek.bytes)
+    }
+
+    /// Unwrap a per-file 256-bit data encryption key (DEK) and verify its `media_id` AAD binding.
+    pub fn unwrap_dek(
+        &self,
+        media_id: &str,
+        nonce_bytes: &[u8; 24],
+        wrapped: &[u8],
+    ) -> Result<StorageKey, CryptoError> {
+        let aad = prefixed_media_id_aad(DEK_AAD_PREFIX, media_id);
+        let raw = self.decrypt_with_aad(&aad, nonce_bytes, wrapped)?;
+        let bytes: [u8; 32] = raw
+            .try_into()
+            .map_err(|_| CryptoError::InvalidKey("unwrapped DEK must be 32 bytes".into()))?;
+        Ok(StorageKey::from_bytes(bytes))
+    }
+
+    /// Encrypt attachment metadata (original filename, MIME type) bound to `media_id`.
+    pub fn encrypt_attachment_meta(
+        &self,
+        media_id: &str,
+        plaintext: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        let aad = prefixed_media_id_aad(ATTACHMENT_META_AAD_PREFIX, media_id);
+        self.encrypt_with_aad(&aad, plaintext)
+    }
+
+    /// Decrypt and authenticate attachment metadata bound to `media_id`.
+    pub fn decrypt_attachment_meta(
+        &self,
+        media_id: &str,
+        nonce_bytes: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        let aad = prefixed_media_id_aad(ATTACHMENT_META_AAD_PREFIX, media_id);
+        self.decrypt_with_aad(&aad, nonce_bytes, ciphertext)
+    }
+
+    fn encrypt_with_aad(
+        &self,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        let cipher = XChaCha20Poly1305::new((&self.bytes).into());
+        let mut nonce_bytes = [0u8; 24];
+        OsRng.fill_bytes(&mut nonce_bytes);
+        let ciphertext = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .map_err(|_| CryptoError::EncryptFailed)?;
+        Ok((nonce_bytes, ciphertext))
+    }
+
+    fn decrypt_with_aad(
+        &self,
+        aad: &[u8],
+        nonce_bytes: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        let cipher = XChaCha20Poly1305::new((&self.bytes).into());
+        cipher
+            .decrypt(
+                XNonce::from_slice(nonce_bytes),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
+            )
+            .map_err(|_| CryptoError::DecryptFailed)
+    }
+}
+
+fn prefixed_media_id_aad(prefix: &[u8], media_id: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(prefix.len() + media_id.len());
+    aad.extend_from_slice(prefix);
+    aad.extend_from_slice(media_id.as_bytes());
+    aad
 }
 
 fn message_aad(channel_id: u16, message_id: i64, sender_pubkey: &[u8; 32]) -> Vec<u8> {
@@ -439,5 +538,39 @@ mod tests {
         );
         assert!(parse_cert_fingerprint("sha256:deadbeef").is_err());
         assert!(parse_cert_fingerprint("not-hex").is_err());
+    }
+
+    #[test]
+    fn dek_wrapping_round_trip_and_aad_binding() {
+        let master = StorageKey::generate();
+        let dek = StorageKey::generate();
+        let (nonce, wrapped) = master.wrap_dek("media-abc", &dek).expect("wrap dek");
+        let unwrapped = master
+            .unwrap_dek("media-abc", &nonce, &wrapped)
+            .expect("unwrap dek");
+        assert_eq!(unwrapped.bytes, dek.bytes);
+
+        // Swapping media_id must fail authentication.
+        assert!(master.unwrap_dek("media-other", &nonce, &wrapped).is_err());
+    }
+
+    #[test]
+    fn attachment_meta_aead_round_trip_and_aad_binding() {
+        let master = StorageKey::generate();
+        let meta = br#"{"filename":"photo.png","mime_type":"image/png"}"#;
+        let (nonce, ct) = master
+            .encrypt_attachment_meta("media-123", meta)
+            .expect("encrypt meta");
+        let pt = master
+            .decrypt_attachment_meta("media-123", &nonce, &ct)
+            .expect("decrypt meta");
+        assert_eq!(pt, meta);
+
+        // Swapping media_id must fail authentication.
+        assert!(
+            master
+                .decrypt_attachment_meta("media-999", &nonce, &ct)
+                .is_err()
+        );
     }
 }

@@ -121,8 +121,8 @@ Compact binary header (big-endian, fixed 14 bytes + payload):
 Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - `0x01` **`Control`** (long-lived bidirectional): Auth handshake, channel list/CRUD, presence (join/leave/mute/deafen), admin actions (kick/ban), server config caps, ping/stats. Framed with `u32` big-endian length prefix + CBOR (`ciborium`) payload.
 - `0x02` **`Chat`** (bidirectional): Send text message, edit/delete own message, paginate channel history (`before_id`, `limit`), receive live message broadcasts.
-- `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `blake3_hash`) followed by raw byte stream; server replies with `MediaId` on completion.
-- `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `MediaId` (optional byte range or thumbnail flag) → server streams decrypted bytes over TLS.
+- `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `content_sha256`) followed by raw byte stream; server replies with `AttachmentMetaDto` (`media_id`) on completion.
+- `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `media_id` → server replies with metadata + `content_sha256` and streams decrypted bytes over TLS.
 - `0x10` **`VideoTrack`** (*Reserved for Milestone 6 screensharing*): Unidirectional media stream for future screen-share video frames/metadata without breaking protocol compatibility.
 
 ---

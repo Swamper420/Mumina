@@ -18,6 +18,9 @@ pub const VOICE_DATAGRAM_HEADER_LEN: usize = 14;
 /// Maximum serialized length (bytes) for a single CBOR control/chat frame.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024; // 1 MiB
 
+/// Maximum UTF-8 byte length of a single chat message body.
+pub const MAX_CHAT_BODY_BYTES: usize = 16 * 1024; // 16 KiB
+
 /// Ephemeral per-connection numeric ID stamped on voice datagrams by the server.
 pub type SessionId = u16;
 
@@ -234,16 +237,35 @@ pub enum ChatFrame {
         body: String,
         attachment_id: Option<String>,
     },
+    EditMessage {
+        message_id: i64,
+        body: String,
+    },
+    DeleteMessage {
+        message_id: i64,
+    },
     FetchHistory {
+        request_id: u64,
         channel_id: ChannelId,
         before_id: Option<i64>,
         limit: u16,
     },
     MessageBroadcast(ChatMessageDto),
+    MessageUpdated(ChatMessageDto),
+    MessageDeleted {
+        channel_id: ChannelId,
+        message_id: i64,
+        deleted_at_unix_ms: i64,
+    },
     HistoryPage {
+        request_id: u64,
         channel_id: ChannelId,
         messages: Vec<ChatMessageDto>,
         has_more: bool,
+    },
+    Error {
+        request_id: Option<u64>,
+        message: String,
     },
 }
 
@@ -254,6 +276,10 @@ pub struct ChatMessageDto {
     pub sender_pubkey: PublicKeyBytes,
     pub sender_nickname: String,
     pub created_at_unix_ms: i64,
+    #[serde(default)]
+    pub edited_at_unix_ms: Option<i64>,
+    #[serde(default)]
+    pub deleted_at_unix_ms: Option<i64>,
     pub body: String,
     pub attachment: Option<AttachmentMetaDto>,
 }
@@ -264,6 +290,41 @@ pub struct AttachmentMetaDto {
     pub filename: String,
     pub mime_type: String,
     pub byte_len: u64,
+}
+
+/// Request header sent at the start of `StreamKind::MediaUpload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaUploadRequest {
+    pub channel_id: ChannelId,
+    pub filename: String,
+    pub mime_type: String,
+    pub byte_len: u64,
+    pub content_sha256: [u8; 32],
+}
+
+/// Response written by the server at the end of `StreamKind::MediaUpload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaUploadResponse {
+    Ok(AttachmentMetaDto),
+    Err { reason: String },
+}
+
+/// Request header sent at the start of `StreamKind::MediaDownload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaDownloadRequest {
+    pub media_id: String,
+}
+
+/// Response header written by the server before streaming plaintext bytes on `StreamKind::MediaDownload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaDownloadResponse {
+    Ok {
+        meta: AttachmentMetaDto,
+        content_sha256: [u8; 32],
+    },
+    Err {
+        reason: String,
+    },
 }
 
 /// Encode any serde value as a 4-byte big-endian length-prefixed CBOR frame.
@@ -359,5 +420,102 @@ mod tests {
         assert_eq!(len, frame.len() - 4);
         let decoded: ControlMessage = decode_cbor_payload(&frame[4..]).expect("decode");
         assert_eq!(decoded, msg);
+    }
+
+    #[test]
+    fn chat_and_media_frames_cbor_round_trip() {
+        let dto = ChatMessageDto {
+            id: 42,
+            channel_id: 1,
+            sender_pubkey: [5u8; 32],
+            sender_nickname: "Alice".to_string(),
+            created_at_unix_ms: 1_700_000_000_000,
+            edited_at_unix_ms: Some(1_700_000_010_000),
+            deleted_at_unix_ms: None,
+            body: "hello encrypted world".to_string(),
+            attachment: Some(AttachmentMetaDto {
+                media_id: "0123456789abcdef0123456789abcdef".to_string(),
+                filename: "screenshot.png".to_string(),
+                mime_type: "image/png".to_string(),
+                byte_len: 12_345,
+            }),
+        };
+
+        let frames = [
+            ChatFrame::SendMessage {
+                channel_id: 1,
+                body: "hi".to_string(),
+                attachment_id: None,
+            },
+            ChatFrame::EditMessage {
+                message_id: 42,
+                body: "edited".to_string(),
+            },
+            ChatFrame::DeleteMessage { message_id: 42 },
+            ChatFrame::FetchHistory {
+                request_id: 99,
+                channel_id: 1,
+                before_id: Some(50),
+                limit: 30,
+            },
+            ChatFrame::MessageBroadcast(dto.clone()),
+            ChatFrame::MessageUpdated(dto.clone()),
+            ChatFrame::MessageDeleted {
+                channel_id: 1,
+                message_id: 42,
+                deleted_at_unix_ms: 1_700_000_020_000,
+            },
+            ChatFrame::HistoryPage {
+                request_id: 99,
+                channel_id: 1,
+                messages: vec![dto.clone()],
+                has_more: true,
+            },
+            ChatFrame::Error {
+                request_id: Some(99),
+                message: "nope".to_string(),
+            },
+        ];
+
+        for frame in frames {
+            let encoded = encode_cbor_frame(&frame).expect("encode chat frame");
+            let decoded: ChatFrame = decode_cbor_payload(&encoded[4..]).expect("decode chat frame");
+            assert_eq!(decoded, frame);
+        }
+
+        let up_req = MediaUploadRequest {
+            channel_id: 1,
+            filename: "photo.jpg".to_string(),
+            mime_type: "image/jpeg".to_string(),
+            byte_len: 1024,
+            content_sha256: [0xAB; 32],
+        };
+        let enc_up_req = encode_cbor_frame(&up_req).expect("encode up_req");
+        let dec_up_req: MediaUploadRequest =
+            decode_cbor_payload(&enc_up_req[4..]).expect("decode up_req");
+        assert_eq!(dec_up_req, up_req);
+
+        let up_resp = MediaUploadResponse::Ok(dto.attachment.clone().unwrap());
+        let enc_up_resp = encode_cbor_frame(&up_resp).expect("encode up_resp");
+        let dec_up_resp: MediaUploadResponse =
+            decode_cbor_payload(&enc_up_resp[4..]).expect("decode up_resp");
+        assert_eq!(dec_up_resp, up_resp);
+
+        let dl_req = MediaDownloadRequest {
+            media_id: "0123456789abcdef0123456789abcdef".to_string(),
+        };
+        let enc_dl_req = encode_cbor_frame(&dl_req).expect("encode dl_req");
+        let dec_dl_req: MediaDownloadRequest =
+            decode_cbor_payload(&enc_dl_req[4..]).expect("decode dl_req");
+        assert_eq!(dec_dl_req, dl_req);
+
+        let dl_resp = MediaDownloadResponse::Ok {
+            meta: dto.attachment.unwrap(),
+            content_sha256: [0xCD; 32],
+        };
+        let enc_dl_resp = encode_cbor_frame(&dl_resp).expect("encode dl_resp");
+        let dec_dl_resp: MediaDownloadResponse =
+            decode_cbor_payload(&enc_dl_resp[4..]).expect("decode dl_resp");
+        assert_eq!(dec_dl_resp, dl_resp);
     }
 }

@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AttachmentMetaDto,
   AudioDeviceInventory,
+  ChatHistoryPageView,
+  ChatMessageDeletedEvent,
+  ChatMessageView,
   ClientSettings,
   ClientSnapshot,
   ConnectRequest,
   ConnectResult,
+  DownloadedMediaDto,
   ModelInstallStatus,
   ParsedInviteUri,
+  SavedMediaInfo,
+  UploadMediaRequest,
   VoiceTelemetry,
 } from "./types";
 
@@ -74,6 +81,7 @@ let browserPreviewSnapshot: ClientSnapshot = {
   connection: { status: "disconnected" },
   session_id: null,
   server_name: null,
+  max_upload_bytes: null,
   current_channel_id: null,
   channels: [],
   peers: [],
@@ -282,6 +290,121 @@ export async function subscribeTelemetry(
     return () => {};
   }
   return listen<VoiceTelemetry>("mumina://telemetry", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function fetchChatHistory(
+  channelId: number,
+  beforeId: number | null,
+  limit = 50
+): Promise<ChatHistoryPageView> {
+  if (isTauriRuntime()) {
+    return invoke<ChatHistoryPageView>("fetch_chat_history", {
+      channelId,
+      beforeId,
+      limit,
+    });
+  }
+  return { channel_id: channelId, messages: [], has_more: false };
+}
+
+export async function sendChatMessage(
+  channelId: number,
+  body: string,
+  attachmentId: string | null
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("send_chat_message", {
+      channelId,
+      body,
+      attachmentId,
+    });
+  }
+}
+
+export async function editChatMessage(
+  messageId: number,
+  body: string
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("edit_chat_message", { messageId, body });
+  }
+}
+
+export async function deleteChatMessage(messageId: number): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("delete_chat_message", { messageId });
+  }
+}
+
+export async function uploadMedia(
+  request: UploadMediaRequest
+): Promise<AttachmentMetaDto> {
+  if (isTauriRuntime()) {
+    return invoke<AttachmentMetaDto>("upload_media", { request });
+  }
+  throw new Error("Tauri runtime required to upload encrypted media");
+}
+
+export async function downloadMedia(
+  mediaId: string
+): Promise<DownloadedMediaDto> {
+  if (isTauriRuntime()) {
+    return invoke<DownloadedMediaDto>("download_media", { mediaId });
+  }
+  throw new Error("Tauri runtime required to download encrypted media");
+}
+
+export async function saveMediaToDownloads(
+  mediaId: string
+): Promise<SavedMediaInfo> {
+  if (isTauriRuntime()) {
+    return invoke<SavedMediaInfo>("save_media_to_downloads", { mediaId });
+  }
+  throw new Error("Tauri runtime required to save encrypted media");
+}
+
+export async function subscribeChatMessage(
+  handler: (message: ChatMessageView) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ChatMessageView>("mumina://chat-message", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeChatUpdated(
+  handler: (message: ChatMessageView) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ChatMessageView>("mumina://chat-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeChatDeleted(
+  handler: (event: ChatMessageDeletedEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ChatMessageDeletedEvent>("mumina://chat-deleted", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeChatError(
+  handler: (message: string) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<string>("mumina://chat-error", (event) => {
     handler(event.payload);
   });
 }

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChatPane } from "./ChatPane";
 import { ConnectDialog } from "./ConnectDialog";
 import {
   deleteModel,
   disconnectServer,
   downloadModel,
+  fetchChatHistory,
   getState,
   joinChannel,
   listAudioDevices,
@@ -12,12 +14,17 @@ import {
   setManualPtt,
   setMute,
   setPeerVolume,
+  subscribeChatDeleted,
+  subscribeChatError,
+  subscribeChatMessage,
+  subscribeChatUpdated,
   subscribeState,
   subscribeTelemetry,
   updateSettings,
 } from "./ipc";
 import { SettingsDialog } from "./SettingsDialog";
 import type {
+  ChatMessageView,
   ClientSettings,
   ClientSnapshot,
   PeerView,
@@ -54,13 +61,38 @@ export function App() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingPeer, setEditingPeer] = useState<PeerView | null>(null);
-  const [draftMessage, setDraftMessage] = useState("");
+  const [messagesByChannel, setMessagesByChannel] = useState<
+    Record<number, ChatMessageView[]>
+  >({});
+  const [hasMoreByChannel, setHasMoreByChannel] = useState<
+    Record<number, boolean>
+  >({});
+  const [unreadByChannel, setUnreadByChannel] = useState<
+    Record<number, number>
+  >({});
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedChannelIdRef = useRef<number | null>(null);
+  const loadedChannelsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    selectedChannelIdRef.current = selectedChannelId;
+    if (selectedChannelId !== null) {
+      setUnreadByChannel((prev) =>
+        prev[selectedChannelId] ? { ...prev, [selectedChannelId]: 0 } : prev
+      );
+    }
+  }, [selectedChannelId]);
 
   useEffect(() => {
     let mounted = true;
     let unlistenState: (() => void) | undefined;
     let unlistenTelemetry: (() => void) | undefined;
+    let unlistenChatMsg: (() => void) | undefined;
+    let unlistenChatUpd: (() => void) | undefined;
+    let unlistenChatDel: (() => void) | undefined;
+    let unlistenChatErr: (() => void) | undefined;
 
     void getState()
       .then((snap) => {
@@ -102,10 +134,82 @@ export function App() {
       else fn();
     });
 
+    void subscribeChatMessage((msg) => {
+      if (!mounted) return;
+      setMessagesByChannel((prev) => {
+        const list = prev[msg.channel_id] ?? [];
+        if (list.some((existing) => existing.id === msg.id)) {
+          return prev;
+        }
+        return { ...prev, [msg.channel_id]: [...list, msg] };
+      });
+      if (selectedChannelIdRef.current !== msg.channel_id) {
+        setUnreadByChannel((prev) => ({
+          ...prev,
+          [msg.channel_id]: (prev[msg.channel_id] ?? 0) + 1,
+        }));
+      }
+    }).then((fn) => {
+      if (mounted) unlistenChatMsg = fn;
+      else fn();
+    });
+
+    void subscribeChatUpdated((msg) => {
+      if (!mounted) return;
+      setMessagesByChannel((prev) => {
+        const list = prev[msg.channel_id];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [msg.channel_id]: list.map((item) =>
+            item.id === msg.id ? msg : item
+          ),
+        };
+      });
+    }).then((fn) => {
+      if (mounted) unlistenChatUpd = fn;
+      else fn();
+    });
+
+    void subscribeChatDeleted((ev) => {
+      if (!mounted) return;
+      setMessagesByChannel((prev) => {
+        const list = prev[ev.channel_id];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [ev.channel_id]: list.map((item) =>
+            item.id === ev.message_id
+              ? {
+                  ...item,
+                  deleted_at_unix_ms: ev.deleted_at_unix_ms,
+                  body: "",
+                  attachment: null,
+                }
+              : item
+          ),
+        };
+      });
+    }).then((fn) => {
+      if (mounted) unlistenChatDel = fn;
+      else fn();
+    });
+
+    void subscribeChatError((msg) => {
+      if (mounted) setError(msg);
+    }).then((fn) => {
+      if (mounted) unlistenChatErr = fn;
+      else fn();
+    });
+
     return () => {
       mounted = false;
       unlistenState?.();
       unlistenTelemetry?.();
+      unlistenChatMsg?.();
+      unlistenChatUpd?.();
+      unlistenChatDel?.();
+      unlistenChatErr?.();
     };
   }, []);
 
@@ -296,6 +400,78 @@ export function App() {
     snapshot?.channels[0] ??
     null;
 
+  useEffect(() => {
+    if (!isConnected) {
+      loadedChannelsRef.current.clear();
+      setMessagesByChannel({});
+      setHasMoreByChannel({});
+      setUnreadByChannel({});
+      setLoadingHistory(false);
+      return;
+    }
+
+    if (!selectedChannel || loadedChannelsRef.current.has(selectedChannel.id)) {
+      return;
+    }
+
+    const chId = selectedChannel.id;
+    loadedChannelsRef.current.add(chId);
+    let cancelled = false;
+    setLoadingHistory(true);
+
+    void fetchChatHistory(chId, null, 50)
+      .then((page) => {
+        if (cancelled) return;
+        setMessagesByChannel((prev) => {
+          const existing = prev[chId] ?? [];
+          const seen = new Set(page.messages.map((m) => m.id));
+          const merged = [
+            ...page.messages,
+            ...existing.filter((m) => !seen.has(m.id)),
+          ];
+          return { ...prev, [chId]: merged };
+        });
+        setHasMoreByChannel((prev) => ({ ...prev, [chId]: page.has_more }));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          loadedChannelsRef.current.delete(chId);
+          setError(String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingHistory(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, selectedChannel?.id]);
+
+  const handleLoadOlder = useCallback(
+    async (channelId: number, beforeId: number) => {
+      setLoadingHistory(true);
+      try {
+        const page = await fetchChatHistory(channelId, beforeId, 50);
+        setMessagesByChannel((prev) => {
+          const existing = prev[channelId] ?? [];
+          const seen = new Set(existing.map((m) => m.id));
+          const older = page.messages.filter((m) => !seen.has(m.id));
+          return { ...prev, [channelId]: [...older, ...existing] };
+        });
+        setHasMoreByChannel((prev) => ({
+          ...prev,
+          [channelId]: page.has_more,
+        }));
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    []
+  );
+
   const isPeerSpeaking = (peer: PeerView): boolean => {
     if (peer.session_id === snapshot?.session_id) {
       return telemetry.local_speaking || peer.speaking;
@@ -379,6 +555,7 @@ export function App() {
                   (p) => p.channel_id === ch.id
                 );
                 const isJoined = snapshot.current_channel_id === ch.id;
+                const unread = unreadByChannel[ch.id] ?? 0;
                 return (
                   <div key={ch.id}>
                     <div
@@ -395,6 +572,9 @@ export function App() {
                       >
                         <span>{isJoined ? "[*]" : "[V]"}</span>
                         <span style={{ flex: 1 }}>{ch.name}</span>
+                        {unread > 0 && (
+                          <span className="unread-badge">{unread}</span>
+                        )}
                       </button>
                       {!isJoined && (
                         <button
@@ -589,67 +769,25 @@ export function App() {
           </div>
         </aside>
 
-        <section className="chat-pane">
-          <div className="aero-section-header">
-            {selectedChannel
-              ? `[Voice & Text] ${selectedChannel.name}`
-              : "Mumina Voice Workspace"}
-          </div>
-
-          <div className="chat-messages">
-            {error && (
-              <div className="chat-msg">
-                <div className="chat-msg-head">
-                  <span className="chat-author">Error</span>
-                </div>
-                <div className="chat-body">{error}</div>
-              </div>
-            )}
-            <div className="chat-msg">
-              <div className="chat-msg-head">
-                <span className="chat-author">System</span>
-                <span className="chat-time">Milestone 2 — Desktop Voice MVP</span>
-              </div>
-              <div className="chat-body">
-                {isConnected
-                  ? `Connected to ${snapshot?.server_name ?? "server"} as ${
-                      snapshot?.settings.nickname ?? "Guest"
-                    }. Double-click a channel or click Join to start live voice.`
-                  : "Click Connect... to authenticate over QUIC (TLS 1.3 + TOFU pinning) and join a voice channel."}
-              </div>
-            </div>
-            {snapshot?.hotkey_status.kind === "fallback_window_focus" && (
-              <div className="chat-msg">
-                <div className="chat-msg-head">
-                  <span className="chat-author">Hotkey Status</span>
-                </div>
-                <div className="chat-body">{snapshot.hotkey_status.reason}</div>
-              </div>
-            )}
-          </div>
-
-          <form
-            className="chat-composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setDraftMessage("");
-            }}
-          >
-            <input
-              className="aero-input"
-              placeholder={
-                selectedChannel
-                  ? `Message #${selectedChannel.name} (persistent encrypted chat arrives in Milestone 4)...`
-                  : "Connect to a server (persistent encrypted chat arrives in Milestone 4)..."
-              }
-              value={draftMessage}
-              onChange={(e) => setDraftMessage(e.target.value)}
-            />
-            <button type="submit" className="aero-btn" disabled>
-              Send
-            </button>
-          </form>
-        </section>
+        <ChatPane
+          isConnected={isConnected}
+          serverName={snapshot?.server_name ?? null}
+          nickname={snapshot?.settings.nickname ?? "Guest"}
+          maxUploadBytes={snapshot?.max_upload_bytes ?? null}
+          hotkeyStatus={snapshot?.hotkey_status ?? null}
+          selectedChannel={selectedChannel}
+          messages={
+            selectedChannel ? messagesByChannel[selectedChannel.id] ?? [] : []
+          }
+          hasMore={
+            selectedChannel ? Boolean(hasMoreByChannel[selectedChannel.id]) : false
+          }
+          loadingHistory={loadingHistory}
+          error={error}
+          onClearError={() => setError(null)}
+          onReportError={(msg) => setError(msg)}
+          onLoadOlder={handleLoadOlder}
+        />
       </main>
 
       <footer className="aero-statusbar">

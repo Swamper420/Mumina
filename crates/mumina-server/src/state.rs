@@ -6,7 +6,8 @@ use bytes::Bytes;
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_net::quinn;
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ControlMessage, PeerInfo, PublicKeyBytes, SessionId, VoiceDatagram,
+    ChannelId, ChannelInfo, ChatFrame, ControlMessage, PeerInfo, PublicKeyBytes, SessionId,
+    VoiceDatagram,
 };
 use tokio::sync::mpsc;
 
@@ -14,6 +15,7 @@ pub struct ActiveSession {
     pub peer: PeerInfo,
     pub conn: quinn::Connection,
     pub control_tx: mpsc::Sender<ControlMessage>,
+    pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
 }
 
 pub struct SessionRegistration {
@@ -129,6 +131,7 @@ impl ServerState {
                 peer: peer.clone(),
                 conn,
                 control_tx,
+                chat_tx: None,
             },
         );
 
@@ -227,6 +230,37 @@ impl ServerState {
         self.sessions
             .values()
             .map(|s| s.control_tx.clone())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn has_channel(&self, channel_id: ChannelId) -> bool {
+        self.channels.iter().any(|c| c.id == channel_id)
+    }
+
+    pub fn attach_chat_stream(
+        &mut self,
+        session_id: SessionId,
+        chat_tx: mpsc::Sender<ChatFrame>,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(&session_id) else {
+            return false;
+        };
+        session.chat_tx = Some(chat_tx);
+        true
+    }
+
+    pub fn detach_chat_stream(&mut self, session_id: SessionId) {
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            session.chat_tx = None;
+        }
+    }
+
+    #[must_use]
+    pub fn all_chat_txs(&self) -> Vec<mpsc::Sender<ChatFrame>> {
+        self.sessions
+            .values()
+            .filter_map(|s| s.chat_tx.clone())
             .collect()
     }
 }

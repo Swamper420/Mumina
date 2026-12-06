@@ -5,13 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_crypto::{
-    cert_fingerprint_sha256, format_cert_fingerprint, verify_auth_challenge, verify_password,
+    MEDIA_CHUNK_PLAINTEXT_LEN, cert_fingerprint_sha256, format_cert_fingerprint,
+    verify_auth_challenge, verify_password,
 };
 use mumina_net::{
     bind_server_endpoint, build_server_config, quinn, read_cbor_frame, read_stream_kind,
     recv_voice_datagram, write_cbor_frame,
 };
-use mumina_protocol::{ControlMessage, PROTOCOL_VERSION, StreamKind};
+use mumina_protocol::{
+    ChatFrame, ControlMessage, MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest,
+    MediaUploadResponse, PROTOCOL_VERSION, PublicKeyBytes, SessionId, StreamKind,
+};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use tokio::sync::{RwLock, mpsc, watch};
@@ -19,6 +23,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
 use crate::state::ServerState;
+use crate::store::ServerStore;
 
 /// Running QUIC SFU server handle.
 pub struct MuminaServer {
@@ -27,6 +32,7 @@ pub struct MuminaServer {
     cert_fingerprint_sha256: [u8; 32],
     cert_fingerprint_display: String,
     state: Arc<RwLock<ServerState>>,
+    store: ServerStore,
 }
 
 impl MuminaServer {
@@ -40,6 +46,11 @@ impl MuminaServer {
         let cert_fingerprint_display = format_cert_fingerprint(&cert_fingerprint_sha256);
         let quic_server_cfg = build_server_config(cert_der, key_pkcs8_der)?;
         let endpoint = bind_server_endpoint(config.listen_addr, quic_server_cfg)?;
+        let store = ServerStore::open(
+            &config.data_dir,
+            config.max_upload_bytes,
+            config.max_media_storage_bytes,
+        )?;
         let state = Arc::new(RwLock::new(ServerState::new(
             config.max_users,
             config.admin_pubkeys.clone(),
@@ -51,6 +62,7 @@ impl MuminaServer {
             cert_fingerprint_sha256,
             cert_fingerprint_display,
             state,
+            store,
         })
     }
 
@@ -96,9 +108,12 @@ impl MuminaServer {
                     };
                     let cfg = Arc::clone(&shared_config);
                     let state = Arc::clone(&self.state);
+                    let store = self.store.clone();
                     let cert_fp = self.cert_fingerprint_sha256;
                     tokio::spawn(async move {
-                        if let Err(err) = handle_connection(incoming, cfg, cert_fp, state).await {
+                        if let Err(err) =
+                            handle_connection(incoming, cfg, cert_fp, state, store).await
+                        {
                             debug!(error = %err, "client connection ended");
                         }
                     });
@@ -117,6 +132,7 @@ async fn handle_connection(
     config: Arc<ServerConfig>,
     cert_sha256: [u8; 32],
     state: Arc<RwLock<ServerState>>,
+    store: ServerStore,
 ) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;
     let remote = conn.remote_address();
@@ -198,7 +214,16 @@ async fn handle_connection(
     };
 
     let session_id = reg.peer.session_id;
-    info!(session_id, nickname = %reg.peer.nickname, %remote, "Peer authenticated");
+    let peer_pubkey = reg.peer.pubkey;
+    let peer_nickname = reg.peer.nickname.clone();
+    let peer_is_admin = reg.peer.is_admin;
+    if let Err(err) = store
+        .upsert_known_peer(peer_pubkey, peer_nickname.clone())
+        .await
+    {
+        warn!(session_id, error = %err, "failed to persist known_peer record");
+    }
+    info!(session_id, nickname = %peer_nickname, %remote, "Peer authenticated");
 
     write_cbor_frame(
         &mut ctrl_send,
@@ -220,6 +245,50 @@ async fn handle_connection(
             }
         }
         let _ = ctrl_send.finish();
+    });
+
+    let stream_conn = conn.clone();
+    let stream_state = Arc::clone(&state);
+    let stream_store = store.clone();
+    let stream_accept_task = tokio::spawn(async move {
+        while let Ok((send, mut recv)) = stream_conn.accept_bi().await {
+            let st = Arc::clone(&stream_state);
+            let sr = stream_store.clone();
+            let nick = peer_nickname.clone();
+            tokio::spawn(async move {
+                let Ok(kind) = read_stream_kind(&mut recv).await else {
+                    return;
+                };
+                match kind {
+                    StreamKind::Chat => {
+                        handle_chat_stream(
+                            send,
+                            recv,
+                            session_id,
+                            peer_pubkey,
+                            nick,
+                            peer_is_admin,
+                            st,
+                            sr,
+                        )
+                        .await;
+                    }
+                    StreamKind::MediaUpload => {
+                        handle_media_upload_stream(send, recv, peer_pubkey, st, sr).await;
+                    }
+                    StreamKind::MediaDownload => {
+                        handle_media_download_stream(send, recv, sr).await;
+                    }
+                    other => {
+                        debug!(
+                            session_id,
+                            ?other,
+                            "ignoring unsupported client stream kind"
+                        );
+                    }
+                }
+            });
+        }
     });
 
     let dgram_conn = conn.clone();
@@ -282,6 +351,7 @@ async fn handle_connection(
         }
     }
 
+    stream_accept_task.abort();
     dgram_task.abort();
     writer_task.abort();
 
@@ -312,4 +382,376 @@ async fn broadcast_control(targets: &[mpsc::Sender<ControlMessage>], msg: Contro
     for tx in targets {
         let _ = tx.send(msg.clone()).await;
     }
+}
+
+async fn broadcast_chat(targets: &[mpsc::Sender<ChatFrame>], msg: ChatFrame) {
+    for tx in targets {
+        let _ = tx.send(msg.clone()).await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_chat_stream(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    session_id: SessionId,
+    pubkey: PublicKeyBytes,
+    nickname: String,
+    is_admin: bool,
+    state: Arc<RwLock<ServerState>>,
+    store: ServerStore,
+) {
+    let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
+    {
+        let mut guard = state.write().await;
+        if !guard.attach_chat_stream(session_id, chat_tx.clone()) {
+            return;
+        }
+    }
+
+    let writer_task = tokio::spawn(async move {
+        while let Some(frame) = chat_rx.recv().await {
+            if write_cbor_frame(&mut send, &frame).await.is_err() {
+                break;
+            }
+        }
+        let _ = send.finish();
+    });
+
+    while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut recv).await {
+        match frame {
+            ChatFrame::SendMessage {
+                channel_id,
+                body,
+                attachment_id,
+            } => {
+                if !state.read().await.has_channel(channel_id) {
+                    let _ = chat_tx
+                        .send(ChatFrame::Error {
+                            request_id: None,
+                            message: format!("unknown channel_id {channel_id}"),
+                        })
+                        .await;
+                    continue;
+                }
+                match store
+                    .insert_message(channel_id, pubkey, nickname.clone(), body, attachment_id)
+                    .await
+                {
+                    Ok(dto) => {
+                        let targets = state.read().await.all_chat_txs();
+                        broadcast_chat(&targets, ChatFrame::MessageBroadcast(dto)).await;
+                    }
+                    Err(err) => {
+                        let _ = chat_tx
+                            .send(ChatFrame::Error {
+                                request_id: None,
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ChatFrame::EditMessage { message_id, body } => {
+                match store.edit_message(message_id, pubkey, body).await {
+                    Ok(dto) => {
+                        let targets = state.read().await.all_chat_txs();
+                        broadcast_chat(&targets, ChatFrame::MessageUpdated(dto)).await;
+                    }
+                    Err(err) => {
+                        let _ = chat_tx
+                            .send(ChatFrame::Error {
+                                request_id: None,
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ChatFrame::DeleteMessage { message_id } => {
+                match store.delete_message(message_id, pubkey, is_admin).await {
+                    Ok((channel_id, msg_id, deleted_at_unix_ms)) => {
+                        let targets = state.read().await.all_chat_txs();
+                        broadcast_chat(
+                            &targets,
+                            ChatFrame::MessageDeleted {
+                                channel_id,
+                                message_id: msg_id,
+                                deleted_at_unix_ms,
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => {
+                        let _ = chat_tx
+                            .send(ChatFrame::Error {
+                                request_id: None,
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ChatFrame::FetchHistory {
+                request_id,
+                channel_id,
+                before_id,
+                limit,
+            } => {
+                if !state.read().await.has_channel(channel_id) {
+                    let _ = chat_tx
+                        .send(ChatFrame::Error {
+                            request_id: Some(request_id),
+                            message: format!("unknown channel_id {channel_id}"),
+                        })
+                        .await;
+                    continue;
+                }
+                match store.fetch_history(channel_id, before_id, limit).await {
+                    Ok((messages, has_more)) => {
+                        let _ = chat_tx
+                            .send(ChatFrame::HistoryPage {
+                                request_id,
+                                channel_id,
+                                messages,
+                                has_more,
+                            })
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = chat_tx
+                            .send(ChatFrame::Error {
+                                request_id: Some(request_id),
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            other => {
+                debug!(
+                    session_id,
+                    ?other,
+                    "ignoring unexpected chat frame from client"
+                );
+            }
+        }
+    }
+
+    state.write().await.detach_chat_stream(session_id);
+    writer_task.abort();
+}
+
+async fn handle_media_upload_stream(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    pubkey: PublicKeyBytes,
+    state: Arc<RwLock<ServerState>>,
+    store: ServerStore,
+) {
+    let req = match read_cbor_frame::<MediaUploadRequest>(&mut recv).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(err) => {
+            let _ = write_cbor_frame(
+                &mut send,
+                &MediaUploadResponse::Err {
+                    reason: format!("invalid upload request: {err}"),
+                },
+            )
+            .await;
+            let _ = send.finish();
+            return;
+        }
+    };
+
+    if !state.read().await.has_channel(req.channel_id) {
+        let _ = write_cbor_frame(
+            &mut send,
+            &MediaUploadResponse::Err {
+                reason: format!("unknown channel_id {}", req.channel_id),
+            },
+        )
+        .await;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+        return;
+    }
+
+    if let Err(err) = store.check_media_quota(req.byte_len).await {
+        let _ = write_cbor_frame(
+            &mut send,
+            &MediaUploadResponse::Err {
+                reason: err.to_string(),
+            },
+        )
+        .await;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+        return;
+    }
+
+    let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>(4);
+    let store_clone = store.clone();
+    let filename = req.filename;
+    let mime_type = req.mime_type;
+    let channel_id = req.channel_id;
+    let expected_len = req.byte_len;
+    let expected_sha = req.content_sha256;
+
+    let store_task = tokio::spawn(async move {
+        store_clone
+            .store_media_stream(
+                channel_id,
+                pubkey,
+                filename,
+                mime_type,
+                expected_len,
+                expected_sha,
+                chunk_rx,
+            )
+            .await
+    });
+
+    let mut remaining = expected_len;
+    let mut stream_err: Option<String> = None;
+
+    while remaining > 0 {
+        let to_read = usize::try_from(remaining.min(MEDIA_CHUNK_PLAINTEXT_LEN as u64))
+            .unwrap_or(MEDIA_CHUNK_PLAINTEXT_LEN);
+        match read_exact_chunk(&mut recv, to_read).await {
+            Ok(Some(chunk)) => {
+                remaining -= chunk.len() as u64;
+                if chunk_tx.send(chunk).await.is_err() {
+                    break;
+                }
+            }
+            Ok(None) => {
+                stream_err = Some("upload stream truncated before declared byte_len".into());
+                break;
+            }
+            Err(err) => {
+                stream_err = Some(format!("upload stream read error: {err}"));
+                break;
+            }
+        }
+    }
+
+    if stream_err.is_none() {
+        let mut extra = [0u8; 1];
+        match recv.read(&mut extra).await {
+            Ok(Some(_)) => {
+                stream_err = Some("upload stream contained trailing bytes past byte_len".into());
+            }
+            Ok(None) => {}
+            Err(err) => {
+                stream_err = Some(format!("upload stream trailing read error: {err}"));
+            }
+        }
+    }
+
+    drop(chunk_tx);
+    let store_result = store_task
+        .await
+        .map_err(|e| ServerError::Store(format!("media store task failed: {e}")))
+        .and_then(|res| res);
+
+    let reply = if let Some(reason) = stream_err {
+        MediaUploadResponse::Err { reason }
+    } else {
+        match store_result {
+            Ok(meta) => MediaUploadResponse::Ok(meta),
+            Err(err) => MediaUploadResponse::Err {
+                reason: err.to_string(),
+            },
+        }
+    };
+
+    let _ = write_cbor_frame(&mut send, &reply).await;
+    let _ = send.finish();
+    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+}
+
+async fn handle_media_download_stream(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    store: ServerStore,
+) {
+    let req = match read_cbor_frame::<MediaDownloadRequest>(&mut recv).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(err) => {
+            let _ = write_cbor_frame(
+                &mut send,
+                &MediaDownloadResponse::Err {
+                    reason: format!("invalid download request: {err}"),
+                },
+            )
+            .await;
+            let _ = send.finish();
+            return;
+        }
+    };
+
+    let (meta, content_sha256, mut chunk_rx) = match store.open_media_download(req.media_id).await {
+        Ok(opened) => opened,
+        Err(err) => {
+            let _ = write_cbor_frame(
+                &mut send,
+                &MediaDownloadResponse::Err {
+                    reason: err.to_string(),
+                },
+            )
+            .await;
+            let _ = send.finish();
+            let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+            return;
+        }
+    };
+
+    if write_cbor_frame(
+        &mut send,
+        &MediaDownloadResponse::Ok {
+            meta,
+            content_sha256,
+        },
+    )
+    .await
+    .is_err()
+    {
+        return;
+    }
+
+    while let Some(chunk_res) = chunk_rx.recv().await {
+        match chunk_res {
+            Ok(chunk) => {
+                if send.write_all(&chunk).await.is_err() {
+                    return;
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "aborting media download stream due to decrypt/read error");
+                let _ = send.reset(1u32.into());
+                return;
+            }
+        }
+    }
+
+    let _ = send.finish();
+    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+}
+
+async fn read_exact_chunk(
+    recv: &mut quinn::RecvStream,
+    target_len: usize,
+) -> Result<Option<Vec<u8>>, quinn::ReadError> {
+    let mut buf = vec![0u8; target_len];
+    let mut filled = 0;
+    while filled < target_len {
+        match recv.read(&mut buf[filled..]).await? {
+            Some(n) => filled += n,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(buf))
 }

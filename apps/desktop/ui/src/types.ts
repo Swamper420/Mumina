@@ -138,6 +138,7 @@ export interface ClientSnapshot {
   connection: ConnectionState;
   session_id: number | null;
   server_name: string | null;
+  max_upload_bytes: number | null;
   current_channel_id: number | null;
   channels: ChannelInfo[];
   peers: PeerView[];
@@ -186,4 +187,58 @@ export interface ParsedInviteUri {
   host: string;
   port: number;
   fingerprint: string | null;
+}
+
+export interface AttachmentMetaDto {
+  media_id: string;
+  filename: string;
+  mime_type: string;
+  byte_len: number;
+}
+
+export interface ChatMessageView {
+  id: number;
+  channel_id: number;
+  sender_pubkey_fingerprint: string;
+  sender_nickname: string;
+  is_own: boolean;
+  created_at_unix_ms: number;
+  edited_at_unix_ms: number | null;
+  deleted_at_unix_ms: number | null;
+  body: string;
+  attachment: AttachmentMetaDto | null;
+}
+
+export interface ChatHistoryPageView {
+  channel_id: number;
+  messages: ChatMessageView[];
+  has_more: boolean;
+}
+
+export interface ChatMessageDeletedEvent {
+  channel_id: number;
+  message_id: number;
+  deleted_at_unix_ms: number;
+}
+
+export interface UploadMediaRequest {
+  channel_id: number;
+  filename: string;
+  mime_type: string;
+  data_base64: string;
+}
+
+export interface DownloadedMediaDto {
+  media_id: string;
+  filename: string;
+  mime_type: string;
+  byte_len: number;
+  data_base64: string;
+}
+
+export interface SavedMediaInfo {
+  media_id: string;
+  filename: string;
+  path: string;
+  byte_len: number;
 }

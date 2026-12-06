@@ -3,6 +3,7 @@
 //! All client state, settings persistence, identity management, audio control, and QUIC
 //! session orchestration live here so they can be integration-tested without Tauri/GUI.
 
+pub mod chat;
 pub mod controller;
 pub mod hotkeys;
 pub mod models;
@@ -17,13 +18,18 @@ use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use chat::{
+    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, SavedMediaInfo,
+    guess_mime_from_filename, sanitize_download_filename,
+};
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
     ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
 };
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use models::{ModelInstallStatus, ModelManager};
-pub use session::{ClientSession, ConnectParams, SessionEvent};
+pub use mumina_protocol::AttachmentMetaDto;
+pub use session::{ChatHistoryPageRaw, ClientSession, ConnectParams, SessionEvent};
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
     VoiceActivationMode,
@@ -59,6 +65,10 @@ pub enum ClientError {
     NotConnected,
     #[error("invalid parameter: {0}")]
     InvalidInput(String),
+    #[error("chat request failed: {0}")]
+    ChatError(String),
+    #[error("media transfer failed: {0}")]
+    MediaError(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,6 +12,7 @@ workspace = true
 tauri-build.workspace = true
 
 [dependencies]
+base64.workspace = true
 mumina-audio.workspace = true
 mumina-client-core.workspace = true
 serde.workspace = true
