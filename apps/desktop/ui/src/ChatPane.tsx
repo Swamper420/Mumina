@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -182,8 +183,12 @@ export function ChatPane({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const requestedPreviewsRef = useRef<Set<string>>(new Set());
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const prevChannelIdRef = useRef<number | null>(null);
-  const prevLastMsgIdRef = useRef<number | null>(null);
+  const prevFirstMsgIdRef = useRef<number | null>(null);
+  const prevScrollHeightRef = useRef(0);
+  // True while the user is viewing the newest messages; new content then keeps them there.
+  const stickToBottomRef = useRef(true);
 
   // Fetch inline encrypted image previews once per media_id.
   useEffect(() => {
@@ -230,28 +235,56 @@ export function ChatPane({
     };
   }, [isConnected, messages]);
 
-  // Instant scroll to bottom when changing channel or receiving new tail messages.
-  useEffect(() => {
+  const handleListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+
+  // Runs before paint so the view never flashes at the wrong position:
+  // - channel switch: jump to the newest message;
+  // - user at the bottom: follow new messages;
+  // - older history prepended while reading: keep the same messages in view.
+  useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
     const chId = selectedChannel?.id ?? null;
-    const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const firstId = messages.length > 0 ? messages[0].id : null;
 
     if (prevChannelIdRef.current !== chId) {
       prevChannelIdRef.current = chId;
-      prevLastMsgIdRef.current = lastId;
-      el.scrollTop = el.scrollHeight;
-      return;
+      stickToBottomRef.current = true;
+    } else if (
+      !stickToBottomRef.current &&
+      firstId !== null &&
+      prevFirstMsgIdRef.current !== null &&
+      firstId !== prevFirstMsgIdRef.current
+    ) {
+      el.scrollTop += el.scrollHeight - prevScrollHeightRef.current;
     }
 
-    if (lastId !== null && lastId !== prevLastMsgIdRef.current) {
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      prevLastMsgIdRef.current = lastId;
-      if (distanceFromBottom < 140) {
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    prevFirstMsgIdRef.current = firstId;
+    prevScrollHeightRef.current = el.scrollHeight;
+  }, [selectedChannel?.id, messages]);
+
+  // Content can grow after render (image previews, videos, banners). Stay pinned to the
+  // bottom when the user was there.
+  useEffect(() => {
+    const el = listRef.current;
+    const content = contentRef.current;
+    if (!el || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) {
         el.scrollTop = el.scrollHeight;
       }
-    }
-  }, [selectedChannel?.id, messages]);
+      prevScrollHeightRef.current = el.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   // Reset per-channel transient edit/confirm state when disconnecting.
   useEffect(() => {
@@ -310,6 +343,7 @@ export function ChatPane({
       await sendChatMessage(selectedChannel.id, draft.trimEnd(), attachmentId);
       setDraft("");
       setPendingFile(null);
+      stickToBottomRef.current = true;
       if (listRef.current) {
         listRef.current.scrollTop = listRef.current.scrollHeight;
       }
@@ -470,294 +504,296 @@ export function ChatPane({
         )}
       </div>
 
-      <div className="chat-messages" ref={listRef}>
-        {error && (
-          <div className="chat-error-banner">
-            <span>{error}</span>
-            <button
-              type="button"
-              className="aero-btn aero-btn-xs"
-              onClick={onClearError}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {!isConnected && (
-          <>
-            <div className="chat-msg">
-              <div className="chat-msg-head">
-                <span className="chat-author">System</span>
-                <span className="chat-time">Encrypted Chat & Media Ready</span>
-              </div>
-              <div className="chat-body">
-                Click <strong>Connect...</strong> to authenticate over QUIC (TLS 1.3 +
-                TOFU pinning), join voice channels, and exchange encrypted messages and
-                files.
-              </div>
+      <div className="chat-messages" ref={listRef} onScroll={handleListScroll}>
+        <div ref={contentRef}>
+          {error && (
+            <div className="chat-error-banner">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="aero-btn aero-btn-xs"
+                onClick={onClearError}
+              >
+                Dismiss
+              </button>
             </div>
-            {hotkeyStatus?.kind === "fallback_window_focus" && (
+          )}
+
+          {!isConnected && (
+            <>
               <div className="chat-msg">
                 <div className="chat-msg-head">
-                  <span className="chat-author">Hotkey Status</span>
-                </div>
-                <div className="chat-body">{hotkeyStatus.reason}</div>
-              </div>
-            )}
-          </>
-        )}
-
-        {isConnected && selectedChannel && (
-          <>
-            {hasMore && messages.length > 0 && (
-              <div className="chat-history-bar">
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs"
-                  disabled={loadingHistory}
-                  onClick={() =>
-                    void onLoadOlder(selectedChannel.id, messages[0].id)
-                  }
-                >
-                  {loadingHistory ? "Loading history..." : "Load older messages"}
-                </button>
-              </div>
-            )}
-
-            {messages.length === 0 && !loadingHistory && (
-              <div className="chat-msg">
-                <div className="chat-msg-head">
-                  <span className="chat-author">#{selectedChannel.name}</span>
-                  <span className="chat-time">{serverName ?? "Server"}</span>
+                  <span className="chat-author">System</span>
+                  <span className="chat-time">Encrypted Chat & Media Ready</span>
                 </div>
                 <div className="chat-body">
-                  No messages yet. Connected as <strong>{nickname}</strong> — drop a
-                  file, paste an image, or type a message below.
+                  Click <strong>Connect...</strong> to authenticate over QUIC (TLS 1.3 +
+                  TOFU pinning), join voice channels, and exchange encrypted messages and
+                  files.
                 </div>
               </div>
-            )}
-
-            {messages.map((msg) => {
-              const deleted = msg.deleted_at_unix_ms !== null;
-              const isEditing = editingId === msg.id;
-              const att = msg.attachment;
-              const preview = att ? previews[att.media_id] : undefined;
-              const savedPath = att ? savedNotice[att.media_id] : undefined;
-              const isSaving = att ? Boolean(savingIds[att.media_id]) : false;
-
-              return (
-                <div
-                  key={msg.id}
-                  className={`chat-msg ${deleted ? "is-deleted" : ""}`}
-                >
+              {hotkeyStatus?.kind === "fallback_window_focus" && (
+                <div className="chat-msg">
                   <div className="chat-msg-head">
-                    <span
-                      className="chat-author"
-                      title={`Fingerprint: ${msg.sender_pubkey_fingerprint}`}
-                    >
-                      {msg.sender_nickname}
-                      {msg.is_own ? " (you)" : ""}
-                    </span>
-                    <span className="chat-time">
-                      {formatTimestamp(msg.created_at_unix_ms)}
-                      {msg.edited_at_unix_ms !== null && !deleted ? " (edited)" : ""}
-                    </span>
+                    <span className="chat-author">Hotkey Status</span>
+                  </div>
+                  <div className="chat-body">{hotkeyStatus.reason}</div>
+                </div>
+              )}
+            </>
+          )}
 
-                    {msg.is_own && !deleted && !isEditing && (
-                      <span className="chat-msg-actions">
-                        <button
-                          type="button"
-                          className="aero-link-btn"
-                          onClick={() => {
-                            setEditingId(msg.id);
-                            setEditingBody(msg.body);
-                            setConfirmDeleteId(null);
-                          }}
-                        >
-                          Edit
-                        </button>
-                        {confirmDeleteId === msg.id ? (
-                          <>
-                            <span className="chat-confirm-label">Delete?</span>
+          {isConnected && selectedChannel && (
+            <>
+              {hasMore && messages.length > 0 && (
+                <div className="chat-history-bar">
+                  <button
+                    type="button"
+                    className="aero-btn aero-btn-xs"
+                    disabled={loadingHistory}
+                    onClick={() =>
+                      void onLoadOlder(selectedChannel.id, messages[0].id)
+                    }
+                  >
+                    {loadingHistory ? "Loading history..." : "Load older messages"}
+                  </button>
+                </div>
+              )}
+
+              {messages.length === 0 && !loadingHistory && (
+                <div className="chat-msg">
+                  <div className="chat-msg-head">
+                    <span className="chat-author">#{selectedChannel.name}</span>
+                    <span className="chat-time">{serverName ?? "Server"}</span>
+                  </div>
+                  <div className="chat-body">
+                    No messages yet. Connected as <strong>{nickname}</strong> — drop a
+                    file, paste an image, or type a message below.
+                  </div>
+                </div>
+              )}
+
+              {messages.map((msg) => {
+                const deleted = msg.deleted_at_unix_ms !== null;
+                const isEditing = editingId === msg.id;
+                const att = msg.attachment;
+                const preview = att ? previews[att.media_id] : undefined;
+                const savedPath = att ? savedNotice[att.media_id] : undefined;
+                const isSaving = att ? Boolean(savingIds[att.media_id]) : false;
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`chat-msg ${deleted ? "is-deleted" : ""}`}
+                  >
+                    <div className="chat-msg-head">
+                      <span
+                        className="chat-author"
+                        title={`Fingerprint: ${msg.sender_pubkey_fingerprint}`}
+                      >
+                        {msg.sender_nickname}
+                        {msg.is_own ? " (you)" : ""}
+                      </span>
+                      <span className="chat-time">
+                        {formatTimestamp(msg.created_at_unix_ms)}
+                        {msg.edited_at_unix_ms !== null && !deleted ? " (edited)" : ""}
+                      </span>
+
+                      {msg.is_own && !deleted && !isEditing && (
+                        <span className="chat-msg-actions">
+                          <button
+                            type="button"
+                            className="aero-link-btn"
+                            onClick={() => {
+                              setEditingId(msg.id);
+                              setEditingBody(msg.body);
+                              setConfirmDeleteId(null);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          {confirmDeleteId === msg.id ? (
+                            <>
+                              <span className="chat-confirm-label">Delete?</span>
+                              <button
+                                type="button"
+                                className="aero-link-btn is-danger"
+                                onClick={() => void handleConfirmDelete(msg.id)}
+                              >
+                                Yes
+                              </button>
+                              <button
+                                type="button"
+                                className="aero-link-btn"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                No
+                              </button>
+                            </>
+                          ) : (
                             <button
                               type="button"
                               className="aero-link-btn is-danger"
-                              onClick={() => void handleConfirmDelete(msg.id)}
+                              onClick={() => setConfirmDeleteId(msg.id)}
                             >
-                              Yes
+                              Delete
                             </button>
-                            <button
-                              type="button"
-                              className="aero-link-btn"
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              No
-                            </button>
-                          </>
-                        ) : (
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    {deleted ? (
+                      <div className="chat-body-deleted">[message deleted]</div>
+                    ) : isEditing ? (
+                      <div className="chat-edit-box">
+                        <textarea
+                          className="aero-input chat-edit-input"
+                          rows={2}
+                          value={editingBody}
+                          onChange={(e) => setEditingBody(e.target.value)}
+                        />
+                        <div className="chat-edit-actions">
                           <button
                             type="button"
-                            className="aero-link-btn is-danger"
-                            onClick={() => setConfirmDeleteId(msg.id)}
+                            className="aero-btn aero-btn-xs aero-btn-primary"
+                            onClick={() => void handleSaveEdit(msg.id)}
                           >
-                            Delete
+                            Save
                           </button>
-                        )}
-                      </span>
-                    )}
-                  </div>
-
-                  {deleted ? (
-                    <div className="chat-body-deleted">[message deleted]</div>
-                  ) : isEditing ? (
-                    <div className="chat-edit-box">
-                      <textarea
-                        className="aero-input chat-edit-input"
-                        rows={2}
-                        value={editingBody}
-                        onChange={(e) => setEditingBody(e.target.value)}
-                      />
-                      <div className="chat-edit-actions">
-                        <button
-                          type="button"
-                          className="aero-btn aero-btn-xs aero-btn-primary"
-                          onClick={() => void handleSaveEdit(msg.id)}
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          className="aero-btn aero-btn-xs"
-                          onClick={() => {
-                            setEditingId(null);
-                            setEditingBody("");
-                          }}
-                        >
-                          Cancel
-                        </button>
+                          <button
+                            type="button"
+                            className="aero-btn aero-btn-xs"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditingBody("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <>
-                      {msg.body.length > 0 && (
-                        <div className="chat-body">{msg.body}</div>
-                      )}
+                    ) : (
+                      <>
+                        {msg.body.length > 0 && (
+                          <div className="chat-body">{msg.body}</div>
+                        )}
 
-                      {att && (
-                        <div className="chat-attachment">
-                          {isPreviewableImage(att) &&
-                            preview?.status === "ready" && (
-                              <button
-                                type="button"
-                                className="chat-image-btn"
-                                title="Click to enlarge image"
-                                onClick={() =>
-                                  setLightbox({
-                                    filename: att.filename,
-                                    mediaId: att.media_id,
-                                    dataUrl: preview.dataUrl,
-                                    byteLen: att.byte_len,
-                                  })
-                                }
-                              >
-                                <img
-                                  src={preview.dataUrl}
-                                  alt={att.filename}
-                                  className="chat-image-thumb"
-                                />
-                              </button>
-                            )}
-
-                          {isInlineVideo(att) &&
-                            canPlayVideoMime(att.mime_type.toLowerCase()) && (() => {
-                              const video = videos[att.media_id];
-                              if (video?.status === "ready") {
-                                return (
-                                  <video
-                                    className="chat-video"
-                                    src={video.url}
-                                    controls
-                                    preload="metadata"
-                                    onError={() => markVideoUnplayable(att.media_id)}
-                                  />
-                                );
-                              }
-                              if (video?.status === "error") {
-                                return (
-                                  <div className="chat-preview-status">{video.reason}</div>
-                                );
-                              }
-                              return (
+                        {att && (
+                          <div className="chat-attachment">
+                            {isPreviewableImage(att) &&
+                              preview?.status === "ready" && (
                                 <button
                                   type="button"
-                                  className="aero-btn chat-video-load"
-                                  disabled={video?.status === "loading"}
-                                  onClick={() => void handleLoadVideo(att)}
+                                  className="chat-image-btn"
+                                  title="Click to enlarge image"
+                                  onClick={() =>
+                                    setLightbox({
+                                      filename: att.filename,
+                                      mediaId: att.media_id,
+                                      dataUrl: preview.dataUrl,
+                                      byteLen: att.byte_len,
+                                    })
+                                  }
                                 >
-                                  {video?.status === "loading"
-                                    ? "Decrypting video..."
-                                    : `Play Video (${formatBytes(att.byte_len)})`}
+                                  <img
+                                    src={preview.dataUrl}
+                                    alt={att.filename}
+                                    className="chat-image-thumb"
+                                  />
                                 </button>
-                              );
-                            })()}
+                              )}
 
-                          {isInlineVideo(att) &&
-                            !canPlayVideoMime(att.mime_type.toLowerCase()) && (
-                              <div className="chat-preview-status">
-                                This system has no player for {att.mime_type}. Use Save to open
-                                it externally.
-                              </div>
-                            )}
+                            {isInlineVideo(att) &&
+                              canPlayVideoMime(att.mime_type.toLowerCase()) && (() => {
+                                const video = videos[att.media_id];
+                                if (video?.status === "ready") {
+                                  return (
+                                    <video
+                                      className="chat-video"
+                                      src={video.url}
+                                      controls
+                                      preload="metadata"
+                                      onError={() => markVideoUnplayable(att.media_id)}
+                                    />
+                                  );
+                                }
+                                if (video?.status === "error") {
+                                  return (
+                                    <div className="chat-preview-status">{video.reason}</div>
+                                  );
+                                }
+                                return (
+                                  <button
+                                    type="button"
+                                    className="aero-btn chat-video-load"
+                                    disabled={video?.status === "loading"}
+                                    onClick={() => void handleLoadVideo(att)}
+                                  >
+                                    {video?.status === "loading"
+                                      ? "Decrypting video..."
+                                      : `Play Video (${formatBytes(att.byte_len)})`}
+                                  </button>
+                                );
+                              })()}
 
-                          {isPreviewableImage(att) &&
-                            preview?.status === "loading" && (
-                              <div className="chat-preview-status">
-                                Decrypting image preview...
-                              </div>
-                            )}
-
-                          <div className="chat-attachment-card">
-                            <span className="chat-attachment-tag mono">
-                              {isPreviewableImage(att)
-                                ? "[IMG]"
-                                : isInlineVideo(att)
-                                ? "[VID]"
-                                : "[FILE]"}
-                            </span>
-                            <div className="chat-attachment-meta">
-                              <div className="chat-attachment-name">
-                                {att.filename}
-                              </div>
-                              <div className="chat-attachment-sub mono">
-                                {formatBytes(att.byte_len)} | {att.mime_type}
-                              </div>
-                              {savedPath && (
-                                <div className="chat-attachment-saved">
-                                  Saved: {savedPath}
+                            {isInlineVideo(att) &&
+                              !canPlayVideoMime(att.mime_type.toLowerCase()) && (
+                                <div className="chat-preview-status">
+                                  This system has no player for {att.mime_type}. Use Save to open
+                                  it externally.
                                 </div>
                               )}
+
+                            {isPreviewableImage(att) &&
+                              preview?.status === "loading" && (
+                                <div className="chat-preview-status">
+                                  Decrypting image preview...
+                                </div>
+                              )}
+
+                            <div className="chat-attachment-card">
+                              <span className="chat-attachment-tag mono">
+                                {isPreviewableImage(att)
+                                  ? "[IMG]"
+                                  : isInlineVideo(att)
+                                  ? "[VID]"
+                                  : "[FILE]"}
+                              </span>
+                              <div className="chat-attachment-meta">
+                                <div className="chat-attachment-name">
+                                  {att.filename}
+                                </div>
+                                <div className="chat-attachment-sub mono">
+                                  {formatBytes(att.byte_len)} | {att.mime_type}
+                                </div>
+                                {savedPath && (
+                                  <div className="chat-attachment-saved">
+                                    Saved: {savedPath}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                className="aero-btn aero-btn-xs"
+                                disabled={isSaving}
+                                onClick={() =>
+                                  void handleSaveAttachment(att.media_id)
+                                }
+                              >
+                                {isSaving ? "Saving..." : "Save"}
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              className="aero-btn aero-btn-xs"
-                              disabled={isSaving}
-                              onClick={() =>
-                                void handleSaveAttachment(att.media_id)
-                              }
-                            >
-                              {isSaving ? "Saving..." : "Save"}
-                            </button>
                           </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </>
-        )}
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
       </div>
 
       {dragActive && (
