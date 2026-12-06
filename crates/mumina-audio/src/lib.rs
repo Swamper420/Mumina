@@ -3,19 +3,23 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO Tauri dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
+pub mod engine;
 pub mod jitter;
 pub mod mixer;
 pub mod opus_codec;
 pub mod pipeline;
+pub mod resampler;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use engine::{AudioEngine, AudioEngineConfig, LiveAudioParams};
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 pub use mixer::VoiceMixer;
 pub use opus_codec::{OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration};
-pub use pipeline::{CaptureProcessor, EncodedVoiceFrame};
+pub use pipeline::{CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame};
+pub use resampler::{LinearCubicResampler, interleaved_to_mono, mono_to_interleaved};
 
 /// Internal DSP sample rate used across DPDFNet, VAD, Opus, and the mixer.
 pub const INTERNAL_SAMPLE_RATE_HZ: u32 = 48_000;
@@ -118,6 +122,23 @@ impl VadGate {
             hold_frames,
             is_open: false,
             remaining_hold: 0,
+        }
+    }
+
+    /// Update VAD thresholds and hold duration live without dropping current gate state.
+    pub fn reconfigure(
+        &mut self,
+        open_threshold_db: f32,
+        close_threshold_db: f32,
+        hold_ms: u32,
+        frame_ms: u32,
+    ) {
+        let safe_frame_ms = frame_ms.max(1);
+        self.open_threshold_db = open_threshold_db;
+        self.close_threshold_db = close_threshold_db.min(open_threshold_db);
+        self.hold_frames = hold_ms.div_ceil(safe_frame_ms);
+        if self.remaining_hold > self.hold_frames {
+            self.remaining_hold = self.hold_frames;
         }
     }
 

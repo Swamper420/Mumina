@@ -153,6 +153,21 @@ pub fn format_cert_fingerprint(sha256: &[u8; 32]) -> String {
     format!("sha256:{}", hex::encode(sha256))
 }
 
+/// Parse a SHA-256 certificate fingerprint from `"sha256:<64-hex>"` or bare 64-char hex.
+pub fn parse_cert_fingerprint(input: &str) -> Result<[u8; 32], CryptoError> {
+    let trimmed = input.trim();
+    let hex_part = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed)
+        .trim();
+    let decoded = hex::decode(hex_part)
+        .map_err(|_| CryptoError::InvalidKey("invalid SHA-256 hex fingerprint".into()))?;
+    decoded
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKey("SHA-256 fingerprint must be 32 bytes".into()))
+}
+
 /// Format a 32-byte Ed25519 public key into a compact, readable fingerprint.
 #[must_use]
 pub fn format_pubkey_fingerprint(pubkey: &[u8; 32]) -> String {
@@ -410,5 +425,19 @@ mod tests {
         let hash = hash_password("correct-horse-battery").expect("hash");
         assert!(verify_password("correct-horse-battery", &hash).expect("verify"));
         assert!(!verify_password("wrong-password", &hash).expect("verify"));
+    }
+
+    #[test]
+    fn cert_fingerprint_parse_round_trip() {
+        let raw = [0xABu8; 32];
+        let formatted = format_cert_fingerprint(&raw);
+        assert_eq!(parse_cert_fingerprint(&formatted).expect("prefixed"), raw);
+        let bare_upper = formatted.strip_prefix("sha256:").unwrap().to_uppercase();
+        assert_eq!(
+            parse_cert_fingerprint(&format!("  {bare_upper}  ")).expect("bare upper"),
+            raw
+        );
+        assert!(parse_cert_fingerprint("sha256:deadbeef").is_err());
+        assert!(parse_cert_fingerprint("not-hex").is_err());
     }
 }

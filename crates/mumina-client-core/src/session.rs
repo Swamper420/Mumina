@@ -325,6 +325,10 @@ impl ClientSession {
         self.event_rx.lock().await.recv().await
     }
 
+    pub fn close(&self) {
+        self.conn.close(0u32.into(), b"client disconnect");
+    }
+
     pub async fn disconnect(mut self) {
         for task in self.tasks.drain(..) {
             task.abort();

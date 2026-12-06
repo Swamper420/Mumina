@@ -5,49 +5,117 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
+use std::sync::Arc;
 
-use mumina_audio::{AudioDeviceInventory, list_audio_devices};
-use mumina_client_core::{ClientBootstrapState, ClientEngine, ClientSettings};
-use tauri::State;
+use mumina_audio::AudioDeviceInventory;
+use mumina_client_core::{
+    ClientController, ClientSettings, ClientSnapshot, ConnectRequest, ConnectResult,
+    ControllerEvent, ParsedInviteUri, parse_invite_uri as core_parse_invite_uri,
+};
+use tauri::{Emitter, State};
+use tokio::sync::broadcast::error::RecvError;
 
 struct AppState {
-    engine: Mutex<ClientEngine>,
+    controller: Arc<ClientController>,
 }
 
 #[tauri::command]
-fn get_bootstrap_state(state: State<'_, AppState>) -> Result<ClientBootstrapState, String> {
-    let engine = state
-        .engine
-        .lock()
-        .map_err(|_| "client engine lock poisoned".to_string())?;
-    Ok(engine.bootstrap_state())
+async fn get_state(state: State<'_, AppState>) -> Result<ClientSnapshot, String> {
+    Ok(state.controller.snapshot().await)
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<ClientSettings, String> {
-    let engine = state
-        .engine
-        .lock()
-        .map_err(|_| "client engine lock poisoned".to_string())?;
-    Ok(engine.settings().clone())
+async fn get_settings(state: State<'_, AppState>) -> Result<ClientSettings, String> {
+    Ok(state.controller.settings().await)
 }
 
 #[tauri::command]
-fn update_settings(
+async fn update_settings(
     state: State<'_, AppState>,
     settings: ClientSettings,
-) -> Result<ClientSettings, String> {
-    let mut engine = state
-        .engine
-        .lock()
-        .map_err(|_| "client engine lock poisoned".to_string())?;
-    engine.update_settings(settings).map_err(|e| e.to_string())
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .update_settings(settings)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn list_devices() -> AudioDeviceInventory {
-    list_audio_devices()
+async fn list_devices(state: State<'_, AppState>) -> Result<AudioDeviceInventory, String> {
+    Ok(state.controller.refresh_devices().await)
+}
+
+#[tauri::command]
+async fn connect_server(
+    state: State<'_, AppState>,
+    request: ConnectRequest,
+) -> Result<ConnectResult, String> {
+    state
+        .controller
+        .connect(request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn disconnect_server(state: State<'_, AppState>) -> Result<ClientSnapshot, String> {
+    Ok(state.controller.disconnect().await)
+}
+
+#[tauri::command]
+async fn join_channel(
+    state: State<'_, AppState>,
+    channel_id: Option<u16>,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .join_channel(channel_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_mute(state: State<'_, AppState>, muted: bool) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .set_mute(muted)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_deafen(state: State<'_, AppState>, deafened: bool) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .set_deafen(deafened)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_peer_volume(
+    state: State<'_, AppState>,
+    session_id: u16,
+    volume_pct: u16,
+    local_muted: bool,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .set_peer_volume(session_id, volume_pct, local_muted)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_manual_ptt(state: State<'_, AppState>, pressed: bool) -> Result<(), String> {
+    state.controller.set_manual_ptt(pressed).await;
+    Ok(())
+}
+
+#[tauri::command]
+fn parse_invite_uri(uri: String) -> Result<ParsedInviteUri, String> {
+    core_parse_invite_uri(&uri).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -58,17 +126,44 @@ fn main() {
         )
         .init();
 
-    let engine = ClientEngine::open_default().expect("failed to initialize Mumina client engine");
+    let controller =
+        Arc::new(ClientController::open_default().expect("failed to initialize Mumina client"));
+    let event_controller = Arc::clone(&controller);
 
     tauri::Builder::default()
-        .manage(AppState {
-            engine: Mutex::new(engine),
+        .manage(AppState { controller })
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let mut rx = event_controller.subscribe_events();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(ControllerEvent::StateChanged(snapshot)) => {
+                            let _ = app_handle.emit("mumina://state", &*snapshot);
+                        }
+                        Ok(ControllerEvent::VoiceTelemetry(telemetry)) => {
+                            let _ = app_handle.emit("mumina://telemetry", &telemetry);
+                        }
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_bootstrap_state,
+            get_state,
             get_settings,
             update_settings,
-            list_devices
+            list_devices,
+            connect_server,
+            disconnect_server,
+            join_channel,
+            set_mute,
+            set_deafen,
+            set_peer_volume,
+            set_manual_ptt,
+            parse_invite_uri
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mumina desktop application");

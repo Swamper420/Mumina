@@ -1,4 +1,4 @@
-/** Typed DTOs mirroring `mumina-client-core` & `mumina-audio`. */
+/** Typed DTOs mirroring `mumina-client-core`, `mumina-protocol`, & `mumina-audio`. */
 
 export type VoiceActivationMode = "push_to_talk" | "voice_activity";
 export type DenoiserBackend = "dpdf_net" | "bypass";
@@ -92,11 +92,79 @@ export type DenoiserStatus =
   | { kind: "dpdf_net_active"; model: string }
   | { kind: "model_missing"; expected_path: string };
 
-export interface ClientBootstrapState {
+export type HotkeyBackendStatus =
+  | { kind: "active"; backend: string }
+  | { kind: "fallback_window_focus"; reason: string }
+  | { kind: "unavailable"; reason: string };
+
+export interface ChannelInfo {
+  id: number;
+  name: string;
+  description: string;
+  is_default: boolean;
+}
+
+export interface PeerView {
+  session_id: number;
+  pubkey_fingerprint: string;
+  nickname: string;
+  channel_id: number | null;
+  self_muted: boolean;
+  self_deafened: boolean;
+  server_muted: boolean;
+  is_admin: boolean;
+  speaking: boolean;
+  local_volume_pct: number;
+  local_muted: boolean;
+}
+
+export interface ClientSnapshot {
   app_version: string;
   identity_fingerprint: string;
   connection: ConnectionState;
+  session_id: number | null;
+  server_name: string | null;
+  current_channel_id: number | null;
+  channels: ChannelInfo[];
+  peers: PeerView[];
+  self_muted: boolean;
+  self_deafened: boolean;
   denoiser_status: DenoiserStatus;
+  hotkey_status: HotkeyBackendStatus;
   settings: ClientSettings;
   devices: AudioDeviceInventory;
+  audio_error: string | null;
+}
+
+export interface ConnectRequest {
+  host: string;
+  port: number;
+  password: string | null;
+  expected_fingerprint: string | null;
+  save_bookmark: boolean;
+  bookmark_label: string | null;
+}
+
+export type ConnectResult =
+  | { outcome: "connected"; snapshot: ClientSnapshot }
+  | { outcome: "tofu_prompt"; host: string; port: number; fingerprint: string }
+  | {
+      outcome: "tofu_mismatch";
+      host: string;
+      port: number;
+      expected_fingerprint: string;
+      actual_fingerprint: string;
+    };
+
+export interface VoiceTelemetry {
+  local_speaking: boolean;
+  input_level_db: number;
+  speaking_session_ids: number[];
+  rtt_ms: number | null;
+}
+
+export interface ParsedInviteUri {
+  host: string;
+  port: number;
+  fingerprint: string | null;
 }

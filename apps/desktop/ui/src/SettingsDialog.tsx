@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   AudioDeviceInventory,
   ClientSettings,
   DenoiserBackend,
   DenoiserStatus,
+  HotkeyBackendStatus,
   LinuxHotkeyMode,
   OpusFrameDurationMs,
+  ServerBookmark,
   VoiceActivationMode,
 } from "./types";
 
@@ -25,6 +27,7 @@ interface SettingsDialogProps {
   devices: AudioDeviceInventory;
   identityFingerprint: string;
   denoiserStatus: DenoiserStatus;
+  hotkeyStatus: HotkeyBackendStatus;
   onRefreshDevices: () => Promise<void>;
   onSave: (next: ClientSettings) => Promise<void>;
   onClose: () => void;
@@ -35,6 +38,7 @@ export function SettingsDialog({
   devices,
   identityFingerprint,
   denoiserStatus,
+  hotkeyStatus,
   onRefreshDevices,
   onSave,
   onClose,
@@ -42,6 +46,74 @@ export function SettingsDialog({
   const [draft, setDraft] = useState<ClientSettings>(initialSettings);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [saving, setSaving] = useState(false);
+  const [capturingKey, setCapturingKey] = useState(false);
+  const [newBmLabel, setNewBmLabel] = useState("");
+  const [newBmHost, setNewBmHost] = useState("");
+  const [newBmPort, setNewBmPort] = useState(7474);
+
+  useEffect(() => {
+    if (!capturingKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === "Escape") {
+        setCapturingKey(false);
+        return;
+      }
+      setDraft((prev) => ({ ...prev, ptt_hotkey: e.code }));
+      setCapturingKey(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+        setDraft((prev) => ({
+          ...prev,
+          ptt_hotkey: e.button === 3 ? "Mouse4" : "Mouse5",
+        }));
+        setCapturingKey(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [capturingKey]);
+
+  const handleAddBookmark = () => {
+    const host = newBmHost.trim();
+    if (!host) return;
+    const label = newBmLabel.trim() || host;
+    const bm: ServerBookmark = {
+      id: `bm-${Date.now()}`,
+      label,
+      host,
+      port: Number(newBmPort) || 7474,
+      pinned_fingerprint: null,
+    };
+    setDraft((prev) => ({ ...prev, bookmarks: [...prev.bookmarks, bm] }));
+    setNewBmLabel("");
+    setNewBmHost("");
+    setNewBmPort(7474);
+  };
+
+  const handleRemoveBookmark = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      bookmarks: prev.bookmarks.filter((b) => b.id !== id),
+    }));
+  };
+
+  const handleUnpinBookmark = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      bookmarks: prev.bookmarks.map((b) =>
+        b.id === id ? { ...b, pinned_fingerprint: null } : b
+      ),
+    }));
+  };
 
   const setField = <K extends keyof ClientSettings>(
     key: K,
@@ -189,17 +261,70 @@ export function SettingsDialog({
 
                 <div className="settings-group">
                   <h3 className="settings-group-title">Saved Server Bookmarks</h3>
+                  {draft.bookmarks.length === 0 && (
+                    <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>
+                      No saved bookmarks.
+                    </div>
+                  )}
                   {draft.bookmarks.map((bm) => (
-                    <div key={bm.id} className="field-inline" style={{ marginBottom: 4 }}>
-                      <strong>{bm.label}</strong>
-                      <span className="mono">
-                        {bm.host}:{bm.port}
-                      </span>
-                      <span style={{ color: "var(--text-muted)" }}>
-                        {bm.pinned_fingerprint ? "TOFU pinned" : "Unpinned"}
-                      </span>
+                    <div key={bm.id} className="bookmark-row">
+                      <div className="field-inline" style={{ flex: 1 }}>
+                        <strong>{bm.label}</strong>
+                        <span className="mono">
+                          {bm.host}:{bm.port}
+                        </span>
+                        <span style={{ color: "var(--text-muted)" }}>
+                          {bm.pinned_fingerprint ? "TOFU pinned" : "Unpinned"}
+                        </span>
+                      </div>
+                      <div className="aero-toolbar-group">
+                        {bm.pinned_fingerprint && (
+                          <button
+                            type="button"
+                            className="aero-btn"
+                            onClick={() => handleUnpinBookmark(bm.id)}
+                          >
+                            Revoke Pin
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="aero-btn"
+                          onClick={() => handleRemoveBookmark(bm.id)}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ))}
+                  <div className="field-inline" style={{ marginTop: 8 }}>
+                    <input
+                      className="aero-input"
+                      style={{ width: 120 }}
+                      placeholder="Label"
+                      value={newBmLabel}
+                      onChange={(e) => setNewBmLabel(e.target.value)}
+                    />
+                    <input
+                      className="aero-input mono"
+                      style={{ flex: 1 }}
+                      placeholder="Host / IP"
+                      value={newBmHost}
+                      onChange={(e) => setNewBmHost(e.target.value)}
+                    />
+                    <input
+                      type="number"
+                      className="aero-input mono"
+                      style={{ width: 72 }}
+                      min={1}
+                      max={65535}
+                      value={newBmPort}
+                      onChange={(e) => setNewBmPort(Number(e.target.value))}
+                    />
+                    <button type="button" className="aero-btn" onClick={handleAddBookmark}>
+                      Add
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -300,12 +425,22 @@ export function SettingsDialog({
                         <label className="field-label" htmlFor="ptt-key">
                           PTT Keybind
                         </label>
-                        <input
-                          id="ptt-key"
-                          className="aero-input mono"
-                          value={draft.ptt_hotkey}
-                          onChange={(e) => setField("ptt_hotkey", e.target.value)}
-                        />
+                        <div className="field-inline">
+                          <input
+                            id="ptt-key"
+                            className="aero-input mono"
+                            style={{ flex: 1 }}
+                            value={draft.ptt_hotkey}
+                            onChange={(e) => setField("ptt_hotkey", e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className={`aero-btn ${capturingKey ? "is-active" : ""}`}
+                            onClick={() => setCapturingKey((v) => !v)}
+                          >
+                            {capturingKey ? "Press Key / Mouse4-5..." : "Capture Key"}
+                          </button>
+                        </div>
                       </>
                     ) : (
                       <>
@@ -318,7 +453,15 @@ export function SettingsDialog({
                           min={-65}
                           max={-10}
                           value={draft.vad_sensitivity_db}
-                          onChange={(e) => setField("vad_sensitivity_db", Number(e.target.value))}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setDraft((prev) => ({
+                              ...prev,
+                              vad_sensitivity_db: val,
+                              vad_open_threshold_db: val,
+                              vad_close_threshold_db: Math.max(-80, val - 8),
+                            }));
+                          }}
                         />
                       </>
                     )}
@@ -478,6 +621,15 @@ export function SettingsDialog({
               <div className="settings-group">
                 <h3 className="settings-group-title">VAD Hysteresis &amp; Global Hotkeys</h3>
                 <div className="field-grid">
+                  <span className="field-label">Hotkey Backend</span>
+                  <span className="mono">
+                    {hotkeyStatus.kind === "active" && `Active (${hotkeyStatus.backend})`}
+                    {hotkeyStatus.kind === "fallback_window_focus" &&
+                      `Window-Focus Fallback (${hotkeyStatus.reason})`}
+                    {hotkeyStatus.kind === "unavailable" &&
+                      `Unavailable (${hotkeyStatus.reason})`}
+                  </span>
+
                   <label className="field-label" htmlFor="vad-open">
                     VAD Open Threshold (dBFS)
                   </label>

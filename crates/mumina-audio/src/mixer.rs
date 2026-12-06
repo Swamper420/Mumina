@@ -23,6 +23,7 @@ pub struct VoiceMixer {
     jitter_config: JitterBufferConfig,
     soft_limiter: bool,
     senders: HashMap<SessionId, SenderChannel>,
+    sender_overrides: HashMap<SessionId, (f32, bool)>,
 }
 
 impl VoiceMixer {
@@ -37,6 +38,7 @@ impl VoiceMixer {
             jitter_config,
             soft_limiter,
             senders: HashMap::new(),
+            sender_overrides: HashMap::new(),
         }
     }
 
@@ -46,6 +48,11 @@ impl VoiceMixer {
         sender_id: SessionId,
         packet: JitterPacket,
     ) -> Result<(), AudioError> {
+        let override_cfg = self
+            .sender_overrides
+            .get(&sender_id)
+            .copied()
+            .unwrap_or((1.0, false));
         let ch = match self.senders.entry(sender_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -53,8 +60,8 @@ impl VoiceMixer {
                 e.insert(SenderChannel {
                     jitter: JitterBuffer::new(self.jitter_config),
                     decoder,
-                    gain: 1.0,
-                    muted: false,
+                    gain: override_cfg.0,
+                    muted: override_cfg.1,
                     speaking: false,
                     scratch_pcm: vec![0.0; self.frame_samples],
                 })
@@ -69,15 +76,34 @@ impl VoiceMixer {
     }
 
     pub fn set_sender_gain(&mut self, sender_id: SessionId, gain: f32) {
+        let clamped = gain.clamp(0.0, 4.0);
+        let entry = self
+            .sender_overrides
+            .entry(sender_id)
+            .or_insert((1.0, false));
+        entry.0 = clamped;
         if let Some(ch) = self.senders.get_mut(&sender_id) {
-            ch.gain = gain.clamp(0.0, 4.0);
+            ch.gain = clamped;
         }
     }
 
     pub fn set_sender_muted(&mut self, sender_id: SessionId, muted: bool) {
+        let entry = self
+            .sender_overrides
+            .entry(sender_id)
+            .or_insert((1.0, false));
+        entry.1 = muted;
         if let Some(ch) = self.senders.get_mut(&sender_id) {
             ch.muted = muted;
         }
+    }
+
+    pub fn set_soft_limiter(&mut self, enabled: bool) {
+        self.soft_limiter = enabled;
+    }
+
+    pub fn clear(&mut self) {
+        self.senders.clear();
     }
 
     #[must_use]

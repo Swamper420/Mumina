@@ -1,55 +1,258 @@
 import { useEffect, useState } from "react";
-import { getBootstrapState, listAudioDevices, updateSettings } from "./ipc";
+import { ConnectDialog } from "./ConnectDialog";
+import {
+  disconnectServer,
+  getState,
+  joinChannel,
+  listAudioDevices,
+  setDeafen,
+  setManualPtt,
+  setMute,
+  setPeerVolume,
+  subscribeState,
+  subscribeTelemetry,
+  updateSettings,
+} from "./ipc";
 import { SettingsDialog } from "./SettingsDialog";
-import type { ClientBootstrapState, ClientSettings } from "./types";
+import type {
+  ClientSettings,
+  ClientSnapshot,
+  PeerView,
+  VoiceTelemetry,
+} from "./types";
 
-const SAMPLE_CHANNELS = [
-  { id: 1, name: "Lobby", kind: "voice" as const },
-  { id: 2, name: "Gaming", kind: "voice" as const },
-  { id: 3, name: "general-chat", kind: "text" as const },
-];
+function matchesPttEvent(code: string, configured: string): boolean {
+  const norm = configured.trim().toLowerCase();
+  const ev = code.toLowerCase();
+  if (ev === norm) return true;
+  if (norm === "ctrl" && (ev === "controlleft" || ev === "controlright")) return true;
+  if (norm === "alt" && (ev === "altleft" || ev === "altright")) return true;
+  if (norm === "shift" && (ev === "shiftleft" || ev === "shiftright")) return true;
+  return false;
+}
+
+function levelDbToPercent(db: number): number {
+  if (!Number.isFinite(db) || db <= -70) return 0;
+  return Math.max(0, Math.min(100, Math.round(((db + 70) / 70) * 100)));
+}
 
 export function App() {
-  const [bootstrap, setBootstrap] = useState<ClientBootstrapState | null>(null);
-  const [selectedChannelId, setSelectedChannelId] = useState<number>(1);
-  const [muted, setMuted] = useState(false);
-  const [deafened, setDeafened] = useState(false);
+  const [snapshot, setSnapshot] = useState<ClientSnapshot | null>(null);
+  const [telemetry, setTelemetry] = useState<VoiceTelemetry>({
+    local_speaking: false,
+    input_level_db: -100,
+    speaking_session_ids: [],
+    rtt_ms: null,
+  });
+  const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingPeer, setEditingPeer] = useState<PeerView | null>(null);
   const [draftMessage, setDraftMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void getBootstrapState()
-      .then(setBootstrap)
-      .catch((err: unknown) => setError(String(err)));
+    let mounted = true;
+    let unlistenState: (() => void) | undefined;
+    let unlistenTelemetry: (() => void) | undefined;
+
+    void getState()
+      .then((snap) => {
+        if (!mounted) return;
+        setSnapshot(snap);
+        if (snap.current_channel_id !== null) {
+          setSelectedChannelId(snap.current_channel_id);
+        } else if (snap.channels.length > 0) {
+          setSelectedChannelId(snap.channels[0].id);
+        }
+      })
+      .catch((err: unknown) => {
+        if (mounted) setError(String(err));
+      });
+
+    void subscribeState((next) => {
+      if (!mounted) return;
+      setSnapshot(next);
+      if (next.current_channel_id !== null) {
+        setSelectedChannelId(next.current_channel_id);
+      } else if (next.channels.length > 0) {
+        setSelectedChannelId((prev) =>
+          prev !== null && next.channels.some((c) => c.id === prev)
+            ? prev
+            : next.channels[0].id
+        );
+      } else {
+        setSelectedChannelId(null);
+      }
+    }).then((fn) => {
+      if (mounted) unlistenState = fn;
+      else fn();
+    });
+
+    void subscribeTelemetry((next) => {
+      if (mounted) setTelemetry(next);
+    }).then((fn) => {
+      if (mounted) unlistenTelemetry = fn;
+      else fn();
+    });
+
+    return () => {
+      mounted = false;
+      unlistenState?.();
+      unlistenTelemetry?.();
+    };
   }, []);
 
+  // Window-focus PTT listener (works reliably alongside global evdev/Win32 backend).
+  useEffect(() => {
+    if (!snapshot) return;
+    if (
+      snapshot.connection.status !== "connected" ||
+      snapshot.current_channel_id === null ||
+      snapshot.settings.voice_mode !== "push_to_talk" ||
+      connectOpen ||
+      settingsOpen
+    ) {
+      return;
+    }
+
+    const keybind = snapshot.settings.ptt_hotkey;
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || isEditableTarget(e.target)) return;
+      if (matchesPttEvent(e.code, keybind)) {
+        void setManualPtt(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (matchesPttEvent(e.code, keybind)) {
+        void setManualPtt(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (
+        (keybind === "Mouse4" && e.button === 3) ||
+        (keybind === "Mouse5" && e.button === 4)
+      ) {
+        void setManualPtt(true);
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (
+        (keybind === "Mouse4" && e.button === 3) ||
+        (keybind === "Mouse5" && e.button === 4)
+      ) {
+        void setManualPtt(false);
+      }
+    };
+    const onBlur = () => {
+      void setManualPtt(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("blur", onBlur);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("blur", onBlur);
+      void setManualPtt(false);
+    };
+  }, [
+    snapshot?.connection.status,
+    snapshot?.current_channel_id,
+    snapshot?.settings.voice_mode,
+    snapshot?.settings.ptt_hotkey,
+    connectOpen,
+    settingsOpen,
+  ]);
+
   const handleSaveSettings = async (next: ClientSettings) => {
-    const saved = await updateSettings(next);
-    const refreshed = await getBootstrapState();
-    setBootstrap({ ...refreshed, settings: saved });
+    const updated = await updateSettings(next);
+    setSnapshot(updated);
   };
 
   const handleRefreshDevices = async () => {
     const devices = await listAudioDevices();
-    setBootstrap((prev) => (prev ? { ...prev, devices } : prev));
+    setSnapshot((prev) => (prev ? { ...prev, devices } : prev));
+  };
+
+  const handleJoinChannel = async (channelId: number) => {
+    setError(null);
+    try {
+      const next = await joinChannel(channelId);
+      setSnapshot(next);
+      setSelectedChannelId(channelId);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleLeaveVoice = async () => {
+    setError(null);
+    try {
+      const next = await joinChannel(null);
+      setSnapshot(next);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setError(null);
+    const next = await disconnectServer();
+    setSnapshot(next);
+    setEditingPeer(null);
+  };
+
+  const handleToggleMute = async () => {
+    if (!snapshot) return;
+    setError(null);
+    try {
+      const next = await setMute(!snapshot.self_muted);
+      setSnapshot(next);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleToggleDeafen = async () => {
+    if (!snapshot) return;
+    setError(null);
+    try {
+      const next = await setDeafen(!snapshot.self_deafened);
+      setSnapshot(next);
+    } catch (err) {
+      setError(String(err));
+    }
   };
 
   const denoiserLabel = () => {
-    if (!bootstrap) return "Loading...";
-    switch (bootstrap.denoiser_status.kind) {
+    if (!snapshot) return "Loading...";
+    switch (snapshot.denoiser_status.kind) {
       case "bypassed":
         return "Denoiser: Bypass";
       case "dpdf_net_active":
-        return `DPDFNet: ${bootstrap.denoiser_status.model}`;
+        return `DPDFNet: ${snapshot.denoiser_status.model}`;
       case "model_missing":
-        return "DPDFNet: Weights Not Installed";
+        return "DPDFNet: Weights Missing";
     }
   };
 
   const denoiserLedClass = () => {
-    if (!bootstrap) return "led-offline";
-    switch (bootstrap.denoiser_status.kind) {
+    if (!snapshot) return "led-offline";
+    switch (snapshot.denoiser_status.kind) {
       case "dpdf_net_active":
         return "led-online";
       case "model_missing":
@@ -59,8 +262,24 @@ export function App() {
     }
   };
 
+  const isConnected = snapshot?.connection.status === "connected";
+  const rttDisplay =
+    telemetry.rtt_ms ??
+    (snapshot?.connection.status === "connected" ? snapshot.connection.rtt_ms : null);
+
   const selectedChannel =
-    SAMPLE_CHANNELS.find((c) => c.id === selectedChannelId) ?? SAMPLE_CHANNELS[0];
+    snapshot?.channels.find((c) => c.id === selectedChannelId) ??
+    snapshot?.channels[0] ??
+    null;
+
+  const isPeerSpeaking = (peer: PeerView): boolean => {
+    if (peer.session_id === snapshot?.session_id) {
+      return telemetry.local_speaking || peer.speaking;
+    }
+    return telemetry.speaking_session_ids.includes(peer.session_id) || peer.speaking;
+  };
+
+  const inputPct = levelDbToPercent(telemetry.input_level_db);
 
   return (
     <div className="aero-shell">
@@ -68,8 +287,12 @@ export function App() {
         <div className="aero-toolbar-group">
           <span className="aero-brand">Mumina</span>
           <span className="aero-pill">
-            <span className="led led-offline" />
-            Disconnected
+            <span className={`led ${isConnected ? "led-online" : "led-offline"}`} />
+            {isConnected
+              ? `${snapshot?.server_name ?? "Connected"}${
+                  rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
+                }`
+              : "Disconnected"}
           </span>
           <span className="aero-pill">
             <span className={`led ${denoiserLedClass()}`} />
@@ -78,14 +301,29 @@ export function App() {
         </div>
 
         <div className="aero-toolbar-group">
-          <button type="button" className="aero-btn aero-btn-primary" disabled>
-            Connect (Milestone 2)
-          </button>
+          {isConnected ? (
+            <button
+              type="button"
+              className="aero-btn"
+              onClick={() => void handleDisconnect()}
+            >
+              Disconnect
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="aero-btn aero-btn-primary"
+              onClick={() => setConnectOpen(true)}
+              disabled={!snapshot}
+            >
+              Connect...
+            </button>
+          )}
           <button
             type="button"
             className="aero-btn"
             onClick={() => setSettingsOpen(true)}
-            disabled={!bootstrap}
+            disabled={!snapshot}
           >
             Settings...
           </button>
@@ -94,72 +332,245 @@ export function App() {
 
       <main className="aero-main">
         <aside className="aero-sidebar">
-          <div className="aero-section-header">Channels</div>
+          <div className="aero-section-header">
+            {isConnected ? `Channels (${snapshot?.peers.length ?? 0} online)` : "Channels"}
+          </div>
+
           <div className="channel-tree">
-            {SAMPLE_CHANNELS.map((ch) => (
-              <div key={ch.id}>
+            {!isConnected && (
+              <div className="sidebar-empty">
+                Not connected. Click <strong>Connect...</strong> to join a Mumina server.
+              </div>
+            )}
+
+            {isConnected &&
+              snapshot?.channels.map((ch) => {
+                const peersInChannel = snapshot.peers.filter(
+                  (p) => p.channel_id === ch.id
+                );
+                const isJoined = snapshot.current_channel_id === ch.id;
+                return (
+                  <div key={ch.id}>
+                    <div
+                      className={`channel-row ${
+                        selectedChannelId === ch.id ? "is-selected" : ""
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        className="channel-item"
+                        onClick={() => setSelectedChannelId(ch.id)}
+                        onDoubleClick={() => void handleJoinChannel(ch.id)}
+                        title={ch.description || "Double-click to join voice channel"}
+                      >
+                        <span>{isJoined ? "[*]" : "[V]"}</span>
+                        <span style={{ flex: 1 }}>{ch.name}</span>
+                      </button>
+                      {!isJoined && (
+                        <button
+                          type="button"
+                          className="aero-btn aero-btn-xs"
+                          onClick={() => void handleJoinChannel(ch.id)}
+                        >
+                          Join
+                        </button>
+                      )}
+                    </div>
+
+                    {peersInChannel.length > 0 && (
+                      <div className="channel-peers">
+                        {peersInChannel.map((peer) => {
+                          const isSelf = peer.session_id === snapshot.session_id;
+                          const speaking = isPeerSpeaking(peer);
+                          return (
+                            <div
+                              key={peer.session_id}
+                              className={`peer-row ${
+                                !isSelf ? "is-clickable" : ""
+                              }`}
+                              onClick={() => {
+                                if (!isSelf) setEditingPeer(peer);
+                              }}
+                              title={
+                                isSelf
+                                  ? `Fingerprint: ${peer.pubkey_fingerprint}`
+                                  : `Click to adjust local volume (${peer.pubkey_fingerprint})`
+                              }
+                            >
+                              <span
+                                className={`led ${
+                                  speaking ? "led-online" : "led-offline"
+                                }`}
+                              />
+                              <span style={{ flex: 1 }}>
+                                {peer.nickname}
+                                {isSelf ? " (you)" : ""}
+                              </span>
+                              <span className="peer-badges mono">
+                                {peer.is_admin ? "[A]" : ""}
+                                {peer.server_muted ? "[SM]" : ""}
+                                {peer.self_muted ? "[M]" : ""}
+                                {peer.self_deafened ? "[D]" : ""}
+                                {peer.local_muted ? "[LM]" : ""}
+                                {!isSelf && peer.local_volume_pct !== 100
+                                  ? ` ${peer.local_volume_pct}%`
+                                  : ""}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+            {isConnected &&
+              snapshot &&
+              snapshot.peers.some((p) => p.channel_id === null) && (
+                <div className="lobby-unassigned">
+                  <div className="lobby-unassigned-title">In Lobby (No Voice)</div>
+                  {snapshot.peers
+                    .filter((p) => p.channel_id === null)
+                    .map((peer) => (
+                      <div key={peer.session_id} className="peer-row">
+                        <span className="led led-offline" />
+                        <span>
+                          {peer.nickname}
+                          {peer.session_id === snapshot.session_id ? " (you)" : ""}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+          </div>
+
+          {editingPeer && (
+            <div className="peer-volume-panel">
+              <div className="peer-volume-head">
+                <strong>{editingPeer.nickname}</strong>
                 <button
                   type="button"
-                  className={`channel-item ${selectedChannelId === ch.id ? "is-selected" : ""}`}
-                  onClick={() => setSelectedChannelId(ch.id)}
+                  className="aero-btn aero-btn-xs"
+                  onClick={() => setEditingPeer(null)}
                 >
-                  <span>{ch.kind === "voice" ? "[V]" : "#"}</span>
-                  <span>{ch.name}</span>
+                  X
                 </button>
-                {ch.id === 1 && (
-                  <div className="channel-peers">
-                    <div className="peer-row">
-                      <span className="led led-offline" />
-                      <span>{bootstrap?.settings.nickname ?? "Guest"} (local)</span>
-                    </div>
-                  </div>
-                )}
               </div>
-            ))}
-          </div>
+              <div className="voice-meta">
+                <span>Local Volume</span>
+                <span className="mono">{editingPeer.local_volume_pct}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={editingPeer.local_volume_pct}
+                onChange={(e) => {
+                  const vol = Number(e.target.value);
+                  const updated = { ...editingPeer, local_volume_pct: vol };
+                  setEditingPeer(updated);
+                  void setPeerVolume(
+                    editingPeer.session_id,
+                    vol,
+                    editingPeer.local_muted
+                  ).then(setSnapshot);
+                }}
+              />
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={editingPeer.local_muted}
+                  onChange={(e) => {
+                    const lm = e.target.checked;
+                    const updated = { ...editingPeer, local_muted: lm };
+                    setEditingPeer(updated);
+                    void setPeerVolume(
+                      editingPeer.session_id,
+                      editingPeer.local_volume_pct,
+                      lm
+                    ).then(setSnapshot);
+                  }}
+                />
+                Mute locally
+              </label>
+            </div>
+          )}
 
           <div className="voice-dock">
             <div className="voice-meta">
               <span>
-                Mode:{" "}
-                {bootstrap?.settings.voice_mode === "voice_activity" ? "VAD" : "Push-to-Talk"}
+                {snapshot?.settings.voice_mode === "voice_activity"
+                  ? "Mode: VAD"
+                  : "Mode: PTT"}
               </span>
               <span className="mono">
-                {bootstrap?.settings.voice_mode === "push_to_talk"
-                  ? bootstrap.settings.ptt_hotkey
-                  : `${bootstrap?.settings.vad_sensitivity_db ?? -38} dB`}
+                {snapshot?.settings.voice_mode === "push_to_talk"
+                  ? snapshot.settings.ptt_hotkey
+                  : `${snapshot?.settings.vad_open_threshold_db ?? -36} dB`}
               </span>
             </div>
+
+            <div className="input-meter" title={`Mic level: ${telemetry.input_level_db.toFixed(1)} dBFS`}>
+              <div
+                className={`input-meter-fill ${
+                  telemetry.local_speaking ? "is-speaking" : ""
+                }`}
+                style={{ width: `${inputPct}%` }}
+              />
+            </div>
+
+            {snapshot?.audio_error && (
+              <div className="voice-audio-warn">{snapshot.audio_error}</div>
+            )}
+
             <div className="voice-dock-row">
               <button
                 type="button"
-                className={`aero-btn aero-btn-danger ${muted ? "is-active" : ""}`}
-                onClick={() => setMuted((m) => !m)}
+                className={`aero-btn aero-btn-danger ${
+                  snapshot?.self_muted ? "is-active" : ""
+                }`}
+                disabled={!isConnected}
+                onClick={() => void handleToggleMute()}
               >
-                {muted ? "Unmute" : "Mute"}
+                {snapshot?.self_muted ? "Unmute" : "Mute"}
               </button>
               <button
                 type="button"
-                className={`aero-btn aero-btn-danger ${deafened ? "is-active" : ""}`}
-                onClick={() => setDeafened((d) => !d)}
+                className={`aero-btn aero-btn-danger ${
+                  snapshot?.self_deafened ? "is-active" : ""
+                }`}
+                disabled={!isConnected}
+                onClick={() => void handleToggleDeafen()}
               >
-                {deafened ? "Undeafen" : "Deafen"}
+                {snapshot?.self_deafened ? "Undeafen" : "Deafen"}
               </button>
             </div>
+
+            {isConnected && snapshot?.current_channel_id !== null && (
+              <button
+                type="button"
+                className="aero-btn"
+                onClick={() => void handleLeaveVoice()}
+              >
+                Leave Voice
+              </button>
+            )}
           </div>
         </aside>
 
         <section className="chat-pane">
           <div className="aero-section-header">
-            {selectedChannel.kind === "voice" ? "[Voice & Text] " : "# "}
-            {selectedChannel.name}
+            {selectedChannel
+              ? `[Voice & Text] ${selectedChannel.name}`
+              : "Mumina Voice Workspace"}
           </div>
 
           <div className="chat-messages">
             {error && (
               <div className="chat-msg">
                 <div className="chat-msg-head">
-                  <span className="chat-author">System Error</span>
+                  <span className="chat-author">Error</span>
                 </div>
                 <div className="chat-body">{error}</div>
               </div>
@@ -167,15 +578,24 @@ export function App() {
             <div className="chat-msg">
               <div className="chat-msg-head">
                 <span className="chat-author">System</span>
-                <span className="chat-time">Milestone 0 Shell</span>
+                <span className="chat-time">Milestone 2 — Desktop Voice MVP</span>
               </div>
               <div className="chat-body">
-                Mumina desktop shell booted cleanly (Windows 7 Aero, zero animations). Open{" "}
-                <strong>Settings...</strong> to configure audio devices, PTT/VAD, and toggle{" "}
-                <strong>Advanced Mode</strong> for exhaustive DSP, DPDFNet, Opus, and QUIC
-                controls.
+                {isConnected
+                  ? `Connected to ${snapshot?.server_name ?? "server"} as ${
+                      snapshot?.settings.nickname ?? "Guest"
+                    }. Double-click a channel or click Join to start live voice.`
+                  : "Click Connect... to authenticate over QUIC (TLS 1.3 + TOFU pinning) and join a voice channel."}
               </div>
             </div>
+            {snapshot?.hotkey_status.kind === "fallback_window_focus" && (
+              <div className="chat-msg">
+                <div className="chat-msg-head">
+                  <span className="chat-author">Hotkey Status</span>
+                </div>
+                <div className="chat-body">{snapshot.hotkey_status.reason}</div>
+              </div>
+            )}
           </div>
 
           <form
@@ -187,7 +607,11 @@ export function App() {
           >
             <input
               className="aero-input"
-              placeholder={`Message #${selectedChannel.name} (encrypted chat arrives in Milestone 4)...`}
+              placeholder={
+                selectedChannel
+                  ? `Message #${selectedChannel.name} (persistent encrypted chat arrives in Milestone 4)...`
+                  : "Connect to a server (persistent encrypted chat arrives in Milestone 4)..."
+              }
               value={draftMessage}
               onChange={(e) => setDraftMessage(e.target.value)}
             />
@@ -201,19 +625,31 @@ export function App() {
       <footer className="aero-statusbar">
         <span>
           Identity:{" "}
-          <span className="mono">{bootstrap?.identity_fingerprint ?? "initializing..."}</span>
+          <span className="mono">
+            {snapshot?.identity_fingerprint ?? "initializing..."}
+          </span>
         </span>
         <span>
-          Mumina v{bootstrap?.app_version ?? "0.1.0"} | Transport: QUIC/TLS 1.3 | Animations: Off
+          Mumina v{snapshot?.app_version ?? "0.1.0"} | Transport: QUIC/TLS 1.3 |
+          Animations: Off
         </span>
       </footer>
 
-      {settingsOpen && bootstrap && (
+      {connectOpen && snapshot && (
+        <ConnectDialog
+          bookmarks={snapshot.settings.bookmarks}
+          onConnected={(next) => setSnapshot(next)}
+          onClose={() => setConnectOpen(false)}
+        />
+      )}
+
+      {settingsOpen && snapshot && (
         <SettingsDialog
-          initialSettings={bootstrap.settings}
-          devices={bootstrap.devices}
-          identityFingerprint={bootstrap.identity_fingerprint}
-          denoiserStatus={bootstrap.denoiser_status}
+          initialSettings={snapshot.settings}
+          devices={snapshot.devices}
+          identityFingerprint={snapshot.identity_fingerprint}
+          denoiserStatus={snapshot.denoiser_status}
+          hotkeyStatus={snapshot.hotkey_status}
           onRefreshDevices={handleRefreshDevices}
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}

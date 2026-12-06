@@ -1,0 +1,249 @@
+//! End-to-end Milestone 2 integration test for `ClientController`:
+//! - Real QUIC server + TOFU first-use prompt, mismatch rejection, and bookmark persistence
+//! - Two controllers connecting, joining channels, verifying peer rosters, mute/deafen,
+//!   per-peer local volume overrides, live settings updates, PTT state, and clean disconnect.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use mumina_client_core::{
+    ClientController, ConnectRequest, ConnectResult, ConnectionState, ControllerEvent,
+    parse_invite_uri,
+};
+use mumina_crypto::{format_cert_fingerprint, hash_password};
+use mumina_net::generate_self_signed_cert;
+use mumina_server::{MuminaServer, ServerConfig};
+use tokio::sync::watch;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("mumina-ctrl-mvp-{tag}-{}", std::process::id()))
+}
+
+#[tokio::test]
+async fn controller_tofu_lifecycle_channel_roster_and_controls() {
+    let password = "mvp-secret-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let expected_fp_str = format_cert_fingerprint(&cert.fingerprint_sha256);
+
+    let srv_dir = temp_dir("server");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server_addr = server.local_addr().expect("local_addr");
+    let port = server_addr.port();
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let dir_a = temp_dir("alice");
+    let dir_b = temp_dir("bob");
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+
+    let alice = ClientController::open_in_dir(&dir_a).expect("open alice");
+    let mut alice_settings = alice.settings().await;
+    alice_settings.nickname = "Alice".to_string();
+    alice
+        .update_settings(alice_settings)
+        .await
+        .expect("update alice settings");
+
+    let bob = ClientController::open_in_dir(&dir_b).expect("open bob");
+    let mut bob_settings = bob.settings().await;
+    bob_settings.nickname = "Bob".to_string();
+    bob.update_settings(bob_settings)
+        .await
+        .expect("update bob settings");
+
+    // 1. Unpinned first connect yields TofuPrompt without sending credentials.
+    let first_attempt = alice
+        .connect(ConnectRequest {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: None,
+            save_bookmark: true,
+            bookmark_label: Some("Loopback".to_string()),
+        })
+        .await
+        .expect("probe attempt");
+
+    match first_attempt {
+        ConnectResult::TofuPrompt {
+            host,
+            port: p,
+            fingerprint,
+        } => {
+            assert_eq!(host, "127.0.0.1");
+            assert_eq!(p, port);
+            assert_eq!(fingerprint, expected_fp_str);
+        }
+        other => panic!("expected TofuPrompt, got {other:?}"),
+    }
+
+    // 2. Wrong pinned fingerprint yields TofuMismatch.
+    let wrong_fp = format_cert_fingerprint(&[0x55; 32]);
+    let mismatch = alice
+        .connect(ConnectRequest {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: Some(wrong_fp.clone()),
+            save_bookmark: false,
+            bookmark_label: None,
+        })
+        .await
+        .expect("mismatch attempt");
+
+    match mismatch {
+        ConnectResult::TofuMismatch {
+            expected_fingerprint,
+            actual_fingerprint,
+            ..
+        } => {
+            assert_eq!(expected_fingerprint, wrong_fp);
+            assert_eq!(actual_fingerprint, expected_fp_str);
+        }
+        other => panic!("expected TofuMismatch, got {other:?}"),
+    }
+
+    // 3. Trust & pin certificate, connect, and verify bookmark persistence.
+    let connected_a = alice
+        .connect(ConnectRequest {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: Some(expected_fp_str.clone()),
+            save_bookmark: true,
+            bookmark_label: Some("Loopback".to_string()),
+        })
+        .await
+        .expect("alice connect");
+    let snap_a = match connected_a {
+        ConnectResult::Connected { snapshot } => snapshot,
+        other => panic!("expected Connected, got {other:?}"),
+    };
+    assert!(matches!(
+        snap_a.connection,
+        ConnectionState::Connected { .. }
+    ));
+    assert!(!snap_a.channels.is_empty());
+    assert!(snap_a.settings.bookmarks.iter().any(|b| {
+        b.host == "127.0.0.1"
+            && b.port == port
+            && b.pinned_fingerprint.as_deref() == Some(expected_fp_str.as_str())
+    }));
+
+    // 4. Reconnect Alice with expected_fingerprint: None -> succeeds via saved bookmark pin!
+    alice.disconnect().await;
+    let reconnected_a = alice
+        .connect(ConnectRequest {
+            host: "127.0.0.1".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: None,
+            save_bookmark: false,
+            bookmark_label: None,
+        })
+        .await
+        .expect("alice reconnect with saved pin");
+    assert!(matches!(reconnected_a, ConnectResult::Connected { .. }));
+
+    // 5. Connect Bob using invite URI parser.
+    let invite = format!("mumina://127.0.0.1:{port}#{expected_fp_str}");
+    let parsed = parse_invite_uri(&invite).expect("parse invite");
+    let connected_b = bob
+        .connect(ConnectRequest {
+            host: parsed.host,
+            port: parsed.port,
+            password: Some(password.to_string()),
+            expected_fingerprint: parsed.fingerprint,
+            save_bookmark: false,
+            bookmark_label: None,
+        })
+        .await
+        .expect("bob connect");
+    assert!(matches!(connected_b, ConnectResult::Connected { .. }));
+
+    // 6. Both join channel 1 (Lobby) and verify peer roster + controls.
+    let mut alice_events = alice.subscribe_events();
+    alice.join_channel(Some(1)).await.expect("alice join 1");
+    bob.join_channel(Some(1)).await.expect("bob join 1");
+
+    let bob_sid = bob.snapshot().await.session_id.expect("bob session id");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let snap = alice.snapshot().await;
+            let both_in_1 = snap
+                .peers
+                .iter()
+                .any(|p| p.nickname == "Alice" && p.channel_id == Some(1))
+                && snap
+                    .peers
+                    .iter()
+                    .any(|p| p.nickname == "Bob" && p.channel_id == Some(1));
+            if both_in_1 {
+                break;
+            }
+            let _ = alice_events.recv().await;
+        }
+    })
+    .await
+    .expect("both peers visible in channel 1");
+
+    // Test mute/deafen state propagation + per-peer local volume override + manual PTT.
+    let muted_snap = bob.set_mute(true).await.expect("bob mute");
+    assert!(muted_snap.self_muted);
+    let deaf_snap = bob.set_deafen(true).await.expect("bob deafen");
+    assert!(deaf_snap.self_deafened);
+    assert!(deaf_snap.self_muted);
+
+    let vol_snap = alice
+        .set_peer_volume(bob_sid, 150, true)
+        .await
+        .expect("set peer volume");
+    let bob_view = vol_snap
+        .peers
+        .iter()
+        .find(|p| p.session_id == bob_sid)
+        .expect("bob in peers");
+    assert_eq!(bob_view.local_volume_pct, 150);
+    assert!(bob_view.local_muted);
+
+    alice.set_manual_ptt(true).await;
+    alice.set_manual_ptt(false).await;
+
+    // Verify controller emits StateChanged events on disconnect.
+    let disc_snap = alice.disconnect().await;
+    assert_eq!(disc_snap.connection, ConnectionState::Disconnected);
+    assert!(disc_snap.peers.is_empty());
+    bob.disconnect().await;
+
+    // Drain at least one StateChanged event to verify broadcast channel.
+    let mut saw_state_event = false;
+    while let Ok(evt) = alice_events.try_recv() {
+        if matches!(evt, ControllerEvent::StateChanged(_)) {
+            saw_state_event = true;
+            break;
+        }
+    }
+    assert!(saw_state_event);
+
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}

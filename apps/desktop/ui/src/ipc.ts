@@ -1,8 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AudioDeviceInventory,
-  ClientBootstrapState,
   ClientSettings,
+  ClientSnapshot,
+  ConnectRequest,
+  ConnectResult,
+  ParsedInviteUri,
+  VoiceTelemetry,
 } from "./types";
 
 function isTauriRuntime(): boolean {
@@ -62,33 +67,45 @@ const FALLBACK_SETTINGS: ClientSettings = {
   log_level: "info",
 };
 
-let browserPreviewSettings: ClientSettings = { ...FALLBACK_SETTINGS };
+let browserPreviewSnapshot: ClientSnapshot = {
+  app_version: "0.1.0-preview",
+  identity_fingerprint: "preview-no-tauri-runtime",
+  connection: { status: "disconnected" },
+  session_id: null,
+  server_name: null,
+  current_channel_id: null,
+  channels: [],
+  peers: [],
+  self_muted: false,
+  self_deafened: false,
+  denoiser_status: {
+    kind: "model_missing",
+    expected_path: "~/.config/mumina/models/dpdfnet2_48khz_hr.onnx",
+  },
+  hotkey_status: {
+    kind: "fallback_window_focus",
+    reason: "Browser preview mode",
+  },
+  settings: { ...FALLBACK_SETTINGS },
+  devices: { inputs: [], outputs: [] },
+  audio_error: null,
+};
 
-export async function getBootstrapState(): Promise<ClientBootstrapState> {
+export async function getState(): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<ClientBootstrapState>("get_bootstrap_state");
+    return invoke<ClientSnapshot>("get_state");
   }
-  return {
-    app_version: "0.1.0-preview",
-    identity_fingerprint: "preview-no-tauri-runtime",
-    connection: { status: "disconnected" },
-    denoiser_status: {
-      kind: "model_missing",
-      expected_path: "~/.config/mumina/models/dpdfnet2_48khz_hr.onnx",
-    },
-    settings: browserPreviewSettings,
-    devices: { inputs: [], outputs: [] },
-  };
+  return browserPreviewSnapshot;
 }
 
 export async function updateSettings(
   settings: ClientSettings
-): Promise<ClientSettings> {
+): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<ClientSettings>("update_settings", { settings });
+    return invoke<ClientSnapshot>("update_settings", { settings });
   }
-  browserPreviewSettings = { ...settings };
-  return browserPreviewSettings;
+  browserPreviewSnapshot = { ...browserPreviewSnapshot, settings: { ...settings } };
+  return browserPreviewSnapshot;
 }
 
 export async function listAudioDevices(): Promise<AudioDeviceInventory> {
@@ -96,4 +113,106 @@ export async function listAudioDevices(): Promise<AudioDeviceInventory> {
     return invoke<AudioDeviceInventory>("list_devices");
   }
   return { inputs: [], outputs: [] };
+}
+
+export async function connectServer(
+  request: ConnectRequest
+): Promise<ConnectResult> {
+  if (isTauriRuntime()) {
+    return invoke<ConnectResult>("connect_server", { request });
+  }
+  throw new Error("Tauri runtime required to establish QUIC connections");
+}
+
+export async function disconnectServer(): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("disconnect_server");
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function joinChannel(
+  channelId: number | null
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("join_channel", { channelId });
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function setMute(muted: boolean): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("set_mute", { muted });
+  }
+  browserPreviewSnapshot = { ...browserPreviewSnapshot, self_muted: muted };
+  return browserPreviewSnapshot;
+}
+
+export async function setDeafen(deafened: boolean): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("set_deafen", { deafened });
+  }
+  browserPreviewSnapshot = {
+    ...browserPreviewSnapshot,
+    self_deafened: deafened,
+    self_muted: deafened ? true : browserPreviewSnapshot.self_muted,
+  };
+  return browserPreviewSnapshot;
+}
+
+export async function setPeerVolume(
+  sessionId: number,
+  volumePct: number,
+  localMuted: boolean
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("set_peer_volume", {
+      sessionId,
+      volumePct,
+      localMuted,
+    });
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function setManualPtt(pressed: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("set_manual_ptt", { pressed });
+  }
+}
+
+export async function parseInviteUri(uri: string): Promise<ParsedInviteUri> {
+  if (isTauriRuntime()) {
+    return invoke<ParsedInviteUri>("parse_invite_uri", { uri });
+  }
+  const stripped = uri.trim().replace(/^mumina:\/\//, "");
+  const [authority, fragment] = stripped.split("#", 2);
+  const [host, portStr] = authority.split(":", 2);
+  return {
+    host: host || "127.0.0.1",
+    port: portStr ? Number(portStr) : 7474,
+    fingerprint: fragment || null,
+  };
+}
+
+export async function subscribeState(
+  handler: (snapshot: ClientSnapshot) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ClientSnapshot>("mumina://state", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeTelemetry(
+  handler: (telemetry: VoiceTelemetry) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<VoiceTelemetry>("mumina://telemetry", (event) => {
+    handler(event.payload);
+  });
 }

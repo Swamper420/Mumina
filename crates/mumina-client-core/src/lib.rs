@@ -3,6 +3,8 @@
 //! All client state, settings persistence, identity management, audio control, and QUIC
 //! session orchestration live here so they can be integration-tested without Tauri/GUI.
 
+pub mod controller;
+pub mod hotkeys;
 pub mod session;
 pub mod settings;
 
@@ -14,6 +16,11 @@ use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use controller::{
+    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
+    ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
+};
+pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use session::{ClientSession, ConnectParams, SessionEvent};
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
@@ -42,6 +49,14 @@ pub enum ClientError {
     ChannelClosed,
     #[error("could not resolve OS application config directory")]
     MissingConfigDir,
+    #[error("invalid server address or invite URI: {0}")]
+    InvalidAddress(String),
+    #[error("audio error: {0}")]
+    Audio(#[from] mumina_audio::AudioError),
+    #[error("not connected to a server")]
+    NotConnected,
+    #[error("invalid parameter: {0}")]
+    InvalidInput(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +114,20 @@ impl ClientEngine {
     #[must_use]
     pub fn settings(&self) -> &ClientSettings {
         &self.settings
+    }
+
+    #[must_use]
+    pub fn identity_secret_bytes(&self) -> [u8; 32] {
+        self.identity.secret_bytes()
+    }
+
+    #[must_use]
+    pub fn connection(&self) -> &ConnectionState {
+        &self.connection
+    }
+
+    pub fn set_connection(&mut self, connection: ConnectionState) {
+        self.connection = connection;
     }
 
     /// Sanitize, store, and persist updated settings.

@@ -4,7 +4,7 @@ use bytes::Bytes;
 use mumina_protocol::VoiceFlags;
 
 use crate::opus_codec::OpusEncoder;
-use crate::{AudioError, DPDFNET_HOP_SAMPLES, Denoiser, VadGate};
+use crate::{AudioError, DPDFNET_HOP_SAMPLES, Denoiser, VadGate, compute_rms_db};
 
 /// Encoded Opus packet produced by `CaptureProcessor` ready for QUIC datagram transmission.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,14 @@ pub struct EncodedVoiceFrame {
     pub seq: u32,
     pub timestamp: u32,
     pub opus_payload: Bytes,
+}
+
+/// Output of processing one capture frame including live telemetry metrics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureFrameOutcome {
+    pub encoded: Option<EncodedVoiceFrame>,
+    pub rms_db: f32,
+    pub speaking: bool,
 }
 
 /// Stateful capture DSP chain operating at 48 kHz mono.
@@ -59,6 +67,11 @@ impl CaptureProcessor {
         self.input_gain = gain.clamp(0.0, 4.0);
     }
 
+    pub fn update_vad(&mut self, open_db: f32, close_db: f32, hold_ms: u32) {
+        self.vad
+            .reconfigure(open_db, close_db, hold_ms, self.encoder.frame_ms());
+    }
+
     /// Process one 48 kHz mono PCM frame (`frame_samples()` long).
     ///
     /// - Pass `ptt_active = Some(true/false)` in Push-to-Talk mode.
@@ -68,6 +81,17 @@ impl CaptureProcessor {
         pcm_48k_mono: &[f32],
         ptt_active: Option<bool>,
     ) -> Result<Option<EncodedVoiceFrame>, AudioError> {
+        Ok(self
+            .process_frame_with_metrics(pcm_48k_mono, ptt_active)?
+            .encoded)
+    }
+
+    /// Process one 48 kHz mono PCM frame and return encoded frame + live RMS dB & speaking gate state.
+    pub fn process_frame_with_metrics(
+        &mut self,
+        pcm_48k_mono: &[f32],
+        ptt_active: Option<bool>,
+    ) -> Result<CaptureFrameOutcome, AudioError> {
         let frame_samples = self.encoder.frame_samples();
         if pcm_48k_mono.len() != frame_samples {
             return Err(AudioError::InvalidFrameLength {
@@ -86,17 +110,14 @@ impl CaptureProcessor {
             self.denoiser.process_frame(chunk)?;
         }
 
-        let speaking = match ptt_active {
+        let (speaking, rms_db) = match ptt_active {
             Some(active) => {
                 if !active {
                     self.vad.reset();
                 }
-                active
+                (active, compute_rms_db(&self.scratch_pcm))
             }
-            None => {
-                let (open, _rms_db) = self.vad.process_frame(&self.scratch_pcm);
-                open
-            }
+            None => self.vad.process_frame(&self.scratch_pcm),
         };
 
         let timestamp = self.timestamp;
@@ -110,12 +131,16 @@ impl CaptureProcessor {
             self.seq = self.seq.wrapping_add(1);
             self.was_speaking = true;
 
-            Ok(Some(EncodedVoiceFrame {
-                flags: VoiceFlags::NONE,
-                seq,
-                timestamp,
-                opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
-            }))
+            Ok(CaptureFrameOutcome {
+                encoded: Some(EncodedVoiceFrame {
+                    flags: VoiceFlags::NONE,
+                    seq,
+                    timestamp,
+                    opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
+                }),
+                rms_db,
+                speaking: true,
+            })
         } else if self.was_speaking {
             let encoded_len = self
                 .encoder
@@ -124,14 +149,22 @@ impl CaptureProcessor {
             self.seq = self.seq.wrapping_add(1);
             self.was_speaking = false;
 
-            Ok(Some(EncodedVoiceFrame {
-                flags: VoiceFlags::END_OF_STREAM,
-                seq,
-                timestamp,
-                opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
-            }))
+            Ok(CaptureFrameOutcome {
+                encoded: Some(EncodedVoiceFrame {
+                    flags: VoiceFlags::END_OF_STREAM,
+                    seq,
+                    timestamp,
+                    opus_payload: Bytes::copy_from_slice(&self.scratch_opus[..encoded_len]),
+                }),
+                rms_db,
+                speaking: false,
+            })
         } else {
-            Ok(None)
+            Ok(CaptureFrameOutcome {
+                encoded: None,
+                rms_db,
+                speaking: false,
+            })
         }
     }
 

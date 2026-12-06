@@ -2596,6 +2596,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "directories",
+ "hex",
  "mumina-audio",
  "mumina-crypto",
  "mumina-net",
@@ -2605,6 +2606,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]
@@ -2630,6 +2632,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]

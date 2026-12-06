@@ -1,0 +1,1037 @@
+//! High-level headless client controller orchestrating QUIC sessions, TOFU pinning,
+//! live `AudioEngine` lifecycle, PTT hotkeys, and typed UI state/telemetry snapshots.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::time::Duration;
+
+use mumina_audio::{
+    AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserStatus, EncodedVoiceFrame,
+    JitterBufferConfig, JitterPacket, LiveAudioParams, OpusConfig, OpusFrameDuration,
+    list_audio_devices,
+};
+use mumina_crypto::{
+    IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
+};
+use mumina_net::{DEFAULT_PORT, TofuProbePolicy};
+use mumina_protocol::{ChannelId, ChannelInfo, PeerInfo, SessionId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::task::JoinHandle;
+use tracing::{debug, info, warn};
+
+use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
+use crate::session::{ClientSession, ConnectParams, SessionEvent};
+use crate::settings::{ClientSettings, OpusFrameDurationMs, ServerBookmark, VoiceActivationMode};
+use crate::{ClientEngine, ClientError, ConnectionState};
+
+/// Peer view DTO exposed to the UI channel tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerView {
+    pub session_id: SessionId,
+    pub pubkey_fingerprint: String,
+    pub nickname: String,
+    pub channel_id: Option<ChannelId>,
+    pub self_muted: bool,
+    pub self_deafened: bool,
+    pub server_muted: bool,
+    pub is_admin: bool,
+    pub speaking: bool,
+    pub local_volume_pct: u16,
+    pub local_muted: bool,
+}
+
+/// Complete client state snapshot pushed to the desktop UI or headless test harness.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientSnapshot {
+    pub app_version: String,
+    pub identity_fingerprint: String,
+    pub connection: ConnectionState,
+    pub session_id: Option<SessionId>,
+    pub server_name: Option<String>,
+    pub current_channel_id: Option<ChannelId>,
+    pub channels: Vec<ChannelInfo>,
+    pub peers: Vec<PeerView>,
+    pub self_muted: bool,
+    pub self_deafened: bool,
+    pub denoiser_status: DenoiserStatus,
+    pub hotkey_status: HotkeyBackendStatus,
+    pub settings: ClientSettings,
+    pub devices: AudioDeviceInventory,
+    pub audio_error: Option<String>,
+}
+
+/// Request parameters for connecting to a Mumina server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectRequest {
+    pub host: String,
+    pub port: u16,
+    pub password: Option<String>,
+    pub expected_fingerprint: Option<String>,
+    pub save_bookmark: bool,
+    pub bookmark_label: Option<String>,
+}
+
+/// Explicit outcome of a TOFU-verified connection attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ConnectResult {
+    Connected {
+        snapshot: Box<ClientSnapshot>,
+    },
+    TofuPrompt {
+        host: String,
+        port: u16,
+        fingerprint: String,
+    },
+    TofuMismatch {
+        host: String,
+        port: u16,
+        expected_fingerprint: String,
+        actual_fingerprint: String,
+    },
+}
+
+/// High-frequency voice telemetry emitted to update speaking LEDs and mic input meters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceTelemetry {
+    pub local_speaking: bool,
+    pub input_level_db: f32,
+    pub speaking_session_ids: Vec<SessionId>,
+    pub rtt_ms: Option<u32>,
+}
+
+/// Events emitted by `ClientController` to subscribers (e.g. Tauri IPC event emitter).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
+pub enum ControllerEvent {
+    StateChanged(Box<ClientSnapshot>),
+    VoiceTelemetry(VoiceTelemetry),
+}
+
+/// Parsed components of a `mumina://host:port#sha256:...` invite URI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParsedInviteUri {
+    pub host: String,
+    pub port: u16,
+    pub fingerprint: Option<String>,
+}
+
+/// Parse an invite URI (`mumina://host[:port][#sha256:...]`).
+pub fn parse_invite_uri(uri: &str) -> Result<ParsedInviteUri, ClientError> {
+    let trimmed = uri.trim();
+    let rest = trimmed
+        .strip_prefix("mumina://")
+        .ok_or_else(|| ClientError::InvalidAddress("URI must start with mumina://".into()))?;
+
+    let (authority_raw, fragment) = match rest.split_once('#') {
+        Some((auth, frag)) => (auth, Some(frag.trim())),
+        None => (rest, None),
+    };
+
+    let authority = authority_raw.trim_end_matches('/');
+    if authority.is_empty() {
+        return Err(ClientError::InvalidAddress("missing server host".into()));
+    }
+
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let (ipv6, tail) = after_open
+            .split_once(']')
+            .ok_or_else(|| ClientError::InvalidAddress("unclosed IPv6 bracket".into()))?;
+        let port = if let Some(port_str) = tail.strip_prefix(':') {
+            port_str
+                .parse::<u16>()
+                .map_err(|_| ClientError::InvalidAddress("invalid port".into()))?
+        } else if tail.is_empty() {
+            DEFAULT_PORT
+        } else {
+            return Err(ClientError::InvalidAddress(
+                "invalid characters after IPv6 host".into(),
+            ));
+        };
+        (ipv6.to_string(), port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        if h.is_empty() {
+            return Err(ClientError::InvalidAddress("missing server host".into()));
+        }
+        let port = p
+            .parse::<u16>()
+            .map_err(|_| ClientError::InvalidAddress("invalid port".into()))?;
+        (h.to_string(), port)
+    } else {
+        (authority.to_string(), DEFAULT_PORT)
+    };
+
+    let fingerprint = match fragment {
+        Some(f) if !f.is_empty() => {
+            let parsed = parse_cert_fingerprint(f)?;
+            Some(format_cert_fingerprint(&parsed))
+        }
+        _ => None,
+    };
+
+    Ok(ParsedInviteUri {
+        host,
+        port,
+        fingerprint,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PeerAudioOverride {
+    volume_pct: u16,
+    muted: bool,
+}
+
+impl Default for PeerAudioOverride {
+    fn default() -> Self {
+        Self {
+            volume_pct: 100,
+            muted: false,
+        }
+    }
+}
+
+struct ControllerState {
+    engine: ClientEngine,
+    session: Option<Arc<ClientSession>>,
+    audio: Option<AudioEngine>,
+    hotkey: Box<dyn HotkeyBackend>,
+    hotkey_pressed: Arc<AtomicBool>,
+    manual_ptt: Arc<AtomicBool>,
+    active_channel_atomic: Arc<AtomicU16>,
+    peer_overrides: HashMap<SessionId, PeerAudioOverride>,
+    self_muted: bool,
+    self_deafened: bool,
+    current_channel_id: Option<ChannelId>,
+    connected_endpoint: Option<String>,
+    rtt_ms: Option<u32>,
+    audio_error: Option<String>,
+    devices: AudioDeviceInventory,
+    local_speaking: bool,
+    speaking_senders: Vec<SessionId>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl ControllerState {
+    fn clear_session_tasks(&mut self) {
+        for handle in self.tasks.drain(..) {
+            handle.abort();
+        }
+    }
+
+    fn stop_audio(&mut self) {
+        self.active_channel_atomic.store(0, Ordering::Release);
+        if let Some(mut audio) = self.audio.take() {
+            audio.stop();
+        }
+        self.local_speaking = false;
+        self.speaking_senders.clear();
+    }
+
+    async fn build_snapshot(&self) -> ClientSnapshot {
+        let settings = self.engine.settings().clone();
+        let (session_id, server_name, channels, raw_peers) = match &self.session {
+            Some(sess) => (
+                Some(sess.session_id()),
+                Some(sess.server_name().to_string()),
+                sess.channels().to_vec(),
+                sess.peers().await,
+            ),
+            None => (None, None, Vec::new(), Vec::new()),
+        };
+
+        let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
+        let peers = raw_peers
+            .into_iter()
+            .map(|p| {
+                to_peer_view(
+                    p,
+                    session_id,
+                    &speaking_set,
+                    self.local_speaking,
+                    &self.peer_overrides,
+                )
+            })
+            .collect();
+
+        let connection = match (&self.session, &self.connected_endpoint) {
+            (Some(_), Some(ep)) => ConnectionState::Connected {
+                server: ep.clone(),
+                rtt_ms: self.rtt_ms.unwrap_or(0),
+            },
+            _ => ConnectionState::Disconnected,
+        };
+
+        ClientSnapshot {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            identity_fingerprint: self.engine.identity_fingerprint(),
+            connection,
+            session_id,
+            server_name,
+            current_channel_id: self.current_channel_id,
+            channels,
+            peers,
+            self_muted: self.self_muted,
+            self_deafened: self.self_deafened,
+            denoiser_status: self.engine.denoiser_status(),
+            hotkey_status: self.hotkey.status(),
+            settings,
+            devices: self.devices.clone(),
+            audio_error: self.audio_error.clone(),
+        }
+    }
+}
+
+fn to_peer_view(
+    peer: PeerInfo,
+    local_session_id: Option<SessionId>,
+    speaking_set: &HashSet<SessionId>,
+    local_speaking: bool,
+    overrides: &HashMap<SessionId, PeerAudioOverride>,
+) -> PeerView {
+    let ov = overrides.get(&peer.session_id).copied().unwrap_or_default();
+    let speaking = if Some(peer.session_id) == local_session_id {
+        local_speaking
+    } else {
+        speaking_set.contains(&peer.session_id)
+    };
+    PeerView {
+        session_id: peer.session_id,
+        pubkey_fingerprint: format_pubkey_fingerprint(&peer.pubkey),
+        nickname: peer.nickname,
+        channel_id: peer.channel_id,
+        self_muted: peer.self_muted,
+        self_deafened: peer.self_deafened,
+        server_muted: peer.server_muted,
+        is_admin: peer.is_admin,
+        speaking,
+        local_volume_pct: ov.volume_pct,
+        local_muted: ov.muted,
+    }
+}
+
+/// Thread-safe, GUI-independent client controller for Desktop Voice MVP and headless tests.
+pub struct ClientController {
+    state: Arc<RwLock<ControllerState>>,
+    connect_lock: Mutex<()>,
+    events_tx: broadcast::Sender<ControllerEvent>,
+}
+
+impl ClientController {
+    pub fn open_default() -> Result<Self, ClientError> {
+        let engine = ClientEngine::open_default()?;
+        Ok(Self::from_engine(engine))
+    }
+
+    pub fn open_in_dir(config_dir: &Path) -> Result<Self, ClientError> {
+        let engine = ClientEngine::open_in_dir(config_dir)?;
+        Ok(Self::from_engine(engine))
+    }
+
+    fn from_engine(engine: ClientEngine) -> Self {
+        let settings = engine.settings().clone();
+        let hotkey_pressed = Arc::new(AtomicBool::new(false));
+        let manual_ptt = Arc::new(AtomicBool::new(false));
+        let hotkey = create_hotkey_backend(
+            settings.linux_hotkey_mode,
+            &settings.ptt_hotkey,
+            Arc::clone(&hotkey_pressed),
+        );
+        let devices = list_audio_devices();
+        let (events_tx, _) = broadcast::channel(128);
+
+        let state = ControllerState {
+            engine,
+            session: None,
+            audio: None,
+            hotkey,
+            hotkey_pressed,
+            manual_ptt,
+            active_channel_atomic: Arc::new(AtomicU16::new(0)),
+            peer_overrides: HashMap::new(),
+            self_muted: false,
+            self_deafened: false,
+            current_channel_id: None,
+            connected_endpoint: None,
+            rtt_ms: None,
+            audio_error: None,
+            devices,
+            local_speaking: false,
+            speaking_senders: Vec::new(),
+            tasks: Vec::new(),
+        };
+
+        Self {
+            state: Arc::new(RwLock::new(state)),
+            connect_lock: Mutex::new(()),
+            events_tx,
+        }
+    }
+
+    #[must_use]
+    pub fn subscribe_events(&self) -> broadcast::Receiver<ControllerEvent> {
+        self.events_tx.subscribe()
+    }
+
+    pub async fn snapshot(&self) -> ClientSnapshot {
+        self.state.read().await.build_snapshot().await
+    }
+
+    pub async fn settings(&self) -> ClientSettings {
+        self.state.read().await.engine.settings().clone()
+    }
+
+    pub async fn refresh_devices(&self) -> AudioDeviceInventory {
+        let devices = list_audio_devices();
+        let mut guard = self.state.write().await;
+        guard.devices = devices.clone();
+        let snap = guard.build_snapshot().await;
+        drop(guard);
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snap)));
+        devices
+    }
+
+    pub async fn connect(&self, req: ConnectRequest) -> Result<ConnectResult, ClientError> {
+        let _conn_guard = self.connect_lock.lock().await;
+        let host = req.host.trim().trim_matches(['[', ']']).to_string();
+        if host.is_empty() || req.port == 0 {
+            return Err(ClientError::InvalidAddress(
+                "host and non-zero port are required".into(),
+            ));
+        }
+
+        // Clean up any existing active session before connecting.
+        let _ = self.disconnect_locked().await;
+
+        let addr_display = format!("{host}:{}", req.port);
+        let server_addr = tokio::net::lookup_host((host.as_str(), req.port))
+            .await?
+            .next()
+            .ok_or_else(|| {
+                ClientError::InvalidAddress(format!("could not resolve {addr_display}"))
+            })?;
+
+        let (identity, settings) = {
+            let guard = self.state.read().await;
+            (
+                IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes()),
+                guard.engine.settings().clone(),
+            )
+        };
+
+        let explicit_fp = match req.expected_fingerprint.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(parse_cert_fingerprint(raw)?),
+            _ => None,
+        };
+        let bookmarked_fp = settings
+            .bookmarks
+            .iter()
+            .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
+            .and_then(|b| b.pinned_fingerprint.as_deref())
+            .and_then(|raw| parse_cert_fingerprint(raw).ok());
+
+        let pinned_fp = explicit_fp.or(bookmarked_fp);
+        let policy = match pinned_fp {
+            Some(fp) => Arc::new(TofuProbePolicy::pinned(fp)),
+            None => Arc::new(TofuProbePolicy::probe()),
+        };
+
+        let connect_res = ClientSession::connect(
+            &identity,
+            &settings,
+            ConnectParams {
+                server_addr,
+                server_name: host.clone(),
+                password: req.password.clone(),
+                tofu_policy: Arc::clone(&policy) as _,
+            },
+        )
+        .await;
+
+        let session = match connect_res {
+            Ok(sess) => Arc::new(sess),
+            Err(err) => {
+                if let Some(observed) = policy.observed() {
+                    let observed_str = format_cert_fingerprint(&observed);
+                    if let Some(expected) = pinned_fp {
+                        if observed != expected {
+                            return Ok(ConnectResult::TofuMismatch {
+                                host,
+                                port: req.port,
+                                expected_fingerprint: format_cert_fingerprint(&expected),
+                                actual_fingerprint: observed_str,
+                            });
+                        }
+                    } else {
+                        return Ok(ConnectResult::TofuPrompt {
+                            host,
+                            port: req.port,
+                            fingerprint: observed_str,
+                        });
+                    }
+                }
+                return Err(err);
+            }
+        };
+
+        let server_fp_str = format_cert_fingerprint(&session.server_cert_fingerprint());
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            let mut next_settings = guard.engine.settings().clone();
+            let mut settings_changed = false;
+
+            if let Some(existing) = next_settings
+                .bookmarks
+                .iter_mut()
+                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
+            {
+                if existing.pinned_fingerprint.as_deref() != Some(server_fp_str.as_str()) {
+                    existing.pinned_fingerprint = Some(server_fp_str);
+                    settings_changed = true;
+                }
+                if let Some(label) = req.bookmark_label.as_deref()
+                    && !label.trim().is_empty()
+                {
+                    existing.label = label.trim().to_string();
+                    settings_changed = true;
+                }
+            } else if req.save_bookmark {
+                let label = req
+                    .bookmark_label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| session.server_name().to_string());
+                let id = format!("bm-{}-{}", host.to_lowercase().replace(':', "-"), req.port);
+                next_settings.bookmarks.push(ServerBookmark {
+                    id,
+                    label,
+                    host: host.clone(),
+                    port: req.port,
+                    pinned_fingerprint: Some(server_fp_str),
+                });
+                settings_changed = true;
+            }
+
+            if settings_changed {
+                let _ = guard.engine.update_settings(next_settings);
+            }
+
+            guard.engine.set_connection(ConnectionState::Connected {
+                server: addr_display.clone(),
+                rtt_ms: 0,
+            });
+            guard.connected_endpoint = Some(addr_display);
+            guard.session = Some(Arc::clone(&session));
+            guard.current_channel_id = None;
+            guard.self_muted = false;
+            guard.self_deafened = false;
+            guard.rtt_ms = None;
+            guard.audio_error = None;
+            guard.peer_overrides.clear();
+            guard.tasks = self.spawn_session_tasks(
+                Arc::clone(&session),
+                Arc::clone(&guard.hotkey_pressed),
+                Arc::clone(&guard.manual_ptt),
+            );
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        info!(server = %session.server_name(), session_id = session.session_id(), "connected to Mumina server");
+        Ok(ConnectResult::Connected {
+            snapshot: Box::new(snapshot),
+        })
+    }
+
+    pub async fn disconnect(&self) -> ClientSnapshot {
+        let _conn_guard = self.connect_lock.lock().await;
+        self.disconnect_locked().await
+    }
+
+    async fn disconnect_locked(&self) -> ClientSnapshot {
+        let (session_opt, snapshot) = {
+            let mut guard = self.state.write().await;
+            guard.clear_session_tasks();
+            guard.stop_audio();
+            let sess = guard.session.take();
+            guard.current_channel_id = None;
+            guard.connected_endpoint = None;
+            guard.self_muted = false;
+            guard.self_deafened = false;
+            guard.rtt_ms = None;
+            guard.audio_error = None;
+            guard.peer_overrides.clear();
+            guard.engine.set_connection(ConnectionState::Disconnected);
+            let snap = guard.build_snapshot().await;
+            (sess, snap)
+        };
+
+        if let Some(sess) = session_opt {
+            sess.close();
+        }
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        snapshot
+    }
+
+    pub async fn join_channel(
+        &self,
+        channel_id: Option<ChannelId>,
+    ) -> Result<ClientSnapshot, ClientError> {
+        let session = {
+            let guard = self.state.read().await;
+            guard.session.clone().ok_or(ClientError::NotConnected)?
+        };
+
+        if let Some(cid) = channel_id
+            && !session.channels().iter().any(|c| c.id == cid)
+        {
+            return Err(ClientError::InvalidInput(format!(
+                "unknown channel id {cid}"
+            )));
+        }
+
+        session.join_channel(channel_id).await?;
+
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.current_channel_id = channel_id;
+            match channel_id {
+                Some(cid) => {
+                    guard.active_channel_atomic.store(cid, Ordering::Release);
+                    if guard.audio.is_none() {
+                        Self::start_audio_locked(&mut guard, Arc::clone(&session));
+                    } else if let Some(audio) = &guard.audio {
+                        audio.clear_mixer();
+                    }
+                }
+                None => {
+                    guard.stop_audio();
+                    guard.audio_error = None;
+                }
+            }
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    pub async fn set_mute(&self, muted: bool) -> Result<ClientSnapshot, ClientError> {
+        let (session, deafened) = {
+            let mut guard = self.state.write().await;
+            let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
+            guard.self_muted = muted;
+            if let Some(audio) = &guard.audio {
+                audio.set_muted(muted);
+            }
+            (sess, guard.self_deafened)
+        };
+
+        session.set_voice_state(muted, deafened).await?;
+        let snap = self.state.read().await.build_snapshot().await;
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snap.clone())));
+        Ok(snap)
+    }
+
+    pub async fn set_deafen(&self, deafened: bool) -> Result<ClientSnapshot, ClientError> {
+        let (session, muted) = {
+            let mut guard = self.state.write().await;
+            let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
+            guard.self_deafened = deafened;
+            if deafened {
+                guard.self_muted = true;
+            }
+            if let Some(audio) = &guard.audio {
+                audio.set_deafened(deafened);
+                audio.set_muted(guard.self_muted);
+            }
+            (sess, guard.self_muted)
+        };
+
+        session.set_voice_state(muted, deafened).await?;
+        let snap = self.state.read().await.build_snapshot().await;
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snap.clone())));
+        Ok(snap)
+    }
+
+    pub async fn set_peer_volume(
+        &self,
+        session_id: SessionId,
+        volume_pct: u16,
+        local_muted: bool,
+    ) -> Result<ClientSnapshot, ClientError> {
+        let clamped_pct = volume_pct.min(200);
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.peer_overrides.insert(
+                session_id,
+                PeerAudioOverride {
+                    volume_pct: clamped_pct,
+                    muted: local_muted,
+                },
+            );
+            if let Some(audio) = &guard.audio {
+                audio.set_sender_gain(session_id, f32::from(clamped_pct) / 100.0);
+                audio.set_sender_muted(session_id, local_muted);
+            }
+            guard.build_snapshot().await
+        };
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    pub async fn set_manual_ptt(&self, pressed: bool) {
+        let (manual, hotkey_flag, has_audio, audio_ptr_pressed) = {
+            let guard = self.state.read().await;
+            guard.manual_ptt.store(pressed, Ordering::Relaxed);
+            let combined = pressed || guard.hotkey_pressed.load(Ordering::Relaxed);
+            if let Some(audio) = &guard.audio {
+                audio.set_ptt_pressed(combined);
+            }
+            (
+                Arc::clone(&guard.manual_ptt),
+                Arc::clone(&guard.hotkey_pressed),
+                guard.audio.is_some(),
+                combined,
+            )
+        };
+        let _ = (manual, hotkey_flag, has_audio, audio_ptr_pressed);
+    }
+
+    pub async fn update_settings(
+        &self,
+        next: ClientSettings,
+    ) -> Result<ClientSnapshot, ClientError> {
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            let prev = guard.engine.settings().clone();
+            let saved = guard.engine.update_settings(next)?;
+
+            if prev.linux_hotkey_mode != saved.linux_hotkey_mode {
+                guard.hotkey = create_hotkey_backend(
+                    saved.linux_hotkey_mode,
+                    &saved.ptt_hotkey,
+                    Arc::clone(&guard.hotkey_pressed),
+                );
+            } else if prev.ptt_hotkey != saved.ptt_hotkey
+                && let Err(msg) = guard.hotkey.set_keybind(&saved.ptt_hotkey)
+            {
+                warn!("PTT keybind update rejected: {msg}");
+            }
+
+            let needs_audio_restart = prev.input_device_id != saved.input_device_id
+                || prev.output_device_id != saved.output_device_id
+                || prev.opus_frame_duration != saved.opus_frame_duration
+                || prev.opus_bitrate_kbps != saved.opus_bitrate_kbps
+                || prev.opus_vbr != saved.opus_vbr
+                || prev.opus_inband_fec != saved.opus_inband_fec
+                || prev.opus_expected_packet_loss_pct != saved.opus_expected_packet_loss_pct
+                || prev.opus_dtx != saved.opus_dtx
+                || prev.jitter_min_ms != saved.jitter_min_ms
+                || prev.jitter_target_ms != saved.jitter_target_ms
+                || prev.jitter_max_ms != saved.jitter_max_ms;
+
+            if guard.current_channel_id.is_some()
+                && let Some(session) = guard.session.clone()
+            {
+                if needs_audio_restart || guard.audio.is_none() {
+                    guard.stop_audio();
+                    Self::start_audio_locked(&mut guard, session);
+                } else if let Some(audio) = &guard.audio {
+                    audio.apply_live_params(live_params_from_settings(&saved));
+                }
+            }
+
+            guard.build_snapshot().await
+        };
+
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        Ok(snapshot)
+    }
+
+    fn start_audio_locked(guard: &mut ControllerState, session: Arc<ClientSession>) {
+        let settings = guard.engine.settings();
+        let cfg = audio_config_from_settings(settings);
+        let (encoded_tx, encoded_rx) = std::sync::mpsc::sync_channel::<EncodedVoiceFrame>(128);
+
+        match AudioEngine::start(cfg, encoded_tx) {
+            Ok(audio) => {
+                audio.set_muted(guard.self_muted);
+                audio.set_deafened(guard.self_deafened);
+                for (&sid, ov) in &guard.peer_overrides {
+                    audio.set_sender_gain(sid, f32::from(ov.volume_pct) / 100.0);
+                    audio.set_sender_muted(sid, ov.muted);
+                }
+                guard.audio = Some(audio);
+                guard.audio_error = None;
+
+                let active_channel = Arc::clone(&guard.active_channel_atomic);
+                let tx_session = session;
+                let _ = std::thread::Builder::new()
+                    .name("mumina-voice-tx".to_string())
+                    .spawn(move || {
+                        while let Ok(frame) = encoded_rx.recv() {
+                            let cid = active_channel.load(Ordering::Acquire);
+                            if cid != 0 {
+                                let _ = tx_session.send_voice_frame(cid, frame);
+                            }
+                        }
+                    });
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to start live audio engine");
+                guard.audio = None;
+                guard.audio_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn spawn_session_tasks(
+        &self,
+        session: Arc<ClientSession>,
+        hotkey_pressed: Arc<AtomicBool>,
+        manual_ptt: Arc<AtomicBool>,
+    ) -> Vec<JoinHandle<()>> {
+        let events_tx = self.events_tx.clone();
+
+        // 1. Control Event Pump
+        let state_ctrl = Arc::clone(&self.state);
+        let sess_ctrl = Arc::clone(&session);
+        let tx_ctrl = events_tx.clone();
+        let ctrl_task = tokio::spawn(async move {
+            while let Some(evt) = sess_ctrl.recv_event().await {
+                match evt {
+                    SessionEvent::PeerJoined(_) | SessionEvent::PeerUpdated(_) => {
+                        let mut guard = state_ctrl.write().await;
+                        guard.current_channel_id = sess_ctrl.current_channel().await;
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::PeerLeft { session_id } => {
+                        let guard = state_ctrl.read().await;
+                        if let Some(audio) = &guard.audio {
+                            audio.remove_sender(session_id);
+                        }
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::Pong { rtt, .. } => {
+                        let mut guard = state_ctrl.write().await;
+                        guard.rtt_ms = Some(rtt.as_millis() as u32);
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::Disconnected { reason } => {
+                        debug!(reason = %reason, "session control stream ended");
+                        let mut guard = state_ctrl.write().await;
+                        guard.stop_audio();
+                        guard.session = None;
+                        guard.current_channel_id = None;
+                        guard.connected_endpoint = None;
+                        guard.rtt_ms = None;
+                        guard.engine.set_connection(ConnectionState::Disconnected);
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                        break;
+                    }
+                }
+            }
+        });
+
+        // 2. Periodic Ping / RTT Loop (5 s)
+        let sess_ping = Arc::clone(&session);
+        let ping_task = tokio::spawn(async move {
+            let mut nonce: u64 = 1;
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            loop {
+                interval.tick().await;
+                if sess_ping.ping(nonce).await.is_err() {
+                    break;
+                }
+                nonce = nonce.wrapping_add(1);
+            }
+        });
+
+        // 3. Voice Datagram RX Pump
+        let state_rx = Arc::clone(&self.state);
+        let sess_rx = Arc::clone(&session);
+        let voice_rx_task = tokio::spawn(async move {
+            while let Some(dgram) = sess_rx.recv_voice_datagram().await {
+                let guard = state_rx.read().await;
+                if let Some(audio) = &guard.audio {
+                    audio.push_remote_packet(
+                        dgram.sender_id,
+                        JitterPacket {
+                            seq: dgram.seq,
+                            timestamp: dgram.timestamp,
+                            flags: dgram.flags,
+                            payload: dgram.opus_payload,
+                        },
+                    );
+                }
+            }
+        });
+
+        // 4. PTT Sync & Speaking/Telemetry Ticker (15 ms PTT sync, ~60 ms telemetry or instant edge)
+        let state_tick = Arc::clone(&self.state);
+        let tx_tick = events_tx;
+        let tick_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(15));
+            let mut prev_local_speaking = false;
+            let mut prev_speaking_senders: Vec<SessionId> = Vec::new();
+            let mut tick_count: u32 = 0;
+
+            loop {
+                interval.tick().await;
+                tick_count = tick_count.wrapping_add(1);
+
+                let (local_speaking, input_level_db, speaking_senders, rtt_ms, changed) = {
+                    let guard = state_tick.read().await;
+                    if guard.session.is_none() {
+                        break;
+                    }
+                    let pressed = hotkey_pressed.load(Ordering::Relaxed)
+                        || manual_ptt.load(Ordering::Relaxed);
+                    if let Some(audio) = &guard.audio {
+                        audio.set_ptt_pressed(pressed);
+                        let ls = audio.local_speaking();
+                        let lvl = audio.input_level_db();
+                        let ss = audio.speaking_senders();
+                        let edge = ls != prev_local_speaking || ss != prev_speaking_senders;
+                        (ls, lvl, ss, guard.rtt_ms, edge)
+                    } else {
+                        let edge = prev_local_speaking || !prev_speaking_senders.is_empty();
+                        (false, -100.0, Vec::new(), guard.rtt_ms, edge)
+                    }
+                };
+
+                if changed {
+                    prev_local_speaking = local_speaking;
+                    prev_speaking_senders.clone_from(&speaking_senders);
+                    let mut guard = state_tick.write().await;
+                    guard.local_speaking = local_speaking;
+                    guard.speaking_senders.clone_from(&speaking_senders);
+                    let snap = guard.build_snapshot().await;
+                    drop(guard);
+                    let _ = tx_tick.send(ControllerEvent::StateChanged(Box::new(snap)));
+                }
+
+                if changed || tick_count.is_multiple_of(4) {
+                    let _ = tx_tick.send(ControllerEvent::VoiceTelemetry(VoiceTelemetry {
+                        local_speaking,
+                        input_level_db,
+                        speaking_session_ids: speaking_senders,
+                        rtt_ms,
+                    }));
+                }
+            }
+        });
+
+        vec![ctrl_task, ping_task, voice_rx_task, tick_task]
+    }
+}
+
+fn audio_config_from_settings(settings: &ClientSettings) -> AudioEngineConfig {
+    let frame_duration = match settings.opus_frame_duration {
+        OpusFrameDurationMs::Ms10 => OpusFrameDuration::Ms10,
+        OpusFrameDurationMs::Ms20 => OpusFrameDuration::Ms20,
+        OpusFrameDurationMs::Ms40 => OpusFrameDuration::Ms40,
+    };
+    let frame_ms = frame_duration.ms() as u16;
+    AudioEngineConfig {
+        input_device_id: settings.input_device_id.clone(),
+        output_device_id: settings.output_device_id.clone(),
+        opus_config: OpusConfig {
+            frame_duration,
+            bitrate_kbps: settings.opus_bitrate_kbps,
+            vbr: settings.opus_vbr,
+            inband_fec: settings.opus_inband_fec,
+            expected_packet_loss_pct: settings.opus_expected_packet_loss_pct,
+            dtx: settings.opus_dtx,
+        },
+        jitter_config: JitterBufferConfig {
+            min_delay_ms: settings.jitter_min_ms,
+            target_delay_ms: settings.jitter_target_ms,
+            max_delay_ms: settings.jitter_max_ms,
+            frame_ms,
+        },
+        soft_limiter: settings.soft_limiter_enabled,
+        input_gain_pct: settings.input_volume_pct,
+        output_volume_pct: settings.output_volume_pct,
+        ptt_mode: settings.voice_mode == VoiceActivationMode::PushToTalk,
+        ptt_release_delay_ms: settings.ptt_release_delay_ms,
+        vad_open_db: settings.vad_open_threshold_db,
+        vad_close_db: settings.vad_close_threshold_db,
+        vad_hold_ms: settings.vad_hold_ms,
+        high_pass_filter_hz: settings.high_pass_filter_hz,
+    }
+}
+
+fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioParams {
+    LiveAudioParams {
+        input_gain_pct: settings.input_volume_pct,
+        output_volume_pct: settings.output_volume_pct,
+        ptt_mode: settings.voice_mode == VoiceActivationMode::PushToTalk,
+        ptt_release_delay_ms: settings.ptt_release_delay_ms,
+        vad_open_db: settings.vad_open_threshold_db,
+        vad_close_db: settings.vad_close_threshold_db,
+        vad_hold_ms: settings.vad_hold_ms,
+        high_pass_filter_hz: settings.high_pass_filter_hz,
+        soft_limiter: settings.soft_limiter_enabled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_invite_uri_variants() {
+        let hex_fp = "a".repeat(64);
+        let uri = format!("mumina://voice.example.org:7474#sha256:{hex_fp}");
+        let parsed = parse_invite_uri(&uri).expect("valid uri");
+        assert_eq!(parsed.host, "voice.example.org");
+        assert_eq!(parsed.port, 7474);
+        assert_eq!(
+            parsed.fingerprint.as_deref(),
+            Some(format!("sha256:{hex_fp}").as_str())
+        );
+
+        let v6 = parse_invite_uri("mumina://[::1]:8443").expect("ipv6 uri");
+        assert_eq!(v6.host, "::1");
+        assert_eq!(v6.port, 8443);
+        assert!(v6.fingerprint.is_none());
+
+        let default_port = parse_invite_uri("mumina://10.0.0.5").expect("default port");
+        assert_eq!(default_port.host, "10.0.0.5");
+        assert_eq!(default_port.port, DEFAULT_PORT);
+
+        assert!(parse_invite_uri("https://example.com").is_err());
+        assert!(parse_invite_uri("mumina://host#sha256:bad").is_err());
+    }
+}

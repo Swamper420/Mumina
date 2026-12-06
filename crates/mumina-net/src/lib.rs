@@ -118,6 +118,48 @@ impl TofuPolicy for PinnedFingerprintPolicy {
     }
 }
 
+/// TOFU verifier that records the observed server certificate fingerprint for interactive
+/// first-use confirmation or mismatch reporting before any auth credentials are sent.
+#[derive(Debug)]
+pub struct TofuProbePolicy {
+    expected: Option<[u8; 32]>,
+    observed: std::sync::Mutex<Option<[u8; 32]>>,
+}
+
+impl TofuProbePolicy {
+    /// Reject after capturing the server certificate fingerprint (for unpinned first-connect prompt).
+    #[must_use]
+    pub fn probe() -> Self {
+        Self {
+            expected: None,
+            observed: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Verify against an expected pinned fingerprint while recording any observed mismatch.
+    #[must_use]
+    pub fn pinned(expected: [u8; 32]) -> Self {
+        Self {
+            expected: Some(expected),
+            observed: std::sync::Mutex::new(None),
+        }
+    }
+
+    #[must_use]
+    pub fn observed(&self) -> Option<[u8; 32]> {
+        self.observed.lock().ok().and_then(|g| *g)
+    }
+}
+
+impl TofuPolicy for TofuProbePolicy {
+    fn verify_fingerprint(&self, fingerprint_sha256: &[u8; 32]) -> bool {
+        if let Ok(mut guard) = self.observed.lock() {
+            *guard = Some(*fingerprint_sha256);
+        }
+        self.expected == Some(*fingerprint_sha256)
+    }
+}
+
 /// `rustls` verifier implementing Trust-On-First-Use (TOFU) certificate fingerprint pinning.
 #[derive(Debug)]
 pub struct TofuCertVerifier {
@@ -348,5 +390,23 @@ mod tests {
         conn.close(0u32.into(), b"done");
         good_ep.wait_idle().await;
         server_task.await.expect("server task");
+    }
+
+    #[test]
+    fn tofu_probe_policy_captures_observed_fingerprint() {
+        let actual = [0x12u8; 32];
+        let other = [0x34u8; 32];
+
+        let probe = TofuProbePolicy::probe();
+        assert!(!probe.verify_fingerprint(&actual));
+        assert_eq!(probe.observed(), Some(actual));
+
+        let pinned_ok = TofuProbePolicy::pinned(actual);
+        assert!(pinned_ok.verify_fingerprint(&actual));
+        assert_eq!(pinned_ok.observed(), Some(actual));
+
+        let pinned_bad = TofuProbePolicy::pinned(other);
+        assert!(!pinned_bad.verify_fingerprint(&actual));
+        assert_eq!(pinned_bad.observed(), Some(actual));
     }
 }
