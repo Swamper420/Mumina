@@ -17,8 +17,8 @@ pub use quinn;
 
 pub use framing::{
     bind_client_endpoint_for, bind_server_endpoint, peer_cert_fingerprint, read_cbor_frame,
-    read_stream_kind, recv_voice_datagram, send_voice_datagram, write_cbor_frame,
-    write_stream_kind,
+    read_stream_kind, read_video_frame, recv_voice_datagram, send_voice_datagram, write_cbor_frame,
+    write_stream_kind, write_video_frame,
 };
 
 /// Default single UDP port used for Mumina QUIC transport.
@@ -300,6 +300,10 @@ fn client_transport_config(options: ClientTransportOptions) -> quinn::TransportC
     transport.initial_mtu(options.max_datagram_bytes.clamp(1200, 1450));
     transport.datagram_receive_buffer_size(Some(64 * 1024));
     transport.datagram_send_buffer_size(64 * 1024);
+    // Generous stream flow-control windows for smooth 720p/1080p screen-share VideoTrack streams.
+    transport.stream_receive_window((4 * 1024 * 1024u32).into());
+    transport.receive_window((16 * 1024 * 1024u32).into());
+    transport.send_window(8 * 1024 * 1024);
     transport
 }
 
@@ -461,5 +465,79 @@ mod tests {
                 "expected config to build for ka={ka}, mtu={mtu}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn quic_video_track_uni_stream_round_trip() {
+        use mumina_protocol::{VideoCodec, VideoFlags, VideoFrame};
+
+        let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("gen cert");
+        let expected_fp = cert.fingerprint_sha256;
+        let server_cfg =
+            build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("server cfg");
+        let server_ep =
+            bind_server_endpoint(SocketAddr::from(([127, 0, 0, 1], 0)), server_cfg).expect("bind");
+        let server_addr = server_ep.local_addr().expect("local_addr");
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let server_task = tokio::spawn(async move {
+            let conn = server_ep
+                .accept()
+                .await
+                .expect("incoming")
+                .await
+                .expect("conn");
+            let mut recv = conn.accept_uni().await.expect("accept_uni");
+            let kind = read_stream_kind(&mut recv).await.expect("kind");
+            assert_eq!(kind, StreamKind::VideoTrack);
+            let f1 = read_video_frame(&mut recv)
+                .await
+                .expect("read f1")
+                .expect("some f1");
+            assert_eq!(f1.seq, 1);
+            assert_eq!(f1.width, 1280);
+            assert_eq!(f1.height, 720);
+            assert!(f1.flags.contains(VideoFlags::KEYFRAME));
+            let eof = read_video_frame(&mut recv).await.expect("read eof");
+            assert!(eof.is_none());
+            let _ = done_tx.send(());
+            conn.closed().await;
+        });
+
+        let policy = Arc::new(PinnedFingerprintPolicy {
+            expected_sha256: expected_fp,
+        });
+        let client_cfg = build_tofu_client_config(policy).expect("client cfg");
+        let client_ep = bind_client_endpoint_for(server_addr, client_cfg).expect("client ep");
+        let conn = client_ep
+            .connect(server_addr, "localhost")
+            .expect("connect")
+            .await
+            .expect("handshake");
+
+        let mut send = conn.open_uni().await.expect("open_uni");
+        write_stream_kind(&mut send, StreamKind::VideoTrack)
+            .await
+            .expect("write kind");
+        let frame = VideoFrame {
+            version: PROTOCOL_VERSION,
+            codec: VideoCodec::Jpeg,
+            flags: VideoFlags::KEYFRAME,
+            channel_id: 1,
+            sender_id: 0,
+            seq: 1,
+            width: 1280,
+            height: 720,
+            timestamp_ms: 500,
+            payload: Bytes::from_static(&[0xff, 0xd8, 0xaa, 0xbb, 0xff, 0xd9]),
+        };
+        write_video_frame(&mut send, &frame)
+            .await
+            .expect("write frame");
+        send.finish().expect("finish");
+        done_rx.await.expect("server read video frame");
+        conn.close(0u32.into(), b"done");
+        client_ep.wait_idle().await;
+        server_task.await.expect("server task");
     }
 }

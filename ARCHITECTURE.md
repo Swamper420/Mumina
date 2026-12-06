@@ -51,6 +51,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, Win32 GDI, Synthetic) + pure-Rust tile-delta JPEG encoder (NO net/tokio/tauri)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   └── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
@@ -74,21 +75,21 @@ mumina-crypto    (leaf: RustCrypto crates — NO tokio, NO net)
        │                  │
        ├──────┬───────────┤
        │      │           │
-mumina-audio  │      mumina-net
-(NO net,      │      (quinn, rustls, protocol, crypto)
- NO tauri)    │           ▲
-       ▲      │           │
-       │      │     ┌─────┴───────────────┐
-       │      │     │                     │
-mumina-client-core  │              mumina-server
-(audio, net, crypto,│              (net, crypto, protocol,
- protocol, hotkeys) │               rusqlite, clap, toml)
+mumina-audio  │  mumina-video  │  mumina-net
+(NO net,      │  (NO net,      │  (quinn, rustls, protocol, crypto)
+ NO tauri)    │   NO tokio,    │       ▲
+       ▲      │   NO tauri)    │       │
+       │      │       ▲        │ ┌─────┴───────────────┐
+       │      │       │        │ │                     │
+mumina-client-core ───┘        │ │              mumina-server
+(audio, video, net, crypto,    │ │              (net, crypto, protocol,
+ protocol, hotkeys) ───────────┘ │               rusqlite, clap, toml)
        ▲
        │
 apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
 ```
 
-**No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` (the server never decodes or encodes audio). `mumina-audio` must never depend on `quinn` or `tauri`.
+**No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` or `mumina-video` (the server never decodes or encodes audio or video). `mumina-audio` and `mumina-video` must never depend on `quinn` or `tauri`.
 
 ---
 
@@ -123,7 +124,7 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - `0x02` **`Chat`** (bidirectional): Send text message, edit/delete own message, paginate channel history (`before_id`, `limit`), receive live message broadcasts.
 - `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `content_sha256`) followed by raw byte stream; server replies with `AttachmentMetaDto` (`media_id`) on completion.
 - `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `media_id` → server replies with metadata + `content_sha256` and streams decrypted bytes over TLS.
-- `0x10` **`VideoTrack`** (*Reserved for Milestone 6 screensharing*): Unidirectional media stream for future screen-share video frames/metadata without breaking protocol compatibility.
+- `0x10` **`VideoTrack`** (*Milestone 6 screensharing*): Unidirectional QUIC media stream carrying 23-byte binary-header `VideoFrame` packets (`VideoCodec::Jpeg` keyframes and `VideoCodec::JpegTiles` 64×64 dirty-tile deltas). The server stays video-blind, stamps authenticated `sender_id`, caches only opaque latest keyframe bytes, and forwards via bounded per-watcher queues only to peers who subscribed via `ControlMessage::WatchScreenShare`.
 
 ---
 
@@ -306,4 +307,4 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
 5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
 6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
-7. **Milestone 6 (Deferred) — Screensharing:** Implemented over the reserved `StreamKind::VideoTrack` stream once Milestones 1–5 are rock-solid in daily use.
+7. **Milestone 6 — Screensharing:** Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.

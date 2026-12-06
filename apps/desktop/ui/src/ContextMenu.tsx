@@ -25,6 +25,9 @@ interface ContextMenuProps {
   onSetPeerVolume: (sessionId: number, volumePct: number, localMuted: boolean) => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  onOpenScreenShare: () => void;
+  onStopScreenShare: () => void;
+  onWatchScreenShare: (presenterSessionId: number | null) => void;
   onOpenSettings: () => void;
   onCopyFingerprint: (fingerprint: string) => void;
 }
@@ -42,6 +45,9 @@ export function ContextMenu({
   onSetPeerVolume,
   onToggleMute,
   onToggleDeafen,
+  onOpenScreenShare,
+  onStopScreenShare,
+  onWatchScreenShare,
   onOpenSettings,
   onCopyFingerprint,
 }: ContextMenuProps) {
@@ -250,15 +256,38 @@ export function ContextMenu({
           <span>{snapshot.self_deafened ? "Undeafen" : "Deafen"}</span>
         </button>
         {snapshot.current_channel_id !== null && (
-          <button
-            type="button"
-            className="aero-context-item"
-            role="menuitem"
-            onClick={() => runAndClose(onLeaveVoice)}
-          >
-            <span className="aero-context-check" />
-            <span>Leave Voice</span>
-          </button>
+          <>
+            {snapshot.local_screen_sharing ? (
+              <button
+                type="button"
+                className="aero-context-item aero-context-item-danger"
+                role="menuitem"
+                onClick={() => runAndClose(onStopScreenShare)}
+              >
+                <span className="aero-context-check" />
+                <span>Stop Screen Share</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="aero-context-item"
+                role="menuitem"
+                onClick={() => runAndClose(onOpenScreenShare)}
+              >
+                <span className="aero-context-check" />
+                <span>Share Screen...</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="aero-context-item"
+              role="menuitem"
+              onClick={() => runAndClose(onLeaveVoice)}
+            >
+              <span className="aero-context-check" />
+              <span>Leave Voice</span>
+            </button>
+          </>
         )}
         <div className="aero-context-sep" role="separator" />
         <button
@@ -295,6 +324,33 @@ export function ContextMenu({
         <span>{peer.nickname}</span>
         {peer.is_admin && <span className="aero-context-tag">Admin</span>}
       </div>
+
+      {peer.screen_sharing && (
+        <>
+          {snapshot.watching_session_id === peer.session_id ? (
+            <button
+              type="button"
+              className="aero-context-item aero-context-item-danger"
+              role="menuitem"
+              onClick={() => runAndClose(() => onWatchScreenShare(null))}
+            >
+              <span className="aero-context-check" />
+              <span>Stop Watching Stream</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="aero-context-item aero-context-item-bold"
+              role="menuitem"
+              onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id))}
+            >
+              <span className="aero-context-check" />
+              <span>Watch Screen Share</span>
+            </button>
+          )}
+          <div className="aero-context-sep" role="separator" />
+        </>
+      )}
 
       <div className="aero-context-slider-block">
         <div className="aero-context-slider-head">

@@ -4,6 +4,7 @@ members = [
     "crates/mumina-protocol",
     "crates/mumina-crypto",
     "crates/mumina-audio",
+    "crates/mumina-video",
     "crates/mumina-net",
     "crates/mumina-server",
     "crates/mumina-client-core",
@@ -27,6 +28,7 @@ all = { level = "warn", priority = -1 }
 mumina-protocol = { path = "crates/mumina-protocol" }
 mumina-crypto = { path = "crates/mumina-crypto" }
 mumina-audio = { path = "crates/mumina-audio" }
+mumina-video = { path = "crates/mumina-video" }
 mumina-net = { path = "crates/mumina-net" }
 mumina-client-core = { path = "crates/mumina-client-core" }
 

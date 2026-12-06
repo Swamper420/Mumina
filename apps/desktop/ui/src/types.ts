@@ -4,6 +4,8 @@ export type VoiceActivationMode = "push_to_talk" | "voice_activity";
 export type DenoiserBackend = "dpdf_net" | "bypass";
 export type OpusFrameDurationMs = "ms10" | "ms20" | "ms40";
 export type LinuxHotkeyMode = "auto" | "wayland_portal" | "x11" | "evdev";
+export type VideoCodec = "jpeg" | "jpeg_tiles";
+export type ScreenSourceKind = "monitor" | "portal" | "synthetic";
 
 export interface ServerBookmark {
   id: string;
@@ -68,6 +70,13 @@ export interface ClientSettings {
   max_datagram_bytes: number;
   reconnect_max_backoff_secs: number;
   show_telemetry_overlay: boolean;
+
+  // Screen Sharing
+  screen_share_max_width: number;
+  screen_share_max_height: number;
+  screen_share_fps: number;
+  screen_share_jpeg_quality: number;
+  screen_share_tile_delta: boolean;
 
   // Advanced: Diagnostics
   log_level: string;
@@ -154,6 +163,48 @@ export interface PeerView {
   speaking: boolean;
   local_volume_pct: number;
   local_muted: boolean;
+  screen_sharing: boolean;
+}
+
+export interface ScreenSource {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  is_primary: boolean;
+  kind: ScreenSourceKind;
+}
+
+export interface ScreenShareInfo {
+  session_id: number;
+  channel_id: number;
+  codec: VideoCodec;
+  width: number;
+  height: number;
+  fps: number;
+  source_name: string;
+  watcher_count: number;
+}
+
+export interface VideoTileView {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  data_base64: string;
+}
+
+export interface VideoFrameView {
+  sender_session_id: number;
+  seq: number;
+  width: number;
+  height: number;
+  codec: VideoCodec;
+  is_keyframe: boolean;
+  local_preview: boolean;
+  timestamp_ms: number;
+  data_base64: string | null;
+  tiles: VideoTileView[];
 }
 
 export interface ClientSnapshot {
@@ -177,6 +228,11 @@ export interface ClientSnapshot {
   settings: ClientSettings;
   devices: AudioDeviceInventory;
   audio_error: string | null;
+  active_screen_shares: ScreenShareInfo[];
+  local_screen_sharing: ScreenShareInfo | null;
+  watching_session_id: number | null;
+  local_video_preview: boolean;
+  screen_share_error: string | null;
 }
 
 export interface ConnectRequest {
@@ -215,6 +271,10 @@ export interface VoiceTelemetry {
   active_talkers: number;
   plc_frames: number;
   late_dropped: number;
+  video_tx_kbps: number;
+  video_rx_kbps: number;
+  video_encode_ms: number;
+  video_fps: number;
 }
 
 export interface DiagnosticBundleInfo {

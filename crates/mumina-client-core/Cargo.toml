@@ -17,6 +17,7 @@ mumina-audio.workspace = true
 mumina-crypto.workspace = true
 mumina-net.workspace = true
 mumina-protocol.workspace = true
+mumina-video.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

@@ -12,12 +12,14 @@ use mumina_crypto::{IdentityKeypair, MEDIA_CHUNK_PLAINTEXT_LEN};
 use mumina_net::{
     ClientTransportOptions, TofuPolicy, bind_client_endpoint_for,
     build_tofu_client_config_with_options, peer_cert_fingerprint, quinn, read_cbor_frame,
-    recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
+    read_stream_kind, read_video_frame, recv_voice_datagram, send_voice_datagram, write_cbor_frame,
+    write_stream_kind, write_video_frame,
 };
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
     MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
-    PROTOCOL_VERSION, PeerInfo, SessionId, StreamKind, VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram,
+    PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    VOICE_DATAGRAM_HEADER_LEN, VideoCodec, VideoFrame, VoiceDatagram,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -66,6 +68,13 @@ pub enum SessionEvent {
     ChatError {
         message: String,
     },
+    ScreenShareStarted(ScreenShareInfo),
+    ScreenShareUpdated(ScreenShareInfo),
+    ScreenShareStopped {
+        session_id: SessionId,
+        channel_id: ChannelId,
+    },
+    RequestVideoKeyframe,
     Disconnected {
         reason: String,
     },
@@ -81,7 +90,7 @@ pub struct ChatHistoryPageRaw {
 
 type PendingHistoryMap = HashMap<u64, oneshot::Sender<Result<ChatHistoryPageRaw, ClientError>>>;
 
-/// Snapshot of live QUIC and voice-datagram transport statistics.
+/// Snapshot of live QUIC, voice-datagram, and video-track transport statistics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionNetworkStats {
     pub quic_rtt_ms: u32,
@@ -89,7 +98,29 @@ pub struct SessionNetworkStats {
     pub quic_sent_packets: u64,
     pub voice_tx_bytes: u64,
     pub voice_rx_bytes: u64,
+    pub video_tx_bytes: u64,
+    pub video_rx_bytes: u64,
     pub current_mtu: u16,
+}
+
+/// Unidirectional QUIC `StreamKind::VideoTrack` publisher handle.
+pub struct VideoTrackSender {
+    send: quinn::SendStream,
+    tx_video_bytes: Arc<AtomicU64>,
+}
+
+impl VideoTrackSender {
+    pub async fn send_frame(&mut self, frame: &VideoFrame) -> Result<(), ClientError> {
+        let total_bytes = (VIDEO_FRAME_HEADER_LEN + frame.payload.len()) as u64;
+        write_video_frame(&mut self.send, frame).await?;
+        self.tx_video_bytes
+            .fetch_add(total_bytes, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn finish(mut self) {
+        let _ = self.send.finish();
+    }
 }
 
 /// Active authenticated QUIC session to a `MuminaServer`.
@@ -104,6 +135,7 @@ pub struct ClientSession {
     max_datagram_bytes: u16,
     channels: Arc<RwLock<Vec<ChannelInfo>>>,
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
+    screen_shares: Arc<RwLock<HashMap<SessionId, ScreenShareInfo>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
     chat_tx: mpsc::Sender<ChatFrame>,
@@ -112,8 +144,11 @@ pub struct ClientSession {
     pending_pings: Arc<Mutex<HashMap<u64, Instant>>>,
     tx_voice_bytes: AtomicU64,
     rx_voice_bytes: Arc<AtomicU64>,
+    tx_video_bytes: Arc<AtomicU64>,
+    rx_video_bytes: Arc<AtomicU64>,
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
     voice_rx: Mutex<mpsc::Receiver<VoiceDatagram>>,
+    video_rx: Mutex<mpsc::Receiver<VideoFrame>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -179,13 +214,14 @@ impl ClientSession {
         let Some(auth_reply) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await? else {
             return Err(ClientError::ChannelClosed);
         };
-        let (session_id, is_admin, channels, initial_peers) = match auth_reply {
+        let (session_id, is_admin, channels, initial_peers, initial_shares) = match auth_reply {
             ControlMessage::AuthOk {
                 session_id,
                 is_admin,
                 channels,
                 peers,
-            } => (session_id, is_admin, channels, peers),
+                active_screen_shares,
+            } => (session_id, is_admin, channels, peers, active_screen_shares),
             ControlMessage::AuthErr { reason } => {
                 conn.close(0u32.into(), b"auth rejected");
                 return Err(ClientError::AuthRejected(reason));
@@ -201,7 +237,12 @@ impl ClientSession {
         for peer in initial_peers {
             peer_map.insert(peer.session_id, peer);
         }
+        let mut share_map = HashMap::new();
+        for share in initial_shares {
+            share_map.insert(share.session_id, share);
+        }
         let peers = Arc::new(RwLock::new(peer_map));
+        let screen_shares = Arc::new(RwLock::new(share_map));
         let channels = Arc::new(RwLock::new(channels));
         let current_channel = Arc::new(RwLock::new(None));
         let pending_pings: Arc<Mutex<HashMap<u64, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -209,6 +250,7 @@ impl ClientSession {
         let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
         let (event_tx, event_rx) = mpsc::channel::<SessionEvent>(128);
         let (voice_tx, voice_rx) = mpsc::channel::<VoiceDatagram>(256);
+        let (video_tx, video_rx) = mpsc::channel::<VideoFrame>(8);
 
         let writer_task = tokio::spawn(async move {
             while let Some(msg) = control_rx.recv().await {
@@ -220,6 +262,7 @@ impl ClientSession {
         });
 
         let reader_peers = Arc::clone(&peers);
+        let reader_shares = Arc::clone(&screen_shares);
         let reader_channels = Arc::clone(&channels);
         let reader_channel = Arc::clone(&current_channel);
         let reader_pings = Arc::clone(&pending_pings);
@@ -248,11 +291,45 @@ impl ClientSession {
                         session_id: left_id,
                     })) => {
                         reader_peers.write().await.remove(&left_id);
+                        reader_shares.write().await.remove(&left_id);
                         let _ = reader_events
                             .send(SessionEvent::PeerLeft {
                                 session_id: left_id,
                             })
                             .await;
+                    }
+                    Ok(Some(ControlMessage::ScreenShareStarted(info))) => {
+                        reader_shares
+                            .write()
+                            .await
+                            .insert(info.session_id, info.clone());
+                        let _ = reader_events
+                            .send(SessionEvent::ScreenShareStarted(info))
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ScreenShareUpdated(info))) => {
+                        reader_shares
+                            .write()
+                            .await
+                            .insert(info.session_id, info.clone());
+                        let _ = reader_events
+                            .send(SessionEvent::ScreenShareUpdated(info))
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::ScreenShareStopped {
+                        session_id: sid,
+                        channel_id,
+                    })) => {
+                        reader_shares.write().await.remove(&sid);
+                        let _ = reader_events
+                            .send(SessionEvent::ScreenShareStopped {
+                                session_id: sid,
+                                channel_id,
+                            })
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::RequestVideoKeyframe)) => {
+                        let _ = reader_events.send(SessionEvent::RequestVideoKeyframe).await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {
@@ -403,6 +480,34 @@ impl ClientSession {
             }
         });
 
+        let video_conn = conn.clone();
+        let tx_video_bytes = Arc::new(AtomicU64::new(0));
+        let rx_video_bytes = Arc::new(AtomicU64::new(0));
+        let rx_video_counter = Arc::clone(&rx_video_bytes);
+        let video_accept_task = tokio::spawn(async move {
+            while let Ok(mut recv) = video_conn.accept_uni().await {
+                let v_tx = video_tx.clone();
+                let v_counter = Arc::clone(&rx_video_counter);
+                tokio::spawn(async move {
+                    let Ok(kind) = read_stream_kind(&mut recv).await else {
+                        return;
+                    };
+                    if kind != StreamKind::VideoTrack {
+                        return;
+                    }
+                    while let Ok(Some(frame)) = read_video_frame(&mut recv).await {
+                        v_counter.fetch_add(
+                            (VIDEO_FRAME_HEADER_LEN + frame.payload.len()) as u64,
+                            Ordering::Relaxed,
+                        );
+                        if v_tx.try_send(frame).is_err() {
+                            // Drop excess frames when UI lags to keep live latency minimal.
+                        }
+                    }
+                });
+            }
+        });
+
         Ok(Self {
             endpoint,
             conn,
@@ -414,6 +519,7 @@ impl ClientSession {
             max_datagram_bytes,
             channels,
             peers,
+            screen_shares,
             current_channel,
             control_tx,
             chat_tx,
@@ -422,14 +528,18 @@ impl ClientSession {
             pending_pings,
             tx_voice_bytes: AtomicU64::new(0),
             rx_voice_bytes,
+            tx_video_bytes,
+            rx_video_bytes,
             event_rx: Mutex::new(event_rx),
             voice_rx: Mutex::new(voice_rx),
+            video_rx: Mutex::new(video_rx),
             tasks: vec![
                 writer_task,
                 reader_task,
                 chat_writer_task,
                 chat_reader_task,
                 dgram_task,
+                video_accept_task,
             ],
         })
     }
@@ -469,8 +579,67 @@ impl ClientSession {
         out
     }
 
+    pub async fn screen_shares(&self) -> Vec<ScreenShareInfo> {
+        let mut out: Vec<_> = self.screen_shares.read().await.values().cloned().collect();
+        out.sort_by_key(|s| s.session_id);
+        out
+    }
+
     pub async fn current_channel(&self) -> Option<ChannelId> {
         *self.current_channel.read().await
+    }
+
+    pub async fn start_screen_share(
+        &self,
+        width: u16,
+        height: u16,
+        fps: u8,
+        codec: VideoCodec,
+        source_name: String,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::StartScreenShare {
+                width,
+                height,
+                fps,
+                codec,
+                source_name,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn stop_screen_share(&self) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::StopScreenShare)
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn watch_screen_share(
+        &self,
+        presenter_session_id: Option<SessionId>,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::WatchScreenShare {
+                presenter_session_id,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    /// Open a client->server unidirectional `StreamKind::VideoTrack` stream for publishing frames.
+    pub async fn open_video_track_sender(&self) -> Result<VideoTrackSender, ClientError> {
+        let mut send = self
+            .conn
+            .open_uni()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, StreamKind::VideoTrack).await?;
+        Ok(VideoTrackSender {
+            send,
+            tx_video_bytes: Arc::clone(&self.tx_video_bytes),
+        })
     }
 
     pub async fn join_channel(&self, channel_id: Option<ChannelId>) -> Result<(), ClientError> {
@@ -946,12 +1115,18 @@ impl ClientSession {
             quic_sent_packets: stats.path.sent_packets,
             voice_tx_bytes: self.tx_voice_bytes.load(Ordering::Relaxed),
             voice_rx_bytes: self.rx_voice_bytes.load(Ordering::Relaxed),
+            video_tx_bytes: self.tx_video_bytes.load(Ordering::Relaxed),
+            video_rx_bytes: self.rx_video_bytes.load(Ordering::Relaxed),
             current_mtu: stats.path.current_mtu,
         }
     }
 
     pub async fn recv_voice_datagram(&self) -> Option<VoiceDatagram> {
         self.voice_rx.lock().await.recv().await
+    }
+
+    pub async fn recv_video_frame(&self) -> Option<VideoFrame> {
+        self.video_rx.lock().await.recv().await
     }
 
     pub async fn recv_event(&self) -> Option<SessionEvent> {

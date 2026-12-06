@@ -26,14 +26,17 @@ pub use chat::{
 };
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
-    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VoiceTelemetry,
-    parse_invite_uri,
+    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VideoFrameView,
+    VideoTileView, VoiceTelemetry, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use models::{ModelInstallStatus, ModelManager};
-pub use mumina_protocol::AttachmentMetaDto;
-pub use session::{ChatHistoryPageRaw, ClientSession, ConnectParams, SessionEvent};
+pub use mumina_protocol::{AttachmentMetaDto, ScreenShareInfo, VideoCodec};
+pub use mumina_video::{ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer};
+pub use session::{
+    ChatHistoryPageRaw, ClientSession, ConnectParams, SessionEvent, VideoTrackSender,
+};
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, OpusFrameDurationMs,
     SETTINGS_SCHEMA_VERSION, ServerBookmark, VoiceActivationMode,
@@ -68,6 +71,8 @@ pub enum ClientError {
     InvalidAddress(String),
     #[error("audio error: {0}")]
     Audio(#[from] mumina_audio::AudioError),
+    #[error("video error: {0}")]
+    Video(#[from] mumina_video::VideoError),
     #[error("not connected to a server")]
     NotConnected,
     #[error("invalid parameter: {0}")]

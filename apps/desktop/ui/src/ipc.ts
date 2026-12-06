@@ -15,9 +15,11 @@ import type {
   ModelInstallStatus,
   ParsedInviteUri,
   SavedMediaInfo,
+  ScreenSource,
   UploadMediaRequest,
-  VoiceTelemetry,
   VadCalibrationResult,
+  VideoFrameView,
+  VoiceTelemetry,
 } from "./types";
 
 function isTauriRuntime(): boolean {
@@ -76,6 +78,11 @@ const FALLBACK_SETTINGS: ClientSettings = {
   max_datagram_bytes: 1200,
   reconnect_max_backoff_secs: 15,
   show_telemetry_overlay: false,
+  screen_share_max_width: 1280,
+  screen_share_max_height: 720,
+  screen_share_fps: 15,
+  screen_share_jpeg_quality: 75,
+  screen_share_tile_delta: true,
   log_level: "info",
 };
 
@@ -143,6 +150,11 @@ let browserPreviewSnapshot: ClientSnapshot = {
   settings: { ...FALLBACK_SETTINGS },
   devices: { inputs: [], outputs: [] },
   audio_error: null,
+  active_screen_shares: [],
+  local_screen_sharing: null,
+  watching_session_id: null,
+  local_video_preview: false,
+  screen_share_error: null,
 };
 
 export async function getState(): Promise<ClientSnapshot> {
@@ -258,6 +270,71 @@ export async function setManualPtt(pressed: boolean): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("set_manual_ptt", { pressed });
   }
+}
+
+export async function listScreenSources(): Promise<ScreenSource[]> {
+  if (isTauriRuntime()) {
+    return invoke<ScreenSource[]>("list_screen_sources");
+  }
+  return [
+    {
+      id: "synthetic:test",
+      name: "Synthetic Test Pattern (1280x720)",
+      width: 1280,
+      height: 720,
+      is_primary: true,
+      kind: "synthetic",
+    },
+  ];
+}
+
+export async function startScreenShare(
+  sourceId: string | null
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("start_screen_share", { sourceId });
+  }
+  throw new Error("Tauri runtime required to share screen");
+}
+
+export async function stopScreenShare(): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("stop_screen_share");
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function watchScreenShare(
+  presenterSessionId: number | null
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("watch_screen_share", { presenterSessionId });
+  }
+  return browserPreviewSnapshot;
+}
+
+export async function setLocalVideoPreview(
+  enabled: boolean
+): Promise<ClientSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ClientSnapshot>("set_local_video_preview", { enabled });
+  }
+  browserPreviewSnapshot = {
+    ...browserPreviewSnapshot,
+    local_video_preview: enabled,
+  };
+  return browserPreviewSnapshot;
+}
+
+export async function subscribeVideoFrame(
+  handler: (frame: VideoFrameView) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<VideoFrameView>("mumina://video-frame", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function parseInviteUri(uri: string): Promise<ParsedInviteUri> {

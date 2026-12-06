@@ -2673,6 +2673,7 @@ dependencies = [
  "mumina-net",
  "mumina-protocol",
  "mumina-server",
+ "mumina-video",
  "reqwest",
  "rustls",
  "serde",
@@ -2758,6 +2759,20 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mumina-video"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dbus",
+ "libc",
+ "mumina-protocol",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+ "x11-dl",
 ]
 
 [[package]]

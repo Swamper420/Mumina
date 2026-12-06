@@ -1,0 +1,168 @@
+//! Platform screen capture abstraction and headless synthetic test capturer.
+
+use std::time::{Duration, Instant};
+
+use crate::{
+    CaptureConfig, CapturedFrame, PixelFormat, ScreenSource, ScreenSourceKind, VideoError,
+};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "windows")]
+mod windows;
+
+/// Pluggable screen capture source polled on a dedicated OS capture thread.
+pub trait ScreenCapturer: Send {
+    fn source_info(&self) -> ScreenSource;
+
+    /// Capture the next raw frame, waiting up to `timeout` if the backend is push-based.
+    /// Returning `Ok(None)` indicates no new frame arrived before `timeout`.
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError>;
+}
+
+/// Enumerate available screen capture sources on the current operating system.
+#[must_use]
+pub fn list_screen_sources() -> Vec<ScreenSource> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::list_linux_sources()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::list_windows_sources()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Open a live OS screen capturer for `config.source_id` (or the primary/default source if `None`).
+pub fn open_screen_capturer(
+    source_id: Option<&str>,
+    config: &CaptureConfig,
+) -> Result<Box<dyn ScreenCapturer>, VideoError> {
+    if source_id == Some("synthetic:test") {
+        let w = u32::from(config.max_width.clamp(160, 1920));
+        let h = u32::from(config.max_height.clamp(120, 1080));
+        return Ok(Box::new(SyntheticScreenCapturer::new(w, h, config.fps)));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_linux_capturer(source_id, config)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::open_windows_capturer(source_id, config)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (source_id, config);
+        Err(VideoError::CaptureUnavailable(
+            "native screen capture is only supported on Linux and Windows".to_string(),
+        ))
+    }
+}
+
+/// Deterministic animated RGB test pattern capturer for headless integration tests and offline demos.
+pub struct SyntheticScreenCapturer {
+    width: u32,
+    height: u32,
+    frame_interval: Duration,
+    frame_index: u64,
+    last_emit: Option<Instant>,
+    buf: Vec<u8>,
+}
+
+impl SyntheticScreenCapturer {
+    #[must_use]
+    pub fn new(width: u32, height: u32, fps: u8) -> Self {
+        let w = width.clamp(64, 1920);
+        let h = height.clamp(64, 1080);
+        let fps = u64::from(fps.clamp(1, 60));
+        let mut buf = vec![0u8; (w * h * 3) as usize];
+        // Static dark-Aero slate background so partial updates exercise dirty-tile deltas.
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 3) as usize;
+                buf[idx] = 24;
+                buf[idx + 1] = 32;
+                buf[idx + 2] = 44;
+            }
+        }
+        Self {
+            width: w,
+            height: h,
+            frame_interval: Duration::from_millis((1000 / fps).max(1)),
+            frame_index: 0,
+            last_emit: None,
+            buf,
+        }
+    }
+}
+
+impl ScreenCapturer for SyntheticScreenCapturer {
+    fn source_info(&self) -> ScreenSource {
+        ScreenSource {
+            id: "synthetic:test".to_string(),
+            name: format!("Synthetic Test Pattern ({}x{})", self.width, self.height),
+            width: self.width,
+            height: self.height,
+            is_primary: false,
+            kind: ScreenSourceKind::Synthetic,
+        }
+    }
+
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        if let Some(last) = self.last_emit {
+            let elapsed = last.elapsed();
+            if elapsed < self.frame_interval {
+                let rem = self.frame_interval - elapsed;
+                if rem > timeout {
+                    std::thread::sleep(timeout);
+                    return Ok(None);
+                }
+                std::thread::sleep(rem);
+            }
+        }
+
+        // Draw a small moving 32x32 highlight block so consecutive frames differ by only 1-2 tiles.
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let block = 32usize.min(w).min(h);
+        let prev_x = ((self.frame_index.saturating_sub(1) as usize) * 8) % (w - block + 1).max(1);
+        let curr_x = ((self.frame_index as usize) * 8) % (w - block + 1).max(1);
+        let y0 = (h / 2).saturating_sub(block / 2);
+
+        if self.frame_index > 0 {
+            for dy in 0..block {
+                for dx in 0..block {
+                    let idx = ((y0 + dy) * w + (prev_x + dx)) * 3;
+                    self.buf[idx] = 24;
+                    self.buf[idx + 1] = 32;
+                    self.buf[idx + 2] = 44;
+                }
+            }
+        }
+        for dy in 0..block {
+            for dx in 0..block {
+                let idx = ((y0 + dy) * w + (curr_x + dx)) * 3;
+                self.buf[idx] = 90;
+                self.buf[idx + 1] = 180;
+                self.buf[idx + 2] = 245;
+            }
+        }
+
+        self.frame_index += 1;
+        self.last_emit = Some(Instant::now());
+
+        Ok(Some(CapturedFrame {
+            width: self.width,
+            height: self.height,
+            stride: w * 3,
+            format: PixelFormat::Rgb24,
+            data: self.buf.clone(),
+        }))
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "mumina-video"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+mumina-protocol.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+libc = "0.2"
+x11-dl = "2.21"

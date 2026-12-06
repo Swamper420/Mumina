@@ -14,10 +14,13 @@ import {
   joinChannel,
   listAudioDevices,
   setDeafen,
+  setLocalVideoPreview,
   setLoopbackTest,
   setManualPtt,
   setMute,
   setPeerVolume,
+  startScreenShare,
+  stopScreenShare,
   subscribeChatDeleted,
   subscribeChatError,
   subscribeChatMessage,
@@ -26,7 +29,10 @@ import {
   subscribeTelemetry,
   updateChannel,
   updateSettings,
+  watchScreenShare,
 } from "./ipc";
+import { ScreenShareDialog } from "./ScreenShareDialog";
+import { ScreenSharePane } from "./ScreenSharePane";
 import { SettingsDialog } from "./SettingsDialog";
 import type {
   ChatMessageView,
@@ -69,10 +75,16 @@ export function App() {
     active_talkers: 0,
     plc_frames: 0,
     late_dropped: 0,
+    video_tx_kbps: 0,
+    video_rx_kbps: 0,
+    video_encode_ms: 0,
+    video_fps: 0,
   });
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [screenShareDialogOpen, setScreenShareDialogOpen] = useState(false);
+  const [screenStageExpanded, setScreenStageExpanded] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogMode | null>(null);
   const [messagesByChannel, setMessagesByChannel] = useState<
@@ -238,6 +250,7 @@ export function App() {
       snapshot.settings.voice_mode !== "push_to_talk" ||
       connectOpen ||
       settingsOpen ||
+      screenShareDialogOpen ||
       channelDialog !== null
     ) {
       return;
@@ -303,6 +316,7 @@ export function App() {
     snapshot?.settings.ptt_hotkey,
     connectOpen,
     settingsOpen,
+    screenShareDialogOpen,
     channelDialog,
   ]);
 
@@ -441,6 +455,56 @@ export function App() {
     }
   };
 
+  const handleStartScreenShare = async (
+    sourceId: string | null,
+    updatedSettings: ClientSettings | null
+  ) => {
+    setError(null);
+    if (updatedSettings) {
+      const saved = await updateSettings(updatedSettings);
+      setSnapshot(saved);
+    }
+    const next = await startScreenShare(sourceId);
+    setSnapshot(next);
+  };
+
+  const handleStopScreenShare = async () => {
+    setError(null);
+    try {
+      const next = await stopScreenShare();
+      setSnapshot(next);
+      setScreenStageExpanded(false);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleWatchScreenShare = async (presenterSessionId: number | null) => {
+    setError(null);
+    try {
+      const next = await watchScreenShare(presenterSessionId);
+      setSnapshot(next);
+      if (presenterSessionId === null) {
+        setScreenStageExpanded(false);
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleToggleLocalPreview = async (enabled: boolean) => {
+    setError(null);
+    try {
+      const next = await setLocalVideoPreview(enabled);
+      setSnapshot(next);
+      if (!enabled && next.watching_session_id === null) {
+        setScreenStageExpanded(false);
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
   const denoiserLabel = () => {
     if (!snapshot) return "Loading...";
     const install = snapshot.model_auto_install;
@@ -497,6 +561,8 @@ export function App() {
       setLoadingHistory(false);
       setContextMenu(null);
       setChannelDialog(null);
+      setScreenShareDialogOpen(false);
+      setScreenStageExpanded(false);
       return;
     }
 
@@ -661,6 +727,19 @@ export function App() {
             <span className="telemetry-item">
               PLC/Late: {telemetry.plc_frames}/{telemetry.late_dropped}
             </span>
+            {(snapshot.local_screen_sharing ||
+              snapshot.watching_session_id !== null ||
+              telemetry.video_tx_kbps > 0 ||
+              telemetry.video_rx_kbps > 0) && (
+              <span className="telemetry-item">
+                Video: {telemetry.video_tx_kbps.toFixed(0)}/{telemetry.video_rx_kbps.toFixed(0)} kbps (
+                {telemetry.video_fps.toFixed(1)} fps
+                {snapshot.local_screen_sharing
+                  ? `, enc ${telemetry.video_encode_ms.toFixed(1)} ms`
+                  : ""}
+                )
+              </span>
+            )}
           </div>
         )}
 
@@ -785,6 +864,34 @@ export function App() {
                                 {isSelf ? " (you)" : ""}
                               </span>
                               <span className="peer-badges mono">
+                                {peer.screen_sharing && !isSelf && (
+                                  <button
+                                    type="button"
+                                    className={`peer-badge-live ${
+                                      snapshot.watching_session_id === peer.session_id
+                                        ? "is-watching"
+                                        : ""
+                                    }`}
+                                    title={
+                                      snapshot.watching_session_id === peer.session_id
+                                        ? "Stop watching screen share"
+                                        : "Click to watch screen share"
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleWatchScreenShare(
+                                        snapshot.watching_session_id === peer.session_id
+                                          ? null
+                                          : peer.session_id
+                                      );
+                                    }}
+                                  >
+                                    LIVE
+                                  </button>
+                                )}
+                                {peer.screen_sharing && isSelf && (
+                                  <span className="peer-badge-live is-self">LIVE</span>
+                                )}
                                 {peer.is_admin ? "[A]" : ""}
                                 {peer.server_muted ? "[SM]" : ""}
                                 {peer.self_muted ? "[M]" : ""}
@@ -901,36 +1008,80 @@ export function App() {
             </div>
 
             {isConnected && snapshot?.current_channel_id !== null && (
-              <button
-                type="button"
-                className="aero-btn"
-                onClick={() => void handleLeaveVoice()}
-              >
-                Leave Voice
-              </button>
+              <div className="voice-dock-row">
+                {snapshot?.local_screen_sharing ? (
+                  <button
+                    type="button"
+                    className="aero-btn aero-btn-danger is-active"
+                    onClick={() => void handleStopScreenShare()}
+                  >
+                    Stop Share
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="aero-btn aero-btn-primary"
+                    onClick={() => setScreenShareDialogOpen(true)}
+                  >
+                    Share Screen...
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="aero-btn"
+                  onClick={() => void handleLeaveVoice()}
+                >
+                  Leave Voice
+                </button>
+              </div>
             )}
           </div>
         </aside>
 
-        <ChatPane
-          isConnected={isConnected}
-          serverName={snapshot?.server_name ?? null}
-          nickname={snapshot?.settings.nickname ?? "Guest"}
-          maxUploadBytes={snapshot?.max_upload_bytes ?? null}
-          hotkeyStatus={snapshot?.hotkey_status ?? null}
-          selectedChannel={selectedChannel}
-          messages={
-            selectedChannel ? messagesByChannel[selectedChannel.id] ?? [] : []
-          }
-          hasMore={
-            selectedChannel ? Boolean(hasMoreByChannel[selectedChannel.id]) : false
-          }
-          loadingHistory={loadingHistory}
-          error={error}
-          onClearError={() => setError(null)}
-          onReportError={(msg) => setError(msg)}
-          onLoadOlder={handleLoadOlder}
-        />
+        <div className="aero-workspace">
+          {isConnected && snapshot && (
+            <ScreenSharePane
+              localSessionId={snapshot.session_id}
+              peers={snapshot.peers}
+              activeScreenShares={snapshot.active_screen_shares}
+              localScreenSharing={snapshot.local_screen_sharing}
+              watchingSessionId={snapshot.watching_session_id}
+              localVideoPreview={snapshot.local_video_preview}
+              telemetry={telemetry}
+              expanded={screenStageExpanded}
+              onToggleExpanded={() => setScreenStageExpanded((prev) => !prev)}
+              onWatch={(pid) => void handleWatchScreenShare(pid)}
+              onStopSharing={() => void handleStopScreenShare()}
+              onToggleLocalPreview={(en) => void handleToggleLocalPreview(en)}
+            />
+          )}
+
+          {!(
+            screenStageExpanded &&
+            (snapshot?.watching_session_id !== null ||
+              (snapshot?.local_screen_sharing !== null && snapshot?.local_video_preview))
+          ) && (
+            <ChatPane
+              isConnected={isConnected}
+              serverName={snapshot?.server_name ?? null}
+              nickname={snapshot?.settings.nickname ?? "Guest"}
+              maxUploadBytes={snapshot?.max_upload_bytes ?? null}
+              hotkeyStatus={snapshot?.hotkey_status ?? null}
+              selectedChannel={selectedChannel}
+              messages={
+                selectedChannel ? messagesByChannel[selectedChannel.id] ?? [] : []
+              }
+              hasMore={
+                selectedChannel ? Boolean(hasMoreByChannel[selectedChannel.id]) : false
+              }
+              loadingHistory={loadingHistory}
+              error={error}
+              onClearError={() => setError(null)}
+              onReportError={(msg) => setError(msg)}
+              onLoadOlder={handleLoadOlder}
+            />
+          )}
+        </div>
       </main>
 
       {contextMenu && snapshot && isConnected && (
@@ -947,8 +1098,19 @@ export function App() {
           onSetPeerVolume={handleSetPeerVolume}
           onToggleMute={() => void handleToggleMute()}
           onToggleDeafen={() => void handleToggleDeafen()}
+          onOpenScreenShare={() => setScreenShareDialogOpen(true)}
+          onStopScreenShare={() => void handleStopScreenShare()}
+          onWatchScreenShare={(pid) => void handleWatchScreenShare(pid)}
           onOpenSettings={() => setSettingsOpen(true)}
           onCopyFingerprint={handleCopyFingerprint}
+        />
+      )}
+
+      {screenShareDialogOpen && snapshot && isConnected && (
+        <ScreenShareDialog
+          settings={snapshot.settings}
+          onStart={handleStartScreenShare}
+          onClose={() => setScreenShareDialogOpen(false)}
         />
       )}
 

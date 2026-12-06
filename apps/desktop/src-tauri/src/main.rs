@@ -15,7 +15,7 @@ use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
     ConnectRequest, ConnectResult, ControllerEvent, DiagnosticBundleInfo, ModelInstallStatus,
-    ParsedInviteUri, SavedMediaInfo, VadCalibrationResult,
+    ParsedInviteUri, SavedMediaInfo, ScreenSource, VadCalibrationResult,
     parse_invite_uri as core_parse_invite_uri,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
@@ -223,6 +223,52 @@ async fn set_peer_volume(
 async fn set_manual_ptt(state: State<'_, AppState>, pressed: bool) -> Result<(), String> {
     state.controller.set_manual_ptt(pressed).await;
     Ok(())
+}
+
+#[tauri::command]
+async fn list_screen_sources(state: State<'_, AppState>) -> Result<Vec<ScreenSource>, String> {
+    Ok(state.controller.list_screen_sources().await)
+}
+
+#[tauri::command]
+async fn start_screen_share(
+    state: State<'_, AppState>,
+    source_id: Option<String>,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .start_screen_share(source_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stop_screen_share(state: State<'_, AppState>) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .stop_screen_share()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn watch_screen_share(
+    state: State<'_, AppState>,
+    presenter_session_id: Option<u16>,
+) -> Result<ClientSnapshot, String> {
+    state
+        .controller
+        .watch_screen_share(presenter_session_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_local_video_preview(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<ClientSnapshot, String> {
+    Ok(state.controller.set_local_video_preview(enabled).await)
 }
 
 #[tauri::command]
@@ -491,6 +537,19 @@ fn main() {
 
             let app_handle = app.handle().clone();
             let mut rx = event_controller.subscribe_events();
+            let mut video_rx = event_controller.subscribe_video_frames();
+            let video_app_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match video_rx.recv().await {
+                        Ok(frame) => {
+                            let _ = video_app_handle.emit("mumina://video-frame", &frame);
+                        }
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
             tauri::async_runtime::spawn(async move {
                 loop {
                     match rx.recv().await {
@@ -534,6 +593,11 @@ fn main() {
             set_deafen,
             set_peer_volume,
             set_manual_ptt,
+            list_screen_sources,
+            start_screen_share,
+            stop_screen_share,
+            watch_screen_share,
+            set_local_video_preview,
             parse_invite_uri,
             list_models,
             download_model,

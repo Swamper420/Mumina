@@ -122,6 +122,13 @@ pub struct ClientSettings {
     pub reconnect_max_backoff_secs: u16,
     pub show_telemetry_overlay: bool,
 
+    // --- Screen Sharing ---
+    pub screen_share_max_width: u16,
+    pub screen_share_max_height: u16,
+    pub screen_share_fps: u8,
+    pub screen_share_jpeg_quality: u8,
+    pub screen_share_tile_delta: bool,
+
     // --- Advanced Mode: Diagnostics ---
     pub log_level: String,
 }
@@ -178,6 +185,11 @@ impl Default for ClientSettings {
             max_datagram_bytes: 1200,
             reconnect_max_backoff_secs: 15,
             show_telemetry_overlay: false,
+            screen_share_max_width: 1280,
+            screen_share_max_height: 720,
+            screen_share_fps: 15,
+            screen_share_jpeg_quality: 75,
+            screen_share_tile_delta: true,
             log_level: "info".to_string(),
         }
     }
@@ -249,6 +261,11 @@ impl ClientSettings {
         self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
         self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
         self.reconnect_max_backoff_secs = self.reconnect_max_backoff_secs.clamp(2, 120);
+
+        self.screen_share_max_width = self.screen_share_max_width.clamp(320, 1920) & !1;
+        self.screen_share_max_height = self.screen_share_max_height.clamp(240, 1080) & !1;
+        self.screen_share_fps = self.screen_share_fps.clamp(1, 60);
+        self.screen_share_jpeg_quality = self.screen_share_jpeg_quality.clamp(30, 95);
 
         let lvl = self.log_level.trim().to_ascii_lowercase();
         self.log_level = match lvl.as_str() {

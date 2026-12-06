@@ -1,0 +1,101 @@
+//! Pure screen capture, aspect-preserving scaling, and tile-delta JPEG video encoding.
+//!
+//! Boundary invariant: this crate has ZERO networking (`quinn`), ZERO `tokio`, and ZERO `tauri`
+//! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
+
+pub mod capture;
+pub mod encoder;
+pub mod jpeg;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use capture::{
+    ScreenCapturer, SyntheticScreenCapturer, list_screen_sources, open_screen_capturer,
+};
+pub use encoder::{
+    EncodeOutcome, EncoderConfig, ScreenVideoEncoder, TILE_SIZE, VideoEncoderStats,
+    compute_scaled_dimensions,
+};
+pub use jpeg::JpegEncoder;
+
+#[derive(Debug, Error)]
+pub enum VideoError {
+    #[error("screen capture unavailable: {0}")]
+    CaptureUnavailable(String),
+    #[error("screen capture source not found: {0}")]
+    SourceNotFound(String),
+    #[error("screen capture cancelled by user")]
+    Cancelled,
+    #[error("screen capture failed: {0}")]
+    CaptureFailed(String),
+    #[error("invalid video frame: {0}")]
+    InvalidFrame(String),
+    #[error("protocol error: {0}")]
+    Protocol(#[from] mumina_protocol::ProtocolError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenSourceKind {
+    Monitor,
+    Portal,
+    Synthetic,
+}
+
+/// Capturable screen/display descriptor exposed to the desktop UI picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenSource {
+    pub id: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+    pub kind: ScreenSourceKind,
+}
+
+/// Pixel layout of a captured raw frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelFormat {
+    Rgb24,
+    Rgba,
+    Bgra,
+}
+
+impl PixelFormat {
+    #[must_use]
+    pub const fn bytes_per_pixel(self) -> usize {
+        match self {
+            Self::Rgb24 => 3,
+            Self::Rgba | Self::Bgra => 4,
+        }
+    }
+}
+
+/// Raw uncompressed frame produced by a `ScreenCapturer`.
+#[derive(Debug, Clone)]
+pub struct CapturedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub stride: usize,
+    pub format: PixelFormat,
+    pub data: Vec<u8>,
+}
+
+/// Desired capture dimensions and rate passed to `open_screen_capturer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureConfig {
+    pub max_width: u16,
+    pub max_height: u16,
+    pub fps: u8,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self {
+            max_width: 1280,
+            max_height: 720,
+            fps: 15,
+        }
+    }
+}

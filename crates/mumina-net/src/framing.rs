@@ -2,10 +2,11 @@
 
 use std::net::SocketAddr;
 
+use bytes::Bytes;
 use mumina_crypto::cert_fingerprint_sha256;
 use mumina_protocol::{
-    MAX_FRAME_BYTES, ProtocolError, StreamKind, VoiceDatagram, decode_cbor_payload,
-    encode_cbor_frame,
+    MAX_FRAME_BYTES, ProtocolError, StreamKind, VIDEO_FRAME_HEADER_LEN, VideoFrame,
+    VideoFrameHeader, VoiceDatagram, decode_cbor_payload, encode_cbor_frame,
 };
 use rustls::pki_types::CertificateDer;
 use serde::{Serialize, de::DeserializeOwned};
@@ -86,6 +87,46 @@ pub fn send_voice_datagram(
 pub async fn recv_voice_datagram(conn: &quinn::Connection) -> Result<VoiceDatagram, NetError> {
     let raw = conn.read_datagram().await?;
     Ok(VoiceDatagram::decode(raw)?)
+}
+
+/// Encode and write a binary `VideoFrame` onto a `StreamKind::VideoTrack` QUIC stream.
+pub async fn write_video_frame(
+    send: &mut quinn::SendStream,
+    frame: &VideoFrame,
+) -> Result<(), NetError> {
+    let encoded = frame.encode()?;
+    send.write_all(&encoded).await?;
+    Ok(())
+}
+
+/// Read and decode a binary `VideoFrame` from a `StreamKind::VideoTrack` QUIC stream.
+/// Returns `Ok(None)` on a clean EOF at a frame boundary.
+pub async fn read_video_frame(
+    recv: &mut quinn::RecvStream,
+) -> Result<Option<VideoFrame>, NetError> {
+    let mut header_buf = [0u8; VIDEO_FRAME_HEADER_LEN];
+    match recv.read_exact(&mut header_buf).await {
+        Ok(()) => {}
+        Err(quinn::ReadExactError::FinishedEarly(0)) => return Ok(None),
+        Err(e) => return Err(NetError::ReadExact(e)),
+    }
+
+    let header = VideoFrameHeader::decode(&header_buf)?;
+    let mut payload = vec![0u8; header.payload_len as usize];
+    recv.read_exact(&mut payload).await?;
+
+    Ok(Some(VideoFrame {
+        version: header.version,
+        codec: header.codec,
+        flags: header.flags,
+        channel_id: header.channel_id,
+        sender_id: header.sender_id,
+        seq: header.seq,
+        width: header.width,
+        height: header.height,
+        timestamp_ms: header.timestamp_ms,
+        payload: Bytes::from(payload),
+    }))
 }
 
 /// Bind a QUIC server endpoint on `addr` with the provided `ServerConfig`.

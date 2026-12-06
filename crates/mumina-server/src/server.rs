@@ -10,7 +10,7 @@ use mumina_crypto::{
 };
 use mumina_net::{
     bind_server_endpoint, build_server_config, quinn, read_cbor_frame, read_stream_kind,
-    recv_voice_datagram, write_cbor_frame,
+    read_video_frame, recv_voice_datagram, write_cbor_frame, write_stream_kind,
 };
 use mumina_protocol::{
     ChatFrame, ControlMessage, MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest,
@@ -234,6 +234,7 @@ async fn handle_connection(
             is_admin: reg.peer.is_admin,
             channels: reg.channels,
             peers: reg.all_peers,
+            active_screen_shares: reg.active_screen_shares,
         },
     )
     .await?;
@@ -293,6 +294,28 @@ async fn handle_connection(
         }
     });
 
+    let uni_conn = conn.clone();
+    let uni_state = Arc::clone(&state);
+    let uni_accept_task = tokio::spawn(async move {
+        while let Ok(mut recv) = uni_conn.accept_uni().await {
+            let st = Arc::clone(&uni_state);
+            tokio::spawn(async move {
+                let Ok(kind) = read_stream_kind(&mut recv).await else {
+                    return;
+                };
+                if kind == StreamKind::VideoTrack {
+                    handle_video_track_stream(recv, session_id, st).await;
+                } else {
+                    debug!(
+                        session_id,
+                        ?kind,
+                        "ignoring unsupported client unidirectional stream kind"
+                    );
+                }
+            });
+        }
+    });
+
     let dgram_conn = conn.clone();
     let dgram_state = Arc::clone(&state);
     let dgram_task = tokio::spawn(async move {
@@ -318,8 +341,19 @@ async fn handle_connection(
                     let mut guard = state.write().await;
                     guard.join_channel(session_id, channel_id)
                 };
-                if let Some((updated_peer, targets)) = update {
-                    broadcast_control(&targets, ControlMessage::PeerUpdated(updated_peer)).await;
+                if let Some(upd) = update {
+                    if let Some((sid, cid)) = upd.stopped_share {
+                        broadcast_control(
+                            &upd.control_targets,
+                            ControlMessage::ScreenShareStopped {
+                                session_id: sid,
+                                channel_id: cid,
+                            },
+                        )
+                        .await;
+                    }
+                    broadcast_control(&upd.control_targets, ControlMessage::PeerUpdated(upd.peer))
+                        .await;
                 }
             }
             ControlMessage::CreateChannel { name, description } => {
@@ -386,12 +420,26 @@ async fn handle_connection(
                 }
                 match store.delete_channel(channel_id).await {
                     Ok(deleted_id) => {
-                        let (evicted, targets) = state.write().await.remove_channel(deleted_id);
-                        for peer in evicted {
-                            broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+                        let removed = state.write().await.remove_channel(deleted_id);
+                        for (sid, cid) in removed.stopped_shares {
+                            broadcast_control(
+                                &removed.control_targets,
+                                ControlMessage::ScreenShareStopped {
+                                    session_id: sid,
+                                    channel_id: cid,
+                                },
+                            )
+                            .await;
+                        }
+                        for peer in removed.evicted {
+                            broadcast_control(
+                                &removed.control_targets,
+                                ControlMessage::PeerUpdated(peer),
+                            )
+                            .await;
                         }
                         broadcast_control(
-                            &targets,
+                            &removed.control_targets,
                             ControlMessage::ChannelDeleted {
                                 channel_id: deleted_id,
                             },
@@ -419,6 +467,83 @@ async fn handle_connection(
                     broadcast_control(&targets, ControlMessage::PeerUpdated(updated_peer)).await;
                 }
             }
+            ControlMessage::StartScreenShare {
+                width,
+                height,
+                fps,
+                codec,
+                source_name,
+            } => {
+                let res = {
+                    let mut guard = state.write().await;
+                    guard.start_screen_share(session_id, width, height, fps, codec, source_name)
+                };
+                match res {
+                    Ok((info, updated_peer, targets)) => {
+                        broadcast_control(&targets, ControlMessage::PeerUpdated(updated_peer))
+                            .await;
+                        broadcast_control(&targets, ControlMessage::ScreenShareStarted(info)).await;
+                    }
+                    Err(message) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError { message })
+                            .await;
+                    }
+                }
+            }
+            ControlMessage::StopScreenShare => {
+                let stopped = {
+                    let mut guard = state.write().await;
+                    guard.stop_screen_share(session_id)
+                };
+                if let Some((channel_id, updated_peer, targets)) = stopped {
+                    if let Some(peer) = updated_peer {
+                        broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+                    }
+                    broadcast_control(
+                        &targets,
+                        ControlMessage::ScreenShareStopped {
+                            session_id,
+                            channel_id,
+                        },
+                    )
+                    .await;
+                }
+            }
+            ControlMessage::WatchScreenShare {
+                presenter_session_id,
+            } => {
+                let res = {
+                    let mut guard = state.write().await;
+                    guard.set_watching_screen_share(session_id, presenter_session_id)
+                };
+                match res {
+                    Ok(change) => {
+                        if let Some(sub) = change.subscription {
+                            let _ = sub
+                                .presenter_control_tx
+                                .try_send(ControlMessage::RequestVideoKeyframe);
+                            tokio::spawn(run_watcher_video_writer(
+                                sub.watcher_conn,
+                                sub.initial_keyframe,
+                                sub.frame_rx,
+                            ));
+                        }
+                        for info in change.updated_shares {
+                            broadcast_control(
+                                &change.control_targets,
+                                ControlMessage::ScreenShareUpdated(info),
+                            )
+                            .await;
+                        }
+                    }
+                    Err(message) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError { message })
+                            .await;
+                    }
+                }
+            }
             ControlMessage::Ping { nonce } => {
                 if control_tx
                     .send(ControlMessage::Pong { nonce })
@@ -439,15 +564,37 @@ async fn handle_connection(
     }
 
     stream_accept_task.abort();
+    uni_accept_task.abort();
     dgram_task.abort();
     writer_task.abort();
 
-    let remaining = {
+    let removal = {
         let mut guard = state.write().await;
         guard.remove_session(session_id)
     };
-    if let Some(targets) = remaining {
-        broadcast_control(&targets, ControlMessage::PeerLeft { session_id }).await;
+    if let Some(removal) = removal {
+        if let Some((sid, cid)) = removal.stopped_share {
+            broadcast_control(
+                &removal.control_targets,
+                ControlMessage::ScreenShareStopped {
+                    session_id: sid,
+                    channel_id: cid,
+                },
+            )
+            .await;
+        }
+        for info in removal.updated_shares {
+            broadcast_control(
+                &removal.control_targets,
+                ControlMessage::ScreenShareUpdated(info),
+            )
+            .await;
+        }
+        broadcast_control(
+            &removal.control_targets,
+            ControlMessage::PeerLeft { session_id },
+        )
+        .await;
     }
     conn.close(0u32.into(), b"session ended");
     info!(session_id, "Peer disconnected");
@@ -475,6 +622,78 @@ async fn broadcast_chat(targets: &[mpsc::Sender<ChatFrame>], msg: ChatFrame) {
     for tx in targets {
         let _ = tx.send(msg.clone()).await;
     }
+}
+
+async fn handle_video_track_stream(
+    mut recv: quinn::RecvStream,
+    session_id: SessionId,
+    state: Arc<RwLock<ServerState>>,
+) {
+    while let Ok(Some(frame)) = read_video_frame(&mut recv).await {
+        let forward = {
+            let guard = state.read().await;
+            guard.collect_video_forward_targets(session_id, frame)
+        };
+        let Some((encoded, targets, is_keyframe)) = forward else {
+            continue;
+        };
+        if is_keyframe {
+            state
+                .write()
+                .await
+                .cache_video_keyframe(session_id, encoded.clone());
+        }
+        for tx in targets {
+            // Non-blocking try_send: drop frame for slow watchers so latency stays bounded.
+            let _ = tx.try_send(encoded.clone());
+        }
+    }
+
+    // If the presenter's video track closed without an explicit StopScreenShare, clean up.
+    let stopped = {
+        let mut guard = state.write().await;
+        guard.stop_screen_share(session_id)
+    };
+    if let Some((channel_id, updated_peer, targets)) = stopped {
+        if let Some(peer) = updated_peer {
+            broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+        }
+        broadcast_control(
+            &targets,
+            ControlMessage::ScreenShareStopped {
+                session_id,
+                channel_id,
+            },
+        )
+        .await;
+    }
+}
+
+async fn run_watcher_video_writer(
+    conn: quinn::Connection,
+    initial_keyframe: Option<bytes::Bytes>,
+    mut frame_rx: mpsc::Receiver<bytes::Bytes>,
+) {
+    let Ok(mut send) = conn.open_uni().await else {
+        return;
+    };
+    if write_stream_kind(&mut send, StreamKind::VideoTrack)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if let Some(keyframe) = initial_keyframe
+        && send.write_all(&keyframe).await.is_err()
+    {
+        return;
+    }
+    while let Some(encoded_frame) = frame_rx.recv().await {
+        if send.write_all(&encoded_frame).await.is_err() {
+            break;
+        }
+    }
+    let _ = send.finish();
 }
 
 #[allow(clippy::too_many_arguments)]
