@@ -9,10 +9,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bytes.workspace = true
 mumina-crypto.workspace = true
 mumina-protocol.workspace = true
 quinn.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

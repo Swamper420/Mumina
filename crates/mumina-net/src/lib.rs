@@ -1,27 +1,53 @@
-//! QUIC transport helpers, self-signed certificate generation, and TOFU certificate pinning.
+//! QUIC transport helpers, self-signed certificate generation, framing, and TOFU certificate pinning.
+
+pub mod framing;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_crypto::{cert_fingerprint_sha256, format_cert_fingerprint};
-use mumina_protocol::ALPN_PROTOCOL;
+use mumina_protocol::{ALPN_PROTOCOL, ProtocolError};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use thiserror::Error;
 
+pub use quinn;
+
+pub use framing::{
+    bind_client_endpoint_for, bind_server_endpoint, peer_cert_fingerprint, read_cbor_frame,
+    read_stream_kind, recv_voice_datagram, send_voice_datagram, write_cbor_frame,
+    write_stream_kind,
+};
+
 /// Default single UDP port used for Mumina QUIC transport.
 pub const DEFAULT_PORT: u16 = 7474;
 
 #[derive(Debug, Error)]
 pub enum NetError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("protocol error: {0}")]
+    Protocol(#[from] ProtocolError),
     #[error("TLS certificate generation failed: {0}")]
     CertGen(String),
     #[error("TLS configuration error: {0}")]
     TlsConfig(String),
     #[error("QUIC configuration error: {0}")]
     QuicConfig(String),
+    #[error("QUIC connect error: {0}")]
+    Connect(#[from] quinn::ConnectError),
+    #[error("QUIC connection error: {0}")]
+    Connection(#[from] quinn::ConnectionError),
+    #[error("QUIC stream write error: {0}")]
+    Write(#[from] quinn::WriteError),
+    #[error("QUIC stream read error: {0}")]
+    ReadExact(#[from] quinn::ReadExactError),
+    #[error("QUIC datagram send error: {0}")]
+    SendDatagram(#[from] quinn::SendDatagramError),
+    #[error("peer certificate missing from TLS session")]
+    MissingPeerCert,
 }
 
 /// Generated self-signed server certificate + private key + SHA-256 TOFU fingerprint.
@@ -68,8 +94,8 @@ pub fn build_server_config(
         .map_err(|e| NetError::TlsConfig(e.to_string()))?;
     tls_config.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
 
-    let quic_tls = QuicServerConfig::try_from(tls_config)
-        .map_err(|e| NetError::QuicConfig(e.to_string()))?;
+    let quic_tls =
+        QuicServerConfig::try_from(tls_config).map_err(|e| NetError::QuicConfig(e.to_string()))?;
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(quic_tls));
     server_config.transport_config(Arc::new(default_transport_config()));
     Ok(server_config)
@@ -177,8 +203,8 @@ pub fn build_tofu_client_config(
         .with_no_client_auth();
     tls_config.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
 
-    let quic_tls = QuicClientConfig::try_from(tls_config)
-        .map_err(|e| NetError::QuicConfig(e.to_string()))?;
+    let quic_tls =
+        QuicClientConfig::try_from(tls_config).map_err(|e| NetError::QuicConfig(e.to_string()))?;
     let mut client_config = quinn::ClientConfig::new(Arc::new(quic_tls));
     client_config.transport_config(Arc::new(default_transport_config()));
     Ok(client_config)
@@ -205,6 +231,11 @@ fn default_transport_config() -> quinn::TransportConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
+    use mumina_protocol::{
+        ControlMessage, PROTOCOL_VERSION, StreamKind, VoiceDatagram, VoiceFlags,
+    };
+    use std::net::SocketAddr;
 
     #[test]
     fn cert_gen_and_quic_configs_build() {
@@ -217,5 +248,105 @@ mod tests {
             expected_sha256: cert.fingerprint_sha256,
         });
         let _client = build_tofu_client_config(policy).expect("client config");
+    }
+
+    #[tokio::test]
+    async fn quic_tofu_cbor_and_datagram_round_trip() {
+        let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("gen cert");
+        let expected_fp = cert.fingerprint_sha256;
+        let server_cfg =
+            build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("server cfg");
+        let server_ep =
+            bind_server_endpoint(SocketAddr::from(([127, 0, 0, 1], 0)), server_cfg).expect("bind");
+        let server_addr = server_ep.local_addr().expect("local_addr");
+
+        let server_task = tokio::spawn(async move {
+            // First client has wrong TOFU pin so handshake fails on accept; second succeeds.
+            let conn = loop {
+                let incoming = server_ep.accept().await.expect("incoming");
+                if let Ok(conn) = incoming.await {
+                    break conn;
+                }
+            };
+            let (mut send, mut recv) = conn.accept_bi().await.expect("accept_bi");
+            let kind = read_stream_kind(&mut recv).await.expect("stream kind");
+            assert_eq!(kind, StreamKind::Control);
+
+            let hello = ControlMessage::ServerHello {
+                protocol_version: PROTOCOL_VERSION,
+                server_name: "Test".to_string(),
+                nonce: [5u8; 32],
+                max_upload_bytes: 1024,
+            };
+            write_cbor_frame(&mut send, &hello)
+                .await
+                .expect("write hello");
+
+            let dgram = recv_voice_datagram(&conn).await.expect("recv dgram");
+            assert_eq!(dgram.seq, 7);
+            send_voice_datagram(&conn, &dgram).expect("echo dgram");
+
+            let next: Option<ControlMessage> = read_cbor_frame(&mut recv).await.expect("eof");
+            assert!(next.is_none());
+            send.finish().expect("server finish");
+            conn.closed().await;
+        });
+
+        // Wrong TOFU fingerprint must fail handshake.
+        let wrong_policy = Arc::new(PinnedFingerprintPolicy {
+            expected_sha256: [0xff; 32],
+        });
+        let wrong_cfg = build_tofu_client_config(wrong_policy).expect("wrong cfg");
+        let wrong_ep = bind_client_endpoint_for(server_addr, wrong_cfg).expect("wrong ep");
+        let wrong_res = wrong_ep
+            .connect(server_addr, "localhost")
+            .expect("connect")
+            .await;
+        assert!(wrong_res.is_err());
+
+        // Matching TOFU fingerprint must succeed.
+        let good_policy = Arc::new(PinnedFingerprintPolicy {
+            expected_sha256: expected_fp,
+        });
+        let good_cfg = build_tofu_client_config(good_policy).expect("good cfg");
+        let good_ep = bind_client_endpoint_for(server_addr, good_cfg).expect("good ep");
+        let conn = good_ep
+            .connect(server_addr, "localhost")
+            .expect("connect")
+            .await
+            .expect("handshake");
+
+        assert_eq!(peer_cert_fingerprint(&conn).expect("fp"), expected_fp);
+
+        let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+        write_stream_kind(&mut send, StreamKind::Control)
+            .await
+            .expect("write kind");
+        let hello: ControlMessage = read_cbor_frame(&mut recv)
+            .await
+            .expect("read hello")
+            .expect("some hello");
+        assert!(matches!(hello, ControlMessage::ServerHello { .. }));
+
+        let dgram = VoiceDatagram {
+            version: PROTOCOL_VERSION,
+            flags: VoiceFlags::NONE,
+            channel_id: 1,
+            sender_id: 0,
+            seq: 7,
+            timestamp: 960,
+            opus_payload: Bytes::from_static(&[1, 2, 3, 4]),
+        };
+        send_voice_datagram(&conn, &dgram).expect("send dgram");
+        let echoed = recv_voice_datagram(&conn).await.expect("recv echo");
+        assert_eq!(echoed, dgram);
+
+        send.finish().expect("finish send");
+        let server_eof: Option<ControlMessage> =
+            read_cbor_frame(&mut recv).await.expect("client eof");
+        assert!(server_eof.is_none());
+        conn.close(0u32.into(), b"done");
+        good_ep.wait_idle().await;
+        server_task.await.expect("server task");
     }
 }

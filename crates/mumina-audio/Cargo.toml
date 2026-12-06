@@ -9,7 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+audiopus.workspace = true
+bytes.workspace = true
 cpal.workspace = true
+mumina-protocol.workspace = true
 ringbuf.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -3,9 +3,19 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO Tauri dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
+pub mod jitter;
+pub mod mixer;
+pub mod opus_codec;
+pub mod pipeline;
+
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
+pub use mixer::VoiceMixer;
+pub use opus_codec::{OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration};
+pub use pipeline::{CaptureProcessor, EncodedVoiceFrame};
 
 /// Internal DSP sample rate used across DPDFNet, VAD, Opus, and the mixer.
 pub const INTERNAL_SAMPLE_RATE_HZ: u32 = 48_000;
@@ -21,6 +31,8 @@ pub enum AudioError {
     DeviceError(String),
     #[error("denoiser error: {0}")]
     Denoiser(String),
+    #[error("Opus codec error: {0}")]
+    Codec(String),
 }
 
 /// Explicit runtime state of noise suppression—never fake an active denoiser.
@@ -201,6 +213,18 @@ pub fn list_audio_devices() -> AudioDeviceInventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
+    use mumina_protocol::VoiceFlags;
+    use std::f32::consts::TAU;
+
+    fn sine_frame(freq_hz: f32, amp: f32, start_sample: usize, len: usize) -> Vec<f32> {
+        (0..len)
+            .map(|i| {
+                let t = (start_sample + i) as f32 / INTERNAL_SAMPLE_RATE_HZ as f32;
+                amp * (TAU * freq_hz * t).sin()
+            })
+            .collect()
+    }
 
     #[test]
     fn bypass_denoiser_validates_frame_size() {
@@ -226,5 +250,145 @@ mod tests {
         assert!(vad.process_frame(&silence).0);
         // Closes once hold expires
         assert!(!vad.process_frame(&silence).0);
+    }
+
+    #[test]
+    fn opus_sine_wave_round_trip_preserves_energy() {
+        let mut enc = OpusEncoder::new(OpusConfig::default()).expect("encoder");
+        let mut dec = OpusDecoder::new(enc.frame_samples()).expect("decoder");
+        let mut opus_buf = [0u8; 1500];
+        let mut pcm_out = vec![0.0_f32; enc.frame_samples()];
+
+        let mut last_rms = -100.0;
+        for idx in 0..10 {
+            let pcm_in = sine_frame(440.0, 0.4, idx * enc.frame_samples(), enc.frame_samples());
+            let len = enc.encode_frame(&pcm_in, &mut opus_buf).expect("encode");
+            assert!(len > 0);
+            let decoded = dec
+                .decode_frame(&opus_buf[..len], &mut pcm_out, false)
+                .expect("decode");
+            assert_eq!(decoded, enc.frame_samples());
+            assert!(pcm_out.iter().all(|s| s.is_finite()));
+            last_rms = compute_rms_db(&pcm_out);
+        }
+        assert!(last_rms > -20.0, "expected strong RMS, got {last_rms}");
+    }
+
+    #[test]
+    fn jitter_buffer_reorders_plc_and_drains_eos() {
+        let mut jb = JitterBuffer::new(JitterBufferConfig {
+            min_delay_ms: 20,
+            target_delay_ms: 40,
+            max_delay_ms: 160,
+            frame_ms: 20,
+        });
+
+        // Push packet 0 and out-of-order packet 2 (leaving gap at 1).
+        jb.push(JitterPacket {
+            seq: 0,
+            timestamp: 0,
+            flags: VoiceFlags::NONE,
+            payload: Bytes::from_static(&[1]),
+        });
+        // Still buffering (target = 2 frames), so pop yields Silence.
+        assert_eq!(jb.pop(), JitterPop::Silence);
+
+        jb.push(JitterPacket {
+            seq: 2,
+            timestamp: 1920,
+            flags: VoiceFlags::END_OF_STREAM,
+            payload: Bytes::from_static(&[3]),
+        });
+
+        match jb.pop() {
+            JitterPop::Packet(p) => assert_eq!(p.seq, 0),
+            other => panic!("expected packet 0, got {other:?}"),
+        }
+        assert_eq!(jb.pop(), JitterPop::Plc);
+        match jb.pop() {
+            JitterPop::Packet(p) => assert_eq!(p.seq, 2),
+            other => panic!("expected packet 2, got {other:?}"),
+        }
+        // Clean EOS drain returns to Silence.
+        assert_eq!(jb.pop(), JitterPop::Silence);
+        assert!(!jb.is_active());
+    }
+
+    #[test]
+    fn mixer_sums_multiple_senders_with_soft_limiter() {
+        let mut enc1 = OpusEncoder::new(OpusConfig::default()).expect("enc1");
+        let mut enc2 = OpusEncoder::new(OpusConfig::default()).expect("enc2");
+        let frame_samples = enc1.frame_samples();
+        let mut mixer = VoiceMixer::new(frame_samples, JitterBufferConfig::default(), true);
+        let mut buf1 = [0u8; 1500];
+        let mut buf2 = [0u8; 1500];
+
+        for idx in 0..5 {
+            let s1 = sine_frame(440.0, 0.8, idx * frame_samples, frame_samples);
+            let s2 = sine_frame(554.37, 0.8, idx * frame_samples, frame_samples);
+            let n1 = enc1.encode_frame(&s1, &mut buf1).expect("encode 1");
+            let n2 = enc2.encode_frame(&s2, &mut buf2).expect("encode 2");
+
+            mixer
+                .push_packet(
+                    10,
+                    JitterPacket {
+                        seq: idx as u32,
+                        timestamp: (idx * frame_samples) as u32,
+                        flags: VoiceFlags::NONE,
+                        payload: Bytes::copy_from_slice(&buf1[..n1]),
+                    },
+                )
+                .expect("push 1");
+            mixer
+                .push_packet(
+                    20,
+                    JitterPacket {
+                        seq: idx as u32,
+                        timestamp: (idx * frame_samples) as u32,
+                        flags: VoiceFlags::NONE,
+                        payload: Bytes::copy_from_slice(&buf2[..n2]),
+                    },
+                )
+                .expect("push 2");
+        }
+
+        let mut out = vec![0.0_f32; frame_samples];
+        mixer.mix_frame(&mut out).expect("mix");
+        mixer.mix_frame(&mut out).expect("mix 2");
+        assert!(
+            out.iter()
+                .all(|&s| s.is_finite() && (-1.0..=1.0).contains(&s))
+        );
+        assert_eq!(mixer.speaking_senders(), vec![10, 20]);
+    }
+
+    #[test]
+    fn capture_processor_emits_eos_on_speaking_to_silent() {
+        let enc = OpusEncoder::new(OpusConfig::default()).expect("enc");
+        let frame_samples = enc.frame_samples();
+        let vad = VadGate::new(-30.0, -40.0, 0, 20);
+        let mut proc = CaptureProcessor::new(Box::new(BypassDenoiser), vad, enc, 1.0);
+
+        let loud = sine_frame(440.0, 0.4, 0, frame_samples);
+        let silence = vec![0.0_f32; frame_samples];
+
+        // Silent initially -> None.
+        assert!(proc.process_frame(&silence, None).unwrap().is_none());
+
+        // Loud -> active voice frame without EOS.
+        let active = proc
+            .process_frame(&loud, None)
+            .unwrap()
+            .expect("voice frame");
+        assert!(!active.flags.contains(VoiceFlags::END_OF_STREAM));
+
+        // Transition to silence -> emits EOS frame, then None thereafter.
+        let eos = proc
+            .process_frame(&silence, None)
+            .unwrap()
+            .expect("eos frame");
+        assert!(eos.flags.contains(VoiceFlags::END_OF_STREAM));
+        assert!(proc.process_frame(&silence, None).unwrap().is_none());
     }
 }

@@ -3,6 +3,7 @@
 //! All client state, settings persistence, identity management, audio control, and QUIC
 //! session orchestration live here so they can be integration-tested without Tauri/GUI.
 
+pub mod session;
 pub mod settings;
 
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use session::{ClientSession, ConnectParams, SessionEvent};
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
     VoiceActivationMode,
@@ -28,6 +30,16 @@ pub enum ClientError {
     TomlEncode(#[from] toml::ser::Error),
     #[error("crypto error: {0}")]
     Crypto(#[from] mumina_crypto::CryptoError),
+    #[error("network error: {0}")]
+    Net(#[from] mumina_net::NetError),
+    #[error("protocol error: {0}")]
+    Protocol(#[from] mumina_protocol::ProtocolError),
+    #[error("authentication rejected by server: {0}")]
+    AuthRejected(String),
+    #[error("unexpected protocol message: {0}")]
+    UnexpectedProtocolMessage(String),
+    #[error("session control channel closed")]
+    ChannelClosed,
     #[error("could not resolve OS application config directory")]
     MissingConfigDir,
 }
@@ -62,8 +74,8 @@ pub struct ClientEngine {
 impl ClientEngine {
     /// Initialize `ClientEngine` using the OS-standard per-user config directory.
     pub fn open_default() -> Result<Self, ClientError> {
-        let dirs = ProjectDirs::from("org", "mumina", "Mumina")
-            .ok_or(ClientError::MissingConfigDir)?;
+        let dirs =
+            ProjectDirs::from("org", "mumina", "Mumina").ok_or(ClientError::MissingConfigDir)?;
         Self::open_in_dir(dirs.config_dir())
     }
 
@@ -90,11 +102,19 @@ impl ClientEngine {
     }
 
     /// Sanitize, store, and persist updated settings.
-    pub fn update_settings(&mut self, mut next: ClientSettings) -> Result<ClientSettings, ClientError> {
+    pub fn update_settings(
+        &mut self,
+        mut next: ClientSettings,
+    ) -> Result<ClientSettings, ClientError> {
         next.sanitize();
         next.save(&self.config_dir.join("settings.toml"))?;
         self.settings = next.clone();
         Ok(next)
+    }
+
+    /// Connect a headless QUIC session using this engine's identity and settings.
+    pub async fn connect(&self, params: ConnectParams) -> Result<ClientSession, ClientError> {
+        ClientSession::connect(&self.identity, &self.settings, params).await
     }
 
     /// Explicitly report denoiser availability (never claim DPDFNet is active without loaded weights).
@@ -133,10 +153,8 @@ mod tests {
 
     #[test]
     fn engine_persists_identity_and_sanitized_settings() {
-        let dir = std::env::temp_dir().join(format!(
-            "mumina-client-core-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("mumina-client-core-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let mut engine = ClientEngine::open_in_dir(&dir).expect("open engine");

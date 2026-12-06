@@ -175,6 +175,6 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status & Next Milestone
 
-- **Completed:** **Milestone 0 — Repo & Toolchain Boot** (all 6 core crates + Tauri v2 Win7 Aero desktop shell compile cleanly with zero warnings and pass unit tests + UI typecheck/build; Graphify hooks & `--cargo` graph active).
-- **Current Milestone:** **Milestone 1 — Headless Voice Loop** (QUIC SFU server listener, Mumble-style challenge-response auth over `StreamKind::Control`, Opus encode/decode + jitter buffer + mixer in `mumina-audio`, and automated two-client loopback voice integration test).
+- **Completed:** **Milestone 0 — Repo & Toolchain Boot**; **Milestone 1 — Headless Voice Loop** (QUIC stream/datagram framing & TOFU in `mumina-net`, Opus encode/decode + jitter buffer + soft-limited mixer + capture pipeline in `mumina-audio`, QUIC SFU server + Ed25519/Argon2id auth in `mumina-server`, headless `ClientSession` in `mumina-client-core`, and automated two-client loopback voice integration test).
+- **Current Milestone:** **Milestone 2 — Desktop Voice MVP** (Win7 Aero UI connects to `mumina-server`, displays channel tree & speaking indicators, supports real `cpal` mic/speaker I/O, PTT on Windows + Linux, VAD, and Basic Settings).
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

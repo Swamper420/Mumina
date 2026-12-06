@@ -1,0 +1,10 @@
+//! Mumina self-hosted Linux VoIP & persistent messaging server library.
+//!
+//! Invariant: this crate is strictly audio-blind (pure SFU voice datagram router).
+
+pub mod config;
+pub mod server;
+pub mod state;
+
+pub use config::{ServerConfig, ServerError, init_data_dir, load_cert_and_key};
+pub use server::MuminaServer;

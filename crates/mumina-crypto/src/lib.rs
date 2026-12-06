@@ -131,10 +131,7 @@ pub fn verify_auth_challenge(
         .map_err(|_| CryptoError::InvalidSignature)
 }
 
-fn build_auth_signing_input(
-    server_nonce: &[u8; 32],
-    server_cert_sha256: &[u8; 32],
-) -> Vec<u8> {
+fn build_auth_signing_input(server_nonce: &[u8; 32], server_cert_sha256: &[u8; 32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(AUTH_DOMAIN_SEPARATOR.len() + 64);
     out.extend_from_slice(AUTH_DOMAIN_SEPARATOR);
     out.extend_from_slice(server_nonce);
