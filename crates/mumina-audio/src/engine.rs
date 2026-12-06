@@ -560,18 +560,63 @@ fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, Audi
         .ok_or_else(|| AudioError::DeviceError("no audio output device available".to_string()))
 }
 
-fn apply_buffer_hint(
-    mut cfg: StreamConfig,
+/// Compute a safe ALSA `BufferSize::Fixed` frame count for `cpal` on Linux.
+///
+/// `cpal`'s ALSA backend divides `BufferSize::Fixed(v)` by 4 for `period_size` and uses `v` for
+/// total `buffer_size`. Passing 10 ms (480 frames) directly therefore requests a 120-frame (2.5 ms)
+/// period, which collapses PipeWire's audio quantum and causes periodic XRUN buzzing even on silent
+/// streams. We treat `buffer_ms` as the target period, enforce a 512-frame PipeWire-friendly power-of-two
+/// floor (~10.7 ms at 48 kHz), and pass `period * 4` so ALSA gets `period_size == period`.
+fn compute_alsa_buffer_size(
+    sample_rate_hz: u32,
     buffer_size_range: cpal::SupportedBufferSize,
     buffer_ms: u16,
-) -> StreamConfig {
-    let desired = (cfg.sample_rate.0 * u32::from(buffer_ms.clamp(5, 60))) / 1000;
+) -> BufferSize {
+    let raw_period = (sample_rate_hz.saturating_mul(u32::from(buffer_ms.clamp(5, 60)))) / 1000;
+    let period = raw_period.max(512).next_power_of_two().min(4096);
+    let total_buffer = period.saturating_mul(4);
+    if let cpal::SupportedBufferSize::Range { min, max } = buffer_size_range
+        && total_buffer >= min
+        && total_buffer <= max
+    {
+        return BufferSize::Fixed(total_buffer);
+    }
+    BufferSize::Default
+}
+
+/// Compute a safe non-ALSA (WASAPI/CoreAudio) `BufferSize` with a 20 ms minimum floor so
+/// Windows shared-mode WASAPI (10 ms engine period) does not glitch on single-period boundaries.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn compute_non_alsa_buffer_size(
+    sample_rate_hz: u32,
+    buffer_size_range: cpal::SupportedBufferSize,
+    buffer_ms: u16,
+) -> BufferSize {
+    let safe_ms = u32::from(buffer_ms.clamp(20, 60));
+    let desired = (sample_rate_hz.saturating_mul(safe_ms)) / 1000;
     if let cpal::SupportedBufferSize::Range { min, max } = buffer_size_range
         && desired >= min
         && desired <= max
         && desired > 0
     {
-        cfg.buffer_size = BufferSize::Fixed(desired);
+        return BufferSize::Fixed(desired);
+    }
+    BufferSize::Default
+}
+
+fn apply_buffer_hint(
+    mut cfg: StreamConfig,
+    buffer_size_range: cpal::SupportedBufferSize,
+    buffer_ms: u16,
+) -> StreamConfig {
+    #[cfg(target_os = "linux")]
+    {
+        cfg.buffer_size = compute_alsa_buffer_size(cfg.sample_rate.0, buffer_size_range, buffer_ms);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg.buffer_size =
+            compute_non_alsa_buffer_size(cfg.sample_rate.0, buffer_size_range, buffer_ms);
     }
     cfg
 }
@@ -1081,11 +1126,13 @@ fn run_playback_thread(
 
     let frame_samples = config.opus_config.frame_duration.samples();
     let frame_duration = Duration::from_millis(u64::from(config.opus_config.frame_duration.ms()));
-    let min_device_buffer =
-        ((device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000) * 2;
+    let frame_device_samples =
+        (device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000;
+    let min_device_buffer = frame_device_samples * 2;
     let configured_buffer =
         ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3;
     let target_device_buffer = configured_buffer.max(min_device_buffer);
+    let low_water_buffer = frame_device_samples.max(512);
     // Pre-fill the device ring buffer with silence so the first hardware callback does not
     // underrun and force `mix_frame()` to burst-drain the jitter buffer.
     for _ in 0..target_device_buffer {
@@ -1109,8 +1156,11 @@ fn run_playback_thread(
         }
 
         let now = Instant::now();
-        if now >= next_mix_at {
-            if prod.occupied_len() < target_device_buffer {
+        let occupied = prod.occupied_len();
+        // Mix on schedule, or early if a slightly fast hardware DAC clock drained the
+        // ring buffer below one frame so the RT callback never underruns.
+        if now >= next_mix_at || occupied < low_water_buffer {
+            if occupied < target_device_buffer {
                 if mixer.mix_frame(&mut mixed_48k).is_ok() {
                     let deafened = shared.deafened.load(Ordering::Relaxed);
                     if deafened {
@@ -1143,10 +1193,14 @@ fn run_playback_thread(
                     *guard = mixer.telemetry();
                 }
 
-                next_mix_at += frame_duration;
-                // Cap catch-up after an OS scheduling stall so we never burst-drain the jitter buffer.
-                if now.saturating_duration_since(next_mix_at) > frame_duration * 2 {
+                if occupied < low_water_buffer {
                     next_mix_at = now + frame_duration;
+                } else {
+                    next_mix_at += frame_duration;
+                    // Cap catch-up after an OS scheduling stall so we never burst-drain the jitter buffer.
+                    if now.saturating_duration_since(next_mix_at) > frame_duration * 2 {
+                        next_mix_at = now + frame_duration;
+                    }
                 }
             } else {
                 next_mix_at = now + frame_duration;
@@ -1163,5 +1217,56 @@ fn run_playback_thread(
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alsa_buffer_size_avoids_tiny_periods() {
+        let range = cpal::SupportedBufferSize::Range {
+            min: 64,
+            max: 16_384,
+        };
+
+        // Default 10 ms -> 512-frame period (10.67 ms), 2048-frame total ALSA buffer (v / 4 = 512).
+        assert_eq!(
+            compute_alsa_buffer_size(48_000, range, 10),
+            BufferSize::Fixed(2048)
+        );
+        // 5 ms still stays floored at 512-frame period so PipeWire never drops to 120 frames.
+        assert_eq!(
+            compute_alsa_buffer_size(48_000, range, 5),
+            BufferSize::Fixed(2048)
+        );
+        // 20 ms -> 1024-frame period (21.33 ms), 4096-frame total ALSA buffer.
+        assert_eq!(
+            compute_alsa_buffer_size(48_000, range, 20),
+            BufferSize::Fixed(4096)
+        );
+        // Out-of-range hardware cap falls back cleanly to Default.
+        let tiny_range = cpal::SupportedBufferSize::Range { min: 64, max: 1024 };
+        assert_eq!(
+            compute_alsa_buffer_size(48_000, tiny_range, 10),
+            BufferSize::Default
+        );
+    }
+
+    #[test]
+    fn non_alsa_buffer_size_enforces_20ms_floor() {
+        let range = cpal::SupportedBufferSize::Range {
+            min: 64,
+            max: 16_384,
+        };
+        assert_eq!(
+            compute_non_alsa_buffer_size(48_000, range, 10),
+            BufferSize::Fixed(960)
+        );
+        assert_eq!(
+            compute_non_alsa_buffer_size(48_000, range, 40),
+            BufferSize::Fixed(1920)
+        );
     }
 }
