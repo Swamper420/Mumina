@@ -216,7 +216,7 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 ### 6.4 Screen-Share Video Pipeline (Gameplay-Ready)
 
 - **Capture (`mumina-video::capture`):**
-  - Linux: Wayland portal + PipeWire/GStreamer, or X11.
+  - Linux: Wayland portal + PipeWire/GStreamer, or X11. X11 sources are listed only in X11 sessions: under Wayland `DISPLAY` is rootless XWayland, whose root window cannot be read (`XGetImage` → `BadMatch`). Xlib calls run inside a scoped `XErrorTrap`, so X protocol errors become `VideoError`s instead of reaching Xlib's default handler, which calls `exit()`.
   - Windows: DXGI Desktop Duplication, falling back to GDI at runtime.
   - Capture runs on a dedicated OS thread feeding a newest-wins frame slot.
 - **Encode (`mumina-video::screen_encoder`, dedicated OS thread):**
@@ -277,7 +277,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. The file carries `schema_version` (currently `2`); `ClientSettings::migrate()` upgrades older files on load. It only changes values the user never customised: v1→v2 moves the old 48 kbps default to 128 kbps.
 
 - **Basic Mode (Default):**
-  - Server bookmarks & display nickname
+  - Server bookmarks & display nickname. A bookmark can remember the server password (`ServerBookmark::saved_password`, opt-in "Remember password" in the connect dialog, cleared via "Forget Password"). The settings file is written `0600` on Unix (per-user `%APPDATA%` on Windows), and `ClientSettings::redacted()` masks saved passwords in diagnostic bundles.
   - Input & Output audio devices + Input/Output volume sliders
   - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)
   - Noise Suppression: On / Off (DPDFNet) + "Automatically download the noise-cancellation model" (`auto_install_models`)
@@ -288,7 +288,7 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
   - **Voice Activation (VAD) & PTT:** VAD threshold helper, open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
   - **VAD Threshold Helper** (`VadHelper.tsx`): live post-DPDFNet RMS meter (the VAD's input signal) over static ignored/hold/transmit zones. The open/close markers can be dragged. A "Would transmit" LED mirrors `VadGate` hysteresis + hold against the *unsaved* draft values. **Auto-Calibrate** samples 3 s of silence and then 4 s of speech; `mumina_client_core::suggest_vad_thresholds` (IPC `suggest_vad_thresholds`) derives the thresholds from the noise p90 / speech p75 levels. The helper uses a silent mic monitor (`set_loopback_test { playback: false }`, i.e. `ClientController::set_mic_test`) so it never plays the mic through speakers. Mic self-test audio is never transmitted to the channel.
-  - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`, default 128), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle.
+  - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`, default 128), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle. These only affect what *this* client sends. Receivers read each packet's duration from its Opus TOC and buffer decoded audio per sender, so peers may use different frame durations. A jitter buffer that sees a sender's sequence numbers restart (because the peer's audio engine restarted after a settings change) resynchronises instead of dropping the new stream as late.
   - **Network & Telemetry:** QUIC keepalive, max datagram size, reconnect backoff, live stats overlay (RTT, jitter, packet loss %, tx/rx kbps, active talkers).
   - **Identity & Security:** Ed25519 fingerprint viewer, export/import `identity.key`, TOFU pinned server certificate manager (view/revoke).
   - **Diagnostics & Logs:** Log level (`error/warn/info/debug/trace`), open log folder, export diagnostic bundle (redacted).
