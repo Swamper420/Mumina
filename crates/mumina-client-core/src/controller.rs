@@ -548,7 +548,12 @@ impl ClientController {
 
     pub async fn connect(&self, req: ConnectRequest) -> Result<ConnectResult, ClientError> {
         let _conn_guard = self.connect_lock.lock().await;
-        let host = req.host.trim().trim_matches(['[', ']']).to_string();
+        let host = req
+            .host
+            .trim()
+            .trim_matches(['[', ']'])
+            .trim_end_matches('.')
+            .to_string();
         if host.is_empty() || req.port == 0 {
             return Err(ClientError::InvalidAddress(
                 "host and non-zero port are required".into(),
@@ -559,12 +564,16 @@ impl ClientController {
         let _ = self.disconnect_locked().await;
 
         let addr_display = format!("{host}:{}", req.port);
-        let server_addr = tokio::net::lookup_host((host.as_str(), req.port))
-            .await?
-            .next()
-            .ok_or_else(|| {
-                ClientError::InvalidAddress(format!("could not resolve {addr_display}"))
-            })?;
+        let raw_addrs: Vec<std::net::SocketAddr> =
+            tokio::net::lookup_host((host.as_str(), req.port))
+                .await?
+                .collect();
+        let addrs = interleave_addrs(raw_addrs);
+        if addrs.is_empty() {
+            return Err(ClientError::InvalidAddress(format!(
+                "could not resolve {addr_display}"
+            )));
+        }
 
         let (identity, settings) = {
             let guard = self.state.read().await;
@@ -586,46 +595,31 @@ impl ClientController {
             .and_then(|raw| parse_cert_fingerprint(raw).ok());
 
         let pinned_fp = explicit_fp.or(bookmarked_fp);
-        let policy = match pinned_fp {
-            Some(fp) => Arc::new(TofuProbePolicy::pinned(fp)),
-            None => Arc::new(TofuProbePolicy::probe()),
-        };
-
-        let connect_res = ClientSession::connect(
+        let session = match connect_resolved_addrs(
             &identity,
             &settings,
-            ConnectParams {
-                server_addr,
-                server_name: host.clone(),
-                password: req.password.clone(),
-                tofu_policy: Arc::clone(&policy) as _,
-            },
+            &addrs,
+            &host,
+            &req.password,
+            pinned_fp,
         )
-        .await;
-
-        let session = match connect_res {
-            Ok(sess) => Arc::new(sess),
-            Err(err) => {
-                if let Some(observed) = policy.observed() {
-                    let observed_str = format_cert_fingerprint(&observed);
-                    if let Some(expected) = pinned_fp {
-                        if observed != expected {
-                            return Ok(ConnectResult::TofuMismatch {
-                                host,
-                                port: req.port,
-                                expected_fingerprint: format_cert_fingerprint(&expected),
-                                actual_fingerprint: observed_str,
-                            });
-                        }
-                    } else {
-                        return Ok(ConnectResult::TofuPrompt {
-                            host,
-                            port: req.port,
-                            fingerprint: observed_str,
-                        });
-                    }
-                }
-                return Err(err);
+        .await?
+        {
+            ConnectAttemptOutcome::Connected(sess) => sess,
+            ConnectAttemptOutcome::TofuMismatch { expected, actual } => {
+                return Ok(ConnectResult::TofuMismatch {
+                    host,
+                    port: req.port,
+                    expected_fingerprint: expected,
+                    actual_fingerprint: actual,
+                });
+            }
+            ConnectAttemptOutcome::TofuPrompt { fingerprint } => {
+                return Ok(ConnectResult::TofuPrompt {
+                    host,
+                    port: req.port,
+                    fingerprint,
+                });
             }
         };
 
@@ -1657,6 +1651,119 @@ impl ClientController {
     }
 }
 
+enum ConnectAttemptOutcome {
+    Connected(Arc<ClientSession>),
+    TofuPrompt { fingerprint: String },
+    TofuMismatch { expected: String, actual: String },
+}
+
+fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAddr> {
+    if addrs.len() <= 1 {
+        return addrs;
+    }
+    let first_is_v4 = addrs[0].is_ipv4();
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for addr in addrs {
+        if addr.is_ipv4() {
+            v4.push(addr);
+        } else {
+            v6.push(addr);
+        }
+    }
+    let (mut primary, mut secondary) = if first_is_v4 {
+        (v4.into_iter(), v6.into_iter())
+    } else {
+        (v6.into_iter(), v4.into_iter())
+    };
+    let mut out = Vec::new();
+    loop {
+        match (primary.next(), secondary.next()) {
+            (Some(a), Some(b)) => {
+                out.push(a);
+                out.push(b);
+            }
+            (Some(a), None) => out.push(a),
+            (None, Some(b)) => out.push(b),
+            (None, None) => break,
+        }
+    }
+    out
+}
+
+async fn connect_resolved_addrs(
+    identity: &IdentityKeypair,
+    settings: &ClientSettings,
+    addrs: &[std::net::SocketAddr],
+    host: &str,
+    password: &Option<String>,
+    pinned_fp: Option<[u8; 32]>,
+) -> Result<ConnectAttemptOutcome, ClientError> {
+    let mut last_err: Option<ClientError> = None;
+    for (idx, &server_addr) in addrs.iter().enumerate() {
+        let is_last = idx + 1 == addrs.len();
+        let policy = match pinned_fp {
+            Some(fp) => Arc::new(TofuProbePolicy::pinned(fp)),
+            None => Arc::new(TofuProbePolicy::probe()),
+        };
+        let connect_fut = ClientSession::connect(
+            identity,
+            settings,
+            ConnectParams {
+                server_addr,
+                server_name: host.to_string(),
+                password: password.clone(),
+                tofu_policy: Arc::clone(&policy) as _,
+            },
+        );
+
+        let attempt = if is_last {
+            connect_fut.await
+        } else {
+            match tokio::time::timeout(Duration::from_secs(4), connect_fut).await {
+                Ok(res) => res,
+                Err(_) => {
+                    debug!(addr = %server_addr, "connect attempt timed out, trying next resolved address");
+                    last_err = Some(ClientError::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("timed out connecting to {server_addr}"),
+                    )));
+                    continue;
+                }
+            }
+        };
+
+        match attempt {
+            Ok(session) => return Ok(ConnectAttemptOutcome::Connected(Arc::new(session))),
+            Err(err) => {
+                if let Some(observed) = policy.observed() {
+                    let observed_str = format_cert_fingerprint(&observed);
+                    if let Some(expected) = pinned_fp {
+                        if observed != expected {
+                            return Ok(ConnectAttemptOutcome::TofuMismatch {
+                                expected: format_cert_fingerprint(&expected),
+                                actual: observed_str,
+                            });
+                        }
+                    } else {
+                        return Ok(ConnectAttemptOutcome::TofuPrompt {
+                            fingerprint: observed_str,
+                        });
+                    }
+                }
+                if matches!(err, ClientError::AuthRejected(_) | ClientError::Protocol(_)) {
+                    return Err(err);
+                }
+                debug!(addr = %server_addr, error = %err, "connect attempt failed, trying next resolved address");
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err
+        .unwrap_or_else(|| ClientError::InvalidAddress("no resolved addresses".to_string())))
+}
+
 async fn run_reconnect_loop(
     state: Arc<RwLock<ControllerState>>,
     events_tx: broadcast::Sender<ControllerEvent>,
@@ -1684,32 +1791,29 @@ async fn run_reconnect_loop(
         };
 
         let max_backoff = u64::from(settings.reconnect_max_backoff_secs.clamp(2, 120));
-        let Ok(mut addrs) =
+        let Ok(raw_addrs) =
             tokio::net::lookup_host((active_target.host.as_str(), active_target.port)).await
         else {
             backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
             continue;
         };
-        let Some(server_addr) = addrs.next() else {
+        let addrs = interleave_addrs(raw_addrs.collect());
+        if addrs.is_empty() {
             backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
             continue;
         };
 
-        let policy = Arc::new(TofuProbePolicy::pinned(active_target.pinned_fingerprint));
-        match ClientSession::connect(
+        match connect_resolved_addrs(
             &identity,
             &settings,
-            ConnectParams {
-                server_addr,
-                server_name: active_target.host.clone(),
-                password: active_target.password.clone(),
-                tofu_policy: policy as _,
-            },
+            &addrs,
+            &active_target.host,
+            &active_target.password,
+            Some(active_target.pinned_fingerprint),
         )
         .await
         {
-            Ok(session) => {
-                let session = Arc::new(session);
+            Ok(ConnectAttemptOutcome::Connected(session)) => {
                 let mut rejoined_channel = None;
                 if let Some(cid) = active_target.last_channel_id
                     && session.channels().iter().any(|c| c.id == cid)
@@ -1749,6 +1853,13 @@ async fn run_reconnect_loop(
                 };
                 info!(server = %session.server_name(), "reconnected to Mumina server");
                 let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                return;
+            }
+            Ok(
+                ConnectAttemptOutcome::TofuPrompt { .. }
+                | ConnectAttemptOutcome::TofuMismatch { .. },
+            ) => {
+                debug!("reconnect aborted due to server certificate change");
                 return;
             }
             Err(err) => {
@@ -1857,5 +1968,24 @@ mod tests {
 
         assert!(parse_invite_uri("https://example.com").is_err());
         assert!(parse_invite_uri("mumina://host#sha256:bad").is_err());
+    }
+
+    #[test]
+    fn interleave_addrs_alternates_families() {
+        let v6_1: std::net::SocketAddr = "[2001:db8::1]:7474".parse().unwrap();
+        let v6_2: std::net::SocketAddr = "[2001:db8::2]:7474".parse().unwrap();
+        let v4_1: std::net::SocketAddr = "192.0.2.1:7474".parse().unwrap();
+        let v4_2: std::net::SocketAddr = "192.0.2.2:7474".parse().unwrap();
+
+        assert_eq!(
+            interleave_addrs(vec![v6_1, v6_2, v4_1]),
+            vec![v6_1, v4_1, v6_2]
+        );
+        assert_eq!(
+            interleave_addrs(vec![v4_1, v4_2, v6_1]),
+            vec![v4_1, v6_1, v4_2]
+        );
+        assert_eq!(interleave_addrs(vec![v4_1]), vec![v4_1]);
+        assert_eq!(interleave_addrs(vec![]), Vec::<std::net::SocketAddr>::new());
     }
 }

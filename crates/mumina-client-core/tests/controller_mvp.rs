@@ -247,3 +247,57 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+#[tokio::test]
+async fn connect_via_localhost_domain_name_falls_back_across_resolved_addrs() {
+    let password = "domain-test-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let expected_fp_str = format_cert_fingerprint(&cert.fingerprint_sha256);
+
+    let srv_dir = temp_dir("domain-server");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let port = server.local_addr().expect("local_addr").port();
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let dir_c = temp_dir("domain-client");
+    let _ = std::fs::remove_dir_all(&dir_c);
+    let client = ClientController::open_in_dir(&dir_c).expect("open client");
+
+    let res = client
+        .connect(ConnectRequest {
+            host: "localhost".to_string(),
+            port,
+            password: Some(password.to_string()),
+            expected_fingerprint: Some(expected_fp_str),
+            save_bookmark: false,
+            bookmark_label: None,
+        })
+        .await
+        .expect("connect via localhost");
+
+    assert!(
+        matches!(res, ConnectResult::Connected { .. }),
+        "expected Connected, got {res:?}"
+    );
+    client.disconnect().await;
+
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_c);
+}

@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -576,6 +576,38 @@ fn apply_buffer_hint(
     cfg
 }
 
+fn pick_f32_config(
+    ranges: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+    preferred_rate_hz: u32,
+    preferred_channels: u16,
+    buffer_ms: u16,
+) -> Option<(StreamConfig, SampleFormat)> {
+    let target_rates = if preferred_rate_hz == INTERNAL_SAMPLE_RATE_HZ {
+        [INTERNAL_SAMPLE_RATE_HZ, INTERNAL_SAMPLE_RATE_HZ]
+    } else {
+        [preferred_rate_hz, INTERNAL_SAMPLE_RATE_HZ]
+    };
+
+    let collected: Vec<_> = ranges.collect();
+    for match_channels in [true, false] {
+        for target_rate in target_rates {
+            for r in &collected {
+                if r.sample_format() == SampleFormat::F32
+                    && r.min_sample_rate().0 <= target_rate
+                    && r.max_sample_rate().0 >= target_rate
+                    && (!match_channels || r.channels() == preferred_channels)
+                {
+                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
+                    let buf_range = *chosen.buffer_size();
+                    let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
+                    return Some((cfg, SampleFormat::F32));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn pick_input_config(
     device: &cpal::Device,
     preferred_rate_hz: u32,
@@ -585,27 +617,11 @@ fn pick_input_config(
         .default_input_config()
         .map_err(|e| AudioError::DeviceError(format!("default input config: {e}")))?;
 
-    let target_rates = if preferred_rate_hz == INTERNAL_SAMPLE_RATE_HZ {
-        [INTERNAL_SAMPLE_RATE_HZ, INTERNAL_SAMPLE_RATE_HZ]
-    } else {
-        [preferred_rate_hz, INTERNAL_SAMPLE_RATE_HZ]
-    };
-
-    if let Ok(ranges) = device.supported_input_configs() {
-        let collected: Vec<_> = ranges.collect();
-        for target_rate in target_rates {
-            for r in &collected {
-                if r.sample_format() == SampleFormat::F32
-                    && r.min_sample_rate().0 <= target_rate
-                    && r.max_sample_rate().0 >= target_rate
-                {
-                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
-                    let buf_range = *chosen.buffer_size();
-                    let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
-                    return Ok((cfg, SampleFormat::F32));
-                }
-            }
-        }
+    if let Ok(ranges) = device.supported_input_configs()
+        && let Some(picked) =
+            pick_f32_config(ranges, preferred_rate_hz, default_cfg.channels(), buffer_ms)
+    {
+        return Ok(picked);
     }
 
     let fmt = default_cfg.sample_format();
@@ -621,27 +637,11 @@ fn pick_output_config(
         .default_output_config()
         .map_err(|e| AudioError::DeviceError(format!("default output config: {e}")))?;
 
-    let target_rates = if preferred_rate_hz == INTERNAL_SAMPLE_RATE_HZ {
-        [INTERNAL_SAMPLE_RATE_HZ, INTERNAL_SAMPLE_RATE_HZ]
-    } else {
-        [preferred_rate_hz, INTERNAL_SAMPLE_RATE_HZ]
-    };
-
-    if let Ok(ranges) = device.supported_output_configs() {
-        let collected: Vec<_> = ranges.collect();
-        for target_rate in target_rates {
-            for r in &collected {
-                if r.sample_format() == SampleFormat::F32
-                    && r.min_sample_rate().0 <= target_rate
-                    && r.max_sample_rate().0 >= target_rate
-                {
-                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
-                    let buf_range = *chosen.buffer_size();
-                    let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
-                    return Ok((cfg, SampleFormat::F32));
-                }
-            }
-        }
+    if let Ok(ranges) = device.supported_output_configs()
+        && let Some(picked) =
+            pick_f32_config(ranges, preferred_rate_hz, default_cfg.channels(), buffer_ms)
+    {
+        return Ok(picked);
     }
 
     let fmt = default_cfg.sample_format();
@@ -1022,6 +1022,29 @@ fn run_capture_thread(
     shared.denoiser_inference_us.store(0, Ordering::Relaxed);
 }
 
+fn handle_playback_cmd(mixer: &mut VoiceMixer, cmd: PlaybackCommand) {
+    match cmd {
+        PlaybackCommand::PushPacket { sender_id, packet } => {
+            let _ = mixer.push_packet(sender_id, packet);
+        }
+        PlaybackCommand::RemoveSender(sender_id) => {
+            mixer.remove_sender(sender_id);
+        }
+        PlaybackCommand::SetSenderGain { sender_id, gain } => {
+            mixer.set_sender_gain(sender_id, gain);
+        }
+        PlaybackCommand::SetSenderMuted { sender_id, muted } => {
+            mixer.set_sender_muted(sender_id, muted);
+        }
+        PlaybackCommand::SetSoftLimiter(enabled) => {
+            mixer.set_soft_limiter(enabled);
+        }
+        PlaybackCommand::Clear => {
+            mixer.clear();
+        }
+    }
+}
+
 fn run_playback_thread(
     config: AudioEngineConfig,
     shared: Arc<SharedAudioState>,
@@ -1063,79 +1086,82 @@ fn run_playback_thread(
     let configured_buffer =
         ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3;
     let target_device_buffer = configured_buffer.max(min_device_buffer);
+    // Pre-fill the device ring buffer with silence so the first hardware callback does not
+    // underrun and force `mix_frame()` to burst-drain the jitter buffer.
+    for _ in 0..target_device_buffer {
+        if prod.try_push(0.0).is_err() {
+            break;
+        }
+    }
+
     let mut resampler = LinearCubicResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
     let mut mixed_48k = vec![0.0_f32; frame_samples];
     let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 2);
-    let mut next_tick = Instant::now();
+    let mut next_mix_at = Instant::now() + frame_duration;
 
     while !shared.stop.load(Ordering::Acquire) {
         loop {
             match playback_rx.try_recv() {
-                Ok(PlaybackCommand::PushPacket { sender_id, packet }) => {
-                    let _ = mixer.push_packet(sender_id, packet);
-                }
-                Ok(PlaybackCommand::RemoveSender(sender_id)) => {
-                    mixer.remove_sender(sender_id);
-                }
-                Ok(PlaybackCommand::SetSenderGain { sender_id, gain }) => {
-                    mixer.set_sender_gain(sender_id, gain);
-                }
-                Ok(PlaybackCommand::SetSenderMuted { sender_id, muted }) => {
-                    mixer.set_sender_muted(sender_id, muted);
-                }
-                Ok(PlaybackCommand::SetSoftLimiter(enabled)) => {
-                    mixer.set_soft_limiter(enabled);
-                }
-                Ok(PlaybackCommand::Clear) => {
-                    mixer.clear();
-                }
+                Ok(cmd) => handle_playback_cmd(&mut mixer, cmd),
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    return;
-                }
+                Err(TryRecvError::Disconnected) => return,
             }
         }
 
-        if prod.occupied_len() < target_device_buffer {
-            if mixer.mix_frame(&mut mixed_48k).is_ok() {
-                let deafened = shared.deafened.load(Ordering::Relaxed);
-                if deafened {
-                    mixed_48k.fill(0.0);
-                } else {
-                    let out_gain =
-                        f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
-                    for s in mixed_48k.iter_mut() {
-                        *s = (*s * out_gain).clamp(-1.0, 1.0);
-                    }
-                }
-
-                resampled_out.clear();
-                resampler.process(&mixed_48k, &mut resampled_out);
-                for &sample in &resampled_out {
-                    if prod.try_push(sample).is_err() {
-                        break;
-                    }
-                }
-            }
-
-            if let Ok(mut guard) = shared.speaking_senders.lock() {
-                *guard = if shared.deafened.load(Ordering::Relaxed) {
-                    Vec::new()
-                } else {
-                    mixer.speaking_senders()
-                };
-            }
-            if let Ok(mut guard) = shared.mixer_telemetry.lock() {
-                *guard = mixer.telemetry();
-            }
-        }
-
-        next_tick += frame_duration;
         let now = Instant::now();
-        if next_tick > now {
-            thread::sleep((next_tick - now).min(Duration::from_millis(5)));
-        } else {
-            next_tick = now;
+        if now >= next_mix_at {
+            if prod.occupied_len() < target_device_buffer {
+                if mixer.mix_frame(&mut mixed_48k).is_ok() {
+                    let deafened = shared.deafened.load(Ordering::Relaxed);
+                    if deafened {
+                        mixed_48k.fill(0.0);
+                    } else {
+                        let out_gain =
+                            f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
+                        for s in mixed_48k.iter_mut() {
+                            *s = (*s * out_gain).clamp(-1.0, 1.0);
+                        }
+                    }
+
+                    resampled_out.clear();
+                    resampler.process(&mixed_48k, &mut resampled_out);
+                    for &sample in &resampled_out {
+                        if prod.try_push(sample).is_err() {
+                            break;
+                        }
+                    }
+                }
+
+                if let Ok(mut guard) = shared.speaking_senders.lock() {
+                    *guard = if shared.deafened.load(Ordering::Relaxed) {
+                        Vec::new()
+                    } else {
+                        mixer.speaking_senders()
+                    };
+                }
+                if let Ok(mut guard) = shared.mixer_telemetry.lock() {
+                    *guard = mixer.telemetry();
+                }
+
+                next_mix_at += frame_duration;
+                // Cap catch-up after an OS scheduling stall so we never burst-drain the jitter buffer.
+                if now.saturating_duration_since(next_mix_at) > frame_duration * 2 {
+                    next_mix_at = now + frame_duration;
+                }
+            } else {
+                next_mix_at = now + frame_duration;
+            }
+        }
+
+        let wait = next_mix_at
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(5));
+        if !wait.is_zero() {
+            match playback_rx.recv_timeout(wait) {
+                Ok(cmd) => handle_playback_cmd(&mut mixer, cmd),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     }
 }
