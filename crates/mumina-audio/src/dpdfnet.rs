@@ -52,6 +52,8 @@ pub fn ensure_ort_initialized() -> Result<(), AudioError> {
             {
                 candidates.push(dir.join("libonnxruntime.so.1"));
                 candidates.push(dir.join("libonnxruntime.so"));
+                // Tauri deb/rpm/AppImage bundles place resources in `<exe>/../lib/<productName>/`.
+                candidates.push(dir.join("../lib/Mumina/libonnxruntime.so.1"));
             }
             #[cfg(target_os = "macos")]
             {

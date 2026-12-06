@@ -40,3 +40,7 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# CI-fetched ONNX Runtime bundle inputs (never committed)
+apps/desktop/src-tauri/ort-runtime/
+apps/desktop/src-tauri/ort-bundle.conf.json

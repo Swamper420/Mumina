@@ -27,17 +27,29 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "category": "Network",
+    "category": "SocialNetworking",
     "shortDescription": "Private low-latency VoIP and persistent messaging",
     "longDescription": "Mumina is a lightweight self-hosted VoIP and persistent messaging client built on QUIC, Opus, and client-side DPDFNet neural noise cancellation.",
     "icon": [
-      "icons/icon.png"
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
     "linux": {
       "deb": {
         "depends": [
           "libwebkit2gtk-4.1-0",
-          "libasound2"
+          "libasound2",
+          "libopus0"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "webkit2gtk4.1",
+          "alsa-lib",
+          "opus"
         ]
       }
     },
