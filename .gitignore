@@ -45,3 +45,4 @@ Thumbs.db
 apps/desktop/src-tauri/ort-runtime/
 apps/desktop/src-tauri/ort-bundle.conf.json
 apps/desktop/src-tauri/bundled-models/
+apps/desktop/src-tauri/ffmpeg-runtime/

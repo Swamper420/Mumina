@@ -1,0 +1,265 @@
+//! Hardware-accelerated (with software fallback) H.264 encode/decode via a runtime-loaded FFmpeg.
+//!
+//! FFmpeg is never linked at build time (see `build.rs` and `csrc/mumina_ffmpeg.cpp`). If the
+//! shared libraries are missing at runtime, every constructor returns
+//! `VideoError::CodecUnavailable` and callers fall back to the pure-Rust JPEG tile codec.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(mumina_ffmpeg)]
+mod ffmpeg;
+#[cfg(mumina_ffmpeg)]
+use ffmpeg as imp;
+
+#[cfg(not(mumina_ffmpeg))]
+mod stub;
+#[cfg(not(mumina_ffmpeg))]
+use stub as imp;
+
+pub use imp::{H264Decoder, H264Encoder};
+
+use crate::VideoError;
+
+static SEARCH_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static LOAD_RESULT: OnceLock<Result<String, String>> = OnceLock::new();
+
+/// Register directories (e.g. the app's bundled `ffmpeg/` resource dir) searched before the OS
+/// library path. Must be called before the first codec use to take effect.
+pub fn set_ffmpeg_search_dirs(dirs: Vec<PathBuf>) {
+    if let Ok(mut guard) = SEARCH_DIRS.lock() {
+        *guard = dirs;
+    }
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    SEARCH_DIRS.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Load FFmpeg once per process. Returns the runtime version string on success.
+pub(crate) fn ensure_loaded() -> Result<&'static str, VideoError> {
+    let result = LOAD_RESULT.get_or_init(|| imp::load(&search_dirs()));
+    match result {
+        Ok(version) => Ok(version.as_str()),
+        Err(err) => Err(VideoError::CodecUnavailable(err.clone())),
+    }
+}
+
+/// Load state of the FFmpeg runtime, shown in Settings and diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodecRuntimeStatus {
+    /// The FFmpeg shim was compiled into this build.
+    pub compiled: bool,
+    /// The FFmpeg shared libraries loaded successfully.
+    pub loaded: bool,
+    pub ffmpeg_version: Option<String>,
+    pub error: Option<String>,
+}
+
+#[must_use]
+pub fn codec_runtime_status() -> CodecRuntimeStatus {
+    match ensure_loaded() {
+        Ok(version) => CodecRuntimeStatus {
+            compiled: true,
+            loaded: true,
+            ffmpeg_version: Some(version.to_string()),
+            error: None,
+        },
+        Err(err) => CodecRuntimeStatus {
+            compiled: cfg!(mumina_ffmpeg),
+            loaded: false,
+            ffmpeg_version: None,
+            error: Some(err.to_string()),
+        },
+    }
+}
+
+/// Which encoders are acceptable when opening the H.264 screen-share encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncoderPreference {
+    /// Hardware first, software (libx264 / OpenH264 / Media Foundation) as fallback.
+    #[default]
+    Auto,
+    /// Only GPU encoders (NVENC, AMF, Quick Sync, VA-API, Media Foundation hardware MFT).
+    HardwareOnly,
+    /// Only CPU encoders.
+    SoftwareOnly,
+}
+
+/// FFmpeg encoder names in priority order for this platform.
+#[must_use]
+pub fn hardware_encoder_candidates() -> &'static [&'static str] {
+    #[cfg(target_os = "windows")]
+    {
+        &["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf:hw"]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        &["h264_nvenc", "h264_vaapi", "h264_qsv"]
+    }
+}
+
+#[must_use]
+pub fn software_encoder_candidates() -> &'static [&'static str] {
+    #[cfg(target_os = "windows")]
+    {
+        &["libx264", "libopenh264", "h264_mf:sw"]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        &["libx264", "libopenh264"]
+    }
+}
+
+#[must_use]
+pub fn is_hardware_encoder(name: &str) -> bool {
+    hardware_encoder_candidates().contains(&name)
+}
+
+/// Ordered list of encoder names to try. A non-empty `forced` name is tried first.
+#[must_use]
+pub fn encoder_candidates(pref: EncoderPreference, forced: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(name) = forced.map(str::trim).filter(|n| !n.is_empty()) {
+        out.push(name.to_string());
+    }
+    let hw = hardware_encoder_candidates().iter();
+    let sw = software_encoder_candidates().iter();
+    let ordered: Vec<&&str> = match pref {
+        EncoderPreference::Auto => hw.chain(sw).collect(),
+        EncoderPreference::HardwareOnly => hw.collect(),
+        EncoderPreference::SoftwareOnly => sw.collect(),
+    };
+    for name in ordered {
+        if !out.iter().any(|n| n == name) {
+            out.push((*name).to_string());
+        }
+    }
+    out
+}
+
+/// Parameters for one H.264 encoder session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct H264EncoderConfig {
+    /// Encoded output dimensions (forced even).
+    pub width: u16,
+    pub height: u16,
+    pub fps: u8,
+    pub bitrate_kbps: u32,
+    /// Peak rate for the VBV; usually equal to `bitrate_kbps` for CBR streaming.
+    pub max_bitrate_kbps: u32,
+    /// Frames between periodic IDR refreshes (on-demand IDRs are always honoured).
+    pub keyframe_interval: u32,
+    /// Prefer the fastest presets (gameplay) over compression efficiency.
+    pub low_latency: bool,
+}
+
+/// One compressed H.264 access unit from the encoder (Annex-B).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedPacket {
+    pub data: Vec<u8>,
+    pub keyframe: bool,
+}
+
+/// Pixel layout produced by `H264Decoder` for the UI renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecodedPixelFormat {
+    /// Planar Y, U, V (4:2:0, BT.709 limited range) — rendered by a WebGL shader.
+    I420,
+    /// Packed 8-bit RGBA — for 2D canvas fallback.
+    Rgba,
+}
+
+impl DecodedPixelFormat {
+    #[must_use]
+    pub const fn buffer_len(self, width: u16, height: u16) -> usize {
+        let (w, h) = (width as usize, height as usize);
+        match self {
+            Self::I420 => w * h * 3 / 2,
+            Self::Rgba => w * h * 4,
+        }
+    }
+}
+
+/// A decoded, converted picture ready to hand to the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedPicture {
+    pub width: u16,
+    pub height: u16,
+    pub format: DecodedPixelFormat,
+    pub data: Vec<u8>,
+}
+
+/// `(encoder name, error)` pairs for candidates that failed to open or verify.
+pub type SkippedEncoders = Vec<(String, String)>;
+
+/// Opens the first working encoder from `candidates`, verifying it by encoding a test frame.
+/// Returns the encoder and the list of `(name, error)` pairs that were skipped.
+pub fn open_best_encoder(
+    candidates: &[String],
+    cfg: &H264EncoderConfig,
+) -> Result<(H264Encoder, SkippedEncoders), (VideoError, SkippedEncoders)> {
+    let mut skipped = Vec::new();
+    if let Err(err) = ensure_loaded() {
+        return Err((err, skipped));
+    }
+    for name in candidates {
+        match H264Encoder::open_verified(name, cfg) {
+            Ok(enc) => return Ok((enc, skipped)),
+            Err(err) => skipped.push((name.clone(), err.to_string())),
+        }
+    }
+    Err((
+        VideoError::CodecUnavailable(format!(
+            "no working H.264 encoder ({})",
+            skipped
+                .iter()
+                .map(|(n, e)| format!("{n}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )),
+        skipped,
+    ))
+}
+
+/// Aspect-fit `(src_w, src_h)` into `(max_w, max_h)` with even output dimensions, never upscaling.
+#[must_use]
+pub fn fit_dimensions(src_w: u16, src_h: u16, max_w: u16, max_h: u16) -> (u16, u16) {
+    let (sw, sh) = (f64::from(src_w.max(2)), f64::from(src_h.max(2)));
+    let (mw, mh) = (f64::from(max_w.max(2)), f64::from(max_h.max(2)));
+    let scale = (mw / sw).min(mh / sh).min(1.0);
+    let w = ((sw * scale).round() as u16).max(2) & !1;
+    let h = ((sh * scale).round() as u16).max(2) & !1;
+    (w.max(2), h.max(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_ordering_respects_preference_and_forced_name() {
+        let auto = encoder_candidates(EncoderPreference::Auto, None);
+        assert_eq!(auto.first().map(String::as_str), Some("h264_nvenc"));
+        assert!(auto.iter().any(|n| n == "libx264"));
+
+        let hw = encoder_candidates(EncoderPreference::HardwareOnly, None);
+        assert!(hw.iter().all(|n| is_hardware_encoder(n)));
+
+        let sw = encoder_candidates(EncoderPreference::SoftwareOnly, Some("h264_vaapi"));
+        assert_eq!(sw[0], "h264_vaapi");
+        assert!(sw[1..].iter().all(|n| !is_hardware_encoder(n)));
+    }
+
+    #[test]
+    fn fit_dimensions_is_even_and_never_upscales() {
+        assert_eq!(fit_dimensions(1920, 1080, 1280, 720), (1280, 720));
+        assert_eq!(fit_dimensions(1280, 720, 1920, 1080), (1280, 720));
+        let (w, h) = fit_dimensions(1919, 1079, 4096, 4096);
+        assert_eq!((w % 2, h % 2), (0, 0));
+    }
+}

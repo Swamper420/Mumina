@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use mumina_crypto::{
@@ -22,8 +23,9 @@ use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
-use crate::state::ServerState;
+use crate::state::{ServerState, WatchSubscription};
 use crate::store::ServerStore;
+use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
 
 /// Running QUIC SFU server handle.
 pub struct MuminaServer {
@@ -473,10 +475,21 @@ async fn handle_connection(
                 fps,
                 codec,
                 source_name,
+                encoder_name,
+                bitrate_kbps,
             } => {
                 let res = {
                     let mut guard = state.write().await;
-                    guard.start_screen_share(session_id, width, height, fps, codec, source_name)
+                    guard.start_screen_share(
+                        session_id,
+                        width,
+                        height,
+                        fps,
+                        codec,
+                        source_name,
+                        encoder_name,
+                        bitrate_kbps,
+                    )
                 };
                 match res {
                     Ok((info, updated_peer, targets)) => {
@@ -512,22 +525,16 @@ async fn handle_connection(
             }
             ControlMessage::WatchScreenShare {
                 presenter_session_id,
+                watch,
             } => {
                 let res = {
                     let mut guard = state.write().await;
-                    guard.set_watching_screen_share(session_id, presenter_session_id)
+                    guard.set_watching_screen_share(session_id, presenter_session_id, watch)
                 };
                 match res {
                     Ok(change) => {
                         if let Some(sub) = change.subscription {
-                            let _ = sub
-                                .presenter_control_tx
-                                .try_send(ControlMessage::RequestVideoKeyframe);
-                            tokio::spawn(run_watcher_video_writer(
-                                sub.watcher_conn,
-                                sub.initial_keyframe,
-                                sub.frame_rx,
-                            ));
+                            spawn_watcher_stream(sub);
                         }
                         for info in change.updated_shares {
                             broadcast_control(
@@ -542,6 +549,32 @@ async fn handle_connection(
                             .send(ControlMessage::ControlError { message })
                             .await;
                     }
+                }
+            }
+            ControlMessage::RequestScreenShareKeyframe {
+                presenter_session_id,
+            } => {
+                let gate = state
+                    .read()
+                    .await
+                    .keyframe_gate_for_watcher(session_id, presenter_session_id);
+                if let Some(gate) = gate {
+                    gate.request();
+                }
+            }
+            ControlMessage::ResyncScreenShare {
+                presenter_session_id,
+            } => {
+                let sub = state
+                    .write()
+                    .await
+                    .resync_watcher(session_id, presenter_session_id);
+                if let Some(sub) = sub {
+                    debug!(
+                        session_id,
+                        presenter_session_id, "watcher video stream resynced"
+                    );
+                    spawn_watcher_stream(sub);
                 }
             }
             ControlMessage::Ping { nonce } => {
@@ -629,24 +662,38 @@ async fn handle_video_track_stream(
     session_id: SessionId,
     state: Arc<RwLock<ServerState>>,
 ) {
-    while let Ok(Some(frame)) = read_video_frame(&mut recv).await {
+    let restarted = loop {
+        let frame = match read_video_frame(&mut recv).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break false,
+            Err(err) => break is_video_restart(&err),
+        };
         let forward = {
             let guard = state.read().await;
             guard.collect_video_forward_targets(session_id, frame)
         };
-        let Some((encoded, targets, is_keyframe)) = forward else {
+        let Some(forward) = forward else {
             continue;
         };
-        if is_keyframe {
-            state
-                .write()
-                .await
-                .cache_video_keyframe(session_id, encoded.clone());
+        if fan_out(&forward) {
+            // Level-triggered + rate-limited: keep asking while any watcher is waiting.
+            forward.gate.request();
         }
-        for tx in targets {
-            // Non-blocking try_send: drop frame for slow watchers so latency stays bounded.
-            let _ = tx.try_send(encoded.clone());
+        let report = forward
+            .uplink
+            .lock()
+            .ok()
+            .and_then(|mut t| t.on_frame(forward.presenter_timestamp_ms));
+        if let Some(queue_delay_ms) = report {
+            let watcher_resyncs = forward.watcher_resyncs.swap(0, Ordering::Relaxed);
+            forward.gate.send_report(queue_delay_ms, watcher_resyncs);
         }
+    };
+
+    if restarted {
+        // Presenter dropped a congested uplink stream and is opening a fresh one.
+        debug!(session_id, "presenter restarted its video track stream");
+        return;
     }
 
     // If the presenter's video track closed without an explicit StopScreenShare, clean up.
@@ -669,31 +716,44 @@ async fn handle_video_track_stream(
     }
 }
 
+fn is_video_restart(err: &mumina_net::NetError) -> bool {
+    matches!(
+        err,
+        mumina_net::NetError::ReadExact(quinn::ReadExactError::ReadError(
+            quinn::ReadError::Reset(code)
+        )) if code.into_inner() == u64::from(VIDEO_STREAM_RESTART_CODE)
+    )
+}
+
+/// Open a fresh server->watcher VideoTrack stream for a (re)subscription and kick the
+/// presenter for a keyframe so the watcher can start decoding immediately.
+fn spawn_watcher_stream(sub: WatchSubscription) {
+    sub.gate.request_now();
+    tokio::spawn(run_watcher_video_writer(sub.watcher_conn, sub.frame_rx));
+}
+
 async fn run_watcher_video_writer(
     conn: quinn::Connection,
-    initial_keyframe: Option<bytes::Bytes>,
     mut frame_rx: mpsc::Receiver<bytes::Bytes>,
 ) {
     let Ok(mut send) = conn.open_uni().await else {
         return;
     };
+    // Video must never starve voice/control/chat streams on a congested link.
+    let _ = send.set_priority(-1);
     if write_stream_kind(&mut send, StreamKind::VideoTrack)
         .await
         .is_err()
     {
         return;
     }
-    if let Some(keyframe) = initial_keyframe
-        && send.write_all(&keyframe).await.is_err()
-    {
-        return;
-    }
     while let Some(encoded_frame) = frame_rx.recv().await {
         if send.write_all(&encoded_frame).await.is_err() {
-            break;
+            return;
         }
     }
-    let _ = send.finish();
+    // Unsubscribed, resynced, or share ended: discard anything still buffered for this watcher.
+    let _ = send.reset(quinn::VarInt::from_u32(VIDEO_STREAM_RESTART_CODE));
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -51,7 +51,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
-│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, Win32 GDI, Synthetic) + pure-Rust tile-delta JPEG encoder (NO net/tokio/tauri)
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback (NO net/tokio/tauri)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   └── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
@@ -124,7 +124,13 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - `0x02` **`Chat`** (bidirectional): Send text message, edit/delete own message, paginate channel history (`before_id`, `limit`), receive live message broadcasts.
 - `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `content_sha256`) followed by raw byte stream; server replies with `AttachmentMetaDto` (`media_id`) on completion.
 - `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `media_id` → server replies with metadata + `content_sha256` and streams decrypted bytes over TLS.
-- `0x10` **`VideoTrack`** (*Milestone 6 screensharing*): Unidirectional QUIC media stream carrying 23-byte binary-header `VideoFrame` packets (`VideoCodec::Jpeg` keyframes and `VideoCodec::JpegTiles` 64×64 dirty-tile deltas). The server stays video-blind, stamps authenticated `sender_id`, caches only opaque latest keyframe bytes, and forwards via bounded per-watcher queues only to peers who subscribed via `ControlMessage::WatchScreenShare`.
+- `0x10` **`VideoTrack`** (*screen sharing, protocol v2*): unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets.
+  - Codecs: `VideoCodec::H264` (one Annex-B access unit per frame, IDRs always carry SPS/PPS), or the fallbacks `Jpeg` and `JpegTiles`.
+  - The server stays codec-blind and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once) through bounded per-watcher queues.
+  - A watcher that drops a frame is gated until the next keyframe. Keyframe requests (`RequestScreenShareKeyframe`) are coalesced and rate-limited.
+  - The server reports presenter uplink queueing (`VideoUplinkReport`) for delay-based adaptive bitrate.
+  - A lagging viewer can ask for a fresh watcher stream (`ResyncScreenShare`). Replaced streams are reset with `VIDEO_STREAM_RESTART_CODE`.
+  - Video streams run at QUIC priority -1, below chat and voice. See ADR 0002.
 
 ---
 
@@ -206,6 +212,26 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 - **Linux Wayland:** Primary via `xdg-desktop-portal` `GlobalShortcuts` (`ashpd`) so Wayland compositors (KDE, GNOME, Hyprland, Sway) work natively without root; optional opt-in `evdev` fallback for users in the `input` group when portals lack mouse-button or hold-release semantics.
 
 ---
+
+### 6.4 Screen-Share Video Pipeline (Gameplay-Ready)
+
+- **Capture (`mumina-video::capture`):**
+  - Linux: Wayland portal + PipeWire/GStreamer, or X11.
+  - Windows: DXGI Desktop Duplication, falling back to GDI at runtime.
+  - Capture runs on a dedicated OS thread feeding a newest-wins frame slot.
+- **Encode (`mumina-video::screen_encoder`, dedicated OS thread):**
+  - `ScreenEncoder::open` never fails. It tries hardware H.264 (NVENC/AMF/QSV/VA-API/MF), then software (x264/OpenH264), then JPEG tiles, and records the outcome in `EncoderInfo` (shown in the UI).
+  - FFmpeg is loaded at runtime by the C++ shim in `csrc/` (never linked). Search order: `MUMINA_FFMPEG_LIB_DIR`, the bundled `ffmpeg/` resource dir, then the OS path.
+- **Rate control:** `AbrController` reacts to server `VideoUplinkReport` queue delay. It backs off bitrate quickly, recovers slowly, and halves the frame rate under heavy congestion. Static screens are re-encoded as forced IDRs when a watcher needs one.
+- **Receive (`mumina-client-core::video::VideoSinkHub`):**
+  - One sink per presenter. Each sink validates the chain (sequence contiguity plus keyframe entry) and ignores stale stream generations.
+  - A sink resyncs when local queueing delay exceeds 900 ms. It requests keyframes only while the UI is actively pulling.
+  - Optional native decoding (FFmpeg hwaccel) runs on a dedicated OS thread.
+- **UI playback (`apps/desktop/ui/src/video/`):**
+  - The UI long-polls `mumvid://localhost/pull` (Windows: `http://mumvid.localhost/pull`) for binary bodies (encoded frames, or decoded I420/RGBA).
+  - With WebCodecs H.264 support (WebView2): `VideoDecoder` decodes on the GPU.
+  - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
+  - Each watched presenter gets its own tile in a grid with focus and fullscreen controls.
 
 ## 7. Server Persistence & "Slight" Encryption at Rest
 
@@ -307,4 +333,4 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
 5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
 6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
-7. **Milestone 6 — Screensharing:** Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.
+7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.

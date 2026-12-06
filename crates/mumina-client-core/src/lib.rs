@@ -11,6 +11,7 @@ pub mod models;
 pub mod session;
 pub mod settings;
 pub mod vad_calibration;
+pub mod video;
 
 use std::path::{Path, PathBuf};
 
@@ -25,25 +26,31 @@ pub use chat::{
     guess_mime_from_filename, sanitize_download_filename,
 };
 pub use controller::{
-    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
-    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VideoFrameView,
-    VideoTileView, VoiceTelemetry, parse_invite_uri,
+    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
+    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VideoCodecStatus,
+    VoiceTelemetry, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::{AttachmentMetaDto, ScreenShareInfo, VideoCodec};
-pub use mumina_video::{ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer};
+pub use mumina_video::{
+    CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,
+    ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer,
+    set_ffmpeg_search_dirs,
+};
 pub use session::{
-    ChatHistoryPageRaw, ClientSession, ConnectParams, SessionEvent, VideoTrackSender,
+    ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame, SessionEvent,
+    VideoTrackSender,
 };
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, OpusFrameDurationMs,
-    SETTINGS_SCHEMA_VERSION, ServerBookmark, VoiceActivationMode,
+    SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode, VoiceActivationMode,
 };
 pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,
 };
+pub use video::{VideoPull, VideoPullMode, VideoSinkHub, VideoStreamTelemetry};
 
 #[derive(Debug, Error)]
 pub enum ClientError {

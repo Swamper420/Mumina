@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod video_protocol;
+
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -15,7 +17,7 @@ use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
     ConnectRequest, ConnectResult, ControllerEvent, DiagnosticBundleInfo, ModelInstallStatus,
-    ParsedInviteUri, SavedMediaInfo, ScreenSource, VadCalibrationResult,
+    ParsedInviteUri, SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus,
     parse_invite_uri as core_parse_invite_uri,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
@@ -254,13 +256,26 @@ async fn stop_screen_share(state: State<'_, AppState>) -> Result<ClientSnapshot,
 #[tauri::command]
 async fn watch_screen_share(
     state: State<'_, AppState>,
-    presenter_session_id: Option<u16>,
+    presenter_session_id: u16,
+    watch: bool,
 ) -> Result<ClientSnapshot, String> {
     state
         .controller
-        .watch_screen_share(presenter_session_id)
+        .watch_screen_share(presenter_session_id, watch)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn request_video_keyframe(state: State<'_, AppState>, presenter_session_id: u16) {
+    state
+        .controller
+        .request_video_keyframe(presenter_session_id);
+}
+
+#[tauri::command]
+async fn get_video_codec_status(state: State<'_, AppState>) -> Result<VideoCodecStatus, String> {
+    Ok(state.controller.video_codec_status().await)
 }
 
 #[tauri::command]
@@ -535,21 +550,23 @@ fn main() {
                     .await;
             });
 
+            // Release bundles ship an LGPL FFmpeg (avcodec/avutil/swscale) for hardware H.264
+            // encode/decode; prefer it over any system copy. Loaded lazily on first use.
+            let mut ffmpeg_dirs = Vec::new();
+            if let Ok(res) = app.path().resource_dir() {
+                ffmpeg_dirs.push(res.join("ffmpeg"));
+                ffmpeg_dirs.push(res);
+            }
+            if let Some(exe_dir) = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            {
+                ffmpeg_dirs.push(exe_dir);
+            }
+            mumina_client_core::set_ffmpeg_search_dirs(ffmpeg_dirs);
+
             let app_handle = app.handle().clone();
             let mut rx = event_controller.subscribe_events();
-            let mut video_rx = event_controller.subscribe_video_frames();
-            let video_app_handle = app_handle.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    match video_rx.recv().await {
-                        Ok(frame) => {
-                            let _ = video_app_handle.emit("mumina://video-frame", &frame);
-                        }
-                        Err(RecvError::Lagged(_)) => continue,
-                        Err(RecvError::Closed) => break,
-                    }
-                }
-            });
             tauri::async_runtime::spawn(async move {
                 loop {
                     match rx.recv().await {
@@ -578,6 +595,7 @@ fn main() {
             });
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol(video_protocol::SCHEME, video_protocol::handle)
         .invoke_handler(tauri::generate_handler![
             get_state,
             get_settings,
@@ -597,6 +615,8 @@ fn main() {
             start_screen_share,
             stop_screen_share,
             watch_screen_share,
+            request_video_keyframe,
+            get_video_codec_status,
             set_local_video_preview,
             parse_invite_uri,
             list_models,

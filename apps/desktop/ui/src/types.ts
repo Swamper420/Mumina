@@ -4,7 +4,10 @@ export type VoiceActivationMode = "push_to_talk" | "voice_activity";
 export type DenoiserBackend = "dpdf_net" | "bypass";
 export type OpusFrameDurationMs = "ms10" | "ms20" | "ms40";
 export type LinuxHotkeyMode = "auto" | "wayland_portal" | "x11" | "evdev";
-export type VideoCodec = "jpeg" | "jpeg_tiles";
+export type VideoCodec = "jpeg" | "jpeg_tiles" | "h264";
+export type CodecPreference = "h264" | "jpeg";
+export type EncoderPreference = "auto" | "hardware_only" | "software_only";
+export type VideoRenderMode = "auto" | "native" | "browser";
 export type ScreenSourceKind = "monitor" | "portal" | "synthetic";
 
 export interface ServerBookmark {
@@ -77,6 +80,15 @@ export interface ClientSettings {
   screen_share_fps: number;
   screen_share_jpeg_quality: number;
   screen_share_tile_delta: boolean;
+  screen_share_codec: CodecPreference;
+  screen_share_encoder: EncoderPreference;
+  screen_share_forced_encoder: string;
+  screen_share_bitrate_kbps: number;
+  screen_share_adaptive_bitrate: boolean;
+  screen_share_keyframe_interval_secs: number;
+  screen_share_low_latency: boolean;
+  video_hardware_decode: boolean;
+  video_render_mode: VideoRenderMode;
 
   // Advanced: Diagnostics
   log_level: string;
@@ -184,27 +196,49 @@ export interface ScreenShareInfo {
   fps: number;
   source_name: string;
   watcher_count: number;
+  encoder_name: string;
+  bitrate_kbps: number;
 }
 
-export interface VideoTileView {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  data_base64: string;
-}
-
-export interface VideoFrameView {
-  sender_session_id: number;
-  seq: number;
-  width: number;
-  height: number;
+export interface EncoderInfo {
   codec: VideoCodec;
-  is_keyframe: boolean;
+  encoder_name: string;
+  hardware: boolean;
+  fallback_reason: string | null;
+}
+
+export interface CodecRuntimeStatus {
+  compiled: boolean;
+  loaded: boolean;
+  ffmpeg_version: string | null;
+  error: string | null;
+}
+
+export interface EncoderProbe {
+  name: string;
+  hardware: boolean;
+  available: boolean;
+  error: string | null;
+}
+
+export interface VideoCodecStatus {
+  runtime: CodecRuntimeStatus;
+  encoders: EncoderProbe[];
+}
+
+export interface VideoStreamTelemetry {
+  presenter_session_id: number;
   local_preview: boolean;
-  timestamp_ms: number;
-  data_base64: string | null;
-  tiles: VideoTileView[];
+  codec: VideoCodec | null;
+  width: number;
+  height: number;
+  fps: number;
+  kbps: number;
+  decoder: string;
+  delay_ms: number;
+  dropped_frames: number;
+  keyframe_requests: number;
+  resyncs: number;
 }
 
 export interface ClientSnapshot {
@@ -230,9 +264,11 @@ export interface ClientSnapshot {
   audio_error: string | null;
   active_screen_shares: ScreenShareInfo[];
   local_screen_sharing: ScreenShareInfo | null;
-  watching_session_id: number | null;
+  watching_session_ids: number[];
   local_video_preview: boolean;
   screen_share_error: string | null;
+  local_share_encoder: EncoderInfo | null;
+  screen_share_notice: string | null;
 }
 
 export interface ConnectRequest {
@@ -275,6 +311,9 @@ export interface VoiceTelemetry {
   video_rx_kbps: number;
   video_encode_ms: number;
   video_fps: number;
+  video_target_kbps: number;
+  video_dropped_frames: number;
+  video_streams: VideoStreamTelemetry[];
 }
 
 export interface DiagnosticBundleInfo {

@@ -1,6 +1,8 @@
-//! Windows screen capture via Win32 GDI (`EnumDisplayMonitors` + reusable `BitBlt`/`GetDIBits`).
+//! Windows screen capture: DXGI Desktop Duplication (`windows_dxgi.rs`) for single monitors, with
+//! Win32 GDI (`EnumDisplayMonitors` + reusable `BitBlt`/`GetDIBits`) as the fallback and for the
+//! "All Monitors" virtual desktop.
 //!
-//! Uses direct `user32.dll` / `gdi32.dll` FFI so zero external Win32 crates or C headers are needed.
+//! GDI uses direct `user32.dll` / `gdi32.dll` FFI so no external Win32 crates are needed.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -118,14 +120,14 @@ unsafe extern "system" {
 }
 
 #[derive(Clone)]
-struct WinMonitor {
-    id: String,
-    name: String,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    is_primary: bool,
+pub(super) struct WinMonitor {
+    pub id: String,
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
 }
 
 #[allow(unsafe_code)]
@@ -268,7 +270,55 @@ pub fn open_windows_capturer(
             .unwrap_or_else(|| monitors[0].clone()),
     };
 
+    #[cfg(mumina_dxgi)]
+    if chosen.id != "win:virtual" {
+        match super::windows_dxgi::DxgiScreenCapturer::open(chosen.clone(), config.fps) {
+            Ok(dxgi) => {
+                tracing::info!(monitor = %chosen.name, "screen capture: DXGI desktop duplication");
+                return Ok(Box::new(FallbackCapturer {
+                    monitor: chosen,
+                    fps: config.fps,
+                    active: Box::new(dxgi),
+                    on_gdi: false,
+                }));
+            }
+            Err(err) => {
+                tracing::warn!(%err, "DXGI desktop duplication unavailable; using GDI capture");
+            }
+        }
+    }
+
+    tracing::info!(monitor = %chosen.name, "screen capture: GDI BitBlt");
     Ok(Box::new(Win32ScreenCapturer::new(chosen, config.fps)?))
+}
+
+/// Runs DXGI capture and permanently switches to GDI if duplication fails mid-share
+/// (e.g. the output is reassigned to another adapter), so a share survives instead of ending.
+#[cfg(mumina_dxgi)]
+struct FallbackCapturer {
+    monitor: WinMonitor,
+    fps: u8,
+    active: Box<dyn ScreenCapturer>,
+    on_gdi: bool,
+}
+
+#[cfg(mumina_dxgi)]
+impl ScreenCapturer for FallbackCapturer {
+    fn source_info(&self) -> ScreenSource {
+        self.active.source_info()
+    }
+
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        match self.active.next_frame(timeout) {
+            Err(err) if !self.on_gdi => {
+                tracing::warn!(%err, "DXGI capture failed; falling back to GDI");
+                self.active = Box::new(Win32ScreenCapturer::new(self.monitor.clone(), self.fps)?);
+                self.on_gdi = true;
+                Ok(None)
+            }
+            other => other,
+        }
+    }
 }
 
 struct Win32ScreenCapturer {
@@ -289,7 +339,7 @@ unsafe impl Send for Win32ScreenCapturer {}
 
 impl Win32ScreenCapturer {
     fn new(monitor: WinMonitor, fps: u8) -> Result<Self, VideoError> {
-        let fps = u64::from(fps.clamp(1, 60));
+        let fps = u64::from(fps.clamp(1, 120));
         #[allow(unsafe_code)]
         let (screen_dc, mem_dc, bitmap, prev_obj) = unsafe {
             let screen_dc = GetDC(ptr::null_mut());
@@ -321,7 +371,7 @@ impl Win32ScreenCapturer {
         let buf = vec![0u8; (monitor.width as usize) * (monitor.height as usize) * 4];
         Ok(Self {
             monitor,
-            frame_interval: Duration::from_millis((1000 / fps).max(1)),
+            frame_interval: Duration::from_micros(1_000_000 / fps),
             last_capture: None,
             screen_dc,
             mem_dc,

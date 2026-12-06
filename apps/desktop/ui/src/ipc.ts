@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AttachmentMetaDto,
@@ -18,7 +18,7 @@ import type {
   ScreenSource,
   UploadMediaRequest,
   VadCalibrationResult,
-  VideoFrameView,
+  VideoCodecStatus,
   VoiceTelemetry,
 } from "./types";
 
@@ -27,7 +27,7 @@ function isTauriRuntime(): boolean {
 }
 
 const FALLBACK_SETTINGS: ClientSettings = {
-  schema_version: 2,
+  schema_version: 3,
   nickname: "Guest",
   advanced_mode: false,
   input_device_id: null,
@@ -78,11 +78,20 @@ const FALLBACK_SETTINGS: ClientSettings = {
   max_datagram_bytes: 1200,
   reconnect_max_backoff_secs: 15,
   show_telemetry_overlay: false,
-  screen_share_max_width: 1280,
-  screen_share_max_height: 720,
-  screen_share_fps: 15,
+  screen_share_max_width: 1920,
+  screen_share_max_height: 1080,
+  screen_share_fps: 60,
   screen_share_jpeg_quality: 75,
   screen_share_tile_delta: true,
+  screen_share_codec: "h264",
+  screen_share_encoder: "auto",
+  screen_share_forced_encoder: "",
+  screen_share_bitrate_kbps: 8000,
+  screen_share_adaptive_bitrate: true,
+  screen_share_keyframe_interval_secs: 5,
+  screen_share_low_latency: true,
+  video_hardware_decode: true,
+  video_render_mode: "auto",
   log_level: "info",
 };
 
@@ -152,9 +161,11 @@ let browserPreviewSnapshot: ClientSnapshot = {
   audio_error: null,
   active_screen_shares: [],
   local_screen_sharing: null,
-  watching_session_id: null,
+  watching_session_ids: [],
   local_video_preview: false,
   screen_share_error: null,
+  local_share_encoder: null,
+  screen_share_notice: null,
 };
 
 export async function getState(): Promise<ClientSnapshot> {
@@ -305,12 +316,45 @@ export async function stopScreenShare(): Promise<ClientSnapshot> {
 }
 
 export async function watchScreenShare(
-  presenterSessionId: number | null
+  presenterSessionId: number,
+  watch: boolean
 ): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<ClientSnapshot>("watch_screen_share", { presenterSessionId });
+    return invoke<ClientSnapshot>("watch_screen_share", {
+      presenterSessionId,
+      watch,
+    });
   }
   return browserPreviewSnapshot;
+}
+
+export async function requestVideoKeyframe(
+  presenterSessionId: number
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("request_video_keyframe", { presenterSessionId });
+  }
+}
+
+export async function getVideoCodecStatus(): Promise<VideoCodecStatus> {
+  if (isTauriRuntime()) {
+    return invoke<VideoCodecStatus>("get_video_codec_status");
+  }
+  return {
+    runtime: {
+      compiled: false,
+      loaded: false,
+      ffmpeg_version: null,
+      error: "Browser preview mode",
+    },
+    encoders: [],
+  };
+}
+
+/** Base URL of the `mumvid://` binary video pull protocol (platform-specific origin). */
+export function videoPullBaseUrl(): string | null {
+  if (!isTauriRuntime()) return null;
+  return convertFileSrc("pull", "mumvid");
 }
 
 export async function setLocalVideoPreview(
@@ -324,17 +368,6 @@ export async function setLocalVideoPreview(
     local_video_preview: enabled,
   };
   return browserPreviewSnapshot;
-}
-
-export async function subscribeVideoFrame(
-  handler: (frame: VideoFrameView) => void
-): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) {
-    return () => {};
-  }
-  return listen<VideoFrameView>("mumina://video-frame", (event) => {
-    handler(event.payload);
-  });
 }
 
 export async function parseInviteUri(uri: string): Promise<ParsedInviteUri> {

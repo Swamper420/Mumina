@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Current Mumina wire protocol version.
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -20,6 +20,10 @@ pub const VIDEO_FRAME_HEADER_LEN: usize = 23;
 
 /// Maximum encoded payload length (bytes) for a single video frame.
 pub const MAX_VIDEO_FRAME_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+
+/// QUIC application error code for an intentionally reset `VideoTrack` stream (congestion
+/// resync / uplink restart). Receivers must NOT treat it as the end of a screen share.
+pub const VIDEO_STREAM_RESTART_CODE: u32 = 0x5254;
 
 /// Maximum number of dirty tiles permitted in a single `VideoCodec::JpegTiles` frame.
 pub const MAX_VIDEO_TILES: usize = 1024;
@@ -200,6 +204,9 @@ pub enum VideoCodec {
     Jpeg = 1,
     /// Binary-packed dirty 64x64 JPEG tile deltas against the previous frame.
     JpegTiles = 2,
+    /// One H.264 Annex-B access unit per frame (no B-frames). Keyframes are IDR access units
+    /// that always carry SPS + PPS so any watcher can start decoding from them.
+    H264 = 3,
 }
 
 impl VideoCodec {
@@ -216,6 +223,7 @@ impl TryFrom<u8> for VideoCodec {
         match value {
             1 => Ok(Self::Jpeg),
             2 => Ok(Self::JpegTiles),
+            3 => Ok(Self::H264),
             other => Err(ProtocolError::UnknownVideoCodec(other)),
         }
     }
@@ -489,6 +497,12 @@ pub struct ScreenShareInfo {
     pub source_name: String,
     #[serde(default)]
     pub watcher_count: u16,
+    /// Encoder implementation label (e.g. `h264_nvenc`, `h264_vaapi`, `jpeg`), informational.
+    #[serde(default)]
+    pub encoder_name: String,
+    /// Target bitrate announced by the presenter (0 = unknown / quality-based codec).
+    #[serde(default)]
+    pub bitrate_kbps: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,10 +586,33 @@ pub enum ControlMessage {
         fps: u8,
         codec: VideoCodec,
         source_name: String,
+        #[serde(default)]
+        encoder_name: String,
+        #[serde(default)]
+        bitrate_kbps: u32,
     },
     StopScreenShare,
+    /// Subscribe to (`watch = true`) or unsubscribe from one presenter. A client may watch any
+    /// number of presenters simultaneously; each gets its own server->client VideoTrack stream.
     WatchScreenShare {
-        presenter_session_id: Option<SessionId>,
+        presenter_session_id: SessionId,
+        watch: bool,
+    },
+    /// Watcher -> server: my decoder needs a fresh keyframe from this presenter.
+    RequestScreenShareKeyframe {
+        presenter_session_id: SessionId,
+    },
+    /// Watcher -> server: my downlink fell behind; discard queued video for this presenter,
+    /// restart my VideoTrack stream at the next keyframe.
+    ResyncScreenShare {
+        presenter_session_id: SessionId,
+    },
+    /// Server -> presenter: uplink congestion feedback for adaptive bitrate.
+    /// `queue_delay_ms` is the server-observed one-way delay growth of the presenter's
+    /// VideoTrack stream relative to its best recent delay (no clock sync required).
+    VideoUplinkReport {
+        queue_delay_ms: u32,
+        watcher_resyncs: u16,
     },
     ScreenShareStarted(ScreenShareInfo),
     ScreenShareUpdated(ScreenShareInfo),
@@ -969,6 +1006,15 @@ mod tests {
         let decoded = VideoFrame::decode(encoded).expect("decode video frame");
         assert_eq!(decoded, frame);
         assert!(decoded.flags.contains(VideoFlags::KEYFRAME));
+
+        let h264 = VideoFrame {
+            codec: VideoCodec::H264,
+            payload: Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x88]),
+            ..frame
+        };
+        let decoded = VideoFrame::decode(h264.encode().expect("encode h264")).expect("decode");
+        assert_eq!(decoded.codec, VideoCodec::H264);
+        assert_eq!(VideoCodec::try_from(3).expect("codec 3"), VideoCodec::H264);
     }
 
     #[test]
@@ -982,21 +1028,37 @@ mod tests {
             fps: 15,
             source_name: "Monitor 1".to_string(),
             watcher_count: 3,
+            encoder_name: "h264_vaapi".to_string(),
+            bitrate_kbps: 8000,
         };
         let msgs = [
             ControlMessage::StartScreenShare {
                 width: 1280,
                 height: 720,
                 fps: 15,
-                codec: VideoCodec::JpegTiles,
+                codec: VideoCodec::H264,
                 source_name: "Monitor 1".to_string(),
+                encoder_name: "h264_nvenc".to_string(),
+                bitrate_kbps: 12_000,
             },
             ControlMessage::StopScreenShare,
             ControlMessage::WatchScreenShare {
-                presenter_session_id: Some(7),
+                presenter_session_id: 7,
+                watch: true,
             },
             ControlMessage::WatchScreenShare {
-                presenter_session_id: None,
+                presenter_session_id: 7,
+                watch: false,
+            },
+            ControlMessage::RequestScreenShareKeyframe {
+                presenter_session_id: 7,
+            },
+            ControlMessage::ResyncScreenShare {
+                presenter_session_id: 7,
+            },
+            ControlMessage::VideoUplinkReport {
+                queue_delay_ms: 120,
+                watcher_resyncs: 1,
             },
             ControlMessage::ScreenShareStarted(info.clone()),
             ControlMessage::ScreenShareUpdated(info),

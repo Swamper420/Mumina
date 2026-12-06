@@ -27,7 +27,7 @@ interface ContextMenuProps {
   onToggleDeafen: () => void;
   onOpenScreenShare: () => void;
   onStopScreenShare: () => void;
-  onWatchScreenShare: (presenterSessionId: number | null) => void;
+  onWatchScreenShare: (presenterSessionId: number, watch: boolean) => void;
   onOpenSettings: () => void;
   onCopyFingerprint: (fingerprint: string) => void;
 }
@@ -327,12 +327,12 @@ export function ContextMenu({
 
       {peer.screen_sharing && (
         <>
-          {snapshot.watching_session_id === peer.session_id ? (
+          {snapshot.watching_session_ids.includes(peer.session_id) ? (
             <button
               type="button"
               className="aero-context-item aero-context-item-danger"
               role="menuitem"
-              onClick={() => runAndClose(() => onWatchScreenShare(null))}
+              onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id, false))}
             >
               <span className="aero-context-check" />
               <span>Stop Watching Stream</span>
@@ -342,7 +342,7 @@ export function ContextMenu({
               type="button"
               className="aero-context-item aero-context-item-bold"
               role="menuitem"
-              onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id))}
+              onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id, true))}
             >
               <span className="aero-context-check" />
               <span>Watch Screen Share</span>

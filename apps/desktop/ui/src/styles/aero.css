@@ -1332,12 +1332,34 @@
   background: #221719;
 }
 
+.screen-bar-expand {
+  margin-left: auto;
+}
+
+.screen-share-notice {
+  padding: 3px 8px;
+  font-size: 11px;
+  color: #f2d08a;
+  background: #2a2216;
+  border-bottom: 1px solid #5a4523;
+}
+
 .screen-stage {
-  display: flex;
-  flex-direction: column;
-  height: 310px;
+  display: grid;
+  gap: 2px;
+  height: 340px;
   min-height: 180px;
   background: #0c0f14;
+  grid-template-columns: 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.screen-stage.is-quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.screen-stage.is-many {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .screen-share-region.is-expanded .screen-stage {
@@ -1346,10 +1368,49 @@
   min-height: 0;
 }
 
-.screen-stage:fullscreen {
+.screen-stage-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #0c0f14;
+  border: 1px solid #1e252f;
+}
+
+.screen-stage-tile:fullscreen {
   height: 100vh;
   width: 100vw;
   background: #080a0d;
+}
+
+.screen-stage-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.screen-decoder-badge,
+.screen-encoder-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid #3c485a;
+  border-radius: 2px;
+  background: #11161d;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.screen-encoder-badge.is-hw {
+  color: #9fd98a;
+  border-color: #3f6a35;
+}
+
+.screen-encoder-badge.is-sw {
+  color: #f2d08a;
+  border-color: #6a5430;
 }
 
 .screen-stage-toolbar {
@@ -1369,12 +1430,16 @@
   gap: 6px;
   min-width: 0;
   font-size: 12px;
+  overflow: hidden;
 }
 
 .screen-stage-stats {
   color: var(--text-secondary);
   font-size: 11px;
   margin-left: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .screen-stage-actions {
@@ -1399,6 +1464,21 @@
   overflow: hidden;
 }
 
+.screen-canvas-host {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screen-canvas-viewport.is-native .screen-canvas-host {
+  width: max-content;
+  height: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
 .screen-canvas {
   display: block;
   background: #000000;
@@ -1411,6 +1491,12 @@
   width: auto;
   height: auto;
   object-fit: contain;
+}
+
+/* Small native-decoded canvases still fill the tile in fit mode. */
+.screen-canvas-viewport.is-fit .screen-canvas-host .screen-canvas {
+  width: 100%;
+  height: 100%;
 }
 
 .screen-canvas-viewport.is-native .screen-canvas {
@@ -1491,4 +1577,32 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* Codec probe (Settings → Screen Share, Advanced) */
+.codec-probe {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.codec-probe-table {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.codec-probe-table td {
+  padding: 2px 8px 2px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-text {
+  color: #ff8f84;
+  font-size: 11px;
 }

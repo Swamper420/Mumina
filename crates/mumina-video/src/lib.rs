@@ -1,11 +1,15 @@
-//! Pure screen capture, aspect-preserving scaling, and tile-delta JPEG video encoding.
+//! Screen capture, hardware-accelerated H.264 encode/decode (runtime-loaded FFmpeg), and the
+//! pure-Rust tile-delta JPEG fallback codec.
 //!
 //! Boundary invariant: this crate has ZERO networking (`quinn`), ZERO `tokio`, and ZERO `tauri`
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;
 pub mod encoder;
+pub mod h264;
+pub mod hw;
 pub mod jpeg;
+pub mod screen_encoder;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -17,7 +21,12 @@ pub use encoder::{
     EncodeOutcome, EncoderConfig, ScreenVideoEncoder, TILE_SIZE, VideoEncoderStats,
     compute_scaled_dimensions,
 };
+pub use hw::{
+    CodecRuntimeStatus, DecodedPicture, DecodedPixelFormat, EncoderPreference, H264Decoder,
+    H264Encoder, H264EncoderConfig, codec_runtime_status, set_ffmpeg_search_dirs,
+};
 pub use jpeg::JpegEncoder;
+pub use screen_encoder::{CodecPreference, EncoderInfo, ScreenEncoder, ScreenEncoderConfig};
 
 #[derive(Debug, Error)]
 pub enum VideoError {
@@ -31,6 +40,12 @@ pub enum VideoError {
     CaptureFailed(String),
     #[error("invalid video frame: {0}")]
     InvalidFrame(String),
+    #[error("video codec unavailable: {0}")]
+    CodecUnavailable(String),
+    #[error("video encode failed: {0}")]
+    EncodeFailed(String),
+    #[error("video decode failed: {0}")]
+    DecodeFailed(String),
     #[error("protocol error: {0}")]
     Protocol(#[from] mumina_protocol::ProtocolError),
 }

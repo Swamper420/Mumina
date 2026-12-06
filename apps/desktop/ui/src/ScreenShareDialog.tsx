@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listScreenSources } from "./ipc";
+import { applyPreset, matchPreset, SCREEN_SHARE_PRESETS } from "./ScreenShareSettings";
 import type { ClientSettings, ScreenSource } from "./types";
 
 interface ScreenShareDialogProps {
@@ -8,20 +9,14 @@ interface ScreenShareDialogProps {
   onClose: () => void;
 }
 
-interface ResolutionPreset {
-  label: string;
-  width: number;
-  height: number;
-}
-
-const RESOLUTION_PRESETS: ResolutionPreset[] = [
-  { label: "480p (854×480)", width: 854, height: 480 },
+const RESOLUTION_PRESETS: { label: string; width: number; height: number }[] = [
   { label: "720p (1280×720)", width: 1280, height: 720 },
-  { label: "900p (1600×900)", width: 1600, height: 900 },
   { label: "1080p (1920×1080)", width: 1920, height: 1080 },
+  { label: "1440p (2560×1440)", width: 2560, height: 1440 },
+  { label: "4K (3840×2160)", width: 3840, height: 2160 },
 ];
 
-const FPS_OPTIONS = [5, 10, 15, 24, 30];
+const FPS_OPTIONS = [15, 30, 60, 120];
 
 export function ScreenShareDialog({
   settings,
@@ -31,11 +26,7 @@ export function ScreenShareDialog({
   const [sources, setSources] = useState<ScreenSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [maxWidth, setMaxWidth] = useState(settings.screen_share_max_width);
-  const [maxHeight, setMaxHeight] = useState(settings.screen_share_max_height);
-  const [fps, setFps] = useState(settings.screen_share_fps);
-  const [quality, setQuality] = useState(settings.screen_share_jpeg_quality);
-  const [tileDelta, setTileDelta] = useState(settings.screen_share_tile_delta);
+  const [draft, setDraft] = useState<ClientSettings>(settings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,19 +71,17 @@ export function ScreenShareDialog({
     setError(null);
     try {
       const changed =
-        maxWidth !== settings.screen_share_max_width ||
-        maxHeight !== settings.screen_share_max_height ||
-        fps !== settings.screen_share_fps ||
-        quality !== settings.screen_share_jpeg_quality ||
-        tileDelta !== settings.screen_share_tile_delta;
+        draft.screen_share_max_width !== settings.screen_share_max_width ||
+        draft.screen_share_max_height !== settings.screen_share_max_height ||
+        draft.screen_share_fps !== settings.screen_share_fps ||
+        draft.screen_share_bitrate_kbps !== settings.screen_share_bitrate_kbps;
       const nextSettings: ClientSettings | null = changed
         ? {
             ...settings,
-            screen_share_max_width: maxWidth,
-            screen_share_max_height: maxHeight,
-            screen_share_fps: fps,
-            screen_share_jpeg_quality: quality,
-            screen_share_tile_delta: tileDelta,
+            screen_share_max_width: draft.screen_share_max_width,
+            screen_share_max_height: draft.screen_share_max_height,
+            screen_share_fps: draft.screen_share_fps,
+            screen_share_bitrate_kbps: draft.screen_share_bitrate_kbps,
           }
         : null;
       await onStart(selectedId, nextSettings);
@@ -202,15 +191,36 @@ export function ScreenShareDialog({
 
           <div className="screen-preset-grid">
             <label className="screen-field">
+              <span className="field-label">Preset</span>
+              <select
+                className="aero-select"
+                value={matchPreset(draft)}
+                onChange={(e) => setDraft((prev) => applyPreset(prev, e.target.value))}
+              >
+                {SCREEN_SHARE_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom" disabled>
+                  Custom
+                </option>
+              </select>
+            </label>
+
+            <label className="screen-field">
               <span className="field-label">Max Resolution</span>
               <select
                 className="aero-select"
-                value={`${maxWidth}x${maxHeight}`}
+                value={`${draft.screen_share_max_width}x${draft.screen_share_max_height}`}
                 onChange={(e) => {
                   const [w, h] = e.target.value.split("x").map(Number);
                   if (w && h) {
-                    setMaxWidth(w);
-                    setMaxHeight(h);
+                    setDraft((prev) => ({
+                      ...prev,
+                      screen_share_max_width: w,
+                      screen_share_max_height: h,
+                    }));
                   }
                 }}
               >
@@ -220,10 +230,10 @@ export function ScreenShareDialog({
                   </option>
                 ))}
                 {!RESOLUTION_PRESETS.some(
-                  (p) => p.width === maxWidth && p.height === maxHeight
+                  (p) => p.width === draft.screen_share_max_width && p.height === draft.screen_share_max_height
                 ) && (
-                  <option value={`${maxWidth}x${maxHeight}`}>
-                    Custom ({maxWidth}×{maxHeight})
+                  <option value={`${draft.screen_share_max_width}x${draft.screen_share_max_height}`}>
+                    Custom ({draft.screen_share_max_width}×{draft.screen_share_max_height})
                   </option>
                 )}
               </select>
@@ -233,37 +243,40 @@ export function ScreenShareDialog({
               <span className="field-label">Frame Rate</span>
               <select
                 className="aero-select"
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
+                value={draft.screen_share_fps}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, screen_share_fps: Number(e.target.value) }))
+                }
               >
                 {FPS_OPTIONS.map((f) => (
                   <option key={f} value={f}>
                     {f} FPS
                   </option>
                 ))}
-                {!FPS_OPTIONS.includes(fps) && <option value={fps}>{fps} FPS</option>}
+                {!FPS_OPTIONS.includes(draft.screen_share_fps) && (
+                  <option value={draft.screen_share_fps}>{draft.screen_share_fps} FPS</option>
+                )}
               </select>
             </label>
 
             <label className="screen-field">
-              <span className="field-label">JPEG Quality ({quality}%)</span>
+              <span className="field-label">
+                Bitrate ({(draft.screen_share_bitrate_kbps / 1000).toFixed(1)} Mbps)
+              </span>
               <input
                 type="range"
-                min={35}
-                max={95}
-                step={5}
-                value={quality}
-                onChange={(e) => setQuality(Number(e.target.value))}
+                min={1000}
+                max={40000}
+                step={500}
+                disabled={draft.screen_share_codec !== "h264"}
+                value={Math.min(40000, draft.screen_share_bitrate_kbps)}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    screen_share_bitrate_kbps: Number(e.target.value),
+                  }))
+                }
               />
-            </label>
-
-            <label className="checkbox-label" style={{ alignSelf: "end", paddingBottom: 4 }}>
-              <input
-                type="checkbox"
-                checked={tileDelta}
-                onChange={(e) => setTileDelta(e.target.checked)}
-              />
-              <span>Dirty-tile delta compression</span>
             </label>
           </div>
 

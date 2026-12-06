@@ -1,206 +1,77 @@
-import { useEffect, useRef, useState } from "react";
-import { subscribeVideoFrame } from "./ipc";
+import { useRef, useState } from "react";
 import type {
+  ClientSettings,
+  EncoderInfo,
   PeerView,
   ScreenShareInfo,
-  VideoFrameView,
+  VideoStreamTelemetry,
   VoiceTelemetry,
 } from "./types";
+import type { PlayerStatus } from "./video/StreamEngine";
+import { VideoPlayer } from "./video/VideoPlayer";
 
 interface ScreenSharePaneProps {
   localSessionId: number | null;
   peers: PeerView[];
   activeScreenShares: ScreenShareInfo[];
   localScreenSharing: ScreenShareInfo | null;
-  watchingSessionId: number | null;
+  localShareEncoder: EncoderInfo | null;
+  screenShareNotice: string | null;
+  watchingSessionIds: number[];
   localVideoPreview: boolean;
+  settings: ClientSettings;
   telemetry: VoiceTelemetry;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onWatch: (presenterSessionId: number | null) => void;
+  onWatch: (presenterSessionId: number, watch: boolean) => void;
   onStopSharing: () => void;
   onToggleLocalPreview: (enabled: boolean) => void;
 }
 
-function base64ToBlob(b64: string): Blob {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: "image/jpeg" });
+interface StageStream {
+  key: string;
+  presenterSessionId: number;
+  local: boolean;
+  title: string;
+  info: ScreenShareInfo;
 }
 
-export function ScreenSharePane({
-  localSessionId,
-  peers,
-  activeScreenShares,
-  localScreenSharing,
-  watchingSessionId,
-  localVideoPreview,
-  telemetry,
-  expanded,
-  onToggleExpanded,
-  onWatch,
-  onStopSharing,
-  onToggleLocalPreview,
-}: ScreenSharePaneProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const queueRef = useRef<VideoFrameView[]>([]);
-  const drawingRef = useRef(false);
+function codecLabel(info: ScreenShareInfo): string {
+  if (info.codec === "h264") return "H.264";
+  if (info.codec === "jpeg_tiles") return "JPEG tiles";
+  return "JPEG";
+}
 
+function encoderLabel(info: ScreenShareInfo): string {
+  const parts = [codecLabel(info)];
+  if (info.encoder_name) parts.push(info.encoder_name);
+  if (info.bitrate_kbps > 0) parts.push(`${(info.bitrate_kbps / 1000).toFixed(1)} Mbps`);
+  return parts.join(" · ");
+}
+
+function StageTile({
+  stream,
+  settings,
+  streamTelemetry,
+  focused,
+  canFocus,
+  onFocus,
+  onClose,
+}: {
+  stream: StageStream;
+  settings: ClientSettings;
+  streamTelemetry: VideoStreamTelemetry | undefined;
+  focused: boolean;
+  canFocus: boolean;
+  onFocus: () => void;
+  onClose: () => void;
+}) {
+  const tileRef = useRef<HTMLDivElement | null>(null);
   const [fitMode, setFitMode] = useState<"fit" | "native">("fit");
-  const [frameMeta, setFrameMeta] = useState<{
-    width: number;
-    height: number;
-    codec: string;
-    seq: number;
-  } | null>(null);
-
-  const showingRemote = watchingSessionId !== null;
-  const showingLocal =
-    !showingRemote && localScreenSharing !== null && localVideoPreview;
-  const showingStage = showingRemote || showingLocal;
-
-  const targetSessionId = showingRemote
-    ? watchingSessionId
-    : showingLocal
-    ? localSessionId
-    : null;
-
-  const targetRef = useRef<{ sessionId: number | null; localOnly: boolean }>({
-    sessionId: null,
-    localOnly: false,
-  });
-  targetRef.current = { sessionId: targetSessionId, localOnly: showingLocal };
-
-  // Reset canvas & metadata whenever the watched presenter changes or stage closes.
-  useEffect(() => {
-    queueRef.current = [];
-    setFrameMeta(null);
-    const canvas = canvasRef.current;
-    if (canvas) {
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-      }
-    }
-  }, [targetSessionId, showingLocal]);
-
-  useEffect(() => {
-    if (!showingStage) return;
-
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-
-    const drainQueue = async () => {
-      if (drawingRef.current) return;
-      drawingRef.current = true;
-      try {
-        while (!cancelled && queueRef.current.length > 0) {
-          const frame = queueRef.current.shift()!;
-          const canvas = canvasRef.current;
-          if (!canvas) continue;
-          if (canvas.width !== frame.width || canvas.height !== frame.height) {
-            canvas.width = frame.width;
-            canvas.height = frame.height;
-          }
-          const ctx = canvas.getContext("2d");
-          if (!ctx) continue;
-
-          if (frame.codec === "jpeg" && frame.data_base64) {
-            const bitmap = await createImageBitmap(base64ToBlob(frame.data_base64));
-            if (!cancelled) {
-              ctx.drawImage(bitmap, 0, 0, frame.width, frame.height);
-            }
-            bitmap.close();
-          } else if (frame.codec === "jpeg_tiles" && frame.tiles.length > 0) {
-            const bitmaps = await Promise.all(
-              frame.tiles.map(async (tile) => ({
-                tile,
-                bitmap: await createImageBitmap(base64ToBlob(tile.data_base64)),
-              }))
-            );
-            for (const { tile, bitmap } of bitmaps) {
-              if (!cancelled) {
-                ctx.drawImage(bitmap, tile.x, tile.y, tile.width, tile.height);
-              }
-              bitmap.close();
-            }
-          }
-
-          if (!cancelled) {
-            setFrameMeta({
-              width: frame.width,
-              height: frame.height,
-              codec: frame.codec === "jpeg_tiles" ? "Delta-Tiles" : "Keyframe",
-              seq: frame.seq,
-            });
-          }
-        }
-      } catch {
-        // Ignore transient decode errors on malformed/aborted frames.
-      } finally {
-        drawingRef.current = false;
-        if (!cancelled && queueRef.current.length > 0) {
-          void drainQueue();
-        }
-      }
-    };
-
-    void subscribeVideoFrame((frame) => {
-      if (cancelled) return;
-      const cur = targetRef.current;
-      if (cur.sessionId === null || frame.sender_session_id !== cur.sessionId) {
-        return;
-      }
-      if (cur.localOnly !== frame.local_preview) {
-        return;
-      }
-      // If a full keyframe arrives, discard older queued frames to keep live latency minimal.
-      if (frame.is_keyframe) {
-        queueRef.current = [frame];
-      } else {
-        // Cap delta backlog to avoid unbounded latency; drop oldest if queue overflows.
-        if (queueRef.current.length >= 6) {
-          queueRef.current.shift();
-        }
-        queueRef.current.push(frame);
-      }
-      void drainQueue();
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlisten = fn;
-    });
-
-    return () => {
-      cancelled = true;
-      queueRef.current = [];
-      unlisten?.();
-    };
-  }, [showingStage]);
-
-  const peerName = (sessionId: number): string => {
-    const found = peers.find((p) => p.session_id === sessionId);
-    return found ? found.nickname : `Peer #${sessionId}`;
-  };
-
-  const remoteShares = activeScreenShares.filter(
-    (s) => s.session_id !== localSessionId
-  );
-
-  if (remoteShares.length === 0 && !localScreenSharing) {
-    return null;
-  }
-
-  const activeWatchedInfo =
-    watchingSessionId !== null
-      ? activeScreenShares.find((s) => s.session_id === watchingSessionId) ?? null
-      : null;
+  const [status, setStatus] = useState<PlayerStatus | null>(null);
 
   const handleFullscreen = () => {
-    const el = stageRef.current;
+    const el = tileRef.current;
     if (!el) return;
     if (document.fullscreenElement === el) {
       void document.exitFullscreen();
@@ -208,6 +79,139 @@ export function ScreenSharePane({
       void el.requestFullscreen?.();
     }
   };
+
+  const stats: string[] = [];
+  if (status && status.width > 0) {
+    stats.push(`${status.width}×${status.height}`);
+    stats.push(`${status.fps.toFixed(0)} fps`);
+  }
+  if (streamTelemetry) {
+    if (streamTelemetry.kbps > 0) stats.push(`${(streamTelemetry.kbps / 1000).toFixed(1)} Mbps`);
+    if (!stream.local) stats.push(`${streamTelemetry.delay_ms} ms queue`);
+    if (streamTelemetry.dropped_frames > 0) stats.push(`${streamTelemetry.dropped_frames} dropped`);
+  }
+
+  return (
+    <div ref={tileRef} className={`screen-stage-tile ${focused ? "is-focused" : ""}`}>
+      <div className="screen-stage-toolbar">
+        <div className="screen-stage-title">
+          <span className={`led ${stream.local ? "led-danger" : "led-online"}`} />
+          <strong className="screen-stage-name">{stream.title}</strong>
+          <span className="mono screen-stage-stats">
+            {stats.length > 0 ? stats.join(" · ") : "Waiting for keyframe..."}
+          </span>
+        </div>
+        <div className="screen-stage-actions">
+          <span
+            className="screen-decoder-badge mono"
+            title={`${encoderLabel(stream.info)} — decoded by ${status?.decoder ?? "…"}`}
+          >
+            {status?.decoder ?? "starting"}
+          </span>
+          {canFocus && (
+            <button type="button" className="aero-btn aero-btn-xs" onClick={onFocus}>
+              {focused ? "Grid" : "Focus"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="aero-btn aero-btn-xs"
+            onClick={() => setFitMode((m) => (m === "fit" ? "native" : "fit"))}
+          >
+            {fitMode === "fit" ? "1:1" : "Fit"}
+          </button>
+          <button type="button" className="aero-btn aero-btn-xs" onClick={handleFullscreen}>
+            Fullscreen
+          </button>
+          <button
+            type="button"
+            className={`aero-btn aero-btn-xs ${stream.local ? "" : "aero-btn-danger"}`}
+            onClick={onClose}
+          >
+            {stream.local ? "Hide" : "Close"}
+          </button>
+        </div>
+      </div>
+      <VideoPlayer
+        presenterSessionId={stream.presenterSessionId}
+        codecHint={stream.info.codec}
+        renderMode={settings.video_render_mode}
+        preferHardware={settings.video_hardware_decode}
+        fit={fitMode}
+        onStatus={setStatus}
+      />
+    </div>
+  );
+}
+
+export function ScreenSharePane({
+  localSessionId,
+  peers,
+  activeScreenShares,
+  localScreenSharing,
+  localShareEncoder,
+  screenShareNotice,
+  watchingSessionIds,
+  localVideoPreview,
+  settings,
+  telemetry,
+  expanded,
+  onToggleExpanded,
+  onWatch,
+  onStopSharing,
+  onToggleLocalPreview,
+}: ScreenSharePaneProps) {
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+
+  const peerName = (sessionId: number): string => {
+    const found = peers.find((p) => p.session_id === sessionId);
+    return found ? found.nickname : `Peer #${sessionId}`;
+  };
+
+  const remoteShares = activeScreenShares.filter((s) => s.session_id !== localSessionId);
+
+  if (remoteShares.length === 0 && !localScreenSharing) {
+    return null;
+  }
+
+  const streams: StageStream[] = [];
+  if (localScreenSharing && localVideoPreview && localSessionId !== null) {
+    streams.push({
+      key: "local",
+      presenterSessionId: localSessionId,
+      local: true,
+      title: `Local Preview — ${localScreenSharing.source_name}`,
+      info: localScreenSharing,
+    });
+  }
+  for (const share of remoteShares) {
+    if (watchingSessionIds.includes(share.session_id)) {
+      streams.push({
+        key: `remote-${share.session_id}`,
+        presenterSessionId: share.session_id,
+        local: false,
+        title: `${peerName(share.session_id)} — ${share.source_name}`,
+        info: share,
+      });
+    }
+  }
+
+  const focused = streams.find((s) => s.key === focusedKey) ?? null;
+  const visible = focused ? [focused] : streams;
+  const showingStage = streams.length > 0;
+  const gridClass =
+    visible.length <= 1 ? "is-single" : visible.length <= 4 ? "is-quad" : "is-many";
+
+  const telemetryFor = (stream: StageStream) =>
+    telemetry.video_streams.find(
+      (t) => t.presenter_session_id === stream.presenterSessionId && t.local_preview === stream.local
+    );
+
+  const localEncoderText = (() => {
+    if (!localShareEncoder) return null;
+    const hw = localShareEncoder.codec === "h264" ? (localShareEncoder.hardware ? "GPU" : "CPU") : null;
+    return `${localShareEncoder.encoder_name}${hw ? ` (${hw})` : ""}`;
+  })();
 
   return (
     <section
@@ -221,11 +225,25 @@ export function ScreenSharePane({
             <span>
               <strong>Sharing:</strong> {localScreenSharing.source_name}{" "}
               <span className="mono">
-                ({localScreenSharing.width}×{localScreenSharing.height} @{" "}
-                {localScreenSharing.fps} fps, {localScreenSharing.watcher_count}{" "}
-                watching)
+                ({localScreenSharing.width}×{localScreenSharing.height} @ {localScreenSharing.fps} fps,{" "}
+                {localScreenSharing.watcher_count} watching)
               </span>
             </span>
+            {localEncoderText && (
+              <span
+                className={`screen-encoder-badge mono ${
+                  localShareEncoder?.hardware ? "is-hw" : "is-sw"
+                }`}
+                title={localShareEncoder?.fallback_reason ?? "Active video encoder"}
+              >
+                {localEncoderText}
+                {telemetry.video_target_kbps > 0
+                  ? ` · ${(telemetry.video_tx_kbps / 1000).toFixed(1)}/${(
+                      telemetry.video_target_kbps / 1000
+                    ).toFixed(1)} Mbps`
+                  : ""}
+              </span>
+            )}
             <button
               type="button"
               className="aero-btn aero-btn-xs"
@@ -244,120 +262,57 @@ export function ScreenSharePane({
         )}
 
         {remoteShares.map((share) => {
-          const isWatching = watchingSessionId === share.session_id;
+          const isWatching = watchingSessionIds.includes(share.session_id);
           return (
             <div key={share.session_id} className="screen-bar-item">
               <span className="led led-online" />
               <span>
-                <strong>{peerName(share.session_id)}</strong> is sharing{" "}
-                {share.source_name}{" "}
+                <strong>{peerName(share.session_id)}</strong> is sharing {share.source_name}{" "}
                 <span className="mono">
-                  ({share.width}×{share.height} @ {share.fps} fps
-                  {share.watcher_count > 0 ? `, ${share.watcher_count} watching` : ""})
+                  ({share.width}×{share.height} @ {share.fps} fps · {encoderLabel(share)}
+                  {share.watcher_count > 0 ? ` · ${share.watcher_count} watching` : ""})
                 </span>
               </span>
-              {isWatching ? (
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs aero-btn-danger is-active"
-                  onClick={() => onWatch(null)}
-                >
-                  Stop Watching
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs aero-btn-primary"
-                  onClick={() => onWatch(share.session_id)}
-                >
-                  Watch Stream
-                </button>
-              )}
+              <button
+                type="button"
+                className={`aero-btn aero-btn-xs ${
+                  isWatching ? "aero-btn-danger is-active" : "aero-btn-primary"
+                }`}
+                onClick={() => onWatch(share.session_id, !isWatching)}
+              >
+                {isWatching ? "Stop Watching" : "Watch Stream"}
+              </button>
             </div>
           );
         })}
+
+        {showingStage && (
+          <button type="button" className="aero-btn aero-btn-xs screen-bar-expand" onClick={onToggleExpanded}>
+            {expanded ? "Show Chat" : "Expand"}
+          </button>
+        )}
       </div>
 
+      {screenShareNotice && <div className="screen-share-notice">{screenShareNotice}</div>}
+
       {showingStage && (
-        <div ref={stageRef} className="screen-stage">
-          <div className="screen-stage-toolbar">
-            <div className="screen-stage-title">
-              <span className="led led-online" />
-              <strong>
-                {showingRemote && watchingSessionId !== null
-                  ? `${peerName(watchingSessionId)} — ${
-                      activeWatchedInfo?.source_name ?? "Screen Share"
-                    }`
-                  : `Local Preview — ${localScreenSharing?.source_name ?? "Screen"}`}
-              </strong>
-              <span className="mono screen-stage-stats">
-                {frameMeta
-                  ? `${frameMeta.width}×${frameMeta.height} · ${frameMeta.codec}`
-                  : "Waiting for keyframe..."}
-                {telemetry.video_fps > 0 ? ` · ${telemetry.video_fps.toFixed(1)} fps` : ""}
-                {showingRemote && telemetry.video_rx_kbps > 0
-                  ? ` · ${telemetry.video_rx_kbps.toFixed(0)} kbps`
-                  : ""}
-                {showingLocal && telemetry.video_tx_kbps > 0
-                  ? ` · ${telemetry.video_tx_kbps.toFixed(0)} kbps`
-                  : ""}
-              </span>
-            </div>
-
-            <div className="screen-stage-actions">
-              <button
-                type="button"
-                className="aero-btn aero-btn-xs"
-                onClick={() => setFitMode((m) => (m === "fit" ? "native" : "fit"))}
-              >
-                {fitMode === "fit" ? "1:1 Zoom" : "Fit Window"}
-              </button>
-              <button
-                type="button"
-                className="aero-btn aero-btn-xs"
-                onClick={onToggleExpanded}
-              >
-                {expanded ? "Show Chat" : "Expand"}
-              </button>
-              <button
-                type="button"
-                className="aero-btn aero-btn-xs"
-                onClick={handleFullscreen}
-              >
-                Fullscreen
-              </button>
-              {showingRemote ? (
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs aero-btn-danger"
-                  onClick={() => onWatch(null)}
-                >
-                  Close
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="aero-btn aero-btn-xs"
-                  onClick={() => onToggleLocalPreview(false)}
-                >
-                  Hide
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`screen-canvas-viewport ${
-              fitMode === "native" ? "is-native" : "is-fit"
-            }`}
-          >
-            <canvas ref={canvasRef} className="screen-canvas" />
-            {!frameMeta && (
-              <div className="screen-canvas-placeholder">
-                Waiting for video keyframe...
-              </div>
-            )}
-          </div>
+        <div className={`screen-stage ${gridClass}`}>
+          {visible.map((stream) => (
+            <StageTile
+              key={stream.key}
+              stream={stream}
+              settings={settings}
+              streamTelemetry={telemetryFor(stream)}
+              focused={focused?.key === stream.key}
+              canFocus={streams.length > 1}
+              onFocus={() => setFocusedKey((k) => (k === stream.key ? null : stream.key))}
+              onClose={() => {
+                if (focusedKey === stream.key) setFocusedKey(null);
+                if (stream.local) onToggleLocalPreview(false);
+                else onWatch(stream.presenterSessionId, false);
+              }}
+            />
+          ))}
         </div>
       )}
     </section>

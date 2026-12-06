@@ -10,6 +10,8 @@ use crate::{
 mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(all(target_os = "windows", mumina_dxgi))]
+mod windows_dxgi;
 
 /// Pluggable screen capture source polled on a dedicated OS capture thread.
 pub trait ScreenCapturer: Send {

@@ -134,3 +134,26 @@ npm --prefix apps/desktop/ui ci
   cargo tauri build
   ```
   Outputs land under `target\release\bundle\msi\` and `target\release\bundle\nsis\`.
+
+### 7.1 H.264 Screen Sharing (FFmpeg)
+
+Gameplay screen sharing uses hardware H.264 through FFmpeg. FFmpeg is **loaded at runtime, never
+linked**, and the build needs only its headers:
+
+- **Development:** install FFmpeg development headers (`libavcodec-dev libavutil-dev libswscale-dev`
+  on Debian/Ubuntu, `ffmpeg` on Arch). `build.rs` finds them via `pkg-config`. Without them the
+  client builds with JPEG-only screen sharing (it prints a cargo warning).
+- **Release builds:** set `MUMINA_FFMPEG_DIR` to an extracted FFmpeg shared build (with `include/`,
+  `lib/` or `bin/`) and set `MUMINA_REQUIRE_FFMPEG=1` so a missing FFmpeg fails the build. CI uses a
+  SHA-256-pinned **LGPL** BtbN build (see `.github/workflows/release.yml`). It bundles
+  `avcodec`/`avutil`/`swscale`/`swresample` into the installer's `ffmpeg/` resource directory.
+- **Runtime override:** `MUMINA_FFMPEG_LIB_DIR=/path/to/libs` makes the client load a different
+  FFmpeg build. It must have the same major version as the headers it was built against.
+  **Settings → Screen Share → Probe H.264 Encoders** (Advanced Mode) shows which encoders work on a
+  machine.
+- **Linux GPU encode/decode** needs the VA-API driver for your GPU (`intel-media-driver` or
+  `mesa-va-drivers`) or the NVIDIA driver (NVENC/NVDEC). Windows needs only the normal GPU driver.
+
+> **Protocol v2 (alpha.4):** the screen-sharing wire protocol changed. Upgrade `mumina-server` and
+> all clients together; a client and server with different protocol versions refuse to connect
+> with an "unsupported protocol version" error.

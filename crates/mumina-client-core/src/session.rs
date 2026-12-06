@@ -19,7 +19,7 @@ use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
     MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
     PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VideoCodec, VideoFrame, VoiceDatagram,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -75,6 +75,10 @@ pub enum SessionEvent {
         channel_id: ChannelId,
     },
     RequestVideoKeyframe,
+    VideoUplinkReport {
+        queue_delay_ms: u32,
+        watcher_resyncs: u16,
+    },
     Disconnected {
         reason: String,
     },
@@ -103,6 +107,15 @@ pub struct SessionNetworkStats {
     pub current_mtu: u16,
 }
 
+/// A video frame received from the server, tagged with the local id of the QUIC stream it
+/// arrived on (a resync opens a new stream; frames from older streams must be ignored).
+#[derive(Debug, Clone)]
+pub struct ReceivedVideoFrame {
+    pub stream_id: u64,
+    pub arrived: Instant,
+    pub frame: VideoFrame,
+}
+
 /// Unidirectional QUIC `StreamKind::VideoTrack` publisher handle.
 pub struct VideoTrackSender {
     send: quinn::SendStream,
@@ -120,6 +133,14 @@ impl VideoTrackSender {
 
     pub fn finish(mut self) {
         let _ = self.send.finish();
+    }
+
+    /// Abandon this stream and discard any unsent buffered video (uplink congestion restart).
+    /// The server keeps the share alive and waits for the replacement stream.
+    pub fn reset_for_restart(mut self) {
+        let _ = self.send.reset(quinn::VarInt::from_u32(
+            mumina_protocol::VIDEO_STREAM_RESTART_CODE,
+        ));
     }
 }
 
@@ -148,7 +169,7 @@ pub struct ClientSession {
     rx_video_bytes: Arc<AtomicU64>,
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
     voice_rx: Mutex<mpsc::Receiver<VoiceDatagram>>,
-    video_rx: Mutex<mpsc::Receiver<VideoFrame>>,
+    video_rx: Mutex<mpsc::Receiver<ReceivedVideoFrame>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -250,7 +271,9 @@ impl ClientSession {
         let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
         let (event_tx, event_rx) = mpsc::channel::<SessionEvent>(128);
         let (voice_tx, voice_rx) = mpsc::channel::<VoiceDatagram>(256);
-        let (video_tx, video_rx) = mpsc::channel::<VideoFrame>(8);
+        // Generous: the consumer only routes frames to per-presenter sinks, and any drop here
+        // breaks an H.264 chain (detected via seq gaps and repaired with a keyframe request).
+        let (video_tx, video_rx) = mpsc::channel::<ReceivedVideoFrame>(256);
 
         let writer_task = tokio::spawn(async move {
             while let Some(msg) = control_rx.recv().await {
@@ -330,6 +353,15 @@ impl ClientSession {
                     }
                     Ok(Some(ControlMessage::RequestVideoKeyframe)) => {
                         let _ = reader_events.send(SessionEvent::RequestVideoKeyframe).await;
+                    }
+                    Ok(Some(ControlMessage::VideoUplinkReport {
+                        queue_delay_ms,
+                        watcher_resyncs,
+                    })) => {
+                        let _ = reader_events.try_send(SessionEvent::VideoUplinkReport {
+                            queue_delay_ms,
+                            watcher_resyncs,
+                        });
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {
@@ -485,7 +517,10 @@ impl ClientSession {
         let rx_video_bytes = Arc::new(AtomicU64::new(0));
         let rx_video_counter = Arc::clone(&rx_video_bytes);
         let video_accept_task = tokio::spawn(async move {
+            let mut next_stream_id: u64 = 0;
             while let Ok(mut recv) = video_conn.accept_uni().await {
+                next_stream_id += 1;
+                let stream_id = next_stream_id;
                 let v_tx = video_tx.clone();
                 let v_counter = Arc::clone(&rx_video_counter);
                 tokio::spawn(async move {
@@ -500,8 +535,13 @@ impl ClientSession {
                             (VIDEO_FRAME_HEADER_LEN + frame.payload.len()) as u64,
                             Ordering::Relaxed,
                         );
-                        if v_tx.try_send(frame).is_err() {
-                            // Drop excess frames when UI lags to keep live latency minimal.
+                        let received = ReceivedVideoFrame {
+                            stream_id,
+                            arrived: Instant::now(),
+                            frame,
+                        };
+                        if v_tx.try_send(received).is_err() {
+                            // Router saturated: the sink sees a seq gap and requests a keyframe.
                         }
                     }
                 });
@@ -589,21 +629,18 @@ impl ClientSession {
         *self.current_channel.read().await
     }
 
-    pub async fn start_screen_share(
-        &self,
-        width: u16,
-        height: u16,
-        fps: u8,
-        codec: VideoCodec,
-        source_name: String,
-    ) -> Result<(), ClientError> {
+    /// Announce (or re-announce, e.g. after a codec fallback) our screen share. Only the
+    /// stream parameters of `info` are sent; the server fills in session, channel and watchers.
+    pub async fn start_screen_share(&self, info: &ScreenShareInfo) -> Result<(), ClientError> {
         self.control_tx
             .send(ControlMessage::StartScreenShare {
-                width,
-                height,
-                fps,
-                codec,
-                source_name,
+                width: info.width,
+                height: info.height,
+                fps: info.fps,
+                codec: info.codec,
+                source_name: info.source_name.clone(),
+                encoder_name: info.encoder_name.clone(),
+                bitrate_kbps: info.bitrate_kbps,
             })
             .await
             .map_err(|_| ClientError::ChannelClosed)
@@ -618,14 +655,32 @@ impl ClientSession {
 
     pub async fn watch_screen_share(
         &self,
-        presenter_session_id: Option<SessionId>,
+        presenter_session_id: SessionId,
+        watch: bool,
     ) -> Result<(), ClientError> {
         self.control_tx
             .send(ControlMessage::WatchScreenShare {
                 presenter_session_id,
+                watch,
             })
             .await
             .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    /// Ask the server to get a fresh keyframe from `presenter_session_id` (non-blocking).
+    pub fn request_screen_share_keyframe(&self, presenter_session_id: SessionId) {
+        let _ = self
+            .control_tx
+            .try_send(ControlMessage::RequestScreenShareKeyframe {
+                presenter_session_id,
+            });
+    }
+
+    /// Ask the server to restart our lagging stream for `presenter_session_id` (non-blocking).
+    pub fn resync_screen_share(&self, presenter_session_id: SessionId) {
+        let _ = self.control_tx.try_send(ControlMessage::ResyncScreenShare {
+            presenter_session_id,
+        });
     }
 
     /// Open a client->server unidirectional `StreamKind::VideoTrack` stream for publishing frames.
@@ -635,6 +690,8 @@ impl ClientSession {
             .open_uni()
             .await
             .map_err(mumina_net::NetError::from)?;
+        // Video must never starve voice/control/chat streams on a congested uplink.
+        let _ = send.set_priority(-1);
         write_stream_kind(&mut send, StreamKind::VideoTrack).await?;
         Ok(VideoTrackSender {
             send,
@@ -1125,7 +1182,7 @@ impl ClientSession {
         self.voice_rx.lock().await.recv().await
     }
 
-    pub async fn recv_video_frame(&self) -> Option<VideoFrame> {
+    pub async fn recv_video_frame(&self) -> Option<ReceivedVideoFrame> {
         self.video_rx.lock().await.recv().await
     }
 

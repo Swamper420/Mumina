@@ -19,3 +19,7 @@ tracing.workspace = true
 dbus = "0.9"
 libc = "0.2"
 x11-dl = "2.21"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

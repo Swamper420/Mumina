@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use mumina_video::{CodecPreference, EncoderPreference};
 use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
@@ -13,7 +14,7 @@ pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
 
 /// Current on-disk settings schema version. Bump when a default changes and old files need a
 /// one-time migration in [`ClientSettings::migrate`].
-pub const SETTINGS_SCHEMA_VERSION: u32 = 2;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
 
 /// Settings files written before `schema_version` existed are treated as version 1.
 const fn legacy_schema_version() -> u32 {
@@ -49,6 +50,19 @@ pub enum LinuxHotkeyMode {
     WaylandPortal,
     X11,
     Evdev,
+}
+
+/// How the desktop UI renders H.264 screen shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoRenderMode {
+    /// Browser WebCodecs hardware decode when the webview supports H.264, else native decode.
+    #[default]
+    Auto,
+    /// Always decode natively with FFmpeg (hardware hwaccel when available).
+    Native,
+    /// Always use WebCodecs in the webview (fails if H.264 is unsupported there).
+    Browser,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +142,22 @@ pub struct ClientSettings {
     pub screen_share_fps: u8,
     pub screen_share_jpeg_quality: u8,
     pub screen_share_tile_delta: bool,
+    /// H.264 (hardware-first) or the legacy JPEG tile codec.
+    pub screen_share_codec: CodecPreference,
+    pub screen_share_encoder: EncoderPreference,
+    /// Exact FFmpeg encoder to try first (e.g. `h264_nvenc`); empty = automatic.
+    pub screen_share_forced_encoder: String,
+    /// Target (maximum) H.264 bitrate.
+    pub screen_share_bitrate_kbps: u32,
+    /// Lower the bitrate automatically when the uplink or a watcher falls behind.
+    pub screen_share_adaptive_bitrate: bool,
+    /// Periodic IDR safety net; watchers also get on-demand keyframes when they join.
+    pub screen_share_keyframe_interval_secs: u16,
+    /// Fastest encoder presets (gameplay) instead of best compression.
+    pub screen_share_low_latency: bool,
+    /// Use GPU decoding (VA-API / D3D11VA / NVDEC) for watched streams.
+    pub video_hardware_decode: bool,
+    pub video_render_mode: VideoRenderMode,
 
     // --- Advanced Mode: Diagnostics ---
     pub log_level: String,
@@ -185,11 +215,20 @@ impl Default for ClientSettings {
             max_datagram_bytes: 1200,
             reconnect_max_backoff_secs: 15,
             show_telemetry_overlay: false,
-            screen_share_max_width: 1280,
-            screen_share_max_height: 720,
-            screen_share_fps: 15,
+            screen_share_max_width: 1920,
+            screen_share_max_height: 1080,
+            screen_share_fps: 60,
             screen_share_jpeg_quality: 75,
             screen_share_tile_delta: true,
+            screen_share_codec: CodecPreference::H264,
+            screen_share_encoder: EncoderPreference::Auto,
+            screen_share_forced_encoder: String::new(),
+            screen_share_bitrate_kbps: 8000,
+            screen_share_adaptive_bitrate: true,
+            screen_share_keyframe_interval_secs: 5,
+            screen_share_low_latency: true,
+            video_hardware_decode: true,
+            video_render_mode: VideoRenderMode::Auto,
             log_level: "info".to_string(),
         }
     }
@@ -203,6 +242,17 @@ impl ClientSettings {
             // v1 defaulted to 48 kbps; v2 defaults to the highest quality voice bitrate.
             if self.opus_bitrate_kbps == 48 {
                 self.opus_bitrate_kbps = MAX_OPUS_BITRATE_KBPS;
+            }
+        }
+        if self.schema_version < 3 {
+            // v3 switched screen sharing to hardware H.264: 1080p60 replaces the JPEG-era
+            // 720p15 defaults (only when the user never changed them).
+            if self.screen_share_fps == 15 {
+                self.screen_share_fps = 60;
+            }
+            if self.screen_share_max_width == 1280 && self.screen_share_max_height == 720 {
+                self.screen_share_max_width = 1920;
+                self.screen_share_max_height = 1080;
             }
         }
         self.schema_version = SETTINGS_SCHEMA_VERSION;
@@ -262,10 +312,20 @@ impl ClientSettings {
         self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
         self.reconnect_max_backoff_secs = self.reconnect_max_backoff_secs.clamp(2, 120);
 
-        self.screen_share_max_width = self.screen_share_max_width.clamp(320, 1920) & !1;
-        self.screen_share_max_height = self.screen_share_max_height.clamp(240, 1080) & !1;
-        self.screen_share_fps = self.screen_share_fps.clamp(1, 60);
+        self.screen_share_max_width = self.screen_share_max_width.clamp(320, 3840) & !1;
+        self.screen_share_max_height = self.screen_share_max_height.clamp(240, 2160) & !1;
+        self.screen_share_fps = self.screen_share_fps.clamp(1, 120);
         self.screen_share_jpeg_quality = self.screen_share_jpeg_quality.clamp(30, 95);
+        self.screen_share_bitrate_kbps = self.screen_share_bitrate_kbps.clamp(500, 80_000);
+        self.screen_share_keyframe_interval_secs =
+            self.screen_share_keyframe_interval_secs.clamp(1, 30);
+        self.screen_share_forced_encoder = self
+            .screen_share_forced_encoder
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+            .take(32)
+            .collect();
 
         let lvl = self.log_level.trim().to_ascii_lowercase();
         self.log_level = match lvl.as_str() {
@@ -330,6 +390,35 @@ mod tests {
         fs::write(&path, "opus_bitrate_kbps = 64\n").expect("write");
         let loaded = ClientSettings::load_or_default(&path).expect("load");
         assert_eq!(loaded.opus_bitrate_kbps, 64);
+    }
+
+    #[test]
+    fn legacy_jpeg_era_screen_share_defaults_upgrade_to_1080p60() {
+        let path = settings_path("legacy-screen");
+        fs::write(
+            &path,
+            "schema_version = 2\nscreen_share_fps = 15\nscreen_share_max_width = 1280\nscreen_share_max_height = 720\n",
+        )
+        .expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(loaded.screen_share_fps, 60);
+        assert_eq!(
+            (
+                loaded.screen_share_max_width,
+                loaded.screen_share_max_height
+            ),
+            (1920, 1080)
+        );
+        assert_eq!(loaded.screen_share_codec, CodecPreference::H264);
+
+        let custom = settings_path("custom-screen");
+        fs::write(&custom, "schema_version = 2\nscreen_share_fps = 24\n").expect("write");
+        assert_eq!(
+            ClientSettings::load_or_default(&custom)
+                .expect("load")
+                .screen_share_fps,
+            24
+        );
     }
 
     #[test]

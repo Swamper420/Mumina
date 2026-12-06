@@ -1,6 +1,8 @@
 //! In-memory SFU session table, channel roster, and media-blind voice & video forwarding.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
 use mumina_crypto::format_pubkey_fingerprint;
@@ -11,19 +13,18 @@ use mumina_protocol::{
 };
 use tokio::sync::mpsc;
 
+use crate::video_relay::{
+    ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
+};
+
+/// Longest encoder label accepted from a presenter (informational only).
+const MAX_ENCODER_NAME_CHARS: usize = 32;
+
 pub struct ActiveSession {
     pub peer: PeerInfo,
     pub conn: quinn::Connection,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
-}
-
-struct ActiveScreenShare {
-    info: ScreenShareInfo,
-    /// Opaque pre-encoded `VideoFrame` wire bytes of the latest keyframe (never decoded on server).
-    latest_keyframe: Option<Bytes>,
-    /// Bounded per-watcher queues so lagging watchers drop frames instead of stalling others.
-    watchers: HashMap<SessionId, mpsc::Sender<Bytes>>,
 }
 
 pub struct SessionRegistration {
@@ -34,11 +35,12 @@ pub struct SessionRegistration {
     pub existing_txs: Vec<mpsc::Sender<ControlMessage>>,
 }
 
+/// A newly created watcher -> presenter forwarding stream that the caller must spawn a
+/// writer task for (and ask the presenter for a keyframe via `gate`).
 pub struct WatchSubscription {
     pub watcher_conn: quinn::Connection,
-    pub initial_keyframe: Option<Bytes>,
     pub frame_rx: mpsc::Receiver<Bytes>,
-    pub presenter_control_tx: mpsc::Sender<ControlMessage>,
+    pub gate: Arc<KeyframeGate>,
 }
 
 pub struct WatchChange {
@@ -71,7 +73,6 @@ pub struct ServerState {
     sessions: HashMap<SessionId, ActiveSession>,
     known_peers: HashMap<PublicKeyBytes, String>,
     screen_shares: HashMap<SessionId, ActiveScreenShare>,
-    watching: HashMap<SessionId, SessionId>,
     next_session_id: SessionId,
     max_users: u16,
     admin_pubkeys: Vec<String>,
@@ -85,7 +86,6 @@ impl ServerState {
             sessions: HashMap::new(),
             known_peers: HashMap::new(),
             screen_shares: HashMap::new(),
-            watching: HashMap::new(),
             next_session_id: 1,
             max_users: max_users.max(1),
             admin_pubkeys,
@@ -129,7 +129,6 @@ impl ServerState {
             .collect();
         for sid in sharers_in_channel {
             self.screen_shares.remove(&sid);
-            self.watching.retain(|_, &mut presenter| presenter != sid);
             stopped_shares.push((sid, channel_id));
         }
 
@@ -256,8 +255,6 @@ impl ServerState {
         if prev_channel != channel_id
             && let Some(share) = self.screen_shares.remove(&session_id)
         {
-            self.watching
-                .retain(|_, &mut presenter| presenter != session_id);
             stopped_share = Some((session_id, share.info.channel_id));
         }
 
@@ -291,6 +288,9 @@ impl ServerState {
     }
 
     /// Register or update an active screen share for `session_id` in their current voice channel.
+    /// Re-registering (e.g. resolution or encoder change) keeps watchers and re-gates them on
+    /// the next keyframe.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_screen_share(
         &mut self,
         session_id: SessionId,
@@ -299,11 +299,13 @@ impl ServerState {
         fps: u8,
         codec: VideoCodec,
         source_name: String,
+        encoder_name: String,
+        bitrate_kbps: u32,
     ) -> Result<(ScreenShareInfo, PeerInfo, Vec<mpsc::Sender<ControlMessage>>), String> {
-        let channel_id = self
+        let (channel_id, presenter_tx) = self
             .sessions
             .get(&session_id)
-            .and_then(|s| s.peer.channel_id)
+            .and_then(|s| s.peer.channel_id.map(|c| (c, s.control_tx.clone())))
             .ok_or_else(|| "join a voice channel before starting screen sharing".to_string())?;
 
         let clean_name: String = source_name
@@ -316,30 +318,44 @@ impl ServerState {
         } else {
             clean_name
         };
+        let clean_encoder: String = encoder_name
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))
+            .take(MAX_ENCODER_NAME_CHARS)
+            .collect();
 
-        let mut watchers = HashMap::new();
-        if let Some(prev) = self.screen_shares.remove(&session_id) {
-            watchers = prev.watchers;
-        }
-        let watcher_count = watchers.len() as u16;
         let info = ScreenShareInfo {
             session_id,
             channel_id,
             codec,
-            width: width.clamp(16, 3840),
-            height: height.clamp(16, 2160),
-            fps: fps.clamp(1, 60),
+            width: width.clamp(16, 7680),
+            height: height.clamp(16, 4320),
+            fps: fps.clamp(1, 240),
             source_name: final_name,
-            watcher_count,
+            watcher_count: 0,
+            encoder_name: clean_encoder,
+            bitrate_kbps: bitrate_kbps.min(500_000),
         };
-        self.screen_shares.insert(
-            session_id,
-            ActiveScreenShare {
-                info: info.clone(),
-                latest_keyframe: None,
-                watchers,
-            },
-        );
+
+        let share = match self.screen_shares.remove(&session_id) {
+            Some(mut prev) if prev.info.channel_id == channel_id => {
+                prev.info = info;
+                for slot in prev.watchers.values() {
+                    slot.needs_keyframe.store(true, Ordering::Release);
+                }
+                // Presenter timestamps restart with a new encoder session.
+                if let Ok(mut uplink) = prev.uplink.lock() {
+                    *uplink = crate::video_relay::UplinkDelayTracker::new();
+                }
+                prev
+            }
+            _ => ActiveScreenShare::new(info, presenter_tx),
+        };
+        let mut share = share;
+        share.refresh_watcher_count();
+        let info = share.info.clone();
+        self.screen_shares.insert(session_id, share);
 
         let session = self
             .sessions
@@ -361,8 +377,6 @@ impl ServerState {
         Vec<mpsc::Sender<ControlMessage>>,
     )> {
         let removed = self.screen_shares.remove(&session_id)?;
-        self.watching
-            .retain(|_, &mut presenter| presenter != session_id);
         let updated_peer = if let Some(session) = self.sessions.get_mut(&session_id) {
             session.peer.screen_sharing = false;
             Some(session.peer.clone())
@@ -373,11 +387,13 @@ impl ServerState {
         Some((removed.info.channel_id, updated_peer, targets))
     }
 
-    /// Subscribe (or unsubscribe when `None`) `watcher_id` to a presenter's screen share.
+    /// Subscribe (`watch = true`) or unsubscribe `watcher_id` from one presenter. Watchers may
+    /// follow any number of presenters at once. Re-subscribing replaces the stream (resync).
     pub fn set_watching_screen_share(
         &mut self,
         watcher_id: SessionId,
-        presenter_id: Option<SessionId>,
+        presenter_id: SessionId,
+        watch: bool,
     ) -> Result<WatchChange, String> {
         let watcher_conn = self
             .sessions
@@ -385,47 +401,33 @@ impl ServerState {
             .map(|s| s.conn.clone())
             .ok_or_else(|| "session not found".to_string())?;
 
-        if presenter_id == Some(watcher_id) {
+        if presenter_id == watcher_id {
             return Err("cannot watch your own screen share".to_string());
         }
 
         let mut updated_shares = Vec::new();
-        if let Some(prev_presenter) = self.watching.remove(&watcher_id)
-            && let Some(prev_share) = self.screen_shares.get_mut(&prev_presenter)
-        {
-            prev_share.watchers.remove(&watcher_id);
-            prev_share.info.watcher_count = prev_share.watchers.len() as u16;
-            if presenter_id != Some(prev_presenter) {
-                updated_shares.push(prev_share.info.clone());
-            }
-        }
-
-        let subscription = if let Some(pid) = presenter_id {
-            let presenter_control_tx = self
-                .sessions
-                .get(&pid)
-                .map(|s| s.control_tx.clone())
-                .ok_or_else(|| "presenter is not connected".to_string())?;
+        let subscription = if watch {
             let share = self
                 .screen_shares
-                .get_mut(&pid)
+                .get_mut(&presenter_id)
                 .ok_or_else(|| "peer is not currently sharing their screen".to_string())?;
-
-            // Bounded queue (4 frames) so lagging watchers drop frames cleanly instead of buffering.
-            let (frame_tx, frame_rx) = mpsc::channel::<Bytes>(4);
-            let initial_keyframe = share.latest_keyframe.clone();
-            share.watchers.insert(watcher_id, frame_tx);
-            share.info.watcher_count = share.watchers.len() as u16;
-            self.watching.insert(watcher_id, pid);
+            let (slot, frame_rx) = WatcherSlot::new(WATCHER_QUEUE_FRAMES);
+            // Replacing an existing slot drops its sender, which ends (resets) the old stream.
+            share.watchers.insert(watcher_id, slot);
+            share.refresh_watcher_count();
             updated_shares.push(share.info.clone());
-
             Some(WatchSubscription {
                 watcher_conn,
-                initial_keyframe,
                 frame_rx,
-                presenter_control_tx,
+                gate: Arc::clone(&share.gate),
             })
         } else {
+            if let Some(share) = self.screen_shares.get_mut(&presenter_id)
+                && share.watchers.remove(&watcher_id).is_some()
+            {
+                share.refresh_watcher_count();
+                updated_shares.push(share.info.clone());
+            }
             None
         };
 
@@ -436,6 +438,42 @@ impl ServerState {
         })
     }
 
+    /// Restart a lagging watcher's stream for `presenter_id`: discard everything queued and
+    /// resume at the next keyframe. Counts towards the presenter's congestion report.
+    pub fn resync_watcher(
+        &mut self,
+        watcher_id: SessionId,
+        presenter_id: SessionId,
+    ) -> Option<WatchSubscription> {
+        let watcher_conn = self.sessions.get(&watcher_id)?.conn.clone();
+        let share = self.screen_shares.get_mut(&presenter_id)?;
+        if !share.watchers.contains_key(&watcher_id) {
+            return None;
+        }
+        let (slot, frame_rx) = WatcherSlot::new(WATCHER_QUEUE_FRAMES);
+        share.watchers.insert(watcher_id, slot);
+        share.watcher_resyncs.fetch_add(1, Ordering::Relaxed);
+        Some(WatchSubscription {
+            watcher_conn,
+            frame_rx,
+            gate: Arc::clone(&share.gate),
+        })
+    }
+
+    /// Keyframe gate for `presenter_id`, only if `watcher_id` is actually subscribed to it.
+    #[must_use]
+    pub fn keyframe_gate_for_watcher(
+        &self,
+        watcher_id: SessionId,
+        presenter_id: SessionId,
+    ) -> Option<Arc<KeyframeGate>> {
+        let share = self.screen_shares.get(&presenter_id)?;
+        share
+            .watchers
+            .contains_key(&watcher_id)
+            .then(|| Arc::clone(&share.gate))
+    }
+
     /// Validate presenter session/channel, stamp authenticated `sender_id`, encode once,
     /// and collect subscribed watcher queues without decoding video.
     #[must_use]
@@ -443,7 +481,7 @@ impl ServerState {
         &self,
         sender_session_id: SessionId,
         mut frame: VideoFrame,
-    ) -> Option<(Bytes, Vec<mpsc::Sender<Bytes>>, bool)> {
+    ) -> Option<VideoForward> {
         let share = self.screen_shares.get(&sender_session_id)?;
         if frame.channel_id != share.info.channel_id {
             return None;
@@ -451,16 +489,26 @@ impl ServerState {
         // Security invariant: always overwrite sender_id from authenticated QUIC session.
         frame.sender_id = sender_session_id;
         let is_keyframe = frame.flags.contains(VideoFlags::KEYFRAME);
+        let presenter_timestamp_ms = frame.timestamp_ms;
         let encoded = frame.encode().ok()?;
-        let targets: Vec<_> = share.watchers.values().cloned().collect();
-        Some((encoded, targets, is_keyframe))
-    }
-
-    /// Cache the latest opaque keyframe bytes for instant first-frame delivery to new watchers.
-    pub fn cache_video_keyframe(&mut self, sender_session_id: SessionId, encoded: Bytes) {
-        if let Some(share) = self.screen_shares.get_mut(&sender_session_id) {
-            share.latest_keyframe = Some(encoded);
-        }
+        let targets = share
+            .watchers
+            .iter()
+            .map(|(&watcher_id, slot)| ForwardTarget {
+                watcher_id,
+                tx: slot.tx.clone(),
+                needs_keyframe: Arc::clone(&slot.needs_keyframe),
+            })
+            .collect();
+        Some(VideoForward {
+            encoded,
+            is_keyframe,
+            targets,
+            gate: Arc::clone(&share.gate),
+            uplink: Arc::clone(&share.uplink),
+            watcher_resyncs: Arc::clone(&share.watcher_resyncs),
+            presenter_timestamp_ms,
+        })
     }
 
     /// Remove a disconnected session and clean up any owned or watched screen shares.
@@ -469,18 +517,15 @@ impl ServerState {
 
         let mut stopped_share = None;
         if let Some(share) = self.screen_shares.remove(&session_id) {
-            self.watching
-                .retain(|_, &mut presenter| presenter != session_id);
             stopped_share = Some((session_id, share.info.channel_id));
         }
 
         let mut updated_shares = Vec::new();
-        if let Some(watched_presenter) = self.watching.remove(&session_id)
-            && let Some(share) = self.screen_shares.get_mut(&watched_presenter)
-        {
-            share.watchers.remove(&session_id);
-            share.info.watcher_count = share.watchers.len() as u16;
-            updated_shares.push(share.info.clone());
+        for share in self.screen_shares.values_mut() {
+            if share.watchers.remove(&session_id).is_some() {
+                share.refresh_watcher_count();
+                updated_shares.push(share.info.clone());
+            }
         }
 
         Some(SessionRemoval {

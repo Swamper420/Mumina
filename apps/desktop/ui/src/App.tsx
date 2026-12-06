@@ -79,6 +79,9 @@ export function App() {
     video_rx_kbps: 0,
     video_encode_ms: 0,
     video_fps: 0,
+    video_target_kbps: 0,
+    video_dropped_frames: 0,
+    video_streams: [],
   });
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -479,12 +482,12 @@ export function App() {
     }
   };
 
-  const handleWatchScreenShare = async (presenterSessionId: number | null) => {
+  const handleWatchScreenShare = async (presenterSessionId: number, watch: boolean) => {
     setError(null);
     try {
-      const next = await watchScreenShare(presenterSessionId);
+      const next = await watchScreenShare(presenterSessionId, watch);
       setSnapshot(next);
-      if (presenterSessionId === null) {
+      if (next.watching_session_ids.length === 0 && !next.local_video_preview) {
         setScreenStageExpanded(false);
       }
     } catch (err) {
@@ -497,7 +500,7 @@ export function App() {
     try {
       const next = await setLocalVideoPreview(enabled);
       setSnapshot(next);
-      if (!enabled && next.watching_session_id === null) {
+      if (!enabled && next.watching_session_ids.length === 0) {
         setScreenStageExpanded(false);
       }
     } catch (err) {
@@ -728,14 +731,17 @@ export function App() {
               PLC/Late: {telemetry.plc_frames}/{telemetry.late_dropped}
             </span>
             {(snapshot.local_screen_sharing ||
-              snapshot.watching_session_id !== null ||
+              snapshot.watching_session_ids.length > 0 ||
               telemetry.video_tx_kbps > 0 ||
               telemetry.video_rx_kbps > 0) && (
               <span className="telemetry-item">
                 Video: {telemetry.video_tx_kbps.toFixed(0)}/{telemetry.video_rx_kbps.toFixed(0)} kbps (
                 {telemetry.video_fps.toFixed(1)} fps
                 {snapshot.local_screen_sharing
-                  ? `, enc ${telemetry.video_encode_ms.toFixed(1)} ms`
+                  ? `, enc ${telemetry.video_encode_ms.toFixed(1)} ms, target ${telemetry.video_target_kbps} kbps`
+                  : ""}
+                {telemetry.video_dropped_frames > 0
+                  ? `, ${telemetry.video_dropped_frames} dropped`
                   : ""}
                 )
               </span>
@@ -868,21 +874,20 @@ export function App() {
                                   <button
                                     type="button"
                                     className={`peer-badge-live ${
-                                      snapshot.watching_session_id === peer.session_id
+                                      snapshot.watching_session_ids.includes(peer.session_id)
                                         ? "is-watching"
                                         : ""
                                     }`}
                                     title={
-                                      snapshot.watching_session_id === peer.session_id
+                                      snapshot.watching_session_ids.includes(peer.session_id)
                                         ? "Stop watching screen share"
                                         : "Click to watch screen share"
                                     }
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       void handleWatchScreenShare(
-                                        snapshot.watching_session_id === peer.session_id
-                                          ? null
-                                          : peer.session_id
+                                        peer.session_id,
+                                        !snapshot.watching_session_ids.includes(peer.session_id)
                                       );
                                     }}
                                   >
@@ -1045,12 +1050,15 @@ export function App() {
               peers={snapshot.peers}
               activeScreenShares={snapshot.active_screen_shares}
               localScreenSharing={snapshot.local_screen_sharing}
-              watchingSessionId={snapshot.watching_session_id}
+              localShareEncoder={snapshot.local_share_encoder}
+              screenShareNotice={snapshot.screen_share_notice}
+              watchingSessionIds={snapshot.watching_session_ids}
               localVideoPreview={snapshot.local_video_preview}
+              settings={snapshot.settings}
               telemetry={telemetry}
               expanded={screenStageExpanded}
               onToggleExpanded={() => setScreenStageExpanded((prev) => !prev)}
-              onWatch={(pid) => void handleWatchScreenShare(pid)}
+              onWatch={(pid, watch) => void handleWatchScreenShare(pid, watch)}
               onStopSharing={() => void handleStopScreenShare()}
               onToggleLocalPreview={(en) => void handleToggleLocalPreview(en)}
             />
@@ -1058,7 +1066,7 @@ export function App() {
 
           {!(
             screenStageExpanded &&
-            (snapshot?.watching_session_id !== null ||
+            ((snapshot?.watching_session_ids.length ?? 0) > 0 ||
               (snapshot?.local_screen_sharing !== null && snapshot?.local_video_preview))
           ) && (
             <ChatPane
@@ -1100,7 +1108,7 @@ export function App() {
           onToggleDeafen={() => void handleToggleDeafen()}
           onOpenScreenShare={() => setScreenShareDialogOpen(true)}
           onStopScreenShare={() => void handleStopScreenShare()}
-          onWatchScreenShare={(pid) => void handleWatchScreenShare(pid)}
+          onWatchScreenShare={(pid, watch) => void handleWatchScreenShare(pid, watch)}
           onOpenSettings={() => setSettingsOpen(true)}
           onCopyFingerprint={handleCopyFingerprint}
         />

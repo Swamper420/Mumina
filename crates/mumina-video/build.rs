@@ -1,0 +1,119 @@
+//! Compiles the runtime-loaded FFmpeg shim (`csrc/mumina_ffmpeg.cpp`) when FFmpeg headers exist.
+//!
+//! Header discovery order:
+//! 1. `MUMINA_FFMPEG_DIR` (expects `<dir>/include/libavcodec/avcodec.h`; used by release CI for
+//!    the bundled LGPL FFmpeg build).
+//! 2. `pkg-config` for `libavcodec`, `libavutil`, `libswscale` (development machines).
+//!
+//! FFmpeg is never linked: the shim `dlopen`s the libraries at runtime. When no headers are found
+//! the crate still builds and reports the hardware codec as unavailable (JPEG fallback), unless
+//! `MUMINA_REQUIRE_FFMPEG=1` is set, in which case the build fails loudly.
+
+use std::env;
+use std::path::PathBuf;
+
+fn main() {
+    println!("cargo::rustc-check-cfg=cfg(mumina_ffmpeg)");
+    println!("cargo::rustc-check-cfg=cfg(mumina_dxgi)");
+    build_dxgi_capture();
+
+    println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg.cpp");
+    println!("cargo:rerun-if-env-changed=MUMINA_FFMPEG_DIR");
+    println!("cargo:rerun-if-env-changed=MUMINA_REQUIRE_FFMPEG");
+    println!("cargo:rerun-if-env-changed=MUMINA_DISABLE_FFMPEG");
+
+    let require = env::var("MUMINA_REQUIRE_FFMPEG").is_ok_and(|v| v == "1");
+    if env::var("MUMINA_DISABLE_FFMPEG").is_ok_and(|v| v == "1") {
+        assert!(
+            !require,
+            "MUMINA_REQUIRE_FFMPEG and MUMINA_DISABLE_FFMPEG are mutually exclusive"
+        );
+        println!("cargo:warning=FFmpeg hardware codec disabled via MUMINA_DISABLE_FFMPEG=1");
+        return;
+    }
+
+    let include_dirs = match find_ffmpeg_includes() {
+        Some(dirs) => dirs,
+        None => {
+            assert!(
+                !require,
+                "MUMINA_REQUIRE_FFMPEG=1 but FFmpeg headers (libavcodec, libavutil, libswscale) were not found; set MUMINA_FFMPEG_DIR or install FFmpeg development packages"
+            );
+            println!(
+                "cargo:warning=FFmpeg development headers not found; H.264 hardware video codec disabled (JPEG fallback only)"
+            );
+            return;
+        }
+    };
+
+    let mut build = cc::Build::new();
+    build
+        .cpp(true)
+        .file("csrc/mumina_ffmpeg.cpp")
+        .define("__STDC_CONSTANT_MACROS", None)
+        .warnings(false);
+    for dir in &include_dirs {
+        build.include(dir);
+    }
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        build.flag("/std:c++17").flag("/EHsc");
+    } else {
+        build.flag("-std=c++17").flag("-fno-exceptions");
+    }
+    build.compile("mumina_ffmpeg");
+
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        println!("cargo:rustc-link-lib=dl");
+    }
+    println!("cargo:rustc-cfg=mumina_ffmpeg");
+}
+
+/// DXGI Desktop Duplication capture (Windows SDK headers only; no third-party dependency).
+fn build_dxgi_capture() {
+    println!("cargo:rerun-if-changed=csrc/mumina_dxgi.cpp");
+    if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        return;
+    }
+    let mut build = cc::Build::new();
+    build.cpp(true).file("csrc/mumina_dxgi.cpp").warnings(false);
+    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
+        build.flag("/std:c++17").flag("/EHsc");
+    } else {
+        build.flag("-std=c++17");
+    }
+    build.compile("mumina_dxgi");
+    println!("cargo:rustc-link-lib=d3d11");
+    println!("cargo:rustc-link-lib=dxgi");
+    println!("cargo:rustc-cfg=mumina_dxgi");
+}
+
+fn find_ffmpeg_includes() -> Option<Vec<PathBuf>> {
+    if let Ok(dir) = env::var("MUMINA_FFMPEG_DIR") {
+        let include = PathBuf::from(dir).join("include");
+        if include.join("libavcodec").join("avcodec.h").is_file() {
+            return Some(vec![include]);
+        }
+        println!(
+            "cargo:warning=MUMINA_FFMPEG_DIR is set but {} has no libavcodec/avcodec.h",
+            include.display()
+        );
+        return None;
+    }
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for lib in ["libavcodec", "libavutil", "libswscale"] {
+        let probed = pkg_config::Config::new()
+            .cargo_metadata(false)
+            .env_metadata(false)
+            .probe(lib)
+            .ok()?;
+        for path in probed.include_paths {
+            if !dirs.contains(&path) {
+                dirs.push(path);
+            }
+        }
+    }
+    // pkg-config may report no include path when headers live in the default /usr/include.
+    Some(dirs)
+}

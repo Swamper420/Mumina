@@ -2766,9 +2766,11 @@ name = "mumina-video"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "cc",
  "dbus",
  "libc",
  "mumina-protocol",
+ "pkg-config",
  "serde",
  "thiserror 2.0.21",
  "tracing",

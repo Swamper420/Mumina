@@ -6,6 +6,7 @@ import {
   importIdentityKey,
   openLogFolder,
 } from "./ipc";
+import { ScreenShareSettings } from "./ScreenShareSettings";
 import { VadHelper } from "./VadHelper";
 import type {
   AudioDeviceInventory,
@@ -1491,93 +1492,7 @@ export function SettingsDialog({
             )}
 
             {tab === "screen_share" && (
-              <>
-                <div className="settings-group">
-                  <h3 className="settings-group-title">Screen Sharing Quality &amp; Encoding</h3>
-                  <div className="field-grid">
-                    <span className="field-label">Max Resolution</span>
-                    <select
-                      className="aero-select"
-                      value={`${draft.screen_share_max_width}x${draft.screen_share_max_height}`}
-                      onChange={(e) => {
-                        const [w, h] = e.target.value.split("x").map(Number);
-                        if (w && h) {
-                          setDraft((prev) => ({
-                            ...prev,
-                            screen_share_max_width: w,
-                            screen_share_max_height: h,
-                          }));
-                        }
-                      }}
-                    >
-                      <option value="854x480">480p (854×480) — Low Bandwidth</option>
-                      <option value="1280x720">720p (1280×720) — Recommended Default</option>
-                      <option value="1600x900">900p (1600×900) — Balanced</option>
-                      <option value="1920x1080">1080p (1920×1080) — Crisp Text</option>
-                    </select>
-
-                    <span className="field-label">Target Frame Rate</span>
-                    <div className="field-inline">
-                      <input
-                        type="range"
-                        min={5}
-                        max={30}
-                        step={1}
-                        value={draft.screen_share_fps}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            screen_share_fps: Number(e.target.value),
-                          }))
-                        }
-                      />
-                      <span className="mono">{draft.screen_share_fps} FPS</span>
-                    </div>
-
-                    <span className="field-label">JPEG Quality</span>
-                    <div className="field-inline">
-                      <input
-                        type="range"
-                        min={35}
-                        max={95}
-                        step={5}
-                        value={draft.screen_share_jpeg_quality}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            screen_share_jpeg_quality: Number(e.target.value),
-                          }))
-                        }
-                      />
-                      <span className="mono">{draft.screen_share_jpeg_quality}%</span>
-                    </div>
-
-                    <span className="field-label">Delta Compression</span>
-                    <label className="checkbox-label">
-                      <input
-                        type="checkbox"
-                        checked={draft.screen_share_tile_delta}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            screen_share_tile_delta: e.target.checked,
-                          }))
-                        }
-                      />
-                      <span>Send 64×64 dirty JPEG tiles &amp; skip static frames</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="settings-group">
-                  <h3 className="settings-group-title">Capture Transport Notes</h3>
-                  <div className="channel-dialog-hint">
-                    Video travels over QUIC <span className="mono">StreamKind::VideoTrack (0x10)</span>{" "}
-                    through the video-blind SFU server. Only peers who click <strong>Watch Stream</strong>{" "}
-                    receive frames; idle screens send 0 kbps when dirty-tile delta compression is enabled.
-                  </div>
-                </div>
-              </>
+              <ScreenShareSettings draft={draft} setDraft={setDraft} />
             )}
 
             {tab === "diagnostics" && (

@@ -13,6 +13,15 @@ env:
   TAURI_CLI_VERSION: "2.12.6"
   ORT_VERSION: "1.29.0"
   ORT_NUPKG_SHA256: "4557021fec4da3924e2e12ff44b1cc50b176de0d2c5c7daa89ab11c208b3a454"
+  # H.264 screen sharing loads FFmpeg at runtime (never linked). Release bundles ship this
+  # SHA-256-pinned LGPL shared build (NVENC/AMF/QSV/VA-API/D3D11VA + OpenH264, no GPL code).
+  # To update: pick a newer BtbN autobuild tag with the same FFmpeg major and copy the digests
+  # from the GitHub release asset list.
+  FFMPEG_RELEASE: "autobuild-2026-12-06-12-40"
+  FFMPEG_LINUX_ASSET: "ffmpeg-n9.1-12-g79619c55e3-linux64-lgpl-shared-9.1.tar.xz"
+  FFMPEG_LINUX_SHA256: "c5534c12b0e11eb4f81c60383dae1c2ebd54a25d66fb08ed9486bd75ef6d0f9b"
+  FFMPEG_WIN_ASSET: "ffmpeg-n9.1-12-g79619c55e3-win64-lgpl-shared-9.1.zip"
+  FFMPEG_WIN_SHA256: "d1fbb12844b862d18718ceac2392d82a6dbd8a137def25ff46392ff453af1ba9"
 
 jobs:
   verify:
@@ -41,6 +50,18 @@ jobs:
           cache: "npm"
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
+      - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the H.264 codec shim & tests
+        run: |
+          curl -sSfL -o ffmpeg.tar.xz \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
+          echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          rm ffmpeg.tar.xz
+          echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
+          echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
 
@@ -55,6 +76,36 @@ jobs:
           npm --prefix apps/desktop/ui ci
           npm --prefix apps/desktop/ui run typecheck
           npm --prefix apps/desktop/ui run build
+
+  verify-windows:
+    name: Windows Client Crates (DXGI capture + FFmpeg shim)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch FFmpeg (LGPL, SHA-256 pinned)
+        run: |
+          curl -sSfL -o ffmpeg.zip \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_WIN_ASSET}"
+          echo "${FFMPEG_WIN_SHA256}  ffmpeg.zip" | sha256sum -c -
+          unzip -q ffmpeg.zip -d "$RUNNER_TEMP/ffmpeg-unpack"
+          mv "$RUNNER_TEMP"/ffmpeg-unpack/* "$RUNNER_TEMP/ffmpeg"
+          echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_ENV"
+          echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
+      - name: Clippy (Windows client crates)
+        run: cargo clippy -p mumina-video -p mumina-audio -p mumina-client-core --all-targets -- -D warnings
+
+      - name: Test video crate (H.264 shim round trips via FFmpeg DLLs)
+        run: cargo test -p mumina-video -- --nocapture
 
   package-server-linux:
     name: Package Linux Server
@@ -84,7 +135,7 @@ jobs:
 
   package-desktop:
     name: Package Desktop (${{ matrix.os }})
-    needs: verify
+    needs: [verify, verify-windows]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
@@ -135,6 +186,36 @@ jobs:
           mkdir -p apps/desktop/src-tauri/ort-runtime
           cp '${{ matrix.ort_native }}' 'apps/desktop/src-tauri/ort-runtime/${{ matrix.ort_target }}'
 
+      # H.264 screen sharing: bundle only the FFmpeg libraries the shim loads
+      # (avcodec, avutil, swscale + avcodec's swresample dependency) plus the LGPL license.
+      - name: Fetch & stage FFmpeg (LGPL, SHA-256 pinned)
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg" apps/desktop/src-tauri/ffmpeg-runtime
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            curl -sSfL -o ffmpeg.zip \
+              "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_WIN_ASSET}"
+            echo "${FFMPEG_WIN_SHA256}  ffmpeg.zip" | sha256sum -c -
+            unzip -q ffmpeg.zip -d "$RUNNER_TEMP/ffmpeg-unpack"
+            rm -rf "$RUNNER_TEMP/ffmpeg"
+            mv "$RUNNER_TEMP"/ffmpeg-unpack/* "$RUNNER_TEMP/ffmpeg"
+            for b in avcodec avutil swscale swresample; do
+              cp "$RUNNER_TEMP"/ffmpeg/bin/$b-*.dll apps/desktop/src-tauri/ffmpeg-runtime/
+            done
+          else
+            curl -sSfL -o ffmpeg.tar.xz \
+              "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
+            echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+            tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+            for b in avcodec avutil swscale swresample; do
+              f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
+              cp -L "$f" apps/desktop/src-tauri/ffmpeg-runtime/
+            done
+          fi
+          cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" apps/desktop/src-tauri/ffmpeg-runtime/FFMPEG-LICENSE.txt
+          ls -la apps/desktop/src-tauri/ffmpeg-runtime
+          echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
       # Ship the default DPDFNet weights inside the installer so noise cancellation works
       # offline on first launch. URL + SHA-256 come from models/manifest.json (never committed
       # to Git); the client re-verifies the checksum before installing into its app data dir.
@@ -154,6 +235,9 @@ jobs:
             const resources = {};
             resources[`ort-runtime/${ortTarget}`] = ortTarget;
             resources[`bundled-models/${modelFile}`] = `models/${modelFile}`;
+            for (const f of require("fs").readdirSync("apps/desktop/src-tauri/ffmpeg-runtime")) {
+              resources[`ffmpeg-runtime/${f}`] = `ffmpeg/${f}`;
+            }
             require("fs").writeFileSync(
               "apps/desktop/src-tauri/ort-bundle.conf.json",
               JSON.stringify({ bundle: { resources } }) + "\n",

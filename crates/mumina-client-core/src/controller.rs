@@ -1,7 +1,7 @@
 //! High-level headless client controller orchestrating QUIC sessions, TOFU pinning,
 //! live `AudioEngine` lifecycle, PTT hotkeys, and typed UI state/telemetry snapshots.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -43,8 +43,10 @@ use crate::{ClientEngine, ClientError, ConnectionState};
 mod model_install;
 mod screen_share;
 
-use screen_share::{ActiveLocalShare, video_frame_to_view};
-pub use screen_share::{VideoFrameView, VideoTileView};
+use screen_share::ActiveLocalShare;
+pub use screen_share::{EncoderProbe, VideoCodecStatus};
+
+use crate::video::{VideoSinkHub, VideoStreamTelemetry};
 
 /// Peer view DTO exposed to the UI channel tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,8 +94,15 @@ pub struct ClientSnapshot {
     pub active_screen_shares: Vec<ScreenShareInfo>,
     #[serde(default)]
     pub local_screen_sharing: Option<ScreenShareInfo>,
+    /// Presenters we currently receive video from (any number at once).
     #[serde(default)]
-    pub watching_session_id: Option<SessionId>,
+    pub watching_session_ids: Vec<SessionId>,
+    /// Encoder actually used for our outgoing share (codec, implementation, hardware).
+    #[serde(default)]
+    pub local_share_encoder: Option<mumina_video::EncoderInfo>,
+    /// Non-fatal screen share information (e.g. codec fallback).
+    #[serde(default)]
+    pub screen_share_notice: Option<String>,
     #[serde(default)]
     pub local_video_preview: bool,
     #[serde(default)]
@@ -184,6 +193,15 @@ pub struct VoiceTelemetry {
     pub video_encode_ms: f32,
     #[serde(default)]
     pub video_fps: f32,
+    /// Current adaptive H.264 target bitrate of our outgoing share (0 = not sharing / JPEG).
+    #[serde(default)]
+    pub video_target_kbps: u32,
+    /// Outgoing frames dropped locally because the uplink could not keep up.
+    #[serde(default)]
+    pub video_dropped_frames: u64,
+    /// Per watched stream (and local preview) receive/decode statistics.
+    #[serde(default)]
+    pub video_streams: Vec<VideoStreamTelemetry>,
 }
 
 impl Default for VoiceTelemetry {
@@ -208,6 +226,9 @@ impl Default for VoiceTelemetry {
             video_rx_kbps: 0.0,
             video_encode_ms: 0.0,
             video_fps: 0.0,
+            video_target_kbps: 0,
+            video_dropped_frames: 0,
+            video_streams: Vec::new(),
         }
     }
 }
@@ -346,9 +367,11 @@ struct ControllerState {
     reconnect_target: Option<ReconnectTarget>,
     reconnect_task: Option<JoinHandle<()>>,
     local_share: Option<ActiveLocalShare>,
-    watching_session_id: Option<SessionId>,
+    watching: BTreeSet<SessionId>,
     local_video_preview: bool,
     screen_share_error: Option<String>,
+    screen_share_notice: Option<String>,
+    video_hub: Arc<VideoSinkHub>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -357,6 +380,13 @@ impl ControllerState {
         for handle in self.tasks.drain(..) {
             handle.abort();
         }
+    }
+
+    /// Forget every watched stream (disconnect / reconnect / session loss).
+    fn reset_video_receive(&mut self) {
+        self.watching.clear();
+        self.video_hub.close_all();
+        self.video_hub.set_session(None);
     }
 
     fn stop_local_screen_share(&mut self) -> bool {
@@ -469,7 +499,12 @@ impl ControllerState {
             audio_error: self.audio_error.clone(),
             active_screen_shares,
             local_screen_sharing,
-            watching_session_id: self.watching_session_id,
+            watching_session_ids: self.watching.iter().copied().collect(),
+            local_share_encoder: self
+                .local_share
+                .as_ref()
+                .and_then(ActiveLocalShare::encoder_info),
+            screen_share_notice: self.screen_share_notice.clone(),
             local_video_preview: self.local_video_preview,
             screen_share_error: self.screen_share_error.clone(),
         }
@@ -510,7 +545,7 @@ pub struct ClientController {
     state: Arc<RwLock<ControllerState>>,
     connect_lock: Mutex<()>,
     events_tx: broadcast::Sender<ControllerEvent>,
-    video_events_tx: broadcast::Sender<VideoFrameView>,
+    video_hub: Arc<VideoSinkHub>,
 }
 
 impl ClientController {
@@ -540,7 +575,8 @@ impl ClientController {
         let devices = list_audio_devices();
         let models = engine.model_manager().list_models();
         let (events_tx, _) = broadcast::channel(128);
-        let (video_events_tx, _) = broadcast::channel(16);
+        let video_hub = VideoSinkHub::new();
+        video_hub.set_prefer_hardware_decode(settings.video_hardware_decode);
 
         let state = ControllerState {
             engine,
@@ -572,9 +608,11 @@ impl ClientController {
             reconnect_target: None,
             reconnect_task: None,
             local_share: None,
-            watching_session_id: None,
+            watching: BTreeSet::new(),
             local_video_preview: false,
             screen_share_error: None,
+            screen_share_notice: None,
+            video_hub: Arc::clone(&video_hub),
             tasks: Vec::new(),
         };
 
@@ -582,19 +620,13 @@ impl ClientController {
             state: Arc::new(RwLock::new(state)),
             connect_lock: Mutex::new(()),
             events_tx,
-            video_events_tx,
+            video_hub,
         }
     }
 
     #[must_use]
     pub fn subscribe_events(&self) -> broadcast::Receiver<ControllerEvent> {
         self.events_tx.subscribe()
-    }
-
-    /// Subscribe to live screen-share video frames (separate channel so video never lags control/chat).
-    #[must_use]
-    pub fn subscribe_video_frames(&self) -> broadcast::Receiver<VideoFrameView> {
-        self.video_events_tx.subscribe()
     }
 
     pub async fn snapshot(&self) -> ClientSnapshot {
@@ -761,7 +793,7 @@ impl ClientController {
             guard.tasks = Self::spawn_session_tasks(
                 Arc::clone(&self.state),
                 self.events_tx.clone(),
-                self.video_events_tx.clone(),
+                Arc::clone(&self.video_hub),
                 Arc::clone(&session),
                 Arc::clone(&guard.hotkey_pressed),
                 Arc::clone(&guard.manual_ptt),
@@ -792,8 +824,9 @@ impl ClientController {
             }
             guard.clear_session_tasks();
             guard.stop_local_screen_share();
-            guard.watching_session_id = None;
+            guard.reset_video_receive();
             guard.screen_share_error = None;
+            guard.screen_share_notice = None;
             guard.stop_audio();
             let sess = guard.session.take();
             guard.current_channel_id = None;
@@ -1143,6 +1176,10 @@ impl ClientController {
             {
                 warn!("PTT keybind update rejected: {msg}");
             }
+
+            guard
+                .video_hub
+                .set_prefer_hardware_decode(saved.video_hardware_decode);
 
             let model_recheck = guard.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);
@@ -1505,18 +1542,18 @@ impl ClientController {
     fn spawn_session_tasks(
         state: Arc<RwLock<ControllerState>>,
         events_tx: broadcast::Sender<ControllerEvent>,
-        video_events_tx: broadcast::Sender<VideoFrameView>,
+        video_hub: Arc<VideoSinkHub>,
         session: Arc<ClientSession>,
         hotkey_pressed: Arc<AtomicBool>,
         manual_ptt: Arc<AtomicBool>,
     ) -> Vec<JoinHandle<()>> {
-        let rx_video_frames_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        video_hub.set_session(Some(Arc::clone(&session)));
 
         // 1. Control Event Pump
         let state_ctrl = Arc::clone(&state);
         let sess_ctrl = Arc::clone(&session);
         let tx_ctrl = events_tx.clone();
-        let vtx_ctrl = video_events_tx.clone();
+        let hub_ctrl = Arc::clone(&video_hub);
         let ctrl_task = tokio::spawn(async move {
             while let Some(evt) = sess_ctrl.recv_event().await {
                 match evt {
@@ -1542,8 +1579,8 @@ impl ClientController {
                         if let Some(audio) = &guard.audio {
                             audio.remove_sender(session_id);
                         }
-                        if guard.watching_session_id == Some(session_id) {
-                            guard.watching_session_id = None;
+                        if guard.watching.remove(&session_id) {
+                            hub_ctrl.close_sink(session_id);
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -1557,8 +1594,8 @@ impl ClientController {
                     }
                     SessionEvent::ScreenShareStopped { session_id, .. } => {
                         let mut guard = state_ctrl.write().await;
-                        if guard.watching_session_id == Some(session_id) {
-                            guard.watching_session_id = None;
+                        if guard.watching.remove(&session_id) {
+                            hub_ctrl.close_sink(session_id);
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -1568,6 +1605,15 @@ impl ClientController {
                         let guard = state_ctrl.read().await;
                         if let Some(local) = &guard.local_share {
                             local.request_keyframe();
+                        }
+                    }
+                    SessionEvent::VideoUplinkReport {
+                        queue_delay_ms,
+                        watcher_resyncs,
+                    } => {
+                        let guard = state_ctrl.read().await;
+                        if let Some(local) = &guard.local_share {
+                            local.on_uplink_report(queue_delay_ms, watcher_resyncs);
                         }
                     }
                     SessionEvent::ChannelCreated(_) | SessionEvent::ChannelUpdated(_) => {
@@ -1642,7 +1688,7 @@ impl ClientController {
                         let snap = {
                             let mut guard = state_ctrl.write().await;
                             guard.stop_local_screen_share();
-                            guard.watching_session_id = None;
+                            guard.reset_video_receive();
                             guard.stop_audio();
                             guard.session = None;
                             guard.current_channel_id = None;
@@ -1658,9 +1704,9 @@ impl ClientController {
                                 }
                                 let state_reconn = Arc::clone(&state_ctrl);
                                 let tx_reconn = tx_ctrl.clone();
-                                let vtx_reconn = vtx_ctrl.clone();
+                                let hub_reconn = Arc::clone(&hub_ctrl);
                                 guard.reconnect_task = Some(tokio::spawn(async move {
-                                    run_reconnect_loop(state_reconn, tx_reconn, vtx_reconn, target)
+                                    run_reconnect_loop(state_reconn, tx_reconn, hub_reconn, target)
                                         .await;
                                 }));
                             } else {
@@ -1710,20 +1756,12 @@ impl ClientController {
         });
 
         // 3b. Video Track RX Pump
-        let state_vrx = Arc::clone(&state);
         let sess_vrx = Arc::clone(&session);
-        let vtx_rx = video_events_tx;
-        let rx_frames_inc = Arc::clone(&rx_video_frames_count);
+        let hub_rx = Arc::clone(&video_hub);
         let video_rx_task = tokio::spawn(async move {
-            while let Some(frame) = sess_vrx.recv_video_frame().await {
-                let watching = state_vrx.read().await.watching_session_id;
-                if watching != Some(frame.sender_id) {
-                    continue;
-                }
-                if let Ok(view) = video_frame_to_view(&frame, false) {
-                    rx_frames_inc.fetch_add(1, Ordering::Relaxed);
-                    let _ = vtx_rx.send(view);
-                }
+            // Frames for presenters we are not watching are ignored by the hub (no open sink).
+            while let Some(received) = sess_vrx.recv_video_frame().await {
+                hub_rx.push_remote(received);
             }
         });
 
@@ -1731,7 +1769,7 @@ impl ClientController {
         let state_tick = Arc::clone(&state);
         let sess_tick = Arc::clone(&session);
         let tx_tick = events_tx;
-        let rx_frames_stat = Arc::clone(&rx_video_frames_count);
+        let hub_tick = Arc::clone(&video_hub);
         let tick_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(15));
             let mut prev_local_speaking = false;
@@ -1748,6 +1786,7 @@ impl ClientController {
             let mut cached_video_tx_kbps: f32 = 0.0;
             let mut cached_video_rx_kbps: f32 = 0.0;
             let mut cached_video_fps: f32 = 0.0;
+            let mut cached_video_streams: Vec<VideoStreamTelemetry> = Vec::new();
 
             loop {
                 interval.tick().await;
@@ -1776,15 +1815,13 @@ impl ClientController {
                     let pressed = hotkey_pressed.load(Ordering::Relaxed)
                         || manual_ptt.load(Ordering::Relaxed);
                     let effective_rtt = guard.rtt_ms.or(Some(net_stats.quic_rtt_ms));
-                    let video_encode_ms = guard
+                    let video_encode_ms = guard.local_share.as_ref().map_or((0.0, 0, 0), |l| {
+                        (l.last_encode_ms(), l.target_kbps(), l.frames_dropped())
+                    });
+                    let total_vframes = guard
                         .local_share
                         .as_ref()
-                        .map_or(0.0, ActiveLocalShare::last_encode_ms);
-                    let total_vframes = if let Some(local) = &guard.local_share {
-                        local.frames_sent()
-                    } else {
-                        rx_frames_stat.load(Ordering::Relaxed)
-                    };
+                        .map_or(0, ActiveLocalShare::frames_sent);
                     if let Some(audio) = &guard.audio {
                         audio.set_ptt_pressed(pressed);
                         let ls = audio.local_speaking();
@@ -1842,7 +1879,16 @@ impl ClientController {
                     cached_rx_kbps = (rx_delta as f32 * 8.0) / (dt_secs * 1000.0);
                     cached_video_tx_kbps = (vtx_delta as f32 * 8.0) / (dt_secs * 1000.0);
                     cached_video_rx_kbps = (vrx_delta as f32 * 8.0) / (dt_secs * 1000.0);
-                    cached_video_fps = vf_delta as f32 / dt_secs;
+                    cached_video_streams = hub_tick.telemetry();
+                    cached_video_fps = if total_vframes > 0 {
+                        vf_delta as f32 / dt_secs
+                    } else {
+                        cached_video_streams
+                            .iter()
+                            .filter(|s| !s.local_preview)
+                            .map(|s| s.fps)
+                            .fold(0.0, f32::max)
+                    };
                     prev_tx_bytes = net_stats.voice_tx_bytes;
                     prev_rx_bytes = net_stats.voice_rx_bytes;
                     prev_vtx_bytes = net_stats.video_tx_bytes;
@@ -1883,8 +1929,11 @@ impl ClientController {
                         late_dropped: mixer_telemetry.late_dropped,
                         video_tx_kbps: cached_video_tx_kbps,
                         video_rx_kbps: cached_video_rx_kbps,
-                        video_encode_ms,
+                        video_encode_ms: video_encode_ms.0,
                         video_fps: cached_video_fps,
+                        video_target_kbps: video_encode_ms.1,
+                        video_dropped_frames: video_encode_ms.2,
+                        video_streams: cached_video_streams.clone(),
                     };
                     if let Ok(mut lt) = last_telemetry_arc.lock() {
                         *lt = telemetry.clone();
@@ -2020,7 +2069,7 @@ async fn connect_resolved_addrs(
 async fn run_reconnect_loop(
     state: Arc<RwLock<ControllerState>>,
     events_tx: broadcast::Sender<ControllerEvent>,
-    video_events_tx: broadcast::Sender<VideoFrameView>,
+    video_hub: Arc<VideoSinkHub>,
     target: ReconnectTarget,
 ) {
     let mut backoff_secs: u64 = 1;
@@ -2099,7 +2148,7 @@ async fn run_reconnect_loop(
                     guard.tasks = ClientController::spawn_session_tasks(
                         Arc::clone(&state),
                         events_tx.clone(),
-                        video_events_tx.clone(),
+                        Arc::clone(&video_hub),
                         Arc::clone(&session),
                         Arc::clone(&guard.hotkey_pressed),
                         Arc::clone(&guard.manual_ptt),

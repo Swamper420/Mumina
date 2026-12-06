@@ -1,127 +1,124 @@
-//! Screen-sharing lifecycle, capture/encode OS thread orchestration, and typed video DTOs.
+//! Screen-sharing lifecycle: local share pipeline orchestration, multi-presenter watching, and
+//! the video pull API used by the desktop UI.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use mumina_protocol::{
-    ScreenShareInfo, SessionId, VideoCodec, VideoFlags, VideoFrame, decode_jpeg_tiles,
-};
+use mumina_protocol::{ScreenShareInfo, SessionId, VideoCodec};
+use mumina_video::hw::{encoder_candidates, open_best_encoder};
 use mumina_video::{
-    CaptureConfig, EncodeOutcome, EncoderConfig, ScreenCapturer, ScreenSource, ScreenVideoEncoder,
+    CaptureConfig, CodecRuntimeStatus, EncoderInfo, EncoderPreference, H264EncoderConfig,
+    ScreenCapturer, ScreenEncoder, ScreenEncoderConfig, ScreenSource, codec_runtime_status,
     compute_scaled_dimensions, list_screen_sources, open_screen_capturer,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{RwLock, broadcast, mpsc};
 use tokio::task::JoinHandle;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
-use super::{ClientController, ClientSnapshot, ControllerEvent, ControllerState};
+use super::{ClientController, ClientSnapshot, ControllerEvent};
 use crate::ClientError;
-use crate::session::ClientSession;
 use crate::settings::ClientSettings;
+use crate::video::sender::{SharePipelineParams, spawn_share_pipeline};
+use crate::video::{SharePipeline, VideoPull, VideoPullMode, VideoSinkHub};
 
-/// A single dirty JPEG tile delivered to the UI `<canvas>` renderer.
+/// Result of probing every H.264 encoder on this machine (Settings -> Screen Share).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VideoTileView {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-    pub data_base64: String,
+pub struct VideoCodecStatus {
+    pub runtime: CodecRuntimeStatus,
+    pub encoders: Vec<EncoderProbe>,
 }
 
-/// Decoded-frame-ready screen share update pushed to the UI or headless test subscriber.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VideoFrameView {
-    pub sender_session_id: SessionId,
-    pub seq: u32,
-    pub width: u16,
-    pub height: u16,
-    pub codec: VideoCodec,
-    pub is_keyframe: bool,
-    pub local_preview: bool,
-    pub timestamp_ms: u32,
-    pub data_base64: Option<String>,
-    pub tiles: Vec<VideoTileView>,
-}
-
-pub fn video_frame_to_view(
-    frame: &VideoFrame,
-    local_preview: bool,
-) -> Result<VideoFrameView, ClientError> {
-    let is_keyframe = frame.flags.contains(VideoFlags::KEYFRAME);
-    let (data_base64, tiles) = match frame.codec {
-        VideoCodec::Jpeg => (Some(BASE64_STANDARD.encode(&frame.payload)), Vec::new()),
-        VideoCodec::JpegTiles => {
-            let decoded = decode_jpeg_tiles(frame.payload.clone(), frame.width, frame.height)?;
-            let tile_views = decoded
-                .into_iter()
-                .map(|t| VideoTileView {
-                    x: t.x,
-                    y: t.y,
-                    width: t.width,
-                    height: t.height,
-                    data_base64: BASE64_STANDARD.encode(&t.jpeg_payload),
-                })
-                .collect();
-            (None, tile_views)
-        }
-    };
-
-    Ok(VideoFrameView {
-        sender_session_id: frame.sender_id,
-        seq: frame.seq,
-        width: frame.width,
-        height: frame.height,
-        codec: frame.codec,
-        is_keyframe,
-        local_preview,
-        timestamp_ms: frame.timestamp_ms,
-        data_base64,
-        tiles,
-    })
+pub struct EncoderProbe {
+    pub name: String,
+    pub hardware: bool,
+    pub available: bool,
+    pub error: Option<String>,
 }
 
 pub(super) struct ActiveLocalShare {
     pub info: ScreenShareInfo,
-    pub stop: Arc<AtomicBool>,
-    pub force_keyframe: Arc<AtomicBool>,
-    pub local_preview: Arc<AtomicBool>,
-    pub last_encode_ms_x100: Arc<AtomicU32>,
-    pub frames_sent: Arc<AtomicU64>,
-    capture_thread: Option<thread::JoinHandle<()>>,
-    writer_task: JoinHandle<()>,
+    pipeline: SharePipeline,
+    monitor_task: Option<JoinHandle<()>>,
 }
 
 impl ActiveLocalShare {
     pub fn request_keyframe(&self) {
-        self.force_keyframe.store(true, Ordering::Release);
+        self.pipeline
+            .control
+            .force_keyframe
+            .store(true, Ordering::Release);
     }
 
     pub fn set_local_preview(&self, enabled: bool) {
-        self.local_preview.store(enabled, Ordering::Release);
+        self.pipeline
+            .control
+            .preview
+            .store(enabled, Ordering::Release);
         if enabled {
-            self.force_keyframe.store(true, Ordering::Release);
+            self.request_keyframe();
         }
     }
 
+    pub fn on_uplink_report(&self, queue_delay_ms: u32, watcher_resyncs: u16) {
+        self.pipeline
+            .control
+            .on_uplink_report(queue_delay_ms, watcher_resyncs);
+    }
+
     pub fn last_encode_ms(&self) -> f32 {
-        self.last_encode_ms_x100.load(Ordering::Relaxed) as f32 / 100.0
+        self.pipeline
+            .control
+            .last_encode_ms_x100
+            .load(Ordering::Relaxed) as f32
+            / 100.0
     }
 
     pub fn frames_sent(&self) -> u64 {
-        self.frames_sent.load(Ordering::Relaxed)
+        self.pipeline.control.frames_sent.load(Ordering::Relaxed)
+    }
+
+    pub fn frames_dropped(&self) -> u64 {
+        self.pipeline.control.frames_dropped.load(Ordering::Relaxed)
+    }
+
+    pub fn target_kbps(&self) -> u32 {
+        if self.info.codec == VideoCodec::H264 {
+            self.pipeline.control.target_kbps.load(Ordering::Relaxed)
+        } else {
+            0
+        }
+    }
+
+    pub fn encoder_info(&self) -> Option<EncoderInfo> {
+        self.pipeline.control.encoder_info()
     }
 
     pub fn shutdown(mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.writer_task.abort();
-        // Do not block the async executor waiting on slow portal/OS capture shutdown;
-        // detach the thread after signalling `stop` (dropping its capturer on next iteration).
-        let _ = self.capture_thread.take();
+        if let Some(task) = self.monitor_task.take() {
+            task.abort();
+        }
+        // Signals capture/encode threads to stop; they exit within one capture timeout and
+        // drop their OS capture handles without blocking the async executor.
+        self.pipeline.shutdown();
+    }
+}
+
+fn encoder_config_from_settings(settings: &ClientSettings) -> ScreenEncoderConfig {
+    ScreenEncoderConfig {
+        codec: settings.screen_share_codec,
+        encoder_preference: settings.screen_share_encoder,
+        forced_encoder: Some(settings.screen_share_forced_encoder.clone())
+            .filter(|s| !s.trim().is_empty()),
+        max_width: settings.screen_share_max_width,
+        max_height: settings.screen_share_max_height,
+        fps: settings.screen_share_fps,
+        bitrate_kbps: settings.screen_share_bitrate_kbps,
+        keyframe_interval_secs: settings.screen_share_keyframe_interval_secs,
+        low_latency: settings.screen_share_low_latency,
+        jpeg_quality: settings.screen_share_jpeg_quality,
+        tile_delta: settings.screen_share_tile_delta,
     }
 }
 
@@ -131,6 +128,69 @@ impl ClientController {
         tokio::task::spawn_blocking(list_screen_sources)
             .await
             .unwrap_or_default()
+    }
+
+    /// The receive-side sink hub (pulled by the desktop UI's video renderer).
+    #[must_use]
+    pub fn video_hub(&self) -> Arc<VideoSinkHub> {
+        Arc::clone(&self.video_hub)
+    }
+
+    /// Wait for the next frames/picture of `presenter` (see [`VideoPull::to_bytes`]).
+    pub async fn pull_video(
+        &self,
+        presenter: SessionId,
+        mode: VideoPullMode,
+        after_counter: u64,
+        timeout: Duration,
+    ) -> VideoPull {
+        self.video_hub
+            .pull(presenter, mode, after_counter, timeout)
+            .await
+    }
+
+    /// Ask a presenter for a fresh keyframe (e.g. after a UI-side decoder error).
+    pub fn request_video_keyframe(&self, presenter: SessionId) {
+        self.video_hub.request_keyframe(presenter);
+    }
+
+    /// FFmpeg runtime state plus a live probe of every candidate H.264 encoder.
+    pub async fn video_codec_status(&self) -> VideoCodecStatus {
+        tokio::task::spawn_blocking(|| {
+            let runtime = codec_runtime_status();
+            let mut encoders = Vec::new();
+            if runtime.loaded {
+                let probe_cfg = H264EncoderConfig {
+                    width: 640,
+                    height: 360,
+                    fps: 30,
+                    bitrate_kbps: 2_000,
+                    max_bitrate_kbps: 2_000,
+                    keyframe_interval: 300,
+                    low_latency: true,
+                };
+                for name in encoder_candidates(EncoderPreference::Auto, None) {
+                    let result = open_best_encoder(std::slice::from_ref(&name), &probe_cfg);
+                    encoders.push(EncoderProbe {
+                        hardware: mumina_video::hw::is_hardware_encoder(&name),
+                        available: result.is_ok(),
+                        error: result.err().map(|(e, _)| e.to_string()),
+                        name,
+                    });
+                }
+            }
+            VideoCodecStatus { runtime, encoders }
+        })
+        .await
+        .unwrap_or_else(|e| VideoCodecStatus {
+            runtime: CodecRuntimeStatus {
+                compiled: false,
+                loaded: false,
+                ffmpeg_version: None,
+                error: Some(format!("codec probe panicked: {e}")),
+            },
+            encoders: Vec::new(),
+        })
     }
 
     /// Start sharing the requested OS screen source (or default/primary monitor when `None`).
@@ -176,70 +236,89 @@ impl ClientController {
         {
             let mut guard = self.state.write().await;
             guard.stop_local_screen_share();
+            self.video_hub.close_sink(session.session_id());
             guard.screen_share_error = None;
+            guard.screen_share_notice = None;
         }
 
         let src_info = capturer.source_info();
         let source_name = override_source_name
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| src_info.name.clone());
-        let (width, height) = if src_info.width > 0 && src_info.height > 0 {
-            compute_scaled_dimensions(
-                src_info.width,
-                src_info.height,
-                settings.screen_share_max_width,
-                settings.screen_share_max_height,
-            )
+        let (src_w, src_h) = if src_info.width > 0 && src_info.height > 0 {
+            (src_info.width, src_info.height)
         } else {
             (
-                settings.screen_share_max_width,
-                settings.screen_share_max_height,
+                u32::from(settings.screen_share_max_width),
+                u32::from(settings.screen_share_max_height),
             )
         };
-        let codec = if settings.screen_share_tile_delta {
-            VideoCodec::JpegTiles
+
+        // Encoder probing touches GPU drivers (and may take ~100 ms): keep it off the runtime.
+        let mut enc_cfg = encoder_config_from_settings(&settings);
+        let probe_cfg = enc_cfg.clone();
+        let encoder =
+            tokio::task::spawn_blocking(move || ScreenEncoder::open(&probe_cfg, src_w, src_h))
+                .await
+                .map_err(|e| ClientError::InvalidInput(format!("encoder init panicked: {e}")))?;
+        let enc_info = encoder.info();
+        if enc_info.codec != VideoCodec::H264 {
+            // The pure-Rust JPEG codec cannot sustain gameplay frame rates.
+            enc_cfg.fps = enc_cfg.fps.min(30);
+        }
+        let (width, height) = compute_scaled_dimensions(
+            src_w,
+            src_h,
+            settings.screen_share_max_width,
+            settings.screen_share_max_height,
+        );
+        let bitrate_kbps = if enc_info.codec == VideoCodec::H264 {
+            enc_cfg.bitrate_kbps
         } else {
-            VideoCodec::Jpeg
+            0
         };
 
-        session
-            .start_screen_share(
-                width,
-                height,
-                settings.screen_share_fps,
-                codec,
-                source_name.clone(),
-            )
-            .await?;
-
-        let video_sender = session.open_video_track_sender().await?;
         let share_info = ScreenShareInfo {
             session_id: session.session_id(),
             channel_id,
-            codec,
+            codec: enc_info.codec,
             width,
             height,
-            fps: settings.screen_share_fps,
-            source_name,
+            fps: enc_cfg.fps,
+            source_name: source_name.clone(),
             watcher_count: 0,
+            encoder_name: enc_info.encoder_name.clone(),
+            bitrate_kbps,
         };
+        session.start_screen_share(&share_info).await?;
+        let video_sender = session.open_video_track_sender().await?;
 
-        let active = spawn_local_share_pipeline(
+        let mut pipeline = spawn_share_pipeline(SharePipelineParams {
             capturer,
-            share_info,
-            Arc::clone(&session),
+            encoder,
+            encoder_config: enc_cfg.clone(),
+            channel_id,
+            local_session_id: session.session_id(),
+            session: Arc::clone(&session),
             video_sender,
-            &settings,
-            Arc::clone(&self.state),
-            self.events_tx.clone(),
-            self.video_events_tx.clone(),
-        )?;
+            hub: Arc::clone(&self.video_hub),
+            adaptive_bitrate: settings.screen_share_adaptive_bitrate,
+        })?;
+        let monitor_task = self.spawn_share_monitor(&mut pipeline, share_info.clone());
 
+        let notice = enc_info.fallback_reason.as_ref().map(|reason| {
+            format!("Hardware/software H.264 unavailable, sharing with the JPEG fallback codec ({reason})")
+        });
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.local_share = Some(active);
+            guard.local_share = Some(ActiveLocalShare {
+                info: share_info,
+                pipeline,
+                monitor_task: Some(monitor_task),
+            });
             guard.local_video_preview = false;
             guard.screen_share_error = None;
+            guard.screen_share_notice = notice;
             guard.build_snapshot().await
         };
 
@@ -250,10 +329,90 @@ impl ClientController {
             channel_id,
             width,
             height,
-            fps = settings.screen_share_fps,
+            fps = enc_cfg.fps,
+            codec = ?enc_info.codec,
+            encoder = %enc_info.encoder_name,
+            hardware = enc_info.hardware,
             "started screen sharing"
         );
         Ok(snapshot)
+    }
+
+    /// Re-announce codec fallbacks and clean up when the pipeline ends on its own.
+    fn spawn_share_monitor(
+        &self,
+        pipeline: &mut SharePipeline,
+        mut info: ScreenShareInfo,
+    ) -> JoinHandle<()> {
+        let mut info_rx = pipeline.info_rx.take();
+        let ended_rx = pipeline.ended_rx.take();
+        let state = Arc::clone(&self.state);
+        let events_tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            let ended = async {
+                if let Some(rx) = ended_rx {
+                    let _ = rx.await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::pin!(ended);
+            loop {
+                let update = async {
+                    match info_rx.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = &mut ended => break,
+                    maybe = update => {
+                        let Some(enc) = maybe else {
+                            info_rx = None;
+                            continue;
+                        };
+                        info.codec = enc.codec;
+                        info.encoder_name.clone_from(&enc.encoder_name);
+                        info.bitrate_kbps = 0;
+                        info.fps = info.fps.min(30);
+                        let session = state.read().await.session.clone();
+                        if let Some(sess) = session {
+                            let _ = sess.start_screen_share(&info).await;
+                        }
+                        let snap = {
+                            let mut guard = state.write().await;
+                            if let Some(local) = guard.local_share.as_mut() {
+                                local.info = info.clone();
+                            }
+                            guard.screen_share_notice = enc.fallback_reason.clone();
+                            guard.build_snapshot().await
+                        };
+                        let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                }
+            }
+
+            // Capture ended (e.g. user closed the Wayland portal) or the uplink died.
+            let (session, snap) = {
+                let mut guard = state.write().await;
+                let session = guard.session.clone();
+                if let Some(local) = guard.local_share.take() {
+                    // Our own task is the monitor; dropping the handle must not abort us.
+                    let mut local = local;
+                    local.monitor_task = None;
+                    local.shutdown();
+                }
+                guard.local_video_preview = false;
+                guard.screen_share_error =
+                    Some("Screen sharing stopped: the capture source ended".to_string());
+                (session, guard.build_snapshot().await)
+            };
+            if let Some(sess) = session {
+                let _ = sess.stop_screen_share().await;
+            }
+            let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+            warn!("screen share pipeline ended unexpectedly");
+        })
     }
 
     /// Stop the local screen share if active.
@@ -263,39 +422,62 @@ impl ClientController {
             let had = guard.stop_local_screen_share();
             (guard.session.clone(), had)
         };
+        if let Some(sess) = &session_opt {
+            self.video_hub.close_sink(sess.session_id());
+        }
 
         if had_share && let Some(sess) = session_opt {
             let _ = sess.stop_screen_share().await;
         }
 
-        let snapshot = self.state.read().await.build_snapshot().await;
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            guard.screen_share_notice = None;
+            guard.build_snapshot().await
+        };
         let _ = self
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         Ok(snapshot)
     }
 
-    /// Subscribe to watch another peer's active screen share (or `None` to stop watching).
+    /// Start (`watch = true`) or stop watching one presenter. Any number of presenters can be
+    /// watched at once; each has its own server stream and receive sink.
     pub async fn watch_screen_share(
         &self,
-        presenter_session_id: Option<SessionId>,
+        presenter_session_id: SessionId,
+        watch: bool,
     ) -> Result<ClientSnapshot, ClientError> {
         let session = {
             let guard = self.state.read().await;
             guard.session.clone().ok_or(ClientError::NotConnected)?
         };
 
-        if presenter_session_id == Some(session.session_id()) {
+        if presenter_session_id == session.session_id() {
             return Err(ClientError::InvalidInput(
                 "cannot watch your own screen share; use local preview instead".into(),
             ));
         }
 
-        session.watch_screen_share(presenter_session_id).await?;
+        if watch {
+            // Open the sink first so the very first keyframe is never missed.
+            self.video_hub.open_sink(presenter_session_id, false);
+        }
+        let sent = session
+            .watch_screen_share(presenter_session_id, watch)
+            .await;
+        if !watch || sent.is_err() {
+            self.video_hub.close_sink(presenter_session_id);
+        }
+        sent?;
 
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.watching_session_id = presenter_session_id;
+            if watch {
+                guard.watching.insert(presenter_session_id);
+            } else {
+                guard.watching.remove(&presenter_session_id);
+            }
             guard.build_snapshot().await
         };
 
@@ -305,11 +487,18 @@ impl ClientController {
         Ok(snapshot)
     }
 
-    /// Toggle emitting local preview frames to the UI while sharing our own screen.
+    /// Toggle the decoded local preview of our own outgoing screen share.
     pub async fn set_local_video_preview(&self, enabled: bool) -> ClientSnapshot {
         let snapshot = {
             let mut guard = self.state.write().await;
             guard.local_video_preview = enabled && guard.local_share.is_some();
+            if let Some(sess) = &guard.session {
+                if guard.local_video_preview {
+                    self.video_hub.open_sink(sess.session_id(), true);
+                } else {
+                    self.video_hub.close_sink(sess.session_id());
+                }
+            }
             if let Some(share) = &guard.local_share {
                 share.set_local_preview(guard.local_video_preview);
             }
@@ -320,139 +509,4 @@ impl ClientController {
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         snapshot
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_local_share_pipeline(
-    mut capturer: Box<dyn ScreenCapturer>,
-    info: ScreenShareInfo,
-    session: Arc<ClientSession>,
-    mut video_sender: crate::session::VideoTrackSender,
-    settings: &ClientSettings,
-    state: Arc<RwLock<ControllerState>>,
-    events_tx: broadcast::Sender<ControllerEvent>,
-    video_events_tx: broadcast::Sender<VideoFrameView>,
-) -> Result<ActiveLocalShare, ClientError> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let force_keyframe = Arc::new(AtomicBool::new(true));
-    let local_preview = Arc::new(AtomicBool::new(false));
-    let last_encode_ms_x100 = Arc::new(AtomicU32::new(0));
-    let frames_sent = Arc::new(AtomicU64::new(0));
-
-    let (frame_tx, mut frame_rx) = mpsc::channel::<VideoFrame>(3);
-    let stop_writer = Arc::clone(&stop);
-    let writer_state = Arc::clone(&state);
-    let writer_events = events_tx.clone();
-    let writer_session = Arc::clone(&session);
-    let writer_frames = Arc::clone(&frames_sent);
-    let writer_task = tokio::spawn(async move {
-        while let Some(frame) = frame_rx.recv().await {
-            if stop_writer.load(Ordering::Acquire) {
-                break;
-            }
-            if let Err(err) = video_sender.send_frame(&frame).await {
-                debug!(error = %err, "video track writer stopped");
-                break;
-            }
-            writer_frames.fetch_add(1, Ordering::Relaxed);
-        }
-        video_sender.finish();
-
-        // If the capture loop ended unexpectedly (e.g. user closed Wayland portal), notify peers.
-        if !stop_writer.load(Ordering::Acquire) {
-            let _ = writer_session.stop_screen_share().await;
-            let snap = {
-                let mut guard = writer_state.write().await;
-                guard.local_share = None;
-                guard.local_video_preview = false;
-                guard.build_snapshot().await
-            };
-            let _ = writer_events.send(ControllerEvent::StateChanged(Box::new(snap)));
-        }
-    });
-
-    let enc_cfg = EncoderConfig {
-        max_width: settings.screen_share_max_width,
-        max_height: settings.screen_share_max_height,
-        jpeg_quality: settings.screen_share_jpeg_quality,
-        keyframe_interval: u32::from(settings.screen_share_fps.clamp(1, 60)) * 5,
-        tile_delta_enabled: settings.screen_share_tile_delta,
-    };
-    let channel_id = info.channel_id;
-    let local_session_id = session.session_id();
-    let frame_interval =
-        Duration::from_millis((1000 / u64::from(settings.screen_share_fps.clamp(1, 60))).max(1));
-
-    let t_stop = Arc::clone(&stop);
-    let t_force_kf = Arc::clone(&force_keyframe);
-    let t_preview = Arc::clone(&local_preview);
-    let t_enc_ms = Arc::clone(&last_encode_ms_x100);
-    let t_video_tx = video_events_tx;
-
-    let capture_thread = thread::Builder::new()
-        .name("mumina-screen-cap".to_string())
-        .spawn(move || {
-            let mut encoder = ScreenVideoEncoder::new(enc_cfg);
-            let started = Instant::now();
-            while !t_stop.load(Ordering::Acquire) {
-                let loop_start = Instant::now();
-                let captured = match capturer.next_frame(Duration::from_millis(250)) {
-                    Ok(Some(frame)) => frame,
-                    Ok(None) => continue,
-                    Err(err) => {
-                        if !t_stop.load(Ordering::Acquire) {
-                            warn!(error = %err, "screen capture thread terminated");
-                        }
-                        break;
-                    }
-                };
-
-                let want_kf = t_force_kf.swap(false, Ordering::AcqRel);
-                let ts_ms = started.elapsed().as_millis() as u32;
-                match encoder.encode_frame(&captured, channel_id, ts_ms, want_kf) {
-                    Ok(EncodeOutcome::Frame(mut frame)) => {
-                        frame.sender_id = local_session_id;
-                        let enc_ms = encoder.stats().last_encode_ms;
-                        t_enc_ms.store((enc_ms * 100.0).round() as u32, Ordering::Relaxed);
-
-                        if t_preview.load(Ordering::Relaxed)
-                            && let Ok(view) = video_frame_to_view(&frame, true)
-                        {
-                            let _ = t_video_tx.send(view);
-                        }
-
-                        match frame_tx.try_send(frame) {
-                            Ok(()) => {}
-                            Err(mpsc::error::TrySendError::Full(_)) => {
-                                // Network backpressure: drop this frame and request a fresh keyframe next time.
-                                t_force_kf.store(true, Ordering::Release);
-                            }
-                            Err(mpsc::error::TrySendError::Closed(_)) => break,
-                        }
-                    }
-                    Ok(EncodeOutcome::Unchanged) => {}
-                    Err(err) => {
-                        warn!(error = %err, "video frame encode failed");
-                    }
-                }
-
-                let elapsed = loop_start.elapsed();
-                if elapsed < frame_interval && !t_stop.load(Ordering::Acquire) {
-                    let sleep_for = (frame_interval - elapsed).min(Duration::from_millis(50));
-                    thread::sleep(sleep_for);
-                }
-            }
-        })
-        .map_err(|e| ClientError::InvalidInput(format!("failed to spawn capture thread: {e}")))?;
-
-    Ok(ActiveLocalShare {
-        info,
-        stop,
-        force_keyframe,
-        local_preview,
-        last_encode_ms_x100,
-        frames_sent,
-        capture_thread: Some(capture_thread),
-        writer_task,
-    })
 }
