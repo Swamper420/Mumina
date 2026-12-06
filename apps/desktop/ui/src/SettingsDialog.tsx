@@ -1,0 +1,796 @@
+import { useState } from "react";
+import type {
+  AudioDeviceInventory,
+  ClientSettings,
+  DenoiserBackend,
+  DenoiserStatus,
+  LinuxHotkeyMode,
+  OpusFrameDurationMs,
+  VoiceActivationMode,
+} from "./types";
+
+type SettingsTab =
+  | "general"
+  | "audio_basic"
+  | "audio_io"
+  | "dpdfnet"
+  | "vad_ptt"
+  | "opus_jitter"
+  | "network"
+  | "identity"
+  | "diagnostics";
+
+interface SettingsDialogProps {
+  initialSettings: ClientSettings;
+  devices: AudioDeviceInventory;
+  identityFingerprint: string;
+  denoiserStatus: DenoiserStatus;
+  onRefreshDevices: () => Promise<void>;
+  onSave: (next: ClientSettings) => Promise<void>;
+  onClose: () => void;
+}
+
+export function SettingsDialog({
+  initialSettings,
+  devices,
+  identityFingerprint,
+  denoiserStatus,
+  onRefreshDevices,
+  onSave,
+  onClose,
+}: SettingsDialogProps) {
+  const [draft, setDraft] = useState<ClientSettings>(initialSettings);
+  const [tab, setTab] = useState<SettingsTab>("general");
+  const [saving, setSaving] = useState(false);
+
+  const setField = <K extends keyof ClientSettings>(
+    key: K,
+    value: ClientSettings[K]
+  ) => {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleToggleAdvanced = (enabled: boolean) => {
+    setField("advanced_mode", enabled);
+    if (!enabled && tab !== "general" && tab !== "audio_basic") {
+      setTab("general");
+    }
+  };
+
+  const handleApply = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Mumina Settings">
+      <div className="aero-dialog">
+        <div className="aero-dialog-titlebar">
+          <span>Settings — {draft.advanced_mode ? "Advanced Mode" : "Basic Mode"}</span>
+          <button type="button" className="aero-btn" onClick={onClose}>
+            X
+          </button>
+        </div>
+
+        <div className="aero-dialog-body">
+          <nav className="settings-nav" aria-label="Settings categories">
+            <button
+              type="button"
+              className={`settings-tab ${tab === "general" ? "is-selected" : ""}`}
+              onClick={() => setTab("general")}
+            >
+              General &amp; Servers
+            </button>
+            <button
+              type="button"
+              className={`settings-tab ${tab === "audio_basic" ? "is-selected" : ""}`}
+              onClick={() => setTab("audio_basic")}
+            >
+              Audio &amp; Voice
+            </button>
+
+            {draft.advanced_mode && (
+              <>
+                <div className="settings-tab-divider">Advanced</div>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "audio_io" ? "is-selected" : ""}`}
+                  onClick={() => setTab("audio_io")}
+                >
+                  Audio I/O &amp; DSP
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "dpdfnet" ? "is-selected" : ""}`}
+                  onClick={() => setTab("dpdfnet")}
+                >
+                  DPDFNet Denoiser
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "vad_ptt" ? "is-selected" : ""}`}
+                  onClick={() => setTab("vad_ptt")}
+                >
+                  VAD &amp; PTT Timing
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "opus_jitter" ? "is-selected" : ""}`}
+                  onClick={() => setTab("opus_jitter")}
+                >
+                  Opus &amp; Jitter Buffer
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "network" ? "is-selected" : ""}`}
+                  onClick={() => setTab("network")}
+                >
+                  Network &amp; QUIC
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "identity" ? "is-selected" : ""}`}
+                  onClick={() => setTab("identity")}
+                >
+                  Identity &amp; TOFU
+                </button>
+                <button
+                  type="button"
+                  className={`settings-tab ${tab === "diagnostics" ? "is-selected" : ""}`}
+                  onClick={() => setTab("diagnostics")}
+                >
+                  Diagnostics &amp; Logs
+                </button>
+              </>
+            )}
+          </nav>
+
+          <section className="settings-content">
+            {tab === "general" && (
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Profile &amp; Notifications</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="nickname">
+                      Display Nickname
+                    </label>
+                    <input
+                      id="nickname"
+                      className="aero-input"
+                      value={draft.nickname}
+                      maxLength={32}
+                      onChange={(e) => setField("nickname", e.target.value)}
+                    />
+                    <span className="field-label">Desktop Notifications</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.desktop_notifications}
+                        onChange={(e) => setField("desktop_notifications", e.target.checked)}
+                      />
+                      Show desktop notifications for new messages
+                    </label>
+                    <span className="field-label">Sound Cues</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.sound_cues}
+                        onChange={(e) => setField("sound_cues", e.target.checked)}
+                      />
+                      Play join/leave and PTT audio cues
+                    </label>
+                  </div>
+                </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Saved Server Bookmarks</h3>
+                  {draft.bookmarks.map((bm) => (
+                    <div key={bm.id} className="field-inline" style={{ marginBottom: 4 }}>
+                      <strong>{bm.label}</strong>
+                      <span className="mono">
+                        {bm.host}:{bm.port}
+                      </span>
+                      <span style={{ color: "var(--text-muted)" }}>
+                        {bm.pinned_fingerprint ? "TOFU pinned" : "Unpinned"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {tab === "audio_basic" && (
+              <>
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Audio Devices</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="in-dev">
+                      Microphone Input
+                    </label>
+                    <div className="field-inline">
+                      <select
+                        id="in-dev"
+                        className="aero-select"
+                        style={{ flex: 1 }}
+                        value={draft.input_device_id ?? ""}
+                        onChange={(e) => setField("input_device_id", e.target.value || null)}
+                      >
+                        <option value="">System Default</option>
+                        {devices.inputs.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                            {d.is_default ? " (Default)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" className="aero-btn" onClick={() => void onRefreshDevices()}>
+                        Refresh
+                      </button>
+                    </div>
+
+                    <label className="field-label" htmlFor="out-dev">
+                      Speaker / Headset Output
+                    </label>
+                    <select
+                      id="out-dev"
+                      className="aero-select"
+                      value={draft.output_device_id ?? ""}
+                      onChange={(e) => setField("output_device_id", e.target.value || null)}
+                    >
+                      <option value="">System Default</option>
+                      {devices.outputs.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                          {d.is_default ? " (Default)" : ""}
+                        </option>
+                      ))}
+                    </select>
+
+                    <label className="field-label" htmlFor="in-vol">
+                      Input Gain ({draft.input_volume_pct}%)
+                    </label>
+                    <input
+                      id="in-vol"
+                      type="range"
+                      min={0}
+                      max={200}
+                      value={draft.input_volume_pct}
+                      onChange={(e) => setField("input_volume_pct", Number(e.target.value))}
+                    />
+
+                    <label className="field-label" htmlFor="out-vol">
+                      Output Volume ({draft.output_volume_pct}%)
+                    </label>
+                    <input
+                      id="out-vol"
+                      type="range"
+                      min={0}
+                      max={200}
+                      value={draft.output_volume_pct}
+                      onChange={(e) => setField("output_volume_pct", Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Voice Transmission &amp; Denoising</h3>
+                  <div className="field-grid">
+                    <label className="field-label" htmlFor="voice-mode">
+                      Activation Mode
+                    </label>
+                    <select
+                      id="voice-mode"
+                      className="aero-select"
+                      value={draft.voice_mode}
+                      onChange={(e) =>
+                        setField("voice_mode", e.target.value as VoiceActivationMode)
+                      }
+                    >
+                      <option value="push_to_talk">Push-to-Talk (PTT)</option>
+                      <option value="voice_activity">Voice Activity (VAD)</option>
+                    </select>
+
+                    {draft.voice_mode === "push_to_talk" ? (
+                      <>
+                        <label className="field-label" htmlFor="ptt-key">
+                          PTT Keybind
+                        </label>
+                        <input
+                          id="ptt-key"
+                          className="aero-input mono"
+                          value={draft.ptt_hotkey}
+                          onChange={(e) => setField("ptt_hotkey", e.target.value)}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <label className="field-label" htmlFor="vad-sens">
+                          VAD Sensitivity ({draft.vad_sensitivity_db} dBFS)
+                        </label>
+                        <input
+                          id="vad-sens"
+                          type="range"
+                          min={-65}
+                          max={-10}
+                          value={draft.vad_sensitivity_db}
+                          onChange={(e) => setField("vad_sensitivity_db", Number(e.target.value))}
+                        />
+                      </>
+                    )}
+
+                    <span className="field-label">Noise Cancellation</span>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={draft.noise_suppression_enabled}
+                        onChange={(e) => setField("noise_suppression_enabled", e.target.checked)}
+                      />
+                      Enable client-side DPDFNet noise suppression
+                    </label>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {tab === "audio_io" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">Low-Level Audio I/O &amp; Pre-Processing</h3>
+                <div className="field-grid">
+                  <label className="field-label" htmlFor="sr">
+                    Preferred Sample Rate (Hz)
+                  </label>
+                  <select
+                    id="sr"
+                    className="aero-select"
+                    value={draft.preferred_sample_rate_hz}
+                    onChange={(e) => setField("preferred_sample_rate_hz", Number(e.target.value))}
+                  >
+                    <option value={48000}>48000 Hz (Native Opus / DPDFNet)</option>
+                    <option value={44100}>44100 Hz (Resampled)</option>
+                  </select>
+
+                  <label className="field-label" htmlFor="buf-ms">
+                    Device Buffer Target (ms)
+                  </label>
+                  <input
+                    id="buf-ms"
+                    type="number"
+                    className="aero-input"
+                    min={5}
+                    max={60}
+                    value={draft.audio_buffer_ms}
+                    onChange={(e) => setField("audio_buffer_ms", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="hpf">
+                    High-Pass Filter Cutoff (Hz)
+                  </label>
+                  <input
+                    id="hpf"
+                    type="number"
+                    className="aero-input"
+                    min={0}
+                    max={300}
+                    value={draft.high_pass_filter_hz}
+                    onChange={(e) => setField("high_pass_filter_hz", Number(e.target.value))}
+                  />
+
+                  <span className="field-label">WASAPI Exclusive (Windows)</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.wasapi_exclusive_mode}
+                      onChange={(e) => setField("wasapi_exclusive_mode", e.target.checked)}
+                    />
+                    Request exclusive low-latency audio stream
+                  </label>
+
+                  <span className="field-label">Output Soft Limiter</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.soft_limiter_enabled}
+                      onChange={(e) => setField("soft_limiter_enabled", e.target.checked)}
+                    />
+                    Prevent clipping when multiple peers speak simultaneously
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {tab === "dpdfnet" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">Client-Side DPDFNet Configuration</h3>
+                <div className="field-grid">
+                  <span className="field-label">Runtime Status</span>
+                  <span className="mono">
+                    {denoiserStatus.kind === "bypassed" && "Bypassed"}
+                    {denoiserStatus.kind === "dpdf_net_active" &&
+                      `Active (${denoiserStatus.model})`}
+                    {denoiserStatus.kind === "model_missing" &&
+                      `Model weights not installed (${denoiserStatus.expected_path})`}
+                  </span>
+
+                  <label className="field-label" htmlFor="dn-backend">
+                    Denoiser Backend
+                  </label>
+                  <select
+                    id="dn-backend"
+                    className="aero-select"
+                    value={draft.denoiser_backend}
+                    onChange={(e) =>
+                      setField("denoiser_backend", e.target.value as DenoiserBackend)
+                    }
+                  >
+                    <option value="dpdf_net">DPDFNet (fast-dpdfnet / ONNX)</option>
+                    <option value="bypass">Bypass (Raw Microphone)</option>
+                  </select>
+
+                  <label className="field-label" htmlFor="dn-model">
+                    Model Variant
+                  </label>
+                  <select
+                    id="dn-model"
+                    className="aero-select"
+                    value={draft.dpdfnet_model}
+                    onChange={(e) => setField("dpdfnet_model", e.target.value)}
+                  >
+                    <option value="dpdfnet2_48khz_hr">dpdfnet2_48khz_hr (Default, fast)</option>
+                    <option value="dpdfnet8_48khz_hr">dpdfnet8_48khz_hr (Heavy, max quality)</option>
+                  </select>
+
+                  <label className="field-label" htmlFor="dn-atten">
+                    Attenuation Limit (dB)
+                  </label>
+                  <input
+                    id="dn-atten"
+                    type="number"
+                    className="aero-input"
+                    min={6}
+                    max={100}
+                    value={draft.dpdfnet_attenuation_limit_db}
+                    onChange={(e) =>
+                      setField("dpdfnet_attenuation_limit_db", Number(e.target.value))
+                    }
+                  />
+
+                  <label className="field-label" htmlFor="dn-wet">
+                    Wet / Dry Mix ({draft.dpdfnet_wet_mix_pct}%)
+                  </label>
+                  <input
+                    id="dn-wet"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draft.dpdfnet_wet_mix_pct}
+                    onChange={(e) => setField("dpdfnet_wet_mix_pct", Number(e.target.value))}
+                  />
+                </div>
+              </div>
+            )}
+
+            {tab === "vad_ptt" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">VAD Hysteresis &amp; Global Hotkeys</h3>
+                <div className="field-grid">
+                  <label className="field-label" htmlFor="vad-open">
+                    VAD Open Threshold (dBFS)
+                  </label>
+                  <input
+                    id="vad-open"
+                    type="number"
+                    className="aero-input"
+                    min={-80}
+                    max={0}
+                    value={draft.vad_open_threshold_db}
+                    onChange={(e) => setField("vad_open_threshold_db", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="vad-close">
+                    VAD Close Threshold (dBFS)
+                  </label>
+                  <input
+                    id="vad-close"
+                    type="number"
+                    className="aero-input"
+                    min={-80}
+                    max={0}
+                    value={draft.vad_close_threshold_db}
+                    onChange={(e) => setField("vad_close_threshold_db", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="vad-hold">
+                    VAD Hold Time (ms)
+                  </label>
+                  <input
+                    id="vad-hold"
+                    type="number"
+                    className="aero-input"
+                    min={0}
+                    max={2000}
+                    value={draft.vad_hold_ms}
+                    onChange={(e) => setField("vad_hold_ms", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="vad-rel">
+                    VAD Release Ramp (ms)
+                  </label>
+                  <input
+                    id="vad-rel"
+                    type="number"
+                    className="aero-input"
+                    min={0}
+                    max={500}
+                    value={draft.vad_release_ms}
+                    onChange={(e) => setField("vad_release_ms", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="ptt-rel">
+                    PTT Release Delay (ms)
+                  </label>
+                  <input
+                    id="ptt-rel"
+                    type="number"
+                    className="aero-input"
+                    min={0}
+                    max={1000}
+                    value={draft.ptt_release_delay_ms}
+                    onChange={(e) => setField("ptt_release_delay_ms", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="linux-hk">
+                    Linux Global Hotkey Backend
+                  </label>
+                  <select
+                    id="linux-hk"
+                    className="aero-select"
+                    value={draft.linux_hotkey_mode}
+                    onChange={(e) =>
+                      setField("linux_hotkey_mode", e.target.value as LinuxHotkeyMode)
+                    }
+                  >
+                    <option value="auto">Auto-detect (Wayland Portal / X11)</option>
+                    <option value="wayland_portal">xdg-desktop-portal GlobalShortcuts</option>
+                    <option value="x11">X11 (XInput2)</option>
+                    <option value="evdev">evdev (requires input group)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {tab === "opus_jitter" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">Opus Codec &amp; Adaptive Jitter Buffer</h3>
+                <div className="field-grid">
+                  <label className="field-label" htmlFor="opus-frame">
+                    Opus Frame Duration
+                  </label>
+                  <select
+                    id="opus-frame"
+                    className="aero-select"
+                    value={draft.opus_frame_duration}
+                    onChange={(e) =>
+                      setField("opus_frame_duration", e.target.value as OpusFrameDurationMs)
+                    }
+                  >
+                    <option value="ms10">10 ms (Lowest latency)</option>
+                    <option value="ms20">20 ms (Default balanced)</option>
+                    <option value="ms40">40 ms (Lossy links)</option>
+                  </select>
+
+                  <label className="field-label" htmlFor="opus-br">
+                    Bitrate ({draft.opus_bitrate_kbps} kbps)
+                  </label>
+                  <input
+                    id="opus-br"
+                    type="range"
+                    min={16}
+                    max={128}
+                    step={4}
+                    value={draft.opus_bitrate_kbps}
+                    onChange={(e) => setField("opus_bitrate_kbps", Number(e.target.value))}
+                  />
+
+                  <span className="field-label">Variable Bitrate (VBR)</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.opus_vbr}
+                      onChange={(e) => setField("opus_vbr", e.target.checked)}
+                    />
+                    Enable Opus VBR
+                  </label>
+
+                  <span className="field-label">In-Band FEC</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.opus_inband_fec}
+                      onChange={(e) => setField("opus_inband_fec", e.target.checked)}
+                    />
+                    Forward Error Correction for packet loss resilience
+                  </label>
+
+                  <label className="field-label" htmlFor="opus-loss">
+                    Expected Packet Loss (%)
+                  </label>
+                  <input
+                    id="opus-loss"
+                    type="number"
+                    className="aero-input"
+                    min={0}
+                    max={50}
+                    value={draft.opus_expected_packet_loss_pct}
+                    onChange={(e) =>
+                      setField("opus_expected_packet_loss_pct", Number(e.target.value))
+                    }
+                  />
+
+                  <span className="field-label">Discontinuous Tx (DTX)</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.opus_dtx}
+                      onChange={(e) => setField("opus_dtx", e.target.checked)}
+                    />
+                    Suppress silence frames to save bandwidth
+                  </label>
+
+                  <label className="field-label" htmlFor="jb-min">
+                    Jitter Min / Target / Max (ms)
+                  </label>
+                  <div className="field-inline">
+                    <input
+                      id="jb-min"
+                      type="number"
+                      className="aero-input"
+                      style={{ width: 72 }}
+                      value={draft.jitter_min_ms}
+                      onChange={(e) => setField("jitter_min_ms", Number(e.target.value))}
+                    />
+                    <input
+                      type="number"
+                      className="aero-input"
+                      style={{ width: 72 }}
+                      value={draft.jitter_target_ms}
+                      onChange={(e) => setField("jitter_target_ms", Number(e.target.value))}
+                    />
+                    <input
+                      type="number"
+                      className="aero-input"
+                      style={{ width: 72 }}
+                      value={draft.jitter_max_ms}
+                      onChange={(e) => setField("jitter_max_ms", Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "network" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">QUIC Transport &amp; Telemetry</h3>
+                <div className="field-grid">
+                  <label className="field-label" htmlFor="q-ka">
+                    Keepalive Interval (s)
+                  </label>
+                  <input
+                    id="q-ka"
+                    type="number"
+                    className="aero-input"
+                    min={2}
+                    max={60}
+                    value={draft.quic_keepalive_secs}
+                    onChange={(e) => setField("quic_keepalive_secs", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="q-mtu">
+                    Max Datagram Size (bytes)
+                  </label>
+                  <input
+                    id="q-mtu"
+                    type="number"
+                    className="aero-input"
+                    min={512}
+                    max={1450}
+                    value={draft.max_datagram_bytes}
+                    onChange={(e) => setField("max_datagram_bytes", Number(e.target.value))}
+                  />
+
+                  <label className="field-label" htmlFor="q-backoff">
+                    Max Reconnect Backoff (s)
+                  </label>
+                  <input
+                    id="q-backoff"
+                    type="number"
+                    className="aero-input"
+                    min={2}
+                    max={120}
+                    value={draft.reconnect_max_backoff_secs}
+                    onChange={(e) =>
+                      setField("reconnect_max_backoff_secs", Number(e.target.value))
+                    }
+                  />
+
+                  <span className="field-label">Telemetry Overlay</span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={draft.show_telemetry_overlay}
+                      onChange={(e) => setField("show_telemetry_overlay", e.target.checked)}
+                    />
+                    Display live RTT, jitter, packet loss, and bitrate in toolbar
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {tab === "identity" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">Ed25519 Client Identity &amp; TOFU</h3>
+                <div className="field-grid">
+                  <span className="field-label">Public Key Fingerprint</span>
+                  <span className="mono">{identityFingerprint}</span>
+                  <span className="field-label">Key Storage</span>
+                  <span>Stored locally in OS config directory (`identity.key`, 0600)</span>
+                </div>
+              </div>
+            )}
+
+            {tab === "diagnostics" && (
+              <div className="settings-group">
+                <h3 className="settings-group-title">Logging &amp; Diagnostics</h3>
+                <div className="field-grid">
+                  <label className="field-label" htmlFor="log-lvl">
+                    Log Verbosity
+                  </label>
+                  <select
+                    id="log-lvl"
+                    className="aero-select"
+                    value={draft.log_level}
+                    onChange={(e) => setField("log_level", e.target.value)}
+                  >
+                    <option value="error">error</option>
+                    <option value="warn">warn</option>
+                    <option value="info">info</option>
+                    <option value="debug">debug</option>
+                    <option value="trace">trace</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="aero-dialog-footer">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={draft.advanced_mode}
+              onChange={(e) => handleToggleAdvanced(e.target.checked)}
+            />
+            <strong>Advanced Mode</strong> (show DSP, DPDFNet, Opus, QUIC &amp; diagnostics)
+          </label>
+          <div className="aero-toolbar-group">
+            <button type="button" className="aero-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="aero-btn aero-btn-primary"
+              disabled={saving}
+              onClick={() => void handleApply()}
+            >
+              {saving ? "Saving..." : "OK"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

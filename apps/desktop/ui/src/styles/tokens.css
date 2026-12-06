@@ -1,0 +1,68 @@
+/* Windows 7 Aero design tokens — strictly ZERO animations everywhere */
+
+:root {
+  --font-ui: "Segoe UI", Tahoma, "Noto Sans", "Liberation Sans", sans-serif;
+  --font-mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+
+  /* Window & Panel Surfaces */
+  --aero-frame-top: #dce8f6;
+  --aero-frame-mid: #c1d8f0;
+  --aero-frame-bot: #a6c4e4;
+  --aero-surface: #f0f4fa;
+  --aero-panel: #ffffff;
+  --aero-sidebar: #e9eff7;
+  --aero-statusbar: #e1eaf4;
+
+  /* Borders & Specular Highlights */
+  --border-dark: #7a8fa6;
+  --border-control: #707070;
+  --border-accent: #3c7fb1;
+  --border-inset: #828790;
+  --inner-highlight: rgba(255, 255, 255, 0.78);
+
+  /* Text */
+  --text-primary: #16202c;
+  --text-secondary: #49596b;
+  --text-muted: #6c7a89;
+
+  /* Buttons (Classic Win7 Aero gradient) */
+  --btn-bg: linear-gradient(180deg, #f6f8fa 0%, #ebebeb 49%, #dddddd 50%, #cfcfcf 100%);
+  --btn-hover-bg: linear-gradient(180deg, #eaf6fd 0%, #d9f0fc 49%, #bee6fd 50%, #a7d9f5 100%);
+  --btn-active-bg: linear-gradient(180deg, #c2e4f6 0%, #98d1ef 50%, #73bce4 100%);
+  --btn-primary-bg: linear-gradient(180deg, #e5f3fc 0%, #cbe6f9 49%, #9ecff2 50%, #86c0ec 100%);
+
+  /* Toolbar Strip */
+  --toolbar-bg: linear-gradient(180deg, #f3f7fc 0%, #e1ecf8 48%, #d2e2f4 50%, #dce8f6 100%);
+  --titlebar-bg: linear-gradient(180deg, #d7e7f8 0%, #b4d0ee 48%, #9cc0e6 50%, #bad4f0 100%);
+
+  /* Status LEDs */
+  --led-online: #2ea83b;
+  --led-warn: #d89614;
+  --led-offline: #8b96a3;
+  --led-danger: #c6362c;
+}
+
+/* NON-NEGOTIABLE INVARIANT: strictly zero animations or transitions */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  transition: none !important;
+  animation: none !important;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-primary);
+  background: var(--aero-surface);
+  user-select: none;
+}

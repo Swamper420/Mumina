@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "note": "Binary ONNX/DPDFNet weights are never committed to Git. Milestone 3 populates verified SHA-256 checksums and automated download/verification into the OS app data directory.",
+  "models": [
+    {
+      "id": "dpdfnet2_48khz_hr",
+      "description": "Default streaming 48 kHz high-resolution DPDFNet2 model (~2.58M params, 10 ms hop)",
+      "sample_rate_hz": 48000,
+      "hop_samples": 480,
+      "source_repo": "https://github.com/ceva-ip/DPDFNet",
+      "preferred_runtime": "fast-dpdfnet / ort",
+      "sha256": null,
+      "status": "pending_milestone_3"
+    },
+    {
+      "id": "dpdfnet8_48khz_hr",
+      "description": "Higher-capacity streaming 48 kHz DPDFNet8 model (~3.63M params, 10 ms hop)",
+      "sample_rate_hz": 48000,
+      "hop_samples": 480,
+      "source_repo": "https://github.com/ceva-ip/DPDFNet",
+      "preferred_runtime": "fast-dpdfnet / ort",
+      "sha256": null,
+      "status": "pending_milestone_3"
+    }
+  ]
+}

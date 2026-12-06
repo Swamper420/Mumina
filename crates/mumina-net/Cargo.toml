@@ -1,0 +1,18 @@
+[package]
+name = "mumina-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mumina-crypto.workspace = true
+mumina-protocol.workspace = true
+quinn.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

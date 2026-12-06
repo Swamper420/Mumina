@@ -1,0 +1,165 @@
+//! Headless client engine for Mumina.
+//!
+//! All client state, settings persistence, identity management, audio control, and QUIC
+//! session orchestration live here so they can be integration-tested without Tauri/GUI.
+
+pub mod settings;
+
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+use mumina_audio::{AudioDeviceInventory, DenoiserStatus, list_audio_devices};
+use mumina_crypto::IdentityKeypair;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use settings::{
+    ClientSettings, DenoiserBackend, LinuxHotkeyMode, OpusFrameDurationMs, ServerBookmark,
+    VoiceActivationMode,
+};
+
+#[derive(Debug, Error)]
+pub enum ClientError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("TOML parse error: {0}")]
+    TomlDecode(#[from] toml::de::Error),
+    #[error("TOML serialize error: {0}")]
+    TomlEncode(#[from] toml::ser::Error),
+    #[error("crypto error: {0}")]
+    Crypto(#[from] mumina_crypto::CryptoError),
+    #[error("could not resolve OS application config directory")]
+    MissingConfigDir,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ConnectionState {
+    Disconnected,
+    Connecting { server: String },
+    Connected { server: String, rtt_ms: u32 },
+}
+
+/// Typed bootstrap payload returned to the thin UI layer on startup.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientBootstrapState {
+    pub app_version: String,
+    pub identity_fingerprint: String,
+    pub connection: ConnectionState,
+    pub denoiser_status: DenoiserStatus,
+    pub settings: ClientSettings,
+    pub devices: AudioDeviceInventory,
+}
+
+/// Headless Mumina client controller.
+pub struct ClientEngine {
+    config_dir: PathBuf,
+    identity: IdentityKeypair,
+    settings: ClientSettings,
+    connection: ConnectionState,
+}
+
+impl ClientEngine {
+    /// Initialize `ClientEngine` using the OS-standard per-user config directory.
+    pub fn open_default() -> Result<Self, ClientError> {
+        let dirs = ProjectDirs::from("org", "mumina", "Mumina")
+            .ok_or(ClientError::MissingConfigDir)?;
+        Self::open_in_dir(dirs.config_dir())
+    }
+
+    /// Initialize `ClientEngine` rooted in an explicit directory (ideal for headless tests).
+    pub fn open_in_dir(config_dir: &Path) -> Result<Self, ClientError> {
+        let identity = IdentityKeypair::load_or_create(&config_dir.join("identity.key"))?;
+        let settings = ClientSettings::load_or_default(&config_dir.join("settings.toml"))?;
+        Ok(Self {
+            config_dir: config_dir.to_path_buf(),
+            identity,
+            settings,
+            connection: ConnectionState::Disconnected,
+        })
+    }
+
+    #[must_use]
+    pub fn identity_fingerprint(&self) -> String {
+        self.identity.fingerprint()
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &ClientSettings {
+        &self.settings
+    }
+
+    /// Sanitize, store, and persist updated settings.
+    pub fn update_settings(&mut self, mut next: ClientSettings) -> Result<ClientSettings, ClientError> {
+        next.sanitize();
+        next.save(&self.config_dir.join("settings.toml"))?;
+        self.settings = next.clone();
+        Ok(next)
+    }
+
+    /// Explicitly report denoiser availability (never claim DPDFNet is active without loaded weights).
+    #[must_use]
+    pub fn denoiser_status(&self) -> DenoiserStatus {
+        if !self.settings.noise_suppression_enabled
+            || self.settings.denoiser_backend == DenoiserBackend::Bypass
+        {
+            return DenoiserStatus::Bypassed;
+        }
+        let expected = self
+            .config_dir
+            .join("models")
+            .join(format!("{}.onnx", self.settings.dpdfnet_model));
+        DenoiserStatus::ModelMissing {
+            expected_path: expected.display().to_string(),
+        }
+    }
+
+    #[must_use]
+    pub fn bootstrap_state(&self) -> ClientBootstrapState {
+        ClientBootstrapState {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            identity_fingerprint: self.identity.fingerprint(),
+            connection: self.connection.clone(),
+            denoiser_status: self.denoiser_status(),
+            settings: self.settings.clone(),
+            devices: list_audio_devices(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_persists_identity_and_sanitized_settings() {
+        let dir = std::env::temp_dir().join(format!(
+            "mumina-client-core-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut engine = ClientEngine::open_in_dir(&dir).expect("open engine");
+        let fp1 = engine.identity_fingerprint();
+
+        let mut updated = engine.settings().clone();
+        updated.nickname = "  Alice  ".to_string();
+        updated.advanced_mode = true;
+        updated.opus_bitrate_kbps = 999; // should clamp to 128
+        updated.vad_open_threshold_db = -40.0;
+        updated.vad_close_threshold_db = -20.0; // should clamp <= open
+
+        let saved = engine.update_settings(updated).expect("save settings");
+        assert_eq!(saved.nickname, "Alice");
+        assert!(saved.advanced_mode);
+        assert_eq!(saved.opus_bitrate_kbps, 128);
+        assert_eq!(saved.vad_close_threshold_db, -40.0);
+
+        let reopened = ClientEngine::open_in_dir(&dir).expect("reopen engine");
+        assert_eq!(reopened.identity_fingerprint(), fp1);
+        assert_eq!(reopened.settings().nickname, "Alice");
+        assert!(reopened.settings().advanced_mode);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

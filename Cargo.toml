@@ -1,0 +1,71 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mumina-protocol",
+    "crates/mumina-crypto",
+    "crates/mumina-audio",
+    "crates/mumina-net",
+    "crates/mumina-server",
+    "crates/mumina-client-core",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# Internal crates
+mumina-protocol = { path = "crates/mumina-protocol" }
+mumina-crypto = { path = "crates/mumina-crypto" }
+mumina-audio = { path = "crates/mumina-audio" }
+mumina-net = { path = "crates/mumina-net" }
+mumina-client-core = { path = "crates/mumina-client-core" }
+
+# Serialization & bytes
+bytes = "1"
+ciborium = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+# Error handling & logging
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Crypto & TLS
+argon2 = "0.5"
+blake3 = "1"
+chacha20poly1305 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hex = "0.4"
+rand = "0.8"
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+
+# Networking & async
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "fs"] }
+
+# Audio
+cpal = "0.15"
+ringbuf = "0.4"
+
+# CLI, paths & storage
+clap = { version = "4", features = ["derive"] }
+directories = "5"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Tauri
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }

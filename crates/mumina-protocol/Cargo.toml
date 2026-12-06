@@ -1,0 +1,15 @@
+[package]
+name = "mumina-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+ciborium.workspace = true
+serde.workspace = true
+thiserror.workspace = true

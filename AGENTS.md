@@ -175,6 +175,6 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status & Next Milestone
 
-- **Current Milestone:** **Milestone 0 — Repo & Toolchain Boot** (foundation docs & Graphify configured; no crates scaffolded yet).
-- **Next Action:** Scaffold the Cargo workspace (`Cargo.toml` + `crates/*`) and the minimal Tauri v2 Win7 Aero shell (`apps/desktop`), verify `cargo check`, `cargo test`, UI typecheck/build, and refresh `graphify extract . --code-only --cargo`.
+- **Completed:** **Milestone 0 — Repo & Toolchain Boot** (all 6 core crates + Tauri v2 Win7 Aero desktop shell compile cleanly with zero warnings and pass unit tests + UI typecheck/build; Graphify hooks & `--cargo` graph active).
+- **Current Milestone:** **Milestone 1 — Headless Voice Loop** (QUIC SFU server listener, Mumble-style challenge-response auth over `StreamKind::Control`, Opus encode/decode + jitter buffer + mixer in `mumina-audio`, and automated two-client loopback voice integration test).
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

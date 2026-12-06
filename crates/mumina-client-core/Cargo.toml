@@ -1,0 +1,20 @@
+[package]
+name = "mumina-client-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+directories.workspace = true
+mumina-audio.workspace = true
+mumina-crypto.workspace = true
+mumina-net.workspace = true
+mumina-protocol.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
