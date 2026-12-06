@@ -193,7 +193,7 @@ fn every_available_encoder_honours_forced_idr() {
             continue;
         };
         let mut idr_at = Vec::new();
-        for t in 0..20u32 {
+        for t in 0..24u32 {
             let force = t == 10;
             for p in enc.encode(&pattern(640, 360, t), force).expect("encode") {
                 if mumina_video::h264::contains_idr(&p.data) {
@@ -201,9 +201,16 @@ fn every_available_encoder_honours_forced_idr() {
                 }
             }
         }
-        eprintln!("{name}: IDR access units at input frames {idr_at:?} (forced at 10)");
+        // Some encoders (e.g. Media Foundation) emit with a fixed pipeline delay: the initial
+        // IDR for input frame 0 shows up `delay` inputs later, and so does the forced one.
+        let delay = idr_at.first().copied().filter(|&t| t < 10).unwrap_or(0);
+        eprintln!(
+            "{name}: IDR access units at input frames {idr_at:?} (forced at 10, output delay {delay})"
+        );
         assert!(
-            idr_at.iter().any(|&t| (10..=11).contains(&t)),
+            idr_at
+                .iter()
+                .any(|&t| (10 + delay..=11 + delay).contains(&t)),
             "{name} ignored the forced IDR request"
         );
     }

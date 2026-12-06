@@ -151,6 +151,9 @@ linked**, and the build needs only its headers:
   FFmpeg build. It must have the same major version as the headers it was built against.
   **Settings → Screen Share → Probe H.264 Encoders** (Advanced Mode) shows which encoders work on a
   machine.
+- **Multi-GPU Linux:** `MUMINA_VAAPI_DEVICE=/dev/dri/renderD129` selects the VA-API render node.
+  VA-API is used only when `libva2`, `libva-drm2` and `libdrm2` are installed; without them the
+  client uses NVENC/NVDEC or the CPU.
 - **Linux GPU encode/decode** needs the VA-API driver for your GPU (`intel-media-driver` or
   `mesa-va-drivers`) or the NVIDIA driver (NVENC/NVDEC). Windows needs only the normal GPU driver.
 

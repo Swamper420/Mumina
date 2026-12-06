@@ -32,6 +32,7 @@ extern "C" {
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 #define MFF_AVUTIL(X)                                                                    \
@@ -427,6 +428,54 @@ static void set_encoder_options(const char *name, const MffEncoderConfig *cfg, A
     }
 }
 
+#ifndef _WIN32
+// Prebuilt FFmpeg builds (e.g. BtbN) bind libva / libva-drm / libva-x11 / libdrm / libX11 through
+// implib-gen lazy stubs that abort() the whole process on first use if the library is missing.
+// Probe them with a real dlopen before touching any VA-API / QSV code path.
+static bool shared_libs_present(const char *const *libs, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (!dlopen(libs[i], RTLD_NOW | RTLD_GLOBAL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// DRM render node for VA-API, or nullptr when VA-API cannot be used safely on this system.
+// An explicit node keeps FFmpeg on the DRM path (never the X11 display path).
+// `MUMINA_VAAPI_DEVICE` overrides the node (e.g. /dev/dri/renderD129 for a second GPU).
+static const char *probe_vaapi_render_node(char *node, size_t cap) {
+    const char *libs[] = {"libva.so.2", "libva-drm.so.2", "libdrm.so.2"};
+    if (!shared_libs_present(libs, 3)) {
+        return nullptr;
+    }
+    const char *forced = std::getenv("MUMINA_VAAPI_DEVICE");
+    if (forced && *forced) {
+        std::snprintf(node, cap, "%s", forced);
+        return access(node, R_OK | W_OK) == 0 ? node : nullptr;
+    }
+    for (int i = 128; i < 136; ++i) {
+        std::snprintf(node, cap, "/dev/dri/renderD%d", i);
+        if (access(node, R_OK | W_OK) == 0) {
+            return node;
+        }
+    }
+    return nullptr;
+}
+
+static const char *vaapi_render_node() {
+    static char node[256];
+    // C++11 guarantees thread-safe one-time initialisation of function-local statics.
+    static const char *const result = probe_vaapi_render_node(node, sizeof(node));
+    return result;
+}
+
+static bool qsv_runtime_safe() {
+    const char *libs[] = {"libX11.so.6", "libva-x11.so.2"};
+    return vaapi_render_node() != nullptr && shared_libs_present(libs, 2);
+}
+#endif
+
 // `encoder` may carry a ":sw" / ":hw" suffix for encoders exposing a hardware toggle (h264_mf).
 extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, int errlen) {
     if (!g_loaded) {
@@ -447,6 +496,18 @@ extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, 
         *colon = '\0';
         variant = colon + 1;
     }
+
+#ifndef _WIN32
+    if (starts_with(name, "h264_vaapi") && !vaapi_render_node()) {
+        copy_err(err, errlen,
+                 "VA-API unavailable (needs libva2, libva-drm2, libdrm2 and a /dev/dri render node)");
+        return nullptr;
+    }
+    if (starts_with(name, "h264_qsv") && !qsv_runtime_safe()) {
+        copy_err(err, errlen, "Quick Sync unavailable (needs VA-API, libva-x11 and libX11)");
+        return nullptr;
+    }
+#endif
 
     const AVCodec *codec = p_avcodec_find_encoder_by_name(name);
     if (!codec) {
@@ -486,7 +547,12 @@ extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, 
     ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
 
     if (is_vaapi) {
-        int ret = p_av_hwdevice_ctx_create(&e->hw_device, AV_HWDEVICE_TYPE_VAAPI, nullptr,
+#ifndef _WIN32
+        const char *vaapi_node = vaapi_render_node();
+#else
+        const char *vaapi_node = nullptr;
+#endif
+        int ret = p_av_hwdevice_ctx_create(&e->hw_device, AV_HWDEVICE_TYPE_VAAPI, vaapi_node,
                                            nullptr, 0);
         if (ret < 0) {
             av_err(err, errlen, "VAAPI device unavailable", ret);
@@ -718,8 +784,17 @@ static bool try_attach_hw(MffDecoder *d, const AVCodec *codec, AVHWDeviceType ty
             return false;
         }
         if ((cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && cfg->device_type == type) {
+            const char *device = nullptr;
+#ifndef _WIN32
+            if (type == AV_HWDEVICE_TYPE_VAAPI) {
+                device = vaapi_render_node();
+                if (!device) {
+                    return false;
+                }
+            }
+#endif
             AVBufferRef *dev = nullptr;
-            if (p_av_hwdevice_ctx_create(&dev, type, nullptr, nullptr, 0) < 0) {
+            if (p_av_hwdevice_ctx_create(&dev, type, device, nullptr, 0) < 0) {
                 return false;
             }
             d->hw_device = dev;
