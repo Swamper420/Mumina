@@ -567,6 +567,7 @@ fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, Audi
 /// period, which collapses PipeWire's audio quantum and causes periodic XRUN buzzing even on silent
 /// streams. We treat `buffer_ms` as the target period, enforce a 512-frame PipeWire-friendly power-of-two
 /// floor (~10.7 ms at 48 kHz), and pass `period * 4` so ALSA gets `period_size == period`.
+#[cfg(any(target_os = "linux", test))]
 fn compute_alsa_buffer_size(
     sample_rate_hz: u32,
     buffer_size_range: cpal::SupportedBufferSize,

@@ -112,21 +112,62 @@ static void av_err(char *err, int errlen, const char *what, int code) {
 // Dynamic library loading
 // ---------------------------------------------------------------------------------------
 
+// Loader error from the most recent failed open attempt (dlerror / GetLastError), so
+// "library not found" reports name a concrete cause such as a missing dependency.
+static char g_load_err[512] = {0};
+
 #ifdef _WIN32
 typedef HMODULE LibHandle;
-static LibHandle open_lib(const char *path) {
-    return LoadLibraryExA(path, nullptr,
-                          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+static void note_load_error(const char *what) {
+    std::snprintf(g_load_err, sizeof(g_load_err), "%s: Win32 error %lu", what,
+                  static_cast<unsigned long>(GetLastError()));
 }
-static LibHandle open_lib_plain(const char *name) { return LoadLibraryA(name); }
+static LibHandle open_lib(const char *path) {
+    HMODULE h = LoadLibraryExA(path, nullptr,
+                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!h && GetLastError() != ERROR_MOD_NOT_FOUND) {
+        note_load_error(path);
+    }
+    return h;
+}
+static LibHandle open_lib_plain(const char *name) {
+    HMODULE h = LoadLibraryA(name);
+    if (!h && g_load_err[0] == 0) {
+        note_load_error(name);
+    }
+    return h;
+}
 static void *lib_sym(LibHandle h, const char *name) {
     return reinterpret_cast<void *>(GetProcAddress(h, name));
 }
 static const char PATH_SEP = '\\';
 #else
 typedef void *LibHandle;
-static LibHandle open_lib(const char *path) { return dlopen(path, RTLD_NOW | RTLD_GLOBAL); }
-static LibHandle open_lib_plain(const char *name) { return dlopen(name, RTLD_NOW | RTLD_GLOBAL); }
+static void note_dl_error() {
+    const char *e = dlerror();
+    if (e) {
+        std::snprintf(g_load_err, sizeof(g_load_err), "%s", e);
+    }
+}
+static LibHandle open_lib(const char *path) {
+    void *h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    if (!h) {
+        // Keep the first concrete failure (e.g. an unresolved dependency of a bundled file)
+        // rather than a later plain "cannot open shared object file".
+        const char *e = dlerror();
+        if (e && (g_load_err[0] == 0 || std::strstr(e, "No such file") == nullptr)) {
+            std::snprintf(g_load_err, sizeof(g_load_err), "%s", e);
+        }
+    }
+    return h;
+}
+static LibHandle open_lib_plain(const char *name) {
+    void *h = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+    if (!h && g_load_err[0] == 0) {
+        note_dl_error();
+    }
+    return h;
+}
 static void *lib_sym(LibHandle h, const char *name) { return dlsym(h, name); }
 static const char PATH_SEP = '/';
 #endif
@@ -141,6 +182,7 @@ static void lib_file_name(char *out, size_t cap, const char *base, int major) {
 
 // `dirs` is a '\n'-separated list of directories searched before the OS default search path.
 static LibHandle load_one(const char *dirs, const char *base, int major) {
+    g_load_err[0] = 0;
     char file[64];
     lib_file_name(file, sizeof(file), base, major);
     if (dirs && *dirs) {
@@ -174,11 +216,11 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
     if (g_loaded) {
         return 0;
     }
-    char msg[256];
+    char msg[768];
     LibHandle util = load_one(dirs, "avutil", LIBAVUTIL_VERSION_MAJOR);
     if (!util) {
-        std::snprintf(msg, sizeof(msg), "FFmpeg libavutil major %d not found",
-                      LIBAVUTIL_VERSION_MAJOR);
+        std::snprintf(msg, sizeof(msg), "FFmpeg libavutil major %d not found (%s)",
+                      LIBAVUTIL_VERSION_MAJOR, g_load_err[0] ? g_load_err : "not on search path");
         copy_err(err, errlen, msg);
         return -1;
     }
@@ -189,15 +231,15 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
 #endif
     LibHandle codec = load_one(dirs, "avcodec", LIBAVCODEC_VERSION_MAJOR);
     if (!codec) {
-        std::snprintf(msg, sizeof(msg), "FFmpeg libavcodec major %d not found",
-                      LIBAVCODEC_VERSION_MAJOR);
+        std::snprintf(msg, sizeof(msg), "FFmpeg libavcodec major %d not found (%s)",
+                      LIBAVCODEC_VERSION_MAJOR, g_load_err[0] ? g_load_err : "not on search path");
         copy_err(err, errlen, msg);
         return -1;
     }
     LibHandle scale = load_one(dirs, "swscale", LIBSWSCALE_VERSION_MAJOR);
     if (!scale) {
-        std::snprintf(msg, sizeof(msg), "FFmpeg libswscale major %d not found",
-                      LIBSWSCALE_VERSION_MAJOR);
+        std::snprintf(msg, sizeof(msg), "FFmpeg libswscale major %d not found (%s)",
+                      LIBSWSCALE_VERSION_MAJOR, g_load_err[0] ? g_load_err : "not on search path");
         copy_err(err, errlen, msg);
         return -1;
     }
