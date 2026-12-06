@@ -198,9 +198,72 @@ impl OpusDecoder {
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
+    /// Decode a packet of *any* legal Opus duration (2.5–120 ms) into `out_pcm`.
+    ///
+    /// Unlike [`Self::decode_frame`], the output length is dictated by the packet itself, so
+    /// receivers keep working when a peer changes its Opus frame duration mid-session.
+    /// `out_pcm` must hold at least [`MAX_OPUS_PACKET_SAMPLES`] samples.
+    pub fn decode_packet(
+        &mut self,
+        packet: &[u8],
+        out_pcm: &mut [f32],
+    ) -> Result<usize, AudioError> {
+        if out_pcm.len() < MAX_OPUS_PACKET_SAMPLES {
+            return Err(AudioError::InvalidFrameLength {
+                got: out_pcm.len(),
+                expected: MAX_OPUS_PACKET_SAMPLES,
+            });
+        }
+        self.inner
+            .decode_float(Some(packet), out_pcm, false)
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
+    /// Generate exactly `samples` of Packet Loss Concealment (a multiple of 2.5 ms).
+    pub fn decode_plc_samples(
+        &mut self,
+        out_pcm: &mut [f32],
+        samples: usize,
+    ) -> Result<usize, AudioError> {
+        if samples == 0
+            || !samples.is_multiple_of(OPUS_MIN_FRAME_SAMPLES)
+            || out_pcm.len() < samples
+        {
+            return Err(AudioError::InvalidFrameLength {
+                got: samples,
+                expected: self.frame_samples,
+            });
+        }
+        self.inner
+            .decode_float(None::<&[u8]>, &mut out_pcm[..samples], false)
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
     pub fn reset(&mut self) -> Result<(), AudioError> {
         self.inner
             .reset_state()
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
+}
+
+/// Shortest legal Opus frame at 48 kHz (2.5 ms).
+pub const OPUS_MIN_FRAME_SAMPLES: usize = 120;
+
+/// Longest legal Opus packet at 48 kHz (120 ms).
+pub const MAX_OPUS_PACKET_SAMPLES: usize = 5760;
+
+/// Duration of `packet` in 48 kHz samples, read from its TOC header without decoding.
+///
+/// Returns `None` for empty or malformed packets.
+#[must_use]
+pub fn opus_packet_samples(packet: &[u8]) -> Option<usize> {
+    if packet.is_empty() {
+        return None;
+    }
+    // libopus reports errors as negative values; the `as usize` cast inside audiopus turns
+    // those into huge numbers, which the range check below rejects.
+    let n = audiopus::packet::nb_samples(packet, SampleRate::Hz48000).ok()?;
+    ((OPUS_MIN_FRAME_SAMPLES..=MAX_OPUS_PACKET_SAMPLES).contains(&n)
+        && n.is_multiple_of(OPUS_MIN_FRAME_SAMPLES))
+    .then_some(n)
 }

@@ -25,6 +25,10 @@ impl Default for JitterBufferConfig {
     }
 }
 
+/// A packet this many sequence numbers behind the playout head cannot be ordinary reordering
+/// (that is ≥ 80 ms even at 2.5 ms frames); it means the sender restarted its stream.
+const STREAM_RESTART_SEQ_GAP: u32 = 32;
+
 /// Single queued voice packet inside a jitter buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitterPacket {
@@ -99,6 +103,18 @@ impl JitterBuffer {
         self.packets.len()
     }
 
+    /// Duration of one packet from this sender, in milliseconds.
+    #[must_use]
+    pub fn frame_ms(&self) -> u16 {
+        self.config.frame_ms
+    }
+
+    /// Update the sender's packet duration so delay targets stay in milliseconds when the
+    /// sender uses (or switches to) a different Opus frame duration than the local client.
+    pub fn set_frame_ms(&mut self, frame_ms: u16) {
+        self.config.frame_ms = frame_ms.max(1);
+    }
+
     /// Insert an incoming voice packet, reordering by `seq` and bounding max delay.
     pub fn push(&mut self, packet: JitterPacket) {
         self.stats.packets_pushed += 1;
@@ -109,8 +125,18 @@ impl JitterBuffer {
             self.eos_seen = false;
             self.consecutive_plc = 0;
         } else if self.state == PlayoutState::Playing && packet.seq < self.next_seq {
-            self.stats.late_dropped += 1;
-            return;
+            if self.next_seq - packet.seq <= STREAM_RESTART_SEQ_GAP {
+                self.stats.late_dropped += 1;
+                return;
+            }
+            // Far behind the playout head: the sender restarted its capture pipeline (e.g. after
+            // an Opus settings change) and its sequence numbers began again. Resynchronise
+            // instead of discarding its new stream as "late".
+            self.packets.clear();
+            self.state = PlayoutState::Buffering;
+            self.next_seq = packet.seq;
+            self.eos_seen = false;
+            self.consecutive_plc = 0;
         } else if self.state == PlayoutState::Buffering && packet.seq < self.next_seq {
             self.next_seq = packet.seq;
         }
