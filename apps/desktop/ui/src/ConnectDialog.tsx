@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { connectServer, parseInviteUri } from "./ipc";
 import type { ClientSnapshot, ConnectResult, ServerBookmark } from "./types";
 
@@ -29,23 +29,23 @@ export function ConnectDialog({
   const [saveBookmark, setSaveBookmark] = useState(true);
 
   const [connecting, setConnecting] = useState(false);
+  const [parsingInvite, setParsingInvite] = useState(false);
+  const busy = connecting || parsingInvite;
   const [error, setError] = useState<string | null>(null);
-  const [tofuPrompt, setTofuPrompt] = useState<{
-    host: string;
-    port: number;
-    fingerprint: string;
-  } | null>(null);
-  const [tofuMismatch, setTofuMismatch] = useState<{
-    host: string;
-    port: number;
-    expected_fingerprint: string;
-    actual_fingerprint: string;
-  } | null>(null);
+  const [certificate, setCertificate] = useState<
+    Exclude<ConnectResult, { outcome: "connected" }> | null
+  >(null);
+  const tofuPrompt = certificate?.outcome === "tofu_prompt" ? certificate : null;
+  const tofuMismatch = certificate?.outcome === "tofu_mismatch" ? certificate : null;
+  const certificateRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (certificate) certificateRef.current?.focus();
+  }, [certificate]);
 
   const handleSelectBookmark = (id: string) => {
     setSelectedBookmarkId(id);
-    setTofuPrompt(null);
-    setTofuMismatch(null);
+    setCertificate(null);
     setError(null);
     const bm = bookmarks.find((b) => b.id === id);
     if (bm) {
@@ -59,9 +59,9 @@ export function ConnectDialog({
 
   const handleParseUri = async () => {
     if (!inviteUri.trim()) return;
+    setParsingInvite(true);
     setError(null);
-    setTofuPrompt(null);
-    setTofuMismatch(null);
+    setCertificate(null);
     try {
       const parsed = await parseInviteUri(inviteUri);
       setHost(parsed.host);
@@ -70,26 +70,25 @@ export function ConnectDialog({
       setSelectedBookmarkId("");
     } catch (err) {
       setError(String(err));
+    } finally {
+      setParsingInvite(false);
     }
   };
 
-  const runConnect = async (overrideFingerprint?: string | null) => {
+  const runConnect = async (approvedCertificate?: NonNullable<typeof certificate>) => {
     setConnecting(true);
     setError(null);
-    setTofuPrompt(null);
-    setTofuMismatch(null);
 
     try {
-      const fpToUse =
-        overrideFingerprint !== undefined
-          ? overrideFingerprint
-          : expectedFingerprint.trim() || null;
+      const fingerprint = approvedCertificate?.outcome === "tofu_mismatch"
+        ? approvedCertificate.actual_fingerprint
+        : approvedCertificate?.fingerprint ?? (expectedFingerprint.trim() || null);
 
       const result: ConnectResult = await connectServer({
-        host: host.trim(),
-        port: Number(port),
+        host: approvedCertificate?.host ?? host.trim(),
+        port: approvedCertificate?.port ?? port,
         password: password || null,
-        expected_fingerprint: fpToUse,
+        expected_fingerprint: fingerprint,
         save_bookmark: saveBookmark,
         bookmark_label: bookmarkLabel.trim() || null,
         remember_password: rememberPassword,
@@ -101,19 +100,8 @@ export function ConnectDialog({
           onClose();
           break;
         case "tofu_prompt":
-          setTofuPrompt({
-            host: result.host,
-            port: result.port,
-            fingerprint: result.fingerprint,
-          });
-          break;
         case "tofu_mismatch":
-          setTofuMismatch({
-            host: result.host,
-            port: result.port,
-            expected_fingerprint: result.expected_fingerprint,
-            actual_fingerprint: result.actual_fingerprint,
-          });
+          setCertificate(result);
           break;
       }
     } catch (err) {
@@ -133,13 +121,13 @@ export function ConnectDialog({
       <div className="aero-dialog aero-dialog-compact">
         <div className="aero-dialog-titlebar">
           <span>Connect to Server</span>
-          <button type="button" className="aero-btn" onClick={onClose}>
+          <button type="button" className="aero-btn" onClick={onClose} disabled={busy}>
             X
           </button>
         </div>
 
         <div className="connect-dialog-body">
-          <div className="settings-group">
+          <fieldset className="settings-group" disabled={busy}>
             <h3 className="settings-group-title">Bookmark or Invite URI</h3>
             <div className="field-grid">
               <label className="field-label" htmlFor="bm-select">
@@ -180,9 +168,9 @@ export function ConnectDialog({
                 </button>
               </div>
             </div>
-          </div>
+          </fieldset>
 
-          <div className="settings-group">
+          <fieldset className="settings-group" disabled={busy}>
             <h3 className="settings-group-title">Server Endpoint &amp; Credentials</h3>
             <div className="field-grid">
               <label className="field-label" htmlFor="srv-host">
@@ -192,7 +180,10 @@ export function ConnectDialog({
                 id="srv-host"
                 className="aero-input mono"
                 value={host}
-                onChange={(e) => setHost(e.target.value)}
+                onChange={(e) => {
+                  setHost(e.target.value);
+                  setCertificate(null);
+                }}
               />
 
               <label className="field-label" htmlFor="srv-port">
@@ -205,7 +196,10 @@ export function ConnectDialog({
                 min={1}
                 max={65535}
                 value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
+                onChange={(e) => {
+                  setPort(Number(e.target.value));
+                  setCertificate(null);
+                }}
               />
 
               <label className="field-label" htmlFor="srv-pass">
@@ -238,7 +232,10 @@ export function ConnectDialog({
                 className="aero-input mono"
                 placeholder="(Unpinned — prompt on first connect)"
                 value={expectedFingerprint}
-                onChange={(e) => setExpectedFingerprint(e.target.value)}
+                onChange={(e) => {
+                  setExpectedFingerprint(e.target.value);
+                  setCertificate(null);
+                }}
               />
 
               <label className="field-label" htmlFor="bm-label">
@@ -262,10 +259,10 @@ export function ConnectDialog({
                 Save bookmark and pin TOFU certificate fingerprint
               </label>
             </div>
-          </div>
+          </fieldset>
 
           {tofuPrompt && (
-            <div className="aero-alert aero-alert-warn">
+            <div ref={certificateRef} tabIndex={-1} className="aero-alert aero-alert-warn">
               <div className="aero-alert-title">
                 Verify Server Certificate (Trust-On-First-Use)
               </div>
@@ -282,18 +279,16 @@ export function ConnectDialog({
                 <button
                   type="button"
                   className="aero-btn aero-btn-primary"
-                  disabled={connecting}
-                  onClick={() => {
-                    setExpectedFingerprint(tofuPrompt.fingerprint);
-                    void runConnect(tofuPrompt.fingerprint);
-                  }}
+                  disabled={busy}
+                  onClick={() => void runConnect(tofuPrompt)}
                 >
                   Trust &amp; Pin Certificate
                 </button>
                 <button
                   type="button"
                   className="aero-btn"
-                  onClick={() => setTofuPrompt(null)}
+                  disabled={busy}
+                  onClick={() => setCertificate(null)}
                 >
                   Reject
                 </button>
@@ -302,7 +297,7 @@ export function ConnectDialog({
           )}
 
           {tofuMismatch && (
-            <div className="aero-alert aero-alert-danger">
+            <div ref={certificateRef} tabIndex={-1} className="aero-alert aero-alert-danger">
               <div className="aero-alert-title">
                 SECURITY WARNING: Server Certificate Fingerprint Mismatch
               </div>
@@ -311,19 +306,39 @@ export function ConnectDialog({
                 <span className="mono">
                   {tofuMismatch.host}:{tofuMismatch.port}
                 </span>{" "}
-                presented a different certificate than the pinned TOFU
-                fingerprint. Connection aborted.
+                presented a different certificate. Verify the new fingerprint
+                with the server operator before trusting it. A successful
+                connection will replace the old certificate in the saved bookmark
+                for this endpoint.
               </div>
               <div className="mono aero-fp-box">
-                Expected: {tofuMismatch.expected_fingerprint}
+                Previous: {tofuMismatch.expected_fingerprint}
                 {"\n"}
-                Received: {tofuMismatch.actual_fingerprint}
+                New: {tofuMismatch.actual_fingerprint}
+              </div>
+              <div className="aero-toolbar-group" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="aero-btn aero-btn-primary"
+                  disabled={busy}
+                  onClick={() => void runConnect(tofuMismatch)}
+                >
+                  Trust New Certificate &amp; Connect
+                </button>
+                <button
+                  type="button"
+                  className="aero-btn"
+                  disabled={busy}
+                  onClick={() => setCertificate(null)}
+                >
+                  Reject
+                </button>
               </div>
             </div>
           )}
 
           {error && (
-            <div className="aero-alert aero-alert-danger">
+            <div className="aero-alert aero-alert-danger" role="alert">
               <div className="aero-alert-title">Connection Error</div>
               <div>{error}</div>
             </div>
@@ -335,13 +350,13 @@ export function ConnectDialog({
             Transport: QUIC / TLS 1.3 (TOFU)
           </span>
           <div className="aero-toolbar-group">
-            <button type="button" className="aero-btn" onClick={onClose}>
+            <button type="button" className="aero-btn" onClick={onClose} disabled={busy}>
               Cancel
             </button>
             <button
               type="button"
               className="aero-btn aero-btn-primary"
-              disabled={connecting || !host.trim()}
+              disabled={busy || !host.trim()}
               onClick={() => void runConnect()}
             >
               {connecting ? "Connecting..." : "Connect"}

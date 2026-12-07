@@ -10,6 +10,7 @@ interface VideoPlayerProps {
   preferHardware: boolean;
   fit: "fit" | "native";
   onStatus?: (status: PlayerStatus) => void;
+  onDoubleClick?: () => void;
 }
 
 /** One live screen-share canvas, driven imperatively by a `StreamEngine`. */
@@ -20,6 +21,7 @@ export function VideoPlayer({
   preferHardware,
   fit,
   onStatus,
+  onDoubleClick,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StreamEngine | null>(null);
@@ -27,8 +29,8 @@ export function VideoPlayer({
   onStatusRef.current = onStatus;
   const [status, setStatus] = useState<PlayerStatus | null>(null);
 
-  const settingsRef = useRef({ renderMode, preferHardware });
-  settingsRef.current = { renderMode, preferHardware };
+  const settingsRef = useRef({ renderMode, preferHardware, fit });
+  settingsRef.current = { renderMode, preferHardware, fit };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -39,8 +41,7 @@ export function VideoPlayer({
       presenter: presenterSessionId,
       container,
       codecHint,
-      renderMode: settingsRef.current.renderMode,
-      preferHardware: settingsRef.current.preferHardware,
+      ...settingsRef.current,
       onStatus: (s) => {
         setStatus(s);
         onStatusRef.current?.(s);
@@ -56,22 +57,21 @@ export function VideoPlayer({
   }, [presenterSessionId]);
 
   useEffect(() => {
-    engineRef.current?.configure(renderMode, preferHardware);
-  }, [renderMode, preferHardware]);
+    engineRef.current?.configure(renderMode, preferHardware, fit);
+  }, [renderMode, preferHardware, fit]);
 
-  const waiting = !status || status.waitingForKeyframe;
+  const message = status?.ended
+    ? "Stream ended"
+    : status?.error ?? (!status || status.waitingForKeyframe ? "Waiting for video keyframe..." : null);
   return (
-    <div className={`screen-canvas-viewport ${fit === "native" ? "is-native" : "is-fit"}`}>
+    <div
+      className={`screen-canvas-viewport ${fit === "native" ? "is-native" : "is-fit"}`}
+      onDoubleClick={onDoubleClick}
+      tabIndex={fit === "native" ? 0 : undefined}
+      aria-label="Screen-share video"
+    >
       <div ref={containerRef} className="screen-canvas-host" />
-      {(waiting || status?.error) && (
-        <div className="screen-canvas-placeholder">
-          {status?.error
-            ? status.error
-            : status?.ended
-            ? "Stream ended"
-            : "Waiting for video keyframe..."}
-        </div>
-      )}
+      {message && <div className="screen-canvas-placeholder" role="status">{message}</div>}
     </div>
   );
 }

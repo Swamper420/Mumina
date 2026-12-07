@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useRef, useState } from "react";
+import { isTauriRuntime } from "./ipc";
 import type {
   ClientSettings,
   EncoderInfo,
@@ -49,6 +51,26 @@ function encoderLabel(info: ScreenShareInfo): string {
   return parts.join(" · ");
 }
 
+// Serialize native window changes so closing a tile during entry still restores the window.
+let fullscreenOperation = Promise.resolve();
+let restoreWindowedMode = false;
+
+function setViewerFullscreen(fullscreen: boolean): Promise<void> {
+  if (!isTauriRuntime()) return Promise.resolve();
+  const operation = fullscreenOperation.then(async () => {
+    const appWindow = getCurrentWindow();
+    if (fullscreen && !(await appWindow.isFullscreen())) {
+      await appWindow.setFullscreen(true);
+      restoreWindowedMode = true;
+    } else if (!fullscreen && restoreWindowedMode) {
+      await appWindow.setFullscreen(false);
+      restoreWindowedMode = false;
+    }
+  });
+  fullscreenOperation = operation.catch(() => {});
+  return operation;
+}
+
 function StageTile({
   stream,
   settings,
@@ -66,19 +88,39 @@ function StageTile({
   onFocus: () => void;
   onClose: () => void;
 }) {
-  const tileRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
   const [fitMode, setFitMode] = useState<"fit" | "native">("fit");
   const [status, setStatus] = useState<PlayerStatus | null>(null);
 
-  const handleFullscreen = () => {
-    const el = tileRef.current;
-    if (!el) return;
-    if (document.fullscreenElement === el) {
-      void document.exitFullscreen();
-    } else {
-      void el.requestFullscreen?.();
-    }
+  const toggleFullscreen = () => {
+    setFullscreenError(false);
+    setFullscreen((active) => !active);
   };
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    let active = true;
+    fullscreenButton.current?.focus({ preventScroll: true });
+    void setViewerFullscreen(true).catch(() => {
+      if (active) setFullscreenError(true);
+    });
+
+    const exitOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", exitOnEscape, true);
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", exitOnEscape, true);
+      void setViewerFullscreen(false).catch(console.error);
+    };
+  }, [fullscreen]);
 
   const stats: string[] = [];
   if (status && status.width > 0) {
@@ -92,13 +134,13 @@ function StageTile({
   }
 
   return (
-    <div ref={tileRef} className={`screen-stage-tile ${focused ? "is-focused" : ""}`}>
+    <div className={`screen-stage-tile ${fullscreen ? "is-fullscreen" : ""}`}>
       <div className="screen-stage-toolbar">
         <div className="screen-stage-title">
           <span className={`led ${stream.local ? "led-danger" : "led-online"}`} />
           <strong className="screen-stage-name">{stream.title}</strong>
           <span className="mono screen-stage-stats">
-            {stats.length > 0 ? stats.join(" · ") : "Waiting for keyframe..."}
+            {stats.join(" · ")}
           </span>
         </div>
         <div className="screen-stage-actions">
@@ -108,7 +150,7 @@ function StageTile({
           >
             {status?.decoder ?? "starting"}
           </span>
-          {canFocus && (
+          {canFocus && !fullscreen && (
             <button type="button" className="aero-btn aero-btn-xs" onClick={onFocus}>
               {focused ? "Grid" : "Focus"}
             </button>
@@ -116,22 +158,37 @@ function StageTile({
           <button
             type="button"
             className="aero-btn aero-btn-xs"
+            title={fitMode === "fit" ? "Show at original size" : "Fit to player"}
             onClick={() => setFitMode((m) => (m === "fit" ? "native" : "fit"))}
           >
             {fitMode === "fit" ? "1:1" : "Fit"}
           </button>
-          <button type="button" className="aero-btn aero-btn-xs" onClick={handleFullscreen}>
-            Fullscreen
+          <button
+            ref={fullscreenButton}
+            type="button"
+            className="aero-btn aero-btn-xs"
+            aria-pressed={fullscreen}
+            onClick={toggleFullscreen}
+          >
+            {fullscreen ? "Exit Fullscreen" : "Fullscreen"}
           </button>
           <button
             type="button"
             className={`aero-btn aero-btn-xs ${stream.local ? "" : "aero-btn-danger"}`}
-            onClick={onClose}
+            onClick={() => {
+              setFullscreen(false);
+              onClose();
+            }}
           >
             {stream.local ? "Hide" : "Close"}
           </button>
         </div>
       </div>
+      {fullscreen && fullscreenError && (
+        <div className="screen-share-notice" role="status">
+          Display fullscreen is unavailable. The player is filling the app window.
+        </div>
+      )}
       <VideoPlayer
         presenterSessionId={stream.presenterSessionId}
         codecHint={stream.info.codec}
@@ -139,6 +196,7 @@ function StageTile({
         preferHardware={settings.video_hardware_decode}
         fit={fitMode}
         onStatus={setStatus}
+        onDoubleClick={toggleFullscreen}
       />
     </div>
   );

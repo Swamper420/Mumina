@@ -781,7 +781,7 @@ impl ClientController {
             }
 
             if settings_changed {
-                let _ = guard.engine.update_settings(next_settings);
+                guard.engine.update_settings(next_settings)?;
             }
 
             guard.engine.set_connection(ConnectionState::Connected {

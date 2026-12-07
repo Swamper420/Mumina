@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use mumina_client_core::{
     ClientController, ConnectRequest, ConnectResult, ConnectionState, ControllerEvent,
-    parse_invite_uri,
+    ServerBookmark, parse_invite_uri,
 };
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::generate_self_signed_cert;
@@ -302,6 +302,100 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
     let _ = std::fs::remove_dir_all(&srv_dir);
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn reconnecting_with_approved_replacement_certificate_updates_saved_pin() {
+    let password = "reset-test-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("new certificate");
+    let new_pin = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let old_pin = format_cert_fingerprint(&[0x55; 32]);
+    let srv_dir = temp_dir("reset-server");
+    let client_dir = temp_dir("reset-client");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&client_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let port = server.local_addr().expect("local_addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let client = ClientController::open_in_dir(&client_dir).expect("open client");
+    let mut settings = client.settings().await;
+    let mut bookmark = ServerBookmark {
+        id: "reset-server".to_string(),
+        label: "Reset Test Server".to_string(),
+        host: "127.0.0.1".to_string(),
+        port,
+        pinned_fingerprint: Some(old_pin.clone()),
+        saved_password: Some(password.to_string()),
+    };
+    settings.bookmarks.push(bookmark.clone());
+    client
+        .update_settings(settings)
+        .await
+        .expect("save old pin");
+
+    let mut request = ConnectRequest {
+        host: bookmark.host.clone(),
+        port,
+        password: Some(password.to_string()),
+        expected_fingerprint: None,
+        save_bookmark: false,
+        bookmark_label: None,
+        remember_password: true,
+    };
+    let result = client.connect(request.clone()).await.expect("try old pin");
+    let ConnectResult::TofuMismatch {
+        expected_fingerprint,
+        actual_fingerprint,
+        ..
+    } = result
+    else {
+        panic!("expected TofuMismatch, got {result:?}");
+    };
+    assert_eq!(expected_fingerprint, old_pin);
+    assert_eq!(actual_fingerprint, new_pin);
+
+    request.expected_fingerprint = Some(actual_fingerprint);
+    let mut wrong_password = request.clone();
+    wrong_password.password = Some("wrong password".to_string());
+    assert!(matches!(
+        client.connect(wrong_password).await,
+        Err(mumina_client_core::ClientError::AuthRejected(_))
+    ));
+    assert!(client.settings().await.bookmarks.contains(&bookmark));
+
+    let result = client.connect(request.clone()).await.expect("try new pin");
+    let ConnectResult::Connected { snapshot } = result else {
+        panic!("expected Connected, got {result:?}");
+    };
+    bookmark.pinned_fingerprint = Some(new_pin);
+    assert!(snapshot.settings.bookmarks.contains(&bookmark));
+    client.disconnect().await;
+    drop(client);
+
+    let client = ClientController::open_in_dir(&client_dir).expect("reload saved pin");
+    request.expected_fingerprint = None;
+    let result = client
+        .connect(request)
+        .await
+        .expect("reconnect with saved pin");
+    assert!(matches!(result, ConnectResult::Connected { .. }));
+    client.disconnect().await;
+    shutdown_tx.send(true).expect("stop server");
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&client_dir);
 }
 
 #[tokio::test]

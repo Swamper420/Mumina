@@ -45,6 +45,7 @@ export interface StreamEngineOptions {
   codecHint: VideoCodec;
   renderMode: VideoRenderMode;
   preferHardware: boolean;
+  fit: "fit" | "native";
   onStatus: (status: PlayerStatus) => void;
 }
 
@@ -102,6 +103,7 @@ export class StreamEngine {
   private gl: I420GlRenderer | null = null;
   private renderMode: VideoRenderMode;
   private preferHardware: boolean;
+  private fit: "fit" | "native";
 
   private path: RenderPath = "pending";
   private nativeFormat: "i420" | "rgba" = "i420";
@@ -138,6 +140,7 @@ export class StreamEngine {
     this.opts = opts;
     this.renderMode = opts.renderMode;
     this.preferHardware = opts.preferHardware;
+    this.fit = opts.fit;
     if (opts.codecHint === "h264" && opts.renderMode === "native") {
       this.path = "native";
     }
@@ -159,10 +162,11 @@ export class StreamEngine {
   }
 
   /** Apply settings changes without tearing the stream down. */
-  configure(renderMode: VideoRenderMode, preferHardware: boolean): void {
+  configure(renderMode: VideoRenderMode, preferHardware: boolean, fit: "fit" | "native"): void {
     const changed = renderMode !== this.renderMode || preferHardware !== this.preferHardware;
     this.renderMode = renderMode;
     this.preferHardware = preferHardware;
+    this.fit = fit;
     if (!changed || this.path === "jpeg") return;
     this.closeDecoder();
     this.errorTimes = [];
@@ -220,7 +224,13 @@ export class StreamEngine {
 
   private frameDrawn(width: number, height: number): void {
     this.drawn += 1;
-    if (this.status.waitingForKeyframe || this.status.width !== width || this.status.height !== height) {
+    if (
+      this.status.waitingForKeyframe ||
+      this.status.ended ||
+      this.status.error ||
+      this.status.width !== width ||
+      this.status.height !== height
+    ) {
       this.setStatus({ width, height, waitingForKeyframe: false, ended: false, error: null });
       this.emitStatus();
     }
@@ -238,11 +248,14 @@ export class StreamEngine {
       const container = this.opts.container;
       const dpr = window.devicePixelRatio || 1;
       const bucket = (v: number) => Math.max(256, Math.ceil((v * dpr) / 64) * 64);
+      // The 1:1 view needs the source resolution, independent of the scroll viewport.
+      const maxWidth = this.fit === "native" ? 7680 : Math.min(7680, bucket(container.clientWidth));
+      const maxHeight = this.fit === "native" ? 4320 : Math.min(4320, bucket(container.clientHeight));
       const url = pullUrl(base, this.opts.presenter, {
         mode: decodedMode ? "decoded" : "encoded",
         format: decodedMode ? this.nativeFormat : undefined,
-        maxWidth: decodedMode ? bucket(container.clientWidth) : undefined,
-        maxHeight: decodedMode ? bucket(container.clientHeight) : undefined,
+        maxWidth: decodedMode ? maxWidth : undefined,
+        maxHeight: decodedMode ? maxHeight : undefined,
         after: decodedMode ? this.afterCounter : undefined,
         timeoutMs: PULL_TIMEOUT_MS,
       });

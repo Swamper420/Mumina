@@ -99,7 +99,7 @@ apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
 - **Default Port:** `7474/udp` (configurable in `mumina-server.toml`).
 - **TLS 1.3 & Certificate Model (TOFU):**
   - On first boot, `mumina-server` auto-generates a self-signed Ed25519/ECDSA X.509 certificate (`server.crt` / `server.key.pem`) and prints its **SHA-256 fingerprint** (`mumina://host:7474#<fingerprint>`).
-  - Clients validate the server certificate via **Trust-On-First-Use (TOFU)** pinning (Mumble/SSH model): on first connect, the UI displays the fingerprint for confirmation (or auto-verifies if pasted via an invite URI) and pins it locally per `host:port`. Mismatches hard-fail with a prominent warning.
+  - Clients validate the server certificate via **Trust-On-First-Use (TOFU)** pinning (Mumble/SSH model). On first connect, the UI displays the fingerprint for confirmation (or auto-verifies if pasted via an invite URI) and pins it locally per `host:port`. A mismatch blocks the connection and displays both fingerprints. **Trust New Certificate & Connect** retries using the displayed new fingerprint and replaces the bookmark's saved pin after authentication succeeds.
   - Optional `tls_cert_path` / `tls_key_path` allow standard CA/Let's Encrypt certificates for operators with a domain.
 - **Keepalive & Migration:** QUIC idle timeout `30s`, keepalive interval `10s`. Client handles reconnect with bounded exponential backoff (`1s` → `15s`) and re-joins its previous voice channel automatically unless manually disconnected.
 
@@ -231,7 +231,7 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - The UI long-polls `mumvid://localhost/pull` (Windows: `http://mumvid.localhost/pull`) for binary bodies (encoded frames, or decoded I420/RGBA).
   - With WebCodecs H.264 support (WebView2): `VideoDecoder` decodes on the GPU.
   - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
-  - Each watched presenter gets its own tile in a grid with focus and fullscreen controls.
+  - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
 
 ## 7. Server Persistence & "Slight" Encryption at Rest
 
