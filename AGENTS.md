@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7` & `v0.1.0-alpha.8` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` `mumina-bot` bundle; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7`, `v0.1.0-alpha.8` & `v0.1.0-alpha.9` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` `mumina-bot` bundle; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -212,7 +212,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Zero-animation floating `WatchPartyWindow`, PARTY and BOT badges, and a "Watch together" action on chat attachments.
   - Release CI packages `mumina-bot-linux-x86_64.tar.gz` with pinned FFmpeg.
   - See `docs/BOTS.md` and `docs/adr/0004-bots-and-watch-parties.md`.
-- **Screen-share sound & chat collapse (protocol v4):**
+- **v0.1.0-alpha.9 — Screen-share sound & chat collapse (protocol v4):**
   - `VideoCodec::Opus` share-audio frames on the VideoTrack stream, forwarded ungated by the server.
   - Windows WASAPI process loopback excluding Mumina (`mumina-audio/csrc/mumina_loopback.cpp`); Linux per-app PipeWire capture via `pw-record` + `pw-link`.
   - Per-presenter viewer volume/mute, "Share audio" option in `ScreenShareDialog` (on by default).

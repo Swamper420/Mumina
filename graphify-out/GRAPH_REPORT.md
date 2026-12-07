@@ -11,13 +11,13 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `67946e6d`
+- Built from commit: `a6b85016`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - mumina-crypto/src/lib.rs
-- ClientSession
+- mumina-crypto/src/lib.rs
 - src-tauri/src/main.rs
 - hotkeys/linux.rs
 - store.rs
@@ -35,11 +35,11 @@
 - capture/linux.rs
 - encoder.rs
 - mumina-net/src/lib.rs
-- ProtocolError
+- mumina-audio/src/lib.rs
 - MuminaServer
 - diagnostics.rs
 - mumina-audio/src/lib.rs
-- mumina-net/src/lib.rs
+- ControlMessage
 - MfmPlayer
 - run_capture_thread
 - Mutex
@@ -68,7 +68,7 @@
 - pipeline.rs
 - mixer.rs
 - NetError
-- AtomicBool
+- advanced_settings_telemetry.rs
 - write_cbor_frame
 - CryptoError
 - voice_loopback.rs
@@ -76,7 +76,7 @@
 - models.rs
 - ClientError
 - build.rs
-- hw/mod.rs
+- VideoFrame
 - mumina-bot/src/main.rs
 - src/session.rs
 - media_player/mod.rs
@@ -118,7 +118,7 @@
 - mumina-video/build.rs
 - BotCommand
 - AppState
-- StreamKind
+- chat.rs
 - PlayerShared
 - File
 - ScreenSource
@@ -134,8 +134,8 @@
 - AVFrame
 - AVPacket
 - AtomicI32
-- AtomicU8
-- chat.rs
+- hw_codec.rs
+- BypassDenoiser
 - VideoSink
 - duration
 - get_video_codec_status
@@ -154,8 +154,8 @@
 - ControllerState
 - ChannelInfo
 - SwsContext
-- hw_codec.rs
 - .encode
+- model_auto_install.rs
 - screen_share_audio.rs
 - KnownServers
 - Command
@@ -217,7 +217,7 @@
 Cohesion: 0.06
 Nodes (22): extract_portal_stream(), next_token(), portal_call_and_wait(), portal_empty_stream_list_is_an_error_not_cancel(), portal_stream_parses_node_id_and_size(), portal_stream_without_size_still_yields_node(), PORTAL_TOKEN_SEQ, PortalResponseData (+14 more)
 
-### Community 1 - "ClientSession"
+### Community 1 - "mumina-crypto/src/lib.rs"
 Cohesion: 0.05
 Nodes (34): AEAD_TAG_LEN, argon2_password_hash_and_verify(), ATTACHMENT_META_AAD_PREFIX, attachment_meta_aead_round_trip_and_aad_binding(), auth_challenge_binds_nonce_and_cert(), AUTH_DOMAIN_SEPARATOR, build_auth_signing_input(), cert_fingerprint_parse_round_trip() (+26 more)
 
@@ -289,7 +289,7 @@ Nodes (42): 1. Prime Directive & Scope Discipline, 2. Codebase Intelligence: Gra
 Cohesion: 0.12
 Nodes (16): VoiceChunk, ChannelId, PeerInfo, ScreenShareInfo, SessionId, VoiceDatagram, ActiveSession, ChannelRemoval (+8 more)
 
-### Community 19 - "ProtocolError"
+### Community 19 - "mumina-audio/src/lib.rs"
 Cohesion: 0.10
 Nodes (17): AudioDeviceInfo, AudioDeviceInventory, bypass_denoiser_validates_frame_size(), capture_processor_emits_eos_on_speaking_to_silent(), compute_peak_db(), dpdfnet_real_model_denoises_and_resets_cleanly(), mixer_sums_multiple_senders_with_soft_limiter(), opus_sine_wave_round_trip_preserves_energy() (+9 more)
 
@@ -305,7 +305,7 @@ Nodes (21): AV_LOG_QUIET, AV_LOG_WARNING, ERR_LEN, H264Decoder, mff_decoder_clos
 Cohesion: 0.08
 Nodes (11): build_stream(), Filler, filler(), MediaAudioOutput, MediaAudioShared, mono_devices_get_downmix(), paused_output_is_silent_and_does_not_advance_clock(), plays_with_gain_counts_frames_and_fills_underrun_with_silence() (+3 more)
 
-### Community 23 - "mumina-net/src/lib.rs"
+### Community 23 - "ControlMessage"
 Cohesion: 0.06
 Nodes (42): bot_and_watch_party_control_messages_round_trip(), channel_crud_control_messages_round_trip(), control_message_cbor_round_trip(), ControlMessage, AuthErr, AuthOk, ChannelCreated, ChannelDeleted (+34 more)
 
@@ -421,7 +421,7 @@ Nodes (24): ClientSnapshot, connect_resolved_addrs(), ConnectAttemptOutcome, Con
 Cohesion: 0.08
 Nodes (15): AudioError, Capture, Codec, Denoiser, DeviceError, InvalidFrameLength, OPUS_MIN_FRAME_SAMPLES, OpusConfig (+7 more)
 
-### Community 52 - "AtomicBool"
+### Community 52 - "advanced_settings_telemetry.rs"
 Cohesion: 0.14
 Nodes (4): identity_export_import_persists_and_rejects_invalid(), temp_dir(), next_event_matching(), temp_dir()
 
@@ -453,7 +453,7 @@ Nodes (19): ClientError, Audio, AuthRejected, Cancelled, ChannelClosed, ChatErro
 Cohesion: 0.14
 Nodes (12): drifted_or_stopped_player_is_seeked_and_started(), finished_party_does_not_restart_a_finished_player(), in_sync_playing_player_is_left_alone(), LiveWatchParty, party(), paused_party_pauses_and_parks_the_player(), plan_watch_party_sync(), registry_ignores_stale_revisions_and_backdates_by_half_rtt() (+4 more)
 
-### Community 60 - "hw/mod.rs"
+### Community 60 - "VideoFrame"
 Cohesion: 0.13
 Nodes (12): SharePipelineParams, VideoFrame, CodecPreference, H264, Jpeg, EncoderInfo, H264ScreenEncoder, output_dims() (+4 more)
 
@@ -613,9 +613,9 @@ Nodes (8): playback_available(), plays_raw_video_frames_in_order_with_timestamps
 Cohesion: 0.18
 Nodes (10): MlbActivationParams, ActivationType, ProcessLoopbackParams, MlbActivationType, MLB_ACTIVATION_TYPE_PROCESS_LOOPBACK, MlbLoopbackMode, MLB_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, MlbProcessLoopbackParams (+2 more)
 
-### Community 102 - "StreamKind"
-Cohesion: 0.18
-Nodes (6): BypassDenoiser, DenoiserStatus, Bypassed, DpdfNetActive, LoadError, ModelMissing
+### Community 102 - "chat.rs"
+Cohesion: 0.20
+Nodes (8): ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, sanitize_download_filename(), SavedMediaInfo, to_chat_message_view(), unique_destination_path()
 
 ### Community 103 - "PlayerShared"
 Cohesion: 0.22
@@ -677,13 +677,13 @@ Nodes (3): DelayEstimator, HALF_WINDOW_MS, tracks_queue_growth_and_ignores_const
 Cohesion: 0.38
 Nodes (3): controller_tracks_denoiser_status_and_loopback_safely(), model_manager_verifies_checksum_and_deletes_model(), temp_dir()
 
-### Community 118 - "AtomicU8"
-Cohesion: 0.62
-Nodes (6): auto_install_is_inert_until_host_opts_in(), auto_install_without_bundle_or_downloads_stays_idle(), controller_without_downloads(), real_bundled_weights_install_when_available(), tampered_bundled_weights_are_rejected_and_reported(), temp_dir()
+### Community 118 - "hw_codec.rs"
+Cohesion: 0.28
+Nodes (7): cfg(), every_available_encoder_honours_forced_idr(), ffmpeg_available(), h264_auto_encoder_round_trip_with_hw_decode(), h264_software_encoder_round_trip(), pattern(), round_trip()
 
-### Community 119 - "chat.rs"
-Cohesion: 0.20
-Nodes (8): ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, sanitize_download_filename(), SavedMediaInfo, to_chat_message_view(), unique_destination_path()
+### Community 119 - "BypassDenoiser"
+Cohesion: 0.18
+Nodes (6): BypassDenoiser, DenoiserStatus, Bypassed, DpdfNetActive, LoadError, ModelMissing
 
 ### Community 120 - "VideoSink"
 Cohesion: 0.29
@@ -737,13 +737,13 @@ Nodes (3): models, note, schema_version
 Cohesion: 0.67
 Nodes (3): MffOutFormat, MFF_OUT_I420, MFF_OUT_RGBA
 
-### Community 139 - "hw_codec.rs"
-Cohesion: 0.28
-Nodes (7): cfg(), every_available_encoder_honours_forced_idr(), ffmpeg_available(), h264_auto_encoder_round_trip_with_hw_decode(), h264_software_encoder_round_trip(), pattern(), round_trip()
-
-### Community 140 - ".encode"
+### Community 139 - ".encode"
 Cohesion: 0.44
 Nodes (3): ErrBuf, load(), EncodedPacket
+
+### Community 140 - "model_auto_install.rs"
+Cohesion: 0.62
+Nodes (6): auto_install_is_inert_until_host_opts_in(), auto_install_without_bundle_or_downloads_stays_idle(), controller_without_downloads(), real_bundled_weights_install_when_available(), tampered_bundled_weights_are_rejected_and_reported(), temp_dir()
 
 ### Community 141 - "screen_share_audio.rs"
 Cohesion: 0.43
@@ -773,17 +773,17 @@ Nodes (14): mff_decoder_flush(), mff_decoder_hw_name(), MffDecoder, ctx, frame, 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `SessionId` connect `mumina-net/src/lib.rs` to `hotkeys/linux.rs`, `ClientSession`, `server.rs`, `engine.rs`, `mumina-net/src/lib.rs`, `bot.rs`, `ClientController`, `AudioError`, `dpdfnet.rs`, `CryptoError`, `NetError`, `video_protocol.rs`, `generate_self_signed_cert`, `share_audio/mod.rs`, `bot.rs`, `mumina-server/src/main.rs`, `mixer.rs`, `ServerError`, `build.rs`, `hw/mod.rs`, `src/session.rs`, `media_player/mod.rs`, `AVPacket`, `sink.rs`, `ConnectDialog.tsx`, `run_capture_thread`, `MfmInfo`, `mumina-protocol/src/lib.rs`?**
-  _High betweenness centrality (0.062) - this node is a cross-community bridge._
+- **Why does `SessionId` connect `mumina-net/src/lib.rs` to `hotkeys/linux.rs`, `ClientSession`, `server.rs`, `engine.rs`, `ControlMessage`, `bot.rs`, `ClientController`, `AudioError`, `dpdfnet.rs`, `CryptoError`, `NetError`, `video_protocol.rs`, `generate_self_signed_cert`, `share_audio/mod.rs`, `bot.rs`, `mumina-server/src/main.rs`, `mixer.rs`, `ServerError`, `build.rs`, `VideoFrame`, `src/session.rs`, `media_player/mod.rs`, `AVPacket`, `sink.rs`, `ConnectDialog.tsx`, `run_capture_thread`, `MfmInfo`, `mumina-protocol/src/lib.rs`?**
+  _High betweenness centrality (0.063) - this node is a cross-community bridge._
 - **What connects `I420`, `Rgba`, `MLB_ACTIVATION_TYPE_PROCESS_LOOPBACK` to the rest of the system?**
   _335 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `mumina-crypto/src/lib.rs` be split into smaller, more focused modules?**
   _Cohesion score 0.0602322206095791 - nodes in this community are weakly interconnected._
-- **Why does `ClientError` connect `ClientError` to `ClientSession`, `ClientSnapshot`, `ServerError`, `controller_mvp.rs`, `bot.rs`, `ClientController`, `AudioError`, `bot.rs`, `pipeline.rs`, `mixer.rs`, `voice_loopback.rs`, `media_player/mod.rs`, `ScreenCapturer`, `ChatFrame`, `run_capture_thread`, `IdentityKeypair`, `ServerStore`, `VideoError`, `verify-windows`, `path`, `PlayerShared`, `chat.rs`?**
-  _High betweenness centrality (0.043) - this node is a cross-community bridge._
-- **Should `ClientSession` be split into smaller, more focused modules?**
+- **Why does `ClientError` connect `ClientError` to `ClientSession`, `ClientSnapshot`, `ServerError`, `controller_mvp.rs`, `bot.rs`, `ClientController`, `AudioError`, `bot.rs`, `pipeline.rs`, `mixer.rs`, `voice_loopback.rs`, `media_player/mod.rs`, `ScreenCapturer`, `ChatFrame`, `run_capture_thread`, `IdentityKeypair`, `ServerStore`, `VideoError`, `verify-windows`, `path`, `chat.rs`, `PlayerShared`?**
+  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+- **Should `mumina-crypto/src/lib.rs` be split into smaller, more focused modules?**
   _Cohesion score 0.054414414414414414 - nodes in this community are weakly interconnected._
-- **Why does `ChannelId` connect `mumina-net/src/lib.rs` to `hotkeys/linux.rs`, `store.rs`, `ClientSession`, `mumina-client-core/src/lib.rs`, `capture/linux.rs`, `mumina-net/src/lib.rs`, `ClientController`, `AudioError`, `NetError`, `bot.rs`, `mixer.rs`, `ServerError`, `ClientError`, `build.rs`, `hw/mod.rs`, `media_player/mod.rs`, `AVPacket`, `ScreenCapturer`, `run_capture_thread`, `IdentityKeypair`, `verify-windows`, `MfmInfo`, `mumina-protocol/src/lib.rs`, `ScreenSource`, `chat.rs`?**
-  _High betweenness centrality (0.040) - this node is a cross-community bridge._
+- **Why does `ChannelId` connect `mumina-net/src/lib.rs` to `hotkeys/linux.rs`, `store.rs`, `ClientSession`, `mumina-client-core/src/lib.rs`, `capture/linux.rs`, `ControlMessage`, `ClientController`, `AudioError`, `NetError`, `bot.rs`, `mixer.rs`, `ServerError`, `ClientError`, `build.rs`, `VideoFrame`, `media_player/mod.rs`, `AVPacket`, `ScreenCapturer`, `run_capture_thread`, `IdentityKeypair`, `verify-windows`, `MfmInfo`, `mumina-protocol/src/lib.rs`, `chat.rs`, `ScreenSource`?**
+  _High betweenness centrality (0.038) - this node is a cross-community bridge._
 - **Should `src-tauri/src/main.rs` be split into smaller, more focused modules?**
   _Cohesion score 0.09061224489795919 - nodes in this community are weakly interconnected._
