@@ -61,7 +61,7 @@ crates/
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
-  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties. NO tauri.
+  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO tauri.
 apps/
   desktop/
     src-tauri/          Thin Tauri v2 bridge (IPC commands/events, tray, window). NO business logic.
@@ -224,5 +224,9 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - `BotAudioMode::MusicStereo`, `AudioTrackStream` incremental stereo decoder (WAV + FFmpeg with `mp3,flac,aac,aiff` and image pipe demuxers whitelisted in `mumina_media.cpp`), pause/resume/seek/ramped-volume + loudness-normalized streaming in `mumina-bot`.
   - Dedicated `mumina-music-bot` binary with `yt-dlp` integration, persistent SQLite + disk song cache (`cache.db` + `tracks/` + `thumbs/`), offline YouTube URL canonicalization, 512px `yt-dlp` JPEG thumbnails attached in chat (with per-channel `media_id` reuse and 512px bot thumbnail display in desktop chat), gated RMS/peak loudness normalization toward −14 dBFS, empty-channel auto-stop, coalesced background pre-fetching, full playlist commands (`!pause`, `!stop`, `!play`/`!p`, `!skip`, `!volume`, `!now`/`!np`, `!queue`, `!url`, `!playlist`, `!yplay`, plus `!prev`/`!seek`/`!remove`/`!clear`/`!shuffle`/`!repeat`/`!cache`/`!local`), `deploy/mumina-music-bot.service`, and bundled in the Linux bot release tarball.
   - See `docs/BOTS.md` and `docs/adr/0006-stereo-bot-audio-and-music-bot.md`.
+- **Unreleased — `mumina-bot-bridge` (protocol v4 compatible):**
+  - New `mumina_bot::bridge` module + `mumina-bot-bridge` binary. It serves one bot session to a parent process over line-delimited JSON on stdin/stdout: typed `BridgeEvent`/`BridgeCommand`, base64 48 kHz mono s16le PCM, bridge protocol v1, exit codes 0/1/2.
+  - Loopback e2e test `crates/mumina-bot/tests/bridge_e2e.rs`; bundled in the Linux bot tarball.
+  - Lets the Python [Mumina Butler](https://github.com/Swamper420/Mumina-Butler) (fork of Mumble-Butler) run on Mumina. See `docs/BOTS.md` §5.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

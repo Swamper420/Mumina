@@ -1,14 +1,14 @@
 {
   "AGENTS.md": {
-    "mtime": 1796668519.86154,
-    "seen": 1796668533.9252355,
-    "ast_hash": "f46b0c80aea1da71122d7aa7c11201ad",
+    "mtime": 1796671018.5318582,
+    "seen": 1796671149.319741,
+    "ast_hash": "04df574ac842edd9f2734492cdd6a806",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
-    "mtime": 1796662960.1654236,
-    "seen": 1796662974.7451496,
-    "ast_hash": "10db242f15e3b9253da38680876ef95a",
+    "mtime": 1796671018.5313065,
+    "seen": 1796671149.319742,
+    "ast_hash": "ad2efc309aaf37dd68e5bb7f2a997ccc",
     "semantic_hash": ""
   },
   "Cargo.toml": {
@@ -361,10 +361,10 @@
     "semantic_hash": "c874e26f9f22114aea38afcce5129225"
   },
   ".github/workflows/release.yml": {
-    "mtime": 1796662922.4529963,
-    "seen": 1796662969.8636277,
-    "ast_hash": "dfadaa6874531b8d3c44784fc5d9d1cc",
-    "semantic_hash": "dfadaa6874531b8d3c44784fc5d9d1cc"
+    "mtime": 1796671018.52901,
+    "seen": 1796671149.319518,
+    "ast_hash": "170af155fda91c783110767cd359f26d",
+    "semantic_hash": ""
   },
   "crates/mumina-client-core/src/diagnostics.rs": {
     "mtime": 1796572744.9772558,
@@ -829,10 +829,10 @@
     "semantic_hash": "cb2fd11f0d33486b609fcd0145ae3096"
   },
   "crates/mumina-bot/Cargo.toml": {
-    "mtime": 1796662584.7699914,
-    "seen": 1796662969.8651178,
-    "ast_hash": "952801a3b4bcac9604fb3620fa4eee5c",
-    "semantic_hash": "952801a3b4bcac9604fb3620fa4eee5c"
+    "mtime": 1796670382.66906,
+    "seen": 1796671149.319606,
+    "ast_hash": "4d218a7eff8a8f092aed771ad86a0f92",
+    "semantic_hash": ""
   },
   "crates/mumina-bot/src/audio_file.rs": {
     "mtime": 1796668556.8389354,
@@ -859,10 +859,10 @@
     "semantic_hash": "0ed433751da981eccdf645ae9b7549fc"
   },
   "crates/mumina-bot/src/lib.rs": {
-    "mtime": 1796662584.752992,
-    "seen": 1796662969.865158,
-    "ast_hash": "6dd3bf17d29246cdf47bd3c997e6f3c9",
-    "semantic_hash": "6dd3bf17d29246cdf47bd3c997e6f3c9"
+    "mtime": 1796670382.669438,
+    "seen": 1796671149.319618,
+    "ast_hash": "095a59836dc07ae4c6c9ef2354fee68c",
+    "semantic_hash": ""
   },
   "crates/mumina-bot/src/main.rs": {
     "mtime": 1796637207.4303365,
@@ -907,9 +907,9 @@
     "semantic_hash": "cff5de3f1c8231d489d0d0ea9d33c546"
   },
   "docs/BOTS.md": {
-    "mtime": 1796668519.6855478,
-    "seen": 1796668533.9252398,
-    "ast_hash": "6376392f2af9b893ed57b2259d8c7535",
+    "mtime": 1796671018.5294662,
+    "seen": 1796671149.3197446,
+    "ast_hash": "70e22bc8109db1690d736fb10023893b",
     "semantic_hash": ""
   },
   "docs/adr/0004-bots-and-watch-parties.md": {
@@ -1051,9 +1051,9 @@
     "semantic_hash": ""
   },
   "docs/adr/0006-stereo-bot-audio-and-music-bot.md": {
-    "mtime": 1796668519.747545,
-    "seen": 1796668533.9252496,
-    "ast_hash": "98ced1c78b1ce10d90d37ee8379d53cb",
+    "mtime": 1796669539.100619,
+    "seen": 1796671149.319754,
+    "ast_hash": "2cd2f0afca32ce05b921c555d6978690",
     "semantic_hash": ""
   },
   "crates/mumina-bot/src/music/thumb.rs": {
@@ -1066,6 +1066,30 @@
     "mtime": 1796668519.796543,
     "seen": 1796668533.9252517,
     "ast_hash": "523d77b7c898754456fce0629b231799",
+    "semantic_hash": ""
+  },
+  "crates/mumina-bot/src/bin/mumina_bot_bridge.rs": {
+    "mtime": 1796670928.154687,
+    "seen": 1796671149.319609,
+    "ast_hash": "ed202fb29d497870bf3a233af376c57c",
+    "semantic_hash": ""
+  },
+  "crates/mumina-bot/src/bridge/mod.rs": {
+    "mtime": 1796670928.0556908,
+    "seen": 1796671149.319613,
+    "ast_hash": "165db5b780f5e40f3a7c1f9174393191",
+    "semantic_hash": ""
+  },
+  "crates/mumina-bot/src/bridge/protocol.rs": {
+    "mtime": 1796671042.4883418,
+    "seen": 1796671149.3196142,
+    "ast_hash": "6f31dd4d7c50b2794c94cf0c399d2409",
+    "semantic_hash": ""
+  },
+  "crates/mumina-bot/tests/bridge_e2e.rs": {
+    "mtime": 1796671023.7188795,
+    "seen": 1796671149.3196347,
+    "ast_hash": "1f964489f1f5124ce53a7297bd0b5ad0",
     "semantic_hash": ""
   },
   "apps/desktop/ui/package-lock.json": {

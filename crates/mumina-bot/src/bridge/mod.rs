@@ -1,0 +1,335 @@
+//! Process bridge: drive a connected [`Bot`] from another program over line-delimited JSON.
+//!
+//! This is how bots written in other languages (for example the Python Mumina Butler, a fork of
+//! Mumble-Butler) join Mumina without reimplementing QUIC, TOFU, Ed25519 auth or Opus. The
+//! `mumina-bot-bridge` binary connects, then calls [`run_bridge`] with its stdin/stdout; the
+//! parent writes [`BridgeCommand`]s and reads [`BridgeEvent`]s. Logs go to stderr only.
+//!
+//! The parent is trusted (it launched the bridge and owns its credentials); the bridge still
+//! validates every command and reports malformed input as an `error` event instead of exiting.
+
+mod protocol;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use mumina_protocol::{ChatMessageDto, PublicKeyBytes, SessionId};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+use tracing::{debug, warn};
+
+pub use protocol::{
+    BRIDGE_PROTOCOL_VERSION, BridgeAttachment, BridgeChannel, BridgeCommand, BridgeEvent,
+    BridgePeer, decode_pcm_s16le_b64, encode_pcm_s16le_b64,
+};
+
+use crate::{Bot, BotError, BotEvent};
+
+/// Events waiting to be written to the parent. Voice beyond this is dropped (real-time audio
+/// is useless late); everything else waits.
+const EVENT_QUEUE: usize = 512;
+/// Ordered chat / channel commands waiting for the server.
+const COMMAND_QUEUE: usize = 256;
+
+/// Why [`run_bridge`] returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeExit {
+    /// The parent sent `quit`.
+    Quit,
+    /// The parent closed the bridge's input.
+    InputClosed,
+    /// The parent stopped reading the bridge's output.
+    OutputClosed,
+    /// The server connection dropped (a `disconnected` event was written).
+    Disconnected(String),
+}
+
+/// Write one event as a JSON line and flush it.
+pub async fn write_event<W: AsyncWrite + Unpin>(
+    out: &mut W,
+    event: &BridgeEvent,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(event).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    out.write_all(&line).await?;
+    out.flush().await
+}
+
+/// The `ready` event describing the bot's current state.
+pub async fn ready_event(bot: &Bot) -> BridgeEvent {
+    BridgeEvent::Ready {
+        protocol: BRIDGE_PROTOCOL_VERSION,
+        session_id: bot.session_id(),
+        nickname: bot.nickname().to_string(),
+        server_name: bot.server_name().to_string(),
+        identity_fingerprint: bot.identity_fingerprint().to_string(),
+        channel_id: bot.current_channel().await,
+        channels: bot.channels().await.into_iter().map(Into::into).collect(),
+        peers: bot.peers().await.into_iter().map(Into::into).collect(),
+    }
+}
+
+/// Serve `bot` to the parent: write `ready`, then forward events to `output` and execute
+/// commands read from `input` until the parent quits or the connection drops.
+pub async fn run_bridge<R, W>(bot: Arc<Bot>, input: R, output: W) -> Result<BridgeExit, BotError>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (events, events_rx) = mpsc::channel::<BridgeEvent>(EVENT_QUEUE);
+    let writer = tokio::spawn(write_events(output, events_rx));
+
+    let mut senders: HashMap<PublicKeyBytes, SessionId> = bot
+        .peers()
+        .await
+        .into_iter()
+        .map(|p| (p.pubkey, p.session_id))
+        .collect();
+    let exit = if events.send(ready_event(&bot).await).await.is_err() {
+        BridgeExit::OutputClosed
+    } else {
+        let (commands, commands_rx) = mpsc::channel::<BridgeCommand>(COMMAND_QUEUE);
+        let worker = tokio::spawn(run_ordered_commands(
+            Arc::clone(&bot),
+            commands_rx,
+            events.clone(),
+        ));
+        let exit = serve(&bot, input, &events, &commands, &mut senders).await;
+        drop(commands);
+        worker.abort();
+        // Wait for the abort so the worker's `Arc<Bot>` is gone before the caller disconnects.
+        let _ = worker.await;
+        exit?
+    };
+
+    // Let the writer drain (so `disconnected` reaches the parent), then stop.
+    drop(events);
+    let _ = writer.await;
+    Ok(exit)
+}
+
+async fn serve<R: AsyncBufRead + Unpin>(
+    bot: &Arc<Bot>,
+    input: R,
+    events: &mpsc::Sender<BridgeEvent>,
+    commands: &mpsc::Sender<BridgeCommand>,
+    senders: &mut HashMap<PublicKeyBytes, SessionId>,
+) -> Result<BridgeExit, BotError> {
+    let mut lines = input.lines();
+    loop {
+        tokio::select! {
+            event = bot.next_event() => {
+                let Some(event) = event else {
+                    return Ok(BridgeExit::Disconnected("event stream ended".into()));
+                };
+                if let BotEvent::Disconnected { reason } = event {
+                    let _ = events.send(BridgeEvent::Disconnected { reason: reason.clone() }).await;
+                    return Ok(BridgeExit::Disconnected(reason));
+                }
+                if let BotEvent::Voice(chunk) = event {
+                    // Never let a slow parent back up decoding: drop late voice.
+                    if events.try_send(BridgeEvent::Voice {
+                        session_id: chunk.session_id,
+                        channel_id: chunk.channel_id,
+                        seq: chunk.seq,
+                        pcm: encode_pcm_s16le_b64(&chunk.samples),
+                    }).is_err() && events.is_closed() {
+                        return Ok(BridgeExit::OutputClosed);
+                    }
+                    continue;
+                }
+                if let Some(out) = map_event(bot, event, senders).await
+                    && events.send(out).await.is_err()
+                {
+                    return Ok(BridgeExit::OutputClosed);
+                }
+            }
+            line = lines.next_line() => {
+                let Some(line) = line? else {
+                    return Ok(BridgeExit::InputClosed);
+                };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let command = match serde_json::from_str::<BridgeCommand>(&line) {
+                    Ok(command) => command,
+                    Err(err) => {
+                        let message = format!("invalid command: {err}");
+                        if events.send(BridgeEvent::Error { message }).await.is_err() {
+                            return Ok(BridgeExit::OutputClosed);
+                        }
+                        continue;
+                    }
+                };
+                match command {
+                    BridgeCommand::Quit => return Ok(BridgeExit::Quit),
+                    // Speech control is immediate: never queued behind chat or uploads.
+                    BridgeCommand::Speak { pcm } => match decode_pcm_s16le_b64(&pcm) {
+                        Ok(samples) => bot.speak(samples),
+                        Err(message) => {
+                            let _ = events.send(BridgeEvent::Error { message }).await;
+                        }
+                    },
+                    BridgeCommand::StopSpeaking => bot.stop_speaking(),
+                    // Uploads can take seconds; run them beside the ordered queue.
+                    cmd @ BridgeCommand::SendFile { .. } => {
+                        let bot = Arc::clone(bot);
+                        let events = events.clone();
+                        tokio::spawn(async move { execute(&bot, cmd, &events).await });
+                    }
+                    cmd => {
+                        if commands.send(cmd).await.is_err() {
+                            return Err(BotError::Task("command worker stopped".into()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn write_events<W: AsyncWrite + Unpin>(mut out: W, mut rx: mpsc::Receiver<BridgeEvent>) {
+    while let Some(event) = rx.recv().await {
+        if let Err(err) = write_event(&mut out, &event).await {
+            debug!(error = %err, "bridge output closed");
+            return;
+        }
+    }
+}
+
+/// Runs chat, channel and voice-state commands one at a time, in the order they arrived.
+async fn run_ordered_commands(
+    bot: Arc<Bot>,
+    mut rx: mpsc::Receiver<BridgeCommand>,
+    events: mpsc::Sender<BridgeEvent>,
+) {
+    while let Some(cmd) = rx.recv().await {
+        execute(&bot, cmd, &events).await;
+    }
+}
+
+async fn execute(bot: &Bot, cmd: BridgeCommand, events: &mpsc::Sender<BridgeEvent>) {
+    let (id, result) = match cmd {
+        BridgeCommand::SendMessage {
+            id,
+            body,
+            channel_id,
+        } => {
+            let result = match channel_id {
+                Some(ch) => bot.send_message_to(ch, body).await,
+                None => bot.send_message(body).await,
+            };
+            (id, result.map_err(|e| e.to_string()))
+        }
+        BridgeCommand::SendFile {
+            id,
+            path,
+            caption,
+            channel_id,
+        } => {
+            let channel = match channel_id {
+                Some(ch) => Some(ch),
+                None => bot.current_channel().await,
+            };
+            let result = match channel {
+                Some(ch) => bot
+                    .send_file(ch, Path::new(&path), caption)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                None => Err(BotError::NotInChannel.to_string()),
+            };
+            (id, result)
+        }
+        BridgeCommand::JoinChannel { id, channel } => {
+            let result = match bot.find_channel(&channel).await {
+                Some(found) => bot
+                    .join_channel(Some(found.id))
+                    .await
+                    .map_err(|e| e.to_string()),
+                None => Err(format!("no channel named '{channel}'")),
+            };
+            (id, result)
+        }
+        BridgeCommand::SetVoiceState {
+            id,
+            muted,
+            deafened,
+        } => (
+            id,
+            bot.set_voice_state(muted, deafened)
+                .await
+                .map_err(|e| e.to_string()),
+        ),
+        BridgeCommand::Speak { .. } | BridgeCommand::StopSpeaking | BridgeCommand::Quit => {
+            return;
+        }
+    };
+    let report = match (id, result) {
+        (Some(id), result) => BridgeEvent::Result {
+            id,
+            ok: result.is_ok(),
+            error: result.err(),
+        },
+        (None, Err(message)) => BridgeEvent::Error { message },
+        (None, Ok(())) => return,
+    };
+    if let BridgeEvent::Error { message } = &report {
+        warn!(%message, "bridge command failed");
+    }
+    let _ = events.send(report).await;
+}
+
+/// Translate an SDK event; `None` for events the bridge protocol does not carry
+/// (edits, deletions, watch parties, music tracks).
+async fn map_event(
+    bot: &Bot,
+    event: BotEvent,
+    senders: &mut HashMap<PublicKeyBytes, SessionId>,
+) -> Option<BridgeEvent> {
+    Some(match event {
+        BotEvent::Chat(msg) => chat_event(bot, msg, senders),
+        BotEvent::PeerJoined(peer) => {
+            senders.insert(peer.pubkey, peer.session_id);
+            BridgeEvent::PeerJoined { peer: peer.into() }
+        }
+        BotEvent::PeerUpdated(peer) => {
+            senders.insert(peer.pubkey, peer.session_id);
+            BridgeEvent::PeerUpdated { peer: peer.into() }
+        }
+        BotEvent::PeerLeft { session_id } => {
+            senders.retain(|_, s| *s != session_id);
+            BridgeEvent::PeerLeft { session_id }
+        }
+        BotEvent::ChannelsChanged => BridgeEvent::Channels {
+            channels: bot.channels().await.into_iter().map(Into::into).collect(),
+        },
+        BotEvent::VoiceEnded { session_id } => BridgeEvent::VoiceEnded { session_id },
+        BotEvent::Error(message) => BridgeEvent::Error { message },
+        BotEvent::ChatEdited(_)
+        | BotEvent::ChatDeleted { .. }
+        | BotEvent::WatchPartyUpdated(_)
+        | BotEvent::WatchPartyEnded { .. }
+        | BotEvent::TrackFinished { .. }
+        | BotEvent::TrackError { .. }
+        | BotEvent::Voice(_)
+        | BotEvent::Disconnected { .. } => return None,
+    })
+}
+
+fn chat_event(
+    bot: &Bot,
+    msg: ChatMessageDto,
+    senders: &HashMap<PublicKeyBytes, SessionId>,
+) -> BridgeEvent {
+    BridgeEvent::Chat {
+        message_id: msg.id,
+        channel_id: msg.channel_id,
+        sender_session: senders.get(&msg.sender_pubkey).copied(),
+        sender_nickname: msg.sender_nickname,
+        is_own: msg.sender_pubkey == bot.public_key(),
+        body: msg.body,
+        attachment: msg.attachment.map(Into::into),
+    }
+}

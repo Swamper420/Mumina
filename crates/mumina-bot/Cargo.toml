@@ -17,7 +17,12 @@ path = "src/main.rs"
 name = "mumina-music-bot"
 path = "src/bin/mumina_music_bot.rs"
 
+[[bin]]
+name = "mumina-bot-bridge"
+path = "src/bin/mumina_bot_bridge.rs"
+
 [dependencies]
+base64.workspace = true
 clap.workspace = true
 hex.workspace = true
 mumina-audio.workspace = true
@@ -32,7 +37,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "io-std", "io-util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

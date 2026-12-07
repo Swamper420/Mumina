@@ -271,3 +271,62 @@ Incoming voice is decoded per speaker in arrival order. Late or duplicate packet
 there is no jitter buffering or packet-loss concealment. That suits recording, transcription and
 voice commands. A bot that needs smooth playback can feed the packets into
 `mumina_audio::VoiceMixer` through `session()`.
+
+## 5. Bots in other languages (`mumina-bot-bridge`)
+
+`mumina-bot-bridge` (in the bot tarball) lets a program written in any language run a Mumina bot
+without reimplementing QUIC, TOFU, Ed25519 auth or Opus. The program starts the bridge as a
+child process and exchanges one JSON object per line over the bridge's stdin and stdout. The
+bridge writes its logs to stderr only.
+[Mumina Butler](https://github.com/Swamper420/Mumina-Butler), a Python voice assistant
+(wake word → STT → LLM → TTS), connects to Mumina this way.
+
+```bash
+MUMINA_BOT_PASSWORD=secret mumina-bot-bridge --server 'mumina://host:7474#sha256:...' \
+  --nickname Butler --channel General [--data-dir butler-data] [--bitrate-kbps 64] [--deaf]
+```
+
+The `--fingerprint`, `--trust-on-first-use` and `--data-dir` options, the `identity.key` file and
+the `known_servers.txt` file work exactly as they do for `mumina-bot`. One process is one
+connection. Exit codes:
+
+| Code | Meaning | What the parent should do |
+|---|---|---|
+| `0` | The parent sent `quit` or closed stdin. | Nothing. |
+| `1` | The connection dropped or timed out. | Start a new bridge. |
+| `2` | The certificate pin, password or channel is wrong. | Fix the configuration first. |
+
+**Audio** is 48 kHz mono signed 16-bit little-endian PCM, base64-encoded, in both directions.
+
+Events (bridge → parent, `type` field):
+
+| `type` | Fields |
+|---|---|
+| `ready` | `protocol` (currently `1`), `session_id`, `nickname`, `server_name`, `identity_fingerprint`, `channel_id`, `channels`, `peers` (includes the bot itself). Always first on success. |
+| `connect_failed` | `message`, `retryable`. The bridge exits right after. |
+| `chat` | `message_id`, `channel_id`, `sender_session` (null if they left), `sender_nickname`, `is_own`, `body` (plain text), `attachment` |
+| `voice` / `voice_ended` | `session_id`, `channel_id`, `seq`, `pcm` / `session_id`. Voice is dropped, not queued, if the parent reads too slowly. |
+| `peer_joined` / `peer_updated` | `peer`: `session_id`, `nickname`, `channel_id`, `self_muted`, `self_deafened`, `is_bot` |
+| `peer_left` | `session_id` |
+| `channels` | `channels`: `id`, `name`, `description`, `is_default` |
+| `result` | `id`, `ok`, `error`: the outcome of a command that carried an `id` |
+| `error` | `message`: malformed input, or a failed command that carried no `id` |
+| `disconnected` | `reason`. The bridge exits right after. |
+
+Commands (parent → bridge, `cmd` field; `id` is optional and asks for a `result`):
+
+| `cmd` | Fields |
+|---|---|
+| `send_message` | `body`, optional `channel_id` (default: the bot's channel), `id` |
+| `send_file` | `path`, optional `caption`, `channel_id`, `id`. Uploads the file as a chat attachment. |
+| `speak` | `pcm`. Queued after earlier speech and paced in real time. |
+| `stop_speaking` | Drops all queued speech immediately. |
+| `join_channel` | `channel` (id or case-insensitive name), `id` |
+| `set_voice_state` | `muted`, `deafened`, `id` |
+| `quit` | Disconnects and exits. |
+
+```text
+→ {"cmd":"send_message","id":1,"body":"Hello!"}
+← {"type":"result","id":1,"ok":true,"error":null}
+← {"type":"chat","message_id":42,"channel_id":1,"sender_session":3,"sender_nickname":"Alice","is_own":false,"body":"?ping","attachment":null}
+```

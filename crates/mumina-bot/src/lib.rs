@@ -10,12 +10,15 @@
 //! - **host watch parties**: upload a video and start a synchronized party that plays for
 //!   everyone in the channel at the same time ([`Bot::host_watch_party`]), then play / pause /
 //!   seek / stop it.
+//! - **bridge** to other languages: [`bridge`] serves a connected bot over line-delimited JSON
+//!   (the `mumina-bot-bridge` binary), so e.g. Python bots can join Mumina.
 //!
 //! Opus decoding and encoding run on dedicated OS threads (never Tokio workers), as everywhere
 //! else in Mumina. The bot has no audio devices; it never touches `cpal`.
 
 pub mod audio_file;
 mod bot;
+pub mod bridge;
 pub mod commands;
 mod config;
 pub mod music;

@@ -55,7 +55,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   ├── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
-│   └── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties (see docs/BOTS.md)
+│   └── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
 ├── apps/
 │   └── desktop/
 │       ├── src-tauri/             # Thin Tauri v2 adapter (IPC commands/events, tray icon, window management)
@@ -269,6 +269,7 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 - **Hearing:** incoming voice datagrams go to a dedicated `mumina-bot-voice-rx` OS thread. It keeps one Opus decoder per speaker, decodes in arrival order (late or duplicate packets are dropped) and emits `BotEvent::Voice` (48 kHz mono PCM) and `BotEvent::VoiceEnded`.
 - **Speaking & stereo music:** `mumina-bot-voice-tx` encodes either 48 kHz mono VoIP Opus (`BotAudioMode::VoiceMono`) or 48 kHz stereo Music Opus (`BotAudioMode::MusicStereo`, `Application::Audio`, `Signal::Music`, 32–256 kbps, 20 ms frames, DTX off) paced against a deadline clock. Supports incremental file streaming (`Bot::start_track`), pause/resume, seek, and click-free real-time volume ramping.
 - **Audio files:** WAV is parsed/streamed in pure Rust. Other formats (WebM/Opus, M4A/AAC, MP3, FLAC, Ogg, AIFF, MP4/MKV) are decoded through the runtime-loaded FFmpeg `MediaDecoder` (`AudioTrackStream`).
+- **Other languages (`mumina-bot-bridge`):** a binary in `crates/mumina-bot` (`bridge` module) that serves one connected `Bot` to its parent process over line-delimited JSON on stdin/stdout (typed `BridgeEvent` / `BridgeCommand`, base64 48 kHz mono s16le PCM, protocol version 1; see `docs/BOTS.md` §5). Late voice is dropped when the parent is slow; chat/channel commands run in order on one worker; speech control is immediate. Used by the Python Mumina Butler fork of Mumble-Butler.
 - **Music bot (`mumina-music-bot`):** dedicated binary in `crates/mumina-bot` pairing `BotAudioMode::MusicStereo` with `yt-dlp` (direct subprocess, URL-validated, no shell), a persistent SQLite + disk song cache (`cache.db` + `tracks/`), coalesced downloads with next-track pre-fetching, and playlist chat commands.
 
 ### 6.1 Chat Attachment Playback (native, see `docs/adr/0003-native-attachment-playback.md`)
