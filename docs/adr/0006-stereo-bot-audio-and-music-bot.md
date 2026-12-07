@@ -58,11 +58,25 @@ Constraints:
      `!now`/`!np`, `!queue [page]`, `!url {url}`, `!playlist {url} [{offset}]`,
      `!yplay {keywords}`, plus `!prev`, `!seek`, `!remove`, `!clear`, `!shuffle`, `!repeat`,
      `!cache`, and `!local`.
-   - Persistent SQLite + disk cache (`<data-dir>/music-cache/cache.db` + `tracks/`): indexes by
-     canonical `(extractor, id)` and normalized URL aliases, extracts YouTube IDs offline across
-     URL variants (`youtu.be`, `watch?v=`, `music.youtube.com`, `shorts`) for instant cache hits
-     without calling `yt-dlp`, self-heals deleted files, supports optional `--max-cache-mb` LRU
-     eviction, and coalesces concurrent downloads (including background next-track pre-fetching).
+   - Persistent SQLite + disk cache (`<data-dir>/music-cache/cache.db` + `tracks/` + `thumbs/`):
+     indexes by canonical `(extractor, id)` and normalized URL aliases, extracts YouTube IDs
+     offline across URL variants (`youtu.be`, `watch?v=`, `music.youtube.com`, `shorts`) for
+     instant cache hits without calling `yt-dlp`, self-heals deleted files, supports optional
+     `--max-cache-mb` LRU eviction, and coalesces concurrent downloads (including background
+     next-track pre-fetching).
+   - **512px `yt-dlp` chat thumbnails:** thumbnails written by `yt-dlp --write-thumbnail` are
+     decoded via `MediaDecoder` (safe in-memory pipe demuxers `jpeg_pipe,png_pipe,webp_pipe,bmp_pipe,mjpeg`),
+     aspect-fit scaled to `<= 512×512`, encoded as baseline JPEG via `mumina_video::JpegEncoder`,
+     cached in `thumbs/`, and attached to Playing / `!now` chat messages (reusing the uploaded
+     `media_id` per channel so `!now` and replays do not duplicate blobs). Desktop chat renders
+     bot image attachments (`chat-msg.is-bot`) at up to 512px while keeping user-submitted image
+     previews at 320×220.
+   - **Loudness normalization:** active gated RMS (400 ms windows, −50 dBFS silence gate) and
+     sample peak are measured once on download, clamped to `[-12, +12]` dB toward −14 dBFS with
+     peak protection (`<= 0.98`), stored in `cache.db`, and applied smoothly in `VoiceSpeaker`
+     alongside a stereo-linked soft limiter.
+   - **Empty-channel auto-stop:** when `PeerLeft` / `PeerUpdated` leaves zero non-bot human
+     listeners in the bot's voice channel, playback stops automatically while preserving the queue.
 
 ## Consequences
 

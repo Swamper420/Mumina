@@ -142,7 +142,11 @@ fn run_listener(rx: &std_mpsc::Receiver<ListenerMsg>, events: &mpsc::Sender<BotE
 enum SpeakCmd {
     PcmMono(Vec<f32>),
     PcmStereo(Vec<f32>),
-    PlayTrack { track_id: u64, path: PathBuf },
+    PlayTrack {
+        track_id: u64,
+        path: PathBuf,
+        gain_db: f32,
+    },
     Pause,
     Resume,
     Seek(u64),
@@ -248,6 +252,7 @@ impl VoiceSpeaker {
             stream: None,
             stream_track_id: None,
             stream_played_frames: 0,
+            track_gain: 1.0,
             current_gain: 1.0,
             fade_in_remaining: 0,
             seq: 0,
@@ -288,12 +293,16 @@ impl VoiceSpeaker {
         let _ = self.tx.send(SpeakCmd::PcmStereo(interleaved_samples));
     }
 
-    pub(crate) fn play_track(&self, track_id: u64, path: PathBuf) {
+    pub(crate) fn play_track(&self, track_id: u64, path: PathBuf, gain_db: f32) {
         self.paused.store(false, Ordering::Release);
         self.speaking.store(true, Ordering::Release);
         self.position_ms.store(0, Ordering::Release);
         self.active_track_id.store(track_id, Ordering::Release);
-        let _ = self.tx.send(SpeakCmd::PlayTrack { track_id, path });
+        let _ = self.tx.send(SpeakCmd::PlayTrack {
+            track_id,
+            path,
+            gain_db,
+        });
     }
 
     pub(crate) fn pause(&self) {
@@ -363,6 +372,8 @@ struct SpeakerWorker {
     stream: Option<AudioTrackStream>,
     stream_track_id: Option<u64>,
     stream_played_frames: u64,
+    /// Per-track loudness normalization multiplier (`10^(gain_db / 20)`).
+    track_gain: f32,
     current_gain: f32,
     fade_in_remaining: usize,
     seq: u32,
@@ -413,7 +424,8 @@ impl SpeakerWorker {
             let take_frames = available_frames.min(SPEAK_FRAME_SAMPLES);
             let take_floats = take_frames * self.channels;
 
-            let target_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
+            let target_gain =
+                volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire)) * self.track_gain;
             let gain_step = (target_gain - self.current_gain) / RAMP_FRAMES as f32;
 
             for i in 0..take_frames {
@@ -430,9 +442,15 @@ impl SpeakerWorker {
                     1.0
                 };
                 let g = self.current_gain * fade;
-                for c in 0..self.channels {
-                    let src = self.queue.pop_front().unwrap_or(0.0);
-                    frame[i * self.channels + c] = (src * g).clamp(-1.0, 1.0);
+                if self.channels == 2 {
+                    let l = self.queue.pop_front().unwrap_or(0.0) * g;
+                    let r = self.queue.pop_front().unwrap_or(0.0) * g;
+                    let (sl, sr) = soft_limit_stereo(l, r);
+                    frame[i * 2] = sl;
+                    frame[i * 2 + 1] = sr;
+                } else {
+                    let src = self.queue.pop_front().unwrap_or(0.0) * g;
+                    frame[i] = soft_limit_sample(src);
                 }
             }
             frame[take_floats..].fill(0.0);
@@ -557,14 +575,20 @@ impl SpeakerWorker {
     fn apply(&mut self, cmd: SpeakCmd, frame: &mut [f32], packet: &mut [u8]) {
         match cmd {
             SpeakCmd::PcmMono(samples) => {
+                self.track_gain = 1.0;
                 self.current_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
                 self.push_mono(samples);
             }
             SpeakCmd::PcmStereo(samples) => {
+                self.track_gain = 1.0;
                 self.current_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
                 self.push_stereo(samples);
             }
-            SpeakCmd::PlayTrack { track_id, path } => {
+            SpeakCmd::PlayTrack {
+                track_id,
+                path,
+                gain_db,
+            } => {
                 if !self.queue.is_empty() || self.stream.is_some() {
                     self.send_fadeout_eos(frame, packet);
                 }
@@ -575,7 +599,13 @@ impl SpeakerWorker {
                 self.stream_played_frames = 0;
                 self.position_ms.store(0, Ordering::Release);
                 self.paused.store(false, Ordering::Release);
-                self.current_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
+                self.track_gain = if gain_db.is_finite() {
+                    10.0_f32.powf(gain_db.clamp(-18.0, 18.0) / 20.0)
+                } else {
+                    1.0
+                };
+                self.current_gain =
+                    volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire)) * self.track_gain;
 
                 match AudioTrackStream::open(&path) {
                     Ok(stream) => {
@@ -672,5 +702,35 @@ impl SpeakerWorker {
         if let Err(err) = self.session.send_voice_frame(channel_id, frame) {
             debug!(error = %err, "voice datagram not sent");
         }
+    }
+}
+
+#[inline]
+fn soft_limit_sample(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    const KNEE: f32 = 0.92;
+    let abs = x.abs();
+    if abs <= KNEE {
+        x
+    } else {
+        let excess = (abs - KNEE) / (1.0 - KNEE);
+        x.signum() * (KNEE + (1.0 - KNEE) * excess.tanh())
+    }
+}
+
+#[inline]
+fn soft_limit_stereo(l: f32, r: f32) -> (f32, f32) {
+    let l = if l.is_finite() { l } else { 0.0 };
+    let r = if r.is_finite() { r } else { 0.0 };
+    const KNEE: f32 = 0.92;
+    let peak = l.abs().max(r.abs());
+    if peak <= KNEE {
+        (l, r)
+    } else {
+        let limited = soft_limit_sample(peak);
+        let scale = limited / peak;
+        (l * scale, r * scale)
     }
 }

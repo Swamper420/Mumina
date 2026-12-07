@@ -1,6 +1,7 @@
 //! Async controller wiring `Bot`, `Playlist`, `AsyncMusicCache`, `TrackDownloader`, and chat
 //! command handling.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,6 +26,12 @@ pub struct MusicEngineConfig {
     pub default_volume_pct: u8,
     pub max_playlist_items: usize,
     pub prefetch_next: bool,
+    /// Upload and attach 512px `yt-dlp` thumbnails to Playing / `!now` chat messages.
+    pub thumbnails: bool,
+    /// Automatically level track loudness toward -14 dBFS (peak-protected).
+    pub normalize_loudness: bool,
+    /// Automatically stop playback when no human listeners remain in the bot's voice channel.
+    pub autostop_when_empty: bool,
 }
 
 impl Default for MusicEngineConfig {
@@ -34,6 +41,9 @@ impl Default for MusicEngineConfig {
             default_volume_pct: 50,
             max_playlist_items: 100,
             prefetch_next: true,
+            thumbnails: true,
+            normalize_loudness: true,
+            autostop_when_empty: true,
         }
     }
 }
@@ -124,6 +134,7 @@ impl MusicBotCore {
         MusicBotEngine {
             core: Arc::clone(self),
             bot,
+            uploaded_thumbs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -133,6 +144,9 @@ impl MusicBotCore {
 pub struct MusicBotEngine {
     core: Arc<MusicBotCore>,
     bot: Arc<Bot>,
+    /// Reuse uploaded thumbnail `media_id`s per `(channel_id, canonical_key)` so `!now` and
+    /// replays never re-upload duplicate JPEGs to the server.
+    uploaded_thumbs: Arc<Mutex<HashMap<(ChannelId, String), String>>>,
 }
 
 impl MusicBotEngine {
@@ -148,6 +162,9 @@ impl MusicBotEngine {
                     Some(Err(usage)) => self.reply(msg.channel_id, usage).await,
                     None => {}
                 }
+            }
+            BotEvent::PeerLeft { .. } | BotEvent::PeerUpdated(_) => {
+                self.check_empty_channel_autostop().await;
             }
             BotEvent::TrackFinished { track_id } => {
                 self.on_track_finished(track_id).await;
@@ -165,6 +182,115 @@ impl MusicBotEngine {
     async fn reply(&self, channel_id: ChannelId, text: impl Into<String>) {
         if let Err(err) = self.bot.send_message_to(channel_id, text).await {
             warn!(error = %err, "could not send music-bot reply");
+        }
+    }
+
+    /// Post `text` to `channel_id`, attaching the track's 512px `yt-dlp` thumbnail if enabled and
+    /// cached locally (reusing the server `media_id` when already uploaded to this channel).
+    async fn reply_with_track_thumb(
+        &self,
+        channel_id: ChannelId,
+        entry: &TrackEntry,
+        text: String,
+    ) {
+        if !self.core.config.thumbnails {
+            self.reply(channel_id, text).await;
+            return;
+        }
+        let Some(thumb_path) = entry.thumb_path.as_ref().filter(|p| p.is_file()) else {
+            self.reply(channel_id, text).await;
+            return;
+        };
+        let key = entry
+            .canonical_key
+            .clone()
+            .unwrap_or_else(|| entry.source_url.clone());
+        let cached_media_id = self
+            .uploaded_thumbs
+            .lock()
+            .await
+            .get(&(channel_id, key.clone()))
+            .cloned();
+
+        if let Some(media_id) = cached_media_id {
+            if self
+                .bot
+                .send_message_with_attachment(channel_id, text.clone(), Some(media_id))
+                .await
+                .is_ok()
+            {
+                return;
+            }
+            self.uploaded_thumbs
+                .lock()
+                .await
+                .remove(&(channel_id, key.clone()));
+        }
+
+        match self
+            .bot
+            .send_file(channel_id, thumb_path, text.clone())
+            .await
+        {
+            Ok(meta) => {
+                self.uploaded_thumbs
+                    .lock()
+                    .await
+                    .insert((channel_id, key), meta.media_id);
+            }
+            Err(err) => {
+                warn!(error = %err, "could not attach song thumbnail; sending text only");
+                self.reply(channel_id, text).await;
+            }
+        }
+    }
+
+    async fn check_empty_channel_autostop(&self) {
+        if !self.core.config.autostop_when_empty {
+            return;
+        }
+        let active = {
+            let st = self.core.state.lock().await;
+            matches!(
+                st.status,
+                PlaybackStatus::Playing | PlaybackStatus::Paused | PlaybackStatus::Loading
+            )
+        };
+        if !active {
+            return;
+        }
+        let Some(my_ch) = self.bot.current_channel().await else {
+            return;
+        };
+        let my_id = self.bot.session_id();
+        let human_listeners = self
+            .bot
+            .peers()
+            .await
+            .into_iter()
+            .filter(|p| p.channel_id == Some(my_ch) && !p.is_bot && p.session_id != my_id)
+            .count();
+        if human_listeners > 0 {
+            return;
+        }
+        let stopped = {
+            let mut st = self.core.state.lock().await;
+            if matches!(
+                st.status,
+                PlaybackStatus::Playing | PlaybackStatus::Paused | PlaybackStatus::Loading
+            ) {
+                st.active_gen = st.active_gen.wrapping_add(1);
+                st.status = PlaybackStatus::Stopped;
+                st.consecutive_errors = 0;
+                true
+            } else {
+                false
+            }
+        };
+        if stopped {
+            self.bot.stop_speaking();
+            self.reply(my_ch, "Everyone left the channel — stopped playback.")
+                .await;
         }
     }
 
@@ -387,12 +513,18 @@ impl MusicBotEngine {
 
     async fn handle_now(&self, ch: ChannelId) {
         let elapsed_ms = self.bot.playback_position().as_millis() as u64;
-        let text = {
+        let (text, current_entry) = {
             let st = self.core.state.lock().await;
-            st.playlist
-                .format_now_playing(st.status, elapsed_ms, st.volume_pct)
+            let text = st
+                .playlist
+                .format_now_playing(st.status, elapsed_ms, st.volume_pct);
+            (text, st.playlist.current_track().cloned())
         };
-        self.reply(ch, text).await;
+        if let Some(entry) = current_entry {
+            self.reply_with_track_thumb(ch, &entry, text).await;
+        } else {
+            self.reply(ch, text).await;
+        }
     }
 
     async fn handle_queue(&self, ch: ChannelId, page: Option<usize>) {
@@ -802,8 +934,38 @@ impl MusicBotEngine {
 
             // Fast path: already saved locally!
             if let Some(local_path) = entry.local_path.clone().filter(|p| p.is_file()) {
-                self.begin_streaming(play_gen, index, entry, local_path, ch, announce, true)
-                    .await;
+                let need_gain = self.core.config.normalize_loudness && entry.gain_db.is_none();
+                let need_thumb = self.core.config.thumbnails && entry.thumb_path.is_none();
+                if need_gain || need_thumb {
+                    let engine = self.clone();
+                    tokio::spawn(async move {
+                        let enriched = engine
+                            .core
+                            .downloader
+                            .backfill_enrichment(&entry, need_gain, need_thumb)
+                            .await;
+                        let mut updated = entry;
+                        if let Some(c) = enriched {
+                            updated.gain_db = c.gain_db.or(updated.gain_db);
+                            updated.thumb_path = c.thumb_path.or(updated.thumb_path);
+                            let mut st = engine.core.state.lock().await;
+                            if let Some(slot) = st.playlist.get_mut(index)
+                                && slot.source_url == updated.source_url
+                            {
+                                slot.gain_db = updated.gain_db;
+                                slot.thumb_path = updated.thumb_path.clone();
+                            }
+                        }
+                        engine
+                            .begin_streaming(
+                                play_gen, index, updated, local_path, ch, announce, true,
+                            )
+                            .await;
+                    });
+                } else {
+                    self.begin_streaming(play_gen, index, entry, local_path, ch, announce, true)
+                        .await;
+                }
                 return;
             }
 
@@ -824,6 +986,8 @@ impl MusicBotEngine {
                             {
                                 slot.local_path = Some(cached.file_path.clone());
                                 slot.canonical_key = Some(cached.canonical_key.clone());
+                                slot.thumb_path = cached.thumb_path.clone();
+                                slot.gain_db = cached.gain_db;
                                 if slot.duration_ms.is_none() {
                                     slot.duration_ms = cached.duration_ms;
                                 }
@@ -882,21 +1046,24 @@ impl MusicBotEngine {
             let _ = self.core.cache.record_play(key).await;
         }
 
-        self.bot.start_track(play_gen, local_path);
+        let gain_db = if self.core.config.normalize_loudness {
+            entry.gain_db.unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.bot
+            .start_track_with_gain(play_gen, local_path, gain_db);
 
         if announce {
             let total = self.core.state.lock().await.playlist.len();
             let dur = entry.display_duration();
             let tag = if from_cache { " [saved]" } else { "" };
-            self.reply(
-                ch,
-                format!(
-                    "Playing (#{}/{total}): {} [{dur}]{tag}",
-                    index + 1,
-                    entry.title
-                ),
-            )
-            .await;
+            let text = format!(
+                "Playing (#{}/{total}): {} [{dur}]{tag}",
+                index + 1,
+                entry.title
+            );
+            self.reply_with_track_thumb(ch, &entry, text).await;
         }
 
         self.maybe_prefetch_next().await;
@@ -1003,6 +1170,8 @@ impl MusicBotEngine {
                 {
                     slot.local_path = Some(cached.file_path);
                     slot.canonical_key = Some(cached.canonical_key);
+                    slot.thumb_path = cached.thumb_path;
+                    slot.gain_db = cached.gain_db;
                     if slot.duration_ms.is_none() {
                         slot.duration_ms = cached.duration_ms;
                     }
@@ -1021,6 +1190,8 @@ fn entry_from_cached(cached: &CachedTrack, requested_by: String) -> TrackEntry {
         uploader: cached.uploader.clone(),
         duration_ms: cached.duration_ms,
         local_path: Some(cached.file_path.clone()),
+        thumb_path: cached.thumb_path.clone(),
+        gain_db: cached.gain_db,
         requested_by,
     }
 }
@@ -1038,6 +1209,8 @@ fn entry_from_resolved(
         uploader: resolved.uploader,
         duration_ms: resolved.duration_ms,
         local_path: None,
+        thumb_path: None,
+        gain_db: None,
         requested_by,
     }
 }

@@ -18,9 +18,11 @@ use mumina_audio::{
     JitterBufferConfig, JitterPacket, OpusFrameDuration, VoiceMixer, opus_packet_channels,
 };
 use mumina_bot::audio_file::encode_wav_stereo_pcm16;
-use mumina_bot::music::ytdlp::{BoxFuture, MediaResolver, ResolvedPlaylist, ResolvedTrack};
+use mumina_bot::music::ytdlp::{
+    BoxFuture, DownloadedMedia, MediaResolver, ResolvedPlaylist, ResolvedTrack,
+};
 use mumina_bot::music::{AsyncMusicCache, MusicBotCore, MusicEngineConfig};
-use mumina_bot::{Bot, BotConfig, BotEvent};
+use mumina_bot::{Bot, BotConfig, BotEvent, ChatMessageDto};
 use mumina_client_core::{ClientEngine, ClientSession, ConnectParams, SessionEvent};
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
@@ -125,14 +127,14 @@ async fn connect_human(server: &TestServer, tag: &str, name: &str) -> (ClientSes
     (session, dir)
 }
 
-async fn wait_bot_reply(human: &ClientSession, bot_pk: [u8; 32], needle: &str) -> String {
+async fn wait_bot_message(human: &ClientSession, bot_pk: [u8; 32], needle: &str) -> ChatMessageDto {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match human.recv_event().await.expect("session ended") {
                 SessionEvent::ChatMessage(msg)
                     if msg.sender_pubkey == bot_pk && msg.body.contains(needle) =>
                 {
-                    return msg.body;
+                    return msg;
                 }
                 _ => {}
             }
@@ -140,6 +142,25 @@ async fn wait_bot_reply(human: &ClientSession, bot_pk: [u8; 32], needle: &str) -
     })
     .await
     .unwrap_or_else(|_| panic!("timed out waiting for bot reply containing {needle:?}"))
+}
+
+async fn wait_bot_reply(human: &ClientSession, bot_pk: [u8; 32], needle: &str) -> String {
+    wait_bot_message(human, bot_pk, needle).await.body
+}
+
+fn synthetic_cover_jpeg(width: usize, height: usize) -> Vec<u8> {
+    let mut rgb = vec![0u8; width * height * 3];
+    for y in 0..height {
+        for x in 0..width {
+            let i = (y * width + x) * 3;
+            rgb[i] = (x * 255 / width) as u8;
+            rgb[i + 1] = (y * 255 / height) as u8;
+            rgb[i + 2] = 180;
+        }
+    }
+    let mut out = Vec::new();
+    mumina_video::JpegEncoder::new(82).encode_rgb(&rgb, width, height, &mut out);
+    out
 }
 
 #[tokio::test]
@@ -351,16 +372,22 @@ impl MediaResolver for MockResolver {
         url: &'a str,
         tmp_dir: &'a Path,
         stem: &'a str,
-    ) -> BoxFuture<'a, Result<PathBuf, String>> {
+    ) -> BoxFuture<'a, Result<DownloadedMedia, String>> {
         Box::pin(async move {
             self.download_calls.fetch_add(1, Ordering::SeqCst);
             let (_, bytes) = self
                 .tracks
                 .get(url)
                 .ok_or_else(|| format!("cannot download {url}"))?;
-            let path = tmp_dir.join(format!("{stem}.wav"));
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-            Ok(path)
+            let audio_path = tmp_dir.join(format!("{stem}.wav"));
+            std::fs::write(&audio_path, bytes).map_err(|e| e.to_string())?;
+            let thumb_path = tmp_dir.join(format!("{stem}.jpg"));
+            std::fs::write(&thumb_path, synthetic_cover_jpeg(800, 450))
+                .map_err(|e| e.to_string())?;
+            Ok(DownloadedMedia {
+                audio_path,
+                thumbnail_path: Some(thumb_path),
+            })
         })
     }
 }
@@ -380,6 +407,9 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
                 default_volume_pct: 50,
                 max_playlist_items: 50,
                 prefetch_next: false, // deterministic download count assertions
+                thumbnails: true,
+                normalize_loudness: true,
+                autostop_when_empty: true,
             },
             cache,
             Arc::clone(&resolver) as _,
@@ -412,15 +442,36 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
         }
     });
 
-    // 1. !url adds Alpha Track, downloads once, caches locally, and starts stereo playback.
+    // 1. !url adds Alpha Track, downloads once, caches locally (with 512px thumbnail & loudness
+    //    gain), and starts stereo playback with thumbnail attached in chat.
     human
         .send_chat_message(1, "!url https://youtu.be/aaaaaaaaaaa".into(), None)
         .await
         .expect("send !url");
-    let playing = wait_bot_reply(&human, bot_pk, "Playing (#1/1): Alpha Track").await;
-    assert!(playing.contains("Alpha Track"));
+    let play_msg = wait_bot_message(&human, bot_pk, "Playing (#1/1): Alpha Track").await;
+    assert!(play_msg.body.contains("Alpha Track"));
+    let play_att = play_msg
+        .attachment
+        .as_ref()
+        .expect("Playing announcement should attach 512px thumbnail");
+    assert_eq!(play_att.mime_type, "image/jpeg");
     assert_eq!(resolver.resolve_calls.load(Ordering::SeqCst), 1);
     assert_eq!(resolver.download_calls.load(Ordering::SeqCst), 1);
+
+    // Verify loudness gain & cached thumbnail were persisted in SQLite.
+    let cached_alpha = core
+        .cache()
+        .lookup_by_key("youtube:aaaaaaaaaaa".into())
+        .await
+        .expect("cache lookup")
+        .expect("cached alpha");
+    assert!(cached_alpha.gain_db.is_some());
+    assert!(
+        cached_alpha
+            .thumb_path
+            .as_ref()
+            .is_some_and(|p| p.is_file())
+    );
 
     // Verify stereo voice datagrams are actively arriving from the music bot.
     let dgram = tokio::time::timeout(Duration::from_secs(3), human.recv_voice_datagram())
@@ -429,13 +480,18 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
         .expect("datagram");
     assert_eq!(opus_packet_channels(&dgram.opus_payload), Some(2));
 
-    // 2. !now / !np displays current song.
+    // 2. !now / !np displays current song and reuses the uploaded thumbnail media_id.
     human
         .send_chat_message(1, "!np".into(), None)
         .await
         .expect("send !np");
-    let np = wait_bot_reply(&human, bot_pk, "Now playing (#1/1): Alpha Track").await;
-    assert!(np.contains("vol 50%"));
+    let np_msg = wait_bot_message(&human, bot_pk, "Now playing (#1/1): Alpha Track").await;
+    assert!(np_msg.body.contains("vol 50%"));
+    assert_eq!(
+        np_msg.attachment.as_ref().map(|a| a.media_id.as_str()),
+        Some(play_att.media_id.as_str()),
+        "!np should reuse the uploaded thumbnail attachment instead of re-uploading"
+    );
 
     // 3. !volume gets and updates volume immediately.
     human
@@ -537,7 +593,7 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
     assert_eq!(resolver.resolve_calls.load(Ordering::SeqCst), 1);
     assert_eq!(resolver.download_calls.load(Ordering::SeqCst), 2);
 
-    // 11. !cache lists saved songs, and !stop stops playback cleanly.
+    // 11. !cache lists saved songs, and leaving the voice channel triggers auto-stop!
     human
         .send_chat_message(1, "!cache".into(), None)
         .await
@@ -545,6 +601,30 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
     let cache_reply = wait_bot_reply(&human, bot_pk, "Saved songs (2 total").await;
     assert!(cache_reply.contains("Alpha Track"));
     assert!(cache_reply.contains("Synthwave Chill"));
+
+    // Last human leaves the voice channel -> bot automatically stops playback!
+    human.join_channel(None).await.expect("human leave voice");
+    wait_bot_reply(
+        &human,
+        bot_pk,
+        "Everyone left the channel — stopped playback.",
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while bot.is_speaking() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("bot should stop speaking after empty-channel autostop");
+
+    // Rejoin, resume with !play, and verify explicit !stop still works.
+    human.join_channel(Some(1)).await.expect("human rejoin");
+    human
+        .send_chat_message(1, "!play".into(), None)
+        .await
+        .expect("send !play");
+    wait_bot_reply(&human, bot_pk, "Playing (#1/5): Alpha Track").await;
 
     human
         .send_chat_message(1, "!stop".into(), None)

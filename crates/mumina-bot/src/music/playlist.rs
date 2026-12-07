@@ -9,7 +9,7 @@ use crate::commands::format_timestamp;
 use crate::music::commands::RepeatMode;
 
 /// One song in the playlist.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrackEntry {
     /// Canonical deduplication key (e.g. `youtube:dQw4w9WgXcQ`), when known.
     pub canonical_key: Option<String>,
@@ -22,6 +22,10 @@ pub struct TrackEntry {
     pub duration_ms: Option<u64>,
     /// Path in the local music cache once downloaded/resolved.
     pub local_path: Option<PathBuf>,
+    /// Path to the locally cached 512px JPEG thumbnail, if available.
+    pub thumb_path: Option<PathBuf>,
+    /// Measured loudness normalization offset in dB, if computed.
+    pub gain_db: Option<f32>,
     pub requested_by: String,
 }
 
@@ -394,8 +398,13 @@ impl Playlist {
         } else {
             format!(" · repeat: {}", self.repeat.as_str())
         };
+        let norm_tag = entry
+            .gain_db
+            .filter(|g| g.is_finite() && g.abs() >= 0.3)
+            .map(|g| format!(" · norm {g:+.1} dB"))
+            .unwrap_or_default();
         let mut out = format!(
-            "{state_label} (#{}/{}): {}{by}\n{bar} · vol {volume_pct}% · {source_tag}{repeat_tag}",
+            "{state_label} (#{}/{}): {}{by}\n{bar} · vol {volume_pct}% · {source_tag}{norm_tag}{repeat_tag}",
             idx + 1,
             self.items.len(),
             entry.title,
@@ -446,6 +455,8 @@ mod tests {
             uploader: Some("Artist".into()),
             duration_ms: Some(180_000),
             local_path: None,
+            thumb_path: None,
+            gain_db: None,
             requested_by: "Alice".into(),
         }
     }

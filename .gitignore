@@ -19,6 +19,8 @@ apps/desktop/src-tauri/gen/
 mumina-server.toml
 /data/
 /media/
+/mumina-bot-data/
+/mumina-music-bot-data/
 
 # Neural model weights (tracked by SHA-256 in models/manifest.json)
 *.onnx

@@ -328,8 +328,19 @@ impl Bot {
         channel_id: ChannelId,
         body: impl Into<String>,
     ) -> Result<(), BotError> {
+        self.send_message_with_attachment(channel_id, body, None)
+            .await
+    }
+
+    /// Send a chat message to `channel_id`, optionally attaching an already-uploaded `media_id`.
+    pub async fn send_message_with_attachment(
+        &self,
+        channel_id: ChannelId,
+        body: impl Into<String>,
+        attachment_id: Option<String>,
+    ) -> Result<(), BotError> {
         self.session
-            .send_chat_message(channel_id, body.into(), None)
+            .send_chat_message(channel_id, body.into(), attachment_id)
             .await?;
         Ok(())
     }
@@ -436,7 +447,17 @@ impl Bot {
     /// Replaces any currently playing track or queued speech. Emits [`BotEvent::TrackFinished`]
     /// when the file finishes naturally, or [`BotEvent::TrackError`] if opening/decoding fails.
     pub fn start_track(&self, track_id: u64, path: std::path::PathBuf) {
-        self.speaker.play_track(track_id, path);
+        self.speaker.play_track(track_id, path, 0.0);
+    }
+
+    /// Like [`Self::start_track`], applying a per-track loudness normalization offset in dB.
+    pub fn start_track_with_gain(
+        &self,
+        track_id: u64,
+        path: std::path::PathBuf,
+        track_gain_db: f32,
+    ) {
+        self.speaker.play_track(track_id, path, track_gain_db);
     }
 
     /// Pause streaming/queued audio playback while keeping exact position for [`Self::resume_playback`].

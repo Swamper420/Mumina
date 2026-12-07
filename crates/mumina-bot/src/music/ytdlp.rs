@@ -14,6 +14,14 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::music::cache::make_canonical_key;
+use crate::music::thumb::find_downloaded_thumbnail;
+
+/// Result of downloading a track's audio (and optional thumbnail when `yt-dlp` provides one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadedMedia {
+    pub audio_path: PathBuf,
+    pub thumbnail_path: Option<PathBuf>,
+}
 
 /// Metadata resolved for one audio item (before or after downloading).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +63,18 @@ pub trait MediaResolver: Send + Sync {
         url: &'a str,
         tmp_dir: &'a Path,
         stem: &'a str,
-    ) -> BoxFuture<'a, Result<PathBuf, String>>;
+    ) -> BoxFuture<'a, Result<DownloadedMedia, String>>;
+
+    /// Best-effort standalone thumbnail fetch (used to backfill thumbnails for tracks cached
+    /// before thumbnails were enabled).
+    fn download_thumbnail<'a>(
+        &'a self,
+        _url: &'a str,
+        _tmp_dir: &'a Path,
+        _stem: &'a str,
+    ) -> BoxFuture<'a, Option<PathBuf>> {
+        Box::pin(async { None })
+    }
 }
 
 /// Validate that a user-supplied URL is a safe `http://` or `https://` URL before passing it to
@@ -236,7 +255,7 @@ impl MediaResolver for YtDlpResolver {
         url: &'a str,
         tmp_dir: &'a Path,
         stem: &'a str,
-    ) -> BoxFuture<'a, Result<PathBuf, String>> {
+    ) -> BoxFuture<'a, Result<DownloadedMedia, String>> {
         Box::pin(async move {
             let clean = validate_media_url(url)?;
             let template = tmp_dir.join(format!("{stem}.%(ext)s"));
@@ -245,6 +264,7 @@ impl MediaResolver for YtDlpResolver {
                 "--no-playlist".to_string(),
                 "--no-part".to_string(),
                 "--no-mtime".to_string(),
+                "--write-thumbnail".to_string(),
                 "-f".to_string(),
                 "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio[ext=opus]/bestaudio/best"
                     .to_string(),
@@ -262,14 +282,44 @@ impl MediaResolver for YtDlpResolver {
                 .map(str::trim)
                 .find(|l| !l.is_empty())
                 .ok_or_else(|| "yt-dlp did not report a downloaded file path".to_string())?;
-            let path = PathBuf::from(path_line);
-            if !path.is_file() {
+            let audio_path = PathBuf::from(path_line);
+            if !audio_path.is_file() {
                 return Err(format!(
                     "yt-dlp reported '{}', which does not exist",
-                    path.display()
+                    audio_path.display()
                 ));
             }
-            Ok(path)
+            let thumbnail_path = find_downloaded_thumbnail(tmp_dir, stem, Some(&audio_path));
+            Ok(DownloadedMedia {
+                audio_path,
+                thumbnail_path,
+            })
+        })
+    }
+
+    fn download_thumbnail<'a>(
+        &'a self,
+        url: &'a str,
+        tmp_dir: &'a Path,
+        stem: &'a str,
+    ) -> BoxFuture<'a, Option<PathBuf>> {
+        Box::pin(async move {
+            let clean = validate_media_url(url).ok()?;
+            let template = tmp_dir.join(format!("{stem}.%(ext)s"));
+            let mut args = self.base_args();
+            args.extend([
+                "--no-playlist".to_string(),
+                "--skip-download".to_string(),
+                "--write-thumbnail".to_string(),
+                "-o".to_string(),
+                template.to_string_lossy().into_owned(),
+                "--".to_string(),
+                clean,
+            ]);
+            self.run_ytdlp(&args, self.config.probe_timeout)
+                .await
+                .ok()?;
+            find_downloaded_thumbnail(tmp_dir, stem, None)
         })
     }
 }

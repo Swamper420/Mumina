@@ -16,9 +16,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 use crate::BotError;
+use crate::music::thumb::normalize_thumbnail_512;
 
 /// One song stored in the local music cache.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CachedTrack {
     pub id: i64,
     pub canonical_key: String,
@@ -29,6 +30,10 @@ pub struct CachedTrack {
     pub file_path: PathBuf,
     pub file_size_bytes: u64,
     pub play_count: u64,
+    /// Path to the locally cached 512px JPEG thumbnail, if available.
+    pub thumb_path: Option<PathBuf>,
+    /// Measured loudness normalization offset in dB (toward -14 dBFS, peak-protected).
+    pub gain_db: Option<f32>,
 }
 
 /// Metadata supplied when saving a newly downloaded file into the cache.
@@ -40,6 +45,7 @@ pub struct NewCachedTrack {
     pub title: String,
     pub uploader: Option<String>,
     pub duration_ms: Option<u64>,
+    pub gain_db: Option<f32>,
 }
 
 /// Summary of the local cache footprint.
@@ -53,6 +59,7 @@ pub struct CacheStats {
 pub struct MusicCache {
     root_dir: PathBuf,
     tracks_dir: PathBuf,
+    thumbs_dir: PathBuf,
     tmp_dir: PathBuf,
     max_cache_bytes: Option<u64>,
     conn: Connection,
@@ -62,8 +69,10 @@ impl MusicCache {
     /// Open (or initialize) the cache database and folders under `root_dir`.
     pub fn open(root_dir: &Path, max_cache_bytes: Option<u64>) -> Result<Self, BotError> {
         let tracks_dir = root_dir.join("tracks");
+        let thumbs_dir = root_dir.join("thumbs");
         let tmp_dir = root_dir.join("tmp");
         fs::create_dir_all(&tracks_dir)?;
+        fs::create_dir_all(&thumbs_dir)?;
         fs::create_dir_all(&tmp_dir)?;
 
         // Clean up any abandoned partial downloads from a prior crash.
@@ -90,7 +99,9 @@ impl MusicCache {
                  file_size_bytes INTEGER NOT NULL,
                  added_at_unix INTEGER NOT NULL,
                  last_played_at_unix INTEGER NOT NULL,
-                 play_count INTEGER NOT NULL DEFAULT 0
+                 play_count INTEGER NOT NULL DEFAULT 0,
+                 thumb_file_name TEXT,
+                 gain_db REAL
              );
              CREATE TABLE IF NOT EXISTS url_aliases (
                  normalized_url TEXT PRIMARY KEY,
@@ -106,9 +117,12 @@ impl MusicCache {
         )
         .map_err(sqlite_err)?;
 
+        migrate_tracks_columns(&conn)?;
+
         Ok(Self {
             root_dir: root_dir.to_path_buf(),
             tracks_dir,
+            thumbs_dir,
             tmp_dir,
             max_cache_bytes: max_cache_bytes.filter(|&b| b > 0),
             conn,
@@ -158,7 +172,7 @@ impl MusicCache {
             .conn
             .query_row(
                 "SELECT id, canonical_key, source_url, title, uploader, duration_ms,
-                        file_name, file_size_bytes, play_count
+                        file_name, file_size_bytes, play_count, thumb_file_name, gain_db
                  FROM tracks WHERE canonical_key = ?1",
                 params![canonical_key],
                 |r| self.row_to_track(r),
@@ -174,7 +188,7 @@ impl MusicCache {
             .conn
             .query_row(
                 "SELECT id, canonical_key, source_url, title, uploader, duration_ms,
-                        file_name, file_size_bytes, play_count
+                        file_name, file_size_bytes, play_count, thumb_file_name, gain_db
                  FROM tracks WHERE id = ?1",
                 params![id],
                 |r| self.row_to_track(r),
@@ -184,12 +198,14 @@ impl MusicCache {
         self.verify_or_prune(row)
     }
 
-    /// Move a completed download from `tmp_path` into the permanent `tracks/` directory, index it
-    /// in SQLite, record URL aliases, and enforce `max_cache_bytes` (if configured).
+    /// Move a completed download from `tmp_path` into the permanent `tracks/` directory,
+    /// optionally scale and save its 512px JPEG thumbnail into `thumbs/`, index everything in
+    /// SQLite, record URL aliases, and enforce `max_cache_bytes` (if configured).
     pub fn store_downloaded(
         &self,
         meta: &NewCachedTrack,
         tmp_path: &Path,
+        thumb_tmp_path: Option<&Path>,
         protected_keys: &[String],
     ) -> Result<CachedTrack, BotError> {
         if !tmp_path.is_file() {
@@ -211,7 +227,8 @@ impl MusicCache {
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| "audio".to_string());
 
-        let file_name = format!("{}.{}", safe_file_stem(&meta.canonical_key), ext);
+        let stem = safe_file_stem(&meta.canonical_key);
+        let file_name = format!("{stem}.{ext}");
         let dest = self.tracks_dir.join(&file_name);
 
         // Remove any previous file with a different extension for this canonical key.
@@ -233,12 +250,15 @@ impl MusicCache {
         let size = fs::metadata(&dest)?.len();
         let now = unix_now();
 
+        let thumb_file_name = self.save_thumbnail_from_tmp(&stem, thumb_tmp_path);
+
         self.conn
             .execute(
                 "INSERT INTO tracks (
                      canonical_key, source_url, title, uploader, duration_ms,
-                     file_name, file_size_bytes, added_at_unix, last_played_at_unix, play_count
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0)
+                     file_name, file_size_bytes, added_at_unix, last_played_at_unix, play_count,
+                     thumb_file_name, gain_db
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0, ?9, ?10)
                  ON CONFLICT(canonical_key) DO UPDATE SET
                      source_url = excluded.source_url,
                      title = excluded.title,
@@ -246,7 +266,9 @@ impl MusicCache {
                      duration_ms = COALESCE(excluded.duration_ms, tracks.duration_ms),
                      file_name = excluded.file_name,
                      file_size_bytes = excluded.file_size_bytes,
-                     last_played_at_unix = excluded.last_played_at_unix",
+                     last_played_at_unix = excluded.last_played_at_unix,
+                     thumb_file_name = COALESCE(excluded.thumb_file_name, tracks.thumb_file_name),
+                     gain_db = COALESCE(excluded.gain_db, tracks.gain_db)",
                 params![
                     meta.canonical_key,
                     meta.source_url,
@@ -256,6 +278,8 @@ impl MusicCache {
                     file_name,
                     size as i64,
                     now,
+                    thumb_file_name,
+                    meta.gain_db.map(f64::from),
                 ],
             )
             .map_err(sqlite_err)?;
@@ -273,6 +297,39 @@ impl MusicCache {
 
         self.lookup_by_key(&meta.canonical_key)?
             .ok_or_else(|| BotError::Audio("cached track vanished right after storing".into()))
+    }
+
+    /// Backfill loudness normalization gain and/or a 512px thumbnail on an already-cached track.
+    pub fn update_track_enrichment(
+        &self,
+        canonical_key: &str,
+        thumb_tmp_path: Option<&Path>,
+        gain_db: Option<f32>,
+    ) -> Result<Option<CachedTrack>, BotError> {
+        let stem = safe_file_stem(canonical_key);
+        let thumb_file_name = self.save_thumbnail_from_tmp(&stem, thumb_tmp_path);
+        self.conn
+            .execute(
+                "UPDATE tracks
+                 SET thumb_file_name = COALESCE(?1, thumb_file_name),
+                     gain_db = COALESCE(?2, gain_db)
+                 WHERE canonical_key = ?3",
+                params![thumb_file_name, gain_db.map(f64::from), canonical_key],
+            )
+            .map_err(sqlite_err)?;
+        self.lookup_by_key(canonical_key)
+    }
+
+    fn save_thumbnail_from_tmp(&self, stem: &str, tmp: Option<&Path>) -> Option<String> {
+        let src = tmp?;
+        if !src.is_file() {
+            return None;
+        }
+        let thumb_name = format!("{stem}.jpg");
+        let dst = self.thumbs_dir.join(&thumb_name);
+        let ok = normalize_thumbnail_512(src, &dst).unwrap_or(false);
+        let _ = fs::remove_file(src);
+        ok.then_some(thumb_name)
     }
 
     /// Associate an additional request URL with an already-cached `canonical_key`.
@@ -315,7 +372,7 @@ impl MusicCache {
                     .conn
                     .prepare(
                         "SELECT id, canonical_key, source_url, title, uploader, duration_ms,
-                                file_name, file_size_bytes, play_count
+                                file_name, file_size_bytes, play_count, thumb_file_name, gain_db
                          FROM tracks
                          WHERE lower(title) LIKE ?1
                             OR lower(COALESCE(uploader, '')) LIKE ?1
@@ -334,7 +391,7 @@ impl MusicCache {
                     .conn
                     .prepare(
                         "SELECT id, canonical_key, source_url, title, uploader, duration_ms,
-                                file_name, file_size_bytes, play_count
+                                file_name, file_size_bytes, play_count, thumb_file_name, gain_db
                          FROM tracks
                          ORDER BY last_played_at_unix DESC, id DESC
                          LIMIT ?1",
@@ -393,6 +450,14 @@ impl MusicCache {
 
     fn row_to_track(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedTrack> {
         let file_name: String = row.get(6)?;
+        let thumb_file: Option<String> = row.get(9)?;
+        let thumb_path = thumb_file
+            .map(|name| self.thumbs_dir.join(name))
+            .filter(|p| p.is_file());
+        let gain_db = row
+            .get::<_, Option<f64>>(10)?
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite());
         Ok(CachedTrack {
             id: row.get(0)?,
             canonical_key: row.get(1)?,
@@ -405,6 +470,8 @@ impl MusicCache {
             file_path: self.tracks_dir.join(file_name),
             file_size_bytes: row.get::<_, i64>(7)?.max(0) as u64,
             play_count: row.get::<_, i64>(8)?.max(0) as u64,
+            thumb_path,
+            gain_db,
         })
     }
 
@@ -414,6 +481,9 @@ impl MusicCache {
         };
         if track.file_path.is_file() {
             return Ok(Some(track));
+        }
+        if let Some(thumb) = &track.thumb_path {
+            let _ = fs::remove_file(thumb);
         }
         // Self-heal: file was removed externally; purge DB row so next request re-downloads.
         self.conn
@@ -434,11 +504,11 @@ impl MusicCache {
         if total <= max_bytes {
             return Ok(());
         }
-        let candidates: Vec<(String, String, u64)> = {
+        let candidates: Vec<(String, String, Option<String>, u64)> = {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT canonical_key, file_name, file_size_bytes
+                    "SELECT canonical_key, file_name, thumb_file_name, file_size_bytes
                      FROM tracks
                      ORDER BY last_played_at_unix ASC, id ASC",
                 )
@@ -448,13 +518,14 @@ impl MusicCache {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?.max(0) as u64,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, i64>(3)?.max(0) as u64,
                     ))
                 })
                 .map_err(sqlite_err)?;
             iter.filter_map(Result::ok).collect()
         };
-        for (key, file_name, size) in candidates {
+        for (key, file_name, thumb_name, size) in candidates {
             if total <= max_bytes {
                 break;
             }
@@ -462,6 +533,9 @@ impl MusicCache {
                 continue;
             }
             let _ = fs::remove_file(self.tracks_dir.join(file_name));
+            if let Some(thumb) = thumb_name {
+                let _ = fs::remove_file(self.thumbs_dir.join(thumb));
+            }
             self.conn
                 .execute("DELETE FROM tracks WHERE canonical_key = ?1", params![key])
                 .map_err(sqlite_err)?;
@@ -469,6 +543,30 @@ impl MusicCache {
         }
         Ok(())
     }
+}
+
+fn migrate_tracks_columns(conn: &Connection) -> Result<(), BotError> {
+    let mut existing = HashSet::new();
+    {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(tracks)")
+            .map_err(sqlite_err)?;
+        let iter = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(sqlite_err)?;
+        for name in iter.flatten() {
+            existing.insert(name);
+        }
+    }
+    if !existing.contains("thumb_file_name") {
+        conn.execute("ALTER TABLE tracks ADD COLUMN thumb_file_name TEXT", [])
+            .map_err(sqlite_err)?;
+    }
+    if !existing.contains("gain_db") {
+        conn.execute("ALTER TABLE tracks ADD COLUMN gain_db REAL", [])
+            .map_err(sqlite_err)?;
+    }
+    Ok(())
 }
 
 fn sqlite_err(err: rusqlite::Error) -> BotError {
@@ -701,8 +799,10 @@ mod tests {
                     title: "Never Gonna Give You Up".into(),
                     uploader: Some("Rick Astley".into()),
                     duration_ms: Some(212_000),
+                    gain_db: Some(-2.5),
                 },
                 &tmp1,
+                None,
                 &[],
             )
             .expect("store 1");
@@ -739,8 +839,10 @@ mod tests {
                     title: "Second Song".into(),
                     uploader: None,
                     duration_ms: Some(60_000),
+                    gain_db: None,
                 },
                 &tmp2,
+                None,
                 &[],
             )
             .expect("store 2");

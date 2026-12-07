@@ -6,6 +6,7 @@ pub mod commands;
 pub mod controller;
 pub mod downloader;
 pub mod playlist;
+pub mod thumb;
 pub mod ytdlp;
 
 pub use cache::{CacheStats, CachedTrack, MusicCache, NewCachedTrack};
@@ -13,4 +14,7 @@ pub use commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode, parse_music_comman
 pub use controller::{MusicBotCore, MusicBotEngine, MusicEngineConfig};
 pub use downloader::AsyncMusicCache;
 pub use playlist::{PlaybackStatus, Playlist, TrackEntry, format_progress_bar};
-pub use ytdlp::{MediaResolver, ResolvedPlaylist, ResolvedTrack, YtDlpConfig, YtDlpResolver};
+pub use thumb::{MAX_THUMBNAIL_PX, decode_and_scale_to_jpeg, normalize_thumbnail_512};
+pub use ytdlp::{
+    DownloadedMedia, MediaResolver, ResolvedPlaylist, ResolvedTrack, YtDlpConfig, YtDlpResolver,
+};

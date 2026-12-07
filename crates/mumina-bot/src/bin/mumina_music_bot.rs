@@ -74,6 +74,15 @@ struct Cli {
     /// Maximum items imported by a single !playlist command.
     #[arg(long, default_value_t = 100)]
     max_playlist_items: usize,
+    /// Disable attaching 512px yt-dlp thumbnails to Playing / !now chat messages.
+    #[arg(long)]
+    no_thumbnails: bool,
+    /// Disable automatic per-track loudness normalization.
+    #[arg(long)]
+    no_normalize: bool,
+    /// Keep playing even when all human listeners leave the voice channel.
+    #[arg(long)]
+    no_autostop: bool,
     /// Message posted after joining the channel.
     #[arg(long)]
     greeting: Option<String>,
@@ -143,6 +152,9 @@ async fn main() -> ExitCode {
                 default_volume_pct: cli.volume.min(100),
                 max_playlist_items: cli.max_playlist_items.max(1),
                 prefetch_next: true,
+                thumbnails: !cli.no_thumbnails,
+                normalize_loudness: !cli.no_normalize,
+                autostop_when_empty: !cli.no_autostop,
             },
             cache,
             ytdlp,

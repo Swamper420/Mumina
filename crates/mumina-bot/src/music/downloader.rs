@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, broadcast};
 use tracing::info;
 
 use crate::BotError;
-use crate::audio_file::probe_file_duration_ms;
+use crate::audio_file::{measure_track_loudness_db, probe_file_duration_ms};
 use crate::music::cache::{CacheStats, CachedTrack, MusicCache, NewCachedTrack, safe_file_stem};
 use crate::music::playlist::TrackEntry;
 use crate::music::ytdlp::MediaResolver;
@@ -85,10 +85,25 @@ impl AsyncMusicCache {
         &self,
         meta: NewCachedTrack,
         tmp_path: PathBuf,
+        thumb_tmp_path: Option<PathBuf>,
         protected_keys: Vec<String>,
     ) -> Result<CachedTrack, BotError> {
-        self.run(move |c| c.store_downloaded(&meta, &tmp_path, &protected_keys))
-            .await
+        self.run(move |c| {
+            c.store_downloaded(&meta, &tmp_path, thumb_tmp_path.as_deref(), &protected_keys)
+        })
+        .await
+    }
+
+    pub async fn update_track_enrichment(
+        &self,
+        canonical_key: String,
+        thumb_tmp_path: Option<PathBuf>,
+        gain_db: Option<f32>,
+    ) -> Result<Option<CachedTrack>, BotError> {
+        self.run(move |c| {
+            c.update_track_enrichment(&canonical_key, thumb_tmp_path.as_deref(), gain_db)
+        })
+        .await
     }
 
     pub async fn record_url_alias(&self, url: String, key: String) -> Result<(), BotError> {
@@ -194,15 +209,20 @@ impl TrackDownloader {
             .download_audio(&entry.source_url, &tmp_dir, &stem)
             .await?;
 
-        let duration_ms = if entry.duration_ms.is_none() {
-            let probe_path = downloaded.clone();
-            tokio::task::spawn_blocking(move || probe_file_duration_ms(&probe_path))
-                .await
-                .ok()
-                .flatten()
-        } else {
-            entry.duration_ms
-        };
+        let probe_path = downloaded.audio_path.clone();
+        let need_duration = entry.duration_ms.is_none();
+        let (probed_duration, gain_db) = tokio::task::spawn_blocking(move || {
+            let dur = if need_duration {
+                probe_file_duration_ms(&probe_path)
+            } else {
+                None
+            };
+            let gain = measure_track_loudness_db(&probe_path);
+            (dur, gain)
+        })
+        .await
+        .unwrap_or((None, None));
+        let duration_ms = entry.duration_ms.or(probed_duration);
 
         let meta = NewCachedTrack {
             canonical_key: canonical_key.to_string(),
@@ -211,18 +231,67 @@ impl TrackDownloader {
             title: entry.title.clone(),
             uploader: entry.uploader.clone(),
             duration_ms,
+            gain_db,
         };
         let saved = self
             .cache
-            .store_downloaded(meta, downloaded, protected_keys)
+            .store_downloaded(
+                meta,
+                downloaded.audio_path,
+                downloaded.thumbnail_path,
+                protected_keys,
+            )
             .await
             .map_err(|e| e.to_string())?;
         info!(
             key = %saved.canonical_key,
             title = %saved.title,
             bytes = saved.file_size_bytes,
+            gain_db = ?saved.gain_db,
+            has_thumb = saved.thumb_path.is_some(),
             "saved song to local cache"
         );
         Ok(saved)
+    }
+
+    /// Backfill loudness measurement and/or thumbnail for a track that was cached before those
+    /// fields existed.
+    pub(crate) async fn backfill_enrichment(
+        &self,
+        entry: &TrackEntry,
+        need_gain: bool,
+        need_thumb: bool,
+    ) -> Option<CachedTrack> {
+        let key = entry.canonical_key.as_ref()?;
+        let path = entry.local_path.as_ref()?;
+        let gain_db = if need_gain {
+            let p = path.clone();
+            tokio::task::spawn_blocking(move || measure_track_loudness_db(&p))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let thumb_tmp = if need_thumb
+            && (entry.source_url.starts_with("http://") || entry.source_url.starts_with("https://"))
+        {
+            let n = self.nonce.fetch_add(1, Ordering::Relaxed);
+            let stem = format!("thumb_{}_{n}", safe_file_stem(key));
+            let tmp_dir = self.cache.tmp_dir().to_path_buf();
+            self.resolver
+                .download_thumbnail(&entry.source_url, &tmp_dir, &stem)
+                .await
+        } else {
+            None
+        };
+        if gain_db.is_none() && thumb_tmp.is_none() {
+            return None;
+        }
+        self.cache
+            .update_track_enrichment(key.clone(), thumb_tmp, gain_db)
+            .await
+            .ok()
+            .flatten()
     }
 }

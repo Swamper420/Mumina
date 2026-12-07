@@ -589,10 +589,16 @@ export function ChatPane({
                 const savedPath = att ? savedNotice[att.media_id] : undefined;
                 const isSaving = att ? Boolean(savingIds[att.media_id]) : false;
 
+                const isBot = Boolean(
+                  botFingerprints?.has(msg.sender_pubkey_fingerprint)
+                );
+
                 return (
                   <div
                     key={msg.id}
-                    className={`chat-msg ${deleted ? "is-deleted" : ""}`}
+                    className={`chat-msg ${deleted ? "is-deleted" : ""} ${
+                      isBot ? "is-bot" : ""
+                    }`}
                   >
                     <div className="chat-msg-head">
                       <span
@@ -603,7 +609,7 @@ export function ChatPane({
                         {msg.sender_nickname}
                         {msg.is_own ? " (you)" : ""}
                       </span>
-                      {botFingerprints?.has(msg.sender_pubkey_fingerprint) && (
+                      {isBot && (
                         <span className="peer-tag is-bot mono" data-tooltip="Sent by a bot">
                           BOT
                         </span>

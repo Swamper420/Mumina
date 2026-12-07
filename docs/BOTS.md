@@ -182,6 +182,9 @@ export MUMINA_BOT_PASSWORD='the shared server password'
 | `--yt-dlp` | Path to the `yt-dlp` binary (default `yt-dlp`). |
 | `--cookies` | Optional Netscape `cookies.txt` passed to `yt-dlp --cookies`. |
 | `--max-playlist-items` | Max tracks added by one `!playlist` command (default `100`). |
+| `--no-thumbnails` | Disable attaching 512px `yt-dlp` thumbnails to Playing / `!now` chat messages. |
+| `--no-normalize` | Disable automatic loudness normalization (default: on, leveled toward −14 dBFS with peak protection). |
+| `--no-autostop` | Keep playing even after every human leaves the voice channel (default: stops automatically). |
 | `--prefix` | Chat command prefix (default `!`). |
 | `--greeting` | Optional message posted after joining. |
 
@@ -209,12 +212,23 @@ repeat mode are preserved across transient reconnects.
 | `!cache [query]` / `!local <id\|query>` | Browse saved songs or queue directly from local disk without hitting the network. |
 | `!who`, `!ping`, `!help` | Channel roster, health check, and command reference. |
 
-### Local song cache
+### Local song cache, thumbnails & loudness leveling
 
 Every downloaded song is stored under `<cache-dir>/tracks/` and indexed in `<cache-dir>/cache.db`
 (SQLite WAL) by canonical `(extractor, id)` and normalized URL aliases. Repeat requests for the
 same YouTube video — even through different URL forms (`youtu.be/...`, `youtube.com/watch?v=...`,
 `music.youtube.com/...`, `shorts/...`) — hit the cache offline without invoking `yt-dlp`.
+
+- **512px thumbnails:** when `yt-dlp` provides a thumbnail (YouTube, SoundCloud, etc.), it is
+  aspect-fit scaled to `<= 512×512` JPEG, saved in `<cache-dir>/thumbs/`, and attached to Playing
+  and `!now` chat messages (reusing the server's `media_id` on `!now` and replays so it never
+  re-uploads duplicates). Desktop clients render bot thumbnails at up to 512px while keeping
+  regular user image previews unchanged.
+- **Loudness normalization:** each cached track's gated active RMS and peak are measured once and
+  saved in `cache.db`, leveling playback toward −14 dBFS with peak protection so loud and quiet
+  tracks play at consistent volume.
+- **Empty-channel auto-stop:** when the last human listener leaves the bot's voice channel,
+  playback stops automatically while keeping the playlist intact for `!play`.
 
 ---
 

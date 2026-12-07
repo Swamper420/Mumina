@@ -54,6 +54,89 @@ pub fn probe_file_duration_ms(path: &Path) -> Option<u64> {
     probe_duration_ms(bytes)
 }
 
+/// Target loudness level in dBFS for automatic music track leveling (similar to -14 LUFS).
+pub const TARGET_LOUDNESS_DBFS: f32 = -14.0;
+const MIN_NORM_GAIN_DB: f32 = -12.0;
+const MAX_NORM_GAIN_DB: f32 = 12.0;
+/// Maximum permitted peak amplitude after applying loudness normalization gain.
+const MAX_NORM_PEAK: f32 = 0.98;
+/// Silence gate threshold for 400 ms loudness measurement windows (-50 dBFS).
+const SILENCE_GATE_POWER: f64 = 1e-5; // 10^(-50/10)
+
+/// Measure a track's active gated RMS loudness and sample peak, returning a recommended
+/// peak-protected normalization gain in dB (clamped to `[-12.0, +12.0]`).
+///
+/// Blocking: call from `tokio::task::spawn_blocking` or a worker thread.
+#[must_use]
+pub fn measure_track_loudness_db(path: &Path) -> Option<f32> {
+    let mut stream = AudioTrackStream::open(path).ok()?;
+    const WINDOW_FRAMES: usize = 19_200; // 400 ms @ 48 kHz
+    let mut chunk = Vec::with_capacity(8192);
+    let mut window_energy = 0.0_f64;
+    let mut window_frames = 0usize;
+    let mut active_power_sum = 0.0_f64;
+    let mut active_windows = 0u64;
+    let mut fallback_energy = 0.0_f64;
+    let mut total_frames = 0u64;
+    let mut peak = 0.0_f32;
+
+    loop {
+        chunk.clear();
+        match stream.next_chunk(&mut chunk) {
+            Ok(true) => {
+                for &[l, r] in chunk.as_chunks::<2>().0 {
+                    let l = if l.is_finite() { l } else { 0.0 };
+                    let r = if r.is_finite() { r } else { 0.0 };
+                    peak = peak.max(l.abs().max(r.abs()));
+                    let power = 0.5 * (f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r));
+                    window_energy += power;
+                    fallback_energy += power;
+                    window_frames += 1;
+                    total_frames += 1;
+                    if window_frames >= WINDOW_FRAMES {
+                        let mean_p = window_energy / window_frames as f64;
+                        if mean_p >= SILENCE_GATE_POWER {
+                            active_power_sum += mean_p;
+                            active_windows += 1;
+                        }
+                        window_energy = 0.0;
+                        window_frames = 0;
+                    }
+                }
+            }
+            Ok(false) => break,
+            Err(_) => return None,
+        }
+    }
+    if window_frames > 0 {
+        let mean_p = window_energy / window_frames as f64;
+        if mean_p >= SILENCE_GATE_POWER {
+            active_power_sum += mean_p;
+            active_windows += 1;
+        }
+    }
+    if total_frames == 0 || peak < 1e-5 {
+        return Some(0.0);
+    }
+
+    let mean_power = if active_windows > 0 {
+        active_power_sum / active_windows as f64
+    } else {
+        fallback_energy / total_frames as f64
+    };
+    if mean_power <= 1e-12 {
+        return Some(0.0);
+    }
+    let rms_db = (10.0 * mean_power.log10()) as f32;
+    let mut gain_db = (TARGET_LOUDNESS_DBFS - rms_db).clamp(MIN_NORM_GAIN_DB, MAX_NORM_GAIN_DB);
+    // Peak protection: never push sample peaks above MAX_NORM_PEAK (-0.17 dBFS).
+    let max_gain_for_peak_db = 20.0 * (MAX_NORM_PEAK / peak).log10();
+    if gain_db > max_gain_for_peak_db {
+        gain_db = max_gain_for_peak_db.clamp(MIN_NORM_GAIN_DB, MAX_NORM_GAIN_DB);
+    }
+    Some(gain_db)
+}
+
 /// Media duration via WAV header or FFmpeg (`None` when unknown or FFmpeg is unavailable).
 #[must_use]
 pub fn probe_duration_ms(bytes: Vec<u8>) -> Option<u64> {
@@ -658,5 +741,43 @@ mod tests {
         assert_eq!(out.len(), (frames / 2) * 2);
         assert!((out[0] + 0.5).abs() < 1e-3);
         assert!((out[1] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn measures_loudness_normalization_gain_with_peak_protection() {
+        use std::f32::consts::TAU;
+
+        let dir = std::env::temp_dir().join(format!("mumina-norm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // Quiet 440 Hz sine (amplitude 0.05 -> RMS ~ -29 dBFS): should get strong positive boost
+        // capped at +12 dB (and well below peak limit).
+        let frames = 48_000; // 1.0 s
+        let mut quiet = Vec::with_capacity(frames * 2);
+        let mut loud = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (TAU * 440.0 * i as f32 / 48_000.0).sin();
+            quiet.push(0.05 * s);
+            quiet.push(0.05 * s);
+            loud.push(0.95 * s);
+            loud.push(0.95 * s);
+        }
+        let quiet_path = dir.join("quiet.wav");
+        let loud_path = dir.join("loud.wav");
+        std::fs::write(&quiet_path, encode_wav_stereo_pcm16(&quiet, 48_000)).expect("write quiet");
+        std::fs::write(&loud_path, encode_wav_stereo_pcm16(&loud, 48_000)).expect("write loud");
+
+        let quiet_gain = measure_track_loudness_db(&quiet_path).expect("quiet gain");
+        let loud_gain = measure_track_loudness_db(&loud_path).expect("loud gain");
+        assert!(
+            quiet_gain > 8.0 && quiet_gain <= 12.0,
+            "expected positive boost for quiet track, got {quiet_gain} dB"
+        );
+        assert!(
+            (-12.0..-6.0).contains(&loud_gain),
+            "expected attenuation for loud track, got {loud_gain} dB"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
