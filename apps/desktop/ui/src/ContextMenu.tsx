@@ -111,6 +111,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip="Create a new voice & text channel on this server"
           onClick={() => runAndClose(onCreateChannel)}
         >
           Create Channel...
@@ -122,6 +123,7 @@ export function ContextMenu({
               type="button"
               className="aero-context-item"
               role="menuitem"
+              data-tooltip="Disconnect from voice while staying connected to text chat"
               onClick={() => runAndClose(onLeaveVoice)}
             >
               Leave Voice
@@ -155,6 +157,7 @@ export function ContextMenu({
             type="button"
             className="aero-context-item"
             role="menuitem"
+            data-tooltip="Disconnect from this voice channel"
             onClick={() => runAndClose(onLeaveVoice)}
           >
             Leave Voice
@@ -164,6 +167,7 @@ export function ContextMenu({
             type="button"
             className="aero-context-item aero-context-item-bold"
             role="menuitem"
+            data-tooltip={`Connect voice audio to #${channel.name}`}
             onClick={() => runAndClose(() => onJoinChannel(channel.id))}
           >
             Join Voice
@@ -173,6 +177,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip={`View text chat history for #${channel.name}`}
           onClick={() => runAndClose(() => onSelectChannel(channel.id))}
         >
           Open Chat
@@ -184,6 +189,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip="Create a new channel on this server"
           onClick={() => runAndClose(onCreateChannel)}
         >
           Create Channel...
@@ -192,6 +198,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip={`Rename or update description for #${channel.name}`}
           onClick={() => runAndClose(() => onEditChannel(channel))}
         >
           Edit Channel...
@@ -201,10 +208,10 @@ export function ContextMenu({
           className="aero-context-item aero-context-item-danger"
           role="menuitem"
           disabled={channel.is_default}
-          title={
+          data-tooltip={
             channel.is_default
               ? "The default channel cannot be deleted"
-              : `Delete ${channel.name}`
+              : `Permanently delete #${channel.name}`
           }
           onClick={() => runAndClose(() => onDeleteChannel(channel))}
         >
@@ -240,6 +247,7 @@ export function ContextMenu({
           className="aero-context-item"
           role="menuitemcheckbox"
           aria-checked={snapshot.self_muted}
+          data-tooltip="Toggle microphone mute"
           onClick={() => runAndClose(onToggleMute)}
         >
           <span className="aero-context-check">{snapshot.self_muted ? "✓" : ""}</span>
@@ -250,6 +258,7 @@ export function ContextMenu({
           className="aero-context-item"
           role="menuitemcheckbox"
           aria-checked={snapshot.self_deafened}
+          data-tooltip="Toggle deafen (mutes incoming voice and your microphone)"
           onClick={() => runAndClose(onToggleDeafen)}
         >
           <span className="aero-context-check">{snapshot.self_deafened ? "✓" : ""}</span>
@@ -262,6 +271,7 @@ export function ContextMenu({
                 type="button"
                 className="aero-context-item aero-context-item-danger"
                 role="menuitem"
+                data-tooltip="Stop broadcasting your screen"
                 onClick={() => runAndClose(onStopScreenShare)}
               >
                 <span className="aero-context-check" />
@@ -272,6 +282,7 @@ export function ContextMenu({
                 type="button"
                 className="aero-context-item"
                 role="menuitem"
+                data-tooltip="Share a display or window with peers in this channel"
                 onClick={() => runAndClose(onOpenScreenShare)}
               >
                 <span className="aero-context-check" />
@@ -282,6 +293,7 @@ export function ContextMenu({
               type="button"
               className="aero-context-item"
               role="menuitem"
+              data-tooltip="Leave the current voice channel"
               onClick={() => runAndClose(onLeaveVoice)}
             >
               <span className="aero-context-check" />
@@ -294,6 +306,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip="Copy your Ed25519 public key fingerprint to the clipboard"
           onClick={() => runAndClose(() => onCopyFingerprint(peer.pubkey_fingerprint))}
         >
           <span className="aero-context-check" />
@@ -303,6 +316,7 @@ export function ContextMenu({
           type="button"
           className="aero-context-item"
           role="menuitem"
+          data-tooltip="Open Audio & Voice Settings"
           onClick={() => runAndClose(onOpenSettings)}
         >
           <span className="aero-context-check" />
@@ -332,6 +346,7 @@ export function ContextMenu({
               type="button"
               className="aero-context-item aero-context-item-danger"
               role="menuitem"
+              data-tooltip={`Stop receiving ${peer.nickname}'s screen share`}
               onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id, false))}
             >
               <span className="aero-context-check" />
@@ -342,6 +357,7 @@ export function ContextMenu({
               type="button"
               className="aero-context-item aero-context-item-bold"
               role="menuitem"
+              data-tooltip={`Watch ${peer.nickname}'s live screen share`}
               onClick={() => runAndClose(() => onWatchScreenShare(peer.session_id, true))}
             >
               <span className="aero-context-check" />
@@ -352,7 +368,10 @@ export function ContextMenu({
         </>
       )}
 
-      <div className="aero-context-slider-block">
+      <div
+        className="aero-context-slider-block"
+        data-tooltip={`Adjust local playback gain for ${peer.nickname} (0%–200%)`}
+      >
         <div className="aero-context-slider-head">
           <span>User Volume</span>
           <span className="mono">{peer.local_volume_pct}%</span>
@@ -376,6 +395,7 @@ export function ContextMenu({
         className="aero-context-item"
         role="menuitemcheckbox"
         aria-checked={peer.local_muted}
+        data-tooltip={`Silence ${peer.nickname} on your device only`}
         onClick={() =>
           onSetPeerVolume(peer.session_id, peer.local_volume_pct, !peer.local_muted)
         }
@@ -389,6 +409,7 @@ export function ContextMenu({
         className="aero-context-item"
         role="menuitem"
         disabled={peer.local_volume_pct === 100 && !peer.local_muted}
+        data-tooltip={`Restore ${peer.nickname}'s volume to 100% and unmute locally`}
         onClick={() => onSetPeerVolume(peer.session_id, 100, false)}
       >
         <span className="aero-context-check" />
@@ -401,6 +422,7 @@ export function ContextMenu({
         type="button"
         className="aero-context-item"
         role="menuitem"
+        data-tooltip={`Copy ${peer.nickname}'s Ed25519 fingerprint to the clipboard`}
         onClick={() => runAndClose(() => onCopyFingerprint(peer.pubkey_fingerprint))}
       >
         <span className="aero-context-check" />

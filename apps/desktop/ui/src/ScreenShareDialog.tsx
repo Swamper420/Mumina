@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CloseIcon, RefreshIcon } from "./Icons";
 import { listScreenSources } from "./ipc";
 import { applyPreset, matchPreset, SCREEN_SHARE_PRESETS } from "./ScreenShareSettings";
 import type { ClientSettings, ScreenSource } from "./types";
@@ -110,11 +111,13 @@ export function ScreenShareDialog({
           <span>Share Screen</span>
           <button
             type="button"
-            className="aero-btn aero-btn-xs"
+            className="aero-btn aero-dialog-close"
+            aria-label="Close"
+            data-tooltip="Close dialog (Esc)"
             disabled={busy}
             onClick={onClose}
           >
-            X
+            <CloseIcon size={10} />
           </button>
         </div>
 
@@ -125,9 +128,11 @@ export function ScreenShareDialog({
               type="button"
               className="aero-btn aero-btn-xs"
               disabled={loading || busy}
+              data-tooltip="Re-scan connected displays and capture backends"
               onClick={() => void loadSources()}
             >
-              Refresh
+              <RefreshIcon size={11} />
+              <span>Refresh</span>
             </button>
           </div>
 
@@ -190,7 +195,10 @@ export function ScreenShareDialog({
           )}
 
           <div className="screen-preset-grid">
-            <label className="screen-field">
+            <label
+              className="screen-field"
+              data-tooltip="Quickly set resolution, frame rate, and target bitrate together"
+            >
               <span className="field-label">Preset</span>
               <select
                 className="aero-select"
@@ -208,7 +216,10 @@ export function ScreenShareDialog({
               </select>
             </label>
 
-            <label className="screen-field">
+            <label
+              className="screen-field"
+              data-tooltip="Downscale capture above this maximum output resolution"
+            >
               <span className="field-label">Max Resolution</span>
               <select
                 className="aero-select"
@@ -239,7 +250,10 @@ export function ScreenShareDialog({
               </select>
             </label>
 
-            <label className="screen-field">
+            <label
+              className="screen-field"
+              data-tooltip="Target capture and encoding frame rate (higher FPS uses more bandwidth)"
+            >
               <span className="field-label">Frame Rate</span>
               <select
                 className="aero-select"
@@ -259,7 +273,14 @@ export function ScreenShareDialog({
               </select>
             </label>
 
-            <label className="screen-field">
+            <label
+              className="screen-field"
+              data-tooltip={
+                draft.screen_share_codec === "h264"
+                  ? "Maximum H.264 target video bitrate (adaptive bitrate will step down if your uplink congests)"
+                  : "Bitrate slider applies to H.264 mode (switch codec in Settings → Screen Share)"
+              }
+            >
               <span className="field-label">
                 Bitrate ({(draft.screen_share_bitrate_kbps / 1000).toFixed(1)} Mbps)
               </span>
@@ -289,6 +310,7 @@ export function ScreenShareDialog({
               type="button"
               className="aero-btn"
               disabled={busy}
+              data-tooltip="Cancel without starting screen share"
               onClick={onClose}
             >
               Cancel
@@ -297,6 +319,7 @@ export function ScreenShareDialog({
               type="button"
               className="aero-btn aero-btn-primary"
               disabled={busy || loading}
+              data-tooltip="Begin broadcasting the selected source to your current voice channel"
               onClick={() => void handleStart()}
             >
               {busy ? "Starting..." : "Start Sharing"}

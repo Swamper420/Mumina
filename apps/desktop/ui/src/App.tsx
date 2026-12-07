@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ChannelDialog, type ChannelDialogMode } from "./ChannelDialog";
 import { ChatPane } from "./ChatPane";
 import { ConnectDialog } from "./ConnectDialog";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
+import {
+  ChannelVoiceIcon,
+  ConnectIcon,
+  DisconnectIcon,
+  HeadphonesIcon,
+  HeadphonesOffIcon,
+  MicIcon,
+  MicOffIcon,
+  PhoneOffIcon,
+  PlusIcon,
+  ScreenIcon,
+  SettingsIcon,
+  TelemetryIcon,
+} from "./Icons";
 import {
   createChannel,
   deleteChannel,
@@ -33,7 +47,9 @@ import {
 } from "./ipc";
 import { ScreenShareDialog } from "./ScreenShareDialog";
 import { ScreenSharePane } from "./ScreenSharePane";
-import { SettingsDialog } from "./SettingsDialog";
+import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
+import { TitleBar } from "./TitleBar";
+import { TooltipLayer } from "./TooltipLayer";
 import type {
   ChatMessageView,
   ClientSettings,
@@ -86,10 +102,17 @@ export function App() {
   const [selectedChannelId, setSelectedChannelId] = useState<number | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
   const [screenShareDialogOpen, setScreenShareDialogOpen] = useState(false);
   const [screenStageExpanded, setScreenStageExpanded] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogMode | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(256);
+  const [draggingSplitter, setDraggingSplitter] = useState(false);
+  const [windowState, setWindowState] = useState<{ maximized: boolean; focused: boolean }>({
+    maximized: false,
+    focused: true,
+  });
   const [messagesByChannel, setMessagesByChannel] = useState<
     Record<number, ChatMessageView[]>
   >({});
@@ -638,65 +661,207 @@ export function App() {
     return telemetry.speaking_session_ids.includes(peer.session_id) || peer.speaking;
   };
 
+  const openSettingsTab = useCallback((tab: SettingsTab = "general") => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleToggleTelemetry = async () => {
+    if (!snapshot) return;
+    try {
+      const updated = await updateSettings({
+        ...snapshot.settings,
+        show_telemetry_overlay: !snapshot.settings.show_telemetry_overlay,
+      });
+      setSnapshot(updated);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleSplitterMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setDraggingSplitter(true);
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(210, Math.min(380, startWidth + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      setDraggingSplitter(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const denoiserTooltip = () => {
+    if (!snapshot) return "Loading denoiser status...";
+    const install = snapshot.model_auto_install;
+    if (install.kind === "installing" && snapshot.denoiser_status.kind !== "dpdf_net_active") {
+      return "Installing SHA-256 verified DPDFNet model weights. Click to open denoiser settings.";
+    }
+    switch (snapshot.denoiser_status.kind) {
+      case "dpdf_net_active":
+        return `Client-side neural noise cancellation active (${snapshot.denoiser_status.model})${
+          telemetry.denoiser_inference_ms > 0
+            ? ` · ${telemetry.denoiser_inference_ms.toFixed(2)} ms / 10 ms hop`
+            : ""
+        }. Click to configure.`;
+      case "bypassed":
+        return "Noise cancellation is currently bypassed (raw microphone audio). Click to enable DPDFNet in Settings.";
+      case "model_missing":
+        return "DPDFNet model weights are not installed yet. Click to open Settings and download verified weights.";
+      case "load_error":
+        return `DPDFNet failed to load (${snapshot.denoiser_status.reason}). Click to inspect Settings.`;
+    }
+  };
+
   const inputPct = levelDbToPercent(telemetry.input_level_db);
+  const currentVoiceChannel =
+    snapshot?.channels.find((c) => c.id === snapshot.current_channel_id) ?? null;
+
+  const titlebarSubtitle = isConnected
+    ? `${selectedChannel ? `#${selectedChannel.name} · ` : ""}${snapshot?.server_name ?? "Connected"}`
+    : isConnecting && snapshot?.connection.status === "connecting"
+    ? `Reconnecting to ${snapshot.connection.server}...`
+    : null;
+
+  const windowTitle = titlebarSubtitle ? `Mumina — ${titlebarSubtitle}` : "Mumina";
 
   return (
-    <div className="aero-shell">
+    <div
+      className={`aero-shell ${windowState.maximized ? "is-maximized" : ""} ${
+        windowState.focused ? "" : "is-unfocused"
+      }`}
+    >
+      <TitleBar
+        subtitle={titlebarSubtitle}
+        windowTitle={windowTitle}
+        onWindowStateChange={setWindowState}
+      />
+
       <header className="aero-toolbar">
         <div className="aero-toolbar-group">
-          <span className="aero-brand">Mumina</span>
-          <span className="aero-pill">
+          <button
+            type="button"
+            className={`aero-pill ${!isConnected ? "is-clickable" : ""}`}
+            onClick={() => {
+              if (!isConnected && snapshot) setConnectOpen(true);
+            }}
+            data-tooltip-title="Server Connection"
+            data-tooltip={
+              isConnected
+                ? `Connected to ${snapshot?.server_name ?? "server"} over QUIC / TLS 1.3${
+                    rttDisplay !== null ? ` (${rttDisplay} ms RTT)` : ""
+                  }`
+                : isConnecting && snapshot?.connection.status === "connecting"
+                ? `Reconnecting to ${snapshot.connection.server} with exponential backoff...`
+                : "Not connected to any server. Click to open the Connect dialog."
+            }
+          >
             <span
               className={`led ${
                 isConnected ? "led-online" : isConnecting ? "led-warn" : "led-offline"
               }`}
             />
-            {isConnected
-              ? `${snapshot?.server_name ?? "Connected"}${
-                  rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
-                }`
-              : isConnecting && snapshot?.connection.status === "connecting"
-              ? `Reconnecting (${snapshot.connection.server})...`
-              : "Disconnected"}
-          </span>
-          <span className="aero-pill">
-            <span className={`led ${denoiserLedClass()}`} />
-            {denoiserLabel()}
-          </span>
-          {snapshot?.loopback_active && (
-            <span className="aero-pill">
-              <span className="led led-warn" />
-              Loopback Self-Test
+            <span className="aero-pill-text">
+              {isConnected
+                ? `${snapshot?.server_name ?? "Connected"}${
+                    rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
+                  }`
+                : isConnecting && snapshot?.connection.status === "connecting"
+                ? `Reconnecting (${snapshot.connection.server})...`
+                : "Disconnected"}
             </span>
+          </button>
+
+          <button
+            type="button"
+            className="aero-pill is-clickable"
+            disabled={!snapshot}
+            onClick={() =>
+              openSettingsTab(snapshot?.settings.advanced_mode ? "dpdfnet" : "audio_basic")
+            }
+            data-tooltip-title="DPDFNet Noise Cancellation"
+            data-tooltip={denoiserTooltip()}
+          >
+            <span className={`led ${denoiserLedClass()}`} />
+            <span className="aero-pill-text">{denoiserLabel()}</span>
+          </button>
+
+          {snapshot?.loopback_active && (
+            <button
+              type="button"
+              className="aero-pill is-clickable"
+              onClick={() =>
+                openSettingsTab(snapshot.settings.advanced_mode ? "dpdfnet" : "audio_basic")
+              }
+              data-tooltip-title="Loopback Self-Test Active"
+              data-tooltip="Your microphone is routed locally through DPDFNet for testing. Click to open Audio Settings."
+            >
+              <span className="led led-warn" />
+              <span className="aero-pill-text">Loopback Self-Test</span>
+            </button>
           )}
         </div>
 
         <div className="aero-toolbar-group">
+          <button
+            type="button"
+            className={`aero-btn aero-btn-icon ${
+              snapshot?.settings.show_telemetry_overlay ? "is-active" : ""
+            }`}
+            disabled={!snapshot}
+            aria-label="Toggle telemetry overlay"
+            aria-pressed={Boolean(snapshot?.settings.show_telemetry_overlay)}
+            data-tooltip-title="Live Telemetry Strip"
+            data-tooltip={
+              snapshot?.settings.show_telemetry_overlay
+                ? "Hide live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip"
+                : "Show live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip when connected or in loopback"
+            }
+            onClick={() => void handleToggleTelemetry()}
+          >
+            <TelemetryIcon size={13} />
+          </button>
+
           {isConnected ? (
             <button
               type="button"
               className="aero-btn"
+              data-tooltip="Disconnect from the current Mumina server"
               onClick={() => void handleDisconnect()}
             >
-              Disconnect
+              <DisconnectIcon size={13} />
+              <span>Disconnect</span>
             </button>
           ) : (
             <button
               type="button"
               className="aero-btn aero-btn-primary"
+              data-tooltip="Connect to a Mumina server using bookmarks or an invite URI"
               onClick={() => setConnectOpen(true)}
               disabled={!snapshot}
             >
-              Connect...
+              <ConnectIcon size={13} />
+              <span>Connect...</span>
             </button>
           )}
+
           <button
             type="button"
             className="aero-btn"
-            onClick={() => setSettingsOpen(true)}
+            data-tooltip="Configure audio devices, PTT/VAD, DPDFNet, screen share, and advanced settings"
+            onClick={() => openSettingsTab("general")}
             disabled={!snapshot}
           >
-            Settings...
+            <SettingsIcon size={13} />
+            <span>Settings...</span>
           </button>
         </div>
       </header>
@@ -704,37 +869,64 @@ export function App() {
       {snapshot?.settings.show_telemetry_overlay &&
         (isConnected || snapshot.loopback_active) && (
           <div className="telemetry-strip mono" aria-label="Live voice telemetry">
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Round-trip latency to the server over QUIC"
+            >
               RTT: {rttDisplay !== null ? `${rttDisplay} ms` : "—"}
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Average adaptive jitter buffer depth for incoming voice"
+            >
               Jitter: {telemetry.jitter_ms.toFixed(1)} ms
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Recent incoming voice datagram packet loss percentage"
+            >
               Loss: {telemetry.packet_loss_pct.toFixed(1)}%
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Outgoing / incoming voice throughput in kilobits per second"
+            >
               TX/RX: {telemetry.tx_kbps.toFixed(1)} / {telemetry.rx_kbps.toFixed(1)} kbps
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Active remote talkers currently mixed in your voice channel"
+            >
               Talkers: {telemetry.active_talkers}
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="DPDFNet inference time per 10 ms audio hop (real-time factor target < 0.40)"
+            >
               DPDFNet: {telemetry.denoiser_inference_ms.toFixed(2)} ms (RTF{" "}
               {(telemetry.denoiser_inference_ms / 10).toFixed(2)})
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Post-denoiser RMS and peak microphone levels in dBFS"
+            >
               Mic: {telemetry.input_level_db.toFixed(1)} / Peak{" "}
               {telemetry.input_peak_db.toFixed(1)} dB
             </span>
-            <span className="telemetry-item">
+            <span
+              className="telemetry-item"
+              data-tooltip="Opus Packet Loss Concealment frames synthesized / packets dropped for arriving too late"
+            >
               PLC/Late: {telemetry.plc_frames}/{telemetry.late_dropped}
             </span>
             {(snapshot.local_screen_sharing ||
               snapshot.watching_session_ids.length > 0 ||
               telemetry.video_tx_kbps > 0 ||
               telemetry.video_rx_kbps > 0) && (
-              <span className="telemetry-item">
+              <span
+                className="telemetry-item"
+                data-tooltip="Screen-share TX/RX bitrate, frame rate, encode time, and dropped frames"
+              >
                 Video: {telemetry.video_tx_kbps.toFixed(0)}/{telemetry.video_rx_kbps.toFixed(0)} kbps (
                 {telemetry.video_fps.toFixed(1)} fps
                 {snapshot.local_screen_sharing
@@ -750,9 +942,14 @@ export function App() {
         )}
 
       <main className="aero-main">
-        <aside className="aero-sidebar">
+        <aside className="aero-sidebar" style={{ width: sidebarWidth }}>
           <div
             className="aero-section-header"
+            data-tooltip={
+              isConnected
+                ? "Channels on this server · Right-click anywhere here for channel actions"
+                : "Connect to a server to view voice & text channels"
+            }
             onContextMenu={(e) => {
               if (!isConnected) return;
               e.preventDefault();
@@ -763,7 +960,20 @@ export function App() {
               });
             }}
           >
-            {isConnected ? `Channels (${snapshot?.peers.length ?? 0} online)` : "Channels"}
+            <span className="aero-section-header-title">
+              {isConnected ? `Channels (${snapshot?.peers.length ?? 0} online)` : "Channels"}
+            </span>
+            {isConnected && (
+              <button
+                type="button"
+                className="aero-btn aero-btn-xs aero-btn-icon"
+                aria-label="Create channel"
+                data-tooltip="Create a new voice & text channel"
+                onClick={() => setChannelDialog({ kind: "create" })}
+              >
+                <PlusIcon size={11} />
+              </button>
+            )}
           </div>
 
           <div
@@ -781,7 +991,8 @@ export function App() {
           >
             {!isConnected && (
               <div className="sidebar-empty">
-                Not connected. Click <strong>Connect...</strong> to join a Mumina server.
+                Not connected. Click <strong>Connect...</strong> in the toolbar to join a Mumina
+                server.
               </div>
             )}
 
@@ -797,7 +1008,7 @@ export function App() {
                     <div
                       className={`channel-row ${
                         selectedChannelId === ch.id ? "is-selected" : ""
-                      }`}
+                      } ${isJoined ? "is-joined" : ""}`}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -813,22 +1024,39 @@ export function App() {
                         className="channel-item"
                         onClick={() => setSelectedChannelId(ch.id)}
                         onDoubleClick={() => void handleJoinChannel(ch.id)}
-                        title={
+                        data-tooltip-title={`#${ch.name}${isJoined ? " (In Voice)" : ""}`}
+                        data-tooltip={
                           ch.description
-                            ? `${ch.description} — Double-click to join; right-click for options`
-                            : "Double-click to join voice; right-click for options"
+                            ? `${ch.description}\nClick for chat · Double-click to join voice · Right-click for options`
+                            : "Click to view chat · Double-click to join voice · Right-click for options"
                         }
                       >
-                        <span>{isJoined ? "[*]" : "[V]"}</span>
-                        <span style={{ flex: 1 }}>{ch.name}</span>
+                        <ChannelVoiceIcon size={13} className="channel-icon" />
+                        <span className="channel-name">{ch.name}</span>
+                        {peersInChannel.length > 0 && (
+                          <span
+                            className="channel-count mono"
+                            data-tooltip={`${peersInChannel.length} user${
+                              peersInChannel.length === 1 ? "" : "s"
+                            } in voice`}
+                          >
+                            {peersInChannel.length}
+                          </span>
+                        )}
                         {unread > 0 && (
-                          <span className="unread-badge">{unread}</span>
+                          <span
+                            className="unread-badge"
+                            data-tooltip={`${unread} unread message${unread === 1 ? "" : "s"}`}
+                          >
+                            {unread}
+                          </span>
                         )}
                       </button>
                       {!isJoined && (
                         <button
                           type="button"
                           className="aero-btn aero-btn-xs"
+                          data-tooltip={`Join voice in #${ch.name}`}
                           onClick={() => void handleJoinChannel(ch.id)}
                         >
                           Join
@@ -841,10 +1069,13 @@ export function App() {
                         {peersInChannel.map((peer) => {
                           const isSelf = peer.session_id === snapshot.session_id;
                           const speaking = isPeerSpeaking(peer);
+                          const isWatching = snapshot.watching_session_ids.includes(
+                            peer.session_id
+                          );
                           return (
                             <div
                               key={peer.session_id}
-                              className="peer-row is-clickable"
+                              className={`peer-row is-clickable ${speaking ? "is-speaking" : ""}`}
                               onContextMenu={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -854,18 +1085,17 @@ export function App() {
                                   target: { kind: "peer", sessionId: peer.session_id },
                                 });
                               }}
-                              title={
+                              data-tooltip-title={`${peer.nickname}${isSelf ? " (you)" : ""}`}
+                              data-tooltip={`${
                                 isSelf
-                                  ? `Right-click for audio options (${peer.pubkey_fingerprint})`
-                                  : `Right-click for volume & options (${peer.pubkey_fingerprint})`
-                              }
+                                  ? "Right-click for audio & voice options"
+                                  : "Right-click for per-user volume, local mute & options"
+                              }\nFingerprint: ${peer.pubkey_fingerprint}`}
                             >
                               <span
-                                className={`led ${
-                                  speaking ? "led-online" : "led-offline"
-                                }`}
+                                className={`led ${speaking ? "led-online" : "led-offline"}`}
                               />
-                              <span style={{ flex: 1 }}>
+                              <span className="peer-name">
                                 {peer.nickname}
                                 {isSelf ? " (you)" : ""}
                               </span>
@@ -874,37 +1104,77 @@ export function App() {
                                   <button
                                     type="button"
                                     className={`peer-badge-live ${
-                                      snapshot.watching_session_ids.includes(peer.session_id)
-                                        ? "is-watching"
-                                        : ""
+                                      isWatching ? "is-watching" : ""
                                     }`}
-                                    title={
-                                      snapshot.watching_session_ids.includes(peer.session_id)
-                                        ? "Stop watching screen share"
-                                        : "Click to watch screen share"
+                                    data-tooltip={
+                                      isWatching
+                                        ? `Click to stop watching ${peer.nickname}'s screen share`
+                                        : `Click to watch ${peer.nickname}'s screen share`
                                     }
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      void handleWatchScreenShare(
-                                        peer.session_id,
-                                        !snapshot.watching_session_ids.includes(peer.session_id)
-                                      );
+                                      void handleWatchScreenShare(peer.session_id, !isWatching);
                                     }}
                                   >
                                     LIVE
                                   </button>
                                 )}
                                 {peer.screen_sharing && isSelf && (
-                                  <span className="peer-badge-live is-self">LIVE</span>
+                                  <span
+                                    className="peer-badge-live is-self"
+                                    data-tooltip="You are broadcasting your screen to this channel"
+                                  >
+                                    LIVE
+                                  </span>
                                 )}
-                                {peer.is_admin ? "[A]" : ""}
-                                {peer.server_muted ? "[SM]" : ""}
-                                {peer.self_muted ? "[M]" : ""}
-                                {peer.self_deafened ? "[D]" : ""}
-                                {peer.local_muted ? "[LM]" : ""}
-                                {!isSelf && peer.local_volume_pct !== 100
-                                  ? ` ${peer.local_volume_pct}%`
-                                  : ""}
+                                {peer.is_admin && (
+                                  <span
+                                    className="peer-tag is-admin"
+                                    data-tooltip="Server Administrator"
+                                  >
+                                    A
+                                  </span>
+                                )}
+                                {peer.server_muted && (
+                                  <span
+                                    className="peer-tag is-muted"
+                                    data-tooltip="Server-muted by an administrator"
+                                  >
+                                    SM
+                                  </span>
+                                )}
+                                {peer.self_muted && (
+                                  <span
+                                    className="peer-tag is-muted"
+                                    data-tooltip="Microphone muted"
+                                  >
+                                    M
+                                  </span>
+                                )}
+                                {peer.self_deafened && (
+                                  <span
+                                    className="peer-tag is-muted"
+                                    data-tooltip="Deafened (voice input and output muted)"
+                                  >
+                                    D
+                                  </span>
+                                )}
+                                {peer.local_muted && (
+                                  <span
+                                    className="peer-tag is-muted"
+                                    data-tooltip="Muted locally by you"
+                                  >
+                                    LM
+                                  </span>
+                                )}
+                                {!isSelf && peer.local_volume_pct !== 100 && (
+                                  <span
+                                    className="peer-tag"
+                                    data-tooltip={`Local playback volume: ${peer.local_volume_pct}%`}
+                                  >
+                                    {peer.local_volume_pct}%
+                                  </span>
+                                )}
                               </span>
                             </div>
                           );
@@ -937,23 +1207,43 @@ export function App() {
                               target: { kind: "peer", sessionId: peer.session_id },
                             });
                           }}
-                          title={
+                          data-tooltip-title={`${peer.nickname}${isSelf ? " (you)" : ""}`}
+                          data-tooltip={`${
                             isSelf
-                              ? `Right-click for audio options (${peer.pubkey_fingerprint})`
-                              : `Right-click for volume & options (${peer.pubkey_fingerprint})`
-                          }
+                              ? "Right-click for audio options"
+                              : "Right-click for per-user volume & options"
+                          }\nFingerprint: ${peer.pubkey_fingerprint}`}
                         >
                           <span className="led led-offline" />
-                          <span style={{ flex: 1 }}>
+                          <span className="peer-name">
                             {peer.nickname}
                             {isSelf ? " (you)" : ""}
                           </span>
                           <span className="peer-badges mono">
-                            {peer.is_admin ? "[A]" : ""}
-                            {peer.local_muted ? "[LM]" : ""}
-                            {!isSelf && peer.local_volume_pct !== 100
-                              ? ` ${peer.local_volume_pct}%`
-                              : ""}
+                            {peer.is_admin && (
+                              <span
+                                className="peer-tag is-admin"
+                                data-tooltip="Server Administrator"
+                              >
+                                A
+                              </span>
+                            )}
+                            {peer.local_muted && (
+                              <span
+                                className="peer-tag is-muted"
+                                data-tooltip="Muted locally by you"
+                              >
+                                LM
+                              </span>
+                            )}
+                            {!isSelf && peer.local_volume_pct !== 100 && (
+                              <span
+                                className="peer-tag"
+                                data-tooltip={`Local playback volume: ${peer.local_volume_pct}%`}
+                              >
+                                {peer.local_volume_pct}%
+                              </span>
+                            )}
                           </span>
                         </div>
                       );
@@ -963,20 +1253,68 @@ export function App() {
           </div>
 
           <div className="voice-dock">
-            <div className="voice-meta">
-              <span>
+            <div className="voice-dock-status">
+              <span
+                className="voice-dock-channel"
+                data-tooltip={
+                  currentVoiceChannel
+                    ? `Connected to voice channel #${currentVoiceChannel.name}`
+                    : isConnected
+                    ? "Connected to server text chat; double-click a channel to join voice"
+                    : "Voice idle (not connected)"
+                }
+              >
+                <span
+                  className={`led ${
+                    currentVoiceChannel
+                      ? telemetry.local_speaking
+                        ? "led-online"
+                        : "led-warn"
+                      : "led-offline"
+                  }`}
+                />
+                <span>
+                  {currentVoiceChannel
+                    ? `Voice: #${currentVoiceChannel.name}`
+                    : isConnected
+                    ? "Voice: Lobby"
+                    : "Voice: Idle"}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="voice-mode-chip mono"
+                disabled={!snapshot}
+                onClick={() =>
+                  openSettingsTab(snapshot?.settings.advanced_mode ? "vad_ptt" : "audio_basic")
+                }
+                data-tooltip-title={
+                  snapshot?.settings.voice_mode === "voice_activity"
+                    ? "Voice Activity Detection (VAD)"
+                    : "Push-to-Talk (PTT)"
+                }
+                data-tooltip={
+                  snapshot?.settings.voice_mode === "voice_activity"
+                    ? `Transmits automatically above ${
+                        snapshot?.settings.vad_open_threshold_db ?? -36
+                      } dBFS. Click to adjust threshold.`
+                    : `Hold ${
+                        snapshot?.settings.ptt_hotkey ?? "ControlLeft"
+                      } to transmit. Click to change keybind or switch to VAD.`
+                }
+              >
                 {snapshot?.settings.voice_mode === "voice_activity"
-                  ? "Mode: VAD"
-                  : "Mode: PTT"}
-              </span>
-              <span className="mono">
-                {snapshot?.settings.voice_mode === "push_to_talk"
-                  ? snapshot.settings.ptt_hotkey
-                  : `${snapshot?.settings.vad_open_threshold_db ?? -36} dB`}
-              </span>
+                  ? `VAD ${snapshot?.settings.vad_open_threshold_db ?? -36} dB`
+                  : `PTT ${snapshot?.settings.ptt_hotkey ?? "Ctrl"}`}
+              </button>
             </div>
 
-            <div className="input-meter" title={`Mic level: ${telemetry.input_level_db.toFixed(1)} dBFS`}>
+            <div
+              className="input-meter"
+              data-tooltip={`Live microphone level: ${telemetry.input_level_db.toFixed(
+                1
+              )} dBFS (Peak ${telemetry.input_peak_db.toFixed(1)} dBFS) — green when transmitting`}
+            >
               <div
                 className={`input-meter-fill ${
                   telemetry.local_speaking ? "is-speaking" : ""
@@ -996,9 +1334,17 @@ export function App() {
                   snapshot?.self_muted ? "is-active" : ""
                 }`}
                 disabled={!isConnected}
+                data-tooltip={
+                  !isConnected
+                    ? "Connect to a server to mute or unmute your microphone"
+                    : snapshot?.self_muted
+                    ? "Unmute your microphone"
+                    : "Mute your microphone"
+                }
                 onClick={() => void handleToggleMute()}
               >
-                {snapshot?.self_muted ? "Unmute" : "Mute"}
+                {snapshot?.self_muted ? <MicOffIcon size={13} /> : <MicIcon size={13} />}
+                <span>{snapshot?.self_muted ? "Unmute" : "Mute"}</span>
               </button>
               <button
                 type="button"
@@ -1006,9 +1352,21 @@ export function App() {
                   snapshot?.self_deafened ? "is-active" : ""
                 }`}
                 disabled={!isConnected}
+                data-tooltip={
+                  !isConnected
+                    ? "Connect to a server to deafen audio"
+                    : snapshot?.self_deafened
+                    ? "Undeafen and restore incoming voice audio"
+                    : "Deafen (silence all incoming voice and mute your microphone)"
+                }
                 onClick={() => void handleToggleDeafen()}
               >
-                {snapshot?.self_deafened ? "Undeafen" : "Deafen"}
+                {snapshot?.self_deafened ? (
+                  <HeadphonesOffIcon size={13} />
+                ) : (
+                  <HeadphonesIcon size={13} />
+                )}
+                <span>{snapshot?.self_deafened ? "Undeafen" : "Deafen"}</span>
               </button>
             </div>
 
@@ -1018,30 +1376,46 @@ export function App() {
                   <button
                     type="button"
                     className="aero-btn aero-btn-danger is-active"
+                    data-tooltip="Stop broadcasting your screen to this channel"
                     onClick={() => void handleStopScreenShare()}
                   >
-                    Stop Share
+                    <ScreenIcon size={13} />
+                    <span>Stop Share</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     className="aero-btn aero-btn-primary"
+                    data-tooltip="Share a display or window with peers in this voice channel"
                     onClick={() => setScreenShareDialogOpen(true)}
                   >
-                    Share Screen...
+                    <ScreenIcon size={13} />
+                    <span>Share Screen...</span>
                   </button>
                 )}
                 <button
                   type="button"
                   className="aero-btn"
+                  data-tooltip="Leave the voice channel while staying connected to text chat"
                   onClick={() => void handleLeaveVoice()}
                 >
-                  Leave Voice
+                  <PhoneOffIcon size={13} />
+                  <span>Leave Voice</span>
                 </button>
               </div>
             )}
           </div>
         </aside>
+
+        <div
+          className={`aero-splitter ${draggingSplitter ? "is-dragging" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize channel sidebar"
+          data-tooltip="Drag to resize sidebar · Double-click to reset width"
+          onMouseDown={handleSplitterMouseDown}
+          onDoubleClick={() => setSidebarWidth(256)}
+        />
 
         <div className="aero-workspace">
           {isConnected && snapshot && (
@@ -1087,6 +1461,8 @@ export function App() {
               onClearError={() => setError(null)}
               onReportError={(msg) => setError(msg)}
               onLoadOlder={handleLoadOlder}
+              onOpenConnect={snapshot ? () => setConnectOpen(true) : undefined}
+              onOpenSettings={snapshot ? () => openSettingsTab("audio_basic") : undefined}
             />
           )}
         </div>
@@ -1109,7 +1485,7 @@ export function App() {
           onOpenScreenShare={() => setScreenShareDialogOpen(true)}
           onStopScreenShare={() => void handleStopScreenShare()}
           onWatchScreenShare={(pid, watch) => void handleWatchScreenShare(pid, watch)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsTab("audio_basic")}
           onCopyFingerprint={handleCopyFingerprint}
         />
       )}
@@ -1143,6 +1519,7 @@ export function App() {
       {settingsOpen && snapshot && (
         <SettingsDialog
           initialSettings={snapshot.settings}
+          initialTab={settingsInitialTab}
           devices={snapshot.devices}
           identityFingerprint={snapshot.identity_fingerprint}
           denoiserStatus={snapshot.denoiser_status}
@@ -1164,6 +1541,8 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <TooltipLayer />
     </div>
   );
 }

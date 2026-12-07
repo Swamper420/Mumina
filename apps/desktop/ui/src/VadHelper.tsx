@@ -272,7 +272,7 @@ export function VadHelper({
       <div
         ref={meterRef}
         className={`vad-meter ${calibrating ? "is-locked" : ""}`}
-        title="Click or drag to set the Voice Activation threshold"
+        data-tooltip="Click or drag horizontally to adjust the Voice Activation open threshold"
         onPointerDown={onMeterPointerDown}
         onPointerMove={onMeterPointerMove}
         onPointerUp={onMeterPointerUp}
@@ -296,19 +296,17 @@ export function VadHelper({
             <div
               className="vad-meter-recent"
               style={{ left: `${dbToPct(recentMaxDb)}%` }}
-              title="Loudest level in the last 2 seconds"
+              data-tooltip="Peak microphone level seen in the last 2 seconds"
             />
           </>
         )}
         <div
           className="vad-marker vad-marker-close"
           style={{ left: `${closePct}%` }}
-          title={`Close threshold ${closeDb} dBFS`}
         />
         <div
           className="vad-marker vad-marker-open"
           style={{ left: `${openPct}%` }}
-          title={`Open threshold ${openDb} dBFS`}
         />
       </div>
       <div className="vad-scale mono">
@@ -333,7 +331,12 @@ export function VadHelper({
 
       <div className="field-inline vad-helper-actions">
         {calibrating || phase.kind === "computing" ? (
-          <button type="button" className="aero-btn" onClick={cancelCalibration}>
+          <button
+            type="button"
+            className="aero-btn"
+            data-tooltip="Abort automatic threshold calibration"
+            onClick={cancelCalibration}
+          >
             Cancel Calibration
           </button>
         ) : (
@@ -341,6 +344,7 @@ export function VadHelper({
             type="button"
             className="aero-btn aero-btn-primary"
             disabled={busy}
+            data-tooltip="Measure 3s of room silence and 4s of normal speech to recommend ideal open/close VAD thresholds"
             onClick={() => void startCalibration()}
           >
             Auto-Calibrate...
@@ -350,11 +354,15 @@ export function VadHelper({
           type="button"
           className={`aero-btn ${micTestActive ? "is-active" : ""}`}
           disabled={busy || calibrating}
+          data-tooltip="Toggle live silent microphone metering to preview when VAD would open"
           onClick={() => void toggleMeter()}
         >
           {micTestActive ? "Stop Level Meter" : "Start Level Meter"}
         </button>
-        <label className="checkbox-label">
+        <label
+          className="checkbox-label"
+          data-tooltip="Route post-denoiser mic audio to your headphones so you can hear yourself while adjusting VAD"
+        >
           <input
             type="checkbox"
             disabled={!micTestActive || calibrating}

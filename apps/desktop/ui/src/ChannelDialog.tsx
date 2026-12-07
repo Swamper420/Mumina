@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CloseIcon } from "./Icons";
 import type { ChannelInfo } from "./types";
 
 export type ChannelDialogMode =
@@ -82,11 +83,13 @@ export function ChannelDialog({
             <span>Delete Channel</span>
             <button
               type="button"
-              className="aero-btn aero-btn-xs"
+              className="aero-btn aero-dialog-close"
+              aria-label="Close"
+              data-tooltip="Close dialog (Esc)"
               disabled={busy}
               onClick={onClose}
             >
-              X
+              <CloseIcon size={10} />
             </button>
           </div>
           <div className="connect-dialog-body">
@@ -105,14 +108,16 @@ export function ChannelDialog({
                 type="button"
                 className="aero-btn"
                 disabled={busy}
+                data-tooltip="Cancel without deleting (Esc)"
                 onClick={onClose}
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="aero-btn aero-btn-danger"
+                className="aero-btn aero-btn-danger is-active"
                 disabled={busy}
+                data-tooltip={`Permanently delete #${mode.channel.name}`}
               >
                 {busy ? "Deleting..." : "Delete"}
               </button>
@@ -136,11 +141,13 @@ export function ChannelDialog({
           <span>{isEdit ? "Edit Channel" : "Create Channel"}</span>
           <button
             type="button"
-            className="aero-btn aero-btn-xs"
+            className="aero-btn aero-dialog-close"
+            aria-label="Close"
+            data-tooltip="Close dialog (Esc)"
             disabled={busy}
             onClick={onClose}
           >
-            X
+            <CloseIcon size={10} />
           </button>
         </div>
         <div className="connect-dialog-body">
@@ -153,6 +160,7 @@ export function ChannelDialog({
               className="aero-input"
               maxLength={48}
               placeholder="e.g. Gaming, Music, AFK"
+              data-tooltip="Display name for the voice & text channel (max 48 characters)"
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={busy}
@@ -166,6 +174,7 @@ export function ChannelDialog({
               className="aero-input"
               maxLength={200}
               placeholder="Short topic or note shown on hover"
+              data-tooltip="Optional topic displayed in the channel tooltip and chat header"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               disabled={busy}
@@ -182,6 +191,7 @@ export function ChannelDialog({
               type="button"
               className="aero-btn"
               disabled={busy}
+              data-tooltip="Discard changes and close (Esc)"
               onClick={onClose}
             >
               Cancel
@@ -190,6 +200,13 @@ export function ChannelDialog({
               type="submit"
               className="aero-btn aero-btn-primary"
               disabled={busy || !name.trim()}
+              data-tooltip={
+                !name.trim()
+                  ? "Enter a channel name first"
+                  : isEdit
+                  ? "Save channel name and description"
+                  : "Create this new channel on the server"
+              }
             >
               {busy
                 ? isEdit

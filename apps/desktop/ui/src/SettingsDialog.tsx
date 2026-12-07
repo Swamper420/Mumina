@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CloseIcon, RefreshIcon } from "./Icons";
 import {
   exportDiagnosticBundle,
   exportIdentityKey,
@@ -34,7 +35,7 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-type SettingsTab =
+export type SettingsTab =
   | "general"
   | "audio_basic"
   | "screen_share"
@@ -46,8 +47,11 @@ type SettingsTab =
   | "identity"
   | "diagnostics";
 
+const BASIC_TABS: SettingsTab[] = ["general", "audio_basic", "screen_share"];
+
 interface SettingsDialogProps {
   initialSettings: ClientSettings;
+  initialTab?: SettingsTab;
   devices: AudioDeviceInventory;
   identityFingerprint: string;
   denoiserStatus: DenoiserStatus;
@@ -72,6 +76,7 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({
   initialSettings,
+  initialTab = "general",
   devices,
   identityFingerprint,
   denoiserStatus,
@@ -93,7 +98,9 @@ export function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const [draft, setDraft] = useState<ClientSettings>(initialSettings);
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    initialSettings.advanced_mode || BASIC_TABS.includes(initialTab) ? initialTab : "general"
+  );
   const [saving, setSaving] = useState(false);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -331,9 +338,20 @@ export function SettingsDialog({
     setDraft((prev) => ({ ...prev, [key]: value }));
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !capturingKey && !saving) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [capturingKey, saving, onClose]);
+
   const handleToggleAdvanced = (enabled: boolean) => {
     setField("advanced_mode", enabled);
-    if (!enabled && tab !== "general" && tab !== "audio_basic") {
+    if (!enabled && !BASIC_TABS.includes(tab)) {
       setTab("general");
     }
   };
@@ -349,12 +367,26 @@ export function SettingsDialog({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Mumina Settings">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mumina Settings"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !capturingKey && !saving) onClose();
+      }}
+    >
       <div className="aero-dialog">
         <div className="aero-dialog-titlebar">
           <span>Settings — {draft.advanced_mode ? "Advanced Mode" : "Basic Mode"}</span>
-          <button type="button" className="aero-btn" onClick={onClose}>
-            X
+          <button
+            type="button"
+            className="aero-btn aero-dialog-close"
+            aria-label="Close"
+            data-tooltip="Close settings without saving (Esc)"
+            onClick={onClose}
+          >
+            <CloseIcon size={10} />
           </button>
         </div>
 
@@ -363,6 +395,7 @@ export function SettingsDialog({
             <button
               type="button"
               className={`settings-tab ${tab === "general" ? "is-selected" : ""}`}
+              data-tooltip="Display nickname, notifications, sound cues, and saved server bookmarks"
               onClick={() => setTab("general")}
             >
               General &amp; Servers
@@ -370,6 +403,7 @@ export function SettingsDialog({
             <button
               type="button"
               className={`settings-tab ${tab === "audio_basic" ? "is-selected" : ""}`}
+              data-tooltip="Microphone & speaker devices, volume, PTT/VAD, and DPDFNet noise cancellation"
               onClick={() => setTab("audio_basic")}
             >
               Audio &amp; Voice
@@ -377,6 +411,7 @@ export function SettingsDialog({
             <button
               type="button"
               className={`settings-tab ${tab === "screen_share" ? "is-selected" : ""}`}
+              data-tooltip="Screen sharing quality presets, resolution, FPS, bitrate, and hardware video"
               onClick={() => setTab("screen_share")}
             >
               Screen Share
@@ -388,6 +423,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "audio_io" ? "is-selected" : ""}`}
+                  data-tooltip="Sample rate, audio buffer target, high-pass filter, WASAPI exclusive, and soft limiter"
                   onClick={() => setTab("audio_io")}
                 >
                   Audio I/O &amp; DSP
@@ -395,6 +431,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "dpdfnet" ? "is-selected" : ""}`}
+                  data-tooltip="DPDFNet model variant, attenuation limit, wet/dry mix, and verified ONNX weights"
                   onClick={() => setTab("dpdfnet")}
                 >
                   DPDFNet Denoiser
@@ -402,6 +439,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "vad_ptt" ? "is-selected" : ""}`}
+                  data-tooltip="Fine-grained VAD open/close hysteresis, hold/release timing, and Linux global hotkey backend"
                   onClick={() => setTab("vad_ptt")}
                 >
                   VAD &amp; PTT Timing
@@ -409,6 +447,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "opus_jitter" ? "is-selected" : ""}`}
+                  data-tooltip="Opus frame size, bitrate, VBR/FEC/DTX, and adaptive jitter buffer bounds"
                   onClick={() => setTab("opus_jitter")}
                 >
                   Opus &amp; Jitter Buffer
@@ -416,6 +455,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "network" ? "is-selected" : ""}`}
+                  data-tooltip="QUIC keepalive, datagram MTU, reconnect backoff, and live telemetry overlay"
                   onClick={() => setTab("network")}
                 >
                   Network &amp; QUIC
@@ -423,6 +463,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "identity" ? "is-selected" : ""}`}
+                  data-tooltip="Ed25519 client identity backup/restore and pinned TOFU server certificates"
                   onClick={() => setTab("identity")}
                 >
                   Identity &amp; TOFU
@@ -430,6 +471,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className={`settings-tab ${tab === "diagnostics" ? "is-selected" : ""}`}
+                  data-tooltip="Live log verbosity, log directory, and redacted support bundle export"
                   onClick={() => setTab("diagnostics")}
                 >
                   Diagnostics &amp; Logs
@@ -450,12 +492,16 @@ export function SettingsDialog({
                     <input
                       id="nickname"
                       className="aero-input"
+                      data-tooltip="Name displayed to peers in voice channels and chat messages (max 32 chars)"
                       value={draft.nickname}
                       maxLength={32}
                       onChange={(e) => setField("nickname", e.target.value)}
                     />
                     <span className="field-label">Desktop Notifications</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Show OS desktop notifications when new chat messages arrive"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.desktop_notifications}
@@ -464,7 +510,10 @@ export function SettingsDialog({
                       Show desktop notifications for new messages
                     </label>
                     <span className="field-label">Sound Cues</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Play subtle audio tones for channel join/leave and Push-to-Talk activation"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.sound_cues}
@@ -491,14 +540,15 @@ export function SettingsDialog({
                         </span>
                         <span style={{ color: "var(--text-muted)" }}>
                           {bm.pinned_fingerprint ? "TOFU pinned" : "Unpinned"}
-                          {bm.saved_password ? " | password saved" : ""}
+                          {bm.saved_password ? " · password saved" : ""}
                         </span>
                       </div>
                       <div className="aero-toolbar-group">
                         {bm.saved_password && (
                           <button
                             type="button"
-                            className="aero-btn"
+                            className="aero-btn aero-btn-xs"
+                            data-tooltip="Clear the saved server password from this bookmark"
                             onClick={() => handleForgetBookmarkPassword(bm.id)}
                           >
                             Forget Password
@@ -507,7 +557,8 @@ export function SettingsDialog({
                         {bm.pinned_fingerprint && (
                           <button
                             type="button"
-                            className="aero-btn"
+                            className="aero-btn aero-btn-xs"
+                            data-tooltip="Remove the pinned TLS fingerprint so you are prompted again on next connect"
                             onClick={() => handleUnpinBookmark(bm.id)}
                           >
                             Revoke Pin
@@ -515,7 +566,8 @@ export function SettingsDialog({
                         )}
                         <button
                           type="button"
-                          className="aero-btn"
+                          className="aero-btn aero-btn-xs"
+                          data-tooltip="Delete this server bookmark"
                           onClick={() => handleRemoveBookmark(bm.id)}
                         >
                           Remove
@@ -528,6 +580,7 @@ export function SettingsDialog({
                       className="aero-input"
                       style={{ width: 120 }}
                       placeholder="Label"
+                      data-tooltip="Friendly bookmark name"
                       value={newBmLabel}
                       onChange={(e) => setNewBmLabel(e.target.value)}
                     />
@@ -535,6 +588,7 @@ export function SettingsDialog({
                       className="aero-input mono"
                       style={{ flex: 1 }}
                       placeholder="Host / IP"
+                      data-tooltip="Server hostname or IP address"
                       value={newBmHost}
                       onChange={(e) => setNewBmHost(e.target.value)}
                     />
@@ -544,10 +598,16 @@ export function SettingsDialog({
                       style={{ width: 72 }}
                       min={1}
                       max={65535}
+                      data-tooltip="Server UDP port (default 7474)"
                       value={newBmPort}
                       onChange={(e) => setNewBmPort(Number(e.target.value))}
                     />
-                    <button type="button" className="aero-btn" onClick={handleAddBookmark}>
+                    <button
+                      type="button"
+                      className="aero-btn"
+                      data-tooltip="Add this server to your saved bookmarks"
+                      onClick={handleAddBookmark}
+                    >
                       Add
                     </button>
                   </div>
@@ -568,6 +628,7 @@ export function SettingsDialog({
                         id="in-dev"
                         className="aero-select"
                         style={{ flex: 1 }}
+                        data-tooltip="Audio capture device used for voice transmission and loopback tests"
                         value={draft.input_device_id ?? ""}
                         onChange={(e) => setField("input_device_id", e.target.value || null)}
                       >
@@ -579,8 +640,14 @@ export function SettingsDialog({
                           </option>
                         ))}
                       </select>
-                      <button type="button" className="aero-btn" onClick={() => void onRefreshDevices()}>
-                        Refresh
+                      <button
+                        type="button"
+                        className="aero-btn"
+                        data-tooltip="Re-enumerate connected OS audio input and output devices"
+                        onClick={() => void onRefreshDevices()}
+                      >
+                        <RefreshIcon size={11} />
+                        <span>Refresh</span>
                       </button>
                     </div>
 
@@ -590,6 +657,7 @@ export function SettingsDialog({
                     <select
                       id="out-dev"
                       className="aero-select"
+                      data-tooltip="Playback device used for incoming peer voice and loopback self-test"
                       value={draft.output_device_id ?? ""}
                       onChange={(e) => setField("output_device_id", e.target.value || null)}
                     >
@@ -610,6 +678,7 @@ export function SettingsDialog({
                       type="range"
                       min={0}
                       max={200}
+                      data-tooltip="Software gain applied to your microphone signal before denoising (0%–200%)"
                       value={draft.input_volume_pct}
                       onChange={(e) => setField("input_volume_pct", Number(e.target.value))}
                     />
@@ -622,6 +691,7 @@ export function SettingsDialog({
                       type="range"
                       min={0}
                       max={200}
+                      data-tooltip="Master playback volume for mixed remote voice audio (0%–200%)"
                       value={draft.output_volume_pct}
                       onChange={(e) => setField("output_volume_pct", Number(e.target.value))}
                     />
@@ -637,6 +707,7 @@ export function SettingsDialog({
                     <select
                       id="voice-mode"
                       className="aero-select"
+                      data-tooltip="Choose Push-to-Talk (hold a key to speak) or Voice Activity Detection (automatic mic gate)"
                       value={draft.voice_mode}
                       onChange={(e) =>
                         setField("voice_mode", e.target.value as VoiceActivationMode)
@@ -656,12 +727,14 @@ export function SettingsDialog({
                             id="ptt-key"
                             className="aero-input mono"
                             style={{ flex: 1 }}
+                            data-tooltip="Key code or Mouse4/Mouse5 held to transmit voice"
                             value={draft.ptt_hotkey}
                             onChange={(e) => setField("ptt_hotkey", e.target.value)}
                           />
                           <button
                             type="button"
                             className={`aero-btn ${capturingKey ? "is-active" : ""}`}
+                            data-tooltip="Click, then press any keyboard key or Mouse4/Mouse5 to bind (Esc cancels)"
                             onClick={() => setCapturingKey((v) => !v)}
                           >
                             {capturingKey ? "Press Key / Mouse4-5..." : "Capture Key"}
@@ -678,6 +751,7 @@ export function SettingsDialog({
                           type="range"
                           min={-65}
                           max={-10}
+                          data-tooltip="Microphone volume threshold where Voice Activity opens transmission"
                           value={draft.vad_sensitivity_db}
                           onChange={(e) => {
                             const val = Number(e.target.value);
@@ -695,7 +769,10 @@ export function SettingsDialog({
                     )}
 
                     <span className="field-label">Noise Cancellation</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Run client-side DPDFNet neural denoising on your microphone before VAD and Opus encoding"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.noise_suppression_enabled}
@@ -705,7 +782,10 @@ export function SettingsDialog({
                     </label>
 
                     <span className="field-label" />
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Automatically copy bundled weights or download SHA-256 verified weights if missing"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.auto_install_models}
@@ -731,6 +811,7 @@ export function SettingsDialog({
                           type="button"
                           className="aero-btn aero-btn-primary"
                           disabled={busyModelId !== null}
+                          data-tooltip={`Download and SHA-256 verify ${selectedModelInfo.id}`}
                           onClick={() => void handleDownload(selectedModelInfo.id)}
                         >
                           {busyModelId === selectedModelInfo.id
@@ -757,6 +838,7 @@ export function SettingsDialog({
                       <button
                         type="button"
                         className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                        data-tooltip="Hear your live microphone routed locally through DPDFNet and Opus without transmitting to the server"
                         onClick={() => void handleLoopbackClick()}
                       >
                         {loopbackActive ? "Stop Mic Test" : "Test Microphone (Loopback)"}
@@ -776,7 +858,10 @@ export function SettingsDialog({
                   )}
                   {loopbackActive && (
                     <div style={{ marginTop: 8 }}>
-                      <div className="input-meter" title="Post-DPDFNet Mic Level">
+                      <div
+                        className="input-meter"
+                        data-tooltip={`Post-DPDFNet microphone level: ${telemetry.input_level_db.toFixed(1)} dBFS`}
+                      >
                         <div
                           className={`input-meter-fill ${
                             telemetry.local_speaking ? "is-speaking" : ""
@@ -801,6 +886,7 @@ export function SettingsDialog({
                     <select
                       id="sr"
                       className="aero-select"
+                      data-tooltip="48000 Hz matches Opus and DPDFNet natively with zero resampling overhead"
                       value={draft.preferred_sample_rate_hz}
                       onChange={(e) => setField("preferred_sample_rate_hz", Number(e.target.value))}
                     >
@@ -815,6 +901,7 @@ export function SettingsDialog({
                       id="buf-ms"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Target OS audio callback buffer duration (5–60 ms; lower reduces latency, higher avoids glitches)"
                       min={5}
                       max={60}
                       value={draft.audio_buffer_ms}
@@ -828,6 +915,7 @@ export function SettingsDialog({
                       id="hpf"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Attenuate low-frequency desk rumble and plosives below this cutoff (0 disables)"
                       min={0}
                       max={300}
                       value={draft.high_pass_filter_hz}
@@ -835,7 +923,10 @@ export function SettingsDialog({
                     />
 
                     <span className="field-label">WASAPI Exclusive (Windows)</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Request exclusive low-latency WASAPI audio device access on Windows"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.wasapi_exclusive_mode}
@@ -845,7 +936,10 @@ export function SettingsDialog({
                     </label>
 
                     <span className="field-label">Output Soft Limiter</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Apply smooth saturation when multiple peers speak loudly at once to avoid harsh digital clipping"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.soft_limiter_enabled}
@@ -862,6 +956,7 @@ export function SettingsDialog({
                     <button
                       type="button"
                       className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                      data-tooltip="Run local microphone loopback to inspect live RMS and Peak dBFS meters"
                       onClick={() => void handleLoopbackClick()}
                     >
                       {loopbackActive ? "Stop Loopback Test" : "Start Loopback Test"}
@@ -872,7 +967,10 @@ export function SettingsDialog({
                         : "Start loopback to inspect live RMS and Peak levels"}
                     </span>
                   </div>
-                  <div className="input-meter" title="Post-DPDFNet RMS">
+                  <div
+                    className="input-meter"
+                    data-tooltip={`Post-DPDFNet RMS: ${telemetry.input_level_db.toFixed(1)} dBFS`}
+                  >
                     <div
                       className={`input-meter-fill ${telemetry.local_speaking ? "is-speaking" : ""}`}
                       style={{ width: `${levelDbToPercent(telemetry.input_level_db)}%` }}
@@ -899,7 +997,10 @@ export function SettingsDialog({
                     </span>
 
                     <span className="field-label">Inference Timing</span>
-                    <span className="mono">
+                    <span
+                      className="mono"
+                      data-tooltip="Real-Time Factor (RTF) must stay below 1.0 (target < 0.40) for glitch-free real-time voice"
+                    >
                       {telemetry.denoiser_inference_ms > 0
                         ? `${telemetry.denoiser_inference_ms.toFixed(2)} ms / 10 ms hop (RTF ${(
                             telemetry.denoiser_inference_ms / 10
@@ -913,6 +1014,7 @@ export function SettingsDialog({
                     <select
                       id="dn-backend"
                       className="aero-select"
+                      data-tooltip="Select ONNX Runtime DPDFNet neural denoising or raw passthrough bypass"
                       value={draft.denoiser_backend}
                       onChange={(e) =>
                         setField("denoiser_backend", e.target.value as DenoiserBackend)
@@ -928,6 +1030,7 @@ export function SettingsDialog({
                     <select
                       id="dn-model"
                       className="aero-select"
+                      data-tooltip="Choose between default 48 kHz balanced, heavy max-quality 48 kHz, or lightweight 16 kHz"
                       value={draft.dpdfnet_model}
                       onChange={(e) => setField("dpdfnet_model", e.target.value)}
                     >
@@ -949,6 +1052,7 @@ export function SettingsDialog({
                       id="dn-atten"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Maximum noise suppression depth in dB (lower values preserve more natural room ambiance)"
                       min={6}
                       max={100}
                       value={draft.dpdfnet_attenuation_limit_db}
@@ -965,6 +1069,7 @@ export function SettingsDialog({
                       type="range"
                       min={0}
                       max={100}
+                      data-tooltip="Blend ratio between denoised signal (100% wet) and raw microphone (0% dry)"
                       value={draft.dpdfnet_wet_mix_pct}
                       onChange={(e) => setField("dpdfnet_wet_mix_pct", Number(e.target.value))}
                     />
@@ -973,7 +1078,11 @@ export function SettingsDialog({
 
                 <div className="settings-group">
                   <h3 className="settings-group-title">Model Weights (SHA-256 Verified)</h3>
-                  <label className="checkbox-label" style={{ marginBottom: 6 }}>
+                  <label
+                    className="checkbox-label"
+                    style={{ marginBottom: 6 }}
+                    data-tooltip="Automatically install or download verified ONNX weights for the selected model"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.auto_install_models}
@@ -1013,8 +1122,9 @@ export function SettingsDialog({
                         {(!m.installed || !m.verified) && (
                           <button
                             type="button"
-                            className="aero-btn aero-btn-primary"
+                            className="aero-btn aero-btn-primary aero-btn-xs"
                             disabled={busyModelId !== null}
+                            data-tooltip={`Download and verify ${m.id} (${formatMb(m.expected_size_bytes)})`}
                             onClick={() => void handleDownload(m.id)}
                           >
                             {busyModelId === m.id ? "Downloading..." : "Download"}
@@ -1023,8 +1133,9 @@ export function SettingsDialog({
                         {m.installed && (
                           <button
                             type="button"
-                            className="aero-btn"
+                            className="aero-btn aero-btn-xs"
                             disabled={busyModelId !== null}
+                            data-tooltip={`Delete local ONNX file for ${m.id}`}
                             onClick={() => void handleDelete(m.id)}
                           >
                             Delete
@@ -1046,6 +1157,7 @@ export function SettingsDialog({
                     <button
                       type="button"
                       className={`aero-btn ${loopbackActive ? "is-active" : ""}`}
+                      data-tooltip="Compare raw pre-DPDFNet and denoised post-DPDFNet audio levels locally"
                       onClick={() => void handleLoopbackClick()}
                     >
                       {loopbackActive ? "Stop Loopback Test" : "Start Loopback Test"}
@@ -1053,14 +1165,17 @@ export function SettingsDialog({
                     <span className="mono" style={{ color: "var(--text-muted)" }}>
                       {loopbackActive
                         ? "Listening to denoised mic output"
-                        : "Routes Capture -> DPDFNet -> Opus -> Playback locally"}
+                        : "Routes Capture → DPDFNet → Opus → Playback locally"}
                     </span>
                   </div>
                   <div className="field-grid">
                     <span className="field-label">
                       Pre-DPDFNet ({telemetry.pre_denoise_level_db.toFixed(1)} dBFS)
                     </span>
-                    <div className="input-meter">
+                    <div
+                      className="input-meter"
+                      data-tooltip="Raw microphone level before DPDFNet noise cancellation"
+                    >
                       <div
                         className="input-meter-fill"
                         style={{ width: `${levelDbToPercent(telemetry.pre_denoise_level_db)}%` }}
@@ -1069,7 +1184,10 @@ export function SettingsDialog({
                     <span className="field-label">
                       Post-DPDFNet ({telemetry.input_level_db.toFixed(1)} dBFS)
                     </span>
-                    <div className="input-meter">
+                    <div
+                      className="input-meter"
+                      data-tooltip="Cleaned microphone level after DPDFNet noise cancellation"
+                    >
                       <div
                         className={`input-meter-fill ${
                           telemetry.local_speaking ? "is-speaking" : ""
@@ -1107,6 +1225,7 @@ export function SettingsDialog({
                     id="vad-open"
                     type="number"
                     className="aero-input"
+                    data-tooltip="Level in dBFS required to open the microphone gate and start transmitting"
                     min={-80}
                     max={0}
                     value={draft.vad_open_threshold_db}
@@ -1120,6 +1239,7 @@ export function SettingsDialog({
                     id="vad-close"
                     type="number"
                     className="aero-input"
+                    data-tooltip="Lower level in dBFS below which the gate begins its hold timer (hysteresis prevents choppy endings)"
                     min={-80}
                     max={0}
                     value={draft.vad_close_threshold_db}
@@ -1133,6 +1253,7 @@ export function SettingsDialog({
                     id="vad-hold"
                     type="number"
                     className="aero-input"
+                    data-tooltip="How long the mic stays open after your voice drops below the close threshold"
                     min={0}
                     max={2000}
                     value={draft.vad_hold_ms}
@@ -1146,6 +1267,7 @@ export function SettingsDialog({
                     id="vad-rel"
                     type="number"
                     className="aero-input"
+                    data-tooltip="Smooth fade-out ramp duration when the VAD gate closes (prevents clicks)"
                     min={0}
                     max={500}
                     value={draft.vad_release_ms}
@@ -1159,6 +1281,7 @@ export function SettingsDialog({
                     id="ptt-rel"
                     type="number"
                     className="aero-input"
+                    data-tooltip="Extra tail time kept open after releasing the Push-to-Talk key so final syllables aren't clipped"
                     min={0}
                     max={1000}
                     value={draft.ptt_release_delay_ms}
@@ -1171,6 +1294,7 @@ export function SettingsDialog({
                   <select
                     id="linux-hk"
                     className="aero-select"
+                    data-tooltip="Backend used on Linux to capture global Push-to-Talk while Mumina is in the background"
                     value={draft.linux_hotkey_mode}
                     onChange={(e) =>
                       setField("linux_hotkey_mode", e.target.value as LinuxHotkeyMode)
@@ -1196,6 +1320,7 @@ export function SettingsDialog({
                   <select
                     id="opus-frame"
                     className="aero-select"
+                    data-tooltip="Packetization interval per Opus voice datagram (10 ms lowest latency; 20 ms balanced; 40 ms lossy links)"
                     value={draft.opus_frame_duration}
                     onChange={(e) =>
                       setField("opus_frame_duration", e.target.value as OpusFrameDurationMs)
@@ -1216,12 +1341,16 @@ export function SettingsDialog({
                     min={16}
                     max={128}
                     step={4}
+                    data-tooltip="Target Opus voice encoding bitrate (32–64 kbps is transparent for speech; 128 kbps maximum fidelity)"
                     value={draft.opus_bitrate_kbps}
                     onChange={(e) => setField("opus_bitrate_kbps", Number(e.target.value))}
                   />
 
                   <span className="field-label">Variable Bitrate (VBR)</span>
-                  <label className="checkbox-label">
+                  <label
+                    className="checkbox-label"
+                    data-tooltip="Let Opus dynamically allocate extra bits to complex speech transients"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.opus_vbr}
@@ -1231,7 +1360,10 @@ export function SettingsDialog({
                   </label>
 
                   <span className="field-label">In-Band FEC</span>
-                  <label className="checkbox-label">
+                  <label
+                    className="checkbox-label"
+                    data-tooltip="Embed low-bitrate redundancy into voice packets so dropped UDP datagrams recover cleanly"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.opus_inband_fec}
@@ -1247,6 +1379,7 @@ export function SettingsDialog({
                     id="opus-loss"
                     type="number"
                     className="aero-input"
+                    data-tooltip="Hint passed to Opus encoder to tune FEC strength (0–50%)"
                     min={0}
                     max={50}
                     value={draft.opus_expected_packet_loss_pct}
@@ -1256,7 +1389,10 @@ export function SettingsDialog({
                   />
 
                   <span className="field-label">Discontinuous Tx (DTX)</span>
-                  <label className="checkbox-label">
+                  <label
+                    className="checkbox-label"
+                    data-tooltip="Stop sending full packets during quiet pauses to reduce bandwidth"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.opus_dtx}
@@ -1274,6 +1410,7 @@ export function SettingsDialog({
                       type="number"
                       className="aero-input"
                       style={{ width: 72 }}
+                      data-tooltip="Minimum jitter buffer depth (ms)"
                       value={draft.jitter_min_ms}
                       onChange={(e) => setField("jitter_min_ms", Number(e.target.value))}
                     />
@@ -1281,6 +1418,7 @@ export function SettingsDialog({
                       type="number"
                       className="aero-input"
                       style={{ width: 72 }}
+                      data-tooltip="Target jitter buffer depth (ms)"
                       value={draft.jitter_target_ms}
                       onChange={(e) => setField("jitter_target_ms", Number(e.target.value))}
                     />
@@ -1288,6 +1426,7 @@ export function SettingsDialog({
                       type="number"
                       className="aero-input"
                       style={{ width: 72 }}
+                      data-tooltip="Maximum jitter buffer ceiling (ms) before dropping late frames"
                       value={draft.jitter_max_ms}
                       onChange={(e) => setField("jitter_max_ms", Number(e.target.value))}
                     />
@@ -1308,6 +1447,7 @@ export function SettingsDialog({
                       id="q-ka"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Seconds between QUIC PING keepalives to prevent NAT UDP timeouts"
                       min={2}
                       max={60}
                       value={draft.quic_keepalive_secs}
@@ -1321,6 +1461,7 @@ export function SettingsDialog({
                       id="q-mtu"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Maximum QUIC UDP datagram payload size (1200 bytes is safest across PPPoE/VPNs)"
                       min={512}
                       max={1450}
                       value={draft.max_datagram_bytes}
@@ -1334,6 +1475,7 @@ export function SettingsDialog({
                       id="q-backoff"
                       type="number"
                       className="aero-input"
+                      data-tooltip="Maximum delay between automatic reconnection attempts after a network drop"
                       min={2}
                       max={120}
                       value={draft.reconnect_max_backoff_secs}
@@ -1343,7 +1485,10 @@ export function SettingsDialog({
                     />
 
                     <span className="field-label">Telemetry Overlay</span>
-                    <label className="checkbox-label">
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Show a compact real-time metrics strip below the toolbar when connected or in loopback"
+                    >
                       <input
                         type="checkbox"
                         checked={draft.show_telemetry_overlay}
@@ -1389,6 +1534,7 @@ export function SettingsDialog({
                       <button
                         type="button"
                         className="aero-btn"
+                        data-tooltip="Copy your public Ed25519 fingerprint to the clipboard"
                         onClick={() => void handleCopyText(identityFingerprint, "fingerprint")}
                       >
                         Copy
@@ -1396,7 +1542,9 @@ export function SettingsDialog({
                     </div>
 
                     <span className="field-label">Key Storage</span>
-                    <span>Stored locally in OS config directory (`identity.key`, 0600)</span>
+                    <span>
+                      Stored locally in OS config directory (<code className="inline-code">identity.key</code>, 0600)
+                    </span>
 
                     <span className="field-label">Export Identity Key</span>
                     <div className="field-inline">
@@ -1411,6 +1559,7 @@ export function SettingsDialog({
                           <button
                             type="button"
                             className="aero-btn"
+                            data-tooltip="Copy your private identity key for backup (keep secret!)"
                             onClick={() => void handleCopyText(exportedKey, "identity key")}
                           >
                             Copy
@@ -1418,6 +1567,7 @@ export function SettingsDialog({
                           <button
                             type="button"
                             className="aero-btn"
+                            data-tooltip="Hide secret key from screen"
                             onClick={() => setExportedKey(null)}
                           >
                             Hide
@@ -1427,6 +1577,7 @@ export function SettingsDialog({
                         <button
                           type="button"
                           className="aero-btn"
+                          data-tooltip="Reveal your Ed25519 private key string so you can back it up or migrate devices"
                           onClick={() => void handleExportIdentity()}
                         >
                           Reveal Secret Key for Backup...
@@ -1443,6 +1594,7 @@ export function SettingsDialog({
                         className="aero-input mono"
                         style={{ flex: 1 }}
                         placeholder="mumina-id-v1:..."
+                        data-tooltip="Paste a previously exported mumina-id-v1 key to restore your identity"
                         value={importKeyInput}
                         onChange={(e) => setImportKeyInput(e.target.value)}
                       />
@@ -1450,6 +1602,11 @@ export function SettingsDialog({
                         type="button"
                         className="aero-btn aero-btn-primary"
                         disabled={!importKeyInput.trim()}
+                        data-tooltip={
+                          !importKeyInput.trim()
+                            ? "Paste an exported mumina-id-v1 key first"
+                            : "Replace your local identity with this key (disconnects active session)"
+                        }
                         onClick={() => void handleImportIdentity()}
                       >
                         Import Key
@@ -1498,7 +1655,8 @@ export function SettingsDialog({
                           </div>
                           <button
                             type="button"
-                            className="aero-btn"
+                            className="aero-btn aero-btn-xs"
+                            data-tooltip="Forget this server's pinned TLS fingerprint"
                             onClick={() => handleUnpinBookmark(bm.id)}
                           >
                             Revoke Pin
@@ -1525,6 +1683,7 @@ export function SettingsDialog({
                     <select
                       id="log-lvl"
                       className="aero-select"
+                      data-tooltip="Live tracing filter applied immediately on Save (debug/trace are verbose)"
                       value={draft.log_level}
                       onChange={(e) => setField("log_level", e.target.value)}
                     >
@@ -1543,6 +1702,7 @@ export function SettingsDialog({
                       <button
                         type="button"
                         className="aero-btn"
+                        data-tooltip="Open Mumina's log folder in your system file manager"
                         onClick={() => void handleOpenLogFolder()}
                       >
                         Open Log Folder
@@ -1555,6 +1715,7 @@ export function SettingsDialog({
                         type="button"
                         className="aero-btn aero-btn-primary"
                         disabled={busyDiag}
+                        data-tooltip="Export logs, settings, and telemetry to a redacted JSON file (secrets stripped)"
                         onClick={() => void handleExportDiagnostics()}
                       >
                         {busyDiag ? "Exporting..." : "Export Diagnostic Bundle (Redacted)"}
@@ -1609,7 +1770,10 @@ export function SettingsDialog({
         </div>
 
         <div className="aero-dialog-footer">
-          <label className="checkbox-label">
+          <label
+            className="checkbox-label"
+            data-tooltip="Reveal comprehensive DSP, DPDFNet, Opus, QUIC, identity, and diagnostics tabs"
+          >
             <input
               type="checkbox"
               checked={draft.advanced_mode}
@@ -1618,13 +1782,19 @@ export function SettingsDialog({
             <strong>Advanced Mode</strong> (show DSP, DPDFNet, Opus, QUIC &amp; diagnostics)
           </label>
           <div className="aero-toolbar-group">
-            <button type="button" className="aero-btn" onClick={onClose}>
+            <button
+              type="button"
+              className="aero-btn"
+              data-tooltip="Discard unsaved changes and close (Esc)"
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button
               type="button"
               className="aero-btn aero-btn-primary"
               disabled={saving}
+              data-tooltip="Save and apply all settings changes"
               onClick={() => void handleApply()}
             >
               {saving ? "Saving..." : "OK"}

@@ -8,6 +8,19 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  AttachIcon,
+  BrandIcon,
+  CloseIcon,
+  ConnectIcon,
+  DownloadIcon,
+  FileIcon,
+  ImageIcon,
+  LockIcon,
+  SendIcon,
+  SettingsIcon,
+  VideoFileIcon,
+} from "./Icons";
+import {
   deleteChatMessage,
   downloadMedia,
   editChatMessage,
@@ -66,6 +79,8 @@ interface ChatPaneProps {
   onClearError: () => void;
   onReportError: (msg: string) => void;
   onLoadOlder: (channelId: number, beforeId: number) => Promise<void>;
+  onOpenConnect?: () => void;
+  onOpenSettings?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -165,6 +180,8 @@ export function ChatPane({
   onClearError,
   onReportError,
   onLoadOlder,
+  onOpenConnect,
+  onOpenSettings,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState("");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -483,6 +500,19 @@ export function ChatPane({
     }
   };
 
+  // Close lightbox with Escape.
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setLightbox(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
+
   return (
     <section
       className="chat-pane"
@@ -492,14 +522,29 @@ export function ChatPane({
       onDrop={handleDrop}
     >
       <div className="aero-section-header chat-header">
-        <span>
-          {selectedChannel
-            ? `[Voice & Text] #${selectedChannel.name}`
-            : "Mumina Encrypted Chat & Voice"}
+        <span className="aero-section-header-title">
+          <span>
+            {selectedChannel
+              ? `#${selectedChannel.name}`
+              : "Mumina Encrypted Chat & Voice"}
+          </span>
+          {selectedChannel?.description && (
+            <span
+              className="chat-header-desc"
+              data-tooltip={selectedChannel.description}
+            >
+              — {selectedChannel.description}
+            </span>
+          )}
         </span>
         {isConnected && maxUploadBytes !== null && (
-          <span className="chat-header-meta">
-            AEAD at rest | Max upload: {formatBytes(maxUploadBytes)}
+          <span
+            className="chat-header-meta"
+            data-tooltip-title="Server-Side Encryption at Rest"
+            data-tooltip={`Messages and media chunks are encrypted with XChaCha20-Poly1305 AEAD in transit (TLS 1.3) and at rest.\nMaximum attachment size: ${formatBytes(maxUploadBytes)}`}
+          >
+            <LockIcon size={11} />
+            <span>AEAD · Max {formatBytes(maxUploadBytes)}</span>
           </span>
         )}
       </div>
@@ -512,6 +557,7 @@ export function ChatPane({
               <button
                 type="button"
                 className="aero-btn aero-btn-xs"
+                data-tooltip="Dismiss error banner"
                 onClick={onClearError}
               >
                 Dismiss
@@ -520,27 +566,60 @@ export function ChatPane({
           )}
 
           {!isConnected && (
-            <>
-              <div className="chat-msg">
-                <div className="chat-msg-head">
-                  <span className="chat-author">System</span>
-                  <span className="chat-time">Encrypted Chat & Media Ready</span>
-                </div>
-                <div className="chat-body">
-                  Click <strong>Connect...</strong> to authenticate over QUIC (TLS 1.3 +
-                  TOFU pinning), join voice channels, and exchange encrypted messages and
-                  files.
+            <div className="chat-welcome-card">
+              <div className="chat-welcome-head">
+                <BrandIcon size={24} />
+                <div>
+                  <div className="chat-welcome-title">Welcome to Mumina</div>
+                  <div className="chat-welcome-sub">
+                    Private low-latency VoIP, encrypted chat, and hardware screen sharing
+                  </div>
                 </div>
               </div>
+              <ul className="chat-welcome-list">
+                <li>
+                  <strong>Encrypted Transport:</strong> Single-port QUIC (TLS 1.3) with
+                  Trust-On-First-Use (TOFU) certificate pinning and Ed25519 identity.
+                </li>
+                <li>
+                  <strong>Client-Side DPDFNet:</strong> Neural noise suppression runs locally
+                  before voice transmission.
+                </li>
+                <li>
+                  <strong>Encrypted Chat &amp; Media:</strong> Persistent messages, inline images,
+                  videos, and files stored with XChaCha20-Poly1305 AEAD.
+                </li>
+              </ul>
+              <div className="chat-welcome-actions">
+                {onOpenConnect && (
+                  <button
+                    type="button"
+                    className="aero-btn aero-btn-primary"
+                    data-tooltip="Connect to a Mumina server using bookmarks or an invite URI"
+                    onClick={onOpenConnect}
+                  >
+                    <ConnectIcon size={13} />
+                    <span>Connect to Server...</span>
+                  </button>
+                )}
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    className="aero-btn"
+                    data-tooltip="Configure microphone, headphones, PTT/VAD, and DPDFNet denoiser"
+                    onClick={onOpenSettings}
+                  >
+                    <SettingsIcon size={13} />
+                    <span>Audio &amp; Voice Settings...</span>
+                  </button>
+                )}
+              </div>
               {hotkeyStatus?.kind === "fallback_window_focus" && (
-                <div className="chat-msg">
-                  <div className="chat-msg-head">
-                    <span className="chat-author">Hotkey Status</span>
-                  </div>
-                  <div className="chat-body">{hotkeyStatus.reason}</div>
+                <div className="vad-helper-note" style={{ marginTop: 10 }}>
+                  <strong>Hotkey Status:</strong> {hotkeyStatus.reason}
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {isConnected && selectedChannel && (
@@ -551,6 +630,7 @@ export function ChatPane({
                     type="button"
                     className="aero-btn aero-btn-xs"
                     disabled={loadingHistory}
+                    data-tooltip="Fetch older encrypted messages from channel history"
                     onClick={() =>
                       void onLoadOlder(selectedChannel.id, messages[0].id)
                     }
@@ -588,13 +668,23 @@ export function ChatPane({
                   >
                     <div className="chat-msg-head">
                       <span
-                        className="chat-author"
-                        title={`Fingerprint: ${msg.sender_pubkey_fingerprint}`}
+                        className={`chat-author ${msg.is_own ? "is-own" : ""}`}
+                        data-tooltip-title={msg.sender_nickname}
+                        data-tooltip={`Ed25519 Fingerprint:\n${msg.sender_pubkey_fingerprint}`}
                       >
                         {msg.sender_nickname}
                         {msg.is_own ? " (you)" : ""}
                       </span>
-                      <span className="chat-time">
+                      <span
+                        className="chat-time"
+                        data-tooltip={
+                          msg.edited_at_unix_ms !== null && !deleted
+                            ? `Sent: ${new Date(msg.created_at_unix_ms).toLocaleString()}\nEdited: ${new Date(
+                                msg.edited_at_unix_ms
+                              ).toLocaleString()}`
+                            : `Sent: ${new Date(msg.created_at_unix_ms).toLocaleString()}`
+                        }
+                      >
                         {formatTimestamp(msg.created_at_unix_ms)}
                         {msg.edited_at_unix_ms !== null && !deleted ? " (edited)" : ""}
                       </span>
@@ -604,6 +694,7 @@ export function ChatPane({
                           <button
                             type="button"
                             className="aero-link-btn"
+                            data-tooltip="Edit this message"
                             onClick={() => {
                               setEditingId(msg.id);
                               setEditingBody(msg.body);
@@ -618,6 +709,7 @@ export function ChatPane({
                               <button
                                 type="button"
                                 className="aero-link-btn is-danger"
+                                data-tooltip="Permanently delete this message"
                                 onClick={() => void handleConfirmDelete(msg.id)}
                               >
                                 Yes
@@ -625,6 +717,7 @@ export function ChatPane({
                               <button
                                 type="button"
                                 className="aero-link-btn"
+                                data-tooltip="Cancel deletion"
                                 onClick={() => setConfirmDeleteId(null)}
                               >
                                 No
@@ -634,6 +727,7 @@ export function ChatPane({
                             <button
                               type="button"
                               className="aero-link-btn is-danger"
+                              data-tooltip="Delete this message"
                               onClick={() => setConfirmDeleteId(msg.id)}
                             >
                               Delete
@@ -652,11 +746,22 @@ export function ChatPane({
                           rows={2}
                           value={editingBody}
                           onChange={(e) => setEditingBody(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingId(null);
+                              setEditingBody("");
+                            } else if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleSaveEdit(msg.id);
+                            }
+                          }}
                         />
                         <div className="chat-edit-actions">
                           <button
                             type="button"
                             className="aero-btn aero-btn-xs aero-btn-primary"
+                            data-tooltip="Save edited message (Enter)"
                             onClick={() => void handleSaveEdit(msg.id)}
                           >
                             Save
@@ -664,6 +769,7 @@ export function ChatPane({
                           <button
                             type="button"
                             className="aero-btn aero-btn-xs"
+                            data-tooltip="Discard edits (Esc)"
                             onClick={() => {
                               setEditingId(null);
                               setEditingBody("");
@@ -686,7 +792,7 @@ export function ChatPane({
                                 <button
                                   type="button"
                                   className="chat-image-btn"
-                                  title="Click to enlarge image"
+                                  data-tooltip="Click to view full-size image in lightbox"
                                   onClick={() =>
                                     setLightbox({
                                       filename: att.filename,
@@ -728,6 +834,7 @@ export function ChatPane({
                                     type="button"
                                     className="aero-btn chat-video-load"
                                     disabled={video?.status === "loading"}
+                                    data-tooltip="Download and decrypt video in memory for inline playback"
                                     onClick={() => void handleLoadVideo(att)}
                                   >
                                     {video?.status === "loading"
@@ -753,19 +860,27 @@ export function ChatPane({
                               )}
 
                             <div className="chat-attachment-card">
-                              <span className="chat-attachment-tag mono">
-                                {isPreviewableImage(att)
-                                  ? "[IMG]"
-                                  : isInlineVideo(att)
-                                  ? "[VID]"
-                                  : "[FILE]"}
+                              <span
+                                className="chat-attachment-tag"
+                                data-tooltip={att.mime_type}
+                              >
+                                {isPreviewableImage(att) ? (
+                                  <ImageIcon size={13} />
+                                ) : isInlineVideo(att) ? (
+                                  <VideoFileIcon size={13} />
+                                ) : (
+                                  <FileIcon size={13} />
+                                )}
                               </span>
                               <div className="chat-attachment-meta">
-                                <div className="chat-attachment-name">
+                                <div
+                                  className="chat-attachment-name"
+                                  data-tooltip={att.filename}
+                                >
                                   {att.filename}
                                 </div>
                                 <div className="chat-attachment-sub mono">
-                                  {formatBytes(att.byte_len)} | {att.mime_type}
+                                  {formatBytes(att.byte_len)} · {att.mime_type}
                                 </div>
                                 {savedPath && (
                                   <div className="chat-attachment-saved">
@@ -777,11 +892,13 @@ export function ChatPane({
                                 type="button"
                                 className="aero-btn aero-btn-xs"
                                 disabled={isSaving}
+                                data-tooltip="Decrypt and save attachment to your Downloads folder"
                                 onClick={() =>
                                   void handleSaveAttachment(att.media_id)
                                 }
                               >
-                                {isSaving ? "Saving..." : "Save"}
+                                <DownloadIcon size={11} />
+                                <span>{isSaving ? "Saving..." : "Save"}</span>
                               </button>
                             </div>
                           </div>
@@ -806,16 +923,20 @@ export function ChatPane({
 
       {pendingFile && (
         <div className="chat-staged-bar">
-          <span className="mono">[ATTACH]</span>
-          <span className="chat-staged-name">{pendingFile.name}</span>
+          <AttachIcon size={13} />
+          <span className="chat-staged-name" data-tooltip={pendingFile.name}>
+            {pendingFile.name}
+          </span>
           <span className="chat-time">({formatBytes(pendingFile.size)})</span>
           <button
             type="button"
-            className="aero-btn aero-btn-xs"
+            className="aero-btn aero-btn-xs aero-btn-icon"
+            aria-label="Remove staged attachment"
+            data-tooltip="Remove staged attachment"
             onClick={() => setPendingFile(null)}
             disabled={sending}
           >
-            X
+            <CloseIcon size={10} />
           </button>
         </div>
       )}
@@ -842,9 +963,14 @@ export function ChatPane({
           className="aero-btn"
           disabled={!isConnected || !selectedChannel || sending}
           onClick={() => fileInputRef.current?.click()}
-          title="Attach a file, image, or video (or drag & drop / paste image)"
+          data-tooltip={
+            !isConnected
+              ? "Connect to a server to attach encrypted files"
+              : "Attach a file, image, or video (or drag & drop / paste into chat)"
+          }
         >
-          Attach...
+          <AttachIcon size={13} />
+          <span>Attach...</span>
         </button>
         <textarea
           className="aero-input chat-composer-input"
@@ -869,8 +995,16 @@ export function ChatPane({
             sending ||
             (!draft.trim() && !pendingFile)
           }
+          data-tooltip={
+            !isConnected
+              ? "Connect to a server to send messages"
+              : !draft.trim() && !pendingFile
+              ? "Type a message or attach a file first"
+              : "Send encrypted message (Enter)"
+          }
         >
-          {sending ? "Sending..." : "Send"}
+          <SendIcon size={13} />
+          <span>{sending ? "Sending..." : "Send"}</span>
         </button>
       </form>
 
@@ -889,10 +1023,12 @@ export function ChatPane({
               </span>
               <button
                 type="button"
-                className="aero-btn aero-btn-xs"
+                className="aero-btn aero-dialog-close"
+                aria-label="Close"
+                data-tooltip="Close image preview (Esc)"
                 onClick={() => setLightbox(null)}
               >
-                Close
+                <CloseIcon size={10} />
               </button>
             </div>
             <div className="lightbox-body">
@@ -903,13 +1039,17 @@ export function ChatPane({
               />
             </div>
             <div className="aero-dialog-footer">
-              <span className="chat-time mono">{lightbox.mediaId}</span>
+              <span className="chat-time mono" data-tooltip="Encrypted media ID">
+                {lightbox.mediaId}
+              </span>
               <button
                 type="button"
                 className="aero-btn aero-btn-primary"
+                data-tooltip="Decrypt and save this image to your Downloads folder"
                 onClick={() => void handleSaveAttachment(lightbox.mediaId)}
               >
-                Save to Downloads
+                <DownloadIcon size={12} />
+                <span>Save to Downloads</span>
               </button>
             </div>
           </div>

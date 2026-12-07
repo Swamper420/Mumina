@@ -146,19 +146,25 @@ function StageTile({
         <div className="screen-stage-actions">
           <span
             className="screen-decoder-badge mono"
-            title={`${encoderLabel(stream.info)} — decoded by ${status?.decoder ?? "…"}`}
+            data-tooltip-title="Video Pipeline"
+            data-tooltip={`Encoder: ${encoderLabel(stream.info)}\nDecoder: ${status?.decoder ?? "initializing..."}`}
           >
             {status?.decoder ?? "starting"}
           </span>
           {canFocus && !fullscreen && (
-            <button type="button" className="aero-btn aero-btn-xs" onClick={onFocus}>
+            <button
+              type="button"
+              className="aero-btn aero-btn-xs"
+              data-tooltip={focused ? "Return to multi-stream grid view" : "Focus this stream full-width"}
+              onClick={onFocus}
+            >
               {focused ? "Grid" : "Focus"}
             </button>
           )}
           <button
             type="button"
             className="aero-btn aero-btn-xs"
-            title={fitMode === "fit" ? "Show at original size" : "Fit to player"}
+            data-tooltip={fitMode === "fit" ? "Display video at native 1:1 pixel scale" : "Scale video to fit inside the stage"}
             onClick={() => setFitMode((m) => (m === "fit" ? "native" : "fit"))}
           >
             {fitMode === "fit" ? "1:1" : "Fit"}
@@ -168,6 +174,7 @@ function StageTile({
             type="button"
             className="aero-btn aero-btn-xs"
             aria-pressed={fullscreen}
+            data-tooltip={fullscreen ? "Exit fullscreen (Esc or double-click)" : "Expand this stream to fullscreen (or double-click video)"}
             onClick={toggleFullscreen}
           >
             {fullscreen ? "Exit Fullscreen" : "Fullscreen"}
@@ -175,6 +182,7 @@ function StageTile({
           <button
             type="button"
             className={`aero-btn aero-btn-xs ${stream.local ? "" : "aero-btn-danger"}`}
+            data-tooltip={stream.local ? "Hide local preview (keeps sharing to peers)" : "Stop watching this peer's screen share"}
             onClick={() => {
               setFullscreen(false);
               onClose();
@@ -292,7 +300,11 @@ export function ScreenSharePane({
                 className={`screen-encoder-badge mono ${
                   localShareEncoder?.hardware ? "is-hw" : "is-sw"
                 }`}
-                title={localShareEncoder?.fallback_reason ?? "Active video encoder"}
+                data-tooltip-title="Active Video Encoder"
+                data-tooltip={
+                  localShareEncoder?.fallback_reason ??
+                  `${localShareEncoder?.hardware ? "Hardware GPU" : "Software CPU"} encoder active`
+                }
               >
                 {localEncoderText}
                 {telemetry.video_target_kbps > 0
@@ -305,6 +317,11 @@ export function ScreenSharePane({
             <button
               type="button"
               className="aero-btn aero-btn-xs"
+              data-tooltip={
+                localVideoPreview
+                  ? "Hide the local preview tile (your screen remains shared)"
+                  : "Open a local preview tile of your outgoing screen share"
+              }
               onClick={() => onToggleLocalPreview(!localVideoPreview)}
             >
               {localVideoPreview ? "Hide Preview" : "Preview"}
@@ -312,6 +329,7 @@ export function ScreenSharePane({
             <button
               type="button"
               className="aero-btn aero-btn-xs aero-btn-danger is-active"
+              data-tooltip="Stop broadcasting your screen to this channel"
               onClick={onStopSharing}
             >
               Stop Sharing
@@ -336,6 +354,11 @@ export function ScreenSharePane({
                 className={`aero-btn aero-btn-xs ${
                   isWatching ? "aero-btn-danger is-active" : "aero-btn-primary"
                 }`}
+                data-tooltip={
+                  isWatching
+                    ? `Stop receiving ${peerName(share.session_id)}'s video stream`
+                    : `Opt in to watch ${peerName(share.session_id)}'s screen share`
+                }
                 onClick={() => onWatch(share.session_id, !isWatching)}
               >
                 {isWatching ? "Stop Watching" : "Watch Stream"}
@@ -345,7 +368,16 @@ export function ScreenSharePane({
         })}
 
         {showingStage && (
-          <button type="button" className="aero-btn aero-btn-xs screen-bar-expand" onClick={onToggleExpanded}>
+          <button
+            type="button"
+            className="aero-btn aero-btn-xs screen-bar-expand"
+            data-tooltip={
+              expanded
+                ? "Restore split layout showing both screen share and chat"
+                : "Expand screen share stage over the chat pane"
+            }
+            onClick={onToggleExpanded}
+          >
             {expanded ? "Show Chat" : "Expand"}
           </button>
         )}

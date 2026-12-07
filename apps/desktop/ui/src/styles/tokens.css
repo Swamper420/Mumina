@@ -1,68 +1,76 @@
-/* Windows 7 Dark Aero + Carbon Fibre design tokens — strictly ZERO animations everywhere */
+/* Windows 7 Dark Aero + True-Black 45° Carbon Fibre design tokens — strictly ZERO animations */
 
 :root {
   color-scheme: dark;
   --font-ui: "Segoe UI", Tahoma, "Noto Sans", "Liberation Sans", sans-serif;
   --font-mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
 
-  /* Carbon Fibre Woven Surface */
-  --carbon-bg-color: #13161b;
-  --carbon-bg-image:
-    linear-gradient(27deg, #16191f 5px, transparent 5px),
-    linear-gradient(207deg, #16191f 5px, transparent 5px),
-    linear-gradient(27deg, #21252e 5px, transparent 5px),
-    linear-gradient(207deg, #21252e 5px, transparent 5px),
-    linear-gradient(90deg, #1a1e25 10px, transparent 10px),
-    linear-gradient(
-      #1d2129 25%,
-      #171a20 25%,
-      #171a20 50%,
-      transparent 50%,
-      transparent 75%,
-      #232832 75%,
-      #232832
-    );
-  --carbon-bg-position: 0 5px, 10px 0, 0 10px, 10px 5px, 0 0, 0 0;
-  --carbon-bg-size: 20px 20px;
+  /* True-Black 45° 2x2 Twill Carbon Fibre Woven Surface (pure neutral grayscale, zero blue tint) */
+  --carbon-bg-color: #020202;
+  --carbon-bg-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='h' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230d0d0d'/%3E%3Cstop offset='.35' stop-color='%23282828'/%3E%3Cstop offset='.70' stop-color='%23141414'/%3E%3Cstop offset='1' stop-color='%23040404'/%3E%3C/linearGradient%3E%3ClinearGradient id='v' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%23080808'/%3E%3Cstop offset='.35' stop-color='%231a1a1a'/%3E%3Cstop offset='.70' stop-color='%230d0d0d'/%3E%3Cstop offset='1' stop-color='%23020202'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='16' height='16' fill='%23020202'/%3E%3Cg fill='url(%23h)'%3E%3Crect x='.35' y='.35' width='7.3' height='3.3' rx='.45'/%3E%3Crect x='12.35' y='4.35' width='7.3' height='3.3' rx='.45'/%3E%3Crect x='-3.65' y='4.35' width='7.3' height='3.3' rx='.45'/%3E%3Crect x='8.35' y='8.35' width='7.3' height='3.3' rx='.45'/%3E%3Crect x='4.35' y='12.35' width='7.3' height='3.3' rx='.45'/%3E%3C/g%3E%3Cg fill='url(%23v)'%3E%3Crect x='.35' y='8.35' width='3.3' height='7.3' rx='.45'/%3E%3Crect x='4.35' y='4.35' width='3.3' height='7.3' rx='.45'/%3E%3Crect x='8.35' y='.35' width='3.3' height='7.3' rx='.45'/%3E%3Crect x='12.35' y='12.35' width='3.3' height='7.3' rx='.45'/%3E%3Crect x='12.35' y='-3.65' width='3.3' height='7.3' rx='.45'/%3E%3C/g%3E%3C/svg%3E");
+  --carbon-bg-position: 0 0;
+  --carbon-bg-size: 12px 12px;
 
-  /* Window & Panel Surfaces (Dark Aero) */
-  --aero-frame-top: #2a313c;
-  --aero-frame-mid: #1f252e;
-  --aero-frame-bot: #171b22;
-  --aero-surface: #171b21;
-  --aero-panel: #15191f;
-  --aero-sidebar: #1a1f27;
-  --aero-statusbar: #1d222b;
+  /* Smoked Obsidian Glass Panels (pure neutral black translucency over carbon weave) */
+  --glass-sidebar: rgba(4, 4, 4, 0.50);
+  --glass-tree: rgba(3, 3, 3, 0.34);
+  --glass-chat: rgba(4, 4, 4, 0.42);
+  --glass-dialog: rgba(7, 7, 7, 0.78);
+  --glass-card: rgba(16, 16, 16, 0.84);
+
+  /* Window & Panel Surfaces (Neutral Dark Aero Obsidian) */
+  --aero-frame-top: #262626;
+  --aero-frame-mid: #1a1a1a;
+  --aero-frame-bot: #101010;
+  --aero-surface: #111111;
+  --aero-panel: #0e0e0e;
+  --aero-sidebar: #121212;
+  --aero-statusbar: #151515;
 
   /* Borders & Specular Highlights */
-  --border-dark: #0d1015;
-  --border-subtle: #2d3542;
-  --border-control: #495364;
-  --border-accent: #5aa3e0;
-  --border-inset: #3b4454;
-  --inner-highlight: rgba(255, 255, 255, 0.14);
-  --inner-highlight-strong: rgba(255, 255, 255, 0.22);
+  --border-dark: #050505;
+  --border-subtle: #282828;
+  --border-control: #424242;
+  --border-accent: #56a4e8;
+  --border-inset: #343434;
+  --inner-highlight: rgba(255, 255, 255, 0.12);
+  --inner-highlight-strong: rgba(255, 255, 255, 0.2);
 
   /* Text */
-  --text-primary: #e6edf5;
-  --text-secondary: #a5b3c4;
-  --text-muted: #788699;
-  --text-accent: #8dc5f8;
+  --text-primary: #ededed;
+  --text-secondary: #a8a8a8;
+  --text-muted: #767676;
+  --text-accent: #82c4ff;
 
   /* Buttons (Dark Win7 Aero glossy split-gradient) */
-  --btn-bg: linear-gradient(180deg, #3f4754 0%, #303742 49%, #232831 50%, #2a303b 100%);
-  --btn-hover-bg: linear-gradient(180deg, #3d5d7d 0%, #2c4b6b 49%, #1f3a56 50%, #294c70 100%);
-  --btn-active-bg: linear-gradient(180deg, #1b3045 0%, #24405c 50%, #2b4d70 100%);
-  --btn-primary-bg: linear-gradient(180deg, #3d6b96 0%, #2b5680 49%, #1f4469 50%, #2a5987 100%);
+  --btn-bg: linear-gradient(180deg, #383838 0%, #272727 49%, #191919 50%, #222222 100%);
+  --btn-hover-bg: linear-gradient(180deg, #395c7d 0%, #274868 49%, #1b3752 50%, #264c70 100%);
+  --btn-active-bg: linear-gradient(180deg, #172a3d 0%, #203b55 50%, #284b6e 100%);
+  --btn-primary-bg: linear-gradient(180deg, #3b6a96 0%, #28547e 49%, #1c4266 50%, #285785 100%);
 
-  /* Toolbar & Titlebar Strips */
-  --toolbar-bg: linear-gradient(180deg, #363e4b 0%, #262c36 48%, #1b2028 50%, #242a34 100%);
-  --titlebar-bg: linear-gradient(180deg, #3b4c61 0%, #253345 48%, #1a2636 50%, #243448 100%);
+  /* Custom Window Titlebar & Toolbar Strips */
+  --window-titlebar-bg: linear-gradient(
+    180deg,
+    #343434 0%,
+    #222222 46%,
+    #121212 49%,
+    #1a1a1a 100%
+  );
+  --window-titlebar-unfocused-bg: linear-gradient(
+    180deg,
+    #242424 0%,
+    #191919 46%,
+    #0e0e0e 49%,
+    #141414 100%
+  );
+  --toolbar-bg: linear-gradient(180deg, #292929 0%, #1c1c1c 48%, #111111 50%, #181818 100%);
+  --section-header-bg: linear-gradient(180deg, #252525 0%, #1a1a1a 48%, #111111 50%, #171717 100%);
+  --titlebar-bg: linear-gradient(180deg, #34475c 0%, #213142 48%, #152230 50%, #1f3042 100%);
 
   /* Status LEDs */
   --led-online: #34c749;
   --led-warn: #f0ad28;
-  --led-offline: #687382;
+  --led-offline: #686868;
   --led-danger: #e0463c;
 }
 
@@ -92,4 +100,95 @@ body,
   background-position: var(--carbon-bg-position);
   background-size: var(--carbon-bg-size);
   user-select: none;
+}
+
+/* Dark Aero Custom Scrollbars (WebView2 / Chromium / WebKitGTK) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #363636 #090909;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #090909;
+  border-left: 1px solid #1b1b1b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #353535 0%, #262626 50%, #1e1e1e 100%);
+  border: 1px solid #444444;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #3c6082 0%, #284969 50%, #203d59 100%);
+  border-color: var(--border-accent);
+}
+
+::-webkit-scrollbar-corner {
+  background: #090909;
+}
+
+/* Consistent Dark Aero Checkboxes, Radios & Range Sliders */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #4b96db;
+  margin: 0;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  background: #0a0a0a;
+  border: 1px solid #383838;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 15px;
+  margin-top: -6px;
+  background: linear-gradient(180deg, #4b4b4b 0%, #303030 49%, #1f1f1f 50%, #2b2b2b 100%);
+  border: 1px solid #595959;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+input[type="range"]:not(:disabled):hover::-webkit-slider-thumb {
+  background: var(--btn-hover-bg);
+  border-color: var(--border-accent);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 5px;
+  background: #0a0a0a;
+  border: 1px solid #383838;
+  border-radius: 2px;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 11px;
+  height: 15px;
+  background: linear-gradient(180deg, #4b4b4b 0%, #303030 49%, #1f1f1f 50%, #2b2b2b 100%);
+  border: 1px solid #595959;
+  border-radius: 2px;
 }

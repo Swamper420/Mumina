@@ -95,6 +95,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
           <span className="field-label">Preset</span>
           <select
             className="aero-select"
+            data-tooltip="Choose a balanced resolution, FPS, and bitrate profile"
             value={matchPreset(draft)}
             onChange={(e) => setDraft((prev) => applyPreset(prev, e.target.value))}
           >
@@ -111,6 +112,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
           <span className="field-label">Max Resolution</span>
           <select
             className="aero-select"
+            data-tooltip="Cap outgoing screen share dimensions to preserve aspect ratio"
             value={resValue}
             onChange={(e) => {
               const [w, h] = e.target.value.split("x").map(Number);
@@ -138,6 +140,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
           <span className="field-label">Frame Rate</span>
           <select
             className="aero-select"
+            data-tooltip="Target frames per second when capturing and encoding your screen"
             value={draft.screen_share_fps}
             onChange={(e) => set("screen_share_fps", Number(e.target.value))}
           >
@@ -154,7 +157,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
           {isH264 && (
             <>
               <span className="field-label">Bitrate</span>
-              <div className="field-inline">
+              <div
+                className="field-inline"
+                data-tooltip="Target H.264 encoding bitrate in Mbps"
+              >
                 <input
                   type="range"
                   min={1000}
@@ -171,7 +177,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
           )}
 
           <span className="field-label">Hardware Video</span>
-          <label className="checkbox-label">
+          <label
+            className="checkbox-label"
+            data-tooltip="Prefer GPU-accelerated video decoding (WebCodecs / VA-API / D3D11VA / CUDA) when watching streams"
+          >
             <input
               type="checkbox"
               checked={draft.video_hardware_decode}
@@ -195,6 +204,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
               <span className="field-label">Codec</span>
               <select
                 className="aero-select"
+                data-tooltip="H.264 excels at high-FPS games and motion; JPEG tiles need no FFmpeg"
                 value={draft.screen_share_codec}
                 onChange={(e) => set("screen_share_codec", e.target.value as CodecPreference)}
               >
@@ -207,6 +217,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                   <span className="field-label">Encoder Preference</span>
                   <select
                     className="aero-select"
+                    data-tooltip="Choose whether to prefer hardware GPU encoders or force CPU software encoding"
                     value={draft.screen_share_encoder}
                     onChange={(e) =>
                       set("screen_share_encoder", e.target.value as EncoderPreference)
@@ -220,13 +231,17 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                   <span className="field-label">Force Encoder</span>
                   <input
                     className="aero-input mono"
+                    data-tooltip="Optional exact FFmpeg encoder name (e.g. h264_nvenc, h264_vaapi); leave blank for auto-selection"
                     placeholder="e.g. h264_nvenc (blank = automatic)"
                     value={draft.screen_share_forced_encoder}
                     onChange={(e) => set("screen_share_forced_encoder", e.target.value.trim())}
                   />
 
                   <span className="field-label">Adaptive Bitrate</span>
-                  <label className="checkbox-label">
+                  <label
+                    className="checkbox-label"
+                    data-tooltip="Automatically throttle video bitrate and FPS when QUIC uplink delay grows"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.screen_share_adaptive_bitrate}
@@ -236,7 +251,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                   </label>
 
                   <span className="field-label">Keyframe Interval</span>
-                  <div className="field-inline">
+                  <div
+                    className="field-inline"
+                    data-tooltip="Seconds between periodic IDR keyframes (lower recovers faster from packet loss; higher improves compression)"
+                  >
                     <input
                       type="range"
                       min={1}
@@ -251,7 +269,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                   </div>
 
                   <span className="field-label">Low Latency</span>
-                  <label className="checkbox-label">
+                  <label
+                    className="checkbox-label"
+                    data-tooltip="Disable encoder lookahead and B-frames for minimal glass-to-glass latency"
+                  >
                     <input
                       type="checkbox"
                       checked={draft.screen_share_low_latency}
@@ -265,7 +286,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
               {!isH264 && (
                 <>
                   <span className="field-label">JPEG Quality</span>
-                  <div className="field-inline">
+                  <div
+                    className="field-inline"
+                    data-tooltip="JPEG compression quality for fallback tile streaming"
+                  >
                     <input
                       type="range"
                       min={35}
@@ -280,7 +304,10 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
               )}
 
               <span className="field-label">Delta Compression</span>
-              <label className="checkbox-label">
+              <label
+                className="checkbox-label"
+                data-tooltip="When using JPEG fallback, transmit only changed 64x64 pixel tiles"
+              >
                 <input
                   type="checkbox"
                   checked={draft.screen_share_tile_delta}
@@ -297,6 +324,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
               <span className="field-label">Decoder</span>
               <select
                 className="aero-select"
+                data-tooltip="Select how received H.264 screen shares are decoded and rendered"
                 value={draft.video_render_mode}
                 onChange={(e) => set("video_render_mode", e.target.value as VideoRenderMode)}
               >
@@ -314,6 +342,7 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                 type="button"
                 className="aero-btn"
                 disabled={probing}
+                data-tooltip="Test which FFmpeg hardware and software H.264 encoders work on this machine"
                 onClick={() => void runProbe()}
               >
                 {probing ? "Probing encoders..." : "Probe H.264 Encoders"}
@@ -339,7 +368,9 @@ export function ScreenShareSettings({ draft, setDraft }: Props) {
                         </td>
                         <td>{e.name}</td>
                         <td>{e.hardware ? "GPU" : "CPU"}</td>
-                        <td title={e.error ?? ""}>{e.available ? "available" : e.error ?? "unavailable"}</td>
+                        <td data-tooltip={e.error ?? "Encoder is ready to use"}>
+                          {e.available ? "available" : e.error ?? "unavailable"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

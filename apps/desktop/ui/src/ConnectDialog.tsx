@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CloseIcon, ConnectIcon } from "./Icons";
 import { connectServer, parseInviteUri } from "./ipc";
 import type { ClientSnapshot, ConnectResult, ServerBookmark } from "./types";
 
@@ -42,6 +43,17 @@ export function ConnectDialog({
   useEffect(() => {
     if (certificate) certificateRef.current?.focus();
   }, [certificate]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, onClose]);
 
   const handleSelectBookmark = (id: string) => {
     setSelectedBookmarkId(id);
@@ -117,12 +129,22 @@ export function ConnectDialog({
       role="dialog"
       aria-modal="true"
       aria-label="Connect to Mumina Server"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
     >
       <div className="aero-dialog aero-dialog-compact">
         <div className="aero-dialog-titlebar">
           <span>Connect to Server</span>
-          <button type="button" className="aero-btn" onClick={onClose} disabled={busy}>
-            X
+          <button
+            type="button"
+            className="aero-btn aero-dialog-close"
+            aria-label="Close"
+            data-tooltip="Close dialog (Esc)"
+            onClick={onClose}
+            disabled={busy}
+          >
+            <CloseIcon size={10} />
           </button>
         </div>
 
@@ -136,6 +158,7 @@ export function ConnectDialog({
               <select
                 id="bm-select"
                 className="aero-select"
+                data-tooltip="Load a previously saved server endpoint and pinned TOFU fingerprint"
                 value={selectedBookmarkId}
                 onChange={(e) => handleSelectBookmark(e.target.value)}
               >
@@ -156,12 +179,20 @@ export function ConnectDialog({
                   className="aero-input mono"
                   style={{ flex: 1 }}
                   placeholder="mumina://host:7474#sha256:..."
+                  data-tooltip="Paste a mumina:// invite link to auto-fill host, port, and SHA-256 fingerprint"
                   value={inviteUri}
                   onChange={(e) => setInviteUri(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleParseUri();
+                    }
+                  }}
                 />
                 <button
                   type="button"
                   className="aero-btn"
+                  data-tooltip="Parse invite URI and populate the endpoint fields below"
                   onClick={() => void handleParseUri()}
                 >
                   Apply URI
@@ -179,10 +210,17 @@ export function ConnectDialog({
               <input
                 id="srv-host"
                 className="aero-input mono"
+                data-tooltip="Hostname, domain, or IP address of the Mumina server"
                 value={host}
                 onChange={(e) => {
                   setHost(e.target.value);
                   setCertificate(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && host.trim()) {
+                    e.preventDefault();
+                    void runConnect();
+                  }
                 }}
               />
 
@@ -193,6 +231,7 @@ export function ConnectDialog({
                 id="srv-port"
                 type="number"
                 className="aero-input mono"
+                data-tooltip="Single-port QUIC UDP port (default 7474)"
                 min={1}
                 max={65535}
                 value={port}
@@ -210,12 +249,22 @@ export function ConnectDialog({
                 type="password"
                 className="aero-input"
                 placeholder="Shared server password"
+                data-tooltip="Shared password required by the Mumina server (leave blank if none)"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && host.trim()) {
+                    e.preventDefault();
+                    void runConnect();
+                  }
+                }}
               />
 
               <span className="field-label">Remember Password</span>
-              <label className="checkbox-label">
+              <label
+                className="checkbox-label"
+                data-tooltip="Store this server password inside your local user-only settings file"
+              >
                 <input
                   type="checkbox"
                   checked={rememberPassword}
@@ -231,6 +280,7 @@ export function ConnectDialog({
                 id="srv-fp"
                 className="aero-input mono"
                 placeholder="(Unpinned — prompt on first connect)"
+                data-tooltip="Expected SHA-256 TLS certificate fingerprint for Trust-On-First-Use verification"
                 value={expectedFingerprint}
                 onChange={(e) => {
                   setExpectedFingerprint(e.target.value);
@@ -245,12 +295,16 @@ export function ConnectDialog({
                 id="bm-label"
                 className="aero-input"
                 placeholder="Optional bookmark name"
+                data-tooltip="Friendly name shown in your Saved Bookmarks list"
                 value={bookmarkLabel}
                 onChange={(e) => setBookmarkLabel(e.target.value)}
               />
 
               <span className="field-label">Remember Server</span>
-              <label className="checkbox-label">
+              <label
+                className="checkbox-label"
+                data-tooltip="Save this server to your bookmarks and pin its TLS fingerprint after connecting"
+              >
                 <input
                   type="checkbox"
                   checked={saveBookmark}
@@ -280,6 +334,7 @@ export function ConnectDialog({
                   type="button"
                   className="aero-btn aero-btn-primary"
                   disabled={busy}
+                  data-tooltip="Accept this certificate, pin its SHA-256 fingerprint, and connect"
                   onClick={() => void runConnect(tofuPrompt)}
                 >
                   Trust &amp; Pin Certificate
@@ -288,6 +343,7 @@ export function ConnectDialog({
                   type="button"
                   className="aero-btn"
                   disabled={busy}
+                  data-tooltip="Reject this certificate and abort connecting"
                   onClick={() => setCertificate(null)}
                 >
                   Reject
@@ -321,6 +377,7 @@ export function ConnectDialog({
                   type="button"
                   className="aero-btn aero-btn-primary"
                   disabled={busy}
+                  data-tooltip="Replace the previously pinned fingerprint with the new certificate and connect"
                   onClick={() => void runConnect(tofuMismatch)}
                 >
                   Trust New Certificate &amp; Connect
@@ -329,6 +386,7 @@ export function ConnectDialog({
                   type="button"
                   className="aero-btn"
                   disabled={busy}
+                  data-tooltip="Reject the changed certificate and abort connecting"
                   onClick={() => setCertificate(null)}
                 >
                   Reject
@@ -346,20 +404,35 @@ export function ConnectDialog({
         </div>
 
         <div className="aero-dialog-footer">
-          <span style={{ color: "var(--text-secondary)", fontSize: 11.5 }}>
+          <span
+            style={{ color: "var(--text-secondary)", fontSize: 11.5 }}
+            data-tooltip="Encrypted single-port UDP QUIC transport with TLS 1.3 and TOFU pinning"
+          >
             Transport: QUIC / TLS 1.3 (TOFU)
           </span>
           <div className="aero-toolbar-group">
-            <button type="button" className="aero-btn" onClick={onClose} disabled={busy}>
+            <button
+              type="button"
+              className="aero-btn"
+              data-tooltip="Close without connecting (Esc)"
+              onClick={onClose}
+              disabled={busy}
+            >
               Cancel
             </button>
             <button
               type="button"
               className="aero-btn aero-btn-primary"
               disabled={busy || !host.trim()}
+              data-tooltip={
+                !host.trim()
+                  ? "Enter a server host or IP address first"
+                  : "Establish QUIC connection and authenticate with your Ed25519 identity"
+              }
               onClick={() => void runConnect()}
             >
-              {connecting ? "Connecting..." : "Connect"}
+              <ConnectIcon size={13} />
+              <span>{connecting ? "Connecting..." : "Connect"}</span>
             </button>
           </div>
         </div>

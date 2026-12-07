@@ -13,11 +13,13 @@
     "windows": [
       {
         "title": "Mumina",
-        "width": 980,
-        "height": 640,
+        "width": 1000,
+        "height": 660,
         "minWidth": 760,
         "minHeight": 500,
-        "resizable": true
+        "resizable": true,
+        "decorations": false,
+        "shadow": true
       }
     ],
     "security": {
