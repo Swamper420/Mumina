@@ -196,7 +196,12 @@ impl H264Encoder {
     }
 
     /// Open and prove the encoder works by encoding a few black test frames.
+    ///
+    /// Besides producing output, the encoder must honour an IDR request in the middle of the
+    /// stream: watchers who join late (or resync after loss) wait for one, and some encoders
+    /// answer a forced keyframe with a plain I-frame that a fresh decoder cannot start from.
     pub fn open_verified(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
+        const PROBE_FRAMES: u32 = 16;
         let mut enc = Self::open(name, config)?;
         let w = u32::from(config.width & !1);
         let h = u32::from(config.height & !1);
@@ -209,15 +214,20 @@ impl H264Encoder {
         };
         let mut sent = 0u32;
         let mut received = 0u32;
-        let mut saw_keyframe = false;
-        for i in 0..8 {
-            let packets = enc.encode(&probe, i == 0)?;
+        let mut idr_count = 0u32;
+        let mut mid_stream_forced = false;
+        for i in 0..PROBE_FRAMES {
+            // Frame 0 opens the stream with an IDR; once that is out, request a second one.
+            let force = i == 0 || (!mid_stream_forced && idr_count >= 1);
+            mid_stream_forced |= force && i > 0;
+            let packets = enc.encode(&probe, force)?;
             sent += 1;
-            for p in &packets {
-                saw_keyframe |= p.keyframe || crate::h264::contains_idr(&p.data);
-            }
             received += packets.len() as u32;
-            if received > 0 && received >= sent {
+            idr_count += packets
+                .iter()
+                .filter(|p| crate::h264::contains_idr(&p.data))
+                .count() as u32;
+            if idr_count >= 2 {
                 break;
             }
         }
@@ -226,9 +236,14 @@ impl H264Encoder {
                 "{name} produced no output for {sent} test frames"
             )));
         }
-        if !saw_keyframe {
+        if idr_count == 0 {
             return Err(VideoError::CodecUnavailable(format!(
                 "{name} did not produce an IDR keyframe on request"
+            )));
+        }
+        if idr_count < 2 {
+            return Err(VideoError::CodecUnavailable(format!(
+                "{name} ignored a mid-stream IDR request (late watchers could never start decoding)"
             )));
         }
         if received < sent {

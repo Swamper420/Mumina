@@ -434,6 +434,9 @@ static void set_encoder_options(const char *name, const MffEncoderConfig *cfg, A
         p_av_dict_set(opts, "rc", "cbr", 0);
         p_av_dict_set(opts, "quality", cfg->low_latency ? "speed" : "balanced", 0);
         p_av_dict_set(opts, "header_spacing", gop_buf, 0);
+        // Without this AMF turns a forced keyframe into a plain (non-IDR) I-frame, so a
+        // watcher waiting for an IDR after joining mid-stream never starts decoding.
+        p_av_dict_set(opts, "forced_idr", "1", 0);
         p_av_dict_set(opts, "profile", "high", 0);
     } else if (starts_with(name, "h264_qsv")) {
         p_av_dict_set(opts, "preset", cfg->low_latency ? "veryfast" : "faster", 0);

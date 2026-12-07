@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CloseIcon, ConnectIcon } from "./Icons";
-import { connectServer, parseInviteUri } from "./ipc";
+import { cancelConnect, connectServer, parseInviteUri } from "./ipc";
 import type { ClientSnapshot, ConnectResult, ServerBookmark } from "./types";
 
 const DEFAULT_PORT = 7474;
@@ -59,6 +59,8 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
   const tofuPrompt = certificate?.outcome === "tofu_prompt" ? certificate : null;
   const tofuMismatch = certificate?.outcome === "tofu_mismatch" ? certificate : null;
   const certificateRef = useRef<HTMLDivElement>(null);
+  /** Set when the user stops an attempt, so its "cancelled" rejection is not shown as an error. */
+  const cancelRequested = useRef(false);
   const addressRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -70,12 +72,22 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
     if (bookmarks.length === 0) addressRef.current?.focus();
   }, []);
 
+  /** Stop a running attempt (the form stays open to fix the address), else close the dialog. */
+  const stopConnecting = () => {
+    cancelRequested.current = true;
+    void cancelConnect();
+  };
+  const closeDialog = () => {
+    if (connecting) stopConnecting();
+    onClose();
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !connecting) {
-        e.preventDefault();
-        onClose();
-      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (connecting) stopConnecting();
+      else onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -99,6 +111,7 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
   ) => {
     setConnecting(true);
     setError(null);
+    cancelRequested.current = false;
     try {
       let host: string;
       let port: number;
@@ -119,6 +132,7 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
         // Saved servers keep their pin server-side; only pass one the user gave us.
         expected = fingerprint.trim() || target.fingerprint;
       }
+      if (cancelRequested.current) return; // stopped while the address was being parsed
       const result: ConnectResult = await connectServer({
         host,
         port,
@@ -139,7 +153,7 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
           break;
       }
     } catch (err) {
-      setError(String(err).replace(/^Error:\s*/, ""));
+      if (!cancelRequested.current) setError(String(err).replace(/^Error:\s*/, ""));
     } finally {
       setConnecting(false);
     }
@@ -171,8 +185,7 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
             className="aero-btn aero-dialog-close"
             aria-label="Close"
             data-tooltip="Close (Esc)"
-            onClick={onClose}
-            disabled={connecting}
+            onClick={closeDialog}
           >
             <CloseIcon size={10} />
           </button>
@@ -368,10 +381,10 @@ export function ConnectDialog({ bookmarks, onConnected, onClose }: ConnectDialog
           <button
             type="button"
             className="aero-btn"
-            onClick={onClose}
-            disabled={connecting}
+            data-tooltip={connecting ? "Stop connecting (Esc)" : undefined}
+            onClick={connecting ? stopConnecting : onClose}
           >
-            Cancel
+            {connecting ? "Stop" : "Cancel"}
           </button>
           <button
             type="button"

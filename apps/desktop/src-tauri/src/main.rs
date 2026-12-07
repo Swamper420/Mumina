@@ -137,6 +137,13 @@ async fn connect_server(
         .map_err(|e| e.to_string())
 }
 
+/// Abort a `connect_server` call still waiting on the network; it then fails with
+/// "connection attempt cancelled".
+#[tauri::command]
+fn cancel_connect(state: State<'_, AppState>) {
+    state.controller.cancel_connect();
+}
+
 #[tauri::command]
 async fn disconnect_server(state: State<'_, AppState>) -> Result<ClientSnapshot, String> {
     Ok(state.controller.disconnect().await)
@@ -732,6 +739,7 @@ fn main() {
             update_settings,
             list_devices,
             connect_server,
+            cancel_connect,
             disconnect_server,
             join_channel,
             create_channel,

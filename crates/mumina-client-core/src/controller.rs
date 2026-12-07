@@ -21,7 +21,7 @@ use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, PeerInfo, PublicKeyBytes, ScreenShareInfo, SessionId,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
@@ -570,6 +570,8 @@ fn to_peer_view(
 pub struct ClientController {
     state: Arc<RwLock<ControllerState>>,
     connect_lock: Mutex<()>,
+    /// Wakes an in-flight `connect` so it gives up (Cancel button, Disconnect, newer request).
+    connect_cancel: Notify,
     events_tx: broadcast::Sender<ControllerEvent>,
     video_hub: Arc<VideoSinkHub>,
     media_players: Arc<MediaPlayerHub>,
@@ -647,6 +649,7 @@ impl ClientController {
         Self {
             state: Arc::new(RwLock::new(state)),
             connect_lock: Mutex::new(()),
+            connect_cancel: Notify::new(),
             events_tx,
             video_hub,
             media_players: Arc::new(MediaPlayerHub::new()),
@@ -678,8 +681,19 @@ impl ClientController {
         devices
     }
 
+    /// Abort a `connect` that is still resolving or handshaking; it returns
+    /// [`ClientError::Cancelled`]. Does nothing when no attempt is in flight.
+    pub fn cancel_connect(&self) {
+        self.connect_cancel.notify_waiters();
+    }
+
     pub async fn connect(&self, req: ConnectRequest) -> Result<ConnectResult, ClientError> {
+        // A newer request supersedes one still waiting on an unreachable address.
+        self.cancel_connect();
         let _conn_guard = self.connect_lock.lock().await;
+        // Created before the first await below so no cancellation can slip past unnoticed.
+        let cancelled = self.connect_cancel.notified();
+        tokio::pin!(cancelled);
         let host = req
             .host
             .trim()
@@ -696,47 +710,57 @@ impl ClientController {
         let _ = self.disconnect_locked().await;
 
         let addr_display = format!("{host}:{}", req.port);
-        let raw_addrs: Vec<std::net::SocketAddr> =
-            tokio::net::lookup_host((host.as_str(), req.port))
-                .await?
-                .collect();
-        let addrs = interleave_addrs(raw_addrs);
-        if addrs.is_empty() {
-            return Err(ClientError::InvalidAddress(format!(
-                "could not resolve {addr_display}"
-            )));
-        }
+        // Only the network phase is cancellable: nothing in it touches controller state.
+        let attempt = async {
+            let raw_addrs: Vec<std::net::SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), req.port))
+                    .await?
+                    .collect();
+            let addrs = interleave_addrs(raw_addrs);
+            if addrs.is_empty() {
+                return Err(ClientError::InvalidAddress(format!(
+                    "could not resolve {addr_display}"
+                )));
+            }
 
-        let (identity, settings) = {
-            let guard = self.state.read().await;
-            (
-                IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes()),
-                guard.engine.settings().clone(),
+            let (identity, settings) = {
+                let guard = self.state.read().await;
+                (
+                    IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes()),
+                    guard.engine.settings().clone(),
+                )
+            };
+
+            let explicit_fp = match req.expected_fingerprint.as_deref() {
+                Some(raw) if !raw.trim().is_empty() => Some(parse_cert_fingerprint(raw)?),
+                _ => None,
+            };
+            let bookmarked_fp = settings
+                .bookmarks
+                .iter()
+                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
+                .and_then(|b| b.pinned_fingerprint.as_deref())
+                .and_then(|raw| parse_cert_fingerprint(raw).ok());
+
+            let pinned_fp = explicit_fp.or(bookmarked_fp);
+            connect_resolved_addrs(
+                &identity,
+                &settings,
+                &addrs,
+                &host,
+                &req.password,
+                pinned_fp,
             )
+            .await
         };
-
-        let explicit_fp = match req.expected_fingerprint.as_deref() {
-            Some(raw) if !raw.trim().is_empty() => Some(parse_cert_fingerprint(raw)?),
-            _ => None,
+        let outcome = tokio::select! {
+            res = attempt => res?,
+            () = &mut cancelled => {
+                info!(server = %addr_display, "connection attempt cancelled");
+                return Err(ClientError::Cancelled);
+            }
         };
-        let bookmarked_fp = settings
-            .bookmarks
-            .iter()
-            .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
-            .and_then(|b| b.pinned_fingerprint.as_deref())
-            .and_then(|raw| parse_cert_fingerprint(raw).ok());
-
-        let pinned_fp = explicit_fp.or(bookmarked_fp);
-        let session = match connect_resolved_addrs(
-            &identity,
-            &settings,
-            &addrs,
-            &host,
-            &req.password,
-            pinned_fp,
-        )
-        .await?
-        {
+        let session = match outcome {
             ConnectAttemptOutcome::Connected(sess) => sess,
             ConnectAttemptOutcome::TofuMismatch { expected, actual } => {
                 return Ok(ConnectResult::TofuMismatch {
@@ -850,6 +874,8 @@ impl ClientController {
     }
 
     pub async fn disconnect(&self) -> ClientSnapshot {
+        // Disconnect must work while a connect is still waiting on an unreachable server.
+        self.cancel_connect();
         let _conn_guard = self.connect_lock.lock().await;
         self.disconnect_locked().await
     }
@@ -2052,6 +2078,12 @@ fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAdd
     out
 }
 
+/// Handshake budget per resolved address when more addresses remain to try.
+const NEXT_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Handshake budget for the last (or only) address. A QUIC + auth handshake takes a few round
+/// trips, so a live server answers well within this even over a slow link.
+const LAST_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
 async fn connect_resolved_addrs(
     identity: &IdentityKeypair,
     settings: &ClientSettings,
@@ -2079,19 +2111,24 @@ async fn connect_resolved_addrs(
             },
         );
 
-        let attempt = if is_last {
-            connect_fut.await
+        // Without a limit an unreachable address waits out the full QUIC idle timeout (30 s).
+        let limit = if is_last {
+            LAST_ADDR_CONNECT_TIMEOUT
         } else {
-            match tokio::time::timeout(Duration::from_secs(4), connect_fut).await {
-                Ok(res) => res,
-                Err(_) => {
-                    debug!(addr = %server_addr, "connect attempt timed out, trying next resolved address");
-                    last_err = Some(ClientError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("timed out connecting to {server_addr}"),
-                    )));
-                    continue;
-                }
+            NEXT_ADDR_CONNECT_TIMEOUT
+        };
+        let attempt = match tokio::time::timeout(limit, connect_fut).await {
+            Ok(res) => res,
+            Err(_) => {
+                debug!(addr = %server_addr, "connect attempt timed out");
+                last_err = Some(ClientError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "no answer from {server_addr} within {} s; check the address and port",
+                        limit.as_secs()
+                    ),
+                )));
+                continue;
             }
         };
 

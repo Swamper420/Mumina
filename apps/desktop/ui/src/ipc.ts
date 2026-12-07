@@ -208,6 +208,13 @@ export async function connectServer(
   throw new Error("Tauri runtime required to establish QUIC connections");
 }
 
+/** Abort an in-flight `connectServer`, which then rejects with "connection attempt cancelled". */
+export async function cancelConnect(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("cancel_connect");
+  }
+}
+
 export async function disconnectServer(): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
     return invoke<ClientSnapshot>("disconnect_server");

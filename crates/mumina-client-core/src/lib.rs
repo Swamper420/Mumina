@@ -94,6 +94,8 @@ pub enum ClientError {
     Video(#[from] mumina_video::VideoError),
     #[error("not connected to a server")]
     NotConnected,
+    #[error("connection attempt cancelled")]
+    Cancelled,
     #[error("invalid parameter: {0}")]
     InvalidInput(String),
     #[error("chat request failed: {0}")]
