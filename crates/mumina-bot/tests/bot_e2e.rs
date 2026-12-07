@@ -4,7 +4,7 @@
 //! - it speaks (a human session receives and decodes its Opus voice);
 //! - it hears (a human's Opus voice arrives as decoded PCM `BotEvent::Voice`);
 //! - it hosts a watch party that a desktop `ClientController` sees, controls (pause / seek),
-//!   follows with a synced native player (when FFmpeg is present), and that ends when stopped
+//!   follows with a synced native player (when FFmpeg and a sound device exist), and that ends when stopped
 //!   or when its channel empties.
 
 use std::f32::consts::TAU;
@@ -347,9 +347,12 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     let bot_party = bot.watch_party().await.expect("bot sees its party");
     assert_eq!(bot_party.media.media_id, meta.media_id);
 
-    // Bob (desktop) follows the party with a synced native player when FFmpeg is present.
-    let ffmpeg = mumina_client_core::media_playback_status().is_ok();
-    if ffmpeg {
+    // Bob (desktop) follows the party with a synced native player when FFmpeg is present. The
+    // clip is audio-only, and the player only decodes audio when it can open an output device
+    // (headless CI has no sound card), so that is required too.
+    let can_play = mumina_client_core::media_playback_status().is_ok()
+        && mumina_audio::MediaAudioOutput::open(None, 20).is_ok();
+    if can_play {
         let info = bob
             .join_watch_party(320, 240, mumina_client_core::DecodedPixelFormat::I420)
             .await
@@ -374,7 +377,9 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
             Some(info.player_id)
         );
     } else {
-        eprintln!("FFmpeg unavailable: skipping the synced player part of the test");
+        eprintln!(
+            "FFmpeg or audio output unavailable: skipping the synced player part of the test"
+        );
     }
 
     // 7. Bob pauses and seeks for everyone; the bot sees each change.
@@ -400,7 +405,7 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(bot.watch_party().await.expect("party").position_ms, 4_000);
 
-    if ffmpeg {
+    if can_play {
         tokio::time::sleep(Duration::from_millis(700)).await;
         let player_id = bob
             .snapshot()
