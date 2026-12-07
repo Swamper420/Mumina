@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7`, `v0.1.0-alpha.8`, `v0.1.0-alpha.9` & `v0.1.0-alpha.10` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot` and `mumina-music-bot`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7`, `v0.1.0-alpha.8`, `v0.1.0-alpha.9`, `v0.1.0-alpha.10` & `v0.1.0-alpha.11` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -224,7 +224,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - `BotAudioMode::MusicStereo`, `AudioTrackStream` incremental stereo decoder (WAV + FFmpeg with `mp3,flac,aac,aiff` and image pipe demuxers whitelisted in `mumina_media.cpp`), pause/resume/seek/ramped-volume + loudness-normalized streaming in `mumina-bot`.
   - Dedicated `mumina-music-bot` binary with `yt-dlp` integration, persistent SQLite + disk song cache (`cache.db` + `tracks/` + `thumbs/`), offline YouTube URL canonicalization, 512px `yt-dlp` JPEG thumbnails attached in chat (with per-channel `media_id` reuse and 512px bot thumbnail display in desktop chat), gated RMS/peak loudness normalization toward −14 dBFS, empty-channel auto-stop, coalesced background pre-fetching, full playlist commands (`!pause`, `!stop`, `!play`/`!p`, `!skip`, `!volume`, `!now`/`!np`, `!queue`, `!url`, `!playlist`, `!yplay`, plus `!prev`/`!seek`/`!remove`/`!clear`/`!shuffle`/`!repeat`/`!cache`/`!local`), `deploy/mumina-music-bot.service`, and bundled in the Linux bot release tarball.
   - See `docs/BOTS.md` and `docs/adr/0006-stereo-bot-audio-and-music-bot.md`.
-- **Unreleased — `mumina-bot-bridge` (protocol v4 compatible):**
+- **v0.1.0-alpha.11 — `mumina-bot-bridge` (protocol v4 compatible):**
   - New `mumina_bot::bridge` module + `mumina-bot-bridge` binary. It serves one bot session to a parent process over line-delimited JSON on stdin/stdout: typed `BridgeEvent`/`BridgeCommand`, base64 48 kHz mono s16le PCM, bridge protocol v1, exit codes 0/1/2.
   - Loopback e2e test `crates/mumina-bot/tests/bridge_e2e.rs`; bundled in the Linux bot tarball.
   - Lets the Python [Mumina Butler](https://github.com/Swamper420/Mumina-Butler) (fork of Mumble-Butler) run on Mumina. See `docs/BOTS.md` §5.
