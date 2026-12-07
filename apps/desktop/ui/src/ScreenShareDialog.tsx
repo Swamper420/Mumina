@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { CloseIcon, RefreshIcon } from "./Icons";
-import { listScreenSources } from "./ipc";
+import { getShareAudioOptions, listScreenSources } from "./ipc";
 import { applyPreset, matchPreset, SCREEN_SHARE_PRESETS } from "./ScreenShareSettings";
-import type { ClientSettings, ScreenSource } from "./types";
+import type { ClientSettings, ScreenSource, ShareAudioOptions, ShareAudioRequest } from "./types";
 
 interface ScreenShareDialogProps {
   settings: ClientSettings;
-  onStart: (sourceId: string | null, updatedSettings: ClientSettings | null) => Promise<void>;
+  onStart: (
+    sourceId: string | null,
+    updatedSettings: ClientSettings | null,
+    audio: ShareAudioRequest
+  ) => Promise<void>;
   onClose: () => void;
 }
 
@@ -30,6 +34,18 @@ export function ScreenShareDialog({
   const [draft, setDraft] = useState<ClientSettings>(settings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [audioOptions, setAudioOptions] = useState<ShareAudioOptions | null>(null);
+  const [shareAudio, setShareAudio] = useState(settings.screen_share_audio);
+  const [audioApp, setAudioApp] = useState(settings.screen_share_audio_app);
+
+  const loadAudioOptions = async () => {
+    const opts = await getShareAudioOptions();
+    setAudioOptions(opts);
+    // Keep the remembered app when it is playing again, else offer the first one.
+    setAudioApp((prev) =>
+      opts.apps.some((a) => a.id === prev) ? prev : (opts.apps[0]?.id ?? prev)
+    );
+  };
 
   const loadSources = async () => {
     setLoading(true);
@@ -54,6 +70,7 @@ export function ScreenShareDialog({
 
   useEffect(() => {
     void loadSources();
+    void loadAudioOptions();
   }, []);
 
   useEffect(() => {
@@ -85,7 +102,11 @@ export function ScreenShareDialog({
             screen_share_bitrate_kbps: draft.screen_share_bitrate_kbps,
           }
         : null;
-      await onStart(selectedId, nextSettings);
+      const appMode = audioOptions?.support.mode === "application";
+      await onStart(selectedId, nextSettings, {
+        enabled: shareAudio && audioAvailable,
+        app_id: appMode && audioApp ? audioApp : null,
+      });
       onClose();
     } catch (err) {
       setError(String(err));
@@ -95,6 +116,9 @@ export function ScreenShareDialog({
   };
 
   const selectedSource = sources.find((s) => s.id === selectedId) ?? null;
+  const audioAvailable = audioOptions?.support.available ?? false;
+  const audioAppMode = audioOptions?.support.mode === "application";
+  const audioApps = audioOptions?.apps ?? [];
 
   return (
     <div
@@ -129,7 +153,10 @@ export function ScreenShareDialog({
               className="aero-btn aero-btn-xs"
               disabled={loading || busy}
               data-tooltip="Re-scan connected displays and capture backends"
-              onClick={() => void loadSources()}
+              onClick={() => {
+                void loadSources();
+                void loadAudioOptions();
+              }}
             >
               <RefreshIcon size={11} />
               <span>Refresh</span>
@@ -300,6 +327,48 @@ export function ScreenShareDialog({
               />
             </label>
           </div>
+
+          <div className="screen-audio-row">
+            <label
+              className="checkbox-label"
+              data-tooltip={
+                audioAppMode
+                  ? "Send the chosen application's sound to watchers"
+                  : "Send everything you hear to watchers, except Mumina itself (so nobody hears their own voice back)"
+              }
+            >
+              <input
+                type="checkbox"
+                checked={shareAudio && audioAvailable}
+                disabled={!audioAvailable || busy}
+                onChange={(e) => setShareAudio(e.target.checked)}
+              />
+              <span>Share audio</span>
+            </label>
+            {audioAvailable && !audioAppMode && (
+              <span className="screen-audio-note">All system sound except Mumina</span>
+            )}
+            {audioAvailable && audioAppMode && (
+              <select
+                className="aero-select screen-audio-app"
+                aria-label="Application to share sound from"
+                data-tooltip="Application whose sound watchers hear (press Refresh if it is not listed)"
+                value={audioApp}
+                disabled={!shareAudio || busy || audioApps.length === 0}
+                onChange={(e) => setAudioApp(e.target.value)}
+              >
+                {audioApps.length === 0 && <option value="">No apps are playing sound</option>}
+                {audioApps.map((app) => (
+                  <option key={app.id} value={app.id}>
+                    {app.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {audioOptions && !audioAvailable && audioOptions.support.reason && (
+            <div className="screen-hint">Sound unavailable: {audioOptions.support.reason}</div>
+          )}
 
           {error && <div className="voice-audio-warn">{error}</div>}
         </div>

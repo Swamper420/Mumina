@@ -18,8 +18,8 @@ use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
     ConnectRequest, ConnectResult, ControllerEvent, DecodedPixelFormat, DiagnosticBundleInfo,
     MediaPlayerCommand, MediaPlayerInfo, MediaPlayerStatus, ModelInstallStatus, ParsedInviteUri,
-    SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus, WatchPartyAction,
-    parse_invite_uri as core_parse_invite_uri,
+    SavedMediaInfo, ScreenSource, ShareAudioOptions, ShareAudioRequest, VadCalibrationResult,
+    VideoCodecStatus, WatchPartyAction, parse_invite_uri as core_parse_invite_uri,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
 use serde::{Deserialize, Serialize};
@@ -244,12 +244,32 @@ async fn list_screen_sources(state: State<'_, AppState>) -> Result<Vec<ScreenSou
 async fn start_screen_share(
     state: State<'_, AppState>,
     source_id: Option<String>,
+    audio: Option<ShareAudioRequest>,
 ) -> Result<ClientSnapshot, String> {
     state
         .controller
-        .start_screen_share(source_id)
+        .start_screen_share(source_id, audio.unwrap_or_default())
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Whether sound can be shared here and, on Linux, which apps are playing sound.
+#[tauri::command]
+async fn get_share_audio_options(state: State<'_, AppState>) -> Result<ShareAudioOptions, String> {
+    Ok(state.controller.share_audio_options().await)
+}
+
+/// Playback volume (0-200 %) and mute for one watched presenter's shared sound.
+#[tauri::command]
+fn set_screen_share_volume(
+    state: State<'_, AppState>,
+    presenter_session_id: u16,
+    volume_pct: u16,
+    muted: bool,
+) {
+    state
+        .controller
+        .set_screen_share_volume(presenter_session_id, volume_pct, muted);
 }
 
 #[tauri::command]
@@ -751,6 +771,8 @@ fn main() {
             set_manual_ptt,
             list_screen_sources,
             start_screen_share,
+            get_share_audio_options,
+            set_screen_share_volume,
             stop_screen_share,
             watch_screen_share,
             request_video_keyframe,

@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mumina_audio::ShareAudioCapture;
 use mumina_protocol::{ChannelId, SessionId, VideoFrame};
 use mumina_video::{
     CapturedFrame, EncoderInfo, ScreenCapturer, ScreenEncoder, ScreenEncoderConfig,
@@ -13,6 +14,7 @@ use mumina_video::{
 use tokio::sync::{Notify, mpsc};
 use tracing::{debug, info, warn};
 
+use super::share_audio_tx::{AUDIO_QUEUE_PACKETS, AudioTxParams, spawn_share_audio};
 use super::sink::VideoSinkHub;
 use crate::ClientError;
 use crate::session::{ClientSession, VideoTrackSender};
@@ -188,6 +190,8 @@ pub struct ShareControl {
     pub last_encode_ms_x100: AtomicU32,
     pub frames_sent: AtomicU64,
     pub frames_dropped: AtomicU64,
+    pub audio_packets_sent: AtomicU64,
+    pub audio_packets_dropped: AtomicU64,
     pub restart_uplink: Notify,
     pub abr: Mutex<AbrController>,
     pub encoder_info: Mutex<EncoderInfo>,
@@ -238,6 +242,8 @@ pub struct SharePipelineParams {
     pub video_sender: VideoTrackSender,
     pub hub: Arc<VideoSinkHub>,
     pub adaptive_bitrate: bool,
+    /// Screen-share sound, interleaved with the video on the same track.
+    pub audio: Option<Box<dyn ShareAudioCapture>>,
 }
 
 /// Running pipeline handles. Dropping does not stop it; call `shutdown`.
@@ -269,6 +275,7 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
         video_sender,
         hub,
         adaptive_bitrate,
+        audio,
     } = params;
 
     let info = encoder.info();
@@ -282,6 +289,8 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
         last_encode_ms_x100: AtomicU32::new(0),
         frames_sent: AtomicU64::new(0),
         frames_dropped: AtomicU64::new(0),
+        audio_packets_sent: AtomicU64::new(0),
+        audio_packets_dropped: AtomicU64::new(0),
         restart_uplink: Notify::new(),
         abr: Mutex::new(AbrController::new(initial_kbps, adaptive_bitrate)),
         encoder_info: Mutex::new(info),
@@ -289,6 +298,26 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
 
     let slot = Arc::new(FrameSlot::new());
     let (frame_tx, frame_rx) = mpsc::channel::<VideoFrame>(WRITER_QUEUE_FRAMES);
+    // One timestamp clock for pictures and sound.
+    let started = Instant::now();
+    let audio_rx = match audio {
+        Some(capture) => {
+            let (audio_tx, audio_rx) = mpsc::channel::<VideoFrame>(AUDIO_QUEUE_PACKETS);
+            spawn_share_audio(AudioTxParams {
+                capture,
+                tx: audio_tx,
+                control: Arc::clone(&control),
+                started,
+                channel_id,
+                local_session_id,
+            })
+            .map_err(|e| {
+                ClientError::InvalidInput(format!("failed to spawn share audio thread: {e}"))
+            })?;
+            Some(audio_rx)
+        }
+        None => None,
+    };
     let (info_tx, info_rx) = mpsc::unbounded_channel::<EncoderInfo>();
     let (ended_tx, ended_rx) = tokio::sync::oneshot::channel::<()>();
 
@@ -324,6 +353,7 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
         .spawn(move || {
             encode_loop(
                 encoder,
+                started,
                 &encoder_config,
                 &enc_slot,
                 &enc_control,
@@ -339,7 +369,7 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
     // --- Async QUIC writer ---
     let w_control = Arc::clone(&control);
     let writer_task = tokio::spawn(async move {
-        writer_loop(video_sender, frame_rx, &w_control, &session).await;
+        writer_loop(video_sender, frame_rx, audio_rx, &w_control, &session).await;
         let _ = ended_tx.send(());
     });
 
@@ -354,6 +384,7 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
 #[allow(clippy::too_many_arguments)]
 fn encode_loop(
     mut encoder: ScreenEncoder,
+    started: Instant,
     encoder_config: &ScreenEncoderConfig,
     slot: &FrameSlot,
     control: &ShareControl,
@@ -365,7 +396,6 @@ fn encode_loop(
 ) {
     let fps = u32::from(encoder_config.fps.clamp(1, 240));
     let interval = Duration::from_nanos(1_000_000_000 / u64::from(fps));
-    let started = Instant::now();
     let mut next_due = Instant::now();
     let mut last_frame: Option<CapturedFrame> = None;
     let mut last_idr: Option<Instant> = None;
@@ -470,30 +500,64 @@ fn encode_loop(
     debug!("screen encode thread exiting");
 }
 
+/// Next thing for the uplink writer to do.
+enum WriterEvent {
+    Restart,
+    Audio(Option<VideoFrame>),
+    Video(Option<VideoFrame>),
+}
+
+async fn recv_audio(rx: &mut Option<mpsc::Receiver<VideoFrame>>) -> Option<VideoFrame> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn writer_loop(
     mut sender: VideoTrackSender,
     mut frame_rx: mpsc::Receiver<VideoFrame>,
+    mut audio_rx: Option<mpsc::Receiver<VideoFrame>>,
     control: &ShareControl,
     session: &ClientSession,
 ) {
     loop {
-        let restart = tokio::select! {
-            maybe = frame_rx.recv() => {
-                let Some(frame) = maybe else { break };
-                tokio::select! {
-                    res = sender.send_frame(&frame) => {
-                        if let Err(err) = res {
-                            debug!(error = %err, "video track write failed");
-                            true
-                        } else {
-                            control.frames_sent.fetch_add(1, Ordering::Relaxed);
-                            false
-                        }
-                    }
-                    () = control.restart_uplink.notified() => true,
-                }
+        // Small sound packets go ahead of queued video so a big keyframe never stalls them.
+        let event = tokio::select! {
+            biased;
+            () = control.restart_uplink.notified() => WriterEvent::Restart,
+            maybe = recv_audio(&mut audio_rx) => WriterEvent::Audio(maybe),
+            maybe = frame_rx.recv() => WriterEvent::Video(maybe),
+        };
+        let (frame, is_audio) = match event {
+            WriterEvent::Restart => (None, false),
+            WriterEvent::Audio(None) => {
+                audio_rx = None; // capture ended; keep sharing the picture
+                continue;
             }
-            () = control.restart_uplink.notified() => true,
+            WriterEvent::Video(None) => break,
+            WriterEvent::Audio(Some(f)) => (Some(f), true),
+            WriterEvent::Video(Some(f)) => (Some(f), false),
+        };
+        let restart = match frame {
+            None => true,
+            Some(frame) => tokio::select! {
+                res = sender.send_frame(&frame) => {
+                    if let Err(err) = res {
+                        debug!(error = %err, "video track write failed");
+                        true
+                    } else {
+                        let counter = if is_audio {
+                            &control.audio_packets_sent
+                        } else {
+                            &control.frames_sent
+                        };
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        false
+                    }
+                }
+                () = control.restart_uplink.notified() => true,
+            },
         };
         if control.stop.load(Ordering::Acquire) {
             break;
@@ -510,6 +574,9 @@ async fn writer_loop(
             old.reset_for_restart();
             // Everything queued predates the restart: discard and start at a fresh IDR.
             while frame_rx.try_recv().is_ok() {}
+            if let Some(rx) = audio_rx.as_mut() {
+                while rx.try_recv().is_ok() {}
+            }
             control.force_keyframe.store(true, Ordering::Release);
         }
     }

@@ -12,6 +12,7 @@ pub mod model_manifest;
 pub mod opus_codec;
 pub mod pipeline;
 pub mod resampler;
+pub mod share_audio;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,11 @@ pub use pipeline::{
     run_dsp_loopback_self_test,
 };
 pub use resampler::{LinearCubicResampler, interleaved_to_mono, mono_to_interleaved};
+pub use share_audio::{
+    ShareAudioApp, ShareAudioCapture, ShareAudioDecoder, ShareAudioEncoder, ShareAudioMode,
+    ShareAudioSource, ShareAudioSupport, list_share_audio_apps, open_share_audio,
+    share_audio_support,
+};
 
 /// Internal DSP sample rate used across DPDFNet, VAD, Opus, and the mixer.
 pub const INTERNAL_SAMPLE_RATE_HZ: u32 = 48_000;
@@ -49,6 +55,8 @@ pub enum AudioError {
     Denoiser(String),
     #[error("Opus codec error: {0}")]
     Codec(String),
+    #[error("audio capture error: {0}")]
+    Capture(String),
 }
 
 /// Explicit runtime state of noise suppression—never fake an active denoiser.

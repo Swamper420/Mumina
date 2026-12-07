@@ -12,7 +12,8 @@ use mumina_protocol::{ControlMessage, ScreenShareInfo, SessionId};
 use tokio::sync::mpsc;
 
 /// Frames buffered per watcher before we start dropping (then wait for the next keyframe).
-pub const WATCHER_QUEUE_FRAMES: usize = 12;
+/// Sized for video plus the interleaved screen-share audio packets (25 per second).
+pub const WATCHER_QUEUE_FRAMES: usize = 20;
 
 /// Minimum spacing between keyframe requests sent to one presenter.
 const KEYFRAME_REQUEST_INTERVAL_MS: u64 = 300;
@@ -205,6 +206,9 @@ impl ActiveScreenShare {
 pub struct VideoForward {
     pub encoded: Bytes,
     pub is_keyframe: bool,
+    /// Screen-share sound: independently decodable, never gated on (or breaking) the video
+    /// keyframe chain.
+    pub is_audio: bool,
     pub targets: Vec<ForwardTarget>,
     pub gate: Arc<KeyframeGate>,
     pub uplink: Arc<Mutex<UplinkDelayTracker>>,
@@ -217,6 +221,11 @@ pub struct VideoForward {
 pub fn fan_out(forward: &VideoForward) -> bool {
     let mut anyone_waiting = false;
     for target in &forward.targets {
+        if forward.is_audio {
+            // A full queue just loses this packet (a short gap in the sound); video is intact.
+            let _ = target.tx.try_send(forward.encoded.clone());
+            continue;
+        }
         if target.needs_keyframe.load(Ordering::Acquire) {
             if !forward.is_keyframe {
                 anyone_waiting = true;
@@ -278,6 +287,7 @@ mod tests {
         let mk = |kf: bool| VideoForward {
             encoded: Bytes::from_static(b"frame"),
             is_keyframe: kf,
+            is_audio: false,
             targets: vec![target.clone()],
             gate: Arc::clone(&gate),
             uplink: Arc::new(Mutex::new(UplinkDelayTracker::new())),
@@ -304,6 +314,19 @@ mod tests {
         assert!(rx.try_recv().is_ok());
         // Deltas are skipped until the next keyframe.
         assert!(fan_out(&mk(false)));
+        assert!(rx.try_recv().is_err());
+
+        // Audio is forwarded while the watcher waits for a keyframe, without re-gating video
+        // when the queue overflows.
+        let audio = VideoForward {
+            is_audio: true,
+            ..mk(false)
+        };
+        assert!(!fan_out(&audio));
+        assert!(rx.try_recv().is_ok());
+        assert!(!fan_out(&audio));
+        assert!(!fan_out(&audio)); // queue full: dropped silently
+        assert!(rx.try_recv().is_ok());
         assert!(rx.try_recv().is_err());
     }
 }

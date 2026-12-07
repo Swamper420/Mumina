@@ -728,6 +728,7 @@ impl ClientSession {
                 source_name: info.source_name.clone(),
                 encoder_name: info.encoder_name.clone(),
                 bitrate_kbps: info.bitrate_kbps,
+                has_audio: info.has_audio,
             })
             .await
             .map_err(|_| ClientError::ChannelClosed)

@@ -23,7 +23,7 @@ use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
-use crate::state::{ServerState, WatchSubscription};
+use crate::state::{ScreenShareRequest, ServerState, WatchSubscription};
 use crate::store::ServerStore;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
 use crate::watch_party::{broadcast_parties_ended, handle_watch_party_message};
@@ -493,18 +493,22 @@ async fn handle_connection(
                 source_name,
                 encoder_name,
                 bitrate_kbps,
+                has_audio,
             } => {
                 let res = {
                     let mut guard = state.write().await;
                     guard.start_screen_share(
                         session_id,
-                        width,
-                        height,
-                        fps,
-                        codec,
-                        source_name,
-                        encoder_name,
-                        bitrate_kbps,
+                        ScreenShareRequest {
+                            width,
+                            height,
+                            fps,
+                            codec,
+                            source_name,
+                            encoder_name,
+                            bitrate_kbps,
+                            has_audio,
+                        },
                     )
                 };
                 match res {

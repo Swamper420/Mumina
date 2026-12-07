@@ -75,6 +75,19 @@ pub struct JoinChannelUpdate {
     pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
 }
 
+/// Stream parameters a presenter announces with `StartScreenShare` (validated and clamped by
+/// [`ServerState::start_screen_share`]).
+pub struct ScreenShareRequest {
+    pub width: u16,
+    pub height: u16,
+    pub fps: u8,
+    pub codec: VideoCodec,
+    pub source_name: String,
+    pub encoder_name: String,
+    pub bitrate_kbps: u32,
+    pub has_audio: bool,
+}
+
 /// Shared SFU server state guarded by an async `RwLock`.
 pub struct ServerState {
     pub(crate) channels: Vec<ChannelInfo>,
@@ -311,17 +324,10 @@ impl ServerState {
     /// Register or update an active screen share for `session_id` in their current voice channel.
     /// Re-registering (e.g. resolution or encoder change) keeps watchers and re-gates them on
     /// the next keyframe.
-    #[allow(clippy::too_many_arguments)]
     pub fn start_screen_share(
         &mut self,
         session_id: SessionId,
-        width: u16,
-        height: u16,
-        fps: u8,
-        codec: VideoCodec,
-        source_name: String,
-        encoder_name: String,
-        bitrate_kbps: u32,
+        request: ScreenShareRequest,
     ) -> Result<(ScreenShareInfo, PeerInfo, Vec<mpsc::Sender<ControlMessage>>), String> {
         let (channel_id, presenter_tx) = self
             .sessions
@@ -329,6 +335,19 @@ impl ServerState {
             .and_then(|s| s.peer.channel_id.map(|c| (c, s.control_tx.clone())))
             .ok_or_else(|| "join a voice channel before starting screen sharing".to_string())?;
 
+        let ScreenShareRequest {
+            width,
+            height,
+            fps,
+            codec,
+            source_name,
+            encoder_name,
+            bitrate_kbps,
+            has_audio,
+        } = request;
+        if codec.is_audio() {
+            return Err("a screen share's video codec cannot be an audio codec".to_string());
+        }
         let clean_name: String = source_name
             .trim()
             .chars()
@@ -357,6 +376,7 @@ impl ServerState {
             watcher_count: 0,
             encoder_name: clean_encoder,
             bitrate_kbps: bitrate_kbps.min(500_000),
+            has_audio,
         };
 
         let share = match self.screen_shares.remove(&session_id) {
@@ -510,6 +530,7 @@ impl ServerState {
         // Security invariant: always overwrite sender_id from authenticated QUIC session.
         frame.sender_id = sender_session_id;
         let is_keyframe = frame.flags.contains(VideoFlags::KEYFRAME);
+        let is_audio = frame.codec.is_audio();
         let presenter_timestamp_ms = frame.timestamp_ms;
         let encoded = frame.encode().ok()?;
         let targets = share
@@ -524,6 +545,7 @@ impl ServerState {
         Some(VideoForward {
             encoded,
             is_keyframe,
+            is_audio,
             targets,
             gate: Arc::clone(&share.gate),
             uplink: Arc::clone(&share.uplink),

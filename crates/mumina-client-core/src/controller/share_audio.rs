@@ -1,0 +1,118 @@
+//! Screen-share sound in the controller: what the Share Screen dialog can offer, opening the
+//! capture for a new share (a failure never blocks the picture), and per-presenter volume.
+
+use mumina_audio::{
+    ShareAudioApp, ShareAudioCapture, ShareAudioMode, ShareAudioSource, ShareAudioSupport,
+    list_share_audio_apps, open_share_audio, share_audio_support,
+};
+use mumina_protocol::SessionId;
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+use super::ClientController;
+
+/// Sound to share along with the screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareAudioRequest {
+    pub enabled: bool,
+    /// Linux: the application to share sound from (an id from [`ShareAudioOptions::apps`]).
+    #[serde(default)]
+    pub app_id: Option<String>,
+}
+
+/// What the Share Screen dialog offers for sound on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareAudioOptions {
+    pub support: ShareAudioSupport,
+    /// Applications currently playing sound (Linux); empty in whole-system mode.
+    pub apps: Vec<ShareAudioApp>,
+}
+
+/// An opened share-audio source, or why the share goes ahead without sound.
+pub(super) type OpenedShareAudio = (Option<Box<dyn ShareAudioCapture>>, Option<String>);
+
+impl ClientController {
+    /// Platform support plus, on Linux, the applications that are playing sound right now.
+    pub async fn share_audio_options(&self) -> ShareAudioOptions {
+        tokio::task::spawn_blocking(|| {
+            let support = share_audio_support();
+            let apps = if support.available && support.mode == ShareAudioMode::Application {
+                list_share_audio_apps()
+            } else {
+                Vec::new()
+            };
+            ShareAudioOptions { support, apps }
+        })
+        .await
+        .unwrap_or_else(|e| ShareAudioOptions {
+            support: ShareAudioSupport {
+                mode: ShareAudioMode::SystemExceptSelf,
+                available: false,
+                reason: Some(format!("audio probe panicked: {e}")),
+            },
+            apps: Vec::new(),
+        })
+    }
+
+    /// Playback volume (0–200 %) and mute for one watched presenter's sound.
+    pub fn set_screen_share_volume(&self, presenter: SessionId, volume_pct: u16, muted: bool) {
+        self.video_hub.audio.set_level(presenter, volume_pct, muted);
+    }
+
+    /// `(volume %, muted)` for one presenter's sound.
+    #[must_use]
+    pub fn screen_share_volume(&self, presenter: SessionId) -> (u16, bool) {
+        self.video_hub.audio.level(presenter)
+    }
+
+    /// Open the sound source for a share that is about to start. Never fails the share: when
+    /// sound is unavailable the second value says why, for the share notice.
+    pub(super) async fn open_share_audio_for(&self, req: &ShareAudioRequest) -> OpenedShareAudio {
+        if !req.enabled {
+            return (None, None);
+        }
+        let req = req.clone();
+        let opened = tokio::task::spawn_blocking(move || {
+            let support = share_audio_support();
+            if !support.available {
+                return Err(support
+                    .reason
+                    .unwrap_or_else(|| "not supported here".into()));
+            }
+            let source = match support.mode {
+                ShareAudioMode::SystemExceptSelf => ShareAudioSource::SystemExceptSelf,
+                ShareAudioMode::Application => {
+                    match req.app_id.filter(|id| !id.trim().is_empty()) {
+                        Some(id) => ShareAudioSource::Application { id },
+                        None => return Err("no application was chosen to share sound from".into()),
+                    }
+                }
+            };
+            open_share_audio(&source).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("audio capture init panicked: {e}")));
+        match opened {
+            Ok(capture) => (Some(capture), None),
+            Err(reason) => {
+                warn!(%reason, "screen share continues without sound");
+                (None, Some(format!("Sharing without sound: {reason}")))
+            }
+        }
+    }
+
+    /// Remember the dialog's sound choice so the next share starts the same way.
+    pub(super) async fn remember_share_audio_choice(&self, req: &ShareAudioRequest) {
+        let current = self.settings().await;
+        let mut next = current.clone();
+        next.screen_share_audio = req.enabled;
+        if let Some(app) = req.app_id.as_deref().filter(|a| !a.trim().is_empty()) {
+            next.screen_share_audio_app = app.to_string();
+        }
+        if next != current
+            && let Err(err) = self.update_settings(next).await
+        {
+            warn!(error = %err, "could not save the screen-share sound choice");
+        }
+    }
+}

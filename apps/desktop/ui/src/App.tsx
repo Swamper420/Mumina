@@ -57,6 +57,7 @@ import type {
   ClientSettings,
   ClientSnapshot,
   PeerView,
+  ShareAudioRequest,
   VoiceTelemetry,
 } from "./types";
 
@@ -485,14 +486,15 @@ export function App() {
 
   const handleStartScreenShare = async (
     sourceId: string | null,
-    updatedSettings: ClientSettings | null
+    updatedSettings: ClientSettings | null,
+    audio: ShareAudioRequest
   ) => {
     setError(null);
     if (updatedSettings) {
       const saved = await updateSettings(updatedSettings);
       setSnapshot(saved);
     }
-    const next = await startScreenShare(sourceId);
+    const next = await startScreenShare(sourceId, audio);
     setSnapshot(next);
   };
 

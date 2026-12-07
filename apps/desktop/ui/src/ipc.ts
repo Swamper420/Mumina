@@ -16,6 +16,8 @@ import type {
   ParsedInviteUri,
   SavedMediaInfo,
   ScreenSource,
+  ShareAudioOptions,
+  ShareAudioRequest,
   UploadMediaRequest,
   VadCalibrationResult,
   VideoCodecStatus,
@@ -95,6 +97,8 @@ const FALLBACK_SETTINGS: ClientSettings = {
   screen_share_adaptive_bitrate: true,
   screen_share_keyframe_interval_secs: 5,
   screen_share_low_latency: true,
+  screen_share_audio: true,
+  screen_share_audio_app: "",
   video_hardware_decode: true,
   video_render_mode: "auto",
   log_level: "info",
@@ -314,12 +318,35 @@ export async function listScreenSources(): Promise<ScreenSource[]> {
 }
 
 export async function startScreenShare(
-  sourceId: string | null
+  sourceId: string | null,
+  audio: ShareAudioRequest
 ): Promise<ClientSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<ClientSnapshot>("start_screen_share", { sourceId });
+    return invoke<ClientSnapshot>("start_screen_share", { sourceId, audio });
   }
   throw new Error("Tauri runtime required to share screen");
+}
+
+/** Whether sound can be shared here and, on Linux, which apps are playing sound. */
+export async function getShareAudioOptions(): Promise<ShareAudioOptions> {
+  if (isTauriRuntime()) {
+    return invoke<ShareAudioOptions>("get_share_audio_options");
+  }
+  return {
+    support: { mode: "system_except_self", available: false, reason: "desktop app only" },
+    apps: [],
+  };
+}
+
+/** Playback volume (0-200 %) and mute for one watched presenter's shared sound. */
+export async function setScreenShareVolume(
+  presenterSessionId: number,
+  volumePct: number,
+  muted: boolean
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("set_screen_share_volume", { presenterSessionId, volumePct, muted });
+  }
 }
 
 export async function stopScreenShare(): Promise<ClientSnapshot> {

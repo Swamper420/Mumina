@@ -10,8 +10,8 @@ mod watch_party;
 
 pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
 
-/// Current Mumina wire protocol version (v3: bots + watch parties).
-pub const PROTOCOL_VERSION: u8 = 3;
+/// Current Mumina wire protocol version (v4: screen-share sound).
+pub const PROTOCOL_VERSION: u8 = 4;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -211,12 +211,22 @@ pub enum VideoCodec {
     /// One H.264 Annex-B access unit per frame (no B-frames). Keyframes are IDR access units
     /// that always carry SPS + PPS so any watcher can start decoding from them.
     H264 = 3,
+    /// Screen-share sound (protocol v4): one 48 kHz Opus packet per frame, `width` = channel
+    /// count, `height` = 0. Independently decodable, so relays forward it without keyframe
+    /// gating; it never reaches the video decoder.
+    Opus = 4,
 }
 
 impl VideoCodec {
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         self as u8
+    }
+
+    /// True for the screen-share audio track (not a picture).
+    #[must_use]
+    pub const fn is_audio(self) -> bool {
+        matches!(self, Self::Opus)
     }
 }
 
@@ -228,6 +238,7 @@ impl TryFrom<u8> for VideoCodec {
             1 => Ok(Self::Jpeg),
             2 => Ok(Self::JpegTiles),
             3 => Ok(Self::H264),
+            4 => Ok(Self::Opus),
             other => Err(ProtocolError::UnknownVideoCodec(other)),
         }
     }
@@ -507,6 +518,9 @@ pub struct ScreenShareInfo {
     /// Target bitrate announced by the presenter (0 = unknown / quality-based codec).
     #[serde(default)]
     pub bitrate_kbps: u32,
+    /// The presenter also sends sound (`VideoCodec::Opus` frames on the same track).
+    #[serde(default)]
+    pub has_audio: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +616,8 @@ pub enum ControlMessage {
         encoder_name: String,
         #[serde(default)]
         bitrate_kbps: u32,
+        #[serde(default)]
+        has_audio: bool,
     },
     StopScreenShare,
     /// Subscribe to (`watch = true`) or unsubscribe from one presenter. A client may watch any
@@ -1046,6 +1062,19 @@ mod tests {
         let decoded = VideoFrame::decode(h264.encode().expect("encode h264")).expect("decode");
         assert_eq!(decoded.codec, VideoCodec::H264);
         assert_eq!(VideoCodec::try_from(3).expect("codec 3"), VideoCodec::H264);
+
+        let audio = VideoFrame {
+            codec: VideoCodec::Opus,
+            flags: VideoFlags::NONE,
+            width: 2,
+            height: 0,
+            payload: Bytes::from_static(&[0xfc, 0xff, 0xfe]),
+            ..frame
+        };
+        let decoded = VideoFrame::decode(audio.encode().expect("encode opus")).expect("decode");
+        assert_eq!(decoded, audio);
+        assert!(decoded.codec.is_audio() && !VideoCodec::H264.is_audio());
+        assert!(VideoCodec::try_from(5).is_err());
     }
 
     #[test]
@@ -1130,6 +1159,7 @@ mod tests {
             watcher_count: 3,
             encoder_name: "h264_vaapi".to_string(),
             bitrate_kbps: 8000,
+            has_audio: true,
         };
         let msgs = [
             ControlMessage::StartScreenShare {
@@ -1140,6 +1170,7 @@ mod tests {
                 source_name: "Monitor 1".to_string(),
                 encoder_name: "h264_nvenc".to_string(),
                 bitrate_kbps: 12_000,
+                has_audio: true,
             },
             ControlMessage::StopScreenShare,
             ControlMessage::WatchScreenShare {

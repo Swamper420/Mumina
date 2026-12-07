@@ -2648,6 +2648,7 @@ version = "0.1.0"
 dependencies = [
  "audiopus",
  "bytes",
+ "cc",
  "cpal",
  "hex",
  "mumina-protocol",

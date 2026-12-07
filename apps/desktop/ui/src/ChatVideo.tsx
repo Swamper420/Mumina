@@ -59,6 +59,21 @@ type Mode =
   | { kind: "webview"; url: string }
   | { kind: "error"; reason: string };
 
+/** Small corner button that folds an open image or player back into one line. */
+export function CollapseButton({ what, onClick }: { what: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="aero-btn aero-btn-xs chat-media-collapse"
+      data-tooltip={`Collapse this ${what}`}
+      aria-label={`Collapse ${what}`}
+      onClick={onClick}
+    >
+      Collapse
+    </button>
+  );
+}
+
 /**
  * Inline playback for a chat video/audio attachment. Videos are large, so nothing is fetched
  * until the user presses Play. The native player (bundled FFmpeg) is preferred because it does
@@ -110,32 +125,43 @@ export function ChatVideo({ att }: { att: AttachmentMetaDto }) {
       });
   };
 
+  /** Stop playback and fold the player back into its Play button. */
+  const collapse = () => setMode({ kind: "idle" });
+
   switch (mode.kind) {
     case "native":
       return (
-        <MediaPlayer
-          mediaId={att.media_id}
-          filename={att.filename}
-          onFailed={(reason) => setMode({ kind: "error", reason })}
-        />
+        <div className="chat-media-frame is-wide">
+          <MediaPlayer
+            mediaId={att.media_id}
+            filename={att.filename}
+            onFailed={(reason) => setMode({ kind: "error", reason })}
+          />
+          <CollapseButton what={isAudio ? "player" : "video"} onClick={collapse} />
+        </div>
       );
     case "webview":
-      return isAudio ? (
-        <audio className="chat-audio" src={mode.url} controls autoPlay />
-      ) : (
-        <video
-          className="chat-video"
-          src={mode.url}
-          controls
-          autoPlay
-          preload="metadata"
-          onError={() =>
-            setMode({
-              kind: "error",
-              reason: "This system cannot decode this video.",
-            })
-          }
-        />
+      return (
+        <div className="chat-media-frame is-wide">
+          {isAudio ? (
+            <audio className="chat-audio" src={mode.url} controls autoPlay />
+          ) : (
+            <video
+              className="chat-video"
+              src={mode.url}
+              controls
+              autoPlay
+              preload="metadata"
+              onError={() =>
+                setMode({
+                  kind: "error",
+                  reason: "This system cannot decode this video.",
+                })
+              }
+            />
+          )}
+          <CollapseButton what={isAudio ? "player" : "video"} onClick={collapse} />
+        </div>
       );
     case "error":
       return (

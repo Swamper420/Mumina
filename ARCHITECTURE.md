@@ -134,6 +134,7 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
   - The server reports presenter uplink queueing (`VideoUplinkReport`) for delay-based adaptive bitrate.
   - A lagging viewer can ask for a fresh watcher stream (`ResyncScreenShare`). Replaced streams are reset with `VIDEO_STREAM_RESTART_CODE`.
   - Video streams run at QUIC priority -1, below chat and voice. See ADR 0002.
+  - **Share sound (protocol v4, ADR 0005):** a presenter may interleave `VideoCodec::Opus` frames (48 kHz stereo, 40 ms packets) with the pictures on the same track. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. The server forwards audio frames without keyframe gating, and a full watcher queue drops only the audio packet, never re-gating the picture.
 
 ### 4.4 Bots & Watch Parties (protocol v3, see `docs/adr/0004-bots-and-watch-parties.md`)
 - **Bots:**
@@ -254,6 +255,15 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
   - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
 
+### 6.4.1 Screen-Share Sound (see `docs/adr/0005-screen-share-audio.md`)
+- **Capture (`mumina-audio::share_audio`):**
+  - Windows: WASAPI *process loopback* (`ActivateAudioInterfaceAsync("VAD\Process_Loopback")`) in **exclude** mode on Mumina's own process tree, so viewers hear all system sound except Mumina (no voice echo). The C++ shim lives in `crates/mumina-audio/csrc/mumina_loopback.cpp`; it needs Windows 10 2004 or newer.
+  - Linux: one chosen application. `pw-record` opens an unconnected 48 kHz stereo capture node, and a linker thread watches `pw-dump` once per second and `pw-link`s every output stream of the chosen app (keyed by `application.process.binary`) to it. Mumina's own streams are never offered. Needs `pw-record`, `pw-dump` and `pw-link` (PipeWire tools) on `PATH`.
+  - `SyntheticShareAudio` (a tone) serves headless tests.
+- **Send (`mumina-client-core::video::share_audio_tx`):** a dedicated `mumina-share-audio-enc` OS thread encodes 40 ms stereo Opus (`Application::Audio`, 128 kbps) and queues packets to the share's writer, which prefers audio over video. Packets are dropped (and counted) when the queue is full.
+- **Receive (`share_audio_rx`):** one `mumina-share-audio-play` OS thread per watched presenter decodes and feeds its own RT-safe `MediaAudioOutput` stream. A 60 ms cushion follows each underrun, and queued audio beyond 300 ms is skipped so sound stays near the picture. Per-presenter volume (0–200 %) and mute live in the viewer tile; deafen silences shared sound too.
+- **Settings:** `screen_share_audio` (default on) and `screen_share_audio_app` (last Linux app). If capture cannot open, the share starts without sound and the UI shows a notice.
+
 ### 6.5 Bot Voice I/O (`mumina-bot`)
 - **No audio devices:** bots have none, so `cpal` is never opened.
 - **Hearing:** incoming voice datagrams go to a dedicated `mumina-bot-voice-rx` OS thread. It keeps one Opus decoder per speaker, decodes in arrival order (late or duplicate packets are dropped) and emits `BotEvent::Voice` (48 kHz mono PCM) and `BotEvent::VoiceEnded`.
@@ -372,3 +382,4 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
 8. **Post-roadmap — Bots & Watch Parties** (protocol v3, `docs/adr/0004-bots-and-watch-parties.md`, `docs/BOTS.md`): `mumina-bot` SDK + CLI (hear / speak / chat / host parties), server-side media-blind party clocks, monotonic-clock client sync with drift correction, floating watch-party window.
 7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.
+9. **Post-roadmap — Screen-share sound** (protocol v4, `docs/adr/0005-screen-share-audio.md`): Opus share audio on the video track, Windows process loopback excluding Mumina, Linux per-app PipeWire capture, per-presenter viewer volume.

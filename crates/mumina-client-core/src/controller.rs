@@ -44,10 +44,12 @@ use crate::{ClientEngine, ClientError, ConnectionState};
 mod media_playback;
 mod model_install;
 mod screen_share;
+mod share_audio;
 mod watch_party;
 
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
+pub use share_audio::{ShareAudioOptions, ShareAudioRequest};
 use watch_party::PartyPlayer;
 pub use watch_party::WatchPartyPlayerView;
 
@@ -606,6 +608,9 @@ impl ClientController {
         let (events_tx, _) = broadcast::channel(128);
         let video_hub = VideoSinkHub::new();
         video_hub.set_prefer_hardware_decode(settings.video_hardware_decode);
+        video_hub
+            .audio
+            .set_output_device(settings.output_device_id.clone());
 
         let state = ControllerState {
             engine,
@@ -843,6 +848,7 @@ impl ClientController {
             guard.current_channel_id = None;
             guard.self_muted = false;
             guard.self_deafened = false;
+            self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
@@ -898,6 +904,7 @@ impl ClientController {
             guard.connected_endpoint = None;
             guard.self_muted = false;
             guard.self_deafened = false;
+            self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
@@ -1157,6 +1164,7 @@ impl ClientController {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
             guard.self_deafened = deafened;
+            self.video_hub.audio.set_deafened(deafened);
             if deafened {
                 guard.self_muted = true;
             }
@@ -1245,6 +1253,10 @@ impl ClientController {
             guard
                 .video_hub
                 .set_prefer_hardware_decode(saved.video_hardware_decode);
+            guard
+                .video_hub
+                .audio
+                .set_output_device(saved.output_device_id.clone());
 
             let model_recheck = guard.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);

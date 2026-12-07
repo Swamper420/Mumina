@@ -29,8 +29,8 @@ pub use chat::{
 };
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
-    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, VideoCodecStatus,
-    VoiceTelemetry, parse_invite_uri,
+    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, ShareAudioOptions,
+    ShareAudioRequest, VideoCodecStatus, VoiceTelemetry, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};

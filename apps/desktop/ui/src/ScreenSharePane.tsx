@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
-import { isTauriRuntime } from "./ipc";
+import { SpeakerIcon } from "./Icons";
+import { isTauriRuntime, setScreenShareVolume } from "./ipc";
 import type {
   ClientSettings,
   EncoderInfo,
@@ -49,6 +50,62 @@ function encoderLabel(info: ScreenShareInfo): string {
   if (info.encoder_name) parts.push(info.encoder_name);
   if (info.bitrate_kbps > 0) parts.push(`${(info.bitrate_kbps / 1000).toFixed(1)} Mbps`);
   return parts.join(" · ");
+}
+
+/** Per-presenter sound levels for this app session (tiles remount when the layout changes). */
+const shareVolumes = new Map<number, { pct: number; muted: boolean }>();
+
+/** Mute button + 0–200 % slider for one watched presenter's shared sound. */
+function ShareVolume({
+  presenterSessionId,
+  streamTelemetry,
+}: {
+  presenterSessionId: number;
+  streamTelemetry: VideoStreamTelemetry | undefined;
+}) {
+  const [level, setLevel] = useState(
+    () => shareVolumes.get(presenterSessionId) ?? { pct: 100, muted: false }
+  );
+  const apply = (next: { pct: number; muted: boolean }) => {
+    setLevel(next);
+    shareVolumes.set(presenterSessionId, next);
+    void setScreenShareVolume(presenterSessionId, next.pct, next.muted);
+  };
+  const silent = level.muted || level.pct === 0;
+  const noDevice =
+    streamTelemetry !== undefined &&
+    streamTelemetry.audio_packets > 0 &&
+    !streamTelemetry.audio_playing;
+  return (
+    <span className="screen-volume">
+      <button
+        type="button"
+        className="aero-btn aero-btn-xs"
+        aria-pressed={silent}
+        data-tooltip={
+          noDevice
+            ? "Shared sound is arriving but no output device could be opened"
+            : silent
+              ? "Unmute this stream's sound"
+              : "Mute this stream's sound"
+        }
+        onClick={() => apply({ ...level, muted: !level.muted })}
+      >
+        <SpeakerIcon size={11} muted={silent || noDevice} />
+      </button>
+      <input
+        type="range"
+        className="screen-volume-slider"
+        min={0}
+        max={200}
+        step={5}
+        value={level.pct}
+        aria-label="Stream volume"
+        data-tooltip={`Stream volume ${level.pct}%`}
+        onChange={(e) => apply({ pct: Number(e.target.value), muted: false })}
+      />
+    </span>
+  );
 }
 
 // Serialize native window changes so closing a tile during entry still restores the window.
@@ -151,6 +208,12 @@ function StageTile({
           >
             {status?.decoder ?? "starting"}
           </span>
+          {!stream.local && stream.info.has_audio && (
+            <ShareVolume
+              presenterSessionId={stream.presenterSessionId}
+              streamTelemetry={streamTelemetry}
+            />
+          )}
           {canFocus && !fullscreen && (
             <button
               type="button"
@@ -292,6 +355,7 @@ export function ScreenSharePane({
               <strong>Sharing:</strong> {localScreenSharing.source_name}{" "}
               <span className="mono">
                 ({localScreenSharing.width}×{localScreenSharing.height} @ {localScreenSharing.fps} fps,{" "}
+                {localScreenSharing.has_audio ? "with sound, " : ""}
                 {localScreenSharing.watcher_count} watching)
               </span>
             </span>
@@ -346,6 +410,7 @@ export function ScreenSharePane({
                 <strong>{peerName(share.session_id)}</strong> is sharing {share.source_name}{" "}
                 <span className="mono">
                   ({share.width}×{share.height} @ {share.fps} fps · {encoderLabel(share)}
+                  {share.has_audio ? " · with sound" : ""}
                   {share.watcher_count > 0 ? ` · ${share.watcher_count} watching` : ""})
                 </span>
               </span>

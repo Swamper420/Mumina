@@ -212,5 +212,12 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Zero-animation floating `WatchPartyWindow`, PARTY and BOT badges, and a "Watch together" action on chat attachments.
   - Release CI packages `mumina-bot-linux-x86_64.tar.gz` with pinned FFmpeg.
   - See `docs/BOTS.md` and `docs/adr/0004-bots-and-watch-parties.md`.
+- **Screen-share sound & chat collapse (protocol v4):**
+  - `VideoCodec::Opus` share-audio frames on the VideoTrack stream, forwarded ungated by the server.
+  - Windows WASAPI process loopback excluding Mumina (`mumina-audio/csrc/mumina_loopback.cpp`); Linux per-app PipeWire capture via `pw-record` + `pw-link`.
+  - Per-presenter viewer volume/mute, "Share audio" option in `ScreenShareDialog` (on by default).
+  - Chat images and videos can be collapsed again after opening.
+  - AMF forced IDRs for screen sharing; cancellable connect with 4 s/8 s per-address timeouts. Windows ships the NSIS `.exe` only (no MSI).
+  - See `docs/adr/0005-screen-share-audio.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

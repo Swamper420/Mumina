@@ -21,7 +21,7 @@ import {
   SettingsIcon,
   VideoFileIcon,
 } from "./Icons";
-import { ChatVideo, isPlayableMedia } from "./ChatVideo";
+import { ChatVideo, CollapseButton, isPlayableMedia } from "./ChatVideo";
 import {
   deleteChatMessage,
   downloadMedia,
@@ -152,6 +152,9 @@ function isPreviewableImage(att: AttachmentMetaDto): boolean {
   );
 }
 
+/** Images the user collapsed, kept for the app session (survives channel switches). */
+const collapsedImageIds = new Set<string>();
+
 export function ChatPane({
   isConnected,
   serverName,
@@ -182,6 +185,14 @@ export function ChatPane({
   const [savedNotice, setSavedNotice] = useState<Record<string, string>>({});
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+  const [collapsedImages, setCollapsedImages] = useState<ReadonlySet<string>>(
+    () => new Set(collapsedImageIds)
+  );
+  const toggleImageCollapsed = (mediaId: string) => {
+    if (collapsedImageIds.has(mediaId)) collapsedImageIds.delete(mediaId);
+    else collapsedImageIds.add(mediaId);
+    setCollapsedImages(new Set(collapsedImageIds));
+  };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -710,27 +721,44 @@ export function ChatPane({
                         {att && (
                           <div className="chat-attachment">
                             {isPreviewableImage(att) &&
-                              preview?.status === "ready" && (
+                              preview?.status === "ready" &&
+                              (collapsedImages.has(att.media_id) ? (
                                 <button
                                   type="button"
-                                  className="chat-image-btn"
-                                  data-tooltip="Click to view full-size image in lightbox"
-                                  onClick={() =>
-                                    setLightbox({
-                                      filename: att.filename,
-                                      mediaId: att.media_id,
-                                      dataUrl: preview.dataUrl,
-                                      byteLen: att.byte_len,
-                                    })
-                                  }
+                                  className="aero-btn chat-video-load"
+                                  data-tooltip="Show the image preview again"
+                                  onClick={() => toggleImageCollapsed(att.media_id)}
                                 >
-                                  <img
-                                    src={preview.dataUrl}
-                                    alt={att.filename}
-                                    className="chat-image-thumb"
-                                  />
+                                  <ImageIcon size={11} />
+                                  {`Show image (${formatBytes(att.byte_len)})`}
                                 </button>
-                              )}
+                              ) : (
+                                <div className="chat-media-frame">
+                                  <button
+                                    type="button"
+                                    className="chat-image-btn"
+                                    data-tooltip="Click to view full-size image in lightbox"
+                                    onClick={() =>
+                                      setLightbox({
+                                        filename: att.filename,
+                                        mediaId: att.media_id,
+                                        dataUrl: preview.dataUrl,
+                                        byteLen: att.byte_len,
+                                      })
+                                    }
+                                  >
+                                    <img
+                                      src={preview.dataUrl}
+                                      alt={att.filename}
+                                      className="chat-image-thumb"
+                                    />
+                                  </button>
+                                  <CollapseButton
+                                    what="image"
+                                    onClick={() => toggleImageCollapsed(att.media_id)}
+                                  />
+                                </div>
+                              ))}
 
                             {isPlayableMedia(att) && <ChatVideo att={att} />}
 

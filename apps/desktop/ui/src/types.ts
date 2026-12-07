@@ -89,6 +89,8 @@ export interface ClientSettings {
   screen_share_adaptive_bitrate: boolean;
   screen_share_keyframe_interval_secs: number;
   screen_share_low_latency: boolean;
+  screen_share_audio: boolean;
+  screen_share_audio_app: string;
   video_hardware_decode: boolean;
   video_render_mode: VideoRenderMode;
 
@@ -202,6 +204,22 @@ export interface ScreenShareInfo {
   watcher_count: number;
   encoder_name: string;
   bitrate_kbps: number;
+  /** The presenter also shares sound. */
+  has_audio: boolean;
+}
+
+/** How this machine captures screen-share sound. */
+export type ShareAudioMode = "system_except_self" | "application";
+
+export interface ShareAudioOptions {
+  support: { mode: ShareAudioMode; available: boolean; reason: string | null };
+  /** Linux: applications currently playing sound. */
+  apps: { id: string; name: string }[];
+}
+
+export interface ShareAudioRequest {
+  enabled: boolean;
+  app_id: string | null;
 }
 
 export interface EncoderInfo {
@@ -243,6 +261,9 @@ export interface VideoStreamTelemetry {
   dropped_frames: number;
   keyframe_requests: number;
   resyncs: number;
+  audio_packets: number;
+  audio_decoded: number;
+  audio_playing: boolean;
 }
 
 export interface ClientSnapshot {

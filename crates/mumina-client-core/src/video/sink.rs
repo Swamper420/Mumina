@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 use tracing::{debug, warn};
 
 use super::delay::DelayEstimator;
+use super::share_audio_rx::ShareAudioRx;
 use crate::session::{ClientSession, ReceivedVideoFrame};
 
 /// Encoded frames buffered for a slow/absent UI consumer before skipping to a keyframe.
@@ -132,6 +133,11 @@ pub struct VideoStreamTelemetry {
     pub dropped_frames: u64,
     pub keyframe_requests: u64,
     pub resyncs: u64,
+    /// Screen-share sound packets received / decoded so far (0 = presenter sends no sound).
+    pub audio_packets: u64,
+    pub audio_decoded: u64,
+    /// The sound is reaching an output device.
+    pub audio_playing: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -546,6 +552,7 @@ impl VideoSink {
             dropped_frames: st.dropped,
             keyframe_requests: st.keyframe_requests,
             resyncs: st.resyncs,
+            ..VideoStreamTelemetry::default()
         }
     }
 }
@@ -643,6 +650,8 @@ pub struct VideoSinkHub {
     /// Set when the local preview decoder needs a keyframe from our own encoder.
     pub(crate) local_keyframe_wanted: AtomicBool,
     last_telemetry: Mutex<Instant>,
+    /// Watched presenters' screen-share sound.
+    pub audio: ShareAudioRx,
 }
 
 impl VideoSinkHub {
@@ -654,6 +663,7 @@ impl VideoSinkHub {
             prefer_hw_decode: AtomicBool::new(true),
             local_keyframe_wanted: AtomicBool::new(false),
             last_telemetry: Mutex::new(Instant::now()),
+            audio: ShareAudioRx::default(),
         })
     }
 
@@ -693,12 +703,14 @@ impl VideoSinkHub {
         if let Some(old) = self.sinks().remove(&presenter) {
             old.close();
         }
+        self.audio.stop(presenter);
     }
 
     pub fn close_all(&self) {
         for (_, sink) in self.sinks().drain() {
             sink.close();
         }
+        self.audio.stop_all();
     }
 
     #[must_use]
@@ -715,7 +727,13 @@ impl VideoSinkHub {
         if let Some(sink) = self.get(received.frame.sender_id)
             && !sink.local
         {
-            sink.on_frame(received.stream_id, received.arrived, received.frame);
+            if received.frame.codec.is_audio() {
+                // Sound never enters the video chain (no keyframes, no UI queue).
+                self.audio
+                    .push(received.frame.sender_id, received.frame.payload);
+            } else {
+                sink.on_frame(received.stream_id, received.arrived, received.frame);
+            }
         }
     }
 
@@ -767,7 +785,18 @@ impl VideoSinkHub {
             dt
         };
         let sinks: Vec<_> = self.sinks().values().cloned().collect();
-        let mut out: Vec<_> = sinks.iter().map(|s| s.telemetry(dt)).collect();
+        let mut out: Vec<_> = sinks
+            .iter()
+            .map(|s| {
+                let mut t = s.telemetry(dt);
+                if let Some(stats) = self.audio.stats(s.presenter) {
+                    t.audio_packets = stats.packets.load(Ordering::Relaxed);
+                    t.audio_decoded = stats.decoded.load(Ordering::Relaxed);
+                    t.audio_playing = stats.playing.load(Ordering::Relaxed);
+                }
+                t
+            })
+            .collect();
         out.sort_by_key(|t| t.presenter_session_id);
         out
     }

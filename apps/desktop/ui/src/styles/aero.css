@@ -991,6 +991,28 @@
   border-radius: 2px;
 }
 
+/* Open image / player with its Collapse button in the top-right corner. */
+.chat-media-frame {
+  position: relative;
+  max-width: 100%;
+}
+
+.chat-media-frame.is-wide {
+  width: 100%;
+  max-width: 480px;
+}
+
+.chat-media-collapse {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0.85;
+}
+
+.chat-media-collapse:hover {
+  opacity: 1;
+}
+
 .chat-video-load {
   align-self: flex-start;
   display: inline-flex;
@@ -1089,6 +1111,16 @@
 .media-player-volume {
   flex: 0 0 64px;
   width: 64px;
+}
+
+.screen-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.screen-volume-slider {
+  width: 72px;
 }
 
 .media-player-time {
@@ -2318,6 +2350,23 @@
   background: #12202e;
   border: 1px solid #325478;
   border-radius: 2px;
+}
+
+.screen-audio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+
+.screen-audio-note {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.screen-audio-app {
+  flex: 1;
+  min-width: 0;
 }
 
 .screen-preset-grid {

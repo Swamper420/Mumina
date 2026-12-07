@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use mumina_audio::ShareAudioCapture;
 use mumina_protocol::{ScreenShareInfo, SessionId, VideoCodec};
 use mumina_video::hw::{encoder_candidates, open_best_encoder};
 use mumina_video::{
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use super::share_audio::ShareAudioRequest;
 use super::{ClientController, ClientSnapshot, ControllerEvent};
 use crate::ClientError;
 use crate::settings::ClientSettings;
@@ -193,10 +195,12 @@ impl ClientController {
         })
     }
 
-    /// Start sharing the requested OS screen source (or default/primary monitor when `None`).
+    /// Start sharing the requested OS screen source (or default/primary monitor when `None`),
+    /// with sound when `audio.enabled` (the share still starts if sound is unavailable).
     pub async fn start_screen_share(
         &self,
         source_id: Option<String>,
+        audio: ShareAudioRequest,
     ) -> Result<ClientSnapshot, ClientError> {
         let settings = self.settings().await;
         let cap_cfg = CaptureConfig {
@@ -212,7 +216,9 @@ impl ClientController {
         .await
         .map_err(|e| ClientError::InvalidInput(format!("screen capture init panicked: {e}")))??;
 
-        self.start_screen_share_with_capturer(capturer, None).await
+        self.remember_share_audio_choice(&audio).await;
+        let (sound, sound_notice) = self.open_share_audio_for(&audio).await;
+        self.start_share(capturer, sound, None, sound_notice).await
     }
 
     /// Start screen sharing using an explicit `ScreenCapturer` (used by desktop capture and headless tests).
@@ -220,6 +226,29 @@ impl ClientController {
         &self,
         capturer: Box<dyn ScreenCapturer>,
         override_source_name: Option<String>,
+    ) -> Result<ClientSnapshot, ClientError> {
+        self.start_share(capturer, None, override_source_name, None)
+            .await
+    }
+
+    /// Like [`Self::start_screen_share_with_capturer`], also sending `audio` (headless tests,
+    /// bots).
+    pub async fn start_screen_share_with_audio(
+        &self,
+        capturer: Box<dyn ScreenCapturer>,
+        audio: Box<dyn ShareAudioCapture>,
+        override_source_name: Option<String>,
+    ) -> Result<ClientSnapshot, ClientError> {
+        self.start_share(capturer, Some(audio), override_source_name, None)
+            .await
+    }
+
+    async fn start_share(
+        &self,
+        capturer: Box<dyn ScreenCapturer>,
+        audio: Option<Box<dyn ShareAudioCapture>>,
+        override_source_name: Option<String>,
+        audio_notice: Option<String>,
     ) -> Result<ClientSnapshot, ClientError> {
         let (session, channel_id, settings) = {
             let guard = self.state.read().await;
@@ -289,6 +318,7 @@ impl ClientController {
             watcher_count: 0,
             encoder_name: enc_info.encoder_name.clone(),
             bitrate_kbps,
+            has_audio: audio.is_some(),
         };
         session.start_screen_share(&share_info).await?;
         let video_sender = session.open_video_track_sender().await?;
@@ -303,12 +333,15 @@ impl ClientController {
             video_sender,
             hub: Arc::clone(&self.video_hub),
             adaptive_bitrate: settings.screen_share_adaptive_bitrate,
+            audio,
         })?;
         let monitor_task = self.spawn_share_monitor(&mut pipeline, share_info.clone());
 
-        let notice = enc_info.fallback_reason.as_ref().map(|reason| {
+        let codec_notice = enc_info.fallback_reason.as_ref().map(|reason| {
             format!("Hardware/software H.264 unavailable, sharing with the JPEG fallback codec ({reason})")
         });
+        let notices: Vec<String> = codec_notice.into_iter().chain(audio_notice).collect();
+        let notice = (!notices.is_empty()).then(|| notices.join(" · "));
         let snapshot = {
             let mut guard = self.state.write().await;
             guard.local_share = Some(ActiveLocalShare {

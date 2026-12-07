@@ -159,6 +159,10 @@ pub struct ClientSettings {
     pub screen_share_keyframe_interval_secs: u16,
     /// Fastest encoder presets (gameplay) instead of best compression.
     pub screen_share_low_latency: bool,
+    /// Share sound along with the screen (pre-ticks the box in the Share Screen dialog).
+    pub screen_share_audio: bool,
+    /// Linux: application last chosen to share sound from (PipeWire app key); empty = none.
+    pub screen_share_audio_app: String,
     /// Use GPU decoding (VA-API / D3D11VA / NVDEC) for watched streams.
     pub video_hardware_decode: bool,
     pub video_render_mode: VideoRenderMode,
@@ -232,6 +236,8 @@ impl Default for ClientSettings {
             screen_share_adaptive_bitrate: true,
             screen_share_keyframe_interval_secs: 5,
             screen_share_low_latency: true,
+            screen_share_audio: true,
+            screen_share_audio_app: String::new(),
             video_hardware_decode: true,
             video_render_mode: VideoRenderMode::Auto,
             log_level: "info".to_string(),
@@ -330,6 +336,13 @@ impl ClientSettings {
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
             .take(32)
+            .collect();
+        self.screen_share_audio_app = self
+            .screen_share_audio_app
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
             .collect();
 
         let lvl = self.log_level.trim().to_ascii_lowercase();
