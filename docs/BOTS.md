@@ -169,7 +169,7 @@ while let Some(event) = bot.next_event().await {
 |---|---|
 | `speak(Vec<f32>)`, `play_audio_file(path)`, `stop_speaking()`, `finish_speaking()` | Speech is paced in real time on a dedicated OS thread (20 ms Opus frames, no DTX). |
 | `send_message`, `send_message_to`, `send_file`, `edit_message`, `delete_message`, `history`, `download` | Chat and attachments. |
-| `host_watch_party(path, caption)`, `start_watch_party(media_id, probe)`, `control_watch_party(Play \| Pause \| Seek)`, `stop_watch_party()`, `watch_party()` | Watch parties. |
+| `host_watch_party(path, caption)`, `start_watch_party(media_id, probe)`, `control_watch_party(Play \| Pause \| Seek)`, `stop_watch_party()`, `watch_party()` | Watch parties. The start calls return once the server has confirmed the party, so `watch_party()` shows it straight away. |
 | `peers()`, `channels()`, `find_channel(name)`, `join_channel(id)`, `set_voice_state(muted, deafened)` | Roster and channel presence. A deafened bot receives no voice. |
 | `session()` | The underlying `ClientSession`, for anything else. |
 

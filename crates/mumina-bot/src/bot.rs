@@ -26,6 +26,8 @@ use crate::voice::{ListenerMsg, VoiceListener, VoiceSpeaker};
 use crate::{BOT_SAMPLE_RATE_HZ, BotError};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a watch-party start waits for the server to confirm it.
+const PARTY_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One decoded voice packet from one speaker (48 kHz mono `f32`).
 #[derive(Debug, Clone, PartialEq)]
@@ -452,13 +454,42 @@ impl Bot {
         self.session
             .start_watch_party(meta.media_id.clone(), duration_ms)
             .await?;
+        self.await_party_confirmed(channel_id, &meta.media_id)
+            .await?;
         Ok(meta)
+    }
+
+    /// Wait until the server's `WatchPartyUpdated` for `media_id` has reached this bot, so
+    /// [`Self::watch_party`] reflects the party once a start call returns. Polls the session's
+    /// registry instead of consuming events, which belong to the caller's `next_event` loop.
+    async fn await_party_confirmed(
+        &self,
+        channel_id: ChannelId,
+        media_id: &str,
+    ) -> Result<(), BotError> {
+        let deadline = tokio::time::Instant::now() + PARTY_CONFIRM_TIMEOUT;
+        loop {
+            if self
+                .session
+                .watch_party(channel_id)
+                .await
+                .is_some_and(|p| p.state.media.media_id == media_id)
+            {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(BotError::Task(
+                    "the server did not confirm the watch party within 5 s".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// Start a party with an attachment already on the server. When `probe` is set, the bot
     /// downloads it once to learn its duration (needs FFmpeg).
     pub async fn start_watch_party(&self, media_id: &str, probe: bool) -> Result<(), BotError> {
-        self.require_channel().await?;
+        let channel_id = self.require_channel().await?;
         let duration_ms = if probe {
             let bytes = self.download(media_id).await?;
             tokio::task::spawn_blocking(move || audio_file::probe_duration_ms(bytes))
@@ -467,10 +498,10 @@ impl Bot {
         } else {
             None
         };
-        Ok(self
-            .session
+        self.session
             .start_watch_party(media_id.to_string(), duration_ms)
-            .await?)
+            .await?;
+        self.await_party_confirmed(channel_id, media_id).await
     }
 
     pub async fn control_watch_party(&self, action: WatchPartyAction) -> Result<(), BotError> {
