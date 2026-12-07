@@ -7,6 +7,8 @@
 //!
 //! `GET mumvid://localhost/pull?presenter=7&mode=encoded&timeout=1000`
 //! `GET mumvid://localhost/pull?presenter=7&mode=decoded&format=i420&maxw=1920&maxh=1080&after=42`
+//! `GET mumvid://localhost/media?player=3&after=42&timeout=500` (chat attachment playback; paced
+//! pictures from `ClientController::pull_media_frame`)
 //! (on Windows the webview addresses it as `http://mumvid.localhost/pull?...`).
 
 use std::sync::Arc;
@@ -82,6 +84,33 @@ fn parse_query(query: &str) -> Result<PullQuery, String> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct MediaQuery {
+    player: u32,
+    after: u64,
+    timeout: Duration,
+}
+
+fn parse_media_query(query: &str) -> Result<MediaQuery, String> {
+    let mut player = None;
+    let mut after = 0u64;
+    let mut timeout_ms = 500u64;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match key {
+            "player" => player = value.parse::<u32>().ok(),
+            "after" => after = value.parse().unwrap_or(0),
+            "timeout" => timeout_ms = value.parse().unwrap_or(timeout_ms),
+            _ => {}
+        }
+    }
+    Ok(MediaQuery {
+        player: player.ok_or_else(|| "missing player".to_string())?,
+        after,
+        timeout: Duration::from_millis(timeout_ms.clamp(0, MAX_PULL_TIMEOUT_MS)),
+    })
+}
+
 fn respond(responder: UriSchemeResponder, status: StatusCode, body: Vec<u8>) {
     let response = Response::builder()
         .status(status)
@@ -100,15 +129,36 @@ pub fn handle<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    let query = match parse_query(request.uri().query().unwrap_or_default()) {
+    let controller: Arc<ClientController> =
+        Arc::clone(&ctx.app_handle().state::<AppState>().controller);
+    let raw_query = request.uri().query().unwrap_or_default();
+    if request
+        .uri()
+        .path()
+        .trim_end_matches('/')
+        .ends_with("/media")
+    {
+        let query = match parse_media_query(raw_query) {
+            Ok(q) => q,
+            Err(err) => {
+                respond(responder, StatusCode::BAD_REQUEST, err.into_bytes());
+                return;
+            }
+        };
+        // The pull blocks on a condvar until the next picture is due: keep it off async workers.
+        tauri::async_runtime::spawn_blocking(move || {
+            let pull = controller.pull_media_frame(query.player, query.after, query.timeout);
+            respond(responder, StatusCode::OK, pull.to_bytes());
+        });
+        return;
+    }
+    let query = match parse_query(raw_query) {
         Ok(q) => q,
         Err(err) => {
             respond(responder, StatusCode::BAD_REQUEST, err.into_bytes());
             return;
         }
     };
-    let controller: Arc<ClientController> =
-        Arc::clone(&ctx.app_handle().state::<AppState>().controller);
     tauri::async_runtime::spawn(async move {
         let pull = controller
             .pull_video(query.presenter, query.mode, query.after, query.timeout)
@@ -142,6 +192,22 @@ mod tests {
 
         assert!(parse_query("mode=encoded").is_err());
         let q = parse_query("presenter=1&timeout=999999").expect("parse");
+        assert_eq!(q.timeout, Duration::from_millis(MAX_PULL_TIMEOUT_MS));
+    }
+
+    #[test]
+    fn parses_media_queries() {
+        let q = parse_media_query("player=3&after=42&timeout=250").expect("parse");
+        assert_eq!(
+            q,
+            MediaQuery {
+                player: 3,
+                after: 42,
+                timeout: Duration::from_millis(250)
+            }
+        );
+        assert!(parse_media_query("after=1").is_err());
+        let q = parse_media_query("player=1&timeout=999999").expect("parse");
         assert_eq!(q.timeout, Duration::from_millis(MAX_PULL_TIMEOUT_MS));
     }
 }

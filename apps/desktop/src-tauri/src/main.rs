@@ -16,8 +16,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
-    ConnectRequest, ConnectResult, ControllerEvent, DiagnosticBundleInfo, ModelInstallStatus,
-    ParsedInviteUri, SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus,
+    ConnectRequest, ConnectResult, ControllerEvent, DecodedPixelFormat, DiagnosticBundleInfo,
+    MediaPlayerCommand, MediaPlayerInfo, MediaPlayerStatus, ModelInstallStatus, ParsedInviteUri,
+    SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus,
     parse_invite_uri as core_parse_invite_uri,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
@@ -432,6 +433,79 @@ async fn download_media(
     })
 }
 
+#[derive(Debug, Serialize)]
+struct MediaPlaybackSupportDto {
+    available: bool,
+    error: Option<String>,
+}
+
+/// Whether attachments can be played natively (bundled FFmpeg demux + decode loaded).
+#[tauri::command]
+async fn get_media_playback_support() -> MediaPlaybackSupportDto {
+    let status = tauri::async_runtime::spawn_blocking(mumina_client_core::media_playback_status)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    MediaPlaybackSupportDto {
+        available: status.is_ok(),
+        error: status.err(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PictureFormatDto {
+    I420,
+    Rgba,
+}
+
+#[tauri::command]
+async fn open_media_player(
+    state: State<'_, AppState>,
+    media_id: String,
+    max_width: u16,
+    max_height: u16,
+    format: PictureFormatDto,
+    autoplay: bool,
+) -> Result<MediaPlayerInfo, String> {
+    let format = match format {
+        PictureFormatDto::I420 => DecodedPixelFormat::I420,
+        PictureFormatDto::Rgba => DecodedPixelFormat::Rgba,
+    };
+    state
+        .controller
+        .open_media_player(&media_id, max_width, max_height, format, autoplay)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn media_player_control(
+    state: State<'_, AppState>,
+    player_id: u32,
+    command: MediaPlayerCommand,
+) -> Result<MediaPlayerStatus, String> {
+    state
+        .controller
+        .media_player_control(player_id, command)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn media_player_status(
+    state: State<'_, AppState>,
+    player_id: u32,
+) -> Result<MediaPlayerStatus, String> {
+    state
+        .controller
+        .media_player_status(player_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_media_player(state: State<'_, AppState>, player_id: u32) {
+    state.controller.close_media_player(player_id);
+}
+
 #[tauri::command]
 async fn save_media_to_downloads(
     state: State<'_, AppState>,
@@ -630,6 +704,11 @@ fn main() {
             delete_chat_message,
             upload_media,
             download_media,
+            get_media_playback_support,
+            open_media_player,
+            media_player_control,
+            media_player_status,
+            close_media_player,
             save_media_to_downloads,
             export_identity_key,
             import_identity_key,

@@ -548,7 +548,7 @@ fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, Audio
         .ok_or_else(|| AudioError::DeviceError("no audio input device available".to_string()))
 }
 
-fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
+pub(crate) fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
     if let Some(id) = requested_id
         && let Ok(mut devs) = host.output_devices()
@@ -674,7 +674,7 @@ fn pick_input_config(
     Ok((default_cfg.into(), fmt))
 }
 
-fn pick_output_config(
+pub(crate) fn pick_output_config(
     device: &cpal::Device,
     preferred_rate_hz: u32,
     buffer_ms: u16,

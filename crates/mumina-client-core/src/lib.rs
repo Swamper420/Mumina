@@ -7,6 +7,7 @@ pub mod chat;
 pub mod controller;
 pub mod diagnostics;
 pub mod hotkeys;
+pub mod media_player;
 pub mod models;
 pub mod session;
 pub mod settings;
@@ -32,11 +33,15 @@ pub use controller::{
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
+pub use media_player::{
+    MediaFramePull, MediaPlayerCommand, MediaPlayerHub, MediaPlayerInfo, MediaPlayerOptions,
+    MediaPlayerStatus,
+};
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::{AttachmentMetaDto, ScreenShareInfo, VideoCodec};
 pub use mumina_video::{
     CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,
-    ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer,
+    ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer, media_playback_status,
     set_ffmpeg_search_dirs,
 };
 pub use session::{

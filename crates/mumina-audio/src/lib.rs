@@ -6,6 +6,7 @@
 pub mod dpdfnet;
 pub mod engine;
 pub mod jitter;
+pub mod media_output;
 pub mod mixer;
 pub mod model_manifest;
 pub mod opus_codec;
@@ -19,6 +20,7 @@ use thiserror::Error;
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 pub use engine::{AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
+pub use media_output::{MediaAudioOutput, MediaAudioShared};
 pub use mixer::{MixerTelemetry, VoiceMixer};
 pub use model_manifest::{
     ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,

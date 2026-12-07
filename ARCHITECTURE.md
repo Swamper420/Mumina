@@ -51,7 +51,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
-│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback (NO net/tokio/tauri)
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/tauri)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   └── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
@@ -233,6 +233,15 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
   - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
 
+### 6.1 Chat Attachment Playback (native, see `docs/adr/0003-native-attachment-playback.md`)
+
+The WebView's own `<video>` depends on OS codecs (GStreamer plugins on Linux, often missing inside the AppImage). Attachments are therefore played with the FFmpeg libraries Mumina already bundles:
+
+- **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV, Matroska/WebM, Ogg, AVI, FLV, MPEG-TS/PS, WAV, Y4M). Output: aspect-fit even-sized I420 (BT.709 limited) or RGBA pictures, interleaved `f32` stereo audio at the output device rate.
+- **Audio (`mumina-audio::media_output`):** `MediaAudioOutput` is a separate `cpal` output stream fed from a pre-allocated SPSC ring; the RT callback only pops samples and bumps atomics. Frames actually played are the master clock.
+- **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream. Players nobody polls for 30 s shut down.
+- **IPC/UI:** Tauri commands `open_media_player` / `media_player_control` / `media_player_status` / `close_media_player` / `get_media_playback_support`; pictures are long-polled from `mumvid://localhost/media?player=&after=&timeout=` in the decoded `VideoPull` layout and drawn by the WebGL2 I420 renderer (`video/MediaPlayer.tsx`).
+
 ## 7. Server Persistence & "Slight" Encryption at Rest
 
 The server stores persistent state under a single data directory (`data_dir`, e.g., `/var/lib/mumina`):
@@ -271,7 +280,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–200% + local mute + reset + copy fingerprint, and self audio toggles).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
-  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video (`mp4`/`webm`/`ogg`/`mov` when the WebView reports `canPlayType` support; decrypted on demand into a revocable `blob:` URL, CSP `media-src 'self' blob:`), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
+  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1; the WebView `<video>` element is only a fallback when FFmpeg is unavailable), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode
 Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. The file carries `schema_version` (currently `2`); `ClientSettings::migrate()` upgrades older files on load. It only changes values the user never customised: v1→v2 moves the old 48 kbps default to 128 kbps.

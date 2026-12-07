@@ -36,7 +36,7 @@ pub fn set_ffmpeg_search_dirs(dirs: Vec<PathBuf>) {
 
 /// `MUMINA_FFMPEG_LIB_DIR` (user override, e.g. a custom FFmpeg build) comes first, then the
 /// directories registered by the app.
-fn search_dirs() -> Vec<PathBuf> {
+pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("MUMINA_FFMPEG_LIB_DIR")
         .map(PathBuf::from)
         .into_iter()

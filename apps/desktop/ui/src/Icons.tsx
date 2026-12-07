@@ -239,6 +239,36 @@ export function VideoFileIcon(props: IconProps) {
   );
 }
 
+export function PlayIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 12, props)}>
+      <path d="M5 3.2V12.8L12.6 8L5 3.2Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 12, props)}>
+      <path d="M5.2 3.4V12.6M10.8 3.4V12.6" strokeWidth="2.4" strokeLinecap="butt" />
+    </svg>
+  );
+}
+
+export function SpeakerIcon(props: IconProps & { muted?: boolean }) {
+  const { muted, ...rest } = props;
+  return (
+    <svg {...base(props.size ?? 12, rest)}>
+      <path d="M2.6 6.2H5L8.4 3.4V12.6L5 9.8H2.6V6.2Z" fill="currentColor" />
+      {muted ? (
+        <path d="M10.6 6L14 9.6M14 6L10.6 9.6" />
+      ) : (
+        <path d="M10.6 5.6A3.4 3.4 0 0 1 10.6 10.4M12.4 3.8A6 6 0 0 1 12.4 12.2" />
+      )}
+    </svg>
+  );
+}
+
 export function FileIcon(props: IconProps) {
   return (
     <svg {...base(props.size ?? 13, props)}>

@@ -33,6 +33,7 @@ use crate::diagnostics::{
     DiagnosticBundle, DiagnosticBundleInfo, now_unix_ms, read_log_tail, write_diagnostic_bundle,
 };
 use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
+use crate::media_player::MediaPlayerHub;
 use crate::models::{ModelInstallStatus, ModelManager};
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
 use crate::settings::{
@@ -40,6 +41,7 @@ use crate::settings::{
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
+mod media_playback;
 mod model_install;
 mod screen_share;
 
@@ -549,6 +551,7 @@ pub struct ClientController {
     connect_lock: Mutex<()>,
     events_tx: broadcast::Sender<ControllerEvent>,
     video_hub: Arc<VideoSinkHub>,
+    media_players: Arc<MediaPlayerHub>,
 }
 
 impl ClientController {
@@ -624,6 +627,7 @@ impl ClientController {
             connect_lock: Mutex::new(()),
             events_tx,
             video_hub,
+            media_players: Arc::new(MediaPlayerHub::new()),
         }
     }
 

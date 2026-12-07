@@ -20,6 +20,7 @@ import {
   SettingsIcon,
   VideoFileIcon,
 } from "./Icons";
+import { ChatVideo, isPlayableMedia } from "./ChatVideo";
 import {
   deleteChatMessage,
   downloadMedia,
@@ -44,14 +45,6 @@ const SAFE_PREVIEW_IMAGE_MIMES = new Set([
 ]);
 
 const MAX_INLINE_PREVIEW_BYTES = 10 * 1024 * 1024; // 10 MiB
-
-/** Containers the WebView may play inline; actual codec support is probed via `canPlayType`. */
-const INLINE_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
-
-type VideoEntry =
-  | { status: "loading" }
-  | { status: "ready"; url: string }
-  | { status: "error"; reason: string };
 
 type PreviewEntry =
   | { status: "loading" }
@@ -133,30 +126,18 @@ function guessMimeType(file: File): string {
   if (lower.endsWith(".webm")) return "video/webm";
   if (lower.endsWith(".ogv")) return "video/ogg";
   if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".mkv")) return "video/x-matroska";
+  if (lower.endsWith(".avi")) return "video/x-msvideo";
+  if (lower.endsWith(".ts")) return "video/mp2t";
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".m4a")) return "audio/mp4";
+  if (lower.endsWith(".ogg") || lower.endsWith(".oga")) return "audio/ogg";
+  if (lower.endsWith(".opus")) return "audio/opus";
+  if (lower.endsWith(".wav")) return "audio/wav";
+  if (lower.endsWith(".flac")) return "audio/flac";
   if (lower.endsWith(".txt") || lower.endsWith(".log")) return "text/plain";
   if (lower.endsWith(".pdf")) return "application/pdf";
   return "application/octet-stream";
-}
-
-function isInlineVideo(att: AttachmentMetaDto): boolean {
-  return INLINE_VIDEO_MIMES.has(att.mime_type.toLowerCase());
-}
-
-let probeVideoEl: HTMLVideoElement | null = null;
-/** Whether this system's WebView media stack (WebView2 / WebKitGTK+GStreamer) can play `mime`. */
-function canPlayVideoMime(mime: string): boolean {
-  if (typeof document === "undefined") return false;
-  probeVideoEl ??= document.createElement("video");
-  return probeVideoEl.canPlayType(mime) !== "";
-}
-
-function base64ToBlob(dataBase64: string, mime: string): Blob {
-  const binary = atob(dataBase64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mime });
 }
 
 function isPreviewableImage(att: AttachmentMetaDto): boolean {
@@ -194,8 +175,6 @@ export function ChatPane({
   const [savedNotice, setSavedNotice] = useState<Record<string, string>>({});
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
-  const [videos, setVideos] = useState<Record<string, VideoEntry>>({});
-  const videoUrlsRef = useRef<Set<string>>(new Set());
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -312,9 +291,6 @@ export function ChatPane({
       setLightbox(null);
       requestedPreviewsRef.current.clear();
       setPreviews({});
-      for (const url of videoUrlsRef.current) URL.revokeObjectURL(url);
-      videoUrlsRef.current.clear();
-      setVideos({});
       setSavedNotice({});
     }
   }, [isConnected]);
@@ -439,54 +415,6 @@ export function ChatPane({
     }
   };
 
-  // Release decrypted video blobs when the pane unmounts.
-  useEffect(() => {
-    const urls = videoUrlsRef.current;
-    return () => {
-      for (const url of urls) URL.revokeObjectURL(url);
-      urls.clear();
-    };
-  }, []);
-
-  /** Decrypt on demand (videos can be large, so never auto-fetched) and play from a blob URL. */
-  const handleLoadVideo = async (att: AttachmentMetaDto) => {
-    const current = videos[att.media_id];
-    if (current?.status === "loading" || current?.status === "ready") return;
-    setVideos((prev) => ({ ...prev, [att.media_id]: { status: "loading" } }));
-    try {
-      const dto = await downloadMedia(att.media_id);
-      const mime = dto.mime_type.toLowerCase();
-      if (!INLINE_VIDEO_MIMES.has(mime)) {
-        throw new Error(`unsupported video type ${dto.mime_type}`);
-      }
-      const url = URL.createObjectURL(base64ToBlob(dto.data_base64, mime));
-      videoUrlsRef.current.add(url);
-      setVideos((prev) => ({ ...prev, [att.media_id]: { status: "ready", url } }));
-    } catch (err) {
-      setVideos((prev) => ({
-        ...prev,
-        [att.media_id]: { status: "error", reason: String(err) },
-      }));
-    }
-  };
-
-  const markVideoUnplayable = (mediaId: string) => {
-    setVideos((prev) => {
-      const entry = prev[mediaId];
-      if (entry?.status === "ready") {
-        URL.revokeObjectURL(entry.url);
-        videoUrlsRef.current.delete(entry.url);
-      }
-      return {
-        ...prev,
-        [mediaId]: {
-          status: "error",
-          reason: "This video's codec cannot be played here. Use Save to open it externally.",
-        },
-      };
-    });
-  };
-
   const handleSaveAttachment = async (mediaId: string) => {
     onClearError();
     setSavingIds((prev) => ({ ...prev, [mediaId]: true }));
@@ -567,50 +495,32 @@ export function ChatPane({
 
           {!isConnected && (
             <div className="chat-welcome-card">
-              <div className="chat-welcome-head">
-                <BrandIcon size={24} />
-                <div>
-                  <div className="chat-welcome-title">Welcome to Mumina</div>
-                  <div className="chat-welcome-sub">
-                    Private low-latency VoIP, encrypted chat, and hardware screen sharing
-                  </div>
-                </div>
+              <BrandIcon size={40} />
+              <div className="chat-welcome-title">Mumina</div>
+              <div className="chat-welcome-tagline">Rustingly fast voicecoms.</div>
+              <div className="chat-welcome-sub">
+                Voice, chat and screen sharing for you and your friends.
               </div>
-              <ul className="chat-welcome-list">
-                <li>
-                  <strong>Encrypted Transport:</strong> Single-port QUIC (TLS 1.3) with
-                  Trust-On-First-Use (TOFU) certificate pinning and Ed25519 identity.
-                </li>
-                <li>
-                  <strong>Client-Side DPDFNet:</strong> Neural noise suppression runs locally
-                  before voice transmission.
-                </li>
-                <li>
-                  <strong>Encrypted Chat &amp; Media:</strong> Persistent messages, inline images,
-                  videos, and files stored with XChaCha20-Poly1305 AEAD.
-                </li>
-              </ul>
               <div className="chat-welcome-actions">
                 {onOpenConnect && (
                   <button
                     type="button"
                     className="aero-btn aero-btn-primary"
-                    data-tooltip="Connect to a Mumina server using bookmarks or an invite URI"
                     onClick={onOpenConnect}
                   >
                     <ConnectIcon size={13} />
-                    <span>Connect to Server...</span>
+                    <span>Connect</span>
                   </button>
                 )}
                 {onOpenSettings && (
                   <button
                     type="button"
                     className="aero-btn"
-                    data-tooltip="Configure microphone, headphones, PTT/VAD, and DPDFNet denoiser"
+                    data-tooltip="Microphone, speakers and push-to-talk"
                     onClick={onOpenSettings}
                   >
                     <SettingsIcon size={13} />
-                    <span>Audio &amp; Voice Settings...</span>
+                    <span>Settings</span>
                   </button>
                 )}
               </div>
@@ -810,47 +720,7 @@ export function ChatPane({
                                 </button>
                               )}
 
-                            {isInlineVideo(att) &&
-                              canPlayVideoMime(att.mime_type.toLowerCase()) && (() => {
-                                const video = videos[att.media_id];
-                                if (video?.status === "ready") {
-                                  return (
-                                    <video
-                                      className="chat-video"
-                                      src={video.url}
-                                      controls
-                                      preload="metadata"
-                                      onError={() => markVideoUnplayable(att.media_id)}
-                                    />
-                                  );
-                                }
-                                if (video?.status === "error") {
-                                  return (
-                                    <div className="chat-preview-status">{video.reason}</div>
-                                  );
-                                }
-                                return (
-                                  <button
-                                    type="button"
-                                    className="aero-btn chat-video-load"
-                                    disabled={video?.status === "loading"}
-                                    data-tooltip="Download and decrypt video in memory for inline playback"
-                                    onClick={() => void handleLoadVideo(att)}
-                                  >
-                                    {video?.status === "loading"
-                                      ? "Decrypting video..."
-                                      : `Play Video (${formatBytes(att.byte_len)})`}
-                                  </button>
-                                );
-                              })()}
-
-                            {isInlineVideo(att) &&
-                              !canPlayVideoMime(att.mime_type.toLowerCase()) && (
-                                <div className="chat-preview-status">
-                                  This system has no player for {att.mime_type}. Use Save to open
-                                  it externally.
-                                </div>
-                              )}
+                            {isPlayableMedia(att) && <ChatVideo att={att} />}
 
                             {isPreviewableImage(att) &&
                               preview?.status === "loading" && (
@@ -866,7 +736,7 @@ export function ChatPane({
                               >
                                 {isPreviewableImage(att) ? (
                                   <ImageIcon size={13} />
-                                ) : isInlineVideo(att) ? (
+                                ) : isPlayableMedia(att) ? (
                                   <VideoFileIcon size={13} />
                                 ) : (
                                   <FileIcon size={13} />

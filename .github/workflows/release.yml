@@ -212,8 +212,8 @@ jobs:
           mkdir -p apps/desktop/src-tauri/ort-runtime
           cp '${{ matrix.ort_native }}' 'apps/desktop/src-tauri/ort-runtime/${{ matrix.ort_target }}'
 
-      # H.264 screen sharing: bundle only the FFmpeg libraries the shim loads
-      # (avcodec, avutil, swscale + avcodec's swresample dependency) plus the LGPL license.
+      # H.264 screen sharing + chat video playback: bundle only the FFmpeg libraries the shims
+      # load (avcodec, avutil, swscale, swresample, avformat) plus the LGPL license.
       - name: Fetch & stage FFmpeg (LGPL, SHA-256 pinned)
         run: |
           mkdir -p "$RUNNER_TEMP/ffmpeg" apps/desktop/src-tauri/ffmpeg-runtime
@@ -224,7 +224,7 @@ jobs:
             unzip -q ffmpeg.zip -d "$RUNNER_TEMP/ffmpeg-unpack"
             rm -rf "$RUNNER_TEMP/ffmpeg"
             mv "$RUNNER_TEMP"/ffmpeg-unpack/* "$RUNNER_TEMP/ffmpeg"
-            for b in avcodec avutil swscale swresample; do
+            for b in avcodec avutil swscale swresample avformat; do
               cp "$RUNNER_TEMP"/ffmpeg/bin/$b-*.dll apps/desktop/src-tauri/ffmpeg-runtime/
             done
           else
@@ -232,7 +232,7 @@ jobs:
               "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
             echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
             tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
-            for b in avcodec avutil swscale swresample; do
+            for b in avcodec avutil swscale swresample avformat; do
               f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
               cp -L "$f" apps/desktop/src-tauri/ffmpeg-runtime/
             done

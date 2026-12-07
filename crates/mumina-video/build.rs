@@ -18,6 +18,7 @@ fn main() {
     build_dxgi_capture();
 
     println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg.cpp");
+    println!("cargo:rerun-if-changed=csrc/mumina_media.cpp");
     println!("cargo:rerun-if-env-changed=MUMINA_FFMPEG_DIR");
     println!("cargo:rerun-if-env-changed=MUMINA_REQUIRE_FFMPEG");
     println!("cargo:rerun-if-env-changed=MUMINA_DISABLE_FFMPEG");
@@ -50,6 +51,9 @@ fn main() {
     build
         .cpp(true)
         .file("csrc/mumina_ffmpeg.cpp")
+        // Media-file playback (chat videos); compiles to an "unavailable" stub when the
+        // libavformat/libswresample headers are absent.
+        .file("csrc/mumina_media.cpp")
         .define("__STDC_CONSTANT_MACROS", None)
         .warnings(false);
     for dir in &include_dirs {

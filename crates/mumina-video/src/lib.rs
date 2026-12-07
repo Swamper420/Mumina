@@ -9,6 +9,7 @@ pub mod encoder;
 pub mod h264;
 pub mod hw;
 pub mod jpeg;
+pub mod media;
 pub mod screen_encoder;
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ pub use hw::{
     H264Encoder, H264EncoderConfig, codec_runtime_status, set_ffmpeg_search_dirs,
 };
 pub use jpeg::JpegEncoder;
+pub use media::{MediaDecoder, MediaDecoderConfig, MediaInfo, MediaItem, media_playback_status};
 pub use screen_encoder::{CodecPreference, EncoderInfo, ScreenEncoder, ScreenEncoderConfig};
 
 #[derive(Debug, Error)]

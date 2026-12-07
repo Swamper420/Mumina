@@ -384,3 +384,39 @@ export interface SavedMediaInfo {
   path: string;
   byte_len: number;
 }
+
+/** Whether chat attachments can be played by the native (bundled FFmpeg) player. */
+export interface MediaPlaybackSupport {
+  available: boolean;
+  error: string | null;
+}
+
+export interface MediaPlayerInfo {
+  player_id: number;
+  duration_ms: number | null;
+  has_video: boolean;
+  has_audio: boolean;
+  width: number;
+  height: number;
+  video_codec: string | null;
+  audio_codec: string | null;
+  audio_device: string | null;
+  audio_error: string | null;
+}
+
+export interface MediaPlayerStatus {
+  player_id: number;
+  position_ms: number;
+  duration_ms: number | null;
+  playing: boolean;
+  ended: boolean;
+  volume: number;
+  error: string | null;
+  audio_error: string | null;
+}
+
+export type MediaPlayerCommand =
+  | { action: "play" }
+  | { action: "pause" }
+  | { action: "seek"; position_ms: number }
+  | { action: "set_volume"; volume: number };

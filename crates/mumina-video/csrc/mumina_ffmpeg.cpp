@@ -224,6 +224,28 @@ static LibHandle load_one(const char *dirs, const char *base, int major) {
     return open_lib_plain(file);
 }
 
+// Shared with `mumina_media.cpp` (file playback), which loads libavformat/libswresample with the
+// same search rules. Returns an opaque library handle or null with `err` filled.
+extern "C" void *mff_open_library(const char *dirs, const char *base, int major, char *err,
+                                  int errlen) {
+    LibHandle h = load_one(dirs, base, major);
+    if (!h) {
+        char msg[768];
+        std::snprintf(msg, sizeof(msg), "FFmpeg lib%s major %d not found (%s)", base, major,
+                      g_load_err[0] ? g_load_err : "not on search path");
+        copy_err(err, errlen, msg);
+        return nullptr;
+    }
+    return reinterpret_cast<void *>(h);
+}
+
+extern "C" void *mff_library_symbol(void *lib, const char *name) {
+    if (!lib) {
+        return nullptr;
+    }
+    return lib_sym(reinterpret_cast<LibHandle>(lib), name);
+}
+
 extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) {
     if (g_loaded) {
         return 0;

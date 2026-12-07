@@ -20,6 +20,10 @@ import type {
   VadCalibrationResult,
   VideoCodecStatus,
   VoiceTelemetry,
+  MediaPlaybackSupport,
+  MediaPlayerCommand,
+  MediaPlayerInfo,
+  MediaPlayerStatus,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -516,6 +520,58 @@ export async function downloadMedia(
     return invoke<DownloadedMediaDto>("download_media", { mediaId });
   }
   throw new Error("Tauri runtime required to download encrypted media");
+}
+
+let playbackSupport: Promise<MediaPlaybackSupport> | null = null;
+
+/** Native attachment playback support (probed once per app run). */
+export function getMediaPlaybackSupport(): Promise<MediaPlaybackSupport> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve({ available: false, error: "Tauri runtime required" });
+  }
+  playbackSupport ??= invoke<MediaPlaybackSupport>("get_media_playback_support").catch(
+    (err: unknown) => ({ available: false, error: String(err) })
+  );
+  return playbackSupport;
+}
+
+export async function openMediaPlayer(
+  mediaId: string,
+  maxWidth: number,
+  maxHeight: number,
+  format: "i420" | "rgba",
+  autoplay: boolean
+): Promise<MediaPlayerInfo> {
+  if (!isTauriRuntime()) throw new Error("Tauri runtime required to play media");
+  return invoke<MediaPlayerInfo>("open_media_player", {
+    mediaId,
+    maxWidth: Math.round(maxWidth),
+    maxHeight: Math.round(maxHeight),
+    format,
+    autoplay,
+  });
+}
+
+export async function mediaPlayerControl(
+  playerId: number,
+  command: MediaPlayerCommand
+): Promise<MediaPlayerStatus> {
+  return invoke<MediaPlayerStatus>("media_player_control", { playerId, command });
+}
+
+export async function mediaPlayerStatus(playerId: number): Promise<MediaPlayerStatus> {
+  return invoke<MediaPlayerStatus>("media_player_status", { playerId });
+}
+
+export async function closeMediaPlayer(playerId: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("close_media_player", { playerId });
+}
+
+/** `mumvid://` endpoint for paced attachment pictures (see `video_protocol.rs`). */
+export function mediaPullBaseUrl(): string | null {
+  if (!isTauriRuntime()) return null;
+  return convertFileSrc("media", "mumvid");
 }
 
 export async function saveMediaToDownloads(
