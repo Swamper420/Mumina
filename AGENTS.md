@@ -184,12 +184,19 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4` & `v0.1.0-alpha.5` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5` & `v0.1.0-alpha.6` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
   - Wayland portal capture: stream parsing bug fixed.
   - X11 capture: no more `exit()` on XWayland.
   - Voice mixer tolerates peers with a different Opus frame duration.
+- **v0.1.0-alpha.6 updates:**
+  - Smaller 45° true-black 2×2 twill carbon fibre background and neutral Dark Aero chrome.
+  - Cross-platform frameless custom Dark Aero window titlebar with caption buttons and edge/corner resize handles.
+  - Global Dark Aero tooltips across all controls, settings, menus, and disabled buttons.
+  - Crisp SVG icons, resizable sidebar splitter, clickable status shortcuts, welcome card, and modal keyboard flow.
+  - Screen-sharing fullscreen/scaling polish and inline TOFU certificate replacement.
+  - Linux ARM64 (`aarch64`) server release tarball added to CI release bundles.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
