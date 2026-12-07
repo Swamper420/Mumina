@@ -184,7 +184,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5` & `v0.1.0-alpha.6` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6` & `v0.1.0-alpha.7` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -198,5 +198,9 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Crisp SVG icons, resizable sidebar splitter, clickable status shortcuts, welcome card, and modal keyboard flow.
   - Screen-sharing fullscreen/scaling polish and inline TOFU certificate replacement.
   - Linux ARM64 (`aarch64`) server release tarball added to CI release bundles.
+- **v0.1.0-alpha.7 updates:**
+  - Native chat attachment player: FFmpeg demux/decode from memory (`mumina-video::media`, `csrc/mumina_media.cpp`) and an RT-safe `cpal` output (`mumina-audio::media_output`) as the A/V master clock. A paced decode thread (`mumina-client-core::media_player`) serves `mumvid://localhost/media`, drawn by the WebGL2 I420 renderer. The WebView `<video>` is a fallback only. Release bundles add libavformat. See `docs/adr/0003-native-attachment-playback.md`.
+  - Simplified Connect dialog: a single address/invite box, a saved-server list, and advanced fields under "More options".
+  - Minimal welcome card ("Rustingly fast voicecoms.").
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
