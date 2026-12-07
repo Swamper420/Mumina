@@ -24,6 +24,7 @@ import type {
   MediaPlayerCommand,
   MediaPlayerInfo,
   MediaPlayerStatus,
+  WatchPartyAction,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -170,6 +171,8 @@ let browserPreviewSnapshot: ClientSnapshot = {
   screen_share_error: null,
   local_share_encoder: null,
   screen_share_notice: null,
+  watch_parties: [],
+  watch_party_player: null,
 };
 
 export async function getState(): Promise<ClientSnapshot> {
@@ -566,6 +569,44 @@ export async function mediaPlayerStatus(playerId: number): Promise<MediaPlayerSt
 export async function closeMediaPlayer(playerId: number): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>("close_media_player", { playerId });
+}
+
+/** Start (or replace) the watch party of the voice channel we are in. */
+export async function startWatchParty(mediaId: string): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("Tauri runtime required for watch parties");
+  await invoke<void>("start_watch_party", { mediaId });
+}
+
+/** Play / pause / seek the current channel's watch party for everyone. */
+export async function watchPartyControl(action: WatchPartyAction): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("watch_party_control", { action });
+}
+
+/** End the current channel's watch party for everyone. */
+export async function stopWatchParty(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("stop_watch_party");
+}
+
+/** Open (or reuse) the native player that the controller keeps in step with the party. */
+export async function joinWatchParty(
+  maxWidth: number,
+  maxHeight: number,
+  format: "i420" | "rgba"
+): Promise<MediaPlayerInfo> {
+  if (!isTauriRuntime()) throw new Error("Tauri runtime required for watch parties");
+  return invoke<MediaPlayerInfo>("join_watch_party", {
+    maxWidth: Math.round(maxWidth),
+    maxHeight: Math.round(maxHeight),
+    format,
+  });
+}
+
+/** Stop following the party locally (it continues for everyone else). */
+export async function leaveWatchParty(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("leave_watch_party");
 }
 
 /** `mumvid://` endpoint for paced attachment pictures (see `video_protocol.rs`). */

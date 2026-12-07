@@ -909,6 +909,26 @@ impl ServerStore {
         .map_err(|e| ServerError::Store(format!("store_media_stream task failed: {e}")))?
     }
 
+    /// Decrypted metadata of one stored attachment (watch parties validate media with it).
+    pub async fn attachment_meta(
+        &self,
+        media_id: String,
+    ) -> Result<AttachmentMetaDto, ServerError> {
+        if !is_valid_media_id(&media_id) {
+            return Err(ServerError::Store("invalid media_id".into()));
+        }
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            load_attachment_meta_in_tx(&conn, &inner.storage_key, &media_id, None)
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("attachment_meta task failed: {e}")))?
+    }
+
     /// Look up attachment metadata and spawn a blocking chunked AEAD decryptor stream.
     pub async fn open_media_download(
         &self,

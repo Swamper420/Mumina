@@ -19,7 +19,7 @@ use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
     MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
     PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyState,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,6 +27,7 @@ use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::chat::{DownloadedMedia, guess_mime_from_filename};
+use crate::watch_party::{LiveWatchParty, WatchPartyRegistry, WatchPartyView};
 use crate::{ClientError, ClientSettings};
 
 /// Parameters required to establish a headless QUIC session to a Mumina server.
@@ -36,6 +37,8 @@ pub struct ConnectParams {
     pub server_name: String,
     pub password: Option<String>,
     pub tofu_policy: Arc<dyn TofuPolicy>,
+    /// Announce this connection as an automated bot (shown with a BOT badge to everyone).
+    pub is_bot: bool,
 }
 
 /// Asynchronous control-plane, chat, and connection lifecycle events emitted by `ClientSession`.
@@ -78,6 +81,11 @@ pub enum SessionEvent {
     VideoUplinkReport {
         queue_delay_ms: u32,
         watcher_resyncs: u16,
+    },
+    /// A watch party started or changed (already applied to `ClientSession::watch_party`).
+    WatchPartyUpdated(WatchPartyState),
+    WatchPartyEnded {
+        channel_id: ChannelId,
     },
     Disconnected {
         reason: String,
@@ -157,6 +165,7 @@ pub struct ClientSession {
     channels: Arc<RwLock<Vec<ChannelInfo>>>,
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     screen_shares: Arc<RwLock<HashMap<SessionId, ScreenShareInfo>>>,
+    watch_parties: WatchPartyRegistry,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
     chat_tx: mpsc::Sender<ChatFrame>,
@@ -229,30 +238,47 @@ impl ClientSession {
             nickname: settings.nickname.clone(),
             password: params.password,
             signature: signature.to_vec(),
+            is_bot: params.is_bot,
         };
         write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
 
         let Some(auth_reply) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await? else {
             return Err(ClientError::ChannelClosed);
         };
-        let (session_id, is_admin, channels, initial_peers, initial_shares) = match auth_reply {
-            ControlMessage::AuthOk {
-                session_id,
-                is_admin,
-                channels,
-                peers,
-                active_screen_shares,
-            } => (session_id, is_admin, channels, peers, active_screen_shares),
-            ControlMessage::AuthErr { reason } => {
-                conn.close(0u32.into(), b"auth rejected");
-                return Err(ClientError::AuthRejected(reason));
-            }
-            other => {
-                return Err(ClientError::UnexpectedProtocolMessage(format!(
-                    "expected AuthOk or AuthErr, got {other:?}"
-                )));
-            }
-        };
+        let auth_received_at = Instant::now();
+        let (session_id, is_admin, channels, initial_peers, initial_shares, initial_parties) =
+            match auth_reply {
+                ControlMessage::AuthOk {
+                    session_id,
+                    is_admin,
+                    channels,
+                    peers,
+                    active_screen_shares,
+                    active_watch_parties,
+                } => (
+                    session_id,
+                    is_admin,
+                    channels,
+                    peers,
+                    active_screen_shares,
+                    active_watch_parties,
+                ),
+                ControlMessage::AuthErr { reason } => {
+                    conn.close(0u32.into(), b"auth rejected");
+                    return Err(ClientError::AuthRejected(reason));
+                }
+                other => {
+                    return Err(ClientError::UnexpectedProtocolMessage(format!(
+                        "expected AuthOk or AuthErr, got {other:?}"
+                    )));
+                }
+            };
+        let watch_parties = WatchPartyRegistry::new();
+        for party in initial_parties {
+            watch_parties
+                .apply(party, auth_received_at, conn.rtt())
+                .await;
+        }
 
         let mut peer_map = HashMap::new();
         for peer in initial_peers {
@@ -289,6 +315,8 @@ impl ClientSession {
         let reader_channels = Arc::clone(&channels);
         let reader_channel = Arc::clone(&current_channel);
         let reader_pings = Arc::clone(&pending_pings);
+        let reader_parties = watch_parties.clone();
+        let reader_conn = conn.clone();
         let reader_events = event_tx.clone();
         let reader_task = tokio::spawn(async move {
             let reason = loop {
@@ -362,6 +390,22 @@ impl ClientSession {
                             queue_delay_ms,
                             watcher_resyncs,
                         });
+                    }
+                    Ok(Some(ControlMessage::WatchPartyUpdated(party))) => {
+                        let applied = reader_parties
+                            .apply(party.clone(), Instant::now(), reader_conn.rtt())
+                            .await;
+                        if applied {
+                            let _ = reader_events
+                                .send(SessionEvent::WatchPartyUpdated(party))
+                                .await;
+                        }
+                    }
+                    Ok(Some(ControlMessage::WatchPartyEnded { channel_id })) => {
+                        reader_parties.remove(channel_id).await;
+                        let _ = reader_events
+                            .send(SessionEvent::WatchPartyEnded { channel_id })
+                            .await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {
@@ -560,6 +604,7 @@ impl ClientSession {
             channels,
             peers,
             screen_shares,
+            watch_parties,
             current_channel,
             control_tx,
             chat_tx,
@@ -627,6 +672,48 @@ impl ClientSession {
 
     pub async fn current_channel(&self) -> Option<ChannelId> {
         *self.current_channel.read().await
+    }
+
+    /// The running watch party of `channel_id`, anchored to the local clock.
+    pub async fn watch_party(&self, channel_id: ChannelId) -> Option<LiveWatchParty> {
+        self.watch_parties.get(channel_id).await
+    }
+
+    /// All running watch parties (positions valid now).
+    pub async fn watch_parties(&self) -> Vec<WatchPartyView> {
+        self.watch_parties.views().await
+    }
+
+    /// Start (or replace) the watch party of our current voice channel with an uploaded
+    /// audio/video attachment. `duration_ms` lets the server clamp positions when known.
+    pub async fn start_watch_party(
+        &self,
+        media_id: String,
+        duration_ms: Option<u64>,
+    ) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::StartWatchParty {
+            media_id,
+            duration_ms,
+        })
+        .await
+    }
+
+    /// Play / pause / seek the watch party of our current voice channel (for everyone).
+    pub async fn control_watch_party(&self, action: WatchPartyAction) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::WatchPartyControl { action })
+            .await
+    }
+
+    /// End the watch party of our current voice channel for everyone.
+    pub async fn stop_watch_party(&self) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::StopWatchParty).await
+    }
+
+    async fn send_control(&self, msg: ControlMessage) -> Result<(), ClientError> {
+        self.control_tx
+            .send(msg)
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
     }
 
     /// Announce (or re-announce, e.g. after a codec fallback) our screen share. Only the

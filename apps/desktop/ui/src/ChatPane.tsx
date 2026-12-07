@@ -16,6 +16,7 @@ import {
   FileIcon,
   ImageIcon,
   LockIcon,
+  PlayIcon,
   SendIcon,
   SettingsIcon,
   VideoFileIcon,
@@ -74,6 +75,10 @@ interface ChatPaneProps {
   onLoadOlder: (channelId: number, beforeId: number) => Promise<void>;
   onOpenConnect?: () => void;
   onOpenSettings?: () => void;
+  /** Fingerprints of online bots (their messages get a BOT tag). */
+  botFingerprints?: ReadonlySet<string>;
+  /** Start a watch party with an attachment; absent when not in a voice channel. */
+  onWatchTogether?: (mediaId: string) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -163,6 +168,8 @@ export function ChatPane({
   onLoadOlder,
   onOpenConnect,
   onOpenSettings,
+  botFingerprints,
+  onWatchTogether,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState("");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -585,6 +592,11 @@ export function ChatPane({
                         {msg.sender_nickname}
                         {msg.is_own ? " (you)" : ""}
                       </span>
+                      {botFingerprints?.has(msg.sender_pubkey_fingerprint) && (
+                        <span className="peer-tag is-bot mono" data-tooltip="Sent by a bot">
+                          BOT
+                        </span>
+                      )}
                       <span
                         className="chat-time"
                         data-tooltip={
@@ -758,6 +770,17 @@ export function ChatPane({
                                   </div>
                                 )}
                               </div>
+                              {onWatchTogether && isPlayableMedia(att) && (
+                                <button
+                                  type="button"
+                                  className="aero-btn aero-btn-xs"
+                                  data-tooltip="Start a watch party: everyone in your voice channel plays this at the same time"
+                                  onClick={() => onWatchTogether(att.media_id)}
+                                >
+                                  <PlayIcon size={11} />
+                                  <span>Watch together</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="aero-btn aero-btn-xs"

@@ -34,6 +34,7 @@ import {
   setMute,
   setPeerVolume,
   startScreenShare,
+  startWatchParty,
   stopScreenShare,
   subscribeChatDeleted,
   subscribeChatError,
@@ -50,6 +51,7 @@ import { ScreenSharePane } from "./ScreenSharePane";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { TitleBar } from "./TitleBar";
 import { TooltipLayer } from "./TooltipLayer";
+import { WatchPartyWindow } from "./WatchPartyWindow";
 import type {
   ChatMessageView,
   ClientSettings,
@@ -578,6 +580,19 @@ export function App() {
     snapshot?.channels[0] ??
     null;
 
+  const botFingerprints = new Set(
+    (snapshot?.peers ?? []).filter((p) => p.is_bot).map((p) => p.pubkey_fingerprint)
+  );
+  const currentParty =
+    isConnected && snapshot?.current_channel_id != null
+      ? snapshot.watch_parties.find((p) => p.channel_id === snapshot.current_channel_id) ?? null
+      : null;
+
+  const handleWatchTogether = (mediaId: string) => {
+    setError(null);
+    startWatchParty(mediaId).catch((err: unknown) => setError(String(err)));
+  };
+
   useEffect(() => {
     if (!isConnected) {
       loadedChannelsRef.current.clear();
@@ -1043,6 +1058,17 @@ export function App() {
                             {peersInChannel.length}
                           </span>
                         )}
+                        {snapshot.watch_parties.some((p) => p.channel_id === ch.id) && (
+                          <span
+                            className="channel-party-badge mono"
+                            data-tooltip={`Watch party: ${
+                              snapshot.watch_parties.find((p) => p.channel_id === ch.id)?.media
+                                .filename ?? ""
+                            }\nJoin the channel to watch along`}
+                          >
+                            PARTY
+                          </span>
+                        )}
                         {unread > 0 && (
                           <span
                             className="unread-badge"
@@ -1125,6 +1151,14 @@ export function App() {
                                     data-tooltip="You are broadcasting your screen to this channel"
                                   >
                                     LIVE
+                                  </span>
+                                )}
+                                {peer.is_bot && (
+                                  <span
+                                    className="peer-tag is-bot"
+                                    data-tooltip="Automated bot (mumina-bot)"
+                                  >
+                                    BOT
                                   </span>
                                 )}
                                 {peer.is_admin && (
@@ -1220,6 +1254,14 @@ export function App() {
                             {isSelf ? " (you)" : ""}
                           </span>
                           <span className="peer-badges mono">
+                            {peer.is_bot && (
+                              <span
+                                className="peer-tag is-bot"
+                                data-tooltip="Automated bot (mumina-bot)"
+                              >
+                                BOT
+                              </span>
+                            )}
                             {peer.is_admin && (
                               <span
                                 className="peer-tag is-admin"
@@ -1463,10 +1505,25 @@ export function App() {
               onLoadOlder={handleLoadOlder}
               onOpenConnect={snapshot ? () => setConnectOpen(true) : undefined}
               onOpenSettings={snapshot ? () => openSettingsTab("audio_basic") : undefined}
+              botFingerprints={botFingerprints}
+              onWatchTogether={
+                isConnected && snapshot?.current_channel_id != null
+                  ? handleWatchTogether
+                  : undefined
+              }
             />
           )}
         </div>
       </main>
+
+      {currentParty && snapshot && (
+        <WatchPartyWindow
+          party={currentParty}
+          peers={snapshot.peers}
+          localSessionId={snapshot.session_id}
+          onError={(msg) => setError(msg)}
+        />
+      )}
 
       {contextMenu && snapshot && isConnected && (
         <ContextMenu

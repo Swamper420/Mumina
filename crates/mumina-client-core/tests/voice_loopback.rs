@@ -83,6 +83,7 @@ async fn two_client_quic_sfu_voice_loopback() {
             server_name: "localhost".to_string(),
             password: Some(password.to_string()),
             tofu_policy: bad_tofu,
+            is_bot: false,
         })
         .await;
     assert!(matches!(bad_tofu_res, Err(ClientError::Net(_))));
@@ -97,6 +98,7 @@ async fn two_client_quic_sfu_voice_loopback() {
             server_name: "localhost".to_string(),
             password: Some("wrong-password".to_string()),
             tofu_policy: Arc::clone(&good_tofu) as _,
+            is_bot: false,
         })
         .await;
     assert!(matches!(bad_pw_res, Err(ClientError::AuthRejected(_))));
@@ -108,6 +110,7 @@ async fn two_client_quic_sfu_voice_loopback() {
             server_name: "localhost".to_string(),
             password: Some(password.to_string()),
             tofu_policy: Arc::clone(&good_tofu) as _,
+            is_bot: false,
         })
         .await
         .expect("alice connect");
@@ -117,6 +120,7 @@ async fn two_client_quic_sfu_voice_loopback() {
             server_name: "localhost".to_string(),
             password: Some(password.to_string()),
             tofu_policy: good_tofu,
+            is_bot: false,
         })
         .await
         .expect("bob connect");

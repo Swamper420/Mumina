@@ -6,8 +6,12 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-/// Current Mumina wire protocol version.
-pub const PROTOCOL_VERSION: u8 = 2;
+mod watch_party;
+
+pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
+
+/// Current Mumina wire protocol version (v3: bots + watch parties).
+pub const PROTOCOL_VERSION: u8 = 3;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -525,6 +529,9 @@ pub struct PeerInfo {
     pub is_admin: bool,
     #[serde(default)]
     pub screen_sharing: bool,
+    /// Automated client (announced by the client at auth, shown with a BOT badge).
+    #[serde(default)]
+    pub is_bot: bool,
 }
 
 /// Control messages exchanged on `StreamKind::Control`.
@@ -541,6 +548,9 @@ pub enum ControlMessage {
         nickname: String,
         password: Option<String>,
         signature: Vec<u8>,
+        /// This client is an automated bot (`mumina-bot`), not a person.
+        #[serde(default)]
+        is_bot: bool,
     },
     AuthOk {
         session_id: SessionId,
@@ -549,6 +559,8 @@ pub enum ControlMessage {
         peers: Vec<PeerInfo>,
         #[serde(default)]
         active_screen_shares: Vec<ScreenShareInfo>,
+        #[serde(default)]
+        active_watch_parties: Vec<WatchPartyState>,
     },
     AuthErr {
         reason: String,
@@ -621,6 +633,25 @@ pub enum ControlMessage {
         channel_id: ChannelId,
     },
     RequestVideoKeyframe,
+    /// Start (or replace) the watch party of the sender's current voice channel with a chat
+    /// attachment. `duration_ms` is informational (the server never decodes media).
+    StartWatchParty {
+        media_id: String,
+        #[serde(default)]
+        duration_ms: Option<u64>,
+    },
+    /// Play / pause / seek the watch party of the sender's current voice channel.
+    WatchPartyControl {
+        action: WatchPartyAction,
+    },
+    /// End the watch party of the sender's current voice channel for everyone.
+    StopWatchParty,
+    /// Server -> all: a party started or changed (position is valid at send time).
+    WatchPartyUpdated(WatchPartyState),
+    /// Server -> all: the party in `channel_id` ended.
+    WatchPartyEnded {
+        channel_id: ChannelId,
+    },
     PeerJoined(PeerInfo),
     PeerUpdated(PeerInfo),
     PeerLeft {
@@ -1015,6 +1046,75 @@ mod tests {
         let decoded = VideoFrame::decode(h264.encode().expect("encode h264")).expect("decode");
         assert_eq!(decoded.codec, VideoCodec::H264);
         assert_eq!(VideoCodec::try_from(3).expect("codec 3"), VideoCodec::H264);
+    }
+
+    #[test]
+    fn bot_and_watch_party_control_messages_round_trip() {
+        let party = WatchPartyState {
+            channel_id: 2,
+            host_session_id: 4,
+            host_nickname: "PartyBot".to_string(),
+            media: AttachmentMetaDto {
+                media_id: "0123456789abcdef0123456789abcdef".to_string(),
+                filename: "movie.mp4".to_string(),
+                mime_type: "video/mp4".to_string(),
+                byte_len: 4096,
+            },
+            duration_ms: Some(90_000),
+            playing: true,
+            position_ms: 1_234,
+            revision: 7,
+            changed_by: 5,
+        };
+        let peer = PeerInfo {
+            session_id: 4,
+            pubkey: [1u8; 32],
+            nickname: "PartyBot".to_string(),
+            channel_id: Some(2),
+            self_muted: false,
+            self_deafened: false,
+            server_muted: false,
+            is_admin: false,
+            screen_sharing: false,
+            is_bot: true,
+        };
+        let msgs = [
+            ControlMessage::ClientAuth {
+                pubkey: [1u8; 32],
+                nickname: "PartyBot".to_string(),
+                password: None,
+                signature: vec![9; 64],
+                is_bot: true,
+            },
+            ControlMessage::AuthOk {
+                session_id: 4,
+                is_admin: false,
+                channels: Vec::new(),
+                peers: vec![peer.clone()],
+                active_screen_shares: Vec::new(),
+                active_watch_parties: vec![party.clone()],
+            },
+            ControlMessage::PeerJoined(peer),
+            ControlMessage::StartWatchParty {
+                media_id: party.media.media_id.clone(),
+                duration_ms: Some(90_000),
+            },
+            ControlMessage::WatchPartyControl {
+                action: WatchPartyAction::Seek { position_ms: 5_000 },
+            },
+            ControlMessage::WatchPartyControl {
+                action: WatchPartyAction::Pause,
+            },
+            ControlMessage::StopWatchParty,
+            ControlMessage::WatchPartyUpdated(party),
+            ControlMessage::WatchPartyEnded { channel_id: 2 },
+        ];
+        for msg in msgs {
+            let encoded = encode_cbor_frame(&msg).expect("encode bot/party msg");
+            let decoded: ControlMessage =
+                decode_cbor_payload(&encoded[4..]).expect("decode bot/party msg");
+            assert_eq!(decoded, msg);
+        }
     }
 
     #[test]

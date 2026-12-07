@@ -44,9 +44,12 @@ use crate::{ClientEngine, ClientError, ConnectionState};
 mod media_playback;
 mod model_install;
 mod screen_share;
+mod watch_party;
 
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
+use watch_party::PartyPlayer;
+pub use watch_party::WatchPartyPlayerView;
 
 use crate::video::{VideoSinkHub, VideoStreamTelemetry};
 
@@ -66,6 +69,8 @@ pub struct PeerView {
     pub local_muted: bool,
     #[serde(default)]
     pub screen_sharing: bool,
+    #[serde(default)]
+    pub is_bot: bool,
 }
 
 /// Complete client state snapshot pushed to the desktop UI or headless test harness.
@@ -109,6 +114,12 @@ pub struct ClientSnapshot {
     pub local_video_preview: bool,
     #[serde(default)]
     pub screen_share_error: Option<String>,
+    /// Running watch parties in every channel (positions valid when the snapshot was built).
+    #[serde(default)]
+    pub watch_parties: Vec<crate::watch_party::WatchPartyView>,
+    /// Our local player following the current channel's party, when joined.
+    #[serde(default)]
+    pub watch_party_player: Option<WatchPartyPlayerView>,
 }
 
 /// Where an automatic DPDFNet model install is sourcing its weights from.
@@ -377,6 +388,7 @@ struct ControllerState {
     screen_share_error: Option<String>,
     screen_share_notice: Option<String>,
     video_hub: Arc<VideoSinkHub>,
+    party_player: Option<PartyPlayer>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -387,8 +399,10 @@ impl ControllerState {
         }
     }
 
-    /// Forget every watched stream (disconnect / reconnect / session loss).
+    /// Forget every watched stream and the watch-party player (disconnect / reconnect / session
+    /// loss).
     fn reset_video_receive(&mut self) {
+        self.leave_watch_party();
         self.watching.clear();
         self.video_hub.close_all();
         self.video_hub.set_session(None);
@@ -440,6 +454,10 @@ impl ControllerState {
                 ),
                 None => (None, None, None, Vec::new(), Vec::new(), Vec::new()),
             };
+        let watch_parties = match &self.session {
+            Some(sess) => sess.watch_parties().await,
+            None => Vec::new(),
+        };
 
         let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
         let peers = raw_peers
@@ -512,6 +530,8 @@ impl ControllerState {
             screen_share_notice: self.screen_share_notice.clone(),
             local_video_preview: self.local_video_preview,
             screen_share_error: self.screen_share_error.clone(),
+            watch_parties,
+            watch_party_player: self.party_player.as_ref().map(PartyPlayer::view),
         }
     }
 }
@@ -542,6 +562,7 @@ fn to_peer_view(
         local_volume_pct: ov.volume_pct,
         local_muted: ov.muted,
         screen_sharing: peer.screen_sharing,
+        is_bot: peer.is_bot,
     }
 }
 
@@ -619,6 +640,7 @@ impl ClientController {
             screen_share_error: None,
             screen_share_notice: None,
             video_hub: Arc::clone(&video_hub),
+            party_player: None,
             tasks: Vec::new(),
         };
 
@@ -1579,6 +1601,7 @@ impl ClientController {
                         let prev_channel = guard.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
                         guard.current_channel_id = next_channel;
+                        guard.drop_party_player_outside(next_channel);
                         if prev_channel.is_some() && next_channel.is_none() {
                             if let Some(target) = &mut guard.reconnect_target {
                                 target.last_channel_id = None;
@@ -1613,6 +1636,25 @@ impl ClientController {
                         let mut guard = state_ctrl.write().await;
                         if guard.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
+                        }
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::WatchPartyUpdated(_) => {
+                        let guard = state_ctrl.read().await;
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::WatchPartyEnded { channel_id } => {
+                        let mut guard = state_ctrl.write().await;
+                        if guard
+                            .party_player
+                            .as_ref()
+                            .is_some_and(|p| p.channel_id() == channel_id)
+                        {
+                            guard.leave_watch_party();
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -2033,6 +2075,7 @@ async fn connect_resolved_addrs(
                 server_name: host.to_string(),
                 password: password.clone(),
                 tofu_policy: Arc::clone(&policy) as _,
+                is_bot: false,
             },
         );
 

@@ -8,6 +8,7 @@ members = [
     "crates/mumina-net",
     "crates/mumina-server",
     "crates/mumina-client-core",
+    "crates/mumina-bot",
     "apps/desktop/src-tauri",
 ]
 

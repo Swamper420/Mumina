@@ -114,6 +114,19 @@ docker run -d --name mumina-server --restart unless-stopped \
 
 ---
 
+## 6.1 Bots & Watch Parties (optional)
+
+- **Allowed by default.** The server accepts bots unless `allow_bots = false` is set in
+  `mumina-server.toml`. Bots count towards `max_users`.
+- **Party file size.** Watch parties play chat attachments, so raise `max_upload_bytes` (and
+  `max_media_storage_bytes`) if people or bots should share full-length films.
+- **Running the party bot.** Extract `mumina-bot-linux-x86_64.tar.gz` to `/opt/mumina-bot`. Put
+  `MUMINA_BOT_PASSWORD=...` in `/etc/mumina-bot.env`, set the invite URI in
+  [`deploy/mumina-bot.service`](../deploy/mumina-bot.service), then enable it with systemd.
+- **More.** See [BOTS.md](BOTS.md) for commands, options and the Rust SDK.
+
+---
+
 ## 7. Building Desktop Client Installers
 
 Install frontend dependencies once:

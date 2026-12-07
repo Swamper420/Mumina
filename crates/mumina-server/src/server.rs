@@ -26,6 +26,7 @@ use crate::config::{ServerConfig, ServerError};
 use crate::state::{ServerState, WatchSubscription};
 use crate::store::ServerStore;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
+use crate::watch_party::{broadcast_parties_ended, handle_watch_party_message};
 
 /// Running QUIC SFU server handle.
 pub struct MuminaServer {
@@ -169,6 +170,7 @@ async fn handle_connection(
         nickname,
         password,
         signature,
+        is_bot,
     } = auth_msg
     else {
         reject_auth(
@@ -190,6 +192,16 @@ async fn handle_connection(
         return Ok(());
     }
 
+    if is_bot && !config.allow_bots {
+        reject_auth(
+            &conn,
+            &mut ctrl_send,
+            "this server does not accept bots".to_string(),
+        )
+        .await?;
+        return Ok(());
+    }
+
     let provided_pw = password.unwrap_or_default();
     let expected_hash = config.server_password_hash.clone();
     let pw_ok = tokio::task::spawn_blocking(move || verify_password(&provided_pw, &expected_hash))
@@ -206,7 +218,7 @@ async fn handle_connection(
     let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
     let reg = {
         let mut guard = state.write().await;
-        guard.register_session(pubkey, nickname, conn.clone(), control_tx.clone())
+        guard.register_session(pubkey, nickname, is_bot, conn.clone(), control_tx.clone())
     };
 
     let reg = match reg {
@@ -227,7 +239,7 @@ async fn handle_connection(
     {
         warn!(session_id, error = %err, "failed to persist known_peer record");
     }
-    info!(session_id, nickname = %peer_nickname, %remote, "Peer authenticated");
+    info!(session_id, nickname = %peer_nickname, is_bot, %remote, "Peer authenticated");
 
     write_cbor_frame(
         &mut ctrl_send,
@@ -237,6 +249,7 @@ async fn handle_connection(
             channels: reg.channels,
             peers: reg.all_peers,
             active_screen_shares: reg.active_screen_shares,
+            active_watch_parties: reg.active_watch_parties,
         },
     )
     .await?;
@@ -356,6 +369,7 @@ async fn handle_connection(
                     }
                     broadcast_control(&upd.control_targets, ControlMessage::PeerUpdated(upd.peer))
                         .await;
+                    broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
                 }
             }
             ControlMessage::CreateChannel { name, description } => {
@@ -433,6 +447,8 @@ async fn handle_connection(
                             )
                             .await;
                         }
+                        broadcast_parties_ended(&removed.control_targets, &removed.ended_parties)
+                            .await;
                         for peer in removed.evicted {
                             broadcast_control(
                                 &removed.control_targets,
@@ -577,6 +593,11 @@ async fn handle_connection(
                     spawn_watcher_stream(sub);
                 }
             }
+            ControlMessage::StartWatchParty { .. }
+            | ControlMessage::WatchPartyControl { .. }
+            | ControlMessage::StopWatchParty => {
+                handle_watch_party_message(&msg, session_id, &state, &store, &control_tx).await;
+            }
             ControlMessage::Ping { nonce } => {
                 if control_tx
                     .send(ControlMessage::Pong { nonce })
@@ -628,6 +649,7 @@ async fn handle_connection(
             ControlMessage::PeerLeft { session_id },
         )
         .await;
+        broadcast_parties_ended(&removal.control_targets, &removal.ended_parties).await;
     }
     conn.close(0u32.into(), b"session ended");
     info!(session_id, "Peer disconnected");
@@ -645,7 +667,10 @@ async fn reject_auth(
     Ok(())
 }
 
-async fn broadcast_control(targets: &[mpsc::Sender<ControlMessage>], msg: ControlMessage) {
+pub(crate) async fn broadcast_control(
+    targets: &[mpsc::Sender<ControlMessage>],
+    msg: ControlMessage,
+) {
     for tx in targets {
         let _ = tx.send(msg.clone()).await;
     }

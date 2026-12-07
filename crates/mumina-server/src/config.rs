@@ -43,6 +43,13 @@ pub struct ServerConfig {
     pub admin_pubkeys: Vec<String>,
     pub tls_cert_path: Option<PathBuf>,
     pub tls_key_path: Option<PathBuf>,
+    /// Accept automated clients (`mumina-bot`). Bots count towards `max_users`.
+    #[serde(default = "default_allow_bots")]
+    pub allow_bots: bool,
+}
+
+const fn default_allow_bots() -> bool {
+    true
 }
 
 impl ServerConfig {
@@ -59,6 +66,7 @@ impl ServerConfig {
             admin_pubkeys: Vec::new(),
             tls_cert_path: None,
             tls_key_path: None,
+            allow_bots: true,
         }
     }
 

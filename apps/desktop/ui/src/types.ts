@@ -178,6 +178,8 @@ export interface PeerView {
   local_volume_pct: number;
   local_muted: boolean;
   screen_sharing: boolean;
+  /** Automated client (mumina-bot); shown with a BOT badge. */
+  is_bot: boolean;
 }
 
 export interface ScreenSource {
@@ -271,7 +273,35 @@ export interface ClientSnapshot {
   screen_share_error: string | null;
   local_share_encoder: EncoderInfo | null;
   screen_share_notice: string | null;
+  /** Running watch parties in every channel. */
+  watch_parties: WatchPartyView[];
+  /** Our local player following the current channel's party, when joined. */
+  watch_party_player: WatchPartyPlayerView | null;
 }
+
+/** One channel's synchronized attachment playback (position valid at snapshot time). */
+export interface WatchPartyView {
+  channel_id: number;
+  host_session_id: number;
+  host_nickname: string;
+  media: AttachmentMetaDto;
+  duration_ms: number | null;
+  playing: boolean;
+  position_ms: number;
+  revision: number;
+  changed_by: number;
+}
+
+export interface WatchPartyPlayerView {
+  channel_id: number;
+  media_id: string;
+  player: MediaPlayerInfo;
+}
+
+export type WatchPartyAction =
+  | { action: "play" }
+  | { action: "pause" }
+  | { action: "seek"; position_ms: number };
 
 export interface ConnectRequest {
   host: string;

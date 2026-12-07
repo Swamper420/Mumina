@@ -61,6 +61,7 @@ crates/
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
+  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties. NO tauri.
 apps/
   desktop/
     src-tauri/          Thin Tauri v2 bridge (IPC commands/events, tray, window). NO business logic.
@@ -202,5 +203,14 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Native chat attachment player: FFmpeg demux/decode from memory (`mumina-video::media`, `csrc/mumina_media.cpp`) and an RT-safe `cpal` output (`mumina-audio::media_output`) as the A/V master clock. A paced decode thread (`mumina-client-core::media_player`) serves `mumvid://localhost/media`, drawn by the WebGL2 I420 renderer. The WebView `<video>` is a fallback only. Release bundles add libavformat. See `docs/adr/0003-native-attachment-playback.md`.
   - Simplified Connect dialog: a single address/invite box, a saved-server list, and advanced fields under "More options".
   - Minimal welcome card ("Rustingly fast voicecoms.").
+- **Bots & watch parties (protocol v3, unreleased):**
+  - `is_bot` auth flag with BOT badges, and `allow_bots` in the server config.
+  - New `mumina-bot` crate: SDK + party-bot CLI with chat commands, TOFU `known_servers.txt` and reconnect. It hears decoded per-speaker PCM, speaks paced Opus, and plays WAV, or other formats via FFmpeg.
+  - Media-blind per-channel watch-party clocks on the server.
+  - Monotonic-clock `WatchPartyRegistry` + `plan_watch_party_sync` drift correction for the controller's native party player.
+  - Tauri `start/stop/join/leave_watch_party` + `watch_party_control`.
+  - Zero-animation floating `WatchPartyWindow`, PARTY and BOT badges, and a "Watch together" action on chat attachments.
+  - Release CI packages `mumina-bot-linux-x86_64.tar.gz` with pinned FFmpeg.
+  - See `docs/BOTS.md` and `docs/adr/0004-bots-and-watch-parties.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

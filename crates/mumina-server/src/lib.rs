@@ -7,6 +7,7 @@ pub mod server;
 pub mod state;
 pub mod store;
 pub mod video_relay;
+pub mod watch_party;
 
 pub use config::{ServerConfig, ServerError, init_data_dir, load_cert_and_key};
 pub use server::MuminaServer;

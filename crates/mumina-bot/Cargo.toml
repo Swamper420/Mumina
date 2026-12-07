@@ -1,0 +1,30 @@
+[package]
+name = "mumina-bot"
+description = "Headless Mumina bot SDK and CLI: hear and speak in voice channels, read and send chat, host synchronized watch parties."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mumina-bot"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+mumina-audio.workspace = true
+mumina-client-core.workspace = true
+mumina-crypto.workspace = true
+mumina-net.workspace = true
+mumina-protocol.workspace = true
+mumina-video.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+mumina-server = { path = "../mumina-server" }

@@ -1,0 +1,59 @@
+//! Headless Mumina bot SDK.
+//!
+//! A bot is an ordinary authenticated Mumina client that announces itself as a bot (everyone sees
+//! a BOT badge). It can:
+//! - **hear**: receive every voice packet of its channel decoded to 48 kHz mono PCM, per speaker
+//!   ([`BotEvent::Voice`] / [`BotEvent::VoiceEnded`]);
+//! - **speak**: queue 48 kHz mono PCM (or an audio file) that is Opus-encoded and sent in real
+//!   time ([`Bot::speak`], [`Bot::play_audio_file`]);
+//! - **chat**: read live messages and history, send messages and attachments;
+//! - **host watch parties**: upload a video and start a synchronized party that plays for
+//!   everyone in the channel at the same time ([`Bot::host_watch_party`]), then play / pause /
+//!   seek / stop it.
+//!
+//! Opus decoding and encoding run on dedicated OS threads (never Tokio workers), as everywhere
+//! else in Mumina. The bot has no audio devices; it never touches `cpal`.
+
+pub mod audio_file;
+mod bot;
+pub mod commands;
+mod config;
+mod voice;
+
+use thiserror::Error;
+
+pub use bot::{Bot, BotEvent, VoiceChunk};
+pub use config::{BotConfig, KnownServers, ServerTarget};
+pub use mumina_client_core::WatchPartyView;
+pub use mumina_protocol::{
+    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo, SessionId,
+    WatchPartyAction, WatchPartyState,
+};
+
+/// Sample rate of all PCM the bot hears and speaks.
+pub const BOT_SAMPLE_RATE_HZ: u32 = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
+
+#[derive(Debug, Error)]
+pub enum BotError {
+    #[error(transparent)]
+    Client(#[from] mumina_client_core::ClientError),
+    #[error("crypto error: {0}")]
+    Crypto(#[from] mumina_crypto::CryptoError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("audio error: {0}")]
+    Audio(String),
+    #[error("configuration error: {0}")]
+    Config(String),
+    #[error(
+        "the server's certificate fingerprint is unknown ({observed}); pass it with --fingerprint \
+         or an invite URI, or allow --trust-on-first-use"
+    )]
+    UnknownFingerprint { observed: String },
+    #[error("server certificate mismatch: pinned {expected}, server presented {actual}")]
+    FingerprintMismatch { expected: String, actual: String },
+    #[error("the bot is not in a voice channel")]
+    NotInChannel,
+    #[error("background task failed: {0}")]
+    Task(String),
+}

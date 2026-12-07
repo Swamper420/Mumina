@@ -2661,6 +2661,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mumina-bot"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "mumina-audio",
+ "mumina-client-core",
+ "mumina-crypto",
+ "mumina-net",
+ "mumina-protocol",
+ "mumina-server",
+ "mumina-video",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "mumina-client-core"
 version = "0.1.0"
 dependencies = [

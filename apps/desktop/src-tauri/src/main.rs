@@ -18,7 +18,7 @@ use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
     ConnectRequest, ConnectResult, ControllerEvent, DecodedPixelFormat, DiagnosticBundleInfo,
     MediaPlayerCommand, MediaPlayerInfo, MediaPlayerStatus, ModelInstallStatus, ParsedInviteUri,
-    SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus,
+    SavedMediaInfo, ScreenSource, VadCalibrationResult, VideoCodecStatus, WatchPartyAction,
     parse_invite_uri as core_parse_invite_uri,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
@@ -507,6 +507,62 @@ fn close_media_player(state: State<'_, AppState>, player_id: u32) {
 }
 
 #[tauri::command]
+async fn start_watch_party(state: State<'_, AppState>, media_id: String) -> Result<(), String> {
+    state
+        .controller
+        .start_watch_party(media_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn watch_party_control(
+    state: State<'_, AppState>,
+    action: WatchPartyAction,
+) -> Result<(), String> {
+    state
+        .controller
+        .watch_party_control(action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stop_watch_party(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .controller
+        .stop_watch_party()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Open (or return) the local player that follows the current channel's watch party.
+#[tauri::command]
+async fn join_watch_party(
+    state: State<'_, AppState>,
+    max_width: u16,
+    max_height: u16,
+    format: PictureFormatDto,
+) -> Result<MediaPlayerInfo, String> {
+    let format = match format {
+        PictureFormatDto::I420 => DecodedPixelFormat::I420,
+        PictureFormatDto::Rgba => DecodedPixelFormat::Rgba,
+    };
+    state
+        .controller
+        .join_watch_party(max_width, max_height, format)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stop following the party locally (it keeps playing for everyone else).
+#[tauri::command]
+async fn leave_watch_party(state: State<'_, AppState>) -> Result<(), String> {
+    state.controller.leave_watch_party().await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn save_media_to_downloads(
     state: State<'_, AppState>,
     media_id: String,
@@ -709,6 +765,11 @@ fn main() {
             media_player_control,
             media_player_status,
             close_media_player,
+            start_watch_party,
+            watch_party_control,
+            stop_watch_party,
+            join_watch_party,
+            leave_watch_party,
             save_media_to_downloads,
             export_identity_key,
             import_identity_key,

@@ -15,7 +15,7 @@ import { I420GlRenderer, drawRgba } from "./yuvRenderer";
 const INLINE_WIDTH_PX = 480;
 const STATUS_POLL_MS = 250;
 
-function formatTime(ms: number | null | undefined): string {
+export function formatTime(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "--:--";
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);

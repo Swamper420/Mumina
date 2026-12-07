@@ -1,0 +1,38 @@
+[Unit]
+Description=Mumina party bot (voice, chat & watch parties)
+After=network-online.target mumina-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mumina-bot
+Group=mumina-bot
+StateDirectory=mumina-bot
+WorkingDirectory=/var/lib/mumina-bot
+# Keep the server password out of the command line (and out of `ps`):
+#   /etc/mumina-bot.env  ->  MUMINA_BOT_PASSWORD=<shared server password>
+EnvironmentFile=-/etc/mumina-bot.env
+# Pin the server certificate with the invite URI printed by `mumina-server init`.
+ExecStart=/opt/mumina-bot/mumina-bot \
+  --server "mumina://127.0.0.1:7474#sha256:REPLACE_WITH_SERVER_FINGERPRINT" \
+  --nickname PartyBot \
+  --data-dir /var/lib/mumina-bot \
+  --media-dir /var/lib/mumina-bot/media
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/mumina-bot
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

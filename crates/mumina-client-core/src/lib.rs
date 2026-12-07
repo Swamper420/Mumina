@@ -13,6 +13,7 @@ pub mod session;
 pub mod settings;
 pub mod vad_calibration;
 pub mod video;
+pub mod watch_party;
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +39,9 @@ pub use media_player::{
     MediaPlayerStatus,
 };
 pub use models::{ModelInstallStatus, ModelManager};
-pub use mumina_protocol::{AttachmentMetaDto, ScreenShareInfo, VideoCodec};
+pub use mumina_protocol::{
+    AttachmentMetaDto, ScreenShareInfo, VideoCodec, WatchPartyAction, WatchPartyState,
+};
 pub use mumina_video::{
     CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,
     ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer, media_playback_status,
@@ -56,6 +59,10 @@ pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,
 };
 pub use video::{VideoPull, VideoPullMode, VideoSinkHub, VideoStreamTelemetry};
+pub use watch_party::{
+    LiveWatchParty, WATCH_PARTY_DRIFT_TOLERANCE_MS, WatchPartyRegistry, WatchPartyView,
+    plan_watch_party_sync,
+};
 
 #[derive(Debug, Error)]
 pub enum ClientError {

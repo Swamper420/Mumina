@@ -54,7 +54,8 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/tauri)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
-│   └── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
+│   ├── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
+│   └── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties (see docs/BOTS.md)
 ├── apps/
 │   └── desktop/
 │       ├── src-tauri/             # Thin Tauri v2 adapter (IPC commands/events, tray icon, window management)
@@ -84,7 +85,9 @@ mumina-audio  │  mumina-video  │  mumina-net
 mumina-client-core ───┘        │ │              mumina-server
 (audio, video, net, crypto,    │ │              (net, crypto, protocol,
  protocol, hotkeys) ───────────┘ │               rusqlite, clap, toml)
-       ▲
+       ▲                ▲
+       │                │
+       │          mumina-bot (headless bot SDK + CLI: client-core, audio, video)
        │
 apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
 ```
@@ -131,6 +134,24 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
   - The server reports presenter uplink queueing (`VideoUplinkReport`) for delay-based adaptive bitrate.
   - A lagging viewer can ask for a fresh watcher stream (`ResyncScreenShare`). Replaced streams are reset with `VIDEO_STREAM_RESTART_CODE`.
   - Video streams run at QUIC priority -1, below chat and voice. See ADR 0002.
+
+### 4.4 Bots & Watch Parties (protocol v3, see `docs/adr/0004-bots-and-watch-parties.md`)
+- **Bots:**
+  - `ClientAuth { is_bot }` marks automated clients. The server copies the flag into `PeerInfo.is_bot`, and every client renders a BOT badge.
+  - Bots authenticate exactly like people (Ed25519 + server password) and count towards `max_users`.
+  - `allow_bots = false` in `mumina-server.toml` rejects them at auth.
+- **Watch parties:**
+  - Each voice channel has at most one party: a stored `audio/*` or `video/*` chat attachment that everyone in the channel plays in step.
+  - Client → server messages act on the sender's current channel: `StartWatchParty { media_id, duration_ms }` (start or replace), `WatchPartyControl { Play | Pause | Seek }` and `StopWatchParty`. Anyone in the channel may send them.
+  - Server → all: `WatchPartyUpdated(WatchPartyState)` and `WatchPartyEnded { channel_id }`. `AuthOk.active_watch_parties` carries the running parties.
+- **Server clock (media-blind):**
+  - Per party, the server stores `(playing, anchor_position_ms, anchor: Instant)` and a server-wide monotonic `revision`.
+  - Every `WatchPartyState` it sends has `position_ms` extrapolated to the moment of sending, clamped to the host-announced `duration_ms` when known.
+  - A party ends when it is stopped, when its channel is deleted, or when the channel empties.
+- **Client sync (`mumina-client-core::watch_party`):**
+  - `WatchPartyRegistry` anchors each state at `received_at - rtt/2` on the local monotonic clock and ignores stale revisions. No wall-clock comparison is involved.
+  - The controller's party player (`join_watch_party`) is a `MediaPlayerHub` player (§6.1) opened paused.
+  - A 200 ms task applies `plan_watch_party_sync`: it matches play/pause, and seeks when drift exceeds 400 ms, with a 2 s post-seek cooldown that a new revision bypasses.
 
 ---
 
@@ -233,6 +254,12 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
   - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
 
+### 6.5 Bot Voice I/O (`mumina-bot`)
+- **No audio devices:** bots have none, so `cpal` is never opened.
+- **Hearing:** incoming voice datagrams go to a dedicated `mumina-bot-voice-rx` OS thread. It keeps one Opus decoder per speaker, decodes in arrival order (late or duplicate packets are dropped) and emits `BotEvent::Voice` (48 kHz mono PCM) and `BotEvent::VoiceEnded`.
+- **Speaking:** PCM queued with `Bot::speak` is encoded on `mumina-bot-voice-tx` and paced against a deadline clock (20 ms frames, DTX off, end-of-stream on the last frame).
+- **Audio files:** WAV is parsed in pure Rust. Other formats are decoded through the runtime-loaded FFmpeg `MediaDecoder`.
+
 ### 6.1 Chat Attachment Playback (native, see `docs/adr/0003-native-attachment-playback.md`)
 
 The WebView's own `<video>` depends on OS codecs (GStreamer plugins on Linux, often missing inside the AppImage). Attachments are therefore played with the FFmpeg libraries Mumina already bundles:
@@ -280,6 +307,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–200% + local mute + reset + copy fingerprint, and self audio toggles).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
+  - Floating **watch party window** (bots & watch parties, §4.4): when the current voice channel has a party, a small draggable Aero window shows the controller-synced native player. Its play, pause and seek controls drive the party for everyone; volume and "Leave" are local. A collapsed "Join" pill remains after leaving. Channels with a party show a PARTY badge, playable chat attachments offer **Watch together**, and bot peers and bot chat messages carry a BOT badge.
   - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1; the WebView `<video>` element is only a fallback when FFmpeg is unavailable), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode
@@ -342,4 +370,5 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
 5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
 6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
+8. **Post-roadmap — Bots & Watch Parties** (protocol v3, `docs/adr/0004-bots-and-watch-parties.md`, `docs/BOTS.md`): `mumina-bot` SDK + CLI (hear / speak / chat / host parties), server-side media-blind party clocks, monotonic-clock client sync with drift correction, floating watch-party window.
 7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.

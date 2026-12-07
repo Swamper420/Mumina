@@ -159,6 +159,60 @@ jobs:
           name: mumina-server-linux-${{ matrix.arch }}
           path: mumina-server-linux-${{ matrix.arch }}.tar.gz
 
+  package-bot-linux:
+    name: Package Linux Bot (x86_64)
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install audio codec build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libopus-dev cmake pkg-config patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bot-x86_64
+
+      - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the bot's media decoding
+        run: |
+          curl -sSfL -o ffmpeg.tar.xz \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
+          echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          rm ffmpeg.tar.xz
+          echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+
+      - name: Build mumina-bot release binary
+        run: cargo build --release -p mumina-bot
+
+      - name: Bundle bot tarball
+        run: |
+          mkdir -p dist/mumina-bot/ffmpeg dist/mumina-bot/deploy
+          cp target/release/mumina-bot dist/mumina-bot/
+          for b in avcodec avutil swscale swresample avformat; do
+            f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
+            cp -L "$f" dist/mumina-bot/ffmpeg/
+          done
+          for f in dist/mumina-bot/ffmpeg/lib*.so.*; do
+            patchelf --set-rpath '$ORIGIN' "$f"
+          done
+          cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" dist/mumina-bot/ffmpeg/FFMPEG-LICENSE.txt
+          cp deploy/mumina-bot.service dist/mumina-bot/deploy/
+          cp docs/BOTS.md dist/mumina-bot/
+          tar -C dist -czf mumina-bot-linux-x86_64.tar.gz mumina-bot
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mumina-bot-linux-x86_64
+          path: mumina-bot-linux-x86_64.tar.gz
+
   package-desktop:
     name: Package Desktop (${{ matrix.os }})
     needs: [verify, verify-windows]
@@ -295,7 +349,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Pre-release
-    needs: [package-server-linux, package-desktop]
+    needs: [package-server-linux, package-bot-linux, package-desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

@@ -2359,3 +2359,131 @@
   color: #ff8f84;
   font-size: 11px;
 }
+
+/* --- Bots & watch parties (zero animation) --- */
+.peer-tag.is-bot {
+  border-color: #2f5f86;
+  color: #9fd0ff;
+  background: #0f1d2a;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.chat-msg-head .peer-tag.is-bot {
+  margin-left: 4px;
+  font-size: 9.5px;
+  line-height: 13px;
+}
+
+.channel-party-badge,
+.watch-party-live {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  color: #f4ecff;
+  background: linear-gradient(180deg, #6a3fa8 0%, #4f2c82 50%, #41226e 100%);
+  border: 1px solid #9a72d6;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.channel-party-badge {
+  margin-left: 4px;
+}
+
+.watch-party-window {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 16px);
+  background: var(--glass-dialog);
+  border: 1px solid #485e75;
+  border-radius: 4px;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.watch-party-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px 4px 7px;
+  background: var(--titlebar-bg);
+  border-bottom: 1px solid var(--border-dark);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  color: #edf5ff;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  cursor: move;
+  user-select: none;
+}
+
+.watch-party-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-party-player {
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+}
+
+.watch-party-screen {
+  max-height: 60vh;
+}
+
+.watch-party-volume-icon {
+  display: inline-flex;
+  color: var(--text-secondary);
+}
+
+.watch-party-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  background: var(--toolbar-bg);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.watch-party-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-party-pill {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  padding: 4px 6px;
+  background: var(--glass-dialog);
+  border: 1px solid #485e75;
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.8);
+}
+
+.watch-party-pill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}

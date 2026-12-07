@@ -26,6 +26,10 @@ server_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$REPLACE_WITH_HASH"
 # Optional list of Ed25519 public key fingerprints granted admin privileges
 admin_pubkeys = []
 
+# Accept automated clients (`mumina-bot`, shown with a BOT badge). Bots count towards max_users.
+# Watch parties play chat attachments, so raise max_upload_bytes if bots should host full movies.
+allow_bots = true
+
 # Optional operator-provided DER-encoded TLS cert and PKCS#8 key.
 # Leave omitted to use auto-generated self-signed TOFU certs in `data_dir`.
 # tls_cert_path = "/var/lib/mumina/server.crt.der"

@@ -10,12 +10,14 @@ use mumina_net::quinn;
 use mumina_protocol::{
     ChannelId, ChannelInfo, ChatFrame, ControlMessage, MAX_SCREEN_SOURCE_NAME_CHARS, PeerInfo,
     PublicKeyBytes, ScreenShareInfo, SessionId, VideoCodec, VideoFlags, VideoFrame, VoiceDatagram,
+    WatchPartyState,
 };
 use tokio::sync::mpsc;
 
 use crate::video_relay::{
     ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
 };
+use crate::watch_party::ActiveWatchParty;
 
 /// Longest encoder label accepted from a presenter (informational only).
 const MAX_ENCODER_NAME_CHARS: usize = 32;
@@ -32,6 +34,7 @@ pub struct SessionRegistration {
     pub channels: Vec<ChannelInfo>,
     pub all_peers: Vec<PeerInfo>,
     pub active_screen_shares: Vec<ScreenShareInfo>,
+    pub active_watch_parties: Vec<WatchPartyState>,
     pub existing_txs: Vec<mpsc::Sender<ControlMessage>>,
 }
 
@@ -53,26 +56,35 @@ pub struct SessionRemoval {
     pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
     pub stopped_share: Option<(SessionId, ChannelId)>,
     pub updated_shares: Vec<ScreenShareInfo>,
+    /// Channels whose watch party ended because the channel emptied.
+    pub ended_parties: Vec<ChannelId>,
 }
 
 pub struct ChannelRemoval {
     pub evicted: Vec<PeerInfo>,
     pub stopped_shares: Vec<(SessionId, ChannelId)>,
+    pub ended_parties: Vec<ChannelId>,
     pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
 }
 
 pub struct JoinChannelUpdate {
     pub peer: PeerInfo,
     pub stopped_share: Option<(SessionId, ChannelId)>,
+    /// Channels whose watch party ended because the peer left them empty.
+    pub ended_parties: Vec<ChannelId>,
     pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
 }
 
 /// Shared SFU server state guarded by an async `RwLock`.
 pub struct ServerState {
-    channels: Vec<ChannelInfo>,
-    sessions: HashMap<SessionId, ActiveSession>,
+    pub(crate) channels: Vec<ChannelInfo>,
+    pub(crate) sessions: HashMap<SessionId, ActiveSession>,
     known_peers: HashMap<PublicKeyBytes, String>,
     screen_shares: HashMap<SessionId, ActiveScreenShare>,
+    /// Watch party per voice channel (see `crate::watch_party`).
+    pub(crate) watch_parties: HashMap<ChannelId, ActiveWatchParty>,
+    /// Server-wide monotonic watch-party revision counter.
+    pub(crate) party_revision: u32,
     next_session_id: SessionId,
     max_users: u16,
     admin_pubkeys: Vec<String>,
@@ -86,6 +98,8 @@ impl ServerState {
             sessions: HashMap::new(),
             known_peers: HashMap::new(),
             screen_shares: HashMap::new(),
+            watch_parties: HashMap::new(),
+            party_revision: 0,
             next_session_id: 1,
             max_users: max_users.max(1),
             admin_pubkeys,
@@ -139,9 +153,11 @@ impl ServerState {
                 evicted.push(session.peer.clone());
             }
         }
+        let ended_parties = self.end_abandoned_watch_parties();
         ChannelRemoval {
             evicted,
             stopped_shares,
+            ended_parties,
             control_targets: self.all_control_txs(),
         }
     }
@@ -171,6 +187,7 @@ impl ServerState {
         &mut self,
         pubkey: PublicKeyBytes,
         nickname: String,
+        is_bot: bool,
         conn: quinn::Connection,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Result<SessionRegistration, String> {
@@ -201,6 +218,7 @@ impl ServerState {
             server_muted: false,
             is_admin,
             screen_sharing: false,
+            is_bot,
         };
 
         let existing_txs: Vec<_> = self
@@ -234,6 +252,7 @@ impl ServerState {
             channels: self.channels.clone(),
             all_peers,
             active_screen_shares,
+            active_watch_parties: self.active_watch_parties(),
             existing_txs,
         })
     }
@@ -264,10 +283,12 @@ impl ServerState {
             session.peer.screen_sharing = false;
         }
         let peer = session.peer.clone();
+        let ended_parties = self.end_abandoned_watch_parties();
         let control_targets = self.all_control_txs();
         Some(JoinChannelUpdate {
             peer,
             stopped_share,
+            ended_parties,
             control_targets,
         })
     }
@@ -528,10 +549,12 @@ impl ServerState {
             }
         }
 
+        let ended_parties = self.end_abandoned_watch_parties();
         Some(SessionRemoval {
             control_targets: self.all_control_txs(),
             stopped_share,
             updated_shares,
+            ended_parties,
         })
     }
 
@@ -573,7 +596,7 @@ impl ServerState {
         Some((encoded, targets))
     }
 
-    fn all_control_txs(&self) -> Vec<mpsc::Sender<ControlMessage>> {
+    pub(crate) fn all_control_txs(&self) -> Vec<mpsc::Sender<ControlMessage>> {
         self.sessions
             .values()
             .map(|s| s.control_tx.clone())
