@@ -341,7 +341,7 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - Ships with a hardened `deploy/mumina-server.service` systemd unit and a minimal `deploy/Dockerfile`.
   - Firewall requirement: **Open 1 port: `7474/udp`.**
 - **Client (`apps/desktop`):**
-  - Windows: `.msi` / NSIS `.exe` via `cargo tauri build`.
+  - Windows: NSIS `.exe` only (per-user install, no admin rights) via `cargo tauri build`.
   - Linux: `.AppImage` only (the single supported Linux client package) via `cargo tauri build`.
 
 ---

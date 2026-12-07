@@ -141,12 +141,12 @@ npm --prefix apps/desktop/ui ci
   ```
   Output lands under `target/release/bundle/appimage/`.
 
-- **Windows (`.msi` / NSIS `.exe`):**
+- **Windows (NSIS `.exe`, per-user install, no admin rights):**
   Requires MSVC Build Tools, WebView2 (pre-installed on Windows 10/11), and CMake.
   ```powershell
   cargo tauri build
   ```
-  Outputs land under `target\release\bundle\msi\` and `target\release\bundle\nsis\`.
+  Output lands under `target\release\bundle\nsis\`.
 
 ### 7.1 H.264 Screen Sharing (FFmpeg)
 
