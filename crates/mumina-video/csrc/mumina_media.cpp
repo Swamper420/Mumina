@@ -366,10 +366,11 @@ static void fit_even(int src_w, int src_h, int max_w, int max_h, int *out_w, int
     *out_h = h < 2 ? 2 : h;
 }
 
-// Demuxers accepted for chat attachments (MP4/MOV, Matroska/WebM, Ogg, AVI, FLV, MPEG-TS/PS,
-// WAV audio, raw Y4M).
+// Demuxers accepted for chat attachments and bot audio playback (MP4/MOV/M4A, Matroska/WebM,
+// Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV audio, raw Y4M). Never whitelist
+// playlist/network demuxers (`hls`, `concat`, etc.).
 static const char *FORMAT_WHITELIST =
-    "mov,matroska,webm,ogg,avi,flv,mpegts,mpeg,wav,yuv4mpegpipe";
+    "mov,matroska,webm,ogg,mp3,flac,aac,aiff,avi,flv,mpegts,mpeg,wav,yuv4mpegpipe";
 
 // `audio_rate` 0 disables audio decoding. `max_w`/`max_h` bound the converted picture size.
 extern "C" MfmPlayer *mfm_open(const uint8_t *data, int64_t size, int max_w, int max_h,

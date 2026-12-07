@@ -9,7 +9,7 @@ Bots can:
 | Ability | How |
 |---|---|
 | **Hear** | Every voice packet in the bot's channel arrives decoded to 48 kHz mono PCM, per speaker. |
-| **Speak** | Queue PCM or a sound file; it is Opus-encoded and sent in real time. |
+| **Speak / play music** | Queue mono or **48 kHz stereo** PCM, or stream audio files in real time (mono VoIP Opus or stereo Music Opus up to 256 kbps). |
 | **Read & send messages** | Live chat events, history pages, messages, edits and file attachments. |
 | **Host watch parties** | Upload a video and play it **in step for everyone** in the channel, in a small floating window. |
 
@@ -139,7 +139,86 @@ Bots count towards `max_users`.
 
 ---
 
-## 3. Writing your own bot (Rust SDK)
+## 3. Running the stereo music bot (`mumina-music-bot`)
+
+`mumina-music-bot` is a dedicated stereo music bot powered by `yt-dlp`. It transmits 48 kHz
+stereo Opus (`Application::Audio`, `Signal::Music`, 192 kbps by default) into a voice channel,
+streams long tracks incrementally with low RAM, **saves every downloaded song locally** so repeat
+requests play straight from disk, and pre-fetches the next queued song for gapless transitions.
+
+Install `yt-dlp` on the host (e.g. `sudo apt install yt-dlp` or the standalone `yt-dlp` release
+binary on `PATH`). Both `mumina-bot` and `mumina-music-bot` ship together in
+`mumina-bot-linux-x86_64.tar.gz` along with the bundled FFmpeg libraries.
+
+To build from source:
+
+```bash
+cargo build --release -p mumina-bot --bin mumina-music-bot
+```
+
+Run it:
+
+```bash
+export MUMINA_BOT_PASSWORD='the shared server password'
+./mumina-music-bot \
+  --server 'mumina://chat.example.org:7474#sha256:AB:CD:...' \
+  --nickname MusicBot \
+  --channel "Music" \
+  --volume 50 \
+  --bitrate 192
+```
+
+| Option | Meaning |
+|---|---|
+| `--server` | `host[:port]` or invite URI (`mumina://host[:port]#sha256:...`). |
+| `--password` | Server password (prefer `MUMINA_BOT_PASSWORD`). |
+| `--fingerprint` / `--trust-on-first-use` | Explicit certificate pin or SSH-style TOFU in `<data-dir>/known_servers.txt`. |
+| `--data-dir` | Holds `identity.key`, `known_servers.txt`, and default `music-cache/`. Default `./mumina-music-bot-data`. |
+| `--cache-dir` | Override where `cache.db` and saved audio files (`tracks/`) are stored. |
+| `--max-cache-mb` | Optional cache size cap in MiB (`0` = unlimited, default). Oldest-played tracks are evicted LRU when exceeded. |
+| `--channel` | Voice channel to sit in (name or id). Default: server's default channel. |
+| `--volume` | Initial playback volume `0–100` (default `50`; persisted in `cache.db` once changed with `!volume`). |
+| `--bitrate` | Stereo Opus bitrate in kbps (`32–256`, default `192`). |
+| `--yt-dlp` | Path to the `yt-dlp` binary (default `yt-dlp`). |
+| `--cookies` | Optional Netscape `cookies.txt` passed to `yt-dlp --cookies`. |
+| `--max-playlist-items` | Max tracks added by one `!playlist` command (default `100`). |
+| `--prefix` | Chat command prefix (default `!`). |
+| `--greeting` | Optional message posted after joining. |
+
+Use `deploy/mumina-music-bot.service` to run it under systemd. The playlist, saved volume, and
+repeat mode are preserved across transient reconnects.
+
+### Music chat commands
+
+| Command | Effect |
+|---|---|
+| `!url <url>` | Add a YouTube, SoundCloud, Bandcamp, etc. song (replays from local cache if already saved). |
+| `!playlist <url> [offset]` | Add items from a YouTube or SoundCloud playlist starting from the `{offset}`-th item (1-based, default `1`). |
+| `!yplay <keywords>` | Add the first YouTube search result for `{keywords}` to the playlist. |
+| `!play [num]` / `!p [num]` | Resume from pause, start playing, or jump to song `#{num}` in the playlist. |
+| `!pause` | Pause playback at the current position. |
+| `!stop` | Stop playback (keeps the playlist intact). |
+| `!skip` | Jump to the next song in the playlist. |
+| `!prev` | Jump to the previous song. |
+| `!volume [0-100]` | Show or change the playback volume (takes effect immediately, persisted across restarts). |
+| `!now` / `!np` | Show the current song, progress bar, position, volume, and cache status. |
+| `!queue [page]` / `!q [page]` | Display items in the playlist. |
+| `!seek <1:30 \| +15 \| -10>` | Seek inside the current song. |
+| `!remove <num>` / `!clear` / `!shuffle` | Manage items in the playlist. |
+| `!repeat [off\|one\|all]` | Show or change repeat mode. |
+| `!cache [query]` / `!local <id\|query>` | Browse saved songs or queue directly from local disk without hitting the network. |
+| `!who`, `!ping`, `!help` | Channel roster, health check, and command reference. |
+
+### Local song cache
+
+Every downloaded song is stored under `<cache-dir>/tracks/` and indexed in `<cache-dir>/cache.db`
+(SQLite WAL) by canonical `(extractor, id)` and normalized URL aliases. Repeat requests for the
+same YouTube video — even through different URL forms (`youtu.be/...`, `youtube.com/watch?v=...`,
+`music.youtube.com/...`, `shorts/...`) — hit the cache offline without invoking `yt-dlp`.
+
+---
+
+## 4. Writing your own bot (Rust SDK)
 
 The `mumina-bot` crate is also a library:
 
@@ -167,7 +246,8 @@ while let Some(event) = bot.next_event().await {
 
 | API | Notes |
 |---|---|
-| `speak(Vec<f32>)`, `play_audio_file(path)`, `stop_speaking()`, `finish_speaking()` | Speech is paced in real time on a dedicated OS thread (20 ms Opus frames, no DTX). |
+| `BotConfig::new_music(...)`, `BotAudioMode::MusicStereo` | 48 kHz stereo Music Opus (`Application::Audio`, `Signal::Music`, up to 256 kbps). |
+| `speak(Vec<f32>)`, `speak_stereo(Vec<f32>)`, `play_audio_file(path)`, `start_track(id, path)`, `pause_playback()`, `resume_playback()`, `seek_playback(ms)`, `set_volume_pct(0..=100)`, `stop_speaking()`, `finish_speaking()` | Paced in real time on a dedicated OS thread (20 ms Opus frames, no DTX). `start_track` streams incrementally with no RAM duration cap and emits `BotEvent::TrackFinished` / `BotEvent::TrackError`. |
 | `send_message`, `send_message_to`, `send_file`, `edit_message`, `delete_message`, `history`, `download` | Chat and attachments. |
 | `host_watch_party(path, caption)`, `start_watch_party(media_id, probe)`, `control_watch_party(Play \| Pause \| Seek)`, `stop_watch_party()`, `watch_party()` | Watch parties. The start calls return once the server has confirmed the party, so `watch_party()` shows it straight away. |
 | `peers()`, `channels()`, `find_channel(name)`, `join_channel(id)`, `set_voice_state(muted, deafened)` | Roster and channel presence. A deafened bot receives no voice. |

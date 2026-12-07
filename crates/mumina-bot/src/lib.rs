@@ -18,17 +18,19 @@ pub mod audio_file;
 mod bot;
 pub mod commands;
 mod config;
+pub mod music;
 mod voice;
 
 use thiserror::Error;
 
 pub use bot::{Bot, BotEvent, VoiceChunk};
-pub use config::{BotConfig, KnownServers, ServerTarget};
+pub use config::{BotAudioMode, BotConfig, KnownServers, ServerTarget};
 pub use mumina_client_core::WatchPartyView;
 pub use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo, SessionId,
     WatchPartyAction, WatchPartyState,
 };
+pub use voice::volume_pct_to_gain;
 
 /// Sample rate of all PCM the bot hears and speaks.
 pub const BOT_SAMPLE_RATE_HZ: u32 = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;

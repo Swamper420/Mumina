@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::audio_file;
-use crate::config::{BotConfig, KnownServers, ServerTarget};
+use crate::config::{BotAudioMode, BotConfig, KnownServers, ServerTarget};
 use crate::voice::{ListenerMsg, VoiceListener, VoiceSpeaker};
 use crate::{BOT_SAMPLE_RATE_HZ, BotError};
 
@@ -65,6 +65,15 @@ pub enum BotEvent {
     WatchPartyEnded {
         channel_id: ChannelId,
     },
+    /// A streaming audio track started with [`Bot::start_track`] finished playing naturally.
+    TrackFinished {
+        track_id: u64,
+    },
+    /// A streaming audio track started with [`Bot::start_track`] failed to open or decode.
+    TrackError {
+        track_id: u64,
+        message: String,
+    },
     /// The server refused something the bot asked for.
     Error(String),
     /// The connection is gone; no further events follow.
@@ -79,6 +88,7 @@ pub struct Bot {
     public_key: [u8; 32],
     identity_fingerprint: String,
     nickname: String,
+    audio_mode: BotAudioMode,
     channel: Arc<AtomicU16>,
     speaker: VoiceSpeaker,
     events: Mutex<mpsc::Receiver<BotEvent>>,
@@ -159,7 +169,9 @@ impl Bot {
         let speaker = VoiceSpeaker::spawn(
             Arc::clone(&session),
             Arc::clone(&channel),
+            config.audio_mode,
             config.voice_bitrate_kbps,
+            events_tx.clone(),
         )?;
         let listener = if config.receive_voice {
             Some(Arc::new(VoiceListener::spawn(events_tx.clone())?))
@@ -206,6 +218,7 @@ impl Bot {
             public_key: identity.public_key_bytes(),
             identity_fingerprint: identity.fingerprint(),
             nickname: config.nickname.clone(),
+            audio_mode: config.audio_mode,
             channel,
             speaker,
             events: Mutex::new(events_rx),
@@ -364,7 +377,13 @@ impl Bot {
         Ok(self.session.download_media_bytes(media_id).await?.bytes)
     }
 
-    // ---- voice ------------------------------------------------------------------------------
+    // ---- voice & stereo music ---------------------------------------------------------------
+
+    /// Configured audio transmission mode (`VoiceMono` or `MusicStereo`).
+    #[must_use]
+    pub const fn audio_mode(&self) -> BotAudioMode {
+        self.audio_mode
+    }
 
     /// Queue 48 kHz mono PCM to be spoken in the current voice channel, in real time, after
     /// anything already queued. Returns immediately.
@@ -372,20 +391,97 @@ impl Bot {
         self.speaker.speak(samples);
     }
 
+    /// Queue 48 kHz interleaved stereo PCM (`[L0, R0, L1, R1, ...]`) to be played in the current
+    /// voice channel in real time. Returns immediately.
+    ///
+    /// When the bot was connected in [`BotAudioMode::MusicStereo`], full stereo separation is
+    /// transmitted over Opus; in [`BotAudioMode::VoiceMono`], samples are downmixed to mono.
+    pub fn speak_stereo(&self, interleaved_samples: Vec<f32>) {
+        self.speaker.speak_stereo(interleaved_samples);
+    }
+
     /// Decode an audio (or video) file and queue its sound. Returns the queued duration.
+    /// Preserves stereo when connected in [`BotAudioMode::MusicStereo`].
     /// WAV always works; other formats need the bundled FFmpeg libraries.
     pub async fn play_audio_file(&self, path: &Path) -> Result<Duration, BotError> {
         let path = path.to_path_buf();
-        let samples = tokio::task::spawn_blocking(move || audio_file::decode_audio_file(&path))
-            .await
-            .map_err(|e| BotError::Task(e.to_string()))??;
-        let duration =
-            Duration::from_secs_f64(samples.len() as f64 / f64::from(BOT_SAMPLE_RATE_HZ));
-        self.speak(samples);
-        Ok(duration)
+        match self.audio_mode {
+            BotAudioMode::VoiceMono => {
+                let samples =
+                    tokio::task::spawn_blocking(move || audio_file::decode_audio_file(&path))
+                        .await
+                        .map_err(|e| BotError::Task(e.to_string()))??;
+                let duration =
+                    Duration::from_secs_f64(samples.len() as f64 / f64::from(BOT_SAMPLE_RATE_HZ));
+                self.speak(samples);
+                Ok(duration)
+            }
+            BotAudioMode::MusicStereo => {
+                let samples = tokio::task::spawn_blocking(move || {
+                    audio_file::decode_audio_file_stereo(&path)
+                })
+                .await
+                .map_err(|e| BotError::Task(e.to_string()))??;
+                let frames = samples.len() / 2;
+                let duration =
+                    Duration::from_secs_f64(frames as f64 / f64::from(BOT_SAMPLE_RATE_HZ));
+                self.speak_stereo(samples);
+                Ok(duration)
+            }
+        }
     }
 
-    /// Drop everything still queued and end the talkspurt.
+    /// Start streaming a local audio (or video) file incrementally on the dedicated speaker thread.
+    ///
+    /// Replaces any currently playing track or queued speech. Emits [`BotEvent::TrackFinished`]
+    /// when the file finishes naturally, or [`BotEvent::TrackError`] if opening/decoding fails.
+    pub fn start_track(&self, track_id: u64, path: std::path::PathBuf) {
+        self.speaker.play_track(track_id, path);
+    }
+
+    /// Pause streaming/queued audio playback while keeping exact position for [`Self::resume_playback`].
+    pub fn pause_playback(&self) {
+        self.speaker.pause();
+    }
+
+    /// Resume paused playback smoothly.
+    pub fn resume_playback(&self) {
+        self.speaker.resume();
+    }
+
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.speaker.is_paused()
+    }
+
+    /// Seek the currently streaming track to `position_ms`.
+    pub fn seek_playback(&self, position_ms: u64) {
+        self.speaker.seek(position_ms);
+    }
+
+    /// Set output volume percentage (`0..=100`). Takes effect immediately with click-free ramping.
+    pub fn set_volume_pct(&self, volume_pct: u8) {
+        self.speaker.set_volume_pct(volume_pct);
+    }
+
+    #[must_use]
+    pub fn volume_pct(&self) -> u8 {
+        self.speaker.volume_pct()
+    }
+
+    /// Current playback elapsed time for the active streaming track.
+    #[must_use]
+    pub fn playback_position(&self) -> Duration {
+        Duration::from_millis(self.speaker.playback_position_ms())
+    }
+
+    /// Identifier of the currently streaming track, if any.
+    #[must_use]
+    pub fn active_track_id(&self) -> Option<u64> {
+        self.speaker.active_track_id()
+    }
+
+    /// Drop everything still queued / stop any streaming track and end the talkspurt.
     pub fn stop_speaking(&self) {
         self.speaker.stop();
     }

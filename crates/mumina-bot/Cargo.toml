@@ -13,16 +13,26 @@ workspace = true
 name = "mumina-bot"
 path = "src/main.rs"
 
+[[bin]]
+name = "mumina-music-bot"
+path = "src/bin/mumina_music_bot.rs"
+
 [dependencies]
 clap.workspace = true
+hex.workspace = true
 mumina-audio.workspace = true
 mumina-client-core.workspace = true
 mumina-crypto.workspace = true
 mumina-net.workspace = true
 mumina-protocol.workspace = true
 mumina-video.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

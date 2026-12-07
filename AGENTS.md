@@ -219,5 +219,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Chat images and videos can be collapsed again after opening.
   - AMF forced IDRs for screen sharing; cancellable connect with 4 s/8 s per-address timeouts. Windows ships the NSIS `.exe` only (no MSI).
   - See `docs/adr/0005-screen-share-audio.md`.
+- **Stereo bot music & `mumina-music-bot` (protocol v4 compatible):**
+  - `StereoOpusEncoder` (`Application::Audio`, `Signal::Music`, 32–256 kbps), `StereoOpusDecoder`, stereo `VoiceMixer::mix_frame_stereo` with stereo-linked soft limiter, `StereoResampler`, and stereo `AudioEngine` playback in `mumina-audio`.
+  - `BotAudioMode::MusicStereo`, `AudioTrackStream` incremental stereo decoder (WAV + FFmpeg with `mp3,flac,aac,aiff` whitelisted in `mumina_media.cpp`), pause/resume/seek/ramped-volume streaming in `mumina-bot`.
+  - Dedicated `mumina-music-bot` binary with `yt-dlp` integration, persistent SQLite + disk song cache (`cache.db` + `tracks/`), offline YouTube URL canonicalization, coalesced background pre-fetching, full playlist commands (`!pause`, `!stop`, `!play`/`!p`, `!skip`, `!volume`, `!now`/`!np`, `!queue`, `!url`, `!playlist`, `!yplay`, plus `!prev`/`!seek`/`!remove`/`!clear`/`!shuffle`/`!repeat`/`!cache`/`!local`), `deploy/mumina-music-bot.service`, and bundled in the Linux bot release tarball.
+  - See `docs/BOTS.md` and `docs/adr/0006-stereo-bot-audio-and-music-bot.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

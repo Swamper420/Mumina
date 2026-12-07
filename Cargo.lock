@@ -2666,6 +2666,7 @@ name = "mumina-bot"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "hex",
  "mumina-audio",
  "mumina-client-core",
  "mumina-crypto",
@@ -2673,6 +2674,11 @@ dependencies = [
  "mumina-protocol",
  "mumina-server",
  "mumina-video",
+ "rand 0.8.8",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

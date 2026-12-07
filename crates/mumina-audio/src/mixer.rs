@@ -1,4 +1,8 @@
-//! Per-sender Opus decoder + jitter buffer summing mixer with optional soft limiter.
+//! Per-sender Opus stereo decoder + jitter buffer summing mixer with optional soft limiter.
+//!
+//! Every sender uses a 48 kHz stereo Opus decoder: mono voice senders decode cleanly to centered
+//! stereo (`L == R`), while stereo senders (such as music bots) preserve full left/right stereo
+//! separation inside the normal voice channel mix.
 
 use std::collections::HashMap;
 
@@ -6,7 +10,9 @@ use mumina_protocol::{SessionId, VoiceFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop};
-use crate::opus_codec::{MAX_OPUS_PACKET_SAMPLES, OpusDecoder, opus_packet_samples};
+use crate::opus_codec::{
+    MAX_OPUS_PACKET_SAMPLES, MAX_OPUS_STEREO_PACKET_SAMPLES, StereoOpusDecoder, opus_packet_samples,
+};
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
 /// Aggregated jitter-buffer and packet-loss telemetry across all active remote senders.
@@ -24,54 +30,58 @@ pub struct MixerTelemetry {
 
 struct SenderChannel {
     jitter: JitterBuffer,
-    decoder: OpusDecoder,
+    decoder: StereoOpusDecoder,
     gain: f32,
     muted: bool,
     speaking: bool,
-    /// Duration of this sender's most recent packet in 48 kHz samples. Senders choose their
-    /// own Opus frame duration, which need not match the local mix tick.
+    /// Duration of this sender's most recent packet in 48 kHz samples per channel. Senders choose
+    /// their own Opus frame duration, which need not match the local mix tick.
     packet_samples: usize,
-    /// One decoded packet (sized for the longest legal Opus packet).
+    /// One decoded stereo packet (interleaved L/R, sized for the longest legal Opus packet).
     decode_buf: Vec<f32>,
-    /// Decoded samples not yet mixed; `pending[..pending_len]` is valid. Pre-allocated so the
-    /// mixer thread never reallocates.
+    /// Decoded interleaved stereo samples not yet mixed; `pending[..pending_frames * 2]` is valid.
+    /// Pre-allocated so the mixer thread never reallocates.
     pending: Vec<f32>,
-    pending_len: usize,
+    pending_frames: usize,
 }
 
 impl SenderChannel {
-    fn append_decoded(&mut self, samples: usize) {
-        let end = self.pending_len + samples;
-        self.pending[self.pending_len..end].copy_from_slice(&self.decode_buf[..samples]);
-        self.pending_len = end;
+    fn append_decoded(&mut self, frames: usize) {
+        let start = self.pending_frames * 2;
+        let len = frames * 2;
+        self.pending[start..start + len].copy_from_slice(&self.decode_buf[..len]);
+        self.pending_frames += frames;
     }
 
-    fn append_silence(&mut self, samples: usize) {
-        let end = self.pending_len + samples;
-        self.pending[self.pending_len..end].fill(0.0);
-        self.pending_len = end;
+    fn append_silence(&mut self, frames: usize) {
+        let start = self.pending_frames * 2;
+        let len = frames * 2;
+        self.pending[start..start + len].fill(0.0);
+        self.pending_frames += frames;
     }
 
     /// Conceal one missing packet; falls back to silence if the decoder rejects PLC.
     fn append_concealment(&mut self) {
-        let samples = self.packet_samples;
+        let frames = self.packet_samples;
         match self
             .decoder
-            .decode_plc_samples(&mut self.decode_buf, samples)
+            .decode_plc_samples(&mut self.decode_buf, frames)
         {
-            Ok(n) => self.append_decoded(n.min(samples)),
-            Err(_) => self.append_silence(samples),
+            Ok(n) => self.append_decoded(n.min(frames)),
+            Err(_) => self.append_silence(frames),
         }
     }
 }
 
-/// Multi-speaker voice mixer maintaining independent jitter buffers & Opus decoders per sender.
+/// Multi-speaker voice/music mixer maintaining independent jitter buffers & stereo Opus decoders per sender.
 pub struct VoiceMixer {
     frame_samples: usize,
     jitter_config: JitterBufferConfig,
     soft_limiter: bool,
     senders: HashMap<SessionId, SenderChannel>,
     sender_overrides: HashMap<SessionId, (f32, bool)>,
+    /// Pre-allocated stereo scratch buffer used by the mono compatibility helper [`Self::mix_frame`].
+    mono_scratch: Vec<f32>,
 }
 
 impl VoiceMixer {
@@ -87,6 +97,7 @@ impl VoiceMixer {
             soft_limiter,
             senders: HashMap::new(),
             sender_overrides: HashMap::new(),
+            mono_scratch: vec![0.0; frame_samples * 2],
         }
     }
 
@@ -104,7 +115,7 @@ impl VoiceMixer {
         let ch = match self.senders.entry(sender_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                let decoder = OpusDecoder::new(self.frame_samples)?;
+                let decoder = StereoOpusDecoder::new(self.frame_samples)?;
                 e.insert(SenderChannel {
                     jitter: JitterBuffer::new(self.jitter_config),
                     decoder,
@@ -112,9 +123,9 @@ impl VoiceMixer {
                     muted: override_cfg.1,
                     speaking: false,
                     packet_samples: self.frame_samples,
-                    decode_buf: vec![0.0; MAX_OPUS_PACKET_SAMPLES],
-                    pending: vec![0.0; self.frame_samples + MAX_OPUS_PACKET_SAMPLES],
-                    pending_len: 0,
+                    decode_buf: vec![0.0; MAX_OPUS_STEREO_PACKET_SAMPLES],
+                    pending: vec![0.0; (self.frame_samples + MAX_OPUS_PACKET_SAMPLES) * 2],
+                    pending_frames: 0,
                 })
             }
         };
@@ -209,23 +220,25 @@ impl VoiceMixer {
         out
     }
 
-    /// Decode and mix one frame across all active senders into `out_pcm`.
-    pub fn mix_frame(&mut self, out_pcm: &mut [f32]) -> Result<usize, AudioError> {
-        if out_pcm.len() < self.frame_samples {
+    /// Decode and mix one interleaved 48 kHz stereo frame (`frame_samples * 2` floats) across all
+    /// active senders into `out_stereo`. Returns the number of stereo frames mixed (`frame_samples`).
+    pub fn mix_frame_stereo(&mut self, out_stereo: &mut [f32]) -> Result<usize, AudioError> {
+        let expected_floats = self.frame_samples * 2;
+        if out_stereo.len() < expected_floats {
             return Err(AudioError::InvalidFrameLength {
-                got: out_pcm.len(),
-                expected: self.frame_samples,
+                got: out_stereo.len(),
+                expected: expected_floats,
             });
         }
 
-        let mix = &mut out_pcm[..self.frame_samples];
+        let mix = &mut out_stereo[..expected_floats];
         mix.fill(0.0);
 
         let frame_samples = self.frame_samples;
         for ch in self.senders.values_mut() {
             // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
             // per 20 ms tick, a 40 ms sender one pop every other tick.
-            while ch.pending_len < frame_samples {
+            while ch.pending_frames < frame_samples {
                 match ch.jitter.pop() {
                     JitterPop::Packet(pkt) => {
                         let is_dtx = pkt.flags.contains(VoiceFlags::DTX);
@@ -247,9 +260,9 @@ impl VoiceMixer {
                         ch.speaking = true;
                     }
                     JitterPop::Silence => {
-                        if ch.pending_len > 0 {
+                        if ch.pending_frames > 0 {
                             // Stream ended mid-tick: pad the tail with silence.
-                            let pad = frame_samples - ch.pending_len;
+                            let pad = frame_samples - ch.pending_frames;
                             ch.append_silence(pad);
                         } else {
                             ch.speaking = false;
@@ -259,27 +272,55 @@ impl VoiceMixer {
                 }
             }
 
-            if ch.pending_len == 0 {
+            if ch.pending_frames == 0 {
                 continue;
             }
 
             if !ch.muted {
                 let gain = ch.gain;
-                for (dst, &src) in mix.iter_mut().zip(ch.pending[..frame_samples].iter()) {
+                for (dst, &src) in mix.iter_mut().zip(ch.pending[..expected_floats].iter()) {
                     *dst += src * gain;
                 }
             }
-            ch.pending.copy_within(frame_samples..ch.pending_len, 0);
-            ch.pending_len -= frame_samples;
+            let total_floats = ch.pending_frames * 2;
+            ch.pending.copy_within(expected_floats..total_floats, 0);
+            ch.pending_frames -= frame_samples;
         }
 
         if self.soft_limiter {
-            for sample in mix.iter_mut() {
-                *sample = soft_limit_sample(*sample);
+            // Stereo-linked soft limiter: preserves left/right imaging on loud peaks, and matches
+            // per-sample limiting identically when L == R.
+            for pair in mix.as_chunks_mut::<2>().0 {
+                let (l, r) = soft_limit_stereo(pair[0], pair[1]);
+                pair[0] = l;
+                pair[1] = r;
             }
         }
 
         Ok(self.frame_samples)
+    }
+
+    /// Decode and mix one mono frame across all active senders into `out_pcm` (downmixes stereo
+    /// senders via `(L + R) * 0.5`).
+    pub fn mix_frame(&mut self, out_pcm: &mut [f32]) -> Result<usize, AudioError> {
+        if out_pcm.len() < self.frame_samples {
+            return Err(AudioError::InvalidFrameLength {
+                got: out_pcm.len(),
+                expected: self.frame_samples,
+            });
+        }
+        let mut scratch = std::mem::take(&mut self.mono_scratch);
+        let res = self.mix_frame_stereo(&mut scratch);
+        if res.is_ok() {
+            for (dst, lr) in out_pcm[..self.frame_samples]
+                .iter_mut()
+                .zip(scratch.as_chunks::<2>().0)
+            {
+                *dst = 0.5 * (lr[0] + lr[1]);
+            }
+        }
+        self.mono_scratch = scratch;
+        res
     }
 }
 
@@ -296,6 +337,22 @@ fn soft_limit_sample(x: f32) -> f32 {
     } else {
         let excess = (abs - KNEE) / (1.0 - KNEE);
         x.signum() * (KNEE + (1.0 - KNEE) * excess.tanh())
+    }
+}
+
+/// Stereo-linked soft limiter so loud stereo transients never skew L/R balance.
+#[inline]
+fn soft_limit_stereo(l: f32, r: f32) -> (f32, f32) {
+    let l = if l.is_finite() { l } else { 0.0 };
+    let r = if r.is_finite() { r } else { 0.0 };
+    const KNEE: f32 = 0.85;
+    let peak = l.abs().max(r.abs());
+    if peak <= KNEE {
+        (l, r)
+    } else {
+        let limited = soft_limit_sample(peak);
+        let scale = limited / peak;
+        (l * scale, r * scale)
     }
 }
 
@@ -464,5 +521,62 @@ mod tests {
             3 + 16,
             "restarted stream should play in full"
         );
+    }
+
+    #[test]
+    fn mixer_preserves_stereo_separation_and_centers_mono() {
+        use crate::opus_codec::{OpusMusicConfig, StereoOpusEncoder};
+        use std::f32::consts::TAU;
+
+        let local = OpusFrameDuration::Ms20.samples();
+        let mut mixer = VoiceMixer::new(local, JitterBufferConfig::default(), true);
+        let mut st_enc = StereoOpusEncoder::new(OpusMusicConfig::default()).expect("stereo enc");
+        let mut opus = vec![0u8; 1500];
+
+        // Sender 1: left-only 440 Hz tone (stereo music bot).
+        let mut st_pkts = Vec::new();
+        for frame_idx in 0..10usize {
+            let mut pcm = Vec::with_capacity(local * 2);
+            for i in 0..local {
+                let t = (frame_idx * local + i) as f32 / 48_000.0;
+                pcm.push(0.45 * (TAU * 440.0 * t).sin());
+                pcm.push(0.0);
+            }
+            let len = st_enc.encode_frame(&pcm, &mut opus).expect("encode stereo");
+            st_pkts.push(bytes::Bytes::copy_from_slice(&opus[..len]));
+        }
+
+        // Mix stereo sender alone first to assert strong L/R separation.
+        push_all(&mut mixer, 1, 0, &st_pkts);
+        let mut out_stereo = vec![0.0_f32; local * 2];
+        let mut left_e = 0.0_f32;
+        let mut right_e = 0.0_f32;
+        for tick in 0..10 {
+            mixer.mix_frame_stereo(&mut out_stereo).expect("mix stereo");
+            if tick >= 3 {
+                for lr in out_stereo.as_chunks::<2>().0 {
+                    left_e += lr[0] * lr[0];
+                    right_e += lr[1] * lr[1];
+                }
+            }
+        }
+        assert!(
+            left_e > 50.0 && left_e > right_e * 80.0,
+            "expected clean L/R separation, left={left_e}, right={right_e}"
+        );
+
+        // Now push a mono voice sender and verify L == R.
+        let mono_pkts = encode_packets(OpusFrameDuration::Ms20, 6);
+        mixer.clear();
+        push_all(&mut mixer, 2, 0, &mono_pkts);
+        for _ in 0..6 {
+            mixer.mix_frame_stereo(&mut out_stereo).expect("mix mono");
+            for lr in out_stereo.as_chunks::<2>().0 {
+                assert!(
+                    (lr[0] - lr[1]).abs() < 1e-5,
+                    "mono sender must remain centered in stereo mix"
+                );
+            }
+        }
     }
 }

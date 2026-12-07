@@ -121,6 +121,66 @@ pub fn mono_to_interleaved(mono: &[f32], channels: usize, out_interleaved: &mut 
     }
 }
 
+/// Allocation-free interleaved stereo resampler with identity fast-path when `in_rate == out_rate`.
+#[derive(Debug, Clone)]
+pub struct StereoResampler {
+    left: LinearCubicResampler,
+    right: LinearCubicResampler,
+    in_l: Vec<f32>,
+    in_r: Vec<f32>,
+    out_l: Vec<f32>,
+    out_r: Vec<f32>,
+}
+
+impl StereoResampler {
+    #[must_use]
+    pub fn new(in_rate: u32, out_rate: u32) -> Self {
+        Self {
+            left: LinearCubicResampler::new(in_rate, out_rate),
+            right: LinearCubicResampler::new(in_rate, out_rate),
+            in_l: Vec::with_capacity(2048),
+            in_r: Vec::with_capacity(2048),
+            out_l: Vec::with_capacity(2048),
+            out_r: Vec::with_capacity(2048),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.left.reset();
+        self.right.reset();
+    }
+
+    /// Resample interleaved stereo `input` (`[L0, R0, L1, R1, ...]`), appending interleaved stereo
+    /// samples into `out`.
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        let pairs = input.len() / 2;
+        if pairs == 0 {
+            return;
+        }
+        let even = &input[..pairs * 2];
+        if self.left.in_rate() == self.left.out_rate() {
+            out.extend_from_slice(even);
+            return;
+        }
+        self.in_l.clear();
+        self.in_r.clear();
+        self.out_l.clear();
+        self.out_r.clear();
+        for lr in even.as_chunks::<2>().0 {
+            self.in_l.push(lr[0]);
+            self.in_r.push(lr[1]);
+        }
+        self.left.process(&self.in_l, &mut self.out_l);
+        self.right.process(&self.in_r, &mut self.out_r);
+        let n = self.out_l.len().min(self.out_r.len());
+        out.reserve(n * 2);
+        for i in 0..n {
+            out.push(self.out_l[i]);
+            out.push(self.out_r[i]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +234,25 @@ mod tests {
         assert_eq!(up.len(), 4);
         assert!((up[0] - 0.4).abs() < 1e-6);
         assert!((up[1] - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stereo_resampler_preserves_channels_across_rate_change() {
+        let frames = 4800; // 100 ms @ 48 kHz
+        let mut input = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = i as f32 / 48_000.0;
+            input.push(0.5 * (TAU * 440.0 * t).sin()); // left only
+            input.push(0.0); // right silent
+        }
+        let mut r = StereoResampler::new(48_000, 44_100);
+        let mut out = Vec::with_capacity(frames * 2);
+        r.process(&input, &mut out);
+        assert_eq!(out.len() % 2, 0);
+        let out_frames = out.len() / 2;
+        assert!((out_frames as isize - 4410).abs() <= 24);
+        let left_e: f32 = out.as_chunks::<2>().0.iter().map(|lr| lr[0] * lr[0]).sum();
+        let right_e: f32 = out.as_chunks::<2>().0.iter().map(|lr| lr[1] * lr[1]).sum();
+        assert!(left_e > 100.0 && right_e == 0.0);
     }
 }

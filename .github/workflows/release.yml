@@ -189,13 +189,13 @@ jobs:
           rm ffmpeg.tar.xz
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
 
-      - name: Build mumina-bot release binary
-        run: cargo build --release -p mumina-bot
+      - name: Build mumina-bot & mumina-music-bot release binaries
+        run: cargo build --release -p mumina-bot --bins
 
       - name: Bundle bot tarball
         run: |
           mkdir -p dist/mumina-bot/ffmpeg dist/mumina-bot/deploy
-          cp target/release/mumina-bot dist/mumina-bot/
+          cp target/release/mumina-bot target/release/mumina-music-bot dist/mumina-bot/
           for b in avcodec avutil swscale swresample avformat; do
             f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
             cp -L "$f" dist/mumina-bot/ffmpeg/
@@ -204,7 +204,7 @@ jobs:
             patchelf --set-rpath '$ORIGIN' "$f"
           done
           cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" dist/mumina-bot/ffmpeg/FFMPEG-LICENSE.txt
-          cp deploy/mumina-bot.service dist/mumina-bot/deploy/
+          cp deploy/mumina-bot.service deploy/mumina-music-bot.service dist/mumina-bot/deploy/
           cp docs/BOTS.md dist/mumina-bot/
           tar -C dist -czf mumina-bot-linux-x86_64.tar.gz mumina-bot
 

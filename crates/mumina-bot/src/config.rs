@@ -9,6 +9,18 @@ use mumina_crypto::{format_cert_fingerprint, parse_cert_fingerprint};
 
 use crate::BotError;
 
+/// Audio encoding profile used when the bot transmits into a voice channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BotAudioMode {
+    /// 48 kHz mono VoIP Opus (16–128 kbps). Best for speech and soundboard bots.
+    #[default]
+    VoiceMono,
+    /// 48 kHz stereo Music Opus (`Application::Audio`, `Signal::Music`, 32–256 kbps).
+    /// Best for music playback; upgraded clients hear full stereo while older mono clients
+    /// cleanly downmix to mono.
+    MusicStereo,
+}
+
 /// How to reach and authenticate with a server.
 #[derive(Debug, Clone)]
 pub struct BotConfig {
@@ -25,7 +37,10 @@ pub struct BotConfig {
     /// Decode incoming voice into [`crate::BotEvent::Voice`] events. Turn off for bots that never
     /// listen, to save CPU.
     pub receive_voice: bool,
-    /// Opus bitrate of what the bot speaks (16–128 kbps).
+    /// Opus encoding mode (mono voice or stereo music).
+    pub audio_mode: BotAudioMode,
+    /// Opus bitrate of what the bot speaks (16–128 kbps in mono voice mode, 32–256 kbps in stereo
+    /// music mode).
     pub voice_bitrate_kbps: u16,
 }
 
@@ -40,7 +55,24 @@ impl BotConfig {
             fingerprint: None,
             trust_on_first_use: false,
             receive_voice: true,
+            audio_mode: BotAudioMode::VoiceMono,
             voice_bitrate_kbps: 96,
+        }
+    }
+
+    /// Convenience constructor for a stereo music bot (48 kHz stereo Opus at 192 kbps, deaf to
+    /// incoming voice to save CPU).
+    #[must_use]
+    pub fn new_music(
+        server: impl Into<String>,
+        nickname: impl Into<String>,
+        data_dir: PathBuf,
+    ) -> Self {
+        Self {
+            receive_voice: false,
+            audio_mode: BotAudioMode::MusicStereo,
+            voice_bitrate_kbps: 192,
+            ..Self::new(server, nickname, data_dir)
         }
     }
 

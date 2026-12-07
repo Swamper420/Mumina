@@ -27,12 +27,17 @@ pub use model_manifest::{
     ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,
     verify_model_sha256,
 };
-pub use opus_codec::{OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration};
+pub use opus_codec::{
+    OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration, OpusMusicConfig, StereoOpusDecoder,
+    StereoOpusEncoder, opus_packet_channels,
+};
 pub use pipeline::{
     CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame, SelfTestReport,
     run_dsp_loopback_self_test,
 };
-pub use resampler::{LinearCubicResampler, interleaved_to_mono, mono_to_interleaved};
+pub use resampler::{
+    LinearCubicResampler, StereoResampler, interleaved_to_mono, mono_to_interleaved,
+};
 pub use share_audio::{
     ShareAudioApp, ShareAudioCapture, ShareAudioDecoder, ShareAudioEncoder, ShareAudioMode,
     ShareAudioSource, ShareAudioSupport, list_share_audio_apps, open_share_audio,

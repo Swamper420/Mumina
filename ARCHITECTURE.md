@@ -196,9 +196,9 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
    ▼
 [Audio Playback & Mixer Thread (dedicated OS thread)]
    ├── 1. Per-Sender Adaptive Jitter Buffer (reordering, PLC trigger, configurable min/target/max ms)
-   ├── 2. Per-Sender Opus Decoder (48 kHz)
-   ├── 3. Per-Sender Gain / Local Mute + Summing Mixer + Soft Limiter (tanh/knee)
-   └── 4. Resampler (48 kHz → output device rate, stereo duplication)
+   ├── 2. Per-Sender Stereo Opus Decoder (48 kHz; mono voice centers L==R, stereo bots keep full L/R)
+   ├── 3. Per-Sender Gain / Local Mute + Stereo Summing Mixer + Stereo-Linked Soft Limiter (tanh/knee)
+   └── 4. Stereo Resampler (48 kHz → output device rate, mono downmix only for 1-channel devices)
    │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
    ▼
 [cpal Playback Callback (RT Thread)]
@@ -264,17 +264,18 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 - **Receive (`share_audio_rx`):** one `mumina-share-audio-play` OS thread per watched presenter decodes and feeds its own RT-safe `MediaAudioOutput` stream. A 60 ms cushion follows each underrun, and queued audio beyond 300 ms is skipped so sound stays near the picture. Per-presenter volume (0–200 %) and mute live in the viewer tile; deafen silences shared sound too.
 - **Settings:** `screen_share_audio` (default on) and `screen_share_audio_app` (last Linux app). If capture cannot open, the share starts without sound and the UI shows a notice.
 
-### 6.5 Bot Voice I/O (`mumina-bot`)
+### 6.5 Bot Voice & Stereo Music I/O (`mumina-bot`, see `docs/adr/0006-stereo-bot-audio-and-music-bot.md`)
 - **No audio devices:** bots have none, so `cpal` is never opened.
 - **Hearing:** incoming voice datagrams go to a dedicated `mumina-bot-voice-rx` OS thread. It keeps one Opus decoder per speaker, decodes in arrival order (late or duplicate packets are dropped) and emits `BotEvent::Voice` (48 kHz mono PCM) and `BotEvent::VoiceEnded`.
-- **Speaking:** PCM queued with `Bot::speak` is encoded on `mumina-bot-voice-tx` and paced against a deadline clock (20 ms frames, DTX off, end-of-stream on the last frame).
-- **Audio files:** WAV is parsed in pure Rust. Other formats are decoded through the runtime-loaded FFmpeg `MediaDecoder`.
+- **Speaking & stereo music:** `mumina-bot-voice-tx` encodes either 48 kHz mono VoIP Opus (`BotAudioMode::VoiceMono`) or 48 kHz stereo Music Opus (`BotAudioMode::MusicStereo`, `Application::Audio`, `Signal::Music`, 32–256 kbps, 20 ms frames, DTX off) paced against a deadline clock. Supports incremental file streaming (`Bot::start_track`), pause/resume, seek, and click-free real-time volume ramping.
+- **Audio files:** WAV is parsed/streamed in pure Rust. Other formats (WebM/Opus, M4A/AAC, MP3, FLAC, Ogg, AIFF, MP4/MKV) are decoded through the runtime-loaded FFmpeg `MediaDecoder` (`AudioTrackStream`).
+- **Music bot (`mumina-music-bot`):** dedicated binary in `crates/mumina-bot` pairing `BotAudioMode::MusicStereo` with `yt-dlp` (direct subprocess, URL-validated, no shell), a persistent SQLite + disk song cache (`cache.db` + `tracks/`), coalesced downloads with next-track pre-fetching, and playlist chat commands.
 
 ### 6.1 Chat Attachment Playback (native, see `docs/adr/0003-native-attachment-playback.md`)
 
 The WebView's own `<video>` depends on OS codecs (GStreamer plugins on Linux, often missing inside the AppImage). Attachments are therefore played with the FFmpeg libraries Mumina already bundles:
 
-- **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV, Matroska/WebM, Ogg, AVI, FLV, MPEG-TS/PS, WAV, Y4M). Output: aspect-fit even-sized I420 (BT.709 limited) or RGBA pictures, interleaved `f32` stereo audio at the output device rate.
+- **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV/M4A, Matroska/WebM, Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV, Y4M). Output: aspect-fit even-sized I420 (BT.709 limited) or RGBA pictures, interleaved `f32` stereo audio at the output device rate.
 - **Audio (`mumina-audio::media_output`):** `MediaAudioOutput` is a separate `cpal` output stream fed from a pre-allocated SPSC ring; the RT callback only pops samples and bumps atomics. Frames actually played are the master clock.
 - **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream. Players nobody polls for 30 s shut down.
 - **IPC/UI:** Tauri commands `open_media_player` / `media_player_control` / `media_player_status` / `close_media_player` / `get_media_playback_support`; pictures are long-polled from `mumvid://localhost/media?player=&after=&timeout=` in the decoded `VideoPull` layout and drawn by the WebGL2 I420 renderer (`video/MediaPlayer.tsx`).

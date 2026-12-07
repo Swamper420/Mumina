@@ -1,0 +1,16 @@
+//! Stereo music bot engine: `yt-dlp` resolver, persistent SQLite local song cache,
+//! playlist/queue manager, and chat command controller.
+
+pub mod cache;
+pub mod commands;
+pub mod controller;
+pub mod downloader;
+pub mod playlist;
+pub mod ytdlp;
+
+pub use cache::{CacheStats, CachedTrack, MusicCache, NewCachedTrack};
+pub use commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode, parse_music_command};
+pub use controller::{MusicBotCore, MusicBotEngine, MusicEngineConfig};
+pub use downloader::AsyncMusicCache;
+pub use playlist::{PlaybackStatus, Playlist, TrackEntry, format_progress_bar};
+pub use ytdlp::{MediaResolver, ResolvedPlaylist, ResolvedTrack, YtDlpConfig, YtDlpResolver};

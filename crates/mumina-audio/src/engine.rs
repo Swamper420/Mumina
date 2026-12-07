@@ -25,7 +25,7 @@ use crate::mixer::{MixerTelemetry, VoiceMixer};
 use crate::model_manifest::verify_model_sha256;
 use crate::opus_codec::{OpusConfig, OpusEncoder};
 use crate::pipeline::{CaptureProcessor, EncodedVoiceFrame};
-use crate::resampler::LinearCubicResampler;
+use crate::resampler::{LinearCubicResampler, StereoResampler};
 use crate::{
     AudioError, BypassDenoiser, Denoiser, DenoiserStatus, INTERNAL_SAMPLE_RATE_HZ, VadGate,
 };
@@ -763,6 +763,21 @@ fn build_capture_stream(
     Ok(stream)
 }
 
+#[inline]
+fn write_stereo_frame<T: Copy>(frame: &mut [T], l: f32, r: f32, convert: &impl Fn(f32) -> T) {
+    match frame.len() {
+        0 => {}
+        1 => frame[0] = convert(0.5 * (l + r)),
+        _ => {
+            frame[0] = convert(l);
+            frame[1] = convert(r);
+            for extra in &mut frame[2..] {
+                *extra = convert(0.0);
+            }
+        }
+    }
+}
+
 fn build_playback_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
@@ -777,10 +792,12 @@ fn build_playback_stream(
             stream_cfg,
             move |data: &mut [f32], _| {
                 for frame in data.chunks_exact_mut(channels) {
-                    let sample = cons.try_pop().unwrap_or(0.0);
-                    for ch in frame.iter_mut() {
-                        *ch = sample;
-                    }
+                    let (l, r) = if cons.occupied_len() >= 2 {
+                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    write_stereo_frame(frame, l, r, &|s| s);
                 }
             },
             err_cb,
@@ -790,11 +807,12 @@ fn build_playback_stream(
             stream_cfg,
             move |data: &mut [i16], _| {
                 for frame in data.chunks_exact_mut(channels) {
-                    let sample = cons.try_pop().unwrap_or(0.0).clamp(-1.0, 1.0);
-                    let scaled = (sample * 32_767.0) as i16;
-                    for ch in frame.iter_mut() {
-                        *ch = scaled;
-                    }
+                    let (l, r) = if cons.occupied_len() >= 2 {
+                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    write_stereo_frame(frame, l, r, &|s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16);
                 }
             },
             err_cb,
@@ -804,11 +822,14 @@ fn build_playback_stream(
             stream_cfg,
             move |data: &mut [u16], _| {
                 for frame in data.chunks_exact_mut(channels) {
-                    let sample = cons.try_pop().unwrap_or(0.0).clamp(-1.0, 1.0);
-                    let scaled = ((sample * 32_767.0) + 32_768.0).clamp(0.0, 65_535.0) as u16;
-                    for ch in frame.iter_mut() {
-                        *ch = scaled;
-                    }
+                    let (l, r) = if cons.occupied_len() >= 2 {
+                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    write_stereo_frame(frame, l, r, &|s| {
+                        ((s.clamp(-1.0, 1.0) * 32_767.0) + 32_768.0).clamp(0.0, 65_535.0) as u16
+                    });
                 }
             },
             err_cb,
@@ -1105,7 +1126,8 @@ fn run_playback_thread(
             config.audio_buffer_ms,
         )?;
         let device_rate = stream_cfg.sample_rate.0;
-        let rb = HeapRb::<f32>::new(device_rate as usize);
+        // Interleaved stereo ring buffer (1 second of stereo floats).
+        let rb = HeapRb::<f32>::new(device_rate as usize * 2);
         let (prod, cons) = rb.split();
         let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons)?;
 
@@ -1127,24 +1149,27 @@ fn run_playback_thread(
 
     let frame_samples = config.opus_config.frame_duration.samples();
     let frame_duration = Duration::from_millis(u64::from(config.opus_config.frame_duration.ms()));
-    let frame_device_samples =
-        (device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000;
-    let min_device_buffer = frame_device_samples * 2;
+    // All ring-buffer watermarks are in interleaved stereo floats (2 floats per audio frame).
+    let frame_device_floats =
+        ((device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000) * 2;
+    let min_device_buffer = frame_device_floats * 2;
     let configured_buffer =
-        ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3;
+        ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3 * 2;
     let target_device_buffer = configured_buffer.max(min_device_buffer);
-    let low_water_buffer = frame_device_samples.max(512);
-    // Pre-fill the device ring buffer with silence so the first hardware callback does not
-    // underrun and force `mix_frame()` to burst-drain the jitter buffer.
-    for _ in 0..target_device_buffer {
-        if prod.try_push(0.0).is_err() {
+    let low_water_buffer = frame_device_floats.max(512 * 2);
+    // Pre-fill the device ring buffer with stereo silence so the first hardware callback does not
+    // underrun and force `mix_frame_stereo()` to burst-drain the jitter buffer.
+    for _ in 0..(target_device_buffer / 2) {
+        if prod.vacant_len() < 2 {
             break;
         }
+        let _ = prod.try_push(0.0);
+        let _ = prod.try_push(0.0);
     }
 
-    let mut resampler = LinearCubicResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
-    let mut mixed_48k = vec![0.0_f32; frame_samples];
-    let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 2);
+    let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
+    let mut mixed_48k = vec![0.0_f32; frame_samples * 2];
+    let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 4);
     let mut next_mix_at = Instant::now() + frame_duration;
 
     while !shared.stop.load(Ordering::Acquire) {
@@ -1162,7 +1187,7 @@ fn run_playback_thread(
         // ring buffer below one frame so the RT callback never underruns.
         if now >= next_mix_at || occupied < low_water_buffer {
             if occupied < target_device_buffer {
-                if mixer.mix_frame(&mut mixed_48k).is_ok() {
+                if mixer.mix_frame_stereo(&mut mixed_48k).is_ok() {
                     let deafened = shared.deafened.load(Ordering::Relaxed);
                     if deafened {
                         mixed_48k.fill(0.0);
@@ -1176,11 +1201,9 @@ fn run_playback_thread(
 
                     resampled_out.clear();
                     resampler.process(&mixed_48k, &mut resampled_out);
-                    for &sample in &resampled_out {
-                        if prod.try_push(sample).is_err() {
-                            break;
-                        }
-                    }
+                    // Always push whole stereo pairs so L/R alignment in the ring buffer never shifts.
+                    let fit = (prod.vacant_len() / 2).min(resampled_out.len() / 2) * 2;
+                    let _ = prod.push_slice(&resampled_out[..fit]);
                 }
 
                 if let Ok(mut guard) = shared.speaking_senders.lock() {

@@ -1,0 +1,243 @@
+//! `mumina-music-bot`: stereo music bot powered by `yt-dlp` with persistent local song caching.
+//!
+//! Plays 48 kHz stereo Opus (`Application::Audio`, `Signal::Music`) into a Mumina voice channel,
+//! saves every downloaded song locally so repeat requests play straight from disk, pre-fetches the
+//! next queued song for gapless transitions, and reconnects automatically on network drops while
+//! keeping its playlist and volume intact.
+//!
+//! ```text
+//! MUMINA_BOT_PASSWORD=secret mumina-music-bot \
+//!     --server 'mumina://host#sha256:...' \
+//!     --channel "Music"
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::Parser;
+use mumina_bot::music::{
+    AsyncMusicCache, MusicBotCore, MusicEngineConfig, YtDlpConfig, YtDlpResolver,
+};
+use mumina_bot::{Bot, BotConfig, BotError, BotEvent, ChannelId};
+use tracing::{error, info, warn};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "mumina-music-bot",
+    version,
+    about = "Mumina stereo music bot (yt-dlp + local song cache)"
+)]
+struct Cli {
+    /// Server address: host[:port] or a mumina://host[:port]#sha256:... invite URI.
+    #[arg(long)]
+    server: String,
+    /// Server password (prefer the MUMINA_BOT_PASSWORD environment variable).
+    #[arg(long)]
+    password: Option<String>,
+    #[arg(long, default_value = "MusicBot")]
+    nickname: String,
+    /// Folder holding identity.key, known_servers.txt, and default music-cache/.
+    #[arg(long, default_value = "mumina-music-bot-data")]
+    data_dir: PathBuf,
+    /// Directory for cached songs & cache.db (defaults to <data-dir>/music-cache).
+    #[arg(long)]
+    cache_dir: Option<PathBuf>,
+    /// Maximum local song cache size in MiB (0 = unlimited).
+    #[arg(long, default_value_t = 0)]
+    max_cache_mb: u64,
+    /// Expected server certificate fingerprint (sha256:...).
+    #[arg(long)]
+    fingerprint: Option<String>,
+    /// Pin an unknown server certificate on first connect instead of refusing.
+    #[arg(long)]
+    trust_on_first_use: bool,
+    /// Voice channel to sit in (name or id). Defaults to the server's default channel.
+    #[arg(long)]
+    channel: Option<String>,
+    /// Chat command prefix.
+    #[arg(long, default_value = "!")]
+    prefix: String,
+    /// Initial playback volume percentage (0–100) when no saved volume exists yet.
+    #[arg(long, default_value_t = 50)]
+    volume: u8,
+    /// Stereo Opus music bitrate in kbps (32–256).
+    #[arg(long, default_value_t = 192)]
+    bitrate: u16,
+    /// Path to the yt-dlp executable.
+    #[arg(long, default_value = "yt-dlp")]
+    yt_dlp: PathBuf,
+    /// Optional Netscape cookies.txt passed to yt-dlp (--cookies).
+    #[arg(long)]
+    cookies: Option<PathBuf>,
+    /// Maximum items imported by a single !playlist command.
+    #[arg(long, default_value_t = 100)]
+    max_playlist_items: usize,
+    /// Message posted after joining the channel.
+    #[arg(long)]
+    greeting: Option<String>,
+    /// Log filter (error, warn, info, debug, trace).
+    #[arg(long, default_value = "info")]
+    log: String,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_new(&cli.log)
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    // Release tarballs ship FFmpeg in `ffmpeg/` next to the binary.
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        mumina_client_core::set_ffmpeg_search_dirs(vec![exe_dir.join("ffmpeg"), exe_dir]);
+    }
+
+    let cache_dir = cli
+        .cache_dir
+        .clone()
+        .unwrap_or_else(|| cli.data_dir.join("music-cache"));
+    let max_cache_bytes =
+        (cli.max_cache_mb > 0).then(|| cli.max_cache_mb.saturating_mul(1024 * 1024));
+    let cache = match AsyncMusicCache::open(&cache_dir, max_cache_bytes) {
+        Ok(c) => c,
+        Err(err) => {
+            error!(error = %err, dir = %cache_dir.display(), "cannot open local song cache");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if let Ok(stats) = cache.stats().await {
+        info!(
+            dir = %cache_dir.display(),
+            tracks = stats.track_count,
+            mib = format_args!("{:.1}", stats.total_bytes as f64 / (1024.0 * 1024.0)),
+            "opened local song cache"
+        );
+    }
+
+    let ytdlp = Arc::new(YtDlpResolver::new(YtDlpConfig {
+        binary: cli.yt_dlp.clone(),
+        cookies_file: cli.cookies.clone(),
+        ..YtDlpConfig::default()
+    }));
+    match ytdlp.check_version().await {
+        Ok(ver) => info!(version = %ver, binary = %cli.yt_dlp.display(), "yt-dlp ready"),
+        Err(err) => warn!(
+            error = %err,
+            "yt-dlp check failed; cached local tracks will still play, but remote URLs require yt-dlp"
+        ),
+    }
+
+    let core = Arc::new(
+        MusicBotCore::new(
+            MusicEngineConfig {
+                prefix: cli.prefix.clone(),
+                default_volume_pct: cli.volume.min(100),
+                max_playlist_items: cli.max_playlist_items.max(1),
+                prefetch_next: true,
+            },
+            cache,
+            ytdlp,
+        )
+        .await,
+    );
+
+    let mut backoff = Duration::from_secs(1);
+    let mut first_run = true;
+    loop {
+        match run_session(&cli, &core, first_run).await {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(
+                err @ (BotError::UnknownFingerprint { .. }
+                | BotError::FingerprintMismatch { .. }
+                | BotError::Config(_)
+                | BotError::Crypto(_)
+                | BotError::Client(mumina_client_core::ClientError::AuthRejected(_))),
+            ) => {
+                error!("{err}");
+                return ExitCode::FAILURE;
+            }
+            Err(err) => {
+                warn!(error = %err, retry_in = ?backoff, "music bot connection lost");
+                tokio::select! {
+                    () = tokio::time::sleep(backoff) => {}
+                    _ = tokio::signal::ctrl_c() => return ExitCode::SUCCESS,
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(15));
+            }
+        }
+        first_run = false;
+    }
+}
+
+async fn run_session(cli: &Cli, core: &Arc<MusicBotCore>, first_run: bool) -> Result<(), BotError> {
+    let mut config = BotConfig::new_music(&cli.server, &cli.nickname, cli.data_dir.clone());
+    config.password = cli
+        .password
+        .clone()
+        .or_else(|| std::env::var("MUMINA_BOT_PASSWORD").ok());
+    config.fingerprint.clone_from(&cli.fingerprint);
+    config.trust_on_first_use = cli.trust_on_first_use;
+    config.voice_bitrate_kbps = cli.bitrate.clamp(32, 256);
+
+    let bot = Arc::new(Bot::connect(config).await?);
+    let channel = pick_channel(&bot, cli.channel.as_deref()).await?;
+    bot.join_channel(Some(channel)).await?;
+    info!(
+        channel,
+        bitrate_kbps = cli.bitrate.clamp(32, 256),
+        identity = bot.identity_fingerprint(),
+        "stereo music bot joined its channel"
+    );
+
+    let engine = core.attach(Arc::clone(&bot), channel).await;
+
+    if first_run && let Some(text) = &cli.greeting {
+        bot.send_message(text.clone()).await?;
+    }
+
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                info!("shutting down music bot");
+                drop(engine);
+                if let Ok(bot) = Arc::try_unwrap(bot) {
+                    bot.disconnect().await;
+                }
+                return Ok(());
+            }
+            event = bot.next_event() => match event {
+                Some(BotEvent::Disconnected { reason }) => {
+                    return Err(BotError::Task(format!("disconnected: {reason}")));
+                }
+                None => return Err(BotError::Task("disconnected from server".into())),
+                Some(event) => engine.handle_event(event).await,
+            }
+        }
+    }
+}
+
+async fn pick_channel(bot: &Bot, wanted: Option<&str>) -> Result<ChannelId, BotError> {
+    if let Some(name) = wanted {
+        return bot
+            .find_channel(name)
+            .await
+            .map(|c| c.id)
+            .ok_or_else(|| BotError::Config(format!("no channel named '{name}'")));
+    }
+    let channels = bot.channels().await;
+    channels
+        .iter()
+        .find(|c| c.is_default)
+        .or_else(|| channels.first())
+        .map(|c| c.id)
+        .ok_or_else(|| BotError::Config("the server has no channels".into()))
+}
