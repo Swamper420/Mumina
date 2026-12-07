@@ -62,9 +62,9 @@ A watch party plays one chat attachment at the same moment for everyone in a voi
 Release tarballs: `mumina-bot-linux-x86_64.tar.gz` contains the binary, the pinned LGPL FFmpeg
 libraries in `ffmpeg/` (loaded at runtime), a systemd unit and this guide.
 
-The binary links the system ALSA and D-Bus libraries. Minimal servers may need them installed
-first: `sudo apt install libasound2 libdbus-1-3` on Debian/Ubuntu (`libasound2t64` on Ubuntu
-24.04+), or `sudo dnf install alsa-lib dbus-libs` on Fedora. No sound card is needed.
+The binary needs the system Opus library (`libopus.so.0`). Minimal servers may need it installed
+first: `sudo apt install libopus0` on Debian/Ubuntu, or `sudo dnf install opus` on Fedora. No
+sound card is needed.
 
 To build from source (needs `libasound2-dev`, `libdbus-1-dev`, `libopus-dev`, `cmake` and
 `pkg-config`):
