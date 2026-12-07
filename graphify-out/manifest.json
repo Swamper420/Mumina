@@ -917,5 +917,11 @@
     "seen": 1796637318.7960439,
     "ast_hash": "f635d4d7852247d03aa3d1f0b8e8bbe8",
     "semantic_hash": ""
+  },
+  "apps/desktop/ui/package-lock.json": {
+    "mtime": 1796574893.351233,
+    "seen": 1796640981.1376731,
+    "ast_hash": "0df994555a1aa04d60033130366a01c4",
+    "semantic_hash": ""
   }
 }

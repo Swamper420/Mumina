@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6` & `v0.1.0-alpha.7` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7` & `v0.1.0-alpha.8` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` `mumina-bot` bundle; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -203,7 +203,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Native chat attachment player: FFmpeg demux/decode from memory (`mumina-video::media`, `csrc/mumina_media.cpp`) and an RT-safe `cpal` output (`mumina-audio::media_output`) as the A/V master clock. A paced decode thread (`mumina-client-core::media_player`) serves `mumvid://localhost/media`, drawn by the WebGL2 I420 renderer. The WebView `<video>` is a fallback only. Release bundles add libavformat. See `docs/adr/0003-native-attachment-playback.md`.
   - Simplified Connect dialog: a single address/invite box, a saved-server list, and advanced fields under "More options".
   - Minimal welcome card ("Rustingly fast voicecoms.").
-- **Bots & watch parties (protocol v3, unreleased):**
+- **v0.1.0-alpha.8 — Bots & watch parties (protocol v3):**
   - `is_bot` auth flag with BOT badges, and `allow_bots` in the server config.
   - New `mumina-bot` crate: SDK + party-bot CLI with chat commands, TOFU `known_servers.txt` and reconnect. It hears decoded per-speaker PCM, speaks paced Opus, and plays WAV, or other formats via FFmpeg.
   - Media-blind per-channel watch-party clocks on the server.
