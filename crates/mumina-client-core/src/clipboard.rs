@@ -39,11 +39,11 @@ pub fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
 }
 
 /// Parse `text/uri-list` or `x-special/gnome-copied-files` payload into local filesystem paths.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn parse_file_uri_list(raw: &str) -> Vec<String> {
+#[must_use]
+pub fn parse_file_uri_list(raw: &str) -> Vec<String> {
     let mut paths = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
+    for line in raw.trim_end_matches('\0').lines() {
+        let trimmed = line.trim().trim_end_matches('\0');
         if trimmed.is_empty()
             || trimmed.starts_with('#')
             || trimmed.eq_ignore_ascii_case("copy")
@@ -67,7 +67,6 @@ pub(crate) fn parse_file_uri_list(raw: &str) -> Vec<String> {
     paths
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -86,7 +85,6 @@ fn percent_decode(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn from_hex(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
@@ -400,7 +398,7 @@ mod tests {
             ]
         );
 
-        let uri_list = "# comment\nfile://localhost/tmp/a%2Bb.txt\r\n";
+        let uri_list = "# comment\nfile://localhost/tmp/a%2Bb.txt\r\n\0";
         assert_eq!(
             parse_file_uri_list(uri_list),
             vec!["/tmp/a+b.txt".to_string()]

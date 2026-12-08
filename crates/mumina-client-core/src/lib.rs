@@ -29,7 +29,7 @@ pub use chat::{
     LocalFileInspection, MediaCompatibility, SavedMediaInfo, check_media_compatibility,
     guess_mime_from_filename, inspect_local_file, sanitize_download_filename,
 };
-pub use clipboard::{ClipboardAttachment, read_clipboard_attachment};
+pub use clipboard::{ClipboardAttachment, parse_file_uri_list, read_clipboard_attachment};
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
     ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, ShareAudioOptions,

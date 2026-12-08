@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod linux_desktop;
 mod updater;
 mod video_protocol;
 
@@ -49,6 +51,14 @@ struct DownloadedMediaDto {
     mime_type: String,
     byte_len: u64,
     data_base64: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum PickFileResult {
+    Selected { path: String },
+    Cancelled,
+    Unavailable,
 }
 
 type LogReloadHandle = reload::Handle<EnvFilter, tracing_subscriber::Registry>;
@@ -482,11 +492,34 @@ fn check_media_compatibility(
 }
 
 #[tauri::command]
-async fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
+async fn read_clipboard_attachment(app: AppHandle) -> Option<ClipboardAttachment> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(att) = linux_desktop::read_clipboard_attachment_gtk(&app).await {
+            return Some(att);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = &app;
+
     tauri::async_runtime::spawn_blocking(core_read_clipboard_attachment)
         .await
         .ok()
         .flatten()
+}
+
+#[tauri::command]
+async fn pick_attachment_file() -> PickFileResult {
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(linux_desktop::pick_attachment_file_portal)
+            .await
+            .unwrap_or(PickFileResult::Unavailable)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PickFileResult::Unavailable
+    }
 }
 
 #[tauri::command]
@@ -871,6 +904,7 @@ fn main() {
             upload_media_file,
             check_media_compatibility,
             read_clipboard_attachment,
+            pick_attachment_file,
             download_media,
             get_media_playback_support,
             open_media_player,

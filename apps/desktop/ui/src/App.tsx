@@ -601,42 +601,6 @@ export function App() {
     }
   };
 
-  const denoiserLabel = () => {
-    if (!snapshot) return "Loading...";
-    const install = snapshot.model_auto_install;
-    if (install.kind === "installing" && snapshot.denoiser_status.kind !== "dpdf_net_active") {
-      return install.source === "bundled"
-        ? "DPDFNet: Installing bundled model..."
-        : `DPDFNet: Downloading model (${(install.expected_size_bytes / (1024 * 1024)).toFixed(1)} MB)...`;
-    }
-    if (install.kind === "failed" && snapshot.denoiser_status.kind === "model_missing") {
-      return "DPDFNet: Model install failed (see Settings)";
-    }
-    switch (snapshot.denoiser_status.kind) {
-      case "bypassed":
-        return "Denoiser: Bypass";
-      case "dpdf_net_active":
-        return `DPDFNet: ${snapshot.denoiser_status.model}`;
-      case "model_missing":
-        return "DPDFNet: Weights Missing";
-      case "load_error":
-        return "DPDFNet: Load Error";
-    }
-  };
-
-  const denoiserLedClass = () => {
-    if (!snapshot) return "led-offline";
-    switch (snapshot.denoiser_status.kind) {
-      case "dpdf_net_active":
-        return "led-online";
-      case "model_missing":
-      case "load_error":
-        return "led-warn";
-      case "bypassed":
-        return "led-offline";
-    }
-  };
-
   const isConnected = snapshot?.connection.status === "connected";
   const isConnecting = snapshot?.connection.status === "connecting";
   const rttDisplay =
@@ -823,28 +787,6 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  const denoiserTooltip = () => {
-    if (!snapshot) return "Loading denoiser status...";
-    const install = snapshot.model_auto_install;
-    if (install.kind === "installing" && snapshot.denoiser_status.kind !== "dpdf_net_active") {
-      return "Installing SHA-256 verified DPDFNet model weights. Click to open denoiser settings.";
-    }
-    switch (snapshot.denoiser_status.kind) {
-      case "dpdf_net_active":
-        return `Client-side neural noise cancellation active (${snapshot.denoiser_status.model})${
-          telemetry.denoiser_inference_ms > 0
-            ? ` · ${telemetry.denoiser_inference_ms.toFixed(2)} ms / 10 ms hop`
-            : ""
-        }. Click to configure.`;
-      case "bypassed":
-        return "Noise cancellation is currently bypassed (raw microphone audio). Click to enable DPDFNet in Settings.";
-      case "model_missing":
-        return "DPDFNet model weights are not installed yet. Click to open Settings and download verified weights.";
-      case "load_error":
-        return `DPDFNet failed to load (${snapshot.denoiser_status.reason}). Click to inspect Settings.`;
-    }
-  };
-
   const inputPct = levelDbToPercent(telemetry.input_level_db);
   const currentVoiceChannel =
     snapshot?.channels.find((c) => c.id === snapshot.current_channel_id) ?? null;
@@ -868,127 +810,6 @@ export function App() {
         windowTitle={windowTitle}
         onWindowStateChange={setWindowState}
       />
-
-      <header className="aero-toolbar">
-        <div className="aero-toolbar-group">
-          <button
-            type="button"
-            className={`aero-pill ${!isConnected ? "is-clickable" : ""}`}
-            onClick={() => {
-              if (!isConnected && snapshot) setConnectOpen(true);
-            }}
-            data-tooltip-title="Server Connection"
-            data-tooltip={
-              isConnected
-                ? `Connected to ${snapshot?.server_name ?? "server"} over QUIC / TLS 1.3${
-                    rttDisplay !== null ? ` (${rttDisplay} ms RTT)` : ""
-                  }`
-                : isConnecting && snapshot?.connection.status === "connecting"
-                ? `Reconnecting to ${snapshot.connection.server} with exponential backoff...`
-                : "Not connected to any server. Click to open the Connect dialog."
-            }
-          >
-            <span
-              className={`led ${
-                isConnected ? "led-online" : isConnecting ? "led-warn" : "led-offline"
-              }`}
-            />
-            <span className="aero-pill-text">
-              {isConnected
-                ? `${snapshot?.server_name ?? "Connected"}${
-                    rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
-                  }`
-                : isConnecting && snapshot?.connection.status === "connecting"
-                ? `Reconnecting (${snapshot.connection.server})...`
-                : "Disconnected"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="aero-pill is-clickable"
-            disabled={!snapshot}
-            onClick={() =>
-              openSettingsTab(snapshot?.settings.advanced_mode ? "dpdfnet" : "audio_basic")
-            }
-            data-tooltip-title="DPDFNet Noise Cancellation"
-            data-tooltip={denoiserTooltip()}
-          >
-            <span className={`led ${denoiserLedClass()}`} />
-            <span className="aero-pill-text">{denoiserLabel()}</span>
-          </button>
-
-          {snapshot?.loopback_active && (
-            <button
-              type="button"
-              className="aero-pill is-clickable"
-              onClick={() =>
-                openSettingsTab(snapshot.settings.advanced_mode ? "dpdfnet" : "audio_basic")
-              }
-              data-tooltip-title="Loopback Self-Test Active"
-              data-tooltip="Your microphone is routed locally through DPDFNet for testing. Click to open Audio Settings."
-            >
-              <span className="led led-warn" />
-              <span className="aero-pill-text">Loopback Self-Test</span>
-            </button>
-          )}
-        </div>
-
-        <div className="aero-toolbar-group">
-          <button
-            type="button"
-            className={`aero-btn aero-btn-icon ${
-              snapshot?.settings.show_telemetry_overlay ? "is-active" : ""
-            }`}
-            disabled={!snapshot}
-            aria-label="Toggle telemetry overlay"
-            aria-pressed={Boolean(snapshot?.settings.show_telemetry_overlay)}
-            data-tooltip-title="Live Telemetry Strip"
-            data-tooltip={
-              snapshot?.settings.show_telemetry_overlay
-                ? "Hide live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip"
-                : "Show live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip when connected or in loopback"
-            }
-            onClick={() => void handleToggleTelemetry()}
-          >
-            <TelemetryIcon size={13} />
-          </button>
-
-          {isConnected ? (
-            <button
-              type="button"
-              className="aero-btn"
-              data-tooltip="Disconnect from the current Mumina server"
-              onClick={() => void handleDisconnect()}
-            >
-              <DisconnectIcon size={13} />
-              <span>Disconnect</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="aero-btn aero-btn-primary"
-              data-tooltip="Connect to a Mumina server using bookmarks or an invite URI"
-              onClick={() => setConnectOpen(true)}
-              disabled={!snapshot}
-            >
-              <ConnectIcon size={13} />
-              <span>Connect...</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="aero-btn"
-            data-tooltip="Configure audio devices, PTT/VAD, DPDFNet, screen share, and advanced settings"
-            onClick={() => openSettingsTab("general")}
-            disabled={!snapshot}
-          >
-            <SettingsIcon size={13} />
-            <span>Settings...</span>
-          </button>
-        </div>
-      </header>
 
       {updateCheck?.status === "available" && !updateBannerDismissed && (
         <div className="update-banner" role="status">
@@ -1118,6 +939,113 @@ export function App() {
 
       <main className="aero-main">
         <aside className="aero-sidebar" style={{ width: sidebarWidth }}>
+          <div className="sidebar-controls">
+            <div className="sidebar-controls-row">
+              <button
+                type="button"
+                className={`aero-pill sidebar-status-pill ${!isConnected ? "is-clickable" : ""}`}
+                onClick={() => {
+                  if (!isConnected && snapshot) setConnectOpen(true);
+                }}
+                data-tooltip-title="Server Connection"
+                data-tooltip={
+                  isConnected
+                    ? `Connected to ${snapshot?.server_name ?? "server"} over QUIC / TLS 1.3${
+                        rttDisplay !== null ? ` (${rttDisplay} ms RTT)` : ""
+                      }`
+                    : isConnecting && snapshot?.connection.status === "connecting"
+                    ? `Reconnecting to ${snapshot.connection.server} with exponential backoff...`
+                    : "Not connected to any server. Click to open the Connect dialog."
+                }
+              >
+                <span
+                  className={`led ${
+                    isConnected ? "led-online" : isConnecting ? "led-warn" : "led-offline"
+                  }`}
+                />
+                <span className="aero-pill-text">
+                  {isConnected
+                    ? `${snapshot?.server_name ?? "Connected"}${
+                        rttDisplay !== null ? ` (${rttDisplay} ms)` : ""
+                      }`
+                    : isConnecting && snapshot?.connection.status === "connecting"
+                    ? `Reconnecting (${snapshot.connection.server})...`
+                    : "Disconnected"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`aero-btn aero-btn-icon ${
+                  snapshot?.settings.show_telemetry_overlay ? "is-active" : ""
+                }`}
+                disabled={!snapshot}
+                aria-label="Toggle telemetry overlay"
+                aria-pressed={Boolean(snapshot?.settings.show_telemetry_overlay)}
+                data-tooltip-title="Live Telemetry Strip"
+                data-tooltip={
+                  snapshot?.settings.show_telemetry_overlay
+                    ? "Hide live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip"
+                    : "Show live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip when connected or in loopback"
+                }
+                onClick={() => void handleToggleTelemetry()}
+              >
+                <TelemetryIcon size={13} />
+              </button>
+            </div>
+
+            <div className="sidebar-controls-row sidebar-controls-actions">
+              {isConnected ? (
+                <button
+                  type="button"
+                  className="aero-btn"
+                  data-tooltip="Disconnect from the current Mumina server"
+                  onClick={() => void handleDisconnect()}
+                >
+                  <DisconnectIcon size={13} />
+                  <span>Disconnect</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="aero-btn aero-btn-primary"
+                  data-tooltip="Connect to a Mumina server using bookmarks or an invite URI"
+                  onClick={() => setConnectOpen(true)}
+                  disabled={!snapshot}
+                >
+                  <ConnectIcon size={13} />
+                  <span>Connect...</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="aero-btn"
+                data-tooltip="Configure audio devices, PTT/VAD, DPDFNet, screen share, and advanced settings"
+                onClick={() => openSettingsTab("general")}
+                disabled={!snapshot}
+              >
+                <SettingsIcon size={13} />
+                <span>Settings...</span>
+              </button>
+            </div>
+
+            {snapshot?.loopback_active && (
+              <button
+                type="button"
+                className="aero-pill sidebar-status-pill is-clickable"
+                onClick={() =>
+                  openSettingsTab(snapshot.settings.advanced_mode ? "dpdfnet" : "audio_basic")
+                }
+                data-tooltip-title="Loopback Self-Test Active"
+                data-tooltip="Your microphone is routed locally through DPDFNet for testing. Click to open Audio Settings."
+              >
+                <span className="led led-warn" />
+                <span className="aero-pill-text">Loopback Self-Test</span>
+              </button>
+            )}
+          </div>
+
           <div
             className="aero-section-header"
             data-tooltip={
@@ -1166,8 +1094,7 @@ export function App() {
           >
             {!isConnected && (
               <div className="sidebar-empty">
-                Not connected. Click <strong>Connect...</strong> in the toolbar to join a Mumina
-                server.
+                Not connected. Click <strong>Connect...</strong> above to join a Mumina server.
               </div>
             )}
 

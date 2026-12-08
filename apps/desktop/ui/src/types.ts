@@ -499,6 +499,11 @@ export type ClipboardAttachment =
   | { kind: "file_path"; path: string }
   | { kind: "image"; filename: string; mime_type: string; data_base64: string };
 
+export type PickFileResult =
+  | { status: "selected"; path: string }
+  | { status: "cancelled" }
+  | { status: "unavailable" };
+
 export type UpdateCheckResult =
   | { status: "up_to_date"; current_version: string }
   | {

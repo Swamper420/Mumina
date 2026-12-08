@@ -22,3 +22,8 @@ tauri-plugin-updater.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+gdk = "0.18"
+gtk = "0.18"

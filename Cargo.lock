@@ -2772,6 +2772,9 @@ name = "mumina-desktop"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
+ "dbus",
+ "gdk",
+ "gtk",
  "mumina-audio",
  "mumina-client-core",
  "serde",

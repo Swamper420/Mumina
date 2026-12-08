@@ -41,6 +41,7 @@ import {
   editChatMessage,
   inspectLocalFile,
   isTauriRuntime,
+  pickAttachmentFile,
   readClipboardAttachment,
   saveMediaToDownloads,
   sendChatMessage,
@@ -319,6 +320,21 @@ function isPreviewableImage(att: AttachmentMetaDto): boolean {
   );
 }
 
+function looksLikePathOrFileUri(text: string): boolean {
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return false;
+  return (
+    firstLine.startsWith("file://") ||
+    firstLine.startsWith("/") ||
+    firstLine.startsWith("~/") ||
+    firstLine.startsWith("\\\\") ||
+    /^[A-Za-z]:[\\/]/.test(firstLine)
+  );
+}
+
 function HighlightedText({
   text,
   ranges,
@@ -409,6 +425,8 @@ export function ChatPane({
   const prevScrollHeightRef = useRef(0);
   const prevClientHeightRef = useRef(0);
   const lastScrollTopRef = useRef(0);
+  const lastKeydownPasteTsRef = useRef(0);
+  const pickingFileRef = useRef(false);
   // True while the user is viewing the newest messages; new content then keeps them there.
   const stickToBottomRef = useRef(true);
 
@@ -807,7 +825,28 @@ export function ChatPane({
   // Window-wide paste handler: handles DOM clipboardData files/items AND native OS clipboard
   // file copies (Windows CF_HDROP, Linux Wayland/X11 text/uri-list) and screenshot images.
   useEffect(() => {
+    const insertTextIntoComposer = (text: string) => {
+      const el = composerRef.current;
+      if (!el) {
+        setDraft((prev) => `${prev}${text}`);
+        return;
+      }
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      setDraft((prev) => {
+        const s = Math.min(start, prev.length);
+        const en = Math.min(end, prev.length);
+        return `${prev.slice(0, s)}${text}${prev.slice(en)}`;
+      });
+      window.setTimeout(() => {
+        const nextPos = start + text.length;
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+      }, 0);
+    };
+
     const onPaste = (e: globalThis.ClipboardEvent) => {
+      if (performance.now() - lastKeydownPasteTsRef.current < 200) return;
       if (!isConnectedRef.current || !selectedChannelRef.current || sendingRef.current) return;
       if (document.querySelector(".modal-backdrop")) return;
 
@@ -850,11 +889,15 @@ export function ChatPane({
 
       const types = Array.from(dt?.types ?? []);
       const plainText = dt?.getData("text/plain") ?? "";
+      // Linux file managers (Dolphin, Nautilus, Thunar) put the file path or file:// URI
+      // into text/plain while WebKitGTK strips text/uri-list from ClipboardEvent.types.
       const looksLikeFilePaste =
         types.includes("Files") ||
         types.includes("text/uri-list") ||
         types.includes("x-special/gnome-copied-files") ||
-        plainText.trim().startsWith("file://");
+        types.some((t) => t.startsWith("image/")) ||
+        plainText.length === 0 ||
+        looksLikePathOrFileUri(plainText);
 
       if (looksLikeFilePaste) {
         e.preventDefault();
@@ -864,27 +907,74 @@ export function ChatPane({
           } else if (att?.kind === "image") {
             void stageBase64ImageRef.current(att.filename, att.mime_type, att.data_base64);
           } else if (plainText.length > 0 && target === composerRef.current) {
-            setDraft((prev) => `${prev}${plainText}`);
-          }
-        });
-        return;
-      }
-
-      // Windows Explorer CF_HDROP or Wayland screenshots often give empty text/plain in WebView.
-      if (plainText.length === 0) {
-        void readClipboardAttachment().then((att) => {
-          if (att?.kind === "file_path") {
-            void stageLocalPathRef.current(att.path);
-          } else if (att?.kind === "image") {
-            void stageBase64ImageRef.current(att.filename, att.mime_type, att.data_base64);
+            insertTextIntoComposer(plainText);
           }
         });
       }
     };
 
+    // WebKitGTK does not always fire DOM `paste` when focus is outside an editable element;
+    // catch Ctrl+V window-wide so copied files and screenshots can be pasted directly into chat.
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (!isTauriRuntime()) return;
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "v") {
+        return;
+      }
+      if (!isConnectedRef.current || !selectedChannelRef.current || sendingRef.current) return;
+      if (document.querySelector(".modal-backdrop")) return;
+
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      lastKeydownPasteTsRef.current = performance.now();
+      void readClipboardAttachment().then((att) => {
+        if (att?.kind === "file_path") {
+          void stageLocalPathRef.current(att.path);
+          composerRef.current?.focus();
+        } else if (att?.kind === "image") {
+          void stageBase64ImageRef.current(att.filename, att.mime_type, att.data_base64);
+          composerRef.current?.focus();
+        }
+      });
+    };
+
     window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
+
+  const handleAttachClick = async () => {
+    if (!isConnected || !selectedChannel || sending) return;
+    if (!isTauriRuntime()) {
+      fileInputRef.current?.click();
+      return;
+    }
+    if (pickingFileRef.current) return;
+    pickingFileRef.current = true;
+    try {
+      const picked = await pickAttachmentFile();
+      if (picked.status === "selected") {
+        await stageLocalPath(picked.path);
+      } else if (picked.status === "unavailable") {
+        fileInputRef.current?.click();
+      }
+    } catch {
+      fileInputRef.current?.click();
+    } finally {
+      pickingFileRef.current = false;
+    }
+  };
 
   const handleSend = async () => {
     if (!isConnected || !selectedChannel || sending) return;
@@ -1166,7 +1256,8 @@ export function ChatPane({
         </div>
       )}
 
-      <div className="chat-messages" ref={listRef} onScroll={handleListScroll}>
+      <div className="chat-messages-wrap">
+        <div className="chat-messages" ref={listRef} onScroll={handleListScroll}>
         <div ref={contentRef}>
           {error && (
             <div className="chat-error-banner">
@@ -1436,7 +1527,7 @@ export function ChatPane({
                                   <button
                                     type="button"
                                     className="chat-image-btn"
-                                    data-tooltip="Click to view full-size image in lightbox"
+                                    data-tooltip={`${att.filename} (${formatBytes(att.byte_len)}) — Click to view full-size image`}
                                     onClick={() =>
                                       setLightbox({
                                         filename: att.filename,
@@ -1473,62 +1564,64 @@ export function ChatPane({
                                 </div>
                               )}
 
-                            <div className="chat-attachment-card">
-                              <span
-                                className="chat-attachment-tag"
-                                data-tooltip={att.mime_type}
-                              >
-                                {isPreviewableImage(att) ? (
-                                  <ImageIcon size={13} />
-                                ) : isPlayableMedia(att) ? (
-                                  <VideoFileIcon size={13} />
-                                ) : (
-                                  <FileIcon size={13} />
-                                )}
-                              </span>
-                              <div className="chat-attachment-meta">
-                                <div
-                                  className="chat-attachment-name"
-                                  data-tooltip={att.filename}
+                            {(!isPreviewableImage(att) || preview?.status === "error") && (
+                              <div className="chat-attachment-card">
+                                <span
+                                  className="chat-attachment-tag"
+                                  data-tooltip={att.mime_type}
                                 >
-                                  <HighlightedText
-                                    text={att.filename}
-                                    ranges={match?.attachmentRanges}
-                                  />
-                                </div>
-                                <div className="chat-attachment-sub mono">
-                                  {formatBytes(att.byte_len)} · {att.mime_type}
-                                </div>
-                                {savedPath && (
-                                  <div className="chat-attachment-saved">
-                                    Saved: {savedPath}
+                                  {isPreviewableImage(att) ? (
+                                    <ImageIcon size={13} />
+                                  ) : isPlayableMedia(att) ? (
+                                    <VideoFileIcon size={13} />
+                                  ) : (
+                                    <FileIcon size={13} />
+                                  )}
+                                </span>
+                                <div className="chat-attachment-meta">
+                                  <div
+                                    className="chat-attachment-name"
+                                    data-tooltip={att.filename}
+                                  >
+                                    <HighlightedText
+                                      text={att.filename}
+                                      ranges={match?.attachmentRanges}
+                                    />
                                   </div>
+                                  <div className="chat-attachment-sub mono">
+                                    {formatBytes(att.byte_len)} · {att.mime_type}
+                                  </div>
+                                  {savedPath && (
+                                    <div className="chat-attachment-saved">
+                                      Saved: {savedPath}
+                                    </div>
+                                  )}
+                                </div>
+                                {onWatchTogether && isPlayableMedia(att) && (
+                                  <button
+                                    type="button"
+                                    className="aero-btn aero-btn-xs"
+                                    data-tooltip="Start a watch party: everyone in your voice channel plays this at the same time"
+                                    onClick={() => onWatchTogether(att.media_id)}
+                                  >
+                                    <PlayIcon size={11} />
+                                    <span>Watch together</span>
+                                  </button>
                                 )}
-                              </div>
-                              {onWatchTogether && isPlayableMedia(att) && (
                                 <button
                                   type="button"
                                   className="aero-btn aero-btn-xs"
-                                  data-tooltip="Start a watch party: everyone in your voice channel plays this at the same time"
-                                  onClick={() => onWatchTogether(att.media_id)}
+                                  disabled={isSaving}
+                                  data-tooltip="Decrypt and save attachment to your Downloads folder"
+                                  onClick={() =>
+                                    void handleSaveAttachment(att.media_id)
+                                  }
                                 >
-                                  <PlayIcon size={11} />
-                                  <span>Watch together</span>
+                                  <DownloadIcon size={11} />
+                                  <span>{isSaving ? "Saving..." : "Save"}</span>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="aero-btn aero-btn-xs"
-                                disabled={isSaving}
-                                data-tooltip="Decrypt and save attachment to your Downloads folder"
-                                onClick={() =>
-                                  void handleSaveAttachment(att.media_id)
-                                }
-                              >
-                                <DownloadIcon size={11} />
-                                <span>{isSaving ? "Saving..." : "Save"}</span>
-                              </button>
-                            </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </>
@@ -1539,10 +1632,9 @@ export function ChatPane({
             </>
           )}
         </div>
-      </div>
+        </div>
 
-      {scrolledUp && isConnected && selectedChannel && !trimmedQuery && (
-        <div className="chat-jump-bottom-wrap">
+        {scrolledUp && isConnected && selectedChannel && !trimmedQuery && (
           <button
             type="button"
             className="aero-btn aero-btn-xs chat-jump-bottom"
@@ -1552,8 +1644,8 @@ export function ChatPane({
             <ChevronDownIcon size={11} />
             <span>Jump to latest</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {dragActive && (
         <div className="chat-drop-overlay">
@@ -1613,7 +1705,7 @@ export function ChatPane({
           type="button"
           className="aero-btn"
           disabled={!isConnected || !selectedChannel || sending}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => void handleAttachClick()}
           data-tooltip={
             !isConnected
               ? "Connect to a server to attach encrypted files"
@@ -1691,16 +1783,21 @@ export function ChatPane({
             </div>
             <div className="aero-dialog-footer">
               <span className="chat-time mono" data-tooltip="Encrypted media ID">
-                {lightbox.mediaId}
+                {savedNotice[lightbox.mediaId]
+                  ? `Saved: ${savedNotice[lightbox.mediaId]}`
+                  : lightbox.mediaId}
               </span>
               <button
                 type="button"
                 className="aero-btn aero-btn-primary"
+                disabled={Boolean(savingIds[lightbox.mediaId])}
                 data-tooltip="Decrypt and save this image to your Downloads folder"
                 onClick={() => void handleSaveAttachment(lightbox.mediaId)}
               >
                 <DownloadIcon size={12} />
-                <span>Save to Downloads</span>
+                <span>
+                  {savingIds[lightbox.mediaId] ? "Saving..." : "Save to Downloads"}
+                </span>
               </button>
             </div>
           </div>

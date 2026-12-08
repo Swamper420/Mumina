@@ -17,6 +17,7 @@ import type {
   MediaCompatibility,
   ModelInstallStatus,
   ParsedInviteUri,
+  PickFileResult,
   SavedMediaInfo,
   ScreenSource,
   ShareAudioOptions,
@@ -605,6 +606,13 @@ export async function readClipboardAttachment(): Promise<ClipboardAttachment | n
     return invoke<ClipboardAttachment | null>("read_clipboard_attachment");
   }
   return null;
+}
+
+export async function pickAttachmentFile(): Promise<PickFileResult> {
+  if (isTauriRuntime()) {
+    return invoke<PickFileResult>("pick_attachment_file");
+  }
+  return { status: "unavailable" };
 }
 
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
