@@ -31,7 +31,7 @@
       "endpoints": [
         "https://github.com/Swamper420/Mumina/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVGNjJBMUY1OTQ4RjgwQkEKUldTNmdJK1U5YUZpNzVrRTBCejNzTU1wbWJvb2ZNblFkNFJaK1dHSXFpV3lCVWlxMmRseUs1TDQK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgxMkU4NjdFRTk2QTg4NEEKUldSS2lHcnBmb1l1Z2FuNVJwc3I1d2pTYkFmTXBZUzhOZ2FJNjMxN3U2bVFpSjRtT25wKzJ4T0UK",
       "windows": {
         "installMode": "passive"
       }
