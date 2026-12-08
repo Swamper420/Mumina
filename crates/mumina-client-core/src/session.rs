@@ -1282,6 +1282,12 @@ impl ClientSession {
         self.conn.close(0u32.into(), b"client disconnect");
     }
 
+    /// Send QUIC `CONNECTION_CLOSE` and wait briefly so the datagram flushes before process exit.
+    pub async fn close_gracefully(&self, timeout: Duration) {
+        self.conn.close(0u32.into(), b"client disconnect");
+        let _ = tokio::time::timeout(timeout, self.endpoint.wait_idle()).await;
+    }
+
     pub async fn disconnect(mut self) {
         for task in self.tasks.drain(..) {
             task.abort();

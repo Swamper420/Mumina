@@ -567,3 +567,133 @@ async fn channel_crud_broadcasts_and_evicts_on_delete() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+#[tokio::test]
+async fn peer_audio_preferences_persist_across_restarts_and_reconnects() {
+    let password = "peer-pref-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let expected_fp = cert.fingerprint_display.clone();
+
+    let srv_dir = temp_dir("srv-peer-prefs");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let port = server.local_addr().expect("local_addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let dir_a = temp_dir("alice-peer-prefs");
+    let dir_b = temp_dir("bob-peer-prefs");
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+    let alice = ClientController::open_in_dir(&dir_a).expect("alice open");
+    let bob = ClientController::open_in_dir(&dir_b).expect("bob open");
+
+    let mut sa = alice.settings().await;
+    sa.nickname = "Alice".to_string();
+    alice.update_settings(sa).await.expect("alice settings");
+    let mut sb = bob.settings().await;
+    sb.nickname = "Bob".to_string();
+    bob.update_settings(sb).await.expect("bob settings");
+
+    let conn_req = |fp: &str| ConnectRequest {
+        host: "127.0.0.1".to_string(),
+        port,
+        password: Some(password.to_string()),
+        expected_fingerprint: Some(fp.to_string()),
+        save_bookmark: true,
+        bookmark_label: Some("Test".to_string()),
+        remember_password: false,
+    };
+
+    alice
+        .connect(conn_req(&expected_fp))
+        .await
+        .expect("alice connect");
+    let bob_sid_1 = match bob
+        .connect(conn_req(&expected_fp))
+        .await
+        .expect("bob connect")
+    {
+        ConnectResult::Connected { snapshot } => snapshot.session_id.expect("bob sid"),
+        other => panic!("unexpected connect result: {other:?}"),
+    };
+
+    // Wait for Alice to see Bob, then customize Bob's voice volume, mute, and stream audio volume.
+    let mut saw_bob = false;
+    for _ in 0..40 {
+        if alice
+            .snapshot()
+            .await
+            .peers
+            .iter()
+            .any(|p| p.session_id == bob_sid_1)
+        {
+            saw_bob = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(saw_bob, "alice should see bob");
+
+    alice
+        .set_peer_volume(bob_sid_1, 45, true)
+        .await
+        .expect("set peer volume");
+    alice.set_screen_share_volume(bob_sid_1, 30, true).await;
+
+    // Restart Alice (fresh ClientController from the same config dir) and reconnect Bob with a new session_id.
+    alice.disconnect().await;
+    drop(alice);
+    bob.disconnect().await;
+
+    let alice_restarted = ClientController::open_in_dir(&dir_a).expect("alice reopen");
+    alice_restarted
+        .connect(conn_req(&expected_fp))
+        .await
+        .expect("alice reconnect");
+
+    let bob_sid_2 = match bob
+        .connect(conn_req(&expected_fp))
+        .await
+        .expect("bob reconnect")
+    {
+        ConnectResult::Connected { snapshot } => snapshot.session_id.expect("bob sid 2"),
+        other => panic!("unexpected reconnect result: {other:?}"),
+    };
+    assert_ne!(bob_sid_1, bob_sid_2, "bob gets a fresh session id");
+
+    let mut restored = None;
+    for _ in 0..40 {
+        let snap = alice_restarted.snapshot().await;
+        if let Some(p) = snap.peers.iter().find(|p| p.session_id == bob_sid_2) {
+            restored = Some(p.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let bob_view = restored.expect("alice should see reconnected bob");
+    assert_eq!(bob_view.local_volume_pct, 45);
+    assert!(bob_view.local_muted);
+    assert_eq!(bob_view.screen_share_volume_pct, 30);
+    assert!(bob_view.screen_share_muted);
+    assert_eq!(alice_restarted.screen_share_volume(bob_sid_2), (30, true));
+
+    alice_restarted.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}

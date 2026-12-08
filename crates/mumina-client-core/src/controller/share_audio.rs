@@ -5,11 +5,12 @@ use mumina_audio::{
     ShareAudioApp, ShareAudioCapture, ShareAudioMode, ShareAudioSource, ShareAudioSupport,
     list_share_audio_apps, open_share_audio, share_audio_support,
 };
+use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::SessionId;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use super::ClientController;
+use super::{ClientController, ClientSnapshot, ControllerEvent};
 
 /// Sound to share along with the screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,9 +55,68 @@ impl ClientController {
         })
     }
 
-    /// Playback volume (0–200 %) and mute for one watched presenter's sound.
-    pub fn set_screen_share_volume(&self, presenter: SessionId, volume_pct: u16, muted: bool) {
-        self.video_hub.audio.set_level(presenter, volume_pct, muted);
+    /// Playback volume (0–200 %) and mute for one watched presenter's sound, persisted by
+    /// the presenter's Ed25519 fingerprint across reconnects and restarts.
+    pub async fn set_screen_share_volume(
+        &self,
+        presenter: SessionId,
+        volume_pct: u16,
+        muted: bool,
+    ) -> ClientSnapshot {
+        let clamped_pct = volume_pct.min(200);
+        self.video_hub
+            .audio
+            .set_level(presenter, clamped_pct, muted);
+
+        let peer_fp = {
+            let session = self.state.read().await.session.clone();
+            if let Some(sess) = session {
+                sess.peers()
+                    .await
+                    .into_iter()
+                    .find(|p| p.session_id == presenter)
+                    .map(|p| format_pubkey_fingerprint(&p.pubkey))
+            } else {
+                None
+            }
+        };
+
+        let snapshot = {
+            let mut guard = self.state.write().await;
+            let mut pref = guard
+                .peer_overrides
+                .get(&presenter)
+                .copied()
+                .or_else(|| {
+                    peer_fp
+                        .as_deref()
+                        .and_then(|fp| guard.engine.settings().peer_preferences.get(fp).copied())
+                })
+                .unwrap_or_default();
+            pref.screen_share_volume_pct = clamped_pct;
+            pref.screen_share_muted = muted;
+            if pref.is_default() {
+                guard.peer_overrides.remove(&presenter);
+            } else {
+                guard.peer_overrides.insert(presenter, pref);
+            }
+            if let Some(fp) = peer_fp {
+                let mut next = guard.engine.settings().clone();
+                if pref.is_default() {
+                    next.peer_preferences.remove(&fp);
+                } else {
+                    next.peer_preferences.insert(fp, pref);
+                }
+                if let Err(err) = guard.engine.update_settings(next) {
+                    warn!(error = %err, "failed to persist screen-share audio preference");
+                }
+            }
+            guard.build_snapshot().await
+        };
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
+        snapshot
     }
 
     /// `(volume %, muted)` for one presenter's sound.

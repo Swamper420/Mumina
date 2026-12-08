@@ -20,6 +20,13 @@ export interface ServerBookmark {
   saved_password?: string | null;
 }
 
+export interface PeerPreference {
+  volume_pct: number;
+  muted: boolean;
+  screen_share_volume_pct: number;
+  screen_share_muted: boolean;
+}
+
 export interface ClientSettings {
   schema_version: number;
   // Basic
@@ -37,6 +44,7 @@ export interface ClientSettings {
   desktop_notifications: boolean;
   sound_cues: boolean;
   bookmarks: ServerBookmark[];
+  peer_preferences: Record<string, PeerPreference>;
 
   // Advanced: Audio I/O
   preferred_sample_rate_hz: number;
@@ -179,6 +187,8 @@ export interface PeerView {
   speaking: boolean;
   local_volume_pct: number;
   local_muted: boolean;
+  screen_share_volume_pct: number;
+  screen_share_muted: boolean;
   screen_sharing: boolean;
   /** Automated client (mumina-bot); shown with a BOT badge. */
   is_bot: boolean;
@@ -471,3 +481,19 @@ export type MediaPlayerCommand =
   | { action: "pause" }
   | { action: "seek"; position_ms: number }
   | { action: "set_volume"; volume: number };
+
+export type MediaCompatibility =
+  | { status: "compatible" }
+  | { status: "incompatible_media"; reason: string };
+
+export interface LocalFileInspection {
+  path: string;
+  filename: string;
+  mime_type: string;
+  byte_len: number;
+  compatibility: MediaCompatibility;
+}
+
+export type ClipboardAttachment =
+  | { kind: "file_path"; path: string }
+  | { kind: "image"; filename: string; mime_type: string; data_base64: string };

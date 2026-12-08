@@ -115,7 +115,7 @@ async fn watcher_receives_and_decodes_shared_sound() {
     })
     .await;
 
-    bob.set_screen_share_volume(alice_id, 250, false);
+    bob.set_screen_share_volume(alice_id, 250, false).await;
     assert_eq!(bob.screen_share_volume(alice_id), (200, false));
     bob.watch_screen_share(alice_id, true).await.expect("watch");
 

@@ -18,6 +18,9 @@ use crate::watch_party::{WATCH_PARTY_SEEK_COOLDOWN, plan_watch_party_sync};
 /// How often the local party player is compared against the party clock.
 const SYNC_INTERVAL: Duration = Duration::from_millis(200);
 
+/// Default playback volume for Watch Together players (20%) so videos don't drown out voice chat.
+pub const DEFAULT_WATCH_PARTY_VOLUME: f32 = 0.20;
+
 /// The local player following the party of the current channel.
 pub(super) struct PartyPlayer {
     channel_id: ChannelId,
@@ -130,7 +133,14 @@ impl ClientController {
         }
 
         let info = self
-            .open_media_player(&media_id, max_width, max_height, format, false)
+            .open_media_player_with_volume(
+                &media_id,
+                max_width,
+                max_height,
+                format,
+                false,
+                DEFAULT_WATCH_PARTY_VOLUME,
+            )
             .await?;
 
         let sync_task = tokio::spawn(run_party_sync(

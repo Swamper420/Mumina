@@ -778,6 +778,82 @@
   flex-shrink: 0;
 }
 
+.chat-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.chat-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: linear-gradient(180deg, #1d2228 0%, #121519 100%);
+  border-bottom: 1px solid var(--border-dark);
+  box-shadow: inset 0 1px 0 var(--inner-highlight);
+}
+
+.chat-search-icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.chat-search-input {
+  flex: 1;
+  min-width: 120px;
+  height: 22px;
+  font-size: 12px;
+}
+
+.chat-search-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.chat-search-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.chat-search-hit {
+  background: rgba(235, 190, 58, 0.34);
+  color: #fff6d1;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.chat-msg.is-search-match {
+  background: rgba(58, 125, 196, 0.1);
+}
+
+.chat-msg.is-search-active {
+  background: rgba(68, 140, 214, 0.2);
+  box-shadow: inset 2px 0 0 #6bb6fa;
+}
+
+.chat-jump-bottom-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 4px 8px;
+  background: linear-gradient(180deg, rgba(16, 16, 16, 0.85) 0%, #121212 100%);
+  border-top: 1px solid #2b2b2b;
+}
+
+.chat-jump-bottom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .chat-messages {
   flex: 1;
   min-height: 0;
@@ -1192,6 +1268,27 @@
   word-break: break-all;
 }
 
+.chat-warning-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: #fce2a6;
+  background: #2f230d;
+  border-top: 1px solid #8a6420;
+}
+
+.chat-warning-icon {
+  color: #f0bc4d;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.chat-warning-text {
+  line-height: 1.35;
+}
+
 .chat-staged-bar {
   display: flex;
   align-items: center;
@@ -1200,6 +1297,12 @@
   background: #142230;
   border-top: 1px solid #345678;
   font-size: 12px;
+}
+
+.chat-staged-bar.is-warning {
+  background: #241c0d;
+  border-top-color: #7d5b1e;
+  color: #fce2a6;
 }
 
 .chat-staged-name {

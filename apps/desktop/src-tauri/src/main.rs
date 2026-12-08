@@ -16,10 +16,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
     AttachmentMetaDto, ChatHistoryPageView, ClientController, ClientSettings, ClientSnapshot,
-    ConnectRequest, ConnectResult, ControllerEvent, DecodedPixelFormat, DiagnosticBundleInfo,
-    MediaPlayerCommand, MediaPlayerInfo, MediaPlayerStatus, ModelInstallStatus, ParsedInviteUri,
-    SavedMediaInfo, ScreenSource, ShareAudioOptions, ShareAudioRequest, VadCalibrationResult,
-    VideoCodecStatus, WatchPartyAction, parse_invite_uri as core_parse_invite_uri,
+    ClipboardAttachment, ConnectRequest, ConnectResult, ControllerEvent, DecodedPixelFormat,
+    DiagnosticBundleInfo, LocalFileInspection, MediaCompatibility, MediaPlayerCommand,
+    MediaPlayerInfo, MediaPlayerStatus, ModelInstallStatus, ParsedInviteUri, SavedMediaInfo,
+    ScreenSource, ShareAudioOptions, ShareAudioRequest, VadCalibrationResult, VideoCodecStatus,
+    WatchPartyAction, check_media_compatibility as core_check_media_compatibility,
+    parse_invite_uri as core_parse_invite_uri,
+    read_clipboard_attachment as core_read_clipboard_attachment,
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
 use serde::{Deserialize, Serialize};
@@ -261,15 +264,16 @@ async fn get_share_audio_options(state: State<'_, AppState>) -> Result<ShareAudi
 
 /// Playback volume (0-200 %) and mute for one watched presenter's shared sound.
 #[tauri::command]
-fn set_screen_share_volume(
+async fn set_screen_share_volume(
     state: State<'_, AppState>,
     presenter_session_id: u16,
     volume_pct: u16,
     muted: bool,
-) {
-    state
+) -> Result<ClientSnapshot, String> {
+    Ok(state
         .controller
-        .set_screen_share_volume(presenter_session_id, volume_pct, muted);
+        .set_screen_share_volume(presenter_session_id, volume_pct, muted)
+        .await)
 }
 
 #[tauri::command]
@@ -438,6 +442,49 @@ async fn upload_media(
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn inspect_local_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<LocalFileInspection, String> {
+    state
+        .controller
+        .inspect_local_file(PathBuf::from(path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn upload_media_file(
+    state: State<'_, AppState>,
+    channel_id: u16,
+    path: String,
+    mime_type: Option<String>,
+) -> Result<AttachmentMetaDto, String> {
+    state
+        .controller
+        .upload_media_file(channel_id, &PathBuf::from(path), mime_type)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_media_compatibility(
+    filename: String,
+    mime_type: String,
+    byte_len: u64,
+) -> MediaCompatibility {
+    core_check_media_compatibility(&filename, &mime_type, byte_len)
+}
+
+#[tauri::command]
+async fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
+    tauri::async_runtime::spawn_blocking(core_read_clipboard_attachment)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -691,11 +738,24 @@ fn main() {
 
     let event_controller = Arc::clone(&controller);
     let install_controller = Arc::clone(&controller);
+    let exit_controller = Arc::clone(&controller);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(AppState {
             controller,
             log_reload,
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let ctrl = Arc::clone(&window.state::<AppState>().controller);
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(300),
+                        ctrl.disconnect(),
+                    )
+                    .await;
+                });
+            }
         })
         .setup(move |app| {
             // Release bundles ship SHA-256-pinned DPDFNet weights under `<resources>/models`;
@@ -789,6 +849,10 @@ fn main() {
             edit_chat_message,
             delete_chat_message,
             upload_media,
+            inspect_local_file,
+            upload_media_file,
+            check_media_compatibility,
+            read_clipboard_attachment,
             download_media,
             get_media_playback_support,
             open_media_player,
@@ -807,6 +871,17 @@ fn main() {
             open_log_folder,
             export_diagnostic_bundle
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Mumina desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Mumina desktop application");
+
+    app.run(move |_app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let ctrl = Arc::clone(&exit_controller);
+            tauri::async_runtime::block_on(async move {
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_millis(300), ctrl.disconnect())
+                        .await;
+            });
+        }
+    });
 }

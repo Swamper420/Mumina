@@ -15,6 +15,7 @@ import { parsePullBody } from "./video/pull";
 import { I420GlRenderer, drawRgba } from "./video/yuvRenderer";
 
 const STATUS_POLL_MS = 250;
+const DEFAULT_WATCH_PARTY_VOLUME_PCT = 20;
 const WIDTHS = { small: 340, large: 620 } as const;
 type WindowSize = keyof typeof WIDTHS;
 
@@ -34,6 +35,7 @@ interface WatchPartyWindowProps {
 export function WatchPartyWindow({ party, peers, localSessionId, onError }: WatchPartyWindowProps) {
   const [joined, setJoined] = useState(true);
   const [size, setSize] = useState<WindowSize>("small");
+  const [volumePct, setVolumePct] = useState(DEFAULT_WATCH_PARTY_VOLUME_PCT);
   // Offset from the bottom-right corner of the viewport, moved by dragging the title bar.
   const [offset, setOffset] = useState({ right: 16, bottom: 44 });
   const dragRef = useRef<{ x: number; y: number; right: number; bottom: number } | null>(null);
@@ -135,6 +137,8 @@ export function WatchPartyWindow({ party, peers, localSessionId, onError }: Watc
         key={`${mediaId}:${size}`}
         party={party}
         maxCssWidth={WIDTHS[size]}
+        volumePct={volumePct}
+        onVolumeChange={setVolumePct}
         onError={onError}
       />
       <div className="watch-party-footer">
@@ -157,21 +161,26 @@ export function WatchPartyWindow({ party, peers, localSessionId, onError }: Watc
 function PartyPlayer({
   party,
   maxCssWidth,
+  volumePct,
+  onVolumeChange,
   onError,
 }: {
   party: WatchPartyView;
   maxCssWidth: number;
+  volumePct: number;
+  onVolumeChange: (pct: number) => void;
   onError: (message: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const seekRef = useRef<HTMLInputElement | null>(null);
   const playerIdRef = useRef<number | null>(null);
+  const volumePctRef = useRef(volumePct);
+  volumePctRef.current = volumePct;
   const [info, setInfo] = useState<MediaPlayerInfo | null>(null);
   const [status, setStatus] = useState<MediaPlayerStatus | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [hasPicture, setHasPicture] = useState(false);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
-  const [volumePct, setVolumePct] = useState(100);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -208,6 +217,11 @@ function PartyPlayer({
         if (stopped) return;
         playerIdRef.current = opened.player_id;
         setInfo(opened);
+        // Ensure the player uses the current UI volume (20% by default, or user's chosen level).
+        mediaPlayerControl(opened.player_id, {
+          action: "set_volume",
+          volume: volumePctRef.current / 100,
+        }).catch(() => undefined);
         pollTimer = window.setInterval(() => {
           mediaPlayerStatus(opened.player_id)
             .then((s) => {
@@ -248,7 +262,7 @@ function PartyPlayer({
   };
 
   const setVolume = (pct: number) => {
-    setVolumePct(pct);
+    onVolumeChange(pct);
     const id = playerIdRef.current;
     if (id !== null) {
       mediaPlayerControl(id, { action: "set_volume", volume: pct / 100 }).catch(() => undefined);
@@ -318,6 +332,7 @@ function PartyPlayer({
               value={volumePct}
               disabled={!!audioNote}
               aria-label="Your volume"
+              data-tooltip={`Volume: ${volumePct}% (only for you)`}
               onChange={(e) => setVolume(Number(e.target.value))}
             />
           </>

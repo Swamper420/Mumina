@@ -1,5 +1,6 @@
 //! Typed client settings (Basic + exhaustive Advanced Mode) persisted as TOML.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -14,7 +15,7 @@ pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
 
 /// Current on-disk settings schema version. Bump when a default changes and old files need a
 /// one-time migration in [`ClientSettings::migrate`].
-pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
 
 /// Settings files written before `schema_version` existed are treated as version 1.
 const fn legacy_schema_version() -> u32 {
@@ -78,6 +79,43 @@ pub struct ServerBookmark {
     pub saved_password: Option<String>,
 }
 
+/// Persisted per-user audio preferences placed on another peer, keyed by their Ed25519
+/// public key fingerprint so volume/mute choices survive reconnects and restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeerPreference {
+    pub volume_pct: u16,
+    pub muted: bool,
+    pub screen_share_volume_pct: u16,
+    pub screen_share_muted: bool,
+}
+
+impl Default for PeerPreference {
+    fn default() -> Self {
+        Self {
+            volume_pct: 100,
+            muted: false,
+            screen_share_volume_pct: 100,
+            screen_share_muted: false,
+        }
+    }
+}
+
+impl PeerPreference {
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        self.volume_pct == 100
+            && !self.muted
+            && self.screen_share_volume_pct == 100
+            && !self.screen_share_muted
+    }
+
+    pub fn sanitize(&mut self) {
+        self.volume_pct = self.volume_pct.min(200);
+        self.screen_share_volume_pct = self.screen_share_volume_pct.min(200);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClientSettings {
@@ -101,6 +139,9 @@ pub struct ClientSettings {
     pub desktop_notifications: bool,
     pub sound_cues: bool,
     pub bookmarks: Vec<ServerBookmark>,
+    /// Per-user local volume and mute overrides keyed by peer Ed25519 fingerprint.
+    #[serde(default)]
+    pub peer_preferences: BTreeMap<String, PeerPreference>,
 
     // --- Advanced Mode: Audio I/O ---
     pub preferred_sample_rate_hz: u32,
@@ -196,6 +237,7 @@ impl Default for ClientSettings {
                 pinned_fingerprint: None,
                 saved_password: None,
             }],
+            peer_preferences: BTreeMap::new(),
             preferred_sample_rate_hz: mumina_audio::INTERNAL_SAMPLE_RATE_HZ,
             audio_buffer_ms: 10,
             wasapi_exclusive_mode: false,
@@ -220,7 +262,7 @@ impl Default for ClientSettings {
             jitter_min_ms: 20,
             jitter_target_ms: 40,
             jitter_max_ms: 160,
-            quic_keepalive_secs: 10,
+            quic_keepalive_secs: mumina_net::DEFAULT_KEEPALIVE_SECS,
             max_datagram_bytes: 1200,
             reconnect_max_backoff_secs: 15,
             show_telemetry_overlay: false,
@@ -266,6 +308,9 @@ impl ClientSettings {
                 self.screen_share_max_height = 1080;
             }
         }
+        if self.schema_version < 4 && self.quic_keepalive_secs == 10 {
+            self.quic_keepalive_secs = mumina_net::DEFAULT_KEEPALIVE_SECS;
+        }
         self.schema_version = SETTINGS_SCHEMA_VERSION;
     }
 
@@ -277,6 +322,10 @@ impl ClientSettings {
         }
         self.input_volume_pct = self.input_volume_pct.min(200);
         self.output_volume_pct = self.output_volume_pct.min(200);
+        self.peer_preferences.retain(|fp, pref| {
+            pref.sanitize();
+            !fp.trim().is_empty() && !pref.is_default()
+        });
 
         if self.preferred_sample_rate_hz != 44_100 && self.preferred_sample_rate_hz != 48_000 {
             self.preferred_sample_rate_hz = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
@@ -516,5 +565,64 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn peer_preferences_round_trip_and_sanitize() {
+        let path = settings_path("peer-prefs");
+        let mut s = ClientSettings::default();
+        s.peer_preferences.insert(
+            "ed25519:alice".to_string(),
+            PeerPreference {
+                volume_pct: 250,
+                muted: true,
+                screen_share_volume_pct: 40,
+                screen_share_muted: false,
+            },
+        );
+        s.peer_preferences
+            .insert("ed25519:default".to_string(), PeerPreference::default());
+        s.peer_preferences.insert(
+            "   ".to_string(),
+            PeerPreference {
+                volume_pct: 50,
+                muted: false,
+                screen_share_volume_pct: 100,
+                screen_share_muted: false,
+            },
+        );
+        s.sanitize();
+        assert_eq!(s.peer_preferences.len(), 1);
+        assert_eq!(s.peer_preferences["ed25519:alice"].volume_pct, 200);
+        s.save(&path).expect("save");
+
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(
+            loaded.peer_preferences.get("ed25519:alice"),
+            Some(&PeerPreference {
+                volume_pct: 200,
+                muted: true,
+                screen_share_volume_pct: 40,
+                screen_share_muted: false,
+            })
+        );
+    }
+
+    #[test]
+    fn legacy_keepalive_migrates_to_fast_dead_peer_detection() {
+        let path = settings_path("legacy-ka");
+        fs::write(&path, "schema_version = 3\nquic_keepalive_secs = 10\n").expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(
+            loaded.quic_keepalive_secs,
+            mumina_net::DEFAULT_KEEPALIVE_SECS
+        );
+        assert_eq!(loaded.schema_version, SETTINGS_SCHEMA_VERSION);
+
+        let custom = settings_path("current-ka");
+        let raw = format!("schema_version = {SETTINGS_SCHEMA_VERSION}\nquic_keepalive_secs = 10\n");
+        fs::write(&custom, raw).expect("write");
+        let loaded_custom = ClientSettings::load_or_default(&custom).expect("load");
+        assert_eq!(loaded_custom.quic_keepalive_secs, 10);
     }
 }

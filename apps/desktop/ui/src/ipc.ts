@@ -8,10 +8,13 @@ import type {
   ChatMessageView,
   ClientSettings,
   ClientSnapshot,
+  ClipboardAttachment,
   ConnectRequest,
   ConnectResult,
   DiagnosticBundleInfo,
   DownloadedMediaDto,
+  LocalFileInspection,
+  MediaCompatibility,
   ModelInstallStatus,
   ParsedInviteUri,
   SavedMediaInfo,
@@ -34,7 +37,7 @@ export function isTauriRuntime(): boolean {
 }
 
 const FALLBACK_SETTINGS: ClientSettings = {
-  schema_version: 3,
+  schema_version: 4,
   nickname: "Guest",
   advanced_mode: false,
   input_device_id: null,
@@ -57,6 +60,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
       pinned_fingerprint: null,
     },
   ],
+  peer_preferences: {},
   preferred_sample_rate_hz: 48000,
   audio_buffer_ms: 10,
   wasapi_exclusive_mode: false,
@@ -81,7 +85,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
   jitter_min_ms: 20,
   jitter_target_ms: 40,
   jitter_max_ms: 160,
-  quic_keepalive_secs: 10,
+  quic_keepalive_secs: 2,
   max_datagram_bytes: 1200,
   reconnect_max_backoff_secs: 15,
   show_telemetry_overlay: false,
@@ -343,9 +347,13 @@ export async function setScreenShareVolume(
   presenterSessionId: number,
   volumePct: number,
   muted: boolean
-): Promise<void> {
+): Promise<ClientSnapshot | void> {
   if (isTauriRuntime()) {
-    await invoke<void>("set_screen_share_volume", { presenterSessionId, volumePct, muted });
+    return invoke<ClientSnapshot>("set_screen_share_volume", {
+      presenterSessionId,
+      volumePct,
+      muted,
+    });
   }
 }
 
@@ -548,6 +556,52 @@ export async function uploadMedia(
     return invoke<AttachmentMetaDto>("upload_media", { request });
   }
   throw new Error("Tauri runtime required to upload encrypted media");
+}
+
+export async function inspectLocalFile(
+  path: string
+): Promise<LocalFileInspection> {
+  if (isTauriRuntime()) {
+    return invoke<LocalFileInspection>("inspect_local_file", { path });
+  }
+  throw new Error("Tauri runtime required to inspect local files");
+}
+
+export async function uploadMediaFile(
+  channelId: number,
+  path: string,
+  mimeType: string | null = null
+): Promise<AttachmentMetaDto> {
+  if (isTauriRuntime()) {
+    return invoke<AttachmentMetaDto>("upload_media_file", {
+      channelId,
+      path,
+      mimeType,
+    });
+  }
+  throw new Error("Tauri runtime required to upload local files");
+}
+
+export async function checkMediaCompatibility(
+  filename: string,
+  mimeType: string,
+  byteLen: number
+): Promise<MediaCompatibility> {
+  if (isTauriRuntime()) {
+    return invoke<MediaCompatibility>("check_media_compatibility", {
+      filename,
+      mimeType,
+      byteLen,
+    });
+  }
+  return { status: "compatible" };
+}
+
+export async function readClipboardAttachment(): Promise<ClipboardAttachment | null> {
+  if (isTauriRuntime()) {
+    return invoke<ClipboardAttachment | null>("read_clipboard_attachment");
+  }
+  return null;
 }
 
 export async function downloadMedia(

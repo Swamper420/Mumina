@@ -37,6 +37,8 @@ interface StageStream {
   local: boolean;
   title: string;
   info: ScreenShareInfo;
+  shareVolumePct: number;
+  shareMuted: boolean;
 }
 
 function codecLabel(info: ScreenShareInfo): string {
@@ -52,23 +54,25 @@ function encoderLabel(info: ScreenShareInfo): string {
   return parts.join(" · ");
 }
 
-/** Per-presenter sound levels for this app session (tiles remount when the layout changes). */
-const shareVolumes = new Map<number, { pct: number; muted: boolean }>();
-
 /** Mute button + 0–200 % slider for one watched presenter's shared sound. */
 function ShareVolume({
   presenterSessionId,
+  initialVolumePct,
+  initialMuted,
   streamTelemetry,
 }: {
   presenterSessionId: number;
+  initialVolumePct: number;
+  initialMuted: boolean;
   streamTelemetry: VideoStreamTelemetry | undefined;
 }) {
-  const [level, setLevel] = useState(
-    () => shareVolumes.get(presenterSessionId) ?? { pct: 100, muted: false }
-  );
+  const [level, setLevel] = useState({ pct: initialVolumePct, muted: initialMuted });
+  useEffect(() => {
+    setLevel({ pct: initialVolumePct, muted: initialMuted });
+  }, [presenterSessionId, initialVolumePct, initialMuted]);
+
   const apply = (next: { pct: number; muted: boolean }) => {
     setLevel(next);
-    shareVolumes.set(presenterSessionId, next);
     void setScreenShareVolume(presenterSessionId, next.pct, next.muted);
   };
   const silent = level.muted || level.pct === 0;
@@ -211,6 +215,8 @@ function StageTile({
           {!stream.local && stream.info.has_audio && (
             <ShareVolume
               presenterSessionId={stream.presenterSessionId}
+              initialVolumePct={stream.shareVolumePct}
+              initialMuted={stream.shareMuted}
               streamTelemetry={streamTelemetry}
             />
           )}
@@ -311,16 +317,21 @@ export function ScreenSharePane({
       local: true,
       title: `Local Preview — ${localScreenSharing.source_name}`,
       info: localScreenSharing,
+      shareVolumePct: 100,
+      shareMuted: false,
     });
   }
   for (const share of remoteShares) {
     if (watchingSessionIds.includes(share.session_id)) {
+      const peer = peers.find((p) => p.session_id === share.session_id);
       streams.push({
         key: `remote-${share.session_id}`,
         presenterSessionId: share.session_id,
         local: false,
         title: `${peerName(share.session_id)} — ${share.source_name}`,
         info: share,
+        shareVolumePct: peer?.screen_share_volume_pct ?? 100,
+        shareMuted: peer?.screen_share_muted ?? false,
       });
     }
   }

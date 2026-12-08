@@ -24,6 +24,16 @@ pub use framing::{
 /// Default single UDP port used for Mumina QUIC transport.
 pub const DEFAULT_PORT: u16 = 7474;
 
+/// Default client QUIC keepalive interval (seconds).
+pub const DEFAULT_KEEPALIVE_SECS: u16 = 2;
+
+/// Server-side QUIC keepalive interval (seconds).
+pub const SERVER_KEEPALIVE_SECS: u64 = 2;
+
+/// Server-side QUIC max idle timeout (seconds) so force-killed clients that never send
+/// `CONNECTION_CLOSE` are evicted promptly instead of lingering for tens of seconds.
+pub const SERVER_MAX_IDLE_TIMEOUT_SECS: u64 = 6;
+
 #[derive(Debug, Error)]
 pub enum NetError {
     #[error("I/O error: {0}")]
@@ -97,7 +107,7 @@ pub fn build_server_config(
     let quic_tls =
         QuicServerConfig::try_from(tls_config).map_err(|e| NetError::QuicConfig(e.to_string()))?;
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(quic_tls));
-    server_config.transport_config(Arc::new(default_transport_config()));
+    server_config.transport_config(Arc::new(server_transport_config()));
     Ok(server_config)
 }
 
@@ -242,7 +252,7 @@ pub struct ClientTransportOptions {
 impl Default for ClientTransportOptions {
     fn default() -> Self {
         Self {
-            keepalive_secs: 10,
+            keepalive_secs: DEFAULT_KEEPALIVE_SECS,
             max_datagram_bytes: 1200,
         }
     }
@@ -284,13 +294,26 @@ fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(provider)
 }
 
-fn default_transport_config() -> quinn::TransportConfig {
-    client_transport_config(ClientTransportOptions::default())
+fn server_transport_config() -> quinn::TransportConfig {
+    let mut transport = quinn::TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_secs(SERVER_KEEPALIVE_SECS)));
+    if let Ok(timeout) = Duration::from_secs(SERVER_MAX_IDLE_TIMEOUT_SECS).try_into() {
+        transport.max_idle_timeout(Some(timeout));
+    }
+    transport.initial_mtu(1200);
+    transport.datagram_receive_buffer_size(Some(64 * 1024));
+    transport.datagram_send_buffer_size(64 * 1024);
+    transport.stream_receive_window((4 * 1024 * 1024u32).into());
+    transport.receive_window((16 * 1024 * 1024u32).into());
+    transport.send_window(8 * 1024 * 1024);
+    transport
 }
 
 fn client_transport_config(options: ClientTransportOptions) -> quinn::TransportConfig {
     let keepalive = u64::from(options.keepalive_secs.clamp(2, 60));
-    let idle_secs = keepalive.saturating_mul(3).max(30);
+    let idle_secs = keepalive
+        .saturating_mul(3)
+        .max(SERVER_MAX_IDLE_TIMEOUT_SECS);
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(Duration::from_secs(keepalive)));
     if let Ok(timeout) = Duration::from_secs(idle_secs).try_into() {

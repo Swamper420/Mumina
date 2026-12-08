@@ -26,6 +26,8 @@ const PLAYABLE_MIMES = new Set([
   "audio/x-wav",
   "audio/flac",
   "audio/x-flac",
+  "audio/aiff",
+  "audio/x-aiff",
 ]);
 
 export function isPlayableMedia(att: AttachmentMetaDto): boolean {

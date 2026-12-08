@@ -294,3 +294,38 @@ export function RefreshIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function SearchIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 12, props)}>
+      <circle cx="7" cy="7" r="4.3" />
+      <path d="M10.3 10.3L13.8 13.8" />
+    </svg>
+  );
+}
+
+export function WarnIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 13, props)}>
+      <path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" />
+      <path d="M8 6.2V9.4" />
+      <circle cx="8" cy="11.4" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ChevronUpIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 11, props)}>
+      <path d="M3.5 10L8 5.5L12.5 10" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <svg {...base(props.size ?? 11, props)}>
+      <path d="M3.5 6L8 10.5L12.5 6" />
+    </svg>
+  );
+}

@@ -26,7 +26,8 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::chat::{
-    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, SavedMediaInfo,
+    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia,
+    LocalFileInspection, SavedMediaInfo, inspect_local_file as core_inspect_local_file,
     to_chat_message_view, unique_destination_path,
 };
 use crate::diagnostics::{
@@ -37,7 +38,8 @@ use crate::media_player::MediaPlayerHub;
 use crate::models::{ModelInstallStatus, ModelManager};
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
 use crate::settings::{
-    ClientSettings, DenoiserBackend, OpusFrameDurationMs, ServerBookmark, VoiceActivationMode,
+    ClientSettings, DenoiserBackend, OpusFrameDurationMs, PeerPreference, ServerBookmark,
+    VoiceActivationMode,
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
@@ -69,10 +71,18 @@ pub struct PeerView {
     pub speaking: bool,
     pub local_volume_pct: u16,
     pub local_muted: bool,
+    #[serde(default = "default_volume_pct")]
+    pub screen_share_volume_pct: u16,
+    #[serde(default)]
+    pub screen_share_muted: bool,
     #[serde(default)]
     pub screen_sharing: bool,
     #[serde(default)]
     pub is_bot: bool,
+}
+
+const fn default_volume_pct() -> u16 {
+    100
 }
 
 /// Complete client state snapshot pushed to the desktop UI or headless test harness.
@@ -331,21 +341,6 @@ pub fn parse_invite_uri(uri: &str) -> Result<ParsedInviteUri, ClientError> {
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-struct PeerAudioOverride {
-    volume_pct: u16,
-    muted: bool,
-}
-
-impl Default for PeerAudioOverride {
-    fn default() -> Self {
-        Self {
-            volume_pct: 100,
-            muted: false,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 struct ReconnectTarget {
     host: String,
@@ -364,7 +359,7 @@ struct ControllerState {
     hotkey_pressed: Arc<AtomicBool>,
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
-    peer_overrides: HashMap<SessionId, PeerAudioOverride>,
+    peer_overrides: HashMap<SessionId, PeerPreference>,
     self_muted: bool,
     self_deafened: bool,
     current_channel_id: Option<ChannelId>,
@@ -442,6 +437,33 @@ impl ControllerState {
         }
     }
 
+    fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
+        for peer in peers {
+            let fp = format_pubkey_fingerprint(&peer.pubkey);
+            let pref = self
+                .engine
+                .settings()
+                .peer_preferences
+                .get(&fp)
+                .copied()
+                .unwrap_or_default();
+            if pref.is_default() {
+                self.peer_overrides.remove(&peer.session_id);
+            } else {
+                self.peer_overrides.insert(peer.session_id, pref);
+            }
+            if let Some(audio) = &self.audio {
+                audio.set_sender_gain(peer.session_id, f32::from(pref.volume_pct) / 100.0);
+                audio.set_sender_muted(peer.session_id, pref.muted);
+            }
+            self.video_hub.audio.set_level(
+                peer.session_id,
+                pref.screen_share_volume_pct,
+                pref.screen_share_muted,
+            );
+        }
+    }
+
     async fn build_snapshot(&self) -> ClientSnapshot {
         let settings = self.engine.settings().clone();
         let (session_id, server_name, max_upload_bytes, channels, raw_peers, active_screen_shares) =
@@ -471,6 +493,7 @@ impl ControllerState {
                     &speaking_set,
                     self.local_speaking,
                     &self.peer_overrides,
+                    &settings.peer_preferences,
                 )
             })
             .collect();
@@ -543,9 +566,15 @@ fn to_peer_view(
     local_session_id: Option<SessionId>,
     speaking_set: &HashSet<SessionId>,
     local_speaking: bool,
-    overrides: &HashMap<SessionId, PeerAudioOverride>,
+    overrides: &HashMap<SessionId, PeerPreference>,
+    persisted: &std::collections::BTreeMap<String, PeerPreference>,
 ) -> PeerView {
-    let ov = overrides.get(&peer.session_id).copied().unwrap_or_default();
+    let pubkey_fingerprint = format_pubkey_fingerprint(&peer.pubkey);
+    let ov = overrides
+        .get(&peer.session_id)
+        .or_else(|| persisted.get(&pubkey_fingerprint))
+        .copied()
+        .unwrap_or_default();
     let speaking = if Some(peer.session_id) == local_session_id {
         local_speaking
     } else {
@@ -553,7 +582,7 @@ fn to_peer_view(
     };
     PeerView {
         session_id: peer.session_id,
-        pubkey_fingerprint: format_pubkey_fingerprint(&peer.pubkey),
+        pubkey_fingerprint,
         nickname: peer.nickname,
         channel_id: peer.channel_id,
         self_muted: peer.self_muted,
@@ -563,6 +592,8 @@ fn to_peer_view(
         speaking,
         local_volume_pct: ov.volume_pct,
         local_muted: ov.muted,
+        screen_share_volume_pct: ov.screen_share_volume_pct,
+        screen_share_muted: ov.screen_share_muted,
         screen_sharing: peer.screen_sharing,
         is_bot: peer.is_bot,
     }
@@ -852,6 +883,8 @@ impl ClientController {
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
+            let initial_peers = session.peers().await;
+            guard.hydrate_peer_preferences(&initial_peers);
             guard.reconnect_target = Some(ReconnectTarget {
                 host,
                 port: req.port,
@@ -914,7 +947,7 @@ impl ClientController {
         };
 
         if let Some(sess) = session_opt {
-            sess.close();
+            sess.close_gracefully(Duration::from_millis(150)).await;
         }
         let _ = self
             .events_tx
@@ -1095,6 +1128,21 @@ impl ClientController {
         session.upload_media_file(channel_id, path, mime_type).await
     }
 
+    /// Inspect a local file (drag-and-drop / clipboard path) against the active server's upload
+    /// limit and Mumina's supported media formats.
+    pub async fn inspect_local_file(
+        &self,
+        path: PathBuf,
+    ) -> Result<LocalFileInspection, ClientError> {
+        let max_upload_bytes = {
+            let guard = self.state.read().await;
+            guard.session.as_ref().map(|s| s.max_upload_bytes())
+        };
+        tokio::task::spawn_blocking(move || core_inspect_local_file(&path, max_upload_bytes))
+            .await
+            .map_err(|e| ClientError::MediaError(format!("file inspection task failed: {e}")))?
+    }
+
     pub async fn download_media_bytes(
         &self,
         media_id: &str,
@@ -1190,18 +1238,51 @@ impl ClientController {
         local_muted: bool,
     ) -> Result<ClientSnapshot, ClientError> {
         let clamped_pct = volume_pct.min(200);
+        let peer_fp = {
+            let session = self.state.read().await.session.clone();
+            if let Some(sess) = session {
+                sess.peers()
+                    .await
+                    .into_iter()
+                    .find(|p| p.session_id == session_id)
+                    .map(|p| format_pubkey_fingerprint(&p.pubkey))
+            } else {
+                None
+            }
+        };
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.peer_overrides.insert(
-                session_id,
-                PeerAudioOverride {
-                    volume_pct: clamped_pct,
-                    muted: local_muted,
-                },
-            );
+            let mut pref = guard
+                .peer_overrides
+                .get(&session_id)
+                .copied()
+                .or_else(|| {
+                    peer_fp
+                        .as_deref()
+                        .and_then(|fp| guard.engine.settings().peer_preferences.get(fp).copied())
+                })
+                .unwrap_or_default();
+            pref.volume_pct = clamped_pct;
+            pref.muted = local_muted;
+            if pref.is_default() {
+                guard.peer_overrides.remove(&session_id);
+            } else {
+                guard.peer_overrides.insert(session_id, pref);
+            }
             if let Some(audio) = &guard.audio {
                 audio.set_sender_gain(session_id, f32::from(clamped_pct) / 100.0);
                 audio.set_sender_muted(session_id, local_muted);
+            }
+            if let Some(fp) = peer_fp {
+                let mut next = guard.engine.settings().clone();
+                if pref.is_default() {
+                    next.peer_preferences.remove(&fp);
+                } else {
+                    next.peer_preferences.insert(fp, pref);
+                }
+                if let Err(err) = guard.engine.update_settings(next) {
+                    warn!(error = %err, "failed to persist peer audio preference");
+                }
             }
             guard.build_snapshot().await
         };
@@ -1634,7 +1715,26 @@ impl ClientController {
         let ctrl_task = tokio::spawn(async move {
             while let Some(evt) = sess_ctrl.recv_event().await {
                 match evt {
-                    SessionEvent::PeerJoined(_) | SessionEvent::PeerUpdated(_) => {
+                    SessionEvent::PeerJoined(peer) => {
+                        let mut guard = state_ctrl.write().await;
+                        guard.hydrate_peer_preferences(&[peer]);
+                        let prev_channel = guard.current_channel_id;
+                        let next_channel = sess_ctrl.current_channel().await;
+                        guard.current_channel_id = next_channel;
+                        guard.drop_party_player_outside(next_channel);
+                        if prev_channel.is_some() && next_channel.is_none() {
+                            if let Some(target) = &mut guard.reconnect_target {
+                                target.last_channel_id = None;
+                            }
+                            guard.stop_local_screen_share();
+                            guard.stop_audio();
+                            guard.audio_error = None;
+                        }
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::PeerUpdated(_) => {
                         let mut guard = state_ctrl.write().await;
                         let prev_channel = guard.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
@@ -1654,6 +1754,7 @@ impl ClientController {
                     }
                     SessionEvent::PeerLeft { session_id } => {
                         let mut guard = state_ctrl.write().await;
+                        guard.peer_overrides.remove(&session_id);
                         if let Some(audio) = &guard.audio {
                             audio.remove_sender(session_id);
                         }
@@ -2094,7 +2195,7 @@ fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAdd
 const NEXT_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Handshake budget for the last (or only) address. A QUIC + auth handshake takes a few round
 /// trips, so a live server answers well within this even over a slow link.
-const LAST_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const LAST_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn connect_resolved_addrs(
     identity: &IdentityKeypair,
@@ -2166,7 +2267,22 @@ async fn connect_resolved_addrs(
                     return Err(err);
                 }
                 debug!(addr = %server_addr, error = %err, "connect attempt failed, trying next resolved address");
-                last_err = Some(err);
+                if matches!(
+                    err,
+                    ClientError::Net(mumina_net::NetError::Connection(
+                        mumina_net::quinn::ConnectionError::TimedOut
+                    ))
+                ) {
+                    last_err = Some(ClientError::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!(
+                            "no answer from {server_addr} within {} s; check the address and port",
+                            limit.as_secs()
+                        ),
+                    )));
+                } else {
+                    last_err = Some(err);
+                }
             }
         }
     }
@@ -2249,6 +2365,9 @@ async fn run_reconnect_loop(
                     guard.current_channel_id = rejoined_channel;
                     guard.rtt_ms = None;
                     guard.audio_error = None;
+                    guard.peer_overrides.clear();
+                    let initial_peers = session.peers().await;
+                    guard.hydrate_peer_preferences(&initial_peers);
                     guard.reconnect_task = None;
                     if let Some(cid) = rejoined_channel {
                         guard.active_channel_atomic.store(cid, Ordering::Release);

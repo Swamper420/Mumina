@@ -671,6 +671,47 @@ export function App() {
     []
   );
 
+  const handleLoadAllHistory = useCallback(
+    async (channelId: number, oldestLoadedId: number | null) => {
+      setLoadingHistory(true);
+      try {
+        let cursor = oldestLoadedId;
+        let hasMore = true;
+        let pages = 0;
+        const MAX_PAGES = 20;
+        const collected: ChatMessageView[] = [];
+        while (hasMore && pages < MAX_PAGES) {
+          const page = await fetchChatHistory(channelId, cursor, 100);
+          pages += 1;
+          if (page.messages.length === 0) {
+            hasMore = false;
+            break;
+          }
+          collected.unshift(...page.messages);
+          cursor = page.messages[0].id;
+          hasMore = page.has_more;
+        }
+        if (collected.length > 0) {
+          setMessagesByChannel((prev) => {
+            const existing = prev[channelId] ?? [];
+            const seen = new Set(existing.map((m) => m.id));
+            const older = collected.filter((m) => !seen.has(m.id));
+            return { ...prev, [channelId]: [...older, ...existing] };
+          });
+        }
+        setHasMoreByChannel((prev) => ({
+          ...prev,
+          [channelId]: hasMore,
+        }));
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    []
+  );
+
   const isPeerSpeaking = (peer: PeerView): boolean => {
     if (peer.session_id === snapshot?.session_id) {
       return telemetry.local_speaking || peer.speaking;
@@ -1505,6 +1546,7 @@ export function App() {
               onClearError={() => setError(null)}
               onReportError={(msg) => setError(msg)}
               onLoadOlder={handleLoadOlder}
+              onLoadAllHistory={handleLoadAllHistory}
               onOpenConnect={snapshot ? () => setConnectOpen(true) : undefined}
               onOpenSettings={snapshot ? () => openSettingsTab("audio_basic") : undefined}
               botFingerprints={botFingerprints}

@@ -4,6 +4,7 @@
 //! session orchestration live here so they can be integration-tested without Tauri/GUI.
 
 pub mod chat;
+pub mod clipboard;
 pub mod controller;
 pub mod diagnostics;
 pub mod hotkeys;
@@ -24,9 +25,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use chat::{
-    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia, SavedMediaInfo,
-    guess_mime_from_filename, sanitize_download_filename,
+    ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia,
+    LocalFileInspection, MediaCompatibility, SavedMediaInfo, check_media_compatibility,
+    guess_mime_from_filename, inspect_local_file, sanitize_download_filename,
 };
+pub use clipboard::{ClipboardAttachment, read_clipboard_attachment};
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
     ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, ShareAudioOptions,
@@ -53,7 +56,7 @@ pub use session::{
 };
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, OpusFrameDurationMs,
-    SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode, VoiceActivationMode,
+    PeerPreference, SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode, VoiceActivationMode,
 };
 pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,

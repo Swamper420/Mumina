@@ -23,6 +23,23 @@ impl ClientController {
         format: DecodedPixelFormat,
         autoplay: bool,
     ) -> Result<MediaPlayerInfo, ClientError> {
+        let settings = self.settings().await;
+        let volume = f32::from(settings.output_volume_pct.min(200)) / 100.0;
+        self.open_media_player_with_volume(
+            media_id, max_width, max_height, format, autoplay, volume,
+        )
+        .await
+    }
+
+    pub(super) async fn open_media_player_with_volume(
+        &self,
+        media_id: &str,
+        max_width: u16,
+        max_height: u16,
+        format: DecodedPixelFormat,
+        autoplay: bool,
+        volume: f32,
+    ) -> Result<MediaPlayerInfo, ClientError> {
         let downloaded = self.download_media_bytes(media_id).await?;
         let settings = self.settings().await;
         let options = MediaPlayerOptions {
@@ -32,7 +49,7 @@ impl ClientController {
             audio: true,
             output_device_id: settings.output_device_id.clone(),
             audio_buffer_ms: settings.audio_buffer_ms,
-            volume: f32::from(settings.output_volume_pct.min(200)) / 100.0,
+            volume: volume.clamp(0.0, 2.0),
             autoplay,
         };
         let hub = Arc::clone(&self.media_players);
