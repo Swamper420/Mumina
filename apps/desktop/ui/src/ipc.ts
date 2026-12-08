@@ -29,6 +29,8 @@ import type {
   MediaPlayerCommand,
   MediaPlayerInfo,
   MediaPlayerStatus,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
   WatchPartyAction,
 } from "./types";
 
@@ -49,6 +51,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
   vad_sensitivity_db: -38,
   noise_suppression_enabled: true,
   auto_install_models: true,
+  auto_check_updates: true,
   desktop_notifications: true,
   sound_cues: true,
   bookmarks: [
@@ -602,6 +605,34 @@ export async function readClipboardAttachment(): Promise<ClipboardAttachment | n
     return invoke<ClipboardAttachment | null>("read_clipboard_attachment");
   }
   return null;
+}
+
+export async function checkForUpdate(): Promise<UpdateCheckResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateCheckResult>("check_for_update");
+  }
+  return {
+    status: "unconfigured",
+    current_version: browserPreviewSnapshot.app_version,
+    reason: "Desktop runtime required to check for updates.",
+  };
+}
+
+export async function installUpdate(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("install_update");
+  }
+}
+
+export async function subscribeUpdateProgress(
+  handler: (progress: UpdateDownloadProgress) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<UpdateDownloadProgress>("mumina://update-progress", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function downloadMedia(

@@ -5,8 +5,10 @@ import { ConnectDialog } from "./ConnectDialog";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import {
   ChannelVoiceIcon,
+  CloseIcon,
   ConnectIcon,
   DisconnectIcon,
+  DownloadIcon,
   HeadphonesIcon,
   HeadphonesOffIcon,
   MicIcon,
@@ -18,6 +20,7 @@ import {
   TelemetryIcon,
 } from "./Icons";
 import {
+  checkForUpdate,
   createChannel,
   deleteChannel,
   deleteModel,
@@ -25,6 +28,7 @@ import {
   downloadModel,
   fetchChatHistory,
   getState,
+  installUpdate,
   joinChannel,
   listAudioDevices,
   setDeafen,
@@ -42,6 +46,7 @@ import {
   subscribeChatUpdated,
   subscribeState,
   subscribeTelemetry,
+  subscribeUpdateProgress,
   updateChannel,
   updateSettings,
   watchScreenShare,
@@ -58,6 +63,8 @@ import type {
   ClientSnapshot,
   PeerView,
   ShareAudioRequest,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
   VoiceTelemetry,
 } from "./types";
 
@@ -127,10 +134,17 @@ export function App() {
   >({});
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   const selectedChannelIdRef = useRef<number | null>(null);
   const loadedChannelsRef = useRef<Set<number>>(new Set());
   const peerVolSeqRef = useRef<number>(0);
+  const autoUpdateCheckedRef = useRef(false);
 
   useEffect(() => {
     selectedChannelIdRef.current = selectedChannelId;
@@ -149,6 +163,7 @@ export function App() {
     let unlistenChatUpd: (() => void) | undefined;
     let unlistenChatDel: (() => void) | undefined;
     let unlistenChatErr: (() => void) | undefined;
+    let unlistenUpdateProg: (() => void) | undefined;
 
     void getState()
       .then((snap) => {
@@ -259,6 +274,13 @@ export function App() {
       else fn();
     });
 
+    void subscribeUpdateProgress((progress) => {
+      if (mounted) setUpdateProgress(progress);
+    }).then((fn) => {
+      if (mounted) unlistenUpdateProg = fn;
+      else fn();
+    });
+
     return () => {
       mounted = false;
       unlistenState?.();
@@ -267,6 +289,7 @@ export function App() {
       unlistenChatUpd?.();
       unlistenChatDel?.();
       unlistenChatErr?.();
+      unlistenUpdateProg?.();
     };
   }, []);
 
@@ -348,6 +371,49 @@ export function App() {
     screenShareDialogOpen,
     channelDialog,
   ]);
+
+  const handleCheckForUpdate = useCallback(async (quiet = false) => {
+    setUpdateChecking(true);
+    if (!quiet) {
+      setUpdateError(null);
+    }
+    try {
+      const result = await checkForUpdate();
+      setUpdateCheck(result);
+      if (result.status === "available") {
+        setUpdateBannerDismissed(false);
+      }
+    } catch (err) {
+      if (!quiet) {
+        setUpdateError(String(err));
+      }
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    setUpdateInstalling(true);
+    setUpdateProgress(null);
+    setUpdateError(null);
+    try {
+      await installUpdate();
+    } catch (err) {
+      setUpdateError(String(err));
+      setUpdateInstalling(false);
+    }
+  }, []);
+
+  // Run one quiet background update check shortly after launch if enabled.
+  useEffect(() => {
+    if (!snapshot || autoUpdateCheckedRef.current) return;
+    autoUpdateCheckedRef.current = true;
+    if (!snapshot.settings.auto_check_updates) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdate(true);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [snapshot, handleCheckForUpdate]);
 
   const handleSaveSettings = async (next: ClientSettings) => {
     const updated = await updateSettings(next);
@@ -923,6 +989,57 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {updateCheck?.status === "available" && !updateBannerDismissed && (
+        <div className="update-banner" role="status">
+          <div className="update-banner-info">
+            <DownloadIcon size={13} />
+            <span>
+              <strong>Mumina v{updateCheck.version}</strong> is available
+              <span className="chat-time"> (currently v{updateCheck.current_version})</span>
+              {updateInstalling && updateProgress
+                ? updateProgress.total_bytes
+                  ? ` — Downloading ${Math.min(
+                      100,
+                      Math.round(
+                        (updateProgress.downloaded_bytes / updateProgress.total_bytes) * 100
+                      )
+                    )}%`
+                  : ` — Downloading ${(updateProgress.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB`
+                : updateInstalling
+                ? " — Downloading & verifying signature..."
+                : updateError
+                ? ` — ${updateError}`
+                : ""}
+            </span>
+          </div>
+          <div className="aero-toolbar-group">
+            <button
+              type="button"
+              className="aero-btn aero-btn-xs aero-btn-primary"
+              disabled={updateInstalling}
+              data-tooltip={
+                updateCheck.notes
+                  ? `Download, verify Minisign signature, disconnect cleanly, and restart.\n\n${updateCheck.notes.slice(0, 320)}`
+                  : "Download, verify Minisign signature, disconnect cleanly, and restart Mumina"
+              }
+              onClick={() => void handleInstallUpdate()}
+            >
+              {updateInstalling ? "Updating..." : "Update & Restart"}
+            </button>
+            <button
+              type="button"
+              className="aero-btn aero-btn-xs aero-btn-icon"
+              disabled={updateInstalling}
+              aria-label="Dismiss update banner"
+              data-tooltip="Dismiss until next launch (you can still update from Settings → General)"
+              onClick={() => setUpdateBannerDismissed(true)}
+            >
+              <CloseIcon size={10} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {snapshot?.settings.show_telemetry_overlay &&
         (isConnected || snapshot.loopback_active) && (
@@ -1621,6 +1738,14 @@ export function App() {
         <SettingsDialog
           initialSettings={snapshot.settings}
           initialTab={settingsInitialTab}
+          appVersion={snapshot.app_version}
+          updateCheck={updateCheck}
+          updateChecking={updateChecking}
+          updateInstalling={updateInstalling}
+          updateProgress={updateProgress}
+          updateError={updateError}
+          onCheckForUpdate={() => handleCheckForUpdate(false)}
+          onInstallUpdate={handleInstallUpdate}
           devices={snapshot.devices}
           identityFingerprint={snapshot.identity_fingerprint}
           denoiserStatus={snapshot.denoiser_status}

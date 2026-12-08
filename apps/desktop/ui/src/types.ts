@@ -41,6 +41,7 @@ export interface ClientSettings {
   vad_sensitivity_db: number;
   noise_suppression_enabled: boolean;
   auto_install_models: boolean;
+  auto_check_updates: boolean;
   desktop_notifications: boolean;
   sound_cues: boolean;
   bookmarks: ServerBookmark[];
@@ -497,3 +498,19 @@ export interface LocalFileInspection {
 export type ClipboardAttachment =
   | { kind: "file_path"; path: string }
   | { kind: "image"; filename: string; mime_type: string; data_base64: string };
+
+export type UpdateCheckResult =
+  | { status: "up_to_date"; current_version: string }
+  | {
+      status: "available";
+      current_version: string;
+      version: string;
+      notes: string | null;
+      published_at: string | null;
+    }
+  | { status: "unconfigured"; current_version: string; reason: string };
+
+export interface UpdateDownloadProgress {
+  downloaded_bytes: number;
+  total_bytes: number | null;
+}

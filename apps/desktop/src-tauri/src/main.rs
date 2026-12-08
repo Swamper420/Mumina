@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
 mod video_protocol;
 
 use std::fs::{File, OpenOptions};
@@ -26,7 +27,7 @@ use mumina_client_core::{
     suggest_vad_thresholds as core_suggest_vad_thresholds,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -96,6 +97,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeLogWriter {
 struct AppState {
     controller: Arc<ClientController>,
     log_reload: LogReloadHandle,
+    updater: updater::UpdaterState,
 }
 
 #[tauri::command]
@@ -701,6 +703,19 @@ async fn export_diagnostic_bundle(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn check_for_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<updater::UpdateCheckResult, String> {
+    updater::check_for_update(&app, &state.updater).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    updater::install_update(&app, &state.updater, &state.controller).await
+}
+
 fn open_log_file(log_dir: &str) -> Option<Arc<StdMutex<File>>> {
     let dir = PathBuf::from(log_dir);
     std::fs::create_dir_all(&dir).ok()?;
@@ -713,6 +728,7 @@ fn open_log_file(log_dir: &str) -> Option<Arc<StdMutex<File>>> {
 }
 
 fn main() {
+    mumina_client_core::install_tls_crypto_provider();
     let controller =
         Arc::new(ClientController::open_default().expect("failed to initialize Mumina client"));
     let (initial_level, log_dir) = tauri::async_runtime::block_on(async {
@@ -741,9 +757,11 @@ fn main() {
     let exit_controller = Arc::clone(&controller);
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             controller,
             log_reload,
+            updater: updater::UpdaterState::default(),
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
@@ -869,7 +887,9 @@ fn main() {
             import_identity_key,
             get_log_dir,
             open_log_folder,
-            export_diagnostic_bundle
+            export_diagnostic_bundle,
+            check_for_update,
+            install_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mumina desktop application");

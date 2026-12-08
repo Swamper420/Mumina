@@ -67,6 +67,14 @@ pub use watch_party::{
     plan_watch_party_sync,
 };
 
+/// Install `rustls`'s process-wide `ring` crypto provider once (safe to call multiple times).
+/// Required before any `reqwest`/`rustls` HTTPS client (such as model downloads or the desktop
+/// auto-updater) runs when `rustls-no-provider` is enabled.
+pub fn install_tls_crypto_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[derive(Debug, Error)]
 pub enum ClientError {
     #[error("I/O error: {0}")]

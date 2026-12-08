@@ -136,6 +136,8 @@ pub struct ClientSettings {
     /// Install the selected DPDFNet model automatically (bundled copy first, then a
     /// SHA-256-verified download) when it is missing.
     pub auto_install_models: bool,
+    /// Check GitHub Releases for signed client updates on startup.
+    pub auto_check_updates: bool,
     pub desktop_notifications: bool,
     pub sound_cues: bool,
     pub bookmarks: Vec<ServerBookmark>,
@@ -227,6 +229,7 @@ impl Default for ClientSettings {
             vad_sensitivity_db: -38.0,
             noise_suppression_enabled: true,
             auto_install_models: true,
+            auto_check_updates: true,
             desktop_notifications: true,
             sound_cues: true,
             bookmarks: vec![ServerBookmark {

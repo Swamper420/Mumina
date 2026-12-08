@@ -22,6 +22,8 @@ import type {
   ModelInstallStatus,
   OpusFrameDurationMs,
   ServerBookmark,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
   VoiceActivationMode,
   VoiceTelemetry,
 } from "./types";
@@ -52,6 +54,14 @@ const BASIC_TABS: SettingsTab[] = ["general", "audio_basic", "screen_share"];
 interface SettingsDialogProps {
   initialSettings: ClientSettings;
   initialTab?: SettingsTab;
+  appVersion: string;
+  updateCheck: UpdateCheckResult | null;
+  updateChecking: boolean;
+  updateInstalling: boolean;
+  updateProgress: UpdateDownloadProgress | null;
+  updateError: string | null;
+  onCheckForUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   devices: AudioDeviceInventory;
   identityFingerprint: string;
   denoiserStatus: DenoiserStatus;
@@ -77,6 +87,14 @@ interface SettingsDialogProps {
 export function SettingsDialog({
   initialSettings,
   initialTab = "general",
+  appVersion,
+  updateCheck,
+  updateChecking,
+  updateInstalling,
+  updateProgress,
+  updateError,
+  onCheckForUpdate,
+  onInstallUpdate,
   devices,
   identityFingerprint,
   denoiserStatus,
@@ -521,6 +539,76 @@ export function SettingsDialog({
                       />
                       Play join/leave and PTT audio cues
                     </label>
+                  </div>
+                </div>
+
+                <div className="settings-group">
+                  <h3 className="settings-group-title">Client Updates</h3>
+                  <div className="field-inline" style={{ marginBottom: 8 }}>
+                    <label
+                      className="aero-checkbox"
+                      data-tooltip="Check GitHub Releases for cryptographically signed Mumina updates on startup"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.auto_check_updates}
+                        onChange={(e) => setField("auto_check_updates", e.target.checked)}
+                      />
+                      Automatically check for client updates on startup
+                    </label>
+                  </div>
+                  <div className="field-inline" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                    <span className="chat-time">
+                      Version <strong className="mono">v{appVersion}</strong>
+                      {" · "}
+                      {updateInstalling
+                        ? updateProgress
+                          ? updateProgress.total_bytes
+                            ? `Downloading update (${Math.min(
+                                100,
+                                Math.round(
+                                  (updateProgress.downloaded_bytes / updateProgress.total_bytes) * 100
+                                )
+                              )}%, ${formatMb(updateProgress.downloaded_bytes)} / ${formatMb(
+                                updateProgress.total_bytes
+                              )})...`
+                            : `Downloading update (${formatMb(updateProgress.downloaded_bytes)})...`
+                          : "Downloading & verifying signed update..."
+                        : updateChecking
+                        ? "Checking GitHub Releases..."
+                        : updateError
+                        ? `Check failed: ${updateError}`
+                        : updateCheck?.status === "available"
+                        ? `v${updateCheck.version} available`
+                        : updateCheck?.status === "up_to_date"
+                        ? "Up to date"
+                        : updateCheck?.status === "unconfigured"
+                        ? updateCheck.reason
+                        : "Signed updates via GitHub Releases"}
+                    </span>
+                    <div className="aero-toolbar-group">
+                      {updateCheck?.status === "available" && (
+                        <button
+                          type="button"
+                          className="aero-btn aero-btn-xs aero-btn-primary"
+                          disabled={updateInstalling}
+                          data-tooltip="Download, verify signature, disconnect cleanly, and restart into the new version"
+                          onClick={() => void onInstallUpdate()}
+                        >
+                          {updateInstalling ? "Installing..." : `Update to v${updateCheck.version}`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="aero-btn aero-btn-xs"
+                        disabled={updateChecking || updateInstalling}
+                        data-tooltip="Check GitHub Releases for a newer signed client build now"
+                        onClick={() => void onCheckForUpdate()}
+                      >
+                        <RefreshIcon size={11} />
+                        <span>{updateChecking ? "Checking..." : "Check Now"}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 

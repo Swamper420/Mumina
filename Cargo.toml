@@ -79,3 +79,4 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # Tauri
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
+tauri-plugin-updater = "2"
