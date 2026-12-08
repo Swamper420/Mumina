@@ -761,6 +761,20 @@ fn open_log_file(log_dir: &str) -> Option<Arc<StdMutex<File>>> {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some()
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
+            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
+        && std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+    {
+        // Avoid a bundled WebKit subprocess abort observed during Mesa teardown on Wayland.
+        // SAFETY: Runs at startup before Mumina starts any threads or initializes GTK.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        }
+    }
+
     mumina_client_core::install_tls_crypto_provider();
     let controller =
         Arc::new(ClientController::open_default().expect("failed to initialize Mumina client"));

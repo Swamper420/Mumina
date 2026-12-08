@@ -36,15 +36,15 @@
     "semantic_hash": "c0f46d84dc501e98acf2730aea994b45"
   },
   "apps/desktop/src-tauri/src/main.rs": {
-    "mtime": 1796767883.780313,
-    "seen": 1796768154.711874,
-    "ast_hash": "5370c483cdbd1273aacee2c6b9332c05",
-    "semantic_hash": "5370c483cdbd1273aacee2c6b9332c05"
+    "mtime": 1796771209.6723082,
+    "seen": 1796771232.2480433,
+    "ast_hash": "e9636012d8227263477caf043ff524e6",
+    "semantic_hash": ""
   },
   "apps/desktop/src-tauri/tauri.conf.json": {
-    "mtime": 1796768213.0392766,
-    "seen": 1796768224.719785,
-    "ast_hash": "e013d98fc81ae12a34f3cedf039fd2f6",
+    "mtime": 1796769464.7413387,
+    "seen": 1796771060.9337113,
+    "ast_hash": "dfa232217f84a4dcd65ce62275dc1136",
     "semantic_hash": ""
   },
   "apps/desktop/ui/package.json": {
@@ -378,9 +378,9 @@
     "semantic_hash": "68f67e73e2a6a39c66bd3b510ea2ced9"
   },
   "docs/DEPLOYMENT.md": {
-    "mtime": 1796758960.0572405,
-    "seen": 1796760129.3253663,
-    "ast_hash": "a44d1674bd5cad936978b2f6da9fd7be",
+    "mtime": 1796771089.1846583,
+    "seen": 1796771099.3540142,
+    "ast_hash": "6592d63ac7d181c23c1224da03e4d1a2",
     "semantic_hash": ""
   },
   "docs/release-notes/v0.1.0-alpha.1.md": {
@@ -1145,6 +1145,12 @@
     "mtime": 1796768213.0692773,
     "seen": 1796768224.719976,
     "ast_hash": "067e2c5f256018bc93548d6c07033eaa",
+    "semantic_hash": ""
+  },
+  "graphify-out/memory/query_20261208_230431_4b5c3833_why_can_the_v0_3_0_appimage_webkit_process_abort_w.md": {
+    "mtime": 1796771227.1066914,
+    "seen": 1796771232.2482092,
+    "ast_hash": "43f9567b1eae8b446afb823e130a06fe",
     "semantic_hash": ""
   }
 }

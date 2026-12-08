@@ -140,6 +140,11 @@ npm --prefix apps/desktop/ui ci
   cargo tauri build
   ```
   Output lands under `target/release/bundle/appimage/`.
+  Use WebKit's shared-memory buffer transport if the v0.3.0 AppImage reports a
+  `WebKitWebProcess` crash when closing on Wayland.
+  ```bash
+  WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 ./Mumina_0.3.0_amd64.AppImage
+  ```
 
 - **Windows (NSIS `.exe`, per-user install, no admin rights):**
   Requires MSVC Build Tools, WebView2 (pre-installed on Windows 10/11), and CMake.
