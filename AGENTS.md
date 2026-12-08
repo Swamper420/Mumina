@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, `v0.1.0-alpha.4`, `v0.1.0-alpha.5`, `v0.1.0-alpha.6`, `v0.1.0-alpha.7`, `v0.1.0-alpha.8`, `v0.1.0-alpha.9`, `v0.1.0-alpha.10` & `v0.1.0-alpha.11` pre-releases (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases and **`v0.2.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -228,5 +228,13 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - New `mumina_bot::bridge` module + `mumina-bot-bridge` binary. It serves one bot session to a parent process over line-delimited JSON on stdin/stdout: typed `BridgeEvent`/`BridgeCommand`, base64 48 kHz mono s16le PCM, bridge protocol v1, exit codes 0/1/2.
   - Loopback e2e test `crates/mumina-bot/tests/bridge_e2e.rs`; bundled in the Linux bot tarball.
   - Lets the Python [Mumina Butler](https://github.com/Swamper420/Mumina-Butler) (fork of Mumble-Butler) run on Mumina. See `docs/BOTS.md` §5.
+- **v0.2.0 — Persistent per-user settings, native chat paste/drop, chat fuzzy search, auto-scroll & fast dead-peer cleanup (protocol v4 compatible):**
+  - Persistent per-peer local voice volume, local mute, screen-share audio volume, and screen-share audio mute saved in `settings.toml` (`peer_preferences`, keyed by peer Ed25519 fingerprint) and restored across reconnects and restarts.
+  - Native Tauri v2 drag-and-drop (`onDragDropEvent` + `inspect_local_file` / streaming `upload_media_file`) and cross-platform OS clipboard attachment reader (`mumina_client_core::clipboard`: Windows `CF_HDROP`/PNG/`CF_DIB`, Linux Wayland `wl-paste` and X11 `xclip`) with window-wide paste support.
+  - Incompatible media file type warnings on upload (`check_media_compatibility` + FFmpeg container/codec probe on local files) surfaced immediately in an amber banner before sending.
+  - Hardened chat auto-scroll with layout/viewport resize awareness, `<img onLoad>` re-pinning, and a **Jump to latest** button when scrolled up.
+  - Chat fuzzy search (`Ctrl+F` or header Search button) across message bodies, authors, and attachment filenames with multi-token subsequence + 1-edit typo tolerance, highlight marks, prev/next navigation, Filter mode, and full-history loading.
+  - Watch Together default volume lowered to **20%** in both `mumina-client-core` and `WatchPartyWindow` (preserved across Small/Large window resizes).
+  - Prompt server cleanup on force-shut/crash (QUIC server keepalive `2 s`, max idle timeout `6 s`; settings schema v4 migration of default client keepalive `10 s → 2 s`) plus graceful QUIC `CONNECTION_CLOSE` flush on desktop window close / app exit.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
