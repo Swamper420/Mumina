@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases and **`v0.2.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, and **`v0.3.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -236,5 +236,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Chat fuzzy search (`Ctrl+F` or header Search button) across message bodies, authors, and attachment filenames with multi-token subsequence + 1-edit typo tolerance, highlight marks, prev/next navigation, Filter mode, and full-history loading.
   - Watch Together default volume lowered to **20%** in both `mumina-client-core` and `WatchPartyWindow` (preserved across Small/Large window resizes).
   - Prompt server cleanup on force-shut/crash (QUIC server keepalive `2 s`, max idle timeout `6 s`; settings schema v4 migration of default client keepalive `10 s → 2 s`) plus graceful QUIC `CONNECTION_CLOSE` flush on desktop window close / app exit.
+- **v0.3.0 — Signed desktop auto-updates, native Wayland clipboard & portal file picker, and compact chat/sidebar UI (protocol v4 compatible):**
+  - Signed Tauri v2 desktop auto-updater (`tauri-plugin-updater`, `apps/desktop/src-tauri/src/updater.rs`, startup check & **Settings → General** controls, CI Minisign signing and `latest.json` generation).
+  - Native Linux GTK/GDK clipboard reader (`apps/desktop/src-tauri/src/linux_desktop.rs`) so Wayland/X11 file copy-paste (`text/uri-list`, `x-special/gnome-copied-files`) and images work directly over the focused Wayland connection without `wl-paste`/`xclip`, plus path detection and window-wide `Ctrl+V` handling in `ChatPane`.
+  - Native Linux `xdg-desktop-portal` FileChooser (`org.freedesktop.portal.FileChooser.OpenFile` over D-Bus) for the chat **Attach...** button so KDE/GNOME/other desktops open their system default file picker instead of WebKitGTK's GTK dialog.
+  - Cleaner chat & layout polish: inline image previews hide the redundant filename/Save card (kept in the opened lightbox), **Jump to latest** floats cleanly as a pill without a full-width strip, top bar controls sit above **Channels** in the sidebar, and the DPDFNet pill is removed from the main window.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

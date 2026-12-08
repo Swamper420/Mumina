@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796760261.9382515,
-    "seen": 1796760278.279451,
-    "ast_hash": "d13868a831dfa32b5b1cb9ef54f8aa47",
+    "mtime": 1796768213.0772774,
+    "seen": 1796768224.7199488,
+    "ast_hash": "2a4c86945dbd530bd5d909379caaf649",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,11 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1796760637.575576,
-    "seen": 1796768154.7117004,
-    "ast_hash": "ddb4b8116123ae32a6789903f10a0ec2",
-    "semantic_hash": "ddb4b8116123ae32a6789903f10a0ec2",
-    "ast_empty": true
+    "mtime": 1796768213.0322766,
+    "seen": 1796768224.7197723,
+    "ast_hash": "a50a46ec111eeb89ada4f800da8ac061",
+    "semantic_hash": ""
   },
   "apps/desktop/src-tauri/Cargo.toml": {
     "mtime": 1796767868.5199902,
@@ -43,16 +42,16 @@
     "semantic_hash": "5370c483cdbd1273aacee2c6b9332c05"
   },
   "apps/desktop/src-tauri/tauri.conf.json": {
-    "mtime": 1796761001.1475582,
-    "seen": 1796768154.7119856,
-    "ast_hash": "abccb5226150c660a7948c266d735bfe",
-    "semantic_hash": "abccb5226150c660a7948c266d735bfe"
+    "mtime": 1796768213.0392766,
+    "seen": 1796768224.719785,
+    "ast_hash": "e013d98fc81ae12a34f3cedf039fd2f6",
+    "semantic_hash": ""
   },
   "apps/desktop/ui/package.json": {
-    "mtime": 1796760261.8732505,
-    "seen": 1796768154.7120116,
-    "ast_hash": "7a2ec153574688f46545fda2eb36ea33",
-    "semantic_hash": "7a2ec153574688f46545fda2eb36ea33"
+    "mtime": 1796768213.0462768,
+    "seen": 1796768224.7197862,
+    "ast_hash": "d0f76d00542f3af660931fc3c88ad58a",
+    "semantic_hash": ""
   },
   "apps/desktop/ui/src/App.tsx": {
     "mtime": 1796767997.2437134,
@@ -67,10 +66,10 @@
     "semantic_hash": "be437747f6f5923dd439bcc3ca8ca41e"
   },
   "apps/desktop/ui/src/ipc.ts": {
-    "mtime": 1796767940.4255116,
-    "seen": 1796768154.7126963,
-    "ast_hash": "609ce3c3e42bfb98ec0b5192cd6a221f",
-    "semantic_hash": "609ce3c3e42bfb98ec0b5192cd6a221f"
+    "mtime": 1796768213.0612772,
+    "seen": 1796768224.7198048,
+    "ast_hash": "72c57dbd8d16218d4a70c4fde39834ad",
+    "semantic_hash": ""
   },
   "apps/desktop/ui/src/main.tsx": {
     "mtime": 1796583413.1415079,
@@ -1141,5 +1140,11 @@
     "seen": 1796768154.7118444,
     "ast_hash": "b1094a5c016bfea4932d6d912b9e2a0f",
     "semantic_hash": "b1094a5c016bfea4932d6d912b9e2a0f"
+  },
+  "docs/release-notes/v0.3.0.md": {
+    "mtime": 1796768213.0692773,
+    "seen": 1796768224.719976,
+    "ast_hash": "067e2c5f256018bc93548d6c07033eaa",
+    "semantic_hash": ""
   }
 }
