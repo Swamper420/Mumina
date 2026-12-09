@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, and **`v0.4.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, and **`v0.4.1`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -246,5 +246,8 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Speech-gated per-sender playback AGC (`mumina-audio::normalizer`, `NormalizerConfig`/`VoiceNormalizer`) applied on the mixer thread before the manual gain: slow boost / fast cut, per-frame gain ramp, −1 dBFS boost peak guard. Settings `voice_normalization_enabled` (Basic, default on), `voice_normalization_target_dbfs` (default −20) and `voice_normalization_max_boost_db` (default 18), live-applied via `LiveAudioParams`.
   - AppImage on Wayland sets `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` at startup to avoid a `WebKitWebProcess` abort on close.
   - `mumina-bot-linux-aarch64.tar.gz` built on a native `ubuntu-24.04-arm` runner.
+- **v0.4.1 — Voice normalization fixes (client-only, protocol v4 compatible):**
+  - The normalizer's relative speech gate compares against a 0.4 s short-term level and the long-term level is tracked in dB, so a shout no longer latches a sender turned down until restart (regression test `gain_recovers_after_a_shout`).
+  - Bot senders opt out of normalization (`VoiceMixer`/`AudioEngine::set_sender_normalization`, driven by the controller's roster `bot_sessions`).
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
