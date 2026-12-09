@@ -62,6 +62,7 @@ crates/
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
   mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO tauri.
+  mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). No Mumina crate deps.
 apps/
   desktop/
     src-tauri/          Thin Tauri v2 bridge (IPC commands/events, tray, window). NO business logic.
@@ -254,5 +255,9 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Player-submitted custom words that are only ever offered to *other* drawers.
   - Shared `DrawCanvas` op model in `mumina-protocol` (stroke/extend/fill/clear/undo/redo, 60 000-point cap, replay ops for late joiners); headless `LocalDrawGame` mirror + sequence-numbered events in `mumina-client-core`; loopback e2e test `crates/mumina-client-core/tests/draw_game.rs`.
   - Separate frameless Tauri window `draw.html` (label `draw-game`), opened from the chat header button or chat invite cards; deterministic pure-TS rasterizer `ui/src/draw/surface.ts` (keep it IEEE-exact: no `Math.hypot`/trig) and full drawing tools. See `docs/adr/0007-draw-and-guess.md`.
+- **Unreleased — Server & bot auto-updates (protocol v5 compatible):**
+  - New `crates/mumina-update` binary shipped in both Linux bundles with `VERSION` + `deploy/mumina-update.{service,timer}` (every 15 min, on by default in the documented install). It verifies `tauri signer`-signed tarballs against the compiled-in desktop updater key (`RELEASE_PUBKEY` / `MUMINA_UPDATE_PUBKEY`), and refuses a `VERSION` other than the one requested as well as non-file entries. It installs into `/opt/mumina-{server,bot}-releases/<ver>` behind an atomic symlink, `try-restart`s the running units, and rolls back (recording the bad version) if a unit is not active with `NRestarts = 0` after 10 s.
+  - `ClientError::ProtocolMismatch { server, client }` (`ServerHello` must keep its shape across protocol versions). Bots exit `75` (`EXIT_SERVER_NEWER`) on a newer server, and their units' `ExecStopPost=-+…` starts `mumina-update.service`. The desktop sets `ClientSnapshot.server_requires_update`, runs an update check and shows a banner.
+  - Server unit now runs `/opt/mumina-server/mumina-server`; release CI signs the server/bot tarballs. See `docs/adr/0008-server-and-bot-auto-updates.md` and `docs/DEPLOYMENT.md` §4.1.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

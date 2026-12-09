@@ -95,6 +95,9 @@ pub enum ClientError {
     Protocol(#[from] mumina_protocol::ProtocolError),
     #[error("authentication rejected by server: {0}")]
     AuthRejected(String),
+    /// The server speaks another wire protocol version (it, or this client, needs an update).
+    #[error("{}", protocol_mismatch_text(.server, .client))]
+    ProtocolMismatch { server: u8, client: u8 },
     #[error("unexpected protocol message: {0}")]
     UnexpectedProtocolMessage(String),
     #[error("session control channel closed")]
@@ -117,6 +120,32 @@ pub enum ClientError {
     ChatError(String),
     #[error("media transfer failed: {0}")]
     MediaError(String),
+}
+
+impl ClientError {
+    /// The server's protocol version when the server is **newer** than this client, i.e. when
+    /// updating this client (not the server) fixes the connection.
+    #[must_use]
+    pub fn server_protocol_newer(&self) -> Option<u8> {
+        match self {
+            Self::ProtocolMismatch { server, client } if server > client => Some(*server),
+            _ => None,
+        }
+    }
+}
+
+fn protocol_mismatch_text(server: &u8, client: &u8) -> String {
+    if server > client {
+        format!(
+            "this server runs a newer version of Mumina (protocol {server}, this client speaks \
+             {client}); update Mumina to connect"
+        )
+    } else {
+        format!(
+            "this server runs an older version of Mumina (protocol {server}, this client speaks \
+             {client}); ask the server admin to update it"
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +301,23 @@ impl ClientEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_mismatch_says_who_must_update() {
+        let newer = ClientError::ProtocolMismatch {
+            server: 6,
+            client: 5,
+        };
+        assert_eq!(newer.server_protocol_newer(), Some(6));
+        assert!(newer.to_string().contains("update Mumina"), "{newer}");
+        let older = ClientError::ProtocolMismatch {
+            server: 4,
+            client: 5,
+        };
+        assert_eq!(older.server_protocol_newer(), None);
+        assert!(older.to_string().contains("server admin"), "{older}");
+        assert_eq!(ClientError::NotConnected.server_protocol_newer(), None);
+    }
 
     #[test]
     fn engine_persists_identity_and_sanitized_settings() {

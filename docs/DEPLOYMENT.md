@@ -4,14 +4,32 @@ Mumina is designed to run on a single modest Linux host (even a 1-vCPU VPS or ho
 
 ---
 
-## 1. Building `mumina-server` (Linux `x86_64` / `aarch64`)
+## 1. Installing `mumina-server` (Linux `x86_64` / `aarch64`)
+
+### 1.1 From a release (recommended, updates itself)
+
+Download `mumina-server-linux-x86_64.tar.gz` (or `-aarch64` on ARM64; check `uname -m`) from the
+[latest release](https://github.com/Swamper420/Mumina/releases/latest) and unpack it to `/opt`:
+
+```bash
+sudo tar -C /opt -xzf mumina-server-linux-x86_64.tar.gz     # creates /opt/mumina-server/
+sudo ln -sf /opt/mumina-server/mumina-server /usr/local/bin/mumina-server
+```
+
+The bundle also contains `mumina-update`, which keeps the server current (§4.1).
+
+### 1.2 From source
 
 Ensure Rust (`>= 1.90`) and a C toolchain (`build-essential` / `pkg-config`) are installed:
 
 ```bash
 cargo build --release -p mumina-server
-sudo install -m 0755 target/release/mumina-server /usr/local/bin/mumina-server
+sudo install -D -m 0755 target/release/mumina-server /opt/mumina-server/mumina-server
+sudo ln -sf /opt/mumina-server/mumina-server /usr/local/bin/mumina-server
 ```
+
+A source build has no `VERSION` file. If you also enable automatic updates (§4.1), the next
+release replaces it.
 
 ---
 
@@ -70,7 +88,8 @@ Mumina uses QUIC over UDP exclusively on a single port (`7474/udp` by default).
 
 ## 4. Running with systemd
 
-Install the hardened unit from [`deploy/mumina-server.service`](../deploy/mumina-server.service):
+Install the hardened unit from [`deploy/mumina-server.service`](../deploy/mumina-server.service)
+(it runs `/opt/mumina-server/mumina-server`):
 
 ```bash
 sudo cp deploy/mumina-server.service /etc/systemd/system/mumina-server.service
@@ -83,6 +102,44 @@ View logs:
 ```bash
 sudo journalctl -u mumina-server -f
 ```
+
+### 4.1 Automatic updates (on by default)
+
+`mumina-update` installs new releases of the server and the bots on its own. Enable it as part of
+every install:
+
+```bash
+sudo ln -sf /opt/mumina-server/mumina-update /usr/local/bin/mumina-update   # bot-only host: /opt/mumina-bot/mumina-update
+sudo cp /opt/mumina-server/deploy/mumina-update.service /opt/mumina-server/deploy/mumina-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mumina-update.timer
+```
+
+- **What it does.** Every 15 minutes it checks the latest GitHub release (pre-releases are
+  skipped). For each bundle installed in `/opt/mumina-server` or `/opt/mumina-bot`, it:
+  1. downloads the tarball for this machine's architecture;
+  2. verifies its Minisign signature against the release key built into `mumina-update`;
+  3. unpacks it next to the old one (`/opt/mumina-server-releases/<version>/`);
+  4. switches `/opt/mumina-server` to the new release and restarts the services that were running.
+- **Updates install right away.** People in voice are dropped for a few seconds while the server
+  restarts. Desktop clients reconnect on their own. After a protocol change, they show an
+  **Update & Restart** banner instead.
+- **Rollback.** If a restarted service stops or restarts within 10 seconds, the previous release
+  is switched back in and restarted, and that version is skipped from then on. The previous
+  release is always kept on disk.
+- **Bots follow the server.** When a bot finds that the server speaks a newer protocol, it exits
+  with status 75. Its unit then starts `mumina-update.service` immediately.
+- **Manual use.** `sudo mumina-update --check` reports what would change, `sudo systemctl start
+  mumina-update.service` updates now, and `journalctl -u mumina-update` shows what happened.
+  `--force` retries a version that was rolled back.
+- **Turning it off.** `sudo systemctl disable --now mumina-update.timer`. Bots can still start
+  `mumina-update.service` after a protocol change; delete or mask the service to stop that too.
+- **Other layouts.** `--server-dir`, `--bot-dir`, `--server-units` and `--bot-units` (add them to
+  `ExecStart=` in the service) point it at other paths and units.
+
+Bundles from before auto-updates (up to `v0.5.0`) and source builds have no `VERSION` file. They
+count as out of date and are replaced by the latest release on the first run. Docker deployments are not covered: pull a new
+image instead.
 
 ---
 
@@ -121,9 +178,11 @@ docker run -d --name mumina-server --restart unless-stopped \
 - **Party file size.** Watch parties play chat attachments, so raise `max_upload_bytes` (and
   `max_media_storage_bytes`) if people or bots should share full-length films.
 - **Running the party bot.** Extract `mumina-bot-linux-x86_64.tar.gz` (or
-  `mumina-bot-linux-aarch64.tar.gz` on ARM64) to `/opt/mumina-bot`. Put `MUMINA_BOT_PASSWORD=...`
-  in `/etc/mumina-bot.env`, set the invite URI in
+  `mumina-bot-linux-aarch64.tar.gz` on ARM64) to `/opt` (it creates `/opt/mumina-bot/`). Put
+  `MUMINA_BOT_PASSWORD=...` in `/etc/mumina-bot.env`, set the invite URI in
   [`deploy/mumina-bot.service`](../deploy/mumina-bot.service), then enable it with systemd.
+- **Bot updates.** The `mumina-update` timer from §4.1 also updates `/opt/mumina-bot` (on a
+  bot-only host, link `/usr/local/bin/mumina-update` to `/opt/mumina-bot/mumina-update`).
 - **More.** See [BOTS.md](BOTS.md) for commands, options and the Rust SDK.
 
 ---

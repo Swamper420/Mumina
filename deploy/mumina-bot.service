@@ -20,6 +20,9 @@ ExecStart=/opt/mumina-bot/mumina-bot \
   --media-dir /var/lib/mumina-bot/media
 Restart=on-failure
 RestartSec=5
+# Exit status 75: the server was updated to a newer protocol. Ask mumina-update (as root, via
+# the "+" prefix) to install the matching bot bundle; it restarts this unit when done.
+ExecStopPost=-+/bin/sh -c 'if [ "$${EXIT_STATUS}" = 75 ]; then systemctl start --no-block mumina-update.service; fi'
 
 # Hardening
 NoNewPrivileges=yes

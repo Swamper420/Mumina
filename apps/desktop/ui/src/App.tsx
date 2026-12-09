@@ -409,6 +409,14 @@ export function App() {
     }
   }, []);
 
+  // A server on a newer protocol refuses us: look for the update that lets us back in.
+  const serverRequiresUpdate = snapshot?.server_requires_update ?? false;
+  useEffect(() => {
+    if (!serverRequiresUpdate) return;
+    setUpdateBannerDismissed(false);
+    void handleCheckForUpdate(true);
+  }, [serverRequiresUpdate, handleCheckForUpdate]);
+
   // Run one quiet background update check shortly after launch if enabled.
   useEffect(() => {
     if (!snapshot || autoUpdateCheckedRef.current) return;
@@ -858,6 +866,7 @@ export function App() {
             <span>
               <strong>Mumina v{updateCheck.version}</strong> is available
               <span className="chat-time"> (currently v{updateCheck.current_version})</span>
+              {serverRequiresUpdate && !updateInstalling ? " — the server needs it to reconnect" : ""}
               {updateInstalling && updateProgress
                 ? updateProgress.total_bytes
                   ? ` — Downloading ${Math.min(
@@ -898,6 +907,18 @@ export function App() {
             >
               <CloseIcon size={10} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {serverRequiresUpdate && updateCheck?.status !== "available" && (
+        <div className="update-banner" role="status">
+          <div className="update-banner-info">
+            <DownloadIcon size={13} />
+            <span>
+              This server runs a newer version of Mumina. Update Mumina to reconnect
+              {updateChecking ? " — checking for updates..." : " (Settings → General → Check for updates)."}
+            </span>
           </div>
         </div>
       )}

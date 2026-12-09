@@ -55,12 +55,13 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   ├── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
-│   └── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
+│   ├── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
+│   └── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
 ├── apps/
 │   └── desktop/
 │       ├── src-tauri/             # Thin Tauri v2 adapter (IPC commands/events, tray icon, window management)
 │       └── ui/                    # React + TypeScript + Vite + plain Win7 Aero CSS (ZERO animations)
-├── deploy/                        # systemd unit, example mumina-server.toml, optional Dockerfile
+├── deploy/                        # systemd units (server, bots, mumina-update service + timer), example mumina-server.toml, optional Dockerfile
 ├── models/                        # DPDFNet model manifest & SHA-256 checksums (binary weights gitignored)
 ├── docs/
 │   └── adr/                       # Architecture Decision Records for non-trivial changes
@@ -90,6 +91,8 @@ mumina-client-core ───┘        │ │              mumina-server
        │          mumina-bot (headless bot SDK + CLI: client-core, audio, video)
        │
 apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
+
+mumina-update  (standalone: reqwest, minisign-verify, tar/flate2, semver — no Mumina crates)
 ```
 
 **No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` or `mumina-video` (the server never decodes or encodes audio or video). `mumina-audio` and `mumina-video` must never depend on `quinn` or `tauri`.
@@ -360,6 +363,12 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - First run: `mumina-server init --data-dir /var/lib/mumina` interactively sets the shared server password, generates TLS cert + `storage.key`, and prints the connection URI + cert fingerprint.
   - Runtime: `mumina-server run --config /var/lib/mumina/mumina-server.toml`.
   - Ships with a hardened `deploy/mumina-server.service` systemd unit and a minimal `deploy/Dockerfile`.
+- **Server & bot auto-updates (`mumina-update`, see `docs/adr/0008-server-and-bot-auto-updates.md`):**
+  - Both Linux bundles carry `mumina-update`, a `VERSION` file and `deploy/mumina-update.{service,timer}`. The timer runs it as root every 15 minutes; it is enabled by the documented install, and `systemctl disable --now mumina-update.timer` turns it off.
+  - It reads the latest non-pre-release version from the release's `latest.json`, downloads `mumina-{server,bot}-linux-<arch>.tar.gz` + `.sig`, and verifies the Minisign signature (trusted comment must name the asset) against the desktop updater key compiled in (`RELEASE_PUBKEY`, overridable at build time with `MUMINA_UPDATE_PUBKEY`). CI signs the tarballs with `tauri signer sign`.
+  - Install layout: `/opt/mumina-{server,bot}` is a symlink into `/opt/mumina-{server,bot}-releases/<version>/`. The bundle's `VERSION` must equal the requested version (no replay of older signed bundles); only regular files and directories under the bundle's top directory are unpacked. A manually unpacked directory is migrated into the releases directory on the first update.
+  - Installs immediately: running units (`mumina-server.service`; `mumina-bot.service`, `mumina-music-bot.service`) are `try-restart`ed and must stay active with `NRestarts = 0` for 10 s, else the symlink flips back, the units restart on the old release and the version is recorded as bad in `/var/lib/mumina-update/state.json`. The current and previous releases are kept.
+  - **Protocol-bump coordination:** `ServerHello` keeps its shape across protocol versions, so a client always learns the server's version. Clients return `ClientError::ProtocolMismatch`; bots exit with status 75 (`EXIT_SERVER_NEWER`) when the server is newer, and their units' `ExecStopPost=+…` starts `mumina-update.service` right away. The desktop sets `ClientSnapshot.server_requires_update` and runs an update check.
   - Firewall requirement: **Open 1 port: `7474/udp`.**
 - **Client (`apps/desktop`):**
   - Windows: NSIS `.exe` only (per-user install, no admin rights) via `cargo tauri build`.
@@ -395,3 +404,4 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.
 9. **Post-roadmap — Screen-share sound** (protocol v4, `docs/adr/0005-screen-share-audio.md`): Opus share audio on the video track, Windows process loopback excluding Mumina, Linux per-app PipeWire capture, per-presenter viewer volume.
 10. **Post-roadmap — Draw & Guess** (protocol v5, `docs/adr/0007-draw-and-guess.md`): server-authoritative drawing/guessing game per channel with player-submitted custom words, deterministic shared canvas model, and a separate game window opened from chat.
+11. **Post-roadmap — Server & bot auto-updates** (`docs/adr/0008-server-and-bot-auto-updates.md`): signed `mumina-update` systemd timer for the Linux server and bot bundles with symlinked side-by-side releases, health-checked restarts and rollback; bots fetch a matching bundle as soon as the server's protocol is newer.

@@ -1,0 +1,22 @@
+[Unit]
+Description=Install new signed Mumina server and bot releases
+Documentation=https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Updates /opt/mumina-server and /opt/mumina-bot (whichever are installed) to the latest release,
+# verifying its Minisign signature, then restarts their running services. Add
+# --server-dir/--bot-dir or --server-units/--bot-units for other layouts.
+ExecStart=/usr/local/bin/mumina-update
+StateDirectory=mumina-update
+TimeoutStartSec=30min
+
+# Runs as root: it writes under /opt and restarts services.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes

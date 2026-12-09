@@ -146,14 +146,17 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
-        run: cargo build --release --target ${{ matrix.target }} -p mumina-server
+          MUMINA_UPDATE_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY || vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: cargo build --release --target ${{ matrix.target }} -p mumina-server -p mumina-update
 
       - name: Bundle server tarball
         run: |
           file "target/${{ matrix.target }}/release/mumina-server"
           mkdir -p dist/mumina-server/deploy
-          cp "target/${{ matrix.target }}/release/mumina-server" dist/mumina-server/
-          cp deploy/mumina-server.service deploy/mumina-server.toml.example deploy/Dockerfile dist/mumina-server/deploy/
+          cp "target/${{ matrix.target }}/release/mumina-server" "target/${{ matrix.target }}/release/mumina-update" dist/mumina-server/
+          grep -m1 '^version' Cargo.toml | cut -d'"' -f2 > dist/mumina-server/VERSION
+          cp deploy/mumina-server.service deploy/mumina-server.toml.example deploy/Dockerfile \
+            deploy/mumina-update.service deploy/mumina-update.timer dist/mumina-server/deploy/
           cp docs/DEPLOYMENT.md dist/mumina-server/
           tar -C dist -czf "mumina-server-linux-${{ matrix.arch }}.tar.gz" mumina-server
 
@@ -208,14 +211,18 @@ jobs:
           rm ffmpeg.tar.xz
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
 
-      - name: Build mumina-bot, mumina-music-bot & mumina-bot-bridge release binaries
-        run: cargo build --release -p mumina-bot --bins
+      - name: Build mumina-bot, mumina-music-bot, mumina-bot-bridge & mumina-update release binaries
+        env:
+          MUMINA_UPDATE_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY || vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: cargo build --release -p mumina-bot --bins -p mumina-update
 
       - name: Bundle bot tarball
         run: |
           file target/release/mumina-music-bot
           mkdir -p dist/mumina-bot/ffmpeg dist/mumina-bot/deploy
-          cp target/release/mumina-bot target/release/mumina-music-bot target/release/mumina-bot-bridge dist/mumina-bot/
+          cp target/release/mumina-bot target/release/mumina-music-bot target/release/mumina-bot-bridge \
+            target/release/mumina-update dist/mumina-bot/
+          grep -m1 '^version' Cargo.toml | cut -d'"' -f2 > dist/mumina-bot/VERSION
           for b in avcodec avutil swscale swresample avformat; do
             f=$(ls "$RUNNER_TEMP"/ffmpeg/lib/lib$b.so.* | grep -E "lib$b\.so\.[0-9]+$")
             cp -L "$f" dist/mumina-bot/ffmpeg/
@@ -224,7 +231,8 @@ jobs:
             patchelf --set-rpath '$ORIGIN' "$f"
           done
           cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" dist/mumina-bot/ffmpeg/FFMPEG-LICENSE.txt
-          cp deploy/mumina-bot.service deploy/mumina-music-bot.service dist/mumina-bot/deploy/
+          cp deploy/mumina-bot.service deploy/mumina-music-bot.service \
+            deploy/mumina-update.service deploy/mumina-update.timer dist/mumina-bot/deploy/
           cp docs/BOTS.md dist/mumina-bot/
           tar -C dist -czf "mumina-bot-linux-${{ matrix.arch }}.tar.gz" mumina-bot
 
@@ -402,12 +410,23 @@ jobs:
 
       - name: Collect assets, updater manifest & checksums
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           mkdir -p release
           find artifacts -type f \( -name '*.tar.gz' -o -name '*.AppImage' -o -name '*.AppImage.sig' \
             -o -name '*.exe' -o -name '*.exe.sig' \) -exec cp {} release/ \;
+          # Sign the server & bot bundles with the desktop updater key for mumina-update.
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            (cd release && for f in mumina-*.tar.gz; do
+              npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} signer sign "$f"
+              test -s "$f.sig"
+            done)
+          else
+            echo "TAURI_SIGNING_PRIVATE_KEY not set; server/bot bundles stay unsigned (mumina-update will refuse them)."
+          fi
           (cd release && sha256sum *.tar.gz *.AppImage *.exe > SHA256SUMS.txt)
           node -e '
             const fs = require("fs");

@@ -230,10 +230,13 @@ impl ClientSession {
             )));
         };
 
+        // `ServerHello` is the first message and keeps its shape across protocol versions, so
+        // a version mismatch is always reported here rather than as a decode error.
         if protocol_version != PROTOCOL_VERSION {
-            return Err(ClientError::Protocol(
-                mumina_protocol::ProtocolError::UnsupportedVersion(protocol_version),
-            ));
+            return Err(ClientError::ProtocolMismatch {
+                server: protocol_version,
+                client: PROTOCOL_VERSION,
+            });
         }
 
         let signature = identity.sign_auth_challenge(&nonce, &server_cert_fingerprint);

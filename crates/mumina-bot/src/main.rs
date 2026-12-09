@@ -108,6 +108,10 @@ async fn main() -> ExitCode {
                 error!("{err}");
                 return ExitCode::FAILURE;
             }
+            Err(err) if err.server_protocol_newer().is_some() => {
+                error!("{err}; exiting so mumina-update can install a matching bot");
+                return ExitCode::from(mumina_bot::EXIT_SERVER_NEWER);
+            }
             Err(err) => {
                 warn!(error = %err, retry_in = ?backoff, "bot connection lost");
                 tokio::select! {

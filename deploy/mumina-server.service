@@ -9,7 +9,7 @@ User=mumina
 Group=mumina
 StateDirectory=mumina
 WorkingDirectory=/var/lib/mumina
-ExecStart=/usr/local/bin/mumina-server run --config /var/lib/mumina/mumina-server.toml
+ExecStart=/opt/mumina-server/mumina-server run --config /var/lib/mumina/mumina-server.toml
 Restart=on-failure
 RestartSec=3
 

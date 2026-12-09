@@ -38,6 +38,22 @@ pub use voice::volume_pct_to_gain;
 /// Sample rate of all PCM the bot hears and speaks.
 pub const BOT_SAMPLE_RATE_HZ: u32 = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
 
+/// Process exit status of `mumina-bot` / `mumina-music-bot` when the server speaks a newer
+/// protocol. `deploy/mumina-*bot.service` starts `mumina-update.service` on this status so the
+/// bot bundle catches up with an auto-updated server.
+pub const EXIT_SERVER_NEWER: u8 = 75;
+
+impl BotError {
+    /// The server's protocol version when it is newer than this bot.
+    #[must_use]
+    pub fn server_protocol_newer(&self) -> Option<u8> {
+        match self {
+            Self::Client(err) => err.server_protocol_newer(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum BotError {
     #[error(transparent)]

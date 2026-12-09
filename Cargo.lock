@@ -2835,6 +2835,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mumina-update"
+version = "0.5.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "flate2",
+ "minisign-verify",
+ "reqwest",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "mumina-video"
 version = "0.5.0"
 dependencies = [

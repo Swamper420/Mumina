@@ -193,6 +193,7 @@ let browserPreviewSnapshot: ClientSnapshot = {
   watch_party_player: null,
   draw_games: [],
   draw_game_channel_id: null,
+  server_requires_update: false,
 };
 
 export async function getState(): Promise<ClientSnapshot> {

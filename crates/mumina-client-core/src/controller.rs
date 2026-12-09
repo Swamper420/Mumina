@@ -139,6 +139,9 @@ pub struct ClientSnapshot {
     /// Channel of the Draw & Guess game we play in.
     #[serde(default)]
     pub draw_game_channel_id: Option<ChannelId>,
+    /// The last connection attempt found a server on a newer protocol: update this client.
+    #[serde(default)]
+    pub server_requires_update: bool,
 }
 
 /// Where an automatic DPDFNet model install is sourcing its weights from.
@@ -392,6 +395,7 @@ struct ControllerState {
     last_telemetry: Arc<std::sync::Mutex<VoiceTelemetry>>,
     reconnect_target: Option<ReconnectTarget>,
     reconnect_task: Option<JoinHandle<()>>,
+    server_requires_update: bool,
     local_share: Option<ActiveLocalShare>,
     watching: BTreeSet<SessionId>,
     local_video_preview: bool,
@@ -580,6 +584,7 @@ impl ControllerState {
             watch_party_player: self.party_player.as_ref().map(PartyPlayer::view),
             draw_games,
             draw_game_channel_id: self.draw_game.channel_id(),
+            server_requires_update: self.server_requires_update,
         }
     }
 }
@@ -697,6 +702,7 @@ impl ClientController {
             last_telemetry: Arc::new(std::sync::Mutex::new(VoiceTelemetry::default())),
             reconnect_target: None,
             reconnect_task: None,
+            server_requires_update: false,
             local_share: None,
             watching: BTreeSet::new(),
             local_video_preview: false,
@@ -816,7 +822,13 @@ impl ClientController {
             .await
         };
         let outcome = tokio::select! {
-            res = attempt => res?,
+            res = attempt => match res {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.note_server_protocol(&err).await;
+                    return Err(err);
+                }
+            },
             () = &mut cancelled => {
                 info!(server = %addr_display, "connection attempt cancelled");
                 return Err(ClientError::Cancelled);
@@ -850,6 +862,7 @@ impl ClientController {
         };
         let snapshot = {
             let mut guard = self.state.write().await;
+            guard.server_requires_update = false;
             let mut next_settings = guard.engine.settings().clone();
             let mut settings_changed = false;
 
@@ -944,6 +957,21 @@ impl ClientController {
         self.cancel_connect();
         let _conn_guard = self.connect_lock.lock().await;
         self.disconnect_locked().await
+    }
+
+    /// Flag (and publish) that the server needs a newer client, when `err` says so.
+    async fn note_server_protocol(&self, err: &ClientError) {
+        if err.server_protocol_newer().is_none() {
+            return;
+        }
+        let snap = {
+            let mut guard = self.state.write().await;
+            guard.server_requires_update = true;
+            guard.build_snapshot().await
+        };
+        let _ = self
+            .events_tx
+            .send(ControllerEvent::StateChanged(Box::new(snap)));
     }
 
     async fn disconnect_locked(&self) -> ClientSnapshot {
@@ -2298,7 +2326,12 @@ async fn connect_resolved_addrs(
                         });
                     }
                 }
-                if matches!(err, ClientError::AuthRejected(_) | ClientError::Protocol(_)) {
+                if matches!(
+                    err,
+                    ClientError::AuthRejected(_)
+                        | ClientError::Protocol(_)
+                        | ClientError::ProtocolMismatch { .. }
+                ) {
                     return Err(err);
                 }
                 debug!(addr = %server_addr, error = %err, "connect attempt failed, trying next resolved address");
@@ -2400,6 +2433,7 @@ async fn run_reconnect_loop(
                     guard.current_channel_id = rejoined_channel;
                     guard.rtt_ms = None;
                     guard.audio_error = None;
+                    guard.server_requires_update = false;
                     guard.peer_overrides.clear();
                     guard.bot_sessions.clear();
                     let initial_peers = session.peers().await;
@@ -2432,6 +2466,15 @@ async fn run_reconnect_loop(
             }
             Err(err) => {
                 debug!(error = %err, backoff_secs, "reconnect attempt failed");
+                if err.server_protocol_newer().is_some() {
+                    let mut guard = state.write().await;
+                    if !guard.server_requires_update {
+                        warn!("{err}");
+                        guard.server_requires_update = true;
+                        let snap = guard.build_snapshot().await;
+                        let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                }
                 backoff_secs = backoff_secs.saturating_mul(2).min(max_backoff);
             }
         }

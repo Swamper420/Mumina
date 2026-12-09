@@ -103,7 +103,13 @@ export MUMINA_BOT_PASSWORD='the shared server password'
 
 The bot reconnects with backoff (1 s up to 15 s) when the connection drops. It exits on
 configuration, authentication and certificate errors. Use `deploy/mumina-bot.service` to run it
-under systemd.
+under systemd, with the bundle unpacked to `/opt` (`/opt/mumina-bot/`).
+
+**Updates.** The bundle includes `mumina-update`. Enable its timer (see
+[DEPLOYMENT.md §4.1](DEPLOYMENT.md#41-automatic-updates-on-by-default)) and the bots follow new
+releases on their own. When the server speaks a newer protocol than the bot, `mumina-bot` and
+`mumina-music-bot` exit with status **75**. The systemd units react to that status by starting
+`mumina-update.service` immediately, so bots catch up with a server update within seconds.
 
 ### Chat commands
 

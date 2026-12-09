@@ -11,6 +11,7 @@ use tracing::info;
 #[derive(Debug, Parser)]
 #[command(
     name = "mumina-server",
+    version,
     about = "Private self-hosted Mumina VoIP server"
 )]
 struct Cli {

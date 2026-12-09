@@ -316,6 +316,8 @@ export interface ClientSnapshot {
   draw_games: DrawGameSummary[];
   /** Channel of the Draw & Guess game we play in. */
   draw_game_channel_id: number | null;
+  /** The last connection attempt found a server on a newer protocol: update Mumina. */
+  server_requires_update: boolean;
 }
 
 /** One channel's synchronized attachment playback (position valid at snapshot time). */
