@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, and **`v0.3.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, and **`v0.4.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -241,5 +241,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Native Linux GTK/GDK clipboard reader (`apps/desktop/src-tauri/src/linux_desktop.rs`) so Wayland/X11 file copy-paste (`text/uri-list`, `x-special/gnome-copied-files`) and images work directly over the focused Wayland connection without `wl-paste`/`xclip`, plus path detection and window-wide `Ctrl+V` handling in `ChatPane`.
   - Native Linux `xdg-desktop-portal` FileChooser (`org.freedesktop.portal.FileChooser.OpenFile` over D-Bus) for the chat **Attach...** button so KDE/GNOME/other desktops open their system default file picker instead of WebKitGTK's GTK dialog.
   - Cleaner chat & layout polish: inline image previews hide the redundant filename/Save card (kept in the opened lightbox), **Jump to latest** floats cleanly as a pill without a full-width strip, top bar controls sit above **Channels** in the sidebar, and the DPDFNet pill is removed from the main window.
+- **v0.4.0 — Per-user volume to 1000%, automatic voice normalization, Wayland AppImage shutdown fix & ARM64 bot bundle (protocol v4 compatible):**
+  - Per-peer local volume up to 1000% (`MAX_SENDER_GAIN` in `mumina-audio::mixer`, `MAX_PEER_VOLUME_PCT` in client-core) with a non-linear, 100%-centred context menu slider (`apps/desktop/ui/src/peerVolume.ts`).
+  - Speech-gated per-sender playback AGC (`mumina-audio::normalizer`, `NormalizerConfig`/`VoiceNormalizer`) applied on the mixer thread before the manual gain: slow boost / fast cut, per-frame gain ramp, −1 dBFS boost peak guard. Settings `voice_normalization_enabled` (Basic, default on), `voice_normalization_target_dbfs` (default −20) and `voice_normalization_max_boost_db` (default 18), live-applied via `LiveAudioParams`.
+  - AppImage on Wayland sets `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` at startup to avoid a `WebKitWebProcess` abort on close.
+  - `mumina-bot-linux-aarch64.tar.gz` built on a native `ubuntu-24.04-arm` runner.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

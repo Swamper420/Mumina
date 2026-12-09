@@ -116,7 +116,7 @@ const FALLBACK_SETTINGS: ClientSettings = {
 };
 
 let browserPreviewSnapshot: ClientSnapshot = {
-  app_version: "0.3.0-preview",
+  app_version: "0.4.0-preview",
   identity_fingerprint: "preview-no-tauri-runtime",
   connection: { status: "disconnected" },
   session_id: null,

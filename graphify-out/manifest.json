@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796845685.6009014,
-    "seen": 1796845970.512995,
-    "ast_hash": "38f10438c5cadad06f6131af3c862da2",
+    "mtime": 1796846490.5991268,
+    "seen": 1796846493.5176592,
+    "ast_hash": "5e65d362e9135a895307976e6e1c25ed",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1796768213.0322766,
-    "seen": 1796768224.7197723,
-    "ast_hash": "a50a46ec111eeb89ada4f800da8ac061",
+    "mtime": 1796846471.2054493,
+    "seen": 1796846493.5175397,
+    "ast_hash": "5852ff4e9ed9cd8e234a93f9fbaf1e92",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/Cargo.toml": {
@@ -42,15 +42,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/tauri.conf.json": {
-    "mtime": 1796769464.7413387,
-    "seen": 1796771060.9337113,
-    "ast_hash": "dfa232217f84a4dcd65ce62275dc1136",
+    "mtime": 1796846471.2063274,
+    "seen": 1796846493.517549,
+    "ast_hash": "6589cfdc80240add86e4bceecc7894db",
     "semantic_hash": ""
   },
   "apps/desktop/ui/package.json": {
-    "mtime": 1796768213.0462768,
-    "seen": 1796768224.7197862,
-    "ast_hash": "d0f76d00542f3af660931fc3c88ad58a",
+    "mtime": 1796846471.2062333,
+    "seen": 1796846493.51755,
+    "ast_hash": "0918e93ad1a9c100f5e20a50a9869e9e",
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/App.tsx": {
@@ -66,9 +66,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/ipc.ts": {
-    "mtime": 1796846268.302282,
-    "seen": 1796846336.7326741,
-    "ast_hash": "2ffe8701a62c725fd53608cb6de0c99b",
+    "mtime": 1796846471.2072618,
+    "seen": 1796846493.5175629,
+    "ast_hash": "78fa57fd4208451c3a9d0d5f5506ed92",
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/main.tsx": {
@@ -1163,6 +1163,12 @@
     "mtime": 1796846199.7974343,
     "seen": 1796846336.732697,
     "ast_hash": "f78539b77a1e8d43b6100763edaa9931",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v0.4.0.md": {
+    "mtime": 1796846490.583901,
+    "seen": 1796846493.5176766,
+    "ast_hash": "af1c306a151f6194dde135b50a182027",
     "semantic_hash": ""
   }
 }
