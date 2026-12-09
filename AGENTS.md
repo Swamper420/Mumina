@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, and **`v0.4.1`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, and **`v0.5.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -249,7 +249,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 - **v0.4.1 — Voice normalization fixes (client-only, protocol v4 compatible):**
   - The normalizer's relative speech gate compares against a 0.4 s short-term level and the long-term level is tracked in dB, so a shout no longer latches a sender turned down until restart (regression test `gain_recovers_after_a_shout`).
   - Bot senders opt out of normalization (`VoiceMixer`/`AudioEngine::set_sender_normalization`, driven by the controller's roster `bot_sessions`).
-- **Unreleased — Draw & Guess (protocol v5):**
+- **v0.5.0 — Draw & Guess (protocol v5, breaking: server, clients and bots must all update):**
   - Server-authoritative drawing/guessing game per channel (`mumina-server::draw_game`: pure `engine::DrawGame` state machine, built-in `words.txt`, 200 ms timer ticker) with personalised `DrawGameEvent::State` (word hidden from guessers), hints, close-guess notes, insider chat, scoring and host controls.
   - Player-submitted custom words that are only ever offered to *other* drawers.
   - Shared `DrawCanvas` op model in `mumina-protocol` (stroke/extend/fill/clear/undo/redo, 60 000-point cap, replay ops for late joiners); headless `LocalDrawGame` mirror + sequence-numbered events in `mumina-client-core`; loopback e2e test `crates/mumina-client-core/tests/draw_game.rs`.

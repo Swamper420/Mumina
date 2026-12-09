@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796854445.384622,
-    "seen": 1796854511.689405,
-    "ast_hash": "32731cd392242152889f50b6def31dad",
+    "mtime": 1796854840.8148267,
+    "seen": 1796854927.4117591,
+    "ast_hash": "2dc6c2ef90fae4895e946f105b0df5c1",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1796848122.569092,
-    "seen": 1796848135.360978,
-    "ast_hash": "7ffee29823609ffc29328cb23b3bb95d",
+    "mtime": 1796854837.6076374,
+    "seen": 1796854927.4115975,
+    "ast_hash": "0364aa9c014a554420684e87ad6307aa",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/Cargo.toml": {
@@ -42,15 +42,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/tauri.conf.json": {
-    "mtime": 1796848122.570012,
-    "seen": 1796848135.3609872,
-    "ast_hash": "73877f1982ff103834aca4f27dddf275",
+    "mtime": 1796854837.6084874,
+    "seen": 1796854927.4116094,
+    "ast_hash": "39b1a8f8b9adc78ccde1c6103dc5086c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/package.json": {
-    "mtime": 1796848122.569905,
-    "seen": 1796848135.3609884,
-    "ast_hash": "96a6fd208ec827932ba8c98eb7a6e29b",
+    "mtime": 1796854837.6085818,
+    "seen": 1796854927.4116104,
+    "ast_hash": "dd3bfa3f039f9861174f32b96adf1c58",
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/App.tsx": {
@@ -66,9 +66,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/ipc.ts": {
-    "mtime": 1796853796.424926,
-    "seen": 1796854511.6893044,
-    "ast_hash": "b63c76ad425f1fa84f1ada4e6d5bff02",
+    "mtime": 1796854837.610805,
+    "seen": 1796854927.4116359,
+    "ast_hash": "ddcf15899db903209e18a76bce1683e9",
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/main.tsx": {
@@ -1249,9 +1249,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/src/styles/draw.css": {
-    "mtime": 1796854170.995019,
-    "seen": 1796854511.6893075,
-    "ast_hash": "82991750f2f99ba30d5b8161d09960fe",
+    "mtime": 1796854520.816165,
+    "seen": 1796854927.4116395,
+    "ast_hash": "49aa45c76597497f57d4be3a9f960f33",
     "semantic_hash": ""
   },
   "crates/mumina-client-core/src/controller/draw_game.rs": {
@@ -1318,6 +1318,12 @@
     "mtime": 1796854438.7068713,
     "seen": 1796854511.6894147,
     "ast_hash": "3d61bbe572715084b888e7c82ef17339",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v0.5.0.md": {
+    "mtime": 1796854857.7803602,
+    "seen": 1796854927.411785,
+    "ast_hash": "8af36335d32f807633b4392aded70961",
     "semantic_hash": ""
   }
 }
