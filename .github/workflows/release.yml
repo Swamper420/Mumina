@@ -20,6 +20,8 @@ env:
   FFMPEG_RELEASE: "autobuild-2026-12-06-12-40"
   FFMPEG_LINUX_ASSET: "ffmpeg-n9.1-12-g79619c55e3-linux64-lgpl-shared-9.1.tar.xz"
   FFMPEG_LINUX_SHA256: "c5534c12b0e11eb4f81c60383dae1c2ebd54a25d66fb08ed9486bd75ef6d0f9b"
+  FFMPEG_LINUX_ARM64_ASSET: "ffmpeg-n9.1-12-g79619c55e3-linuxarm64-lgpl-shared-9.1.tar.xz"
+  FFMPEG_LINUX_ARM64_SHA256: "7ea6203a30af9b68058585b6b65a4b6b993f3b856ad2d1eb8125bf745b5a9bf7"
   FFMPEG_WIN_ASSET: "ffmpeg-n9.1-12-g79619c55e3-win64-lgpl-shared-9.1.zip"
   FFMPEG_WIN_SHA256: "d1fbb12844b862d18718ceac2392d82a6dbd8a137def25ff46392ff453af1ba9"
 
@@ -160,10 +162,23 @@ jobs:
           path: mumina-server-linux-${{ matrix.arch }}.tar.gz
 
   package-bot-linux:
-    name: Package Linux Bot (x86_64)
+    name: Package Linux Bot (${{ matrix.arch }})
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            ffmpeg_asset_var: FFMPEG_LINUX_ASSET
+            ffmpeg_sha_var: FFMPEG_LINUX_SHA256
+          # Native ARM64 runner: avoids cross-compiling ALSA/Opus/D-Bus and the FFmpeg shim.
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            ffmpeg_asset_var: FFMPEG_LINUX_ARM64_ASSET
+            ffmpeg_sha_var: FFMPEG_LINUX_ARM64_SHA256
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -177,13 +192,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: bot-x86_64
+          key: bot-${{ matrix.arch }}
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the bot's media decoding
+        env:
+          FFMPEG_ASSET: ${{ env[matrix.ffmpeg_asset_var] }}
+          FFMPEG_SHA256: ${{ env[matrix.ffmpeg_sha_var] }}
         run: |
           curl -sSfL -o ffmpeg.tar.xz \
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
-          echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_ASSET}"
+          echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/ffmpeg"
           tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
           rm ffmpeg.tar.xz
@@ -194,6 +212,7 @@ jobs:
 
       - name: Bundle bot tarball
         run: |
+          file target/release/mumina-music-bot
           mkdir -p dist/mumina-bot/ffmpeg dist/mumina-bot/deploy
           cp target/release/mumina-bot target/release/mumina-music-bot target/release/mumina-bot-bridge dist/mumina-bot/
           for b in avcodec avutil swscale swresample avformat; do
@@ -206,12 +225,12 @@ jobs:
           cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" dist/mumina-bot/ffmpeg/FFMPEG-LICENSE.txt
           cp deploy/mumina-bot.service deploy/mumina-music-bot.service dist/mumina-bot/deploy/
           cp docs/BOTS.md dist/mumina-bot/
-          tar -C dist -czf mumina-bot-linux-x86_64.tar.gz mumina-bot
+          tar -C dist -czf "mumina-bot-linux-${{ matrix.arch }}.tar.gz" mumina-bot
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mumina-bot-linux-x86_64
-          path: mumina-bot-linux-x86_64.tar.gz
+          name: mumina-bot-linux-${{ matrix.arch }}
+          path: mumina-bot-linux-${{ matrix.arch }}.tar.gz
 
   package-desktop:
     name: Package Desktop (${{ matrix.os }})

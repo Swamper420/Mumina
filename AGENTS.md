@@ -185,7 +185,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, and **`v0.3.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus an `x86_64` bot bundle containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, and **`v0.3.0`** (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -210,7 +210,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Monotonic-clock `WatchPartyRegistry` + `plan_watch_party_sync` drift correction for the controller's native party player.
   - Tauri `start/stop/join/leave_watch_party` + `watch_party_control`.
   - Zero-animation floating `WatchPartyWindow`, PARTY and BOT badges, and a "Watch together" action on chat attachments.
-  - Release CI packages `mumina-bot-linux-x86_64.tar.gz` with pinned FFmpeg.
+  - Release CI packages `mumina-bot-linux-x86_64.tar.gz` and (on a native `ubuntu-24.04-arm` runner) `mumina-bot-linux-aarch64.tar.gz`, each with its arch's pinned FFmpeg.
   - See `docs/BOTS.md` and `docs/adr/0004-bots-and-watch-parties.md`.
 - **v0.1.0-alpha.9 — Screen-share sound & chat collapse (protocol v4):**
   - `VideoCodec::Opus` share-audio frames on the VideoTrack stream, forwarded ungated by the server.
