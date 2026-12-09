@@ -97,7 +97,8 @@ jobs:
           curl -sSfL -o ffmpeg.zip \
             "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_WIN_ASSET}"
           echo "${FFMPEG_WIN_SHA256}  ffmpeg.zip" | sha256sum -c -
-          unzip -q ffmpeg.zip -d "$RUNNER_TEMP/ffmpeg-unpack"
+          # windows-latest images no longer ship `unzip`; 7-Zip is preinstalled.
+          7z x -y -bd "-o$RUNNER_TEMP/ffmpeg-unpack" ffmpeg.zip > /dev/null
           mv "$RUNNER_TEMP"/ffmpeg-unpack/* "$RUNNER_TEMP/ffmpeg"
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
           echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_ENV"
@@ -281,7 +282,11 @@ jobs:
           curl -sSfL -o ort.nupkg \
             "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg"
           echo "${ORT_NUPKG_SHA256}  ort.nupkg" | sha256sum -c -
-          unzip -q -o ort.nupkg '${{ matrix.ort_native }}'
+          if command -v unzip > /dev/null; then
+            unzip -q -o ort.nupkg '${{ matrix.ort_native }}'
+          else
+            7z x -y -bd ort.nupkg '${{ matrix.ort_native }}' > /dev/null
+          fi
           mkdir -p apps/desktop/src-tauri/ort-runtime
           cp '${{ matrix.ort_native }}' 'apps/desktop/src-tauri/ort-runtime/${{ matrix.ort_target }}'
 
@@ -294,7 +299,7 @@ jobs:
             curl -sSfL -o ffmpeg.zip \
               "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_WIN_ASSET}"
             echo "${FFMPEG_WIN_SHA256}  ffmpeg.zip" | sha256sum -c -
-            unzip -q ffmpeg.zip -d "$RUNNER_TEMP/ffmpeg-unpack"
+            7z x -y -bd "-o$RUNNER_TEMP/ffmpeg-unpack" ffmpeg.zip > /dev/null
             rm -rf "$RUNNER_TEMP/ffmpeg"
             mv "$RUNNER_TEMP"/ffmpeg-unpack/* "$RUNNER_TEMP/ffmpeg"
             for b in avcodec avutil swscale swresample avformat; do
