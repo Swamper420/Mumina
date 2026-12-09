@@ -52,6 +52,7 @@ import {
   watchScreenShare,
 } from "./ipc";
 import { ScreenShareDialog } from "./ScreenShareDialog";
+import { clampPeerVolumePct } from "./peerVolume";
 import { ScreenSharePane } from "./ScreenSharePane";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { TitleBar } from "./TitleBar";
@@ -477,7 +478,7 @@ export function App() {
   const handleSetPeerVolume = useCallback(
     (sessionId: number, volumePct: number, localMuted: boolean) => {
       const seq = ++peerVolSeqRef.current;
-      const clamped = Math.max(0, Math.min(200, Math.round(volumePct)));
+      const clamped = clampPeerVolumePct(volumePct);
       setSnapshot((prev) =>
         prev
           ? {

@@ -23,6 +23,7 @@ use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::mixer::{MixerTelemetry, VoiceMixer};
 use crate::model_manifest::verify_model_sha256;
+use crate::normalizer::NormalizerConfig;
 use crate::opus_codec::{OpusConfig, OpusEncoder};
 use crate::pipeline::{CaptureProcessor, EncodedVoiceFrame};
 use crate::resampler::{LinearCubicResampler, StereoResampler};
@@ -66,6 +67,7 @@ pub struct AudioEngineConfig {
     pub jitter_config: JitterBufferConfig,
     pub denoiser: DenoiserEngineConfig,
     pub soft_limiter: bool,
+    pub normalizer: NormalizerConfig,
     pub input_gain_pct: u16,
     pub output_volume_pct: u16,
     pub ptt_mode: bool,
@@ -89,6 +91,7 @@ impl Default for AudioEngineConfig {
             jitter_config: JitterBufferConfig::default(),
             denoiser: DenoiserEngineConfig::default(),
             soft_limiter: true,
+            normalizer: NormalizerConfig::default(),
             input_gain_pct: 100,
             output_volume_pct: 100,
             ptt_mode: true,
@@ -115,6 +118,7 @@ pub struct LiveAudioParams {
     pub vad_release_ms: u32,
     pub high_pass_filter_hz: u16,
     pub soft_limiter: bool,
+    pub normalizer: NormalizerConfig,
     pub denoiser_attenuation_limit_db: f32,
     pub denoiser_wet_mix_pct: u8,
 }
@@ -134,6 +138,7 @@ enum PlaybackCommand {
         muted: bool,
     },
     SetSoftLimiter(bool),
+    SetNormalizer(NormalizerConfig),
     Clear,
 }
 
@@ -414,6 +419,7 @@ impl AudioEngine {
         self.shared.denoiser_dirty.store(true, Ordering::Release);
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::SetSoftLimiter(params.soft_limiter));
+            let _ = tx.try_send(PlaybackCommand::SetNormalizer(params.normalizer));
         }
     }
 
@@ -1106,6 +1112,9 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cmd: PlaybackCommand) {
         PlaybackCommand::SetSoftLimiter(enabled) => {
             mixer.set_soft_limiter(enabled);
         }
+        PlaybackCommand::SetNormalizer(config) => {
+            mixer.set_normalizer(config);
+        }
         PlaybackCommand::Clear => {
             mixer.clear();
         }
@@ -1132,7 +1141,8 @@ fn run_playback_thread(
         let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons)?;
 
         let frame_samples = config.opus_config.frame_duration.samples();
-        let mixer = VoiceMixer::new(frame_samples, config.jitter_config, config.soft_limiter);
+        let mut mixer = VoiceMixer::new(frame_samples, config.jitter_config, config.soft_limiter);
+        mixer.set_normalizer(config.normalizer);
         Ok((stream, device_rate, prod, mixer))
     })();
 

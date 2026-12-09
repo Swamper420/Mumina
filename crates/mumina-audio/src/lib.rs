@@ -9,6 +9,7 @@ pub mod jitter;
 pub mod media_output;
 pub mod mixer;
 pub mod model_manifest;
+pub mod normalizer;
 pub mod opus_codec;
 pub mod pipeline;
 pub mod resampler;
@@ -22,11 +23,12 @@ pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorb
 pub use engine::{AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 pub use media_output::{MediaAudioOutput, MediaAudioShared};
-pub use mixer::{MixerTelemetry, VoiceMixer};
+pub use mixer::{MAX_SENDER_GAIN, MixerTelemetry, VoiceMixer};
 pub use model_manifest::{
     ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,
     verify_model_sha256,
 };
+pub use normalizer::{NormalizerConfig, VoiceNormalizer};
 pub use opus_codec::{
     OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration, OpusMusicConfig, StereoOpusDecoder,
     StereoOpusEncoder, opus_packet_channels,

@@ -79,6 +79,9 @@ pub struct ServerBookmark {
     pub saved_password: Option<String>,
 }
 
+/// Highest local playback volume for one peer's voice (matches `mumina_audio::MAX_SENDER_GAIN`).
+pub const MAX_PEER_VOLUME_PCT: u16 = 1000;
+
 /// Persisted per-user audio preferences placed on another peer, keyed by their Ed25519
 /// public key fingerprint so volume/mute choices survive reconnects and restarts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,7 +114,7 @@ impl PeerPreference {
     }
 
     pub fn sanitize(&mut self) {
-        self.volume_pct = self.volume_pct.min(200);
+        self.volume_pct = self.volume_pct.min(MAX_PEER_VOLUME_PCT);
         self.screen_share_volume_pct = self.screen_share_volume_pct.min(200);
     }
 }
@@ -129,6 +132,8 @@ pub struct ClientSettings {
     pub output_device_id: Option<String>,
     pub input_volume_pct: u16,
     pub output_volume_pct: u16,
+    /// Automatically even out how loud each remote peer sounds (per-sender playback AGC).
+    pub voice_normalization_enabled: bool,
     pub voice_mode: VoiceActivationMode,
     pub ptt_hotkey: String,
     pub vad_sensitivity_db: f32,
@@ -151,6 +156,10 @@ pub struct ClientSettings {
     pub wasapi_exclusive_mode: bool,
     pub high_pass_filter_hz: u16,
     pub soft_limiter_enabled: bool,
+    /// Long-term speech level every peer is normalized toward (dBFS RMS).
+    pub voice_normalization_target_dbfs: f32,
+    /// Largest boost normalization may give a quiet peer (dB).
+    pub voice_normalization_max_boost_db: f32,
 
     // --- Advanced Mode: DPDFNet Noise Cancellation ---
     pub denoiser_backend: DenoiserBackend,
@@ -224,6 +233,7 @@ impl Default for ClientSettings {
             output_device_id: None,
             input_volume_pct: 100,
             output_volume_pct: 100,
+            voice_normalization_enabled: true,
             voice_mode: VoiceActivationMode::PushToTalk,
             ptt_hotkey: "ControlLeft".to_string(),
             vad_sensitivity_db: -38.0,
@@ -246,6 +256,8 @@ impl Default for ClientSettings {
             wasapi_exclusive_mode: false,
             high_pass_filter_hz: 80,
             soft_limiter_enabled: true,
+            voice_normalization_target_dbfs: mumina_audio::normalizer::DEFAULT_TARGET_DBFS,
+            voice_normalization_max_boost_db: mumina_audio::normalizer::DEFAULT_MAX_BOOST_DB,
             denoiser_backend: DenoiserBackend::DpdfNet,
             dpdfnet_model: "dpdfnet2_48khz_hr".to_string(),
             dpdfnet_attenuation_limit_db: 100.0,
@@ -317,6 +329,17 @@ impl ClientSettings {
         self.schema_version = SETTINGS_SCHEMA_VERSION;
     }
 
+    /// Playback level normalization parameters for the voice mixer (sanitized).
+    #[must_use]
+    pub fn normalizer_config(&self) -> mumina_audio::NormalizerConfig {
+        mumina_audio::NormalizerConfig {
+            enabled: self.voice_normalization_enabled,
+            target_dbfs: self.voice_normalization_target_dbfs,
+            max_boost_db: self.voice_normalization_max_boost_db,
+        }
+        .sanitized()
+    }
+
     /// Clamp invariants so corrupted or out-of-range UI inputs stay safe.
     pub fn sanitize(&mut self) {
         self.nickname = self.nickname.trim().chars().take(32).collect();
@@ -342,6 +365,10 @@ impl ClientSettings {
             self.dpdfnet_attenuation_limit_db = self.dpdfnet_attenuation_limit_db.clamp(6.0, 100.0);
         }
         self.dpdfnet_wet_mix_pct = self.dpdfnet_wet_mix_pct.min(100);
+
+        let normalizer = self.normalizer_config();
+        self.voice_normalization_target_dbfs = normalizer.target_dbfs;
+        self.voice_normalization_max_boost_db = normalizer.max_boost_db;
 
         if !self.vad_sensitivity_db.is_finite() {
             self.vad_sensitivity_db = -38.0;
@@ -571,13 +598,21 @@ mod tests {
     }
 
     #[test]
+    fn peer_volume_cap_matches_mixer_gain_cap() {
+        assert!(
+            (f32::from(MAX_PEER_VOLUME_PCT) / 100.0 - mumina_audio::MAX_SENDER_GAIN).abs()
+                < f32::EPSILON
+        );
+    }
+
+    #[test]
     fn peer_preferences_round_trip_and_sanitize() {
         let path = settings_path("peer-prefs");
         let mut s = ClientSettings::default();
         s.peer_preferences.insert(
             "ed25519:alice".to_string(),
             PeerPreference {
-                volume_pct: 250,
+                volume_pct: 1500,
                 muted: true,
                 screen_share_volume_pct: 40,
                 screen_share_muted: false,
@@ -596,14 +631,17 @@ mod tests {
         );
         s.sanitize();
         assert_eq!(s.peer_preferences.len(), 1);
-        assert_eq!(s.peer_preferences["ed25519:alice"].volume_pct, 200);
+        assert_eq!(
+            s.peer_preferences["ed25519:alice"].volume_pct,
+            MAX_PEER_VOLUME_PCT
+        );
         s.save(&path).expect("save");
 
         let loaded = ClientSettings::load_or_default(&path).expect("load");
         assert_eq!(
             loaded.peer_preferences.get("ed25519:alice"),
             Some(&PeerPreference {
-                volume_pct: 200,
+                volume_pct: MAX_PEER_VOLUME_PCT,
                 muted: true,
                 screen_share_volume_pct: 40,
                 screen_share_muted: false,

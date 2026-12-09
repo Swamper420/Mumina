@@ -783,6 +783,19 @@ export function SettingsDialog({
                       value={draft.output_volume_pct}
                       onChange={(e) => setField("output_volume_pct", Number(e.target.value))}
                     />
+
+                    <span className="field-label">Voice Normalization</span>
+                    <label
+                      className="checkbox-label"
+                      data-tooltip="Automatically turn quiet peers up and loud peers down so everyone sounds equally loud; your per-user volume is applied on top"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.voice_normalization_enabled}
+                        onChange={(e) => setField("voice_normalization_enabled", e.target.checked)}
+                      />
+                      Even out how loud each person sounds
+                    </label>
                   </div>
                 </div>
 
@@ -1035,6 +1048,40 @@ export function SettingsDialog({
                       />
                       Prevent clipping when multiple peers speak simultaneously
                     </label>
+
+                    <label className="field-label" htmlFor="norm-target">
+                      Normalization Target ({draft.voice_normalization_target_dbfs} dBFS)
+                    </label>
+                    <input
+                      id="norm-target"
+                      type="range"
+                      min={-30}
+                      max={-12}
+                      step={1}
+                      disabled={!draft.voice_normalization_enabled}
+                      data-tooltip="Long-term speech level every peer is pulled toward (−30 to −12 dBFS RMS; higher is louder)"
+                      value={draft.voice_normalization_target_dbfs}
+                      onChange={(e) =>
+                        setField("voice_normalization_target_dbfs", Number(e.target.value))
+                      }
+                    />
+
+                    <label className="field-label" htmlFor="norm-boost">
+                      Normalization Max Boost ({draft.voice_normalization_max_boost_db} dB)
+                    </label>
+                    <input
+                      id="norm-boost"
+                      type="range"
+                      min={0}
+                      max={30}
+                      step={1}
+                      disabled={!draft.voice_normalization_enabled}
+                      data-tooltip="Largest automatic boost a quiet peer can receive (0–30 dB); lower values amplify less background noise"
+                      value={draft.voice_normalization_max_boost_db}
+                      onChange={(e) =>
+                        setField("voice_normalization_max_boost_db", Number(e.target.value))
+                      }
+                    />
                   </div>
                 </div>
 

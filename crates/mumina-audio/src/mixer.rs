@@ -1,4 +1,5 @@
-//! Per-sender Opus stereo decoder + jitter buffer summing mixer with optional soft limiter.
+//! Per-sender Opus stereo decoder + jitter buffer summing mixer with optional per-sender level
+//! normalization and soft limiter.
 //!
 //! Every sender uses a 48 kHz stereo Opus decoder: mono voice senders decode cleanly to centered
 //! stereo (`L == R`), while stereo senders (such as music bots) preserve full left/right stereo
@@ -10,6 +11,7 @@ use mumina_protocol::{SessionId, VoiceFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop};
+use crate::normalizer::{NormalizerConfig, VoiceNormalizer};
 use crate::opus_codec::{
     MAX_OPUS_PACKET_SAMPLES, MAX_OPUS_STEREO_PACKET_SAMPLES, StereoOpusDecoder, opus_packet_samples,
 };
@@ -28,12 +30,17 @@ pub struct MixerTelemetry {
     pub packet_loss_pct: f32,
 }
 
+/// Highest per-sender playback gain (10× = +20 dB, i.e. 1000 %) so very quiet peers can be
+/// boosted locally; the soft limiter keeps the boosted mix from hard-clipping.
+pub const MAX_SENDER_GAIN: f32 = 10.0;
+
 struct SenderChannel {
     jitter: JitterBuffer,
     decoder: StereoOpusDecoder,
     gain: f32,
     muted: bool,
     speaking: bool,
+    normalizer: VoiceNormalizer,
     /// Duration of this sender's most recent packet in 48 kHz samples per channel. Senders choose
     /// their own Opus frame duration, which need not match the local mix tick.
     packet_samples: usize,
@@ -78,6 +85,7 @@ pub struct VoiceMixer {
     frame_samples: usize,
     jitter_config: JitterBufferConfig,
     soft_limiter: bool,
+    normalizer: NormalizerConfig,
     senders: HashMap<SessionId, SenderChannel>,
     sender_overrides: HashMap<SessionId, (f32, bool)>,
     /// Pre-allocated stereo scratch buffer used by the mono compatibility helper [`Self::mix_frame`].
@@ -95,6 +103,7 @@ impl VoiceMixer {
             frame_samples,
             jitter_config,
             soft_limiter,
+            normalizer: NormalizerConfig::disabled(),
             senders: HashMap::new(),
             sender_overrides: HashMap::new(),
             mono_scratch: vec![0.0; frame_samples * 2],
@@ -122,6 +131,7 @@ impl VoiceMixer {
                     gain: override_cfg.0,
                     muted: override_cfg.1,
                     speaking: false,
+                    normalizer: VoiceNormalizer::new(),
                     packet_samples: self.frame_samples,
                     decode_buf: vec![0.0; MAX_OPUS_STEREO_PACKET_SAMPLES],
                     pending: vec![0.0; (self.frame_samples + MAX_OPUS_PACKET_SAMPLES) * 2],
@@ -146,7 +156,7 @@ impl VoiceMixer {
     }
 
     pub fn set_sender_gain(&mut self, sender_id: SessionId, gain: f32) {
-        let clamped = gain.clamp(0.0, 4.0);
+        let clamped = gain.clamp(0.0, MAX_SENDER_GAIN);
         let entry = self
             .sender_overrides
             .entry(sender_id)
@@ -170,6 +180,19 @@ impl VoiceMixer {
 
     pub fn set_soft_limiter(&mut self, enabled: bool) {
         self.soft_limiter = enabled;
+    }
+
+    /// Per-sender automatic level normalization, applied before each sender's manual gain.
+    pub fn set_normalizer(&mut self, config: NormalizerConfig) {
+        self.normalizer = config.sanitized();
+    }
+
+    /// Current normalization gain in dB for `sender_id`, if it is being mixed.
+    #[must_use]
+    pub fn sender_normalization_db(&self, sender_id: SessionId) -> Option<f32> {
+        self.senders
+            .get(&sender_id)
+            .map(|ch| ch.normalizer.gain_db())
     }
 
     pub fn clear(&mut self) {
@@ -235,6 +258,8 @@ impl VoiceMixer {
         mix.fill(0.0);
 
         let frame_samples = self.frame_samples;
+        let frame_secs = frame_samples as f32 / INTERNAL_SAMPLE_RATE_HZ as f32;
+        let normalizer = self.normalizer;
         for ch in self.senders.values_mut() {
             // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
             // per 20 ms tick, a 40 ms sender one pop every other tick.
@@ -276,6 +301,12 @@ impl VoiceMixer {
                 continue;
             }
 
+            ch.normalizer.process(
+                &normalizer,
+                &mut ch.pending[..expected_floats],
+                frame_secs,
+                ch.speaking,
+            );
             if !ch.muted {
                 let gain = ch.gain;
                 for (dst, &src) in mix.iter_mut().zip(ch.pending[..expected_floats].iter()) {
@@ -521,6 +552,39 @@ mod tests {
             3 + 16,
             "restarted stream should play in full"
         );
+    }
+
+    #[test]
+    fn mixer_normalizes_loud_sender_toward_target() {
+        let local = OpusFrameDuration::Ms20.samples();
+        let mut mixer = VoiceMixer::new(local, JitterBufferConfig::default(), false);
+        mixer.set_normalizer(NormalizerConfig::default());
+        // A loud sine (~−13.5 dBFS RMS), delivered in real time for 4 s.
+        let pkts = encode_packets(OpusFrameDuration::Ms20, 200);
+        let mut out = vec![0.0_f32; local * 2];
+        let mut last_rms_db = 0.0;
+        for (i, pkt) in pkts.iter().enumerate() {
+            push_all(&mut mixer, 3, i as u32, std::slice::from_ref(pkt));
+            mixer.mix_frame_stereo(&mut out).expect("mix");
+            assert!(out.iter().all(|s| s.is_finite()));
+            let ms = out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32;
+            last_rms_db = 10.0 * ms.max(1e-12).log10();
+        }
+        let gain = mixer.sender_normalization_db(3).expect("sender mixed");
+        assert!(
+            gain < -4.0,
+            "loud sender should be turned down, gain={gain} dB"
+        );
+        assert!(
+            (last_rms_db - -20.0).abs() < 1.5,
+            "output should settle near the −20 dBFS target, got {last_rms_db}"
+        );
+
+        // Switching normalization off returns the sender to unity gain.
+        mixer.set_normalizer(NormalizerConfig::disabled());
+        push_all(&mut mixer, 3, 200, &pkts[..1]);
+        mixer.mix_frame_stereo(&mut out).expect("mix");
+        assert_eq!(mixer.sender_normalization_db(3), Some(0.0));
     }
 
     #[test]

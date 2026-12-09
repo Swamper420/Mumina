@@ -36,6 +36,7 @@ export interface ClientSettings {
   output_device_id: string | null;
   input_volume_pct: number;
   output_volume_pct: number;
+  voice_normalization_enabled: boolean;
   voice_mode: VoiceActivationMode;
   ptt_hotkey: string;
   vad_sensitivity_db: number;
@@ -53,6 +54,8 @@ export interface ClientSettings {
   wasapi_exclusive_mode: boolean;
   high_pass_filter_hz: number;
   soft_limiter_enabled: boolean;
+  voice_normalization_target_dbfs: number;
+  voice_normalization_max_boost_db: number;
 
   // Advanced: DPDFNet
   denoiser_backend: DenoiserBackend;

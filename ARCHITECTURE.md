@@ -197,7 +197,7 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
 [Audio Playback & Mixer Thread (dedicated OS thread)]
    ├── 1. Per-Sender Adaptive Jitter Buffer (reordering, PLC trigger, configurable min/target/max ms)
    ├── 2. Per-Sender Stereo Opus Decoder (48 kHz; mono voice centers L==R, stereo bots keep full L/R)
-   ├── 3. Per-Sender Gain / Local Mute + Stereo Summing Mixer + Stereo-Linked Soft Limiter (tanh/knee)
+   ├── 3. Per-Sender Voice Normalization (speech-gated slow AGC toward a common dBFS target, `normalizer.rs`) → Per-Sender Gain (0–1000 %) / Local Mute + Stereo Summing Mixer + Stereo-Linked Soft Limiter (tanh/knee)
    └── 4. Stereo Resampler (48 kHz → output device rate, mono downmix only for 1-channel devices)
    │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
    ▼
@@ -317,7 +317,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - **Strict Zero Animations:** Global stylesheet enforces `transition: none !important; animation: none !important;`. Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
 - **Main Window Layout (Simple & Focused):**
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
-  - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–200% + local mute + reset + copy fingerprint, and self audio toggles).
+  - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–1000% (non-linear slider, 100% centred) + local mute + reset + copy fingerprint, and self audio toggles).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
   - Floating **watch party window** (bots & watch parties, §4.4): when the current voice channel has a party, a small draggable Aero window shows the controller-synced native player. Its play, pause and seek controls drive the party for everyone; volume and "Leave" are local. A collapsed "Join" pill remains after leaving. Channels with a party show a PARTY badge, playable chat attachments offer **Watch together**, and bot peers and bot chat messages carry a BOT badge.
   - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1; the WebView `<video>` element is only a fallback when FFmpeg is unavailable), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
@@ -328,12 +328,13 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
 - **Basic Mode (Default):**
   - Server bookmarks & display nickname. A bookmark can remember the server password (`ServerBookmark::saved_password`, opt-in "Remember password" in the connect dialog, cleared via "Forget Password"). The settings file is written `0600` on Unix (per-user `%APPDATA%` on Windows), and `ClientSettings::redacted()` masks saved passwords in diagnostic bundles.
   - Input & Output audio devices + Input/Output volume sliders
+  - Voice normalization toggle (`voice_normalization_enabled`, on by default): evens out how loud each peer sounds
   - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)
   - Noise Suppression: On / Off (DPDFNet) + "Automatically download the noise-cancellation model" (`auto_install_models`)
   - Desktop notifications & sound cues (join/leave/PTT beep)
   - Prominent **"Advanced Mode"** checkbox in settings footer/header
 - **Advanced Mode (Unlocked):**
-  - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet).
+  - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet), soft limiter toggle, voice normalization target (`voice_normalization_target_dbfs`, −30…−12 dBFS, default −20) and max boost (`voice_normalization_max_boost_db`, 0…30 dB, default 18).
   - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
   - **Voice Activation (VAD) & PTT:** VAD threshold helper, open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
   - **VAD Threshold Helper** (`VadHelper.tsx`): live post-DPDFNet RMS meter (the VAD's input signal) over static ignored/hold/transmit zones. The open/close markers can be dragged. A "Would transmit" LED mirrors `VadGate` hysteresis + hold against the *unsaved* draft values. **Auto-Calibrate** samples 3 s of silence and then 4 s of speech; `mumina_client_core::suggest_vad_thresholds` (IPC `suggest_vad_thresholds`) derives the thresholds from the noise p90 / speech p75 levels. The helper uses a silent mic monitor (`set_loopback_test { playback: false }`, i.e. `ClientController::set_mic_test`) so it never plays the mic through speakers. Mic self-test audio is never transmitted to the channel.

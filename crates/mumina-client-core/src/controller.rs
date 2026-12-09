@@ -38,8 +38,8 @@ use crate::media_player::MediaPlayerHub;
 use crate::models::{ModelInstallStatus, ModelManager};
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
 use crate::settings::{
-    ClientSettings, DenoiserBackend, OpusFrameDurationMs, PeerPreference, ServerBookmark,
-    VoiceActivationMode,
+    ClientSettings, DenoiserBackend, MAX_PEER_VOLUME_PCT, OpusFrameDurationMs, PeerPreference,
+    ServerBookmark, VoiceActivationMode,
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
@@ -1237,7 +1237,7 @@ impl ClientController {
         volume_pct: u16,
         local_muted: bool,
     ) -> Result<ClientSnapshot, ClientError> {
-        let clamped_pct = volume_pct.min(200);
+        let clamped_pct = volume_pct.min(MAX_PEER_VOLUME_PCT);
         let peer_fp = {
             let session = self.state.read().await.session.clone();
             if let Some(sess) = session {
@@ -2444,6 +2444,7 @@ fn audio_config_from_settings(
             wet_mix_pct: settings.dpdfnet_wet_mix_pct,
         },
         soft_limiter: settings.soft_limiter_enabled,
+        normalizer: settings.normalizer_config(),
         input_gain_pct: settings.input_volume_pct,
         output_volume_pct: settings.output_volume_pct,
         ptt_mode: settings.voice_mode == VoiceActivationMode::PushToTalk,
@@ -2468,6 +2469,7 @@ fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioParams {
         vad_release_ms: settings.vad_release_ms,
         high_pass_filter_hz: settings.high_pass_filter_hz,
         soft_limiter: settings.soft_limiter_enabled,
+        normalizer: settings.normalizer_config(),
         denoiser_attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,
         denoiser_wet_mix_pct: settings.dpdfnet_wet_mix_pct,
     }

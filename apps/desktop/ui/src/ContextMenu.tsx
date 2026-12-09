@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChannelInfo, ClientSnapshot, PeerView } from "./types";
+import {
+  MAX_PEER_VOLUME_PCT,
+  PEER_VOLUME_SLIDER_MAX,
+  peerVolumeToSlider,
+  sliderToPeerVolume,
+} from "./peerVolume";
 
 export type ContextMenuTarget =
   | { kind: "channel-area" }
@@ -370,7 +376,7 @@ export function ContextMenu({
 
       <div
         className="aero-context-slider-block"
-        data-tooltip={`Adjust local playback gain for ${peer.nickname} (0%–200%)`}
+        data-tooltip={`Adjust local playback gain for ${peer.nickname} (0%–${MAX_PEER_VOLUME_PCT}%)`}
       >
         <div className="aero-context-slider-head">
           <span>User Volume</span>
@@ -379,12 +385,13 @@ export function ContextMenu({
         <input
           type="range"
           min={0}
-          max={200}
+          max={PEER_VOLUME_SLIDER_MAX}
           step={1}
-          value={peer.local_volume_pct}
+          value={peerVolumeToSlider(peer.local_volume_pct)}
           aria-label={`Volume for ${peer.nickname}`}
+          aria-valuetext={`${peer.local_volume_pct}%`}
           onChange={(e) => {
-            const nextVol = Number(e.target.value);
+            const nextVol = sliderToPeerVolume(Number(e.target.value));
             onSetPeerVolume(peer.session_id, nextVol, peer.local_muted);
           }}
         />

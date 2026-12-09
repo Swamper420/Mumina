@@ -55,8 +55,9 @@ pub use session::{
     VideoTrackSender,
 };
 pub use settings::{
-    ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, OpusFrameDurationMs,
-    PeerPreference, SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode, VoiceActivationMode,
+    ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT,
+    OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode,
+    VoiceActivationMode,
 };
 pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,
