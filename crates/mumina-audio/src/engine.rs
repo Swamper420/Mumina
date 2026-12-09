@@ -137,6 +137,10 @@ enum PlaybackCommand {
         sender_id: SessionId,
         muted: bool,
     },
+    SetSenderNormalization {
+        sender_id: SessionId,
+        enabled: bool,
+    },
     SetSoftLimiter(bool),
     SetNormalizer(NormalizerConfig),
     Clear,
@@ -333,6 +337,13 @@ impl AudioEngine {
     pub fn set_sender_muted(&self, sender_id: SessionId, muted: bool) {
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::SetSenderMuted { sender_id, muted });
+        }
+    }
+
+    /// Opt one sender in or out of automatic level normalization (bots are opted out).
+    pub fn set_sender_normalization(&self, sender_id: SessionId, enabled: bool) {
+        if let Some(tx) = &self.playback_tx {
+            let _ = tx.try_send(PlaybackCommand::SetSenderNormalization { sender_id, enabled });
         }
     }
 
@@ -1108,6 +1119,9 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cmd: PlaybackCommand) {
         }
         PlaybackCommand::SetSenderMuted { sender_id, muted } => {
             mixer.set_sender_muted(sender_id, muted);
+        }
+        PlaybackCommand::SetSenderNormalization { sender_id, enabled } => {
+            mixer.set_sender_normalization(sender_id, enabled);
         }
         PlaybackCommand::SetSoftLimiter(enabled) => {
             mixer.set_soft_limiter(enabled);

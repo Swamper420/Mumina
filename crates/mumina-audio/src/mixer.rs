@@ -30,6 +30,25 @@ pub struct MixerTelemetry {
     pub packet_loss_pct: f32,
 }
 
+/// Local per-sender settings remembered across a sender's channel being created and dropped.
+#[derive(Debug, Clone, Copy)]
+struct SenderOverride {
+    gain: f32,
+    muted: bool,
+    /// Whether automatic level normalization applies (off for bots, whose music is pre-mastered).
+    normalize: bool,
+}
+
+impl Default for SenderOverride {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            muted: false,
+            normalize: true,
+        }
+    }
+}
+
 /// Highest per-sender playback gain (10× = +20 dB, i.e. 1000 %) so very quiet peers can be
 /// boosted locally; the soft limiter keeps the boosted mix from hard-clipping.
 pub const MAX_SENDER_GAIN: f32 = 10.0;
@@ -40,6 +59,7 @@ struct SenderChannel {
     gain: f32,
     muted: bool,
     speaking: bool,
+    normalize: bool,
     normalizer: VoiceNormalizer,
     /// Duration of this sender's most recent packet in 48 kHz samples per channel. Senders choose
     /// their own Opus frame duration, which need not match the local mix tick.
@@ -87,7 +107,7 @@ pub struct VoiceMixer {
     soft_limiter: bool,
     normalizer: NormalizerConfig,
     senders: HashMap<SessionId, SenderChannel>,
-    sender_overrides: HashMap<SessionId, (f32, bool)>,
+    sender_overrides: HashMap<SessionId, SenderOverride>,
     /// Pre-allocated stereo scratch buffer used by the mono compatibility helper [`Self::mix_frame`].
     mono_scratch: Vec<f32>,
 }
@@ -120,7 +140,7 @@ impl VoiceMixer {
             .sender_overrides
             .get(&sender_id)
             .copied()
-            .unwrap_or((1.0, false));
+            .unwrap_or_default();
         let ch = match self.senders.entry(sender_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -128,9 +148,10 @@ impl VoiceMixer {
                 e.insert(SenderChannel {
                     jitter: JitterBuffer::new(self.jitter_config),
                     decoder,
-                    gain: override_cfg.0,
-                    muted: override_cfg.1,
+                    gain: override_cfg.gain,
+                    muted: override_cfg.muted,
                     speaking: false,
+                    normalize: override_cfg.normalize,
                     normalizer: VoiceNormalizer::new(),
                     packet_samples: self.frame_samples,
                     decode_buf: vec![0.0; MAX_OPUS_STEREO_PACKET_SAMPLES],
@@ -157,24 +178,27 @@ impl VoiceMixer {
 
     pub fn set_sender_gain(&mut self, sender_id: SessionId, gain: f32) {
         let clamped = gain.clamp(0.0, MAX_SENDER_GAIN);
-        let entry = self
-            .sender_overrides
-            .entry(sender_id)
-            .or_insert((1.0, false));
-        entry.0 = clamped;
+        self.sender_overrides.entry(sender_id).or_default().gain = clamped;
         if let Some(ch) = self.senders.get_mut(&sender_id) {
             ch.gain = clamped;
         }
     }
 
     pub fn set_sender_muted(&mut self, sender_id: SessionId, muted: bool) {
-        let entry = self
-            .sender_overrides
-            .entry(sender_id)
-            .or_insert((1.0, false));
-        entry.1 = muted;
+        self.sender_overrides.entry(sender_id).or_default().muted = muted;
         if let Some(ch) = self.senders.get_mut(&sender_id) {
             ch.muted = muted;
+        }
+    }
+
+    /// Opt one sender in or out of automatic level normalization (bots are opted out).
+    pub fn set_sender_normalization(&mut self, sender_id: SessionId, enabled: bool) {
+        self.sender_overrides
+            .entry(sender_id)
+            .or_default()
+            .normalize = enabled;
+        if let Some(ch) = self.senders.get_mut(&sender_id) {
+            ch.normalize = enabled;
         }
     }
 
@@ -260,6 +284,7 @@ impl VoiceMixer {
         let frame_samples = self.frame_samples;
         let frame_secs = frame_samples as f32 / INTERNAL_SAMPLE_RATE_HZ as f32;
         let normalizer = self.normalizer;
+        let unnormalized = NormalizerConfig::disabled();
         for ch in self.senders.values_mut() {
             // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
             // per 20 ms tick, a 40 ms sender one pop every other tick.
@@ -302,7 +327,11 @@ impl VoiceMixer {
             }
 
             ch.normalizer.process(
-                &normalizer,
+                if ch.normalize {
+                    &normalizer
+                } else {
+                    &unnormalized
+                },
                 &mut ch.pending[..expected_floats],
                 frame_secs,
                 ch.speaking,
@@ -580,9 +609,16 @@ mod tests {
             "output should settle near the −20 dBFS target, got {last_rms_db}"
         );
 
+        // Opting this sender out (as is done for bots) returns it to unity gain.
+        mixer.set_sender_normalization(3, false);
+        push_all(&mut mixer, 3, 200, &pkts[..1]);
+        mixer.mix_frame_stereo(&mut out).expect("mix");
+        assert_eq!(mixer.sender_normalization_db(3), Some(0.0));
+        mixer.set_sender_normalization(3, true);
+
         // Switching normalization off returns the sender to unity gain.
         mixer.set_normalizer(NormalizerConfig::disabled());
-        push_all(&mut mixer, 3, 200, &pkts[..1]);
+        push_all(&mut mixer, 3, 201, &pkts[1..2]);
         mixer.mix_frame_stereo(&mut out).expect("mix");
         assert_eq!(mixer.sender_normalization_db(3), Some(0.0));
     }

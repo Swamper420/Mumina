@@ -360,6 +360,8 @@ struct ControllerState {
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
     peer_overrides: HashMap<SessionId, PeerPreference>,
+    /// Bot peers in the roster; their audio skips automatic level normalization.
+    bot_sessions: HashSet<SessionId>,
     self_muted: bool,
     self_deafened: bool,
     current_channel_id: Option<ChannelId>,
@@ -452,9 +454,16 @@ impl ControllerState {
             } else {
                 self.peer_overrides.insert(peer.session_id, pref);
             }
+            // Session ids can be reused, so record bot-ness both ways on every join.
+            if peer.is_bot {
+                self.bot_sessions.insert(peer.session_id);
+            } else {
+                self.bot_sessions.remove(&peer.session_id);
+            }
             if let Some(audio) = &self.audio {
                 audio.set_sender_gain(peer.session_id, f32::from(pref.volume_pct) / 100.0);
                 audio.set_sender_muted(peer.session_id, pref.muted);
+                audio.set_sender_normalization(peer.session_id, !peer.is_bot);
             }
             self.video_hub.audio.set_level(
                 peer.session_id,
@@ -653,6 +662,7 @@ impl ClientController {
             manual_ptt,
             active_channel_atomic: Arc::new(AtomicU16::new(0)),
             peer_overrides: HashMap::new(),
+            bot_sessions: HashSet::new(),
             self_muted: false,
             self_deafened: false,
             current_channel_id: None,
@@ -883,6 +893,7 @@ impl ClientController {
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
+            guard.bot_sessions.clear();
             let initial_peers = session.peers().await;
             guard.hydrate_peer_preferences(&initial_peers);
             guard.reconnect_target = Some(ReconnectTarget {
@@ -1602,6 +1613,9 @@ impl ClientController {
                 for (&sid, ov) in &guard.peer_overrides {
                     audio.set_sender_gain(sid, f32::from(ov.volume_pct) / 100.0);
                     audio.set_sender_muted(sid, ov.muted);
+                }
+                for &sid in &guard.bot_sessions {
+                    audio.set_sender_normalization(sid, false);
                 }
                 guard.audio = Some(audio);
                 guard.audio_error = None;
@@ -2366,6 +2380,7 @@ async fn run_reconnect_loop(
                     guard.rtt_ms = None;
                     guard.audio_error = None;
                     guard.peer_overrides.clear();
+                    guard.bot_sessions.clear();
                     let initial_peers = session.peers().await;
                     guard.hydrate_peer_preferences(&initial_peers);
                     guard.reconnect_task = None;

@@ -197,7 +197,7 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
 [Audio Playback & Mixer Thread (dedicated OS thread)]
    ├── 1. Per-Sender Adaptive Jitter Buffer (reordering, PLC trigger, configurable min/target/max ms)
    ├── 2. Per-Sender Stereo Opus Decoder (48 kHz; mono voice centers L==R, stereo bots keep full L/R)
-   ├── 3. Per-Sender Voice Normalization (speech-gated slow AGC toward a common dBFS target, `normalizer.rs`) → Per-Sender Gain (0–1000 %) / Local Mute + Stereo Summing Mixer + Stereo-Linked Soft Limiter (tanh/knee)
+   ├── 3. Per-Sender Voice Normalization (speech-gated slow AGC toward a common dBFS target, `normalizer.rs`; level tracked in dB and gated against a 0.4 s short-term level so it recovers after shouting; bot senders opted out via `set_sender_normalization`) → Per-Sender Gain (0–1000 %) / Local Mute + Stereo Summing Mixer + Stereo-Linked Soft Limiter (tanh/knee)
    └── 4. Stereo Resampler (48 kHz → output device rate, mono downmix only for 1-channel devices)
    │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
    ▼

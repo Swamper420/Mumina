@@ -68,9 +68,14 @@ pub const MAX_BOOST_LIMIT_DB: f32 = 30.0;
 const MAX_CUT_DB: f32 = 12.0;
 /// Frames quieter than this never count as speech.
 const SPEECH_GATE_DBFS: f32 = -55.0;
-/// Frames this far below the tracked speech level (word tails, breaths) are ignored.
+/// Frames this far below the *short-term* level (word tails, breaths) are ignored. Gating against
+/// the short-term level, not the long-term estimate, matters: after a shout the long-term level
+/// sits far above normal speech, and gating against it would reject every later frame and keep
+/// the sender turned down for good.
 const RELATIVE_GATE_DB: f32 = 15.0;
-/// Time constant of the long-term speech power estimate.
+/// Time constant of the short-term level the relative gate compares against.
+const GATE_TIME_CONSTANT_S: f32 = 0.4;
+/// Time constant of the long-term speech level estimate.
 const LEVEL_TIME_CONSTANT_S: f32 = 1.5;
 /// Gain slew rates: boost slowly so noise bursts cannot pump, cut quickly to tame shouting.
 const BOOST_RATE_DB_PER_S: f32 = 8.0;
@@ -82,9 +87,12 @@ const SILENT_DBFS: f32 = -120.0;
 /// Normalization state for one remote sender.
 #[derive(Debug, Clone)]
 pub struct VoiceNormalizer {
-    /// Smoothed mean-square power of this sender's speech frames.
-    speech_power: f32,
+    /// Smoothed speech level in dBFS. Averaged in dB rather than power so one shout cannot
+    /// dominate the estimate: it falls back as fast as it rose once normal speech resumes.
+    speech_level_db: f32,
     speech_frames: u32,
+    /// Short-term mean-square power of frames above the absolute gate, for the relative gate.
+    gate_power: f32,
     /// Smoothed normalization gain in dB (before the per-frame peak guard).
     gain_db: f32,
     /// Linear gain applied at the end of the previous frame, the start of the next ramp.
@@ -101,8 +109,9 @@ impl VoiceNormalizer {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            speech_power: 0.0,
+            speech_level_db: SILENT_DBFS,
             speech_frames: 0,
+            gate_power: 0.0,
             gain_db: 0.0,
             applied_gain: 1.0,
         }
@@ -144,18 +153,24 @@ impl VoiceNormalizer {
         let power = sum_sq / frame.len() as f32;
         let level_db = power_db(power);
 
-        let is_speech = speaking
-            && level_db > SPEECH_GATE_DBFS
-            && (self.speech_frames == 0
-                || level_db > power_db(self.speech_power) - RELATIVE_GATE_DB);
+        let voiced = speaking && level_db > SPEECH_GATE_DBFS;
+        if voiced {
+            let alpha = if self.gate_power > 0.0 {
+                frame_secs / GATE_TIME_CONSTANT_S
+            } else {
+                1.0
+            };
+            self.gate_power += alpha * (power - self.gate_power);
+        }
+        let is_speech = voiced && level_db > power_db(self.gate_power) - RELATIVE_GATE_DB;
         if is_speech {
             self.speech_frames = self.speech_frames.saturating_add(1);
             // Running mean for the first second or so, then an exponential average: the first
             // words settle the level quickly instead of waiting out the full time constant.
             let alpha = (1.0 / self.speech_frames as f32).max(frame_secs / LEVEL_TIME_CONSTANT_S);
-            self.speech_power += alpha * (power - self.speech_power);
+            self.speech_level_db += alpha * (level_db - self.speech_level_db);
 
-            let desired = (config.target_dbfs - power_db(self.speech_power))
+            let desired = (config.target_dbfs - self.speech_level_db)
                 .clamp(-MAX_CUT_DB, config.max_boost_db.max(0.0));
             let delta = (desired - self.gain_db).clamp(
                 -CUT_RATE_DB_PER_S * frame_secs,
@@ -263,6 +278,30 @@ mod tests {
         let cfg = NormalizerConfig::default();
         let mut norm = VoiceNormalizer::new();
         let out = run(&mut norm, &cfg, -12.0, 3.0);
+        assert!((out - cfg.target_dbfs).abs() < 0.5, "output {out} dBFS");
+    }
+
+    /// Regression: a shout used to latch the speech level high, so the relative gate then
+    /// rejected all normal speech and the sender stayed turned down until restart.
+    #[test]
+    fn gain_recovers_after_a_shout() {
+        let cfg = NormalizerConfig::default();
+        let mut norm = VoiceNormalizer::new();
+        run(&mut norm, &cfg, -26.0, 6.0);
+        let normal_gain = norm.gain_db();
+        assert!((normal_gain - 6.0).abs() < 0.5);
+        run(&mut norm, &cfg, -3.0, 3.0);
+        assert!(
+            norm.gain_db() < -10.0,
+            "shout should be cut, gain={}",
+            norm.gain_db()
+        );
+        let out = run(&mut norm, &cfg, -26.0, 8.0);
+        assert!(
+            (norm.gain_db() - normal_gain).abs() < 0.5,
+            "gain should recover to {normal_gain} dB, got {}",
+            norm.gain_db()
+        );
         assert!((out - cfg.target_dbfs).abs() < 0.5, "output {out} dBFS");
     }
 
