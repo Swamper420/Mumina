@@ -43,6 +43,7 @@ use crate::settings::{
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
+mod draw_game;
 mod media_playback;
 mod model_install;
 mod screen_share;
@@ -132,6 +133,12 @@ pub struct ClientSnapshot {
     /// Our local player following the current channel's party, when joined.
     #[serde(default)]
     pub watch_party_player: Option<WatchPartyPlayerView>,
+    /// Open Draw & Guess games in every channel.
+    #[serde(default)]
+    pub draw_games: Vec<mumina_protocol::DrawGameSummary>,
+    /// Channel of the Draw & Guess game we play in.
+    #[serde(default)]
+    pub draw_game_channel_id: Option<ChannelId>,
 }
 
 /// Where an automatic DPDFNet model install is sourcing its weights from.
@@ -270,7 +277,11 @@ pub enum ControllerEvent {
     ChatMessage(ChatMessageView),
     ChatMessageUpdated(ChatMessageView),
     ChatMessageDeleted(ChatMessageDeletedEvent),
-    ChatError { message: String },
+    ChatError {
+        message: String,
+    },
+    /// A Draw & Guess event for the game window.
+    DrawGame(crate::draw_game::DrawGameEnvelope),
 }
 
 /// Parsed components of a `mumina://host:port#sha256:...` invite URI.
@@ -388,6 +399,7 @@ struct ControllerState {
     screen_share_notice: Option<String>,
     video_hub: Arc<VideoSinkHub>,
     party_player: Option<PartyPlayer>,
+    draw_game: crate::draw_game::LocalDrawGame,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -487,9 +499,9 @@ impl ControllerState {
                 ),
                 None => (None, None, None, Vec::new(), Vec::new(), Vec::new()),
             };
-        let watch_parties = match &self.session {
-            Some(sess) => sess.watch_parties().await,
-            None => Vec::new(),
+        let (watch_parties, draw_games) = match &self.session {
+            Some(sess) => (sess.watch_parties().await, sess.draw_games().await),
+            None => (Vec::new(), Vec::new()),
         };
 
         let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
@@ -566,6 +578,8 @@ impl ControllerState {
             screen_share_error: self.screen_share_error.clone(),
             watch_parties,
             watch_party_player: self.party_player.as_ref().map(PartyPlayer::view),
+            draw_games,
+            draw_game_channel_id: self.draw_game.channel_id(),
         }
     }
 }
@@ -645,7 +659,8 @@ impl ClientController {
         );
         let devices = list_audio_devices();
         let models = engine.model_manager().list_models();
-        let (events_tx, _) = broadcast::channel(128);
+        // Roomy: Draw & Guess strokes stream through here (a lagging UI resyncs its canvas).
+        let (events_tx, _) = broadcast::channel(1024);
         let video_hub = VideoSinkHub::new();
         video_hub.set_prefer_hardware_decode(settings.video_hardware_decode);
         video_hub
@@ -689,6 +704,7 @@ impl ClientController {
             screen_share_notice: None,
             video_hub: Arc::clone(&video_hub),
             party_player: None,
+            draw_game: crate::draw_game::LocalDrawGame::default(),
             tasks: Vec::new(),
         };
 
@@ -940,6 +956,7 @@ impl ClientController {
             guard.clear_session_tasks();
             guard.stop_local_screen_share();
             guard.reset_video_receive();
+            guard.draw_game.reset();
             guard.screen_share_error = None;
             guard.screen_share_notice = None;
             guard.stop_audio();
@@ -1813,6 +1830,9 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
+                    SessionEvent::DrawGame(event) => {
+                        draw_game::on_draw_game_event(&state_ctrl, &tx_ctrl, event).await;
+                    }
                     SessionEvent::RequestVideoKeyframe => {
                         let guard = state_ctrl.read().await;
                         if let Some(local) = &guard.local_share {
@@ -1901,6 +1921,7 @@ impl ClientController {
                             let mut guard = state_ctrl.write().await;
                             guard.stop_local_screen_share();
                             guard.reset_video_receive();
+                            guard.draw_game.reset();
                             guard.stop_audio();
                             guard.session = None;
                             guard.current_channel_id = None;

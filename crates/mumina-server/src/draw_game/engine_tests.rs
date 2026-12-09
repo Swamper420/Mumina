@@ -1,0 +1,341 @@
+use std::time::{Duration, Instant};
+
+use mumina_protocol::{DrawChatKind, DrawGamePhase, DrawGameSettings, DrawOp, DrawTurnEndReason};
+
+use super::{DrawGame, GameEffect};
+
+const ANN: u16 = 1;
+const BO: u16 = 2;
+const CY: u16 = 3;
+
+fn game_with(players: &[(u16, &str)]) -> DrawGame {
+    let (host, nick) = players[0];
+    let mut g = DrawGame::new(9, 4, host, nick.to_string(), 42);
+    for &(id, nick) in &players[1..] {
+        g.add_player(id, nick.to_string()).expect("join");
+    }
+    g
+}
+
+fn chats(fx: &[GameEffect]) -> Vec<(Vec<u16>, DrawChatKind, String)> {
+    fx.iter()
+        .filter_map(|e| match e {
+            GameEffect::Chat { to, entry } => Some((to.clone(), entry.kind, entry.text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn phase(g: &DrawGame, viewer: u16, now: Instant) -> DrawGamePhase {
+    g.state_for(viewer, now).phase
+}
+
+/// Start the game and have the first drawer pick choice 0; returns (drawer, word).
+fn start_and_choose(g: &mut DrawGame, now: Instant) -> (u16, String) {
+    g.start(ANN, now).expect("start");
+    let DrawGamePhase::Choosing { drawer, .. } = phase(g, ANN, now) else {
+        panic!("expected choosing");
+    };
+    g.choose_word(drawer, 0, now).expect("choose");
+    let DrawGamePhase::Drawing {
+        word: Some(word), ..
+    } = phase(g, drawer, now)
+    else {
+        panic!("drawer sees the word");
+    };
+    (drawer, word)
+}
+
+#[test]
+fn start_needs_host_and_two_players() {
+    let now = Instant::now();
+    let mut solo = game_with(&[(ANN, "Ann")]);
+    assert!(solo.start(ANN, now).is_err());
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    assert!(g.start(BO, now).is_err());
+    assert!(g.configure(BO, DrawGameSettings::default()).is_err());
+    assert!(g.start(ANN, now).is_ok());
+    assert!(g.configure(ANN, DrawGameSettings::default()).is_err());
+}
+
+#[test]
+fn word_is_secret_until_guessed_and_scores_add_up() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo"), (CY, "Cy")]);
+    let (drawer, word) = start_and_choose(&mut g, now);
+    assert_eq!(drawer, ANN, "players draw in join order");
+
+    let DrawGamePhase::Drawing {
+        word: seen, hint, ..
+    } = phase(&g, BO, now)
+    else {
+        panic!("drawing");
+    };
+    assert_eq!(seen, None);
+    assert!(hint.contains('_') && hint.chars().count() == word.chars().count());
+
+    // A wrong guess is public; the correct one is not echoed as text.
+    let fx = g.guess(BO, "definitely not it", now).unwrap();
+    assert_eq!(chats(&fx)[0].1, DrawChatKind::Guess);
+    let later = now + Duration::from_secs(8);
+    let fx = g.guess(BO, &word.to_uppercase(), later).unwrap();
+    let c = chats(&fx);
+    assert_eq!(c[0].1, DrawChatKind::Correct);
+    assert!(!c[0].2.contains(&word));
+    let DrawGamePhase::Drawing { word: seen, .. } = phase(&g, BO, later) else {
+        panic!("still drawing while Cy guesses");
+    };
+    assert_eq!(seen.as_deref(), Some(word.as_str()));
+
+    // Bo now chats only with insiders (drawer + guessed).
+    let fx = g.guess(BO, "nice drawing", later).unwrap();
+    let c = chats(&fx);
+    assert_eq!(c[0].1, DrawChatKind::Insider);
+    let mut to = c[0].0.clone();
+    to.sort_unstable();
+    assert_eq!(to, vec![ANN, BO]);
+
+    // Cy guesses last: the turn ends and the drawer scores the average.
+    let fx = g.guess(CY, &word, later).unwrap();
+    assert!(
+        chats(&fx)
+            .iter()
+            .any(|(_, k, t)| *k == DrawChatKind::System && t.contains(&word))
+    );
+    let DrawGamePhase::Reveal { reason, scores, .. } = phase(&g, CY, later) else {
+        panic!("reveal");
+    };
+    assert_eq!(reason, DrawTurnEndReason::AllGuessed);
+    assert_eq!(scores[0].session_id, ANN);
+    let state = g.state_for(ANN, later);
+    let score = |id| {
+        state
+            .players
+            .iter()
+            .find(|p| p.session_id == id)
+            .unwrap()
+            .score
+    };
+    assert!(score(BO) > score(CY), "first guesser earns more");
+    assert_eq!(score(ANN), (score(BO) + score(CY)) / 2);
+
+    // After the reveal the next player draws.
+    let next = later + Duration::from_secs(7);
+    g.tick(next);
+    let DrawGamePhase::Choosing {
+        drawer, choices, ..
+    } = phase(&g, BO, next)
+    else {
+        panic!("next turn");
+    };
+    assert_eq!(drawer, BO);
+    assert_eq!(choices.len(), 3);
+    assert!(
+        matches!(phase(&g, ANN, next), DrawGamePhase::Choosing { choices, .. } if choices.is_empty())
+    );
+}
+
+#[test]
+fn close_guesses_get_a_private_hint() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.submit_words(BO, &["elephant".to_string()]).unwrap();
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            custom_words_only: true,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    let (_, word) = start_and_choose(&mut g, now);
+    assert_eq!(word, "elephant");
+    let c = chats(&g.guess(BO, "elephent", now).unwrap());
+    assert_eq!(c.len(), 2);
+    assert_eq!((c[1].0.clone(), c[1].1), (vec![BO], DrawChatKind::Close));
+}
+
+#[test]
+fn custom_words_go_to_other_players_only() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            custom_words_only: true,
+            word_choices: 5,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    let fx = g
+        .submit_words(
+            ANN,
+            &["Rubber Duck".into(), "rubber-duck".into(), "x".into()],
+        )
+        .unwrap();
+    let note = &chats(&fx)[0];
+    assert_eq!(note.0, vec![ANN]);
+    assert!(
+        note.2.contains("Added 1 word")
+            && note.2.contains("1 already")
+            && note.2.contains("1 invalid")
+    );
+    g.submit_words(BO, &["Lava Lamp".into(), "Moon Boot".into()])
+        .unwrap();
+
+    let ann_view = g.state_for(ANN, now);
+    assert_eq!(ann_view.my_words.len(), 1);
+    assert_eq!(ann_view.custom_words_left, 3);
+    assert_eq!(ann_view.players[1].words_submitted, 2);
+
+    // Ann draws first and is offered only Bo's words.
+    g.start(ANN, now).unwrap();
+    let DrawGamePhase::Choosing { choices, .. } = phase(&g, ANN, now) else {
+        panic!("choosing");
+    };
+    let mut sorted = choices.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec!["Lava Lamp", "Moon Boot"]);
+    g.choose_word(ANN, 0, now).unwrap();
+    assert_eq!(g.state_for(BO, now).custom_words_left, 2);
+    assert!(g.remove_word(BO, &choices[0]).is_err(), "used words stay");
+    assert!(g.remove_word(BO, &choices[1]).is_ok());
+
+    // Bo draws next and gets Ann's word.
+    g.skip_turn(ANN, now).unwrap();
+    g.tick(now + Duration::from_secs(7));
+    let DrawGamePhase::Choosing {
+        drawer, choices, ..
+    } = phase(&g, BO, now)
+    else {
+        panic!("choosing");
+    };
+    assert_eq!((drawer, choices), (BO, vec!["Rubber Duck".to_string()]));
+}
+
+#[test]
+fn only_the_drawer_draws_and_ops_reach_everyone_else() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo"), (CY, "Cy")]);
+    start_and_choose(&mut g, now);
+    let stroke = DrawOp::Stroke {
+        color: 0xFF_0000,
+        points: vec![100, 100, 20],
+    };
+    assert!(g.draw(BO, vec![stroke.clone()]).is_empty());
+    let fx = g.draw(
+        ANN,
+        vec![stroke, DrawOp::Extend { points: vec![1, 2] }, DrawOp::Undo],
+    );
+    let [GameEffect::Draw { to, ops, .. }] = fx.as_slice() else {
+        panic!("one draw effect");
+    };
+    assert_eq!(to, &vec![BO, CY]);
+    assert_eq!(ops.len(), 2, "the malformed extend is dropped");
+    assert_eq!(g.canvas_ops().len(), 2, "undone stroke kept for redo");
+}
+
+#[test]
+fn timers_reveal_hints_auto_pick_and_end_the_game() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            rounds: 1,
+            draw_time_secs: 30,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    g.start(ANN, now).unwrap();
+    let mut t = now + Duration::from_secs(16);
+    g.tick(t);
+    let DrawGamePhase::Drawing { hint, .. } = phase(&g, BO, t) else {
+        panic!("auto-picked");
+    };
+    let hidden = hint.matches('_').count();
+    t += Duration::from_secs(29);
+    g.tick(t);
+    if let DrawGamePhase::Drawing { hint, .. } = phase(&g, BO, t) {
+        assert!(hint.matches('_').count() <= hidden);
+    }
+    t += Duration::from_secs(2);
+    g.tick(t);
+    assert!(matches!(
+        phase(&g, BO, t),
+        DrawGamePhase::Reveal {
+            reason: DrawTurnEndReason::TimeUp,
+            ..
+        }
+    ));
+    // Bo's turn, then the single round is over.
+    for _ in 0..4 {
+        t += Duration::from_secs(40);
+        g.tick(t);
+    }
+    assert_eq!(phase(&g, ANN, t), DrawGamePhase::GameOver);
+    assert!(!g.summary().in_progress);
+    g.return_to_lobby(ANN).unwrap();
+    assert_eq!(phase(&g, ANN, t), DrawGamePhase::Lobby);
+}
+
+#[test]
+fn hints_never_reveal_more_than_half() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            max_hints: 6,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    let (_, word) = start_and_choose(&mut g, now);
+    g.tick(now + Duration::from_secs(79));
+    let DrawGamePhase::Drawing { hint, .. } = phase(&g, BO, now + Duration::from_secs(79)) else {
+        panic!("drawing");
+    };
+    let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
+    let shown = letters - hint.matches('_').count();
+    assert!(shown * 2 <= letters, "{hint} for {word}");
+}
+
+#[test]
+fn leaving_hands_over_host_and_ends_the_drawers_turn() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo"), (CY, "Cy")]);
+    start_and_choose(&mut g, now);
+    g.remove_player(ANN, now);
+    let state = g.state_for(BO, now);
+    assert_eq!(state.host_session_id, BO);
+    assert!(matches!(
+        state.phase,
+        DrawGamePhase::Reveal {
+            reason: DrawTurnEndReason::DrawerLeft,
+            ..
+        }
+    ));
+    g.remove_player(CY, now);
+    assert_eq!(phase(&g, BO, now), DrawGamePhase::Lobby);
+    g.remove_player(BO, now);
+    assert!(g.is_empty());
+}
+
+#[test]
+fn last_guesser_leaving_ends_the_turn() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo"), (CY, "Cy")]);
+    let (_, word) = start_and_choose(&mut g, now);
+    g.guess(BO, &word, now).unwrap();
+    g.remove_player(CY, now);
+    assert!(matches!(
+        phase(&g, BO, now),
+        DrawGamePhase::Reveal {
+            reason: DrawTurnEndReason::AllGuessed,
+            ..
+        }
+    ));
+}

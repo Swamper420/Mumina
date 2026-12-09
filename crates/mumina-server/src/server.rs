@@ -23,6 +23,7 @@ use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
+use crate::draw_game::{deliver, handle_draw_game_request, spawn_draw_game_ticker};
 use crate::state::{ScreenShareRequest, ServerState, WatchSubscription};
 use crate::store::ServerStore;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
@@ -96,6 +97,7 @@ impl MuminaServer {
         );
 
         let shared_config = Arc::new(self.config);
+        let draw_game_ticker = spawn_draw_game_ticker(Arc::clone(&self.state));
         loop {
             if *shutdown_rx.borrow() {
                 break;
@@ -126,6 +128,7 @@ impl MuminaServer {
             }
         }
 
+        draw_game_ticker.abort();
         self.endpoint.close(0u32.into(), b"server shutdown");
         self.endpoint.wait_idle().await;
         Ok(())
@@ -250,6 +253,7 @@ async fn handle_connection(
             peers: reg.all_peers,
             active_screen_shares: reg.active_screen_shares,
             active_watch_parties: reg.active_watch_parties,
+            active_draw_games: reg.active_draw_games,
         },
     )
     .await?;
@@ -463,6 +467,8 @@ async fn handle_connection(
                             },
                         )
                         .await;
+                        let orphaned = state.write().await.close_orphaned_draw_games();
+                        deliver(orphaned).await;
                     }
                     Err(err) => {
                         let _ = control_tx
@@ -602,6 +608,9 @@ async fn handle_connection(
             | ControlMessage::StopWatchParty => {
                 handle_watch_party_message(&msg, session_id, &state, &store, &control_tx).await;
             }
+            ControlMessage::DrawGame(request) => {
+                handle_draw_game_request(request, session_id, &state, &control_tx).await;
+            }
             ControlMessage::Ping { nonce } => {
                 if control_tx
                     .send(ControlMessage::Pong { nonce })
@@ -655,6 +664,11 @@ async fn handle_connection(
         .await;
         broadcast_parties_ended(&removal.control_targets, &removal.ended_parties).await;
     }
+    let left_game = state
+        .write()
+        .await
+        .leave_draw_game(session_id, std::time::Instant::now());
+    deliver(left_game).await;
     conn.close(0u32.into(), b"session ended");
     info!(session_id, "Peer disconnected");
     Ok(())

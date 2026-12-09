@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "identifier": "default",
-  "description": "Default capability for Mumina desktop window",
-  "windows": ["main"],
+  "description": "Default capability for the Mumina desktop and Draw & Guess windows",
+  "windows": ["main", "draw-game"],
   "permissions": [
     "core:default",
     "core:window:allow-close",

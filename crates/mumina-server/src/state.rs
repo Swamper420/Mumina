@@ -8,12 +8,13 @@ use bytes::Bytes;
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_net::quinn;
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ChatFrame, ControlMessage, MAX_SCREEN_SOURCE_NAME_CHARS, PeerInfo,
-    PublicKeyBytes, ScreenShareInfo, SessionId, VideoCodec, VideoFlags, VideoFrame, VoiceDatagram,
-    WatchPartyState,
+    ChannelId, ChannelInfo, ChatFrame, ControlMessage, DrawGameSummary,
+    MAX_SCREEN_SOURCE_NAME_CHARS, PeerInfo, PublicKeyBytes, ScreenShareInfo, SessionId, VideoCodec,
+    VideoFlags, VideoFrame, VoiceDatagram, WatchPartyState,
 };
 use tokio::sync::mpsc;
 
+use crate::draw_game::DrawGame;
 use crate::video_relay::{
     ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
 };
@@ -35,6 +36,7 @@ pub struct SessionRegistration {
     pub all_peers: Vec<PeerInfo>,
     pub active_screen_shares: Vec<ScreenShareInfo>,
     pub active_watch_parties: Vec<WatchPartyState>,
+    pub active_draw_games: Vec<DrawGameSummary>,
     pub existing_txs: Vec<mpsc::Sender<ControlMessage>>,
 }
 
@@ -98,6 +100,8 @@ pub struct ServerState {
     pub(crate) watch_parties: HashMap<ChannelId, ActiveWatchParty>,
     /// Server-wide monotonic watch-party revision counter.
     pub(crate) party_revision: u32,
+    /// Draw & Guess game per channel (see `crate::draw_game`).
+    pub(crate) draw_games: HashMap<ChannelId, DrawGame>,
     next_session_id: SessionId,
     max_users: u16,
     admin_pubkeys: Vec<String>,
@@ -113,6 +117,7 @@ impl ServerState {
             screen_shares: HashMap::new(),
             watch_parties: HashMap::new(),
             party_revision: 0,
+            draw_games: HashMap::new(),
             next_session_id: 1,
             max_users: max_users.max(1),
             admin_pubkeys,
@@ -266,6 +271,7 @@ impl ServerState {
             all_peers,
             active_screen_shares,
             active_watch_parties: self.active_watch_parties(),
+            active_draw_games: self.active_draw_games(),
             existing_txs,
         })
     }

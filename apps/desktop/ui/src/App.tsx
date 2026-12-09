@@ -50,7 +50,11 @@ import {
   updateChannel,
   updateSettings,
   watchScreenShare,
+  drawGameRequest,
+  openDrawGameWindow,
+  sendChatMessage,
 } from "./ipc";
+import { inviteMessageBody } from "./draw/invite";
 import { ScreenShareDialog } from "./ScreenShareDialog";
 import { clampPeerVolumePct } from "./peerVolume";
 import { ScreenSharePane } from "./ScreenSharePane";
@@ -620,6 +624,41 @@ export function App() {
     isConnected && snapshot?.current_channel_id != null
       ? snapshot.watch_parties.find((p) => p.channel_id === snapshot.current_channel_id) ?? null
       : null;
+
+  // Channel whose freshly created Draw & Guess game still needs its chat invite.
+  const pendingDrawInviteRef = useRef<number | null>(null);
+
+  const handleOpenDrawGame = (channelId: number) => {
+    if (!snapshot) return;
+    setError(null);
+    const existing = snapshot.draw_games.find((g) => g.channel_id === channelId);
+    const already = snapshot.draw_game_channel_id === channelId;
+    if (!already) pendingDrawInviteRef.current = existing ? null : channelId;
+    const join = already
+      ? Promise.resolve()
+      : drawGameRequest(
+          existing ? { kind: "join", channel_id: channelId } : { kind: "create", channel_id: channelId }
+        );
+    join
+      .then(() => openDrawGameWindow())
+      .catch((err: unknown) => {
+        pendingDrawInviteRef.current = null;
+        setError(String(err));
+      });
+  };
+
+  // Post the invite once the server lists the game we just created.
+  useEffect(() => {
+    const channelId = pendingDrawInviteRef.current;
+    if (channelId === null || !snapshot || snapshot.draw_game_channel_id !== channelId) return;
+    const game = snapshot.draw_games.find((g) => g.channel_id === channelId);
+    if (!game) return;
+    pendingDrawInviteRef.current = null;
+    if (game.host_nickname !== snapshot.settings.nickname || game.player_count > 1) return;
+    sendChatMessage(channelId, inviteMessageBody(game.game_id), null).catch((err: unknown) =>
+      setError(String(err))
+    );
+  }, [snapshot]);
 
   const handleWatchTogether = (mediaId: string) => {
     setError(null);
@@ -1600,6 +1639,9 @@ export function App() {
                   ? handleWatchTogether
                   : undefined
               }
+              drawGames={snapshot?.draw_games}
+              myDrawGameChannelId={snapshot?.draw_game_channel_id ?? null}
+              onOpenDrawGame={isConnected ? handleOpenDrawGame : undefined}
             />
           )}
         </div>

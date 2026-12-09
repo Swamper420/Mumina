@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod draw_game;
 #[cfg(target_os = "linux")]
 mod linux_desktop;
 mod updater;
@@ -813,6 +814,12 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 let ctrl = Arc::clone(&window.state::<AppState>().controller);
+                if window.label() == draw_game::DRAW_GAME_WINDOW {
+                    // Closing the game window leaves the game; the connection stays up.
+                    tauri::async_runtime::spawn(async move { ctrl.leave_draw_game().await });
+                    return;
+                }
+                draw_game::destroy_draw_game_window(window.app_handle());
                 tauri::async_runtime::block_on(async move {
                     let _ = tokio::time::timeout(
                         std::time::Duration::from_millis(300),
@@ -870,7 +877,21 @@ fn main() {
                         Ok(ControllerEvent::ChatError { message }) => {
                             let _ = app_handle.emit("mumina://chat-error", &message);
                         }
-                        Err(RecvError::Lagged(_)) => continue,
+                        Ok(ControllerEvent::DrawGame(event)) => {
+                            let _ = app_handle.emit_to(
+                                draw_game::DRAW_GAME_WINDOW,
+                                draw_game::DRAW_GAME_EVENT,
+                                &event,
+                            );
+                        }
+                        Err(RecvError::Lagged(_)) => {
+                            // Missed strokes would desync the game canvas: make it refetch.
+                            let _ = app_handle.emit_to(
+                                draw_game::DRAW_GAME_WINDOW,
+                                draw_game::DRAW_GAME_RESYNC_EVENT,
+                                (),
+                            );
+                        }
                         Err(RecvError::Closed) => break,
                     }
                 }
@@ -930,6 +951,9 @@ fn main() {
             stop_watch_party,
             join_watch_party,
             leave_watch_party,
+            draw_game::draw_game_request,
+            draw_game::draw_game_view,
+            draw_game::open_draw_game_window,
             save_media_to_downloads,
             export_identity_key,
             import_identity_key,

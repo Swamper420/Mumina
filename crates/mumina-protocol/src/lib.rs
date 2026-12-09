@@ -6,12 +6,20 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
+mod draw_game;
 mod watch_party;
 
+pub use draw_game::{
+    CanvasReject, DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_SUBPIXEL, DrawCanvas, DrawChatEntry,
+    DrawChatKind, DrawCustomWord, DrawGameEvent, DrawGamePhase, DrawGameRequest, DrawGameSettings,
+    DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo, DrawTurnEndReason, DrawTurnScore,
+    MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS, MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS,
+    MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS, MAX_POINTS_PER_OP,
+};
 pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
 
-/// Current Mumina wire protocol version (v4: screen-share sound).
-pub const PROTOCOL_VERSION: u8 = 4;
+/// Current Mumina wire protocol version (v5: Draw & Guess games).
+pub const PROTOCOL_VERSION: u8 = 5;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -575,6 +583,8 @@ pub enum ControlMessage {
         active_screen_shares: Vec<ScreenShareInfo>,
         #[serde(default)]
         active_watch_parties: Vec<WatchPartyState>,
+        #[serde(default)]
+        active_draw_games: Vec<DrawGameSummary>,
     },
     AuthErr {
         reason: String,
@@ -668,6 +678,10 @@ pub enum ControlMessage {
     WatchPartyEnded {
         channel_id: ChannelId,
     },
+    /// Client -> server: a Draw & Guess request (see `draw_game`).
+    DrawGame(DrawGameRequest),
+    /// Server -> client: a Draw & Guess event.
+    DrawGameEvent(DrawGameEvent),
     PeerJoined(PeerInfo),
     PeerUpdated(PeerInfo),
     PeerLeft {
@@ -1122,6 +1136,7 @@ mod tests {
                 peers: vec![peer.clone()],
                 active_screen_shares: Vec::new(),
                 active_watch_parties: vec![party.clone()],
+                active_draw_games: Vec::new(),
             },
             ControlMessage::PeerJoined(peer),
             ControlMessage::StartWatchParty {
@@ -1142,6 +1157,87 @@ mod tests {
             let encoded = encode_cbor_frame(&msg).expect("encode bot/party msg");
             let decoded: ControlMessage =
                 decode_cbor_payload(&encoded[4..]).expect("decode bot/party msg");
+            assert_eq!(decoded, msg);
+        }
+    }
+
+    #[test]
+    fn draw_game_control_messages_round_trip() {
+        let summary = DrawGameSummary {
+            game_id: 77,
+            channel_id: 2,
+            host_nickname: "Ann".to_string(),
+            player_count: 3,
+            in_progress: true,
+            round: 1,
+            rounds: 3,
+        };
+        let state = DrawGameState {
+            game_id: 77,
+            channel_id: 2,
+            host_session_id: 1,
+            settings: DrawGameSettings::default(),
+            players: vec![DrawPlayerInfo {
+                session_id: 1,
+                nickname: "Ann".to_string(),
+                score: 120,
+                guessed: true,
+                words_submitted: 2,
+            }],
+            phase: DrawGamePhase::Drawing {
+                drawer: 1,
+                remaining_ms: 40_000,
+                total_ms: 80_000,
+                hint: "_a_".to_string(),
+                word: None,
+            },
+            round: 1,
+            turn_id: 4,
+            my_words: vec![DrawCustomWord {
+                text: "rocket".to_string(),
+                used: false,
+            }],
+            custom_words_left: 5,
+        };
+        let msgs = [
+            ControlMessage::DrawGame(DrawGameRequest::Create { channel_id: 2 }),
+            ControlMessage::DrawGame(DrawGameRequest::Draw {
+                ops: vec![
+                    DrawOp::Stroke {
+                        color: 0xFF_0000,
+                        points: vec![10, 20, 16, 30, 40, 16],
+                    },
+                    DrawOp::Extend {
+                        points: vec![50, 60, 16],
+                    },
+                    DrawOp::Fill {
+                        x: 3,
+                        y: 4,
+                        color: 0,
+                    },
+                    DrawOp::Undo,
+                ],
+            }),
+            ControlMessage::DrawGame(DrawGameRequest::SubmitWords {
+                words: vec!["rocket".to_string()],
+            }),
+            ControlMessage::DrawGameEvent(DrawGameEvent::Listed(summary)),
+            ControlMessage::DrawGameEvent(DrawGameEvent::State(state)),
+            ControlMessage::DrawGameEvent(DrawGameEvent::Closed {
+                channel_id: 2,
+                game_id: 77,
+            }),
+            ControlMessage::DrawGameEvent(DrawGameEvent::Chat(DrawChatEntry {
+                kind: DrawChatKind::Correct,
+                session_id: Some(3),
+                nickname: "Bo".to_string(),
+                text: "Bo guessed the word!".to_string(),
+            })),
+        ];
+        for msg in msgs {
+            let encoded = encode_cbor_frame(&msg).expect("encode draw game msg");
+            let decoded: ControlMessage =
+                decode_cbor_payload(&encoded[4..]).expect("decode draw game msg");
             assert_eq!(decoded, msg);
         }
     }

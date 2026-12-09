@@ -52,8 +52,12 @@ import type {
   AttachmentMetaDto,
   ChannelInfo,
   ChatMessageView,
+  DrawGameSummary,
   HotkeyBackendStatus,
 } from "./types";
+import { DrawInviteCard } from "./draw/DrawInviteCard";
+import { inviteDisplayText, parseInviteGameId } from "./draw/invite";
+import { SketchIcon } from "./draw/toolIcons";
 
 const SAFE_PREVIEW_IMAGE_MIMES = new Set([
   "image/png",
@@ -149,6 +153,12 @@ interface ChatPaneProps {
   botFingerprints?: ReadonlySet<string>;
   /** Start a watch party with an attachment; absent when not in a voice channel. */
   onWatchTogether?: (mediaId: string) => void;
+  /** Open Draw & Guess games (by channel). */
+  drawGames?: DrawGameSummary[];
+  /** Channel of the Draw & Guess game we play in. */
+  myDrawGameChannelId?: number | null;
+  /** Open, join or start the Draw & Guess game of a channel (opens the game window). */
+  onOpenDrawGame?: (channelId: number) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -383,6 +393,9 @@ export function ChatPane({
   onOpenSettings,
   botFingerprints,
   onWatchTogether,
+  drawGames,
+  myDrawGameChannelId,
+  onOpenDrawGame,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState("");
   const [staged, setStaged] = useState<StagedAttachment | null>(null);
@@ -1138,6 +1151,28 @@ export function ChatPane({
           )}
         </span>
         <div className="chat-header-right">
+          {isConnected && selectedChannel && onOpenDrawGame && (() => {
+            const game = drawGames?.find((g) => g.channel_id === selectedChannel.id) ?? null;
+            const mine = myDrawGameChannelId === selectedChannel.id;
+            const label = mine ? "Open game" : game ? `Join game (${game.player_count})` : "Draw & Guess";
+            const tip = mine
+              ? "Bring the Draw & Guess window to the front"
+              : game
+                ? `Join ${game.host_nickname}'s Draw & Guess game in this channel`
+                : "Start a Draw & Guess game in this channel and post an invite";
+            return (
+              <button
+                type="button"
+                className={`aero-btn aero-btn-xs ${game ? "is-active" : ""}`}
+                data-tooltip-title="Draw & Guess"
+                data-tooltip={tip}
+                onClick={() => onOpenDrawGame(selectedChannel.id)}
+              >
+                <SketchIcon size={12} />
+                <span>{label}</span>
+              </button>
+            );
+          })()}
           {isConnected && selectedChannel && (
             <button
               type="button"
@@ -1502,11 +1537,35 @@ export function ChatPane({
                       </div>
                     ) : (
                       <>
-                        {msg.body.length > 0 && (
+                        {msg.body.length > 0 && parseInviteGameId(msg.body) === null && (
                           <div className="chat-body">
                             <HighlightedText text={msg.body} ranges={match?.bodyRanges} />
                           </div>
                         )}
+                        {(() => {
+                          const inviteId = parseInviteGameId(msg.body);
+                          if (inviteId === null) return null;
+                          const game =
+                            drawGames?.find((g) => g.channel_id === msg.channel_id) ?? null;
+                          return (
+                            <>
+                              {inviteDisplayText(msg.body) && (
+                                <div className="chat-body">{inviteDisplayText(msg.body)}</div>
+                              )}
+                              <DrawInviteCard
+                                gameId={inviteId}
+                                author={msg.sender_nickname}
+                                game={game}
+                                joined={myDrawGameChannelId === msg.channel_id}
+                                onJoin={
+                                  onOpenDrawGame && isConnected
+                                    ? () => onOpenDrawGame(msg.channel_id)
+                                    : undefined
+                                }
+                              />
+                            </>
+                          );
+                        })()}
 
                         {att && (
                           <div className="chat-attachment">

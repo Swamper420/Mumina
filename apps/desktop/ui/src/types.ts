@@ -312,6 +312,10 @@ export interface ClientSnapshot {
   watch_parties: WatchPartyView[];
   /** Our local player following the current channel's party, when joined. */
   watch_party_player: WatchPartyPlayerView | null;
+  /** Open Draw & Guess games in every channel. */
+  draw_games: DrawGameSummary[];
+  /** Channel of the Draw & Guess game we play in. */
+  draw_game_channel_id: number | null;
 }
 
 /** One channel's synchronized attachment playback (position valid at snapshot time). */
@@ -521,4 +525,133 @@ export type UpdateCheckResult =
 export interface UpdateDownloadProgress {
   downloaded_bytes: number;
   total_bytes: number | null;
+}
+
+// ---- Draw & Guess (mirrors `mumina_protocol::draw_game`) ----------------------------------
+
+export interface DrawGameSettings {
+  rounds: number;
+  draw_time_secs: number;
+  word_choices: number;
+  max_hints: number;
+  custom_words_only: boolean;
+}
+
+/** Points are flat `[x, y, diameter]` triples in 1/4 canvas pixels. */
+export type DrawOp =
+  | { op: "stroke"; color: number; points: number[] }
+  | { op: "extend"; points: number[] }
+  | { op: "fill"; x: number; y: number; color: number }
+  | { op: "clear" }
+  | { op: "undo" }
+  | { op: "redo" };
+
+export interface DrawPlayerInfo {
+  session_id: number;
+  nickname: string;
+  score: number;
+  guessed: boolean;
+  words_submitted: number;
+}
+
+export interface DrawTurnScore {
+  session_id: number;
+  points: number;
+}
+
+export type DrawTurnEndReason = "all_guessed" | "time_up" | "drawer_left" | "skipped";
+
+export type DrawGamePhase =
+  | { phase: "lobby" }
+  | { phase: "choosing"; drawer: number; remaining_ms: number; choices: string[] }
+  | {
+      phase: "drawing";
+      drawer: number;
+      remaining_ms: number;
+      total_ms: number;
+      hint: string;
+      word: string | null;
+    }
+  | {
+      phase: "reveal";
+      drawer: number;
+      word: string;
+      remaining_ms: number;
+      reason: DrawTurnEndReason;
+      scores: DrawTurnScore[];
+    }
+  | { phase: "game_over" };
+
+export interface DrawCustomWord {
+  text: string;
+  used: boolean;
+}
+
+export interface DrawGameState {
+  game_id: number;
+  channel_id: number;
+  host_session_id: number;
+  settings: DrawGameSettings;
+  players: DrawPlayerInfo[];
+  phase: DrawGamePhase;
+  round: number;
+  turn_id: number;
+  my_words: DrawCustomWord[];
+  custom_words_left: number;
+}
+
+export interface DrawGameSummary {
+  game_id: number;
+  channel_id: number;
+  host_nickname: string;
+  player_count: number;
+  in_progress: boolean;
+  round: number;
+  rounds: number;
+}
+
+export type DrawChatKind = "chat" | "guess" | "close" | "correct" | "insider" | "system" | "error";
+
+export interface DrawChatEntry {
+  kind: DrawChatKind;
+  session_id: number | null;
+  nickname: string;
+  text: string;
+}
+
+export type DrawGameRequest =
+  | { kind: "create"; channel_id: number }
+  | { kind: "join"; channel_id: number }
+  | { kind: "leave" }
+  | { kind: "configure"; settings: DrawGameSettings }
+  | { kind: "start" }
+  | { kind: "return_to_lobby" }
+  | { kind: "choose_word"; index: number }
+  | { kind: "draw"; ops: DrawOp[] }
+  | { kind: "guess"; text: string }
+  | { kind: "submit_words"; words: string[] }
+  | { kind: "remove_word"; word: string }
+  | { kind: "skip_turn" };
+
+export type DrawGameEvent =
+  | ({ event: "listed" } & DrawGameSummary)
+  | { event: "closed"; channel_id: number; game_id: number }
+  | ({ event: "state" } & DrawGameState)
+  | { event: "draw"; turn_id: number; ops: DrawOp[] }
+  | { event: "canvas"; turn_id: number; ops: DrawOp[] }
+  | ({ event: "chat" } & DrawChatEntry);
+
+export interface DrawGameView {
+  state: DrawGameState | null;
+  turn_id: number;
+  canvas_ops: DrawOp[];
+  chat: DrawChatEntry[];
+  /** Last event sequence number included in this view. */
+  seq: number;
+}
+
+/** A forwarded game event; `seq` increases by one per event. */
+export interface DrawGameEnvelope {
+  seq: number;
+  event: DrawGameEvent;
 }

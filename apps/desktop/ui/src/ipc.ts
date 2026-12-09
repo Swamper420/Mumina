@@ -33,6 +33,9 @@ import type {
   UpdateCheckResult,
   UpdateDownloadProgress,
   WatchPartyAction,
+  DrawGameEnvelope,
+  DrawGameRequest,
+  DrawGameView,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -188,6 +191,8 @@ let browserPreviewSnapshot: ClientSnapshot = {
   screen_share_notice: null,
   watch_parties: [],
   watch_party_player: null,
+  draw_games: [],
+  draw_game_channel_id: null,
 };
 
 export async function getState(): Promise<ClientSnapshot> {
@@ -833,4 +838,42 @@ export async function exportDiagnosticBundle(): Promise<DiagnosticBundleInfo> {
     return invoke<DiagnosticBundleInfo>("export_diagnostic_bundle");
   }
   throw new Error("Tauri runtime required to export diagnostic bundle");
+}
+
+// ---- Draw & Guess --------------------------------------------------------------------------
+
+/** Send a Draw & Guess request; results and refusals arrive as game events. */
+export async function drawGameRequest(request: DrawGameRequest): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("Tauri runtime required for Draw & Guess");
+  await invoke<void>("draw_game_request", { request });
+}
+
+/** Our game, its canvas and recent game chat. */
+export async function drawGameView(): Promise<DrawGameView> {
+  if (!isTauriRuntime()) {
+    return { state: null, turn_id: 0, canvas_ops: [], chat: [], seq: 0 };
+  }
+  return invoke<DrawGameView>("draw_game_view");
+}
+
+/** Open the Draw & Guess window (or bring it to the front). */
+export async function openDrawGameWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open("/draw.html", "draw-game");
+    return;
+  }
+  await invoke<void>("open_draw_game_window");
+}
+
+export async function subscribeDrawGame(
+  handler: (envelope: DrawGameEnvelope) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<DrawGameEnvelope>("mumina://draw-game", (event) => handler(event.payload));
+}
+
+/** The game window missed events and must refetch `drawGameView`. */
+export async function subscribeDrawGameResync(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<null>("mumina://draw-game-resync", () => handler());
 }

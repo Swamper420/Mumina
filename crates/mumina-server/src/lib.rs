@@ -3,6 +3,7 @@
 //! Invariant: this crate is strictly audio-blind (pure SFU voice datagram router).
 
 pub mod config;
+pub mod draw_game;
 pub mod server;
 pub mod state;
 pub mod store;

@@ -760,13 +760,14 @@ async fn pump_session_events(
                 let _ = events.send(BotEvent::Disconnected { reason }).await;
                 return;
             }
-            // Bots do not present screen shares or care about RTT pongs.
+            // Bots do not present screen shares, play Draw & Guess or care about RTT pongs.
             SessionEvent::Pong { .. }
             | SessionEvent::ScreenShareStarted(_)
             | SessionEvent::ScreenShareUpdated(_)
             | SessionEvent::ScreenShareStopped { .. }
             | SessionEvent::RequestVideoKeyframe
-            | SessionEvent::VideoUplinkReport { .. } => continue,
+            | SessionEvent::VideoUplinkReport { .. }
+            | SessionEvent::DrawGame(_) => continue,
         };
         if events.send(out).await.is_err() {
             return;

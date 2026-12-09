@@ -17,9 +17,10 @@ use mumina_net::{
 };
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
-    MediaDownloadRequest, MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse,
-    PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyState,
+    DrawGameEvent, DrawGameRequest, DrawGameSummary, MediaDownloadRequest, MediaDownloadResponse,
+    MediaUploadRequest, MediaUploadResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo,
+    SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame,
+    VoiceDatagram, WatchPartyAction, WatchPartyState,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -87,6 +88,8 @@ pub enum SessionEvent {
     WatchPartyEnded {
         channel_id: ChannelId,
     },
+    /// A Draw & Guess event (listings are already applied to `ClientSession::draw_games`).
+    DrawGame(DrawGameEvent),
     Disconnected {
         reason: String,
     },
@@ -166,6 +169,7 @@ pub struct ClientSession {
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     screen_shares: Arc<RwLock<HashMap<SessionId, ScreenShareInfo>>>,
     watch_parties: WatchPartyRegistry,
+    draw_games: Arc<RwLock<HashMap<ChannelId, DrawGameSummary>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
     chat_tx: mpsc::Sender<ChatFrame>,
@@ -246,7 +250,7 @@ impl ClientSession {
             return Err(ClientError::ChannelClosed);
         };
         let auth_received_at = Instant::now();
-        let (session_id, is_admin, channels, initial_peers, initial_shares, initial_parties) =
+        let (session_id, is_admin, channels, initial_peers, initial_shares, initial_parties, games) =
             match auth_reply {
                 ControlMessage::AuthOk {
                     session_id,
@@ -255,6 +259,7 @@ impl ClientSession {
                     peers,
                     active_screen_shares,
                     active_watch_parties,
+                    active_draw_games,
                 } => (
                     session_id,
                     is_admin,
@@ -262,6 +267,7 @@ impl ClientSession {
                     peers,
                     active_screen_shares,
                     active_watch_parties,
+                    active_draw_games,
                 ),
                 ControlMessage::AuthErr { reason } => {
                     conn.close(0u32.into(), b"auth rejected");
@@ -279,6 +285,13 @@ impl ClientSession {
                 .apply(party, auth_received_at, conn.rtt())
                 .await;
         }
+
+        let draw_games = Arc::new(RwLock::new(
+            games
+                .into_iter()
+                .map(|g| (g.channel_id, g))
+                .collect::<HashMap<_, _>>(),
+        ));
 
         let mut peer_map = HashMap::new();
         for peer in initial_peers {
@@ -316,6 +329,7 @@ impl ClientSession {
         let reader_channel = Arc::clone(&current_channel);
         let reader_pings = Arc::clone(&pending_pings);
         let reader_parties = watch_parties.clone();
+        let reader_games = Arc::clone(&draw_games);
         let reader_conn = conn.clone();
         let reader_events = event_tx.clone();
         let reader_task = tokio::spawn(async move {
@@ -406,6 +420,27 @@ impl ClientSession {
                         let _ = reader_events
                             .send(SessionEvent::WatchPartyEnded { channel_id })
                             .await;
+                    }
+                    Ok(Some(ControlMessage::DrawGameEvent(event))) => {
+                        match &event {
+                            DrawGameEvent::Listed(summary) => {
+                                reader_games
+                                    .write()
+                                    .await
+                                    .insert(summary.channel_id, summary.clone());
+                            }
+                            DrawGameEvent::Closed {
+                                channel_id,
+                                game_id,
+                            } => {
+                                let mut games = reader_games.write().await;
+                                if games.get(channel_id).is_some_and(|g| g.game_id == *game_id) {
+                                    games.remove(channel_id);
+                                }
+                            }
+                            _ => {}
+                        }
+                        let _ = reader_events.send(SessionEvent::DrawGame(event)).await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {
@@ -605,6 +640,7 @@ impl ClientSession {
             peers,
             screen_shares,
             watch_parties,
+            draw_games,
             current_channel,
             control_tx,
             chat_tx,
@@ -707,6 +743,18 @@ impl ClientSession {
     /// End the watch party of our current voice channel for everyone.
     pub async fn stop_watch_party(&self) -> Result<(), ClientError> {
         self.send_control(ControlMessage::StopWatchParty).await
+    }
+
+    /// Open Draw & Guess games, by channel.
+    pub async fn draw_games(&self) -> Vec<DrawGameSummary> {
+        let mut out: Vec<_> = self.draw_games.read().await.values().cloned().collect();
+        out.sort_by_key(|g| g.channel_id);
+        out
+    }
+
+    /// Send a Draw & Guess request (results arrive as `SessionEvent::DrawGame`).
+    pub async fn draw_game_request(&self, request: DrawGameRequest) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::DrawGame(request)).await
     }
 
     async fn send_control(&self, msg: ControlMessage) -> Result<(), ClientError> {

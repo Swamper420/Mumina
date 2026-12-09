@@ -249,5 +249,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 - **v0.4.1 — Voice normalization fixes (client-only, protocol v4 compatible):**
   - The normalizer's relative speech gate compares against a 0.4 s short-term level and the long-term level is tracked in dB, so a shout no longer latches a sender turned down until restart (regression test `gain_recovers_after_a_shout`).
   - Bot senders opt out of normalization (`VoiceMixer`/`AudioEngine::set_sender_normalization`, driven by the controller's roster `bot_sessions`).
+- **Unreleased — Draw & Guess (protocol v5):**
+  - Server-authoritative drawing/guessing game per channel (`mumina-server::draw_game`: pure `engine::DrawGame` state machine, built-in `words.txt`, 200 ms timer ticker) with personalised `DrawGameEvent::State` (word hidden from guessers), hints, close-guess notes, insider chat, scoring and host controls.
+  - Player-submitted custom words that are only ever offered to *other* drawers.
+  - Shared `DrawCanvas` op model in `mumina-protocol` (stroke/extend/fill/clear/undo/redo, 60 000-point cap, replay ops for late joiners); headless `LocalDrawGame` mirror + sequence-numbered events in `mumina-client-core`; loopback e2e test `crates/mumina-client-core/tests/draw_game.rs`.
+  - Separate frameless Tauri window `draw.html` (label `draw-game`), opened from the chat header button or chat invite cards; deterministic pure-TS rasterizer `ui/src/draw/surface.ts` (keep it IEEE-exact: no `Math.hypot`/trig) and full drawing tools. See `docs/adr/0007-draw-and-guess.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
