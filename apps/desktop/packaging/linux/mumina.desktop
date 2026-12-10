@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mumina
+Comment=Private low-latency VoIP and persistent messaging
+Exec=mumina-desktop
+Icon=mumina
+Terminal=false
+Categories=Network;Chat;InstantMessaging;Audio;
+StartupWMClass=mumina-desktop

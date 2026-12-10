@@ -189,29 +189,42 @@ docker run -d --name mumina-server --restart unless-stopped \
 
 ## 7. Building Desktop Client Installers
 
-Install frontend dependencies once:
+The desktop client is a native [Slint](https://slint.dev) application (`apps/desktop`), built with
+plain Cargo. No Node.js or WebView is involved.
+
 ```bash
-npm --prefix apps/desktop/ui ci
+cargo build --release -p mumina-desktop
 ```
 
+The client looks for bundled resources (`libonnxruntime.so.1` / `onnxruntime.dll`, `models/`,
+`ffmpeg/`) next to the executable and, on Linux, in `<exe>/../lib/Mumina`. Without them it still
+runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one is installed.
+
 - **Linux (`.AppImage`, the only Linux client package):**
-  Requires WebKitGTK 4.1, ALSA, and Opus build prerequisites (`libwebkit2gtk-4.1-dev`, `libasound2-dev`, `libssl-dev`, `libopus-dev`, `cmake`).
+  Requires ALSA, Opus, D-Bus, fontconfig and xkbcommon build prerequisites (`libasound2-dev`,
+  `libopus-dev`, `libdbus-1-dev`, `libfontconfig1-dev`, `libfreetype-dev`, `libxkbcommon-dev`,
+  `cmake`). Package with `patchelf` and [`appimagetool`](https://github.com/AppImage/appimagetool):
   ```bash
-  cargo tauri build
+  APPIMAGE_RUNTIME=/path/to/runtime-x86_64 \
+    apps/desktop/packaging/linux/build-appimage.sh \
+    target/release/mumina-desktop <resources-dir> 0.5.0 dist
   ```
-  Output lands under `target/release/bundle/appimage/`.
-  Use WebKit's shared-memory buffer transport if the v0.3.0 AppImage reports a
-  `WebKitWebProcess` crash when closing on Wayland.
-  ```bash
-  WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 ./Mumina_0.3.0_amd64.AppImage
-  ```
+  `<resources-dir>` becomes `usr/lib/Mumina` inside the AppImage. The script ships `libopus`
+  beside the binary and points its RPATH at it.
 
 - **Windows (NSIS `.exe`, per-user install, no admin rights):**
-  Requires MSVC Build Tools, WebView2 (pre-installed on Windows 10/11), and CMake.
+  Requires MSVC Build Tools, CMake and [NSIS](https://nsis.sourceforge.io). Copy
+  `target\release\mumina-desktop.exe` to `<staging>\Mumina.exe`, add the resources, then:
   ```powershell
-  cargo tauri build
+  makensis /DVERSION=0.5.0 /DVERSION_NUM=0.5.0 /DSRCDIR=<staging> `
+    /DOUTFILE=Mumina_0.5.0_x64-setup.exe apps\desktop\packaging\windows\installer.nsi
   ```
-  Output lands under `target\release\bundle\nsis\`.
+  The installer uses the same folder, shortcuts and uninstall entry as the earlier Tauri-based
+  builds, so it upgrades them in place. `/S /UPDATE` installs silently and restarts Mumina; this
+  is how the in-app updater runs it.
+
+`.github/workflows/release.yml` does all of this on tags, signs the AppImage and installer, and
+publishes `latest.json` for the in-app updater (**Settings → General**).
 
 ### 7.1 H.264 Screen Sharing (FFmpeg)
 

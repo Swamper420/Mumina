@@ -1,7 +1,7 @@
 //! Screen capture, hardware-accelerated H.264 encode/decode (runtime-loaded FFmpeg), and the
 //! pure-Rust tile-delta JPEG fallback codec.
 //!
-//! Boundary invariant: this crate has ZERO networking (`quinn`), ZERO `tokio`, and ZERO `tauri`
+//! Boundary invariant: this crate has ZERO networking (`quinn`), ZERO `tokio`, and ZERO GUI (Slint)
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;

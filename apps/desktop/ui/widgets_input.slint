@@ -1,0 +1,386 @@
+// Dark Aero widget kit, part 3: check boxes, text inputs, sliders and combo boxes.
+
+import { Theme } from "theme.slint";
+import { TipArea } from "widgets_base.slint";
+import { ScrollView } from "widgets_layout.slint";
+
+export component AeroCheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback toggled(bool);
+    min-height: 18px;
+    horizontal-stretch: 1;
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Rectangle {
+            width: 13px;
+            height: 13px;
+            border-width: 1px;
+            border-radius: 2px;
+            border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
+            background: Theme.input;
+            if root.checked: Path {
+                width: 9px;
+                height: 9px;
+                commands: "M 1 5 L 4 8 L 9 1";
+                stroke: root.enabled ? Theme.text-accent : Theme.text-muted;
+                stroke-width: 1.8px;
+                fill: transparent;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component AeroLineEdit inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> enabled <=> input.enabled;
+    in property <bool> read-only <=> input.read-only;
+    in property <bool> password;
+    in property <bool> mono;
+    in property <string> tip;
+    in property <bool> invalid;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    callback key-pressed(KeyEvent) -> EventResult;
+
+    public function focus-input() {
+        input.focus();
+    }
+    public function select-all() {
+        input.select-all();
+    }
+
+    min-width: 40px;
+    height: 22px;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    border-width: 1px;
+    border-radius: 2px;
+    border-color: root.invalid ? Theme.led-danger : input.has-focus ? Theme.border-accent : Theme.border-inset;
+    background: root.enabled ? Theme.input : Theme.panel;
+    forward-focus: input;
+
+    tip-area := TipArea {
+        tip: root.tip;
+        mouse-cursor: MouseCursor.text;
+    }
+
+    Rectangle {
+        x: 5px;
+        width: parent.width - 10px;
+        height: parent.height;
+        clip: true;
+        Text {
+            width: 100%;
+            height: 100%;
+            vertical-alignment: center;
+            text: root.text == "" ? root.placeholder : "";
+            color: Theme.text-muted;
+            font-size: Theme.font-size;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            overflow: elide;
+        }
+        input := TextInput {
+            property <length> computed-x;
+            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+            width: max(parent.width - self.text-cursor-width, self.preferred-width);
+            height: 100%;
+            vertical-alignment: center;
+            single-line: true;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            selection-background-color: #2f5f8f;
+            selection-foreground-color: #ffffff;
+            input-type: root.password ? InputType.password : InputType.text;
+            cursor-position-changed(pos) => {
+                if pos.x + self.computed-x < 0px {
+                    self.computed-x = -pos.x;
+                } else if pos.x + self.computed-x > parent.width - self.text-cursor-width {
+                    self.computed-x = parent.width - pos.x - self.text-cursor-width;
+                }
+            }
+            accepted => {
+                root.accepted(self.text);
+            }
+            edited => {
+                root.edited(self.text);
+            }
+            key-pressed(e) => {
+                root.key-pressed(e)
+            }
+        }
+    }
+}
+
+/// Multi-line wrapping text input (chat composer, descriptions).
+export component AeroTextArea inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> enabled <=> input.enabled;
+    in property <length> max-h: 96px;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback key-pressed(KeyEvent) -> EventResult;
+
+    public function focus-input() {
+        input.focus();
+    }
+    public function clear-selection() {
+        input.clear-selection();
+    }
+
+    horizontal-stretch: 1;
+    height: min(root.max-h, max(24px, input.preferred-height + 8px));
+    border-width: 1px;
+    border-radius: 2px;
+    border-color: input.has-focus ? Theme.border-accent : Theme.border-inset;
+    background: root.enabled ? Theme.input : Theme.panel;
+    forward-focus: input;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    Rectangle {
+        x: 5px;
+        y: 4px;
+        width: parent.width - 10px;
+        height: parent.height - 8px;
+        clip: true;
+        Text {
+            width: 100%;
+            vertical-alignment: top;
+            y: 0;
+            text: root.text == "" ? root.placeholder : "";
+            color: Theme.text-muted;
+            font-size: Theme.font-size;
+        }
+        input := TextInput {
+            property <length> scroll: 0px;
+            y: min(0px, max(parent.height - self.height, self.scroll));
+            width: parent.width;
+            height: max(parent.height, self.preferred-height);
+            wrap: word-wrap;
+            single-line: false;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            selection-background-color: #2f5f8f;
+            selection-foreground-color: #ffffff;
+            cursor-position-changed(pos) => {
+                if pos.y + self.scroll < 0px {
+                    self.scroll = -pos.y;
+                } else if pos.y + self.scroll + 16px > parent.height {
+                    self.scroll = parent.height - pos.y - 16px;
+                }
+            }
+            edited => {
+                root.edited(self.text);
+            }
+            key-pressed(e) => {
+                root.key-pressed(e)
+            }
+        }
+    }
+}
+
+export component AeroSlider inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback moved(float);
+    callback released(float);
+
+    property <float> span: max(0.0001, root.maximum - root.minimum);
+    property <float> ratio: clamp((root.value - root.minimum) / root.span, 0, 1);
+
+    function set-from(px: length) {
+        let usable = root.width - 10px;
+        let r = clamp((px - 5px) / max(1px, usable), 0, 1);
+        let raw = root.minimum + r * root.span;
+        let snapped = clamp(round(raw / root.step) * root.step, root.minimum, root.maximum);
+        if snapped != root.value {
+            root.value = snapped;
+            root.moved(snapped);
+        }
+    }
+
+    min-width: 60px;
+    height: 18px;
+    horizontal-stretch: 1;
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        x: 5px;
+        width: parent.width - 10px;
+        border-radius: 2px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border-inset;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.ratio;
+            height: parent.height;
+            border-radius: 2px;
+            background: root.enabled ? #3f78ac : #3a3a3a;
+        }
+    }
+    Rectangle {
+        x: (root.width - 10px) * root.ratio;
+        y: 1px;
+        width: 10px;
+        height: root.height - 2px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-dark;
+        background: root.enabled ? (ta.pressed ? Theme.btn-active : Theme.btn-primary) : Theme.btn-disabled;
+    }
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.set-from(self.mouse-x);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.released(root.value);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.set-from(self.mouse-x);
+            }
+        }
+        scroll-event(e) => {
+            if !root.enabled {
+                return reject;
+            }
+            let dir = e.delta-y > 0 ? 1 : (e.delta-y < 0 ? -1 : 0);
+            if dir == 0 {
+                return reject;
+            }
+            let next = clamp(root.value + dir * root.step, root.minimum, root.maximum);
+            if next != root.value {
+                root.value = next;
+                root.moved(next);
+                root.released(next);
+            }
+            accept
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scrolling (no animated scrollbars)
+// ---------------------------------------------------------------------------------------------
+
+export component AeroComboBox inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback selected(int);
+
+    min-width: 80px;
+    height: 22px;
+    horizontal-stretch: 1;
+    border-width: 1px;
+    border-radius: 2px;
+    border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-dark;
+    background: root.enabled ? (ta.has-hover ? Theme.btn-hover : Theme.btn) : Theme.btn-disabled;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.current-value;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Image {
+            source: @image-url("icons/chevron-down.svg");
+            width: 10px;
+            height: 10px;
+            colorize: Theme.text-secondary;
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        clicked => {
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: max(root.width, 140px);
+        height: min(260px, root.model.length * 20px + 2px);
+        Rectangle {
+            background: #161616;
+            border-width: 1px;
+            border-color: Theme.border-control;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: #000000c0;
+            ScrollView {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                VerticalLayout {
+                    for item[i] in root.model: Rectangle {
+                        height: 20px;
+                        background: ita.has-hover ? Theme.btn-hover : i == root.current-index ? Theme.row-selected : transparent;
+                        Text {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            text: item;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ita := TouchArea {
+                            clicked => {
+                                root.current-index = i;
+                                root.selected(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

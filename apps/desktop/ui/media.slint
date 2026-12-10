@@ -1,0 +1,513 @@
+// Screen-share stage, floating watch-party panel, image lightbox and the native media player.
+// All pictures arrive as RGBA frames decoded in Rust (FFmpeg / JPEG); nothing here animates.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroSlider, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, TipArea } from "widgets.slint";
+import { MediaState, PartyState, ShareTile, Store } from "store.slint";
+
+component ShareView inherits Rectangle {
+    in property <ShareTile> tile;
+    background: #000000;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    if root.tile.has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.tile.frame;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+    if !root.tile.has-frame: Text {
+        text: "Waiting for video from " + root.tile.title + "...";
+        color: Theme.text-muted;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // Caption strip
+    Rectangle {
+        y: 0;
+        height: 24px;
+        background: #000000b0;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 2px;
+            spacing: 6px;
+            Text {
+                text: root.tile.title;
+                color: Theme.text;
+                font-size: Theme.font-size-small;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.tile.detail;
+                color: Theme.text-muted;
+                font-family: Theme.font-mono;
+                font-size: 10px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if !root.tile.local: FlatIconButton {
+                icon: root.tile.audio-muted ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
+                width: 24px;
+                tip: root.tile.audio-muted ? "Unmute shared sound" : "Mute shared sound";
+                clicked => {
+                    Store.set-share-audio(root.tile.session-id, root.tile.audio-volume, !root.tile.audio-muted);
+                }
+            }
+            if !root.tile.local: AeroSlider {
+                width: 80px;
+                y: 3px;
+                value: root.tile.audio-volume;
+                minimum: 0;
+                maximum: 200;
+                step: 5;
+                tip: "Shared sound volume";
+                released(v) => {
+                    Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
+                }
+            }
+            if !root.tile.local: FlatIconButton {
+                icon: @image-url("icons/refresh.svg");
+                width: 24px;
+                tip: "Request a fresh keyframe (fixes a smeared picture)";
+                clicked => {
+                    Store.request-keyframe(root.tile.session-id);
+                }
+            }
+            FlatIconButton {
+                icon: @image-url("icons/close.svg");
+                width: 24px;
+                tip: root.tile.local ? "Hide my preview" : "Stop watching";
+                clicked => {
+                    if root.tile.local {
+                        Store.toggle-local-preview();
+                    } else {
+                        Store.watch(root.tile.session-id, false);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ShareStage inherits Rectangle {
+    background: #000000;
+    VerticalLayout {
+        Rectangle {
+            height: 28px;
+            background: Theme.toolbar;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 6px;
+                Image {
+                    source: @image-url("icons/screen.svg");
+                    width: 13px;
+                    height: 13px;
+                    colorize: Theme.led-danger;
+                }
+                Text {
+                    text: "Screen Sharing";
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: Store.share-notice;
+                    color: Theme.text-warn;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if Store.local-sharing: AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 20px;
+                    text: Store.local-preview ? "Hide Preview" : "Preview";
+                    active: Store.local-preview;
+                    tip: "Show what you are sending";
+                    clicked => {
+                        Store.toggle-local-preview();
+                    }
+                }
+                if Store.local-sharing: AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 20px;
+                    text: "Stop Sharing";
+                    danger: true;
+                    active: true;
+                    clicked => {
+                        Store.stop-share();
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 20px;
+                    text: Store.stage-expanded ? "Show Chat" : "Expand";
+                    tip: Store.stage-expanded ? "Show the chat below the video" : "Give the video the whole workspace";
+                    clicked => {
+                        Store.stage-expanded = !Store.stage-expanded;
+                    }
+                }
+            }
+        }
+        if Store.share-error != "": Banner {
+            text: Store.share-error;
+            tone: Theme.text-danger;
+            closable: false;
+        }
+        if Store.shares.length == 0: Rectangle {
+            vertical-stretch: 1;
+            Muted {
+                width: parent.width - 20px;
+                horizontal-alignment: center;
+                text: Store.local-sharing ? "You are sharing your screen. Click Preview to see what others see." : "Click LIVE next to someone sharing to watch.";
+            }
+        }
+        if Store.shares.length > 0: Rectangle {
+            vertical-stretch: 1;
+            property <int> cols: Store.shares.length <= 1 ? 1 : Store.shares.length <= 4 ? 2 : 3;
+            property <int> rows: ceil(Store.shares.length / self.cols);
+            for tile[i] in Store.shares: ShareView {
+                tile: tile;
+                width: parent.width / parent.cols;
+                height: parent.height / parent.rows;
+                x: mod(i, parent.cols) * self.width;
+                y: floor(i / parent.cols) * self.height;
+            }
+        }
+    }
+}
+
+component TransportBar inherits HorizontalLayout {
+    in property <bool> playing;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> time;
+    in property <float> volume;
+    in property <bool> enabled: true;
+    callback play-pause();
+    callback seek(float);
+    callback volume-changed(float);
+    spacing: 6px;
+    AeroButton {
+        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        enabled: root.enabled;
+        tip: root.playing ? "Pause" : "Play";
+        clicked => {
+            root.play-pause();
+        }
+    }
+    AeroSlider {
+        enabled: root.enabled && root.duration > 0;
+        value: root.position;
+        minimum: 0;
+        maximum: max(1, root.duration);
+        step: 250;
+        tip: "Seek";
+        released(v) => {
+            root.seek(v);
+        }
+    }
+    Text {
+        text: root.time;
+        color: Theme.text-secondary;
+        font-family: Theme.font-mono;
+        font-size: 10px;
+        vertical-alignment: center;
+    }
+    Image {
+        source: @image-url("icons/speaker.svg");
+        width: 13px;
+        height: 13px;
+        colorize: Theme.text-secondary;
+    }
+    AeroSlider {
+        width: 70px;
+        value: root.volume;
+        minimum: 0;
+        maximum: 100;
+        step: 5;
+        tip: "Volume";
+        moved(v) => {
+            root.volume-changed(v);
+        }
+    }
+}
+
+export component PartyPanel inherits Rectangle {
+    width: PartyState.large ? 640px : 380px;
+    height: (PartyState.has-video ? (PartyState.large ? 360px : 214px) : 0px) + 86px;
+    background: Theme.glass-dialog;
+    border-width: 1px;
+    border-color: #000000;
+    border-radius: 4px;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #000000e0;
+    TouchArea { }
+    VerticalLayout {
+        padding: 1px;
+        Rectangle {
+            height: 26px;
+            background: Theme.dialog-title;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 6px;
+                Image {
+                    source: @image-url("icons/video-file.svg");
+                    width: 13px;
+                    height: 13px;
+                    colorize: #c58cff;
+                }
+                Text {
+                    text: "Watch party: " + PartyState.title;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                FlatIconButton {
+                    icon: PartyState.large ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+                    tip: PartyState.large ? "Small window" : "Large window";
+                    height: 24px;
+                    clicked => {
+                        PartyState.large = !PartyState.large;
+                    }
+                }
+                if PartyState.joined: FlatIconButton {
+                    icon: @image-url("icons/close.svg");
+                    tip: "Stop watching locally (the party keeps playing for everyone else)";
+                    height: 24px;
+                    clicked => {
+                        PartyState.leave();
+                    }
+                }
+            }
+        }
+        if PartyState.has-video: Rectangle {
+            vertical-stretch: 1;
+            background: #000000;
+            if PartyState.has-frame: Image {
+                width: parent.width;
+                height: parent.height;
+                source: PartyState.frame;
+                image-fit: contain;
+            }
+            if !PartyState.joined: Text {
+                text: "Hosted by " + PartyState.host;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            if PartyState.error != "": Text {
+                text: PartyState.error;
+                color: Theme.text-danger;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+            if !PartyState.joined: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Hosted by " + PartyState.host + " · " + PartyState.time;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Watch along";
+                    icon: @image-url("icons/play.svg");
+                    primary: true;
+                    clicked => {
+                        PartyState.join();
+                    }
+                }
+            }
+            if PartyState.joined: TransportBar {
+                playing: PartyState.playing;
+                position: PartyState.position;
+                duration: PartyState.duration;
+                time: PartyState.time;
+                volume: PartyState.volume;
+                play-pause => {
+                    PartyState.play-pause();
+                }
+                seek(v) => {
+                    PartyState.seek(v);
+                }
+                volume-changed(v) => {
+                    PartyState.volume = v;
+                    PartyState.set-volume(v);
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: PartyState.joined ? "Hosted by " + PartyState.host + " · everyone in the channel shares these controls" : "";
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if PartyState.is-host: AeroButton {
+                    compact: true;
+                    text: "End party";
+                    danger: true;
+                    tip: "Stop the watch party for everyone";
+                    clicked => {
+                        PartyState.stop();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Lightbox inherits ModalBackdrop {
+    dismiss => {
+        MediaState.close-lightbox();
+    }
+    background: #000000e0;
+    if MediaState.lightbox-loading: Text {
+        text: "Loading...";
+        color: Theme.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if MediaState.lightbox-error != "": Text {
+        text: MediaState.lightbox-error;
+        color: Theme.text-danger;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !MediaState.lightbox-loading && MediaState.lightbox-error == "": Image {
+        x: 20px;
+        y: 44px;
+        width: parent.width - 40px;
+        height: parent.height - 64px;
+        source: MediaState.lightbox-image;
+        image-fit: contain;
+        TouchArea { }
+    }
+    HorizontalLayout {
+        y: 8px;
+        x: 12px;
+        width: parent.width - 24px;
+        height: 28px;
+        spacing: 6px;
+        Text {
+            text: MediaState.lightbox-title;
+            color: Theme.text;
+            font-size: Theme.font-size-title;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        AeroButton {
+            text: "Save";
+            icon: @image-url("icons/download.svg");
+            clicked => {
+                MediaState.save-lightbox();
+            }
+        }
+        AeroButton {
+            text: "Close";
+            icon: @image-url("icons/close.svg");
+            clicked => {
+                MediaState.close-lightbox();
+            }
+        }
+    }
+}
+
+export component PlayerDialog inherits ModalBackdrop {
+    dismiss => {
+        MediaState.close-player();
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        title: MediaState.player-title;
+        icon: @image-url("icons/video-file.svg");
+        width: min(parent.width - 24px, 900px);
+        height: MediaState.player-has-video ? min(parent.height - 24px, 600px) : 130px;
+        close => {
+            MediaState.close-player();
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 6px;
+            if MediaState.player-has-video: Rectangle {
+                vertical-stretch: 1;
+                background: #000000;
+                if MediaState.player-has-frame: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: MediaState.player-frame;
+                    image-fit: contain;
+                }
+                if MediaState.player-loading: Text {
+                    text: "Opening...";
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    clicked => {
+                        MediaState.play-pause();
+                    }
+                }
+            }
+            if MediaState.player-error != "": Text {
+                text: MediaState.player-error;
+                color: Theme.text-danger;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+            TransportBar {
+                enabled: !MediaState.player-loading;
+                playing: MediaState.player-playing;
+                position: MediaState.player-position;
+                duration: MediaState.player-duration;
+                time: MediaState.player-time;
+                volume: MediaState.player-volume;
+                play-pause => {
+                    MediaState.play-pause();
+                }
+                seek(v) => {
+                    MediaState.seek(v);
+                }
+                volume-changed(v) => {
+                    MediaState.player-volume = v;
+                    MediaState.set-volume(v);
+                }
+            }
+            if MediaState.player-can-party: HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    compact: true;
+                    text: "Watch together with the channel";
+                    clicked => {
+                        MediaState.party-from-player();
+                    }
+                }
+            }
+        }
+    }
+}

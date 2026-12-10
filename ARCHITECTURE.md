@@ -10,7 +10,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 1. **Small-group simplicity beats enterprise scale.** Optimize for 1–10 users on a single modest Linux host (even a 1-vCPU VPS or home mini-PC). No microservices, no Redis, no external database server, no TURN/STUN/ICE WebRTC circus.
 2. **Lowest possible voice latency.** Client-side DPDFNet denoising + single Opus encode → QUIC Datagram → server packet forwarding (SFU) → client Opus decode + jitter buffer. Zero server-side audio transcoding.
 3. **Single-port self-hosting.** One UDP port (`7474/udp` default) carries TLS 1.3 encrypted control, chat, media, voice datagrams, and future video via QUIC. Works directly on a raw IP using Trust-On-First-Use (TOFU) certificate pinning.
-4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The Tauri frontend is a strictly thin presentation layer.
+4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The native Slint desktop client (`apps/desktop`) is a strictly thin presentation layer.
 5. **Zero visual fluff.** Classic Windows 7 Aero styling with **strictly zero animations or transitions**—instant feedback, low idle CPU/GPU, crisp information density.
 
 ### Explicit Non-Goals
@@ -27,15 +27,14 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 | Layer | Choice | Rationale |
 |---|---|---|
 | Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.90+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
-| Desktop Shell | **Tauri v2** (Linux & Windows) | Uses OS WebView (WebView2 / WebKitGTK) for small binaries while keeping all heavy lifting in Rust. |
-| Frontend UI | **React + TypeScript + Vite + plain CSS** | Universally understood by AI agents, fast builds, pixel-accurate Win7 Aero CSS without heavy frameworks, native media previews & future `<video>` rendering. |
+| Desktop UI | **Slint 1.x** (winit backend, FemtoVG OpenGL renderer with software fallback; Linux & Windows) | Native single-binary client with no WebView, Node toolchain or IPC layer. Declarative `.slint` markup is compiled at build time and type-checked by Cargo. The Dark Aero widget kit is hand-written, because Slint's std-widgets animate. See [ADR 0009](docs/adr/0009-slint-desktop.md). |
 | Network Transport | **QUIC (`quinn`)** over single UDP port | Built-in TLS 1.3, unreliable RFC 9221 Datagrams for voice (no head-of-line blocking), multiplexed reliable streams for control/chat/media, connection migration. |
 | Audio I/O | **`cpal`** + **`ringbuf`** + **`rubato`** | Cross-platform WASAPI (Windows) & PipeWire/ALSA/Pulse (Linux), lock-free SPSC queues, high-quality resampling to 48 kHz. |
 | Voice Codec | **Opus** (`audiopus` / statically linked `libopus`) | Industry-standard low-latency speech codec (10/20/40 ms frames, FEC, DTX, 48 kHz). |
 | Noise Cancellation | **Client-side DPDFNet** behind a pluggable `Denoiser` trait | Targets [`fast-dpdfnet`](https://github.com/suyash-singh101/fast-dpdfnet) / [`Ceva-IP/DPDFNet`](https://github.com/ceva-ip/DPDFNet) (`dpdfnet2_48khz_hr` default, ONNX Runtime `ort` or native fast backend). Runs *before* VAD and Opus so VAD never false-triggers on keyboard/fan noise. |
 | Cryptography | **RustCrypto** (`ed25519-dalek`, `chacha20poly1305`, `argon2`, `blake3`, `rcgen`) | Audited pure-Rust primitives, zero OpenSSL cross-compile pain. |
 | Server Persistence | **SQLite** (`rusqlite`, bundled, WAL mode) + encrypted disk blobs | Single-file backup, zero daemon overhead, fast pagination. |
-| Codebase Intelligence | **Graphify** (`graphify update .` / `graphify extract . --code-only --cargo`) + Cargo/Clippy/TSC | Cross-language (Rust + TS + Markdown) structural graph for AI agents; Cargo & TSC verify types/traits. |
+| Codebase Intelligence | **Graphify** (`graphify update .` / `graphify extract . --code-only --cargo`) + Cargo/Clippy | Cross-language (Rust + Markdown) structural graph for AI agents; Cargo verifies types/traits (including the compiled `.slint` UI). |
 
 ---
 
@@ -51,7 +50,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
-│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/tauri)
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/GUI)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   ├── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
@@ -59,8 +58,10 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   └── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
 ├── apps/
 │   └── desktop/
-│       ├── src-tauri/             # Thin Tauri v2 adapter (IPC commands/events, tray icon, window management)
-│       └── ui/                    # React + TypeScript + Vite + plain Win7 Aero CSS (ZERO animations)
+│       ├── src/                   # Thin Slint view layer: maps ClientController snapshots/events onto Slint globals, forwards intents
+│       ├── ui/                    # `.slint` markup: Dark Aero widget kit, main window, dialogs, settings, Draw & Guess window (ZERO animations)
+│       ├── icons/                 # App icons (window, Windows exe resource, AppImage)
+│       └── packaging/             # AppImage (linux/) and NSIS installer (windows/) scripts used by release CI
 ├── deploy/                        # systemd units (server, bots, mumina-update service + timer), example mumina-server.toml, optional Dockerfile
 ├── models/                        # DPDFNet model manifest & SHA-256 checksums (binary weights gitignored)
 ├── docs/
@@ -79,8 +80,8 @@ mumina-crypto    (leaf: RustCrypto crates — NO tokio, NO net)
        │      │           │
 mumina-audio  │  mumina-video  │  mumina-net
 (NO net,      │  (NO net,      │  (quinn, rustls, protocol, crypto)
- NO tauri)    │   NO tokio,    │       ▲
-       ▲      │   NO tauri)    │       │
+ NO GUI)      │   NO tokio,    │       ▲
+       ▲      │   NO GUI)      │       │
        │      │       ▲        │ ┌─────┴───────────────┐
        │      │       │        │ │                     │
 mumina-client-core ───┘        │ │              mumina-server
@@ -90,12 +91,12 @@ mumina-client-core ───┘        │ │              mumina-server
        │                │
        │          mumina-bot (headless bot SDK + CLI: client-core, audio, video)
        │
-apps/desktop/src-tauri  ◄── IPC (typed DTOs) ──►  apps/desktop/ui
+apps/desktop  (Slint: client-core, audio, protocol, mumina-update's Verifier; ui/*.slint compiled by slint-build)
 
 mumina-update  (standalone: reqwest, minisign-verify, tar/flate2, semver — no Mumina crates)
 ```
 
-**No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` or `mumina-video` (the server never decodes or encodes audio or video). `mumina-audio` and `mumina-video` must never depend on `quinn` or `tauri`.
+**No circular dependencies. No skipping layers.** `mumina-server` must never depend on `mumina-audio` or `mumina-video` (the server never decodes or encodes audio or video). `mumina-audio` and `mumina-video` must never depend on `quinn` or a GUI toolkit (`slint`).
 
 ---
 
@@ -162,7 +163,7 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - **Server-authoritative game (`mumina-server::draw_game`):** at most one game per channel; any connected session may open or join one (no voice channel needed), a session plays in one game at a time. The pure `engine::DrawGame` state machine (time and seeded RNG injected) owns players, host, rounds and turn rotation, the secret word, choice/draw/reveal timers, letter hints (never more than half the word), guess matching (exact, whole-word containment, and private "close" hints by bounded edit distance) and scoring (speed + order for guessers, the average for the drawer). A 200 ms ticker advances timers. Guessers never receive the word until the reveal; chat from the drawer and players who already guessed only reaches those insiders.
 - **Custom words:** each player may submit up to 200 words (validated, de-duplicated case/punctuation-insensitively). Word choices for a drawer come from other players' unused custom words first, then the built-in list (`draw_game/words.txt`); "custom words only" falls back to built-ins when none are left. Submitters see only their own list; others see counts.
 - **Canvas model (`mumina-protocol::DrawCanvas`):** a fixed 1200×900 canvas; ops are `Stroke { color, points }`, `Extend { points }`, `Fill { x, y, color }`, `Clear`, `Undo`, `Redo`, with points as flat `[x, y, diameter]` triples in quarter pixels. The server and every client apply the same action/redo-stack rules (capped at 60 000 points per turn); `replay_ops()` rebuilds actions *and* redo stack for late joiners. Only the current drawer's ops are accepted; the server forwards accepted ops to the other players.
-- **Client (`mumina-client-core::draw_game`):** `LocalDrawGame` mirrors our game (state, canvas, last 200 chat lines) so a game window can rebuild from `draw_game_view()`. Every forwarded event carries a sequence number; the window drops events its view already holds and refetches on a gap (also signalled when the Tauri event pump lags).
+- **Client (`mumina-client-core::draw_game`):** `LocalDrawGame` mirrors our game (state, canvas, last 200 chat lines) so a game window can rebuild from `draw_game_view()`. Every forwarded event carries a sequence number; the window drops events its view already holds and refetches on a gap (also signalled when the desktop event pump lags).
 
 ---
 
@@ -259,10 +260,9 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - One sink per presenter. Each sink validates the chain (sequence contiguity plus keyframe entry) and ignores stale stream generations.
   - A sink resyncs when local queueing delay exceeds 900 ms. It requests keyframes only while the UI is actively pulling.
   - Optional native decoding (FFmpeg hwaccel) runs on a dedicated OS thread.
-- **UI playback (`apps/desktop/ui/src/video/`):**
-  - The UI long-polls `mumvid://localhost/pull` (Windows: `http://mumvid.localhost/pull`) for binary bodies (encoded frames, or decoded I420/RGBA).
-  - With WebCodecs H.264 support (WebView2): `VideoDecoder` decodes on the GPU.
-  - Otherwise (WebKitGTK): native-decoded I420 goes to a WebGL2 BT.709 shader. JPEG streams use `createImageBitmap`.
+- **UI playback (`apps/desktop/src/video.rs`):**
+  - One Tokio task per watched presenter (and the local preview) long-polls `ClientController::pull_video` in `VideoPullMode::Decoded { Rgba, ≤1920×1080 }`. H.264 is decoded natively by FFmpeg (hwaccel when available); JPEG-tile streams arrive as `VideoPull::Encoded` and are composited in `pixels::JpegCompositor`.
+  - The newest picture goes to the UI thread through a `tokio::sync::watch` channel as a `SharedPixelBuffer`, so slow frames are skipped rather than queued, and is shown as a Slint `Image`.
   - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
 
 ### 6.4.1 Screen-Share Sound (see `docs/adr/0005-screen-share-audio.md`)
@@ -284,12 +284,12 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 
 ### 6.1 Chat Attachment Playback (native, see `docs/adr/0003-native-attachment-playback.md`)
 
-The WebView's own `<video>` depends on OS codecs (GStreamer plugins on Linux, often missing inside the AppImage). Attachments are therefore played with the FFmpeg libraries Mumina already bundles:
+Attachments are played with the FFmpeg libraries Mumina already bundles, so playback never depends on OS codecs:
 
 - **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV/M4A, Matroska/WebM, Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV, Y4M). Output: aspect-fit even-sized I420 (BT.709 limited) or RGBA pictures, interleaved `f32` stereo audio at the output device rate.
 - **Audio (`mumina-audio::media_output`):** `MediaAudioOutput` is a separate `cpal` output stream fed from a pre-allocated SPSC ring; the RT callback only pops samples and bumps atomics. Frames actually played are the master clock.
 - **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream. Players nobody polls for 30 s shut down.
-- **IPC/UI:** Tauri commands `open_media_player` / `media_player_control` / `media_player_status` / `close_media_player` / `get_media_playback_support`; pictures are long-polled from `mumvid://localhost/media?player=&after=&timeout=` in the decoded `VideoPull` layout and drawn by the WebGL2 I420 renderer (`video/MediaPlayer.tsx`).
+- **UI (`apps/desktop/src/media.rs`):** the player dialog and the watch-party panel call `open_media_player` / `media_player_control` / `media_player_status` / `close_media_player` on the controller, long-poll RGBA frames (≤1280×720) on a Tokio task and hand the newest one to the UI thread through a `watch` channel, plus a 250 ms status timer for the seek bar.
 
 ## 7. Server Persistence & "Slight" Encryption at Rest
 
@@ -315,7 +315,7 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Streaming chunked `XChaCha20-Poly1305` (64 KiB plaintext chunks).
   - Per-file random 256-bit data encryption key (DEK) wrapped with `storage.key` (stored in SQLite `attachments` table alongside encrypted original filename & MIME type).
   - Each chunk uses a deterministic nonce derived from `(file_nonce_prefix || chunk_index_u64 || is_final_u8)` and AAD = `(media_id || chunk_index || is_final)` so files stream with O(1) RAM and detect truncation or reordering.
-- **Media Safety:** Enforce configurable `max_upload_bytes` (default `25 MiB`) and total `max_media_storage_bytes` (default `2 GiB`), sanitize filenames, never execute uploaded content, and serve images/files through Tauri IPC / custom asset protocol with safe MIME handling.
+- **Media Safety:** Enforce configurable `max_upload_bytes` (default `25 MiB`) and total `max_media_storage_bytes` (default `2 GiB`), sanitize filenames, never execute uploaded content, and decode images in the client with the pure-Rust `image` crate (bounded dimensions) and save files only to the user's Downloads folder.
 
 ---
 
@@ -324,14 +324,14 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 ### Visual & Interaction Rules
 - **Theme:** Classic **Windows 7 Aero** aesthetic:
   - Cool steel-blue / frosted-silver linear gradients, crisp 1px outer dark border (`#3c7fb1` / `#707070`) with 1px inner glossy specular highlight (`rgba(255,255,255,0.65)`), beveled buttons with active pressed inset state, classic sunken white text inputs, crisp Segoe UI / system sans-serif typography (`12px–13px`), classic status LEDs.
-  - **Strict Zero Animations:** Global stylesheet enforces `transition: none !important; animation: none !important;`. Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
+  - **Strict Zero Animations:** no `animate` blocks, `states` transitions or animated std-widgets anywhere in `apps/desktop/ui/*.slint`. All controls come from the in-house Dark Aero kit (`widgets.slint`, colours and metrics in `theme.slint`). Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
 - **Main Window Layout (Simple & Focused):**
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–1000% (non-linear slider, 100% centred) + local mute + reset + copy fingerprint, and self audio toggles).
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
   - Floating **watch party window** (bots & watch parties, §4.4): when the current voice channel has a party, a small draggable Aero window shows the controller-synced native player. Its play, pause and seek controls drive the party for everyone; volume and "Leave" are local. A collapsed "Join" pill remains after leaving. Channels with a party show a PARTY badge, playable chat attachments offer **Watch together**, and bot peers and bot chat messages carry a BOT badge.
-  - **Draw & Guess window** (§4.5): a separate frameless Tauri window (`draw.html`, label `draw-game`) opened from the chat header's *Draw & Guess* button or a chat invite card (`[draw-game:<id>]` marker messages). Closing it leaves the game. It renders with a deterministic pure-TypeScript anti-aliased rasterizer (`ui/src/draw/surface.ts`: union-of-coverage capsules along midpoint-quadratic curves, tolerance flood fill with an anti-aliased fringe, checkpointed undo) so every client produces identical pixels. Drawing tools: stabilized pressure-aware brush, eraser, fill, eyedropper (or Alt+click), Shift-constrained line/rectangle/ellipse, 26-colour palette + custom colour, sizes 1–100 px, undo/redo/clear, keyboard shortcuts.
-  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1; the WebView `<video>` element is only a fallback when FFmpeg is unavailable), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
+  - **Draw & Guess window** (§4.5): a separate frameless Slint window (`DrawWindow` in `ui/draw.slint`, driven by `src/draw.rs`) opened from the chat header's *Draw & Guess* button or a chat invite card (`[draw-game:<id>]` marker messages). Closing it leaves the game. It renders with a deterministic pure-Rust anti-aliased rasterizer (`src/draw_surface.rs`: union-of-coverage capsules along midpoint-quadratic curves, tolerance flood fill with an anti-aliased fringe, checkpointed undo; kept IEEE-exact, with no `hypot` or trig) so every client produces identical pixels. Input smoothing, shape constraints and op batching live in `src/draw_input.rs`. Drawing tools: stabilized pressure-aware brush, eraser, fill, eyedropper (or Alt+click), Shift-constrained line/rectangle/ellipse, 26-colour palette + custom colour, sizes 1–100 px, undo/redo/clear, keyboard shortcuts.
+  - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode
 Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. The file carries `schema_version` (currently `2`); `ClientSettings::migrate()` upgrades older files on load. It only changes values the user never customised: v1→v2 moves the old 48 kbps default to 128 kbps.
@@ -348,7 +348,7 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet), soft limiter toggle, voice normalization target (`voice_normalization_target_dbfs`, −30…−12 dBFS, default −20) and max boost (`voice_normalization_max_boost_db`, 0…30 dB, default 18).
   - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
   - **Voice Activation (VAD) & PTT:** VAD threshold helper, open threshold (dB), close threshold (dB) hysteresis, hold time (ms), release ramp (ms), PTT release delay (ms), Linux Wayland portal vs. evdev selector.
-  - **VAD Threshold Helper** (`VadHelper.tsx`): live post-DPDFNet RMS meter (the VAD's input signal) over static ignored/hold/transmit zones. The open/close markers can be dragged. A "Would transmit" LED mirrors `VadGate` hysteresis + hold against the *unsaved* draft values. **Auto-Calibrate** samples 3 s of silence and then 4 s of speech; `mumina_client_core::suggest_vad_thresholds` (IPC `suggest_vad_thresholds`) derives the thresholds from the noise p90 / speech p75 levels. The helper uses a silent mic monitor (`set_loopback_test { playback: false }`, i.e. `ClientController::set_mic_test`) so it never plays the mic through speakers. Mic self-test audio is never transmitted to the channel.
+  - **VAD Threshold Helper** (Audio and VAD & PTT tabs): a live post-DPDFNet level meter (the VAD's input signal) with the open threshold marked on it, next to the raw mic level, plus sliders for open/close thresholds, hold and release. **Calibrate VAD...** samples 3 s of silence and then 4 s of speech; `mumina_client_core::suggest_vad_thresholds` derives the thresholds from the noise p90 / speech p75 levels, and **Apply Suggestion** copies them into the unsaved draft. The helper uses a silent mic monitor (`ClientController::set_mic_test`), so it never plays the mic through speakers. Mic self-test audio is never transmitted to the channel.
   - **Opus & Jitter Buffer:** Frame duration (`10 / 20 / 40 ms`), bitrate (`16–128 kbps`, default 128), CBR vs. VBR, In-band FEC toggle, expected packet loss %, DTX toggle, jitter buffer min/target/max (ms), soft limiter toggle. These only affect what *this* client sends. Receivers read each packet's duration from its Opus TOC and buffer decoded audio per sender, so peers may use different frame durations. A jitter buffer that sees a sender's sequence numbers restart (because the peer's audio engine restarted after a settings change) resynchronises instead of dropping the new stream as late.
   - **Network & Telemetry:** QUIC keepalive, max datagram size, reconnect backoff, live stats overlay (RTT, jitter, packet loss %, tx/rx kbps, active talkers).
   - **Identity & Security:** Ed25519 fingerprint viewer, export/import `identity.key`, TOFU pinned server certificate manager (view/revoke).
@@ -365,28 +365,30 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - Ships with a hardened `deploy/mumina-server.service` systemd unit and a minimal `deploy/Dockerfile`.
 - **Server & bot auto-updates (`mumina-update`, see `docs/adr/0008-server-and-bot-auto-updates.md`):**
   - Both Linux bundles carry `mumina-update`, a `VERSION` file and `deploy/mumina-update.{service,timer}`. The timer runs it as root every 15 minutes; it is enabled by the documented install, and `systemctl disable --now mumina-update.timer` turns it off.
-  - It reads the latest non-pre-release version from the release's `latest.json`, downloads `mumina-{server,bot}-linux-<arch>.tar.gz` + `.sig`, and verifies the Minisign signature (trusted comment must name the asset) against the desktop updater key compiled in (`RELEASE_PUBKEY`, overridable at build time with `MUMINA_UPDATE_PUBKEY`). CI signs the tarballs with `tauri signer sign`.
+  - It reads the latest non-pre-release version from the release's `latest.json`, downloads `mumina-{server,bot}-linux-<arch>.tar.gz` + `.sig`, and verifies the Minisign signature (trusted comment must name the asset) against the release key compiled in (`RELEASE_PUBKEY`, overridable at build time with `MUMINA_UPDATE_PUBKEY`; the desktop updater uses the same key). CI signs the tarballs with `tauri signer sign`, used only as a Minisign tool.
   - Install layout: `/opt/mumina-{server,bot}` is a symlink into `/opt/mumina-{server,bot}-releases/<version>/`. The bundle's `VERSION` must equal the requested version (no replay of older signed bundles); only regular files and directories under the bundle's top directory are unpacked. A manually unpacked directory is migrated into the releases directory on the first update.
   - Installs immediately: running units (`mumina-server.service`; `mumina-bot.service`, `mumina-music-bot.service`) are `try-restart`ed and must stay active with `NRestarts = 0` for 10 s, else the symlink flips back, the units restart on the old release and the version is recorded as bad in `/var/lib/mumina-update/state.json`. The current and previous releases are kept.
   - **Protocol-bump coordination:** `ServerHello` keeps its shape across protocol versions, so a client always learns the server's version. Clients return `ClientError::ProtocolMismatch`; bots exit with status 75 (`EXIT_SERVER_NEWER`) when the server is newer, and their units' `ExecStopPost=+…` starts `mumina-update.service` right away. The desktop sets `ClientSnapshot.server_requires_update` and runs an update check.
   - Firewall requirement: **Open 1 port: `7474/udp`.**
 - **Client (`apps/desktop`):**
-  - Windows: NSIS `.exe` only (per-user install, no admin rights) via `cargo tauri build`.
-  - Linux: `.AppImage` only (the single supported Linux client package) via `cargo tauri build`.
+  - Built with `cargo build --release -p mumina-desktop`, then packaged by `apps/desktop/packaging/` (see `docs/DEPLOYMENT.md` §7).
+  - Windows: NSIS `.exe` only (per-user install, no admin rights, `installer.nsi`). It upgrades earlier Tauri-based installs in place.
+  - Linux: `.AppImage` only (the single supported Linux client package, `build-appimage.sh`). Bundled resources live in `usr/lib/Mumina`, and `libopus` is shipped beside the binary.
+  - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`.
 
 ---
 
 ## 10. Codebase Intelligence: Graphify vs. Alternatives
 
-Mumina uses **Graphify** as its primary repository-wide knowledge graph, complemented by Rust and TypeScript compiler tooling:
+Mumina uses **Graphify** as its primary repository-wide knowledge graph, complemented by Rust compiler tooling:
 
 - **Why Graphify fits Mumina well:**
-  - Supports **Rust (`--cargo` crate dependency graph + Tree-sitter AST) + TypeScript + Markdown docs** in one unified graph (`graphify-out/graph.json`).
+  - Supports **Rust (`--cargo` crate dependency graph + Tree-sitter AST) + Markdown docs** in one unified graph (`graphify-out/graph.json`).
   - Deterministic incremental updates (`graphify update .`) and Cargo crate-dependency extraction (`graphify extract . --code-only --cargo`) require **zero LLM calls**, and stay automatically fresh via git hooks (`graphify hook install`).
   - Gives AI agents fast blast-radius queries (`graphify affected`), architecture hubs (`graphify god-nodes`), and cross-doc-to-code lookups (`graphify query`) while drastically lowering token burn across sessions.
 - **Where Graphify is NOT enough (and what covers the gap):**
-  - Tree-sitter AST parsing does not resolve Rust trait dispatch, proc-macros (`#[tauri::command]`, `#[derive(Serialize)]`), or borrow-checker/type constraints.
-  - Therefore, **`cargo check` / `cargo clippy` / `cargo test`** and **`tsc --noEmit`** remain the mandatory source of truth for type/trait verification. (If an agent host supports MCP LSP servers like `serena` + `rust-analyzer`, it can optionally be used alongside Graphify for symbol-level refactoring, but is never required to work on this repo.)
+  - Tree-sitter AST parsing does not resolve Rust trait dispatch, proc-macros (`slint::include_modules!`, `#[derive(Serialize)]`), or borrow-checker/type constraints.
+  - Therefore, **`cargo check` / `cargo clippy` / `cargo test`** remain the mandatory source of truth for type/trait verification. (If an agent host supports MCP LSP servers like `serena` + `rust-analyzer`, it can optionally be used alongside Graphify for symbol-level refactoring, but is never required to work on this repo.)
 
 ---
 
@@ -394,14 +396,15 @@ Mumina uses **Graphify** as its primary repository-wide knowledge graph, complem
 
 Every milestone must end in a **working, testable build**—never accumulate half-built layers.
 
-1. **Milestone 0 — Repo & Toolchain Boot:** Cargo workspace crates compile, Tauri v2 desktop window opens with Win7 Aero shell (zero animations), CI/local verify script passes, Graphify graph builds.
+1. **Milestone 0 — Repo & Toolchain Boot:** Cargo workspace crates compile, desktop window opens with Win7 Aero shell (zero animations; originally Tauri v2, now Slint), CI/local verify script passes, Graphify graph builds.
 2. **Milestone 1 — Headless Voice Loop:** `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, `mumina-audio` (Opus + `BypassDenoiser`), and `mumina-client-core` pass an automated two-client loopback voice test over QUIC with TOFU + Mumble-style auth.
 3. **Milestone 2 — Desktop Voice MVP:** Win7 Aero UI connects to `mumina-server`, displays channel tree & speaking indicators, supports real mic/speaker I/O, PTT (Windows + Linux), VAD, and Basic Settings. Usable for real calls!
 4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
 5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
 6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
 8. **Post-roadmap — Bots & Watch Parties** (protocol v3, `docs/adr/0004-bots-and-watch-parties.md`, `docs/BOTS.md`): `mumina-bot` SDK + CLI (hear / speak / chat / host parties), server-side media-blind party clocks, monotonic-clock client sync with drift correction, floating watch-party window.
-7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero `<canvas>` viewer and source picker.
+7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero viewer and source picker.
 9. **Post-roadmap — Screen-share sound** (protocol v4, `docs/adr/0005-screen-share-audio.md`): Opus share audio on the video track, Windows process loopback excluding Mumina, Linux per-app PipeWire capture, per-presenter viewer volume.
 10. **Post-roadmap — Draw & Guess** (protocol v5, `docs/adr/0007-draw-and-guess.md`): server-authoritative drawing/guessing game per channel with player-submitted custom words, deterministic shared canvas model, and a separate game window opened from chat.
 11. **Post-roadmap — Server & bot auto-updates** (`docs/adr/0008-server-and-bot-auto-updates.md`): signed `mumina-update` systemd timer for the Linux server and bot bundles with symlinked side-by-side releases, health-checked restarts and rollback; bots fetch a matching bundle as soon as the server's protocol is newer.
+12. **Post-roadmap — Native Slint desktop** (`docs/adr/0009-slint-desktop.md`): the Tauri v2 + React/WebView client is replaced by a native Slint client with the same features, Dark Aero look and zero animations. It packages itself (AppImage / NSIS) and updates itself without the Tauri toolchain.

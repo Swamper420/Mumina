@@ -1,0 +1,295 @@
+// Dark Aero widget kit, part 1: tooltips, text, LEDs, tags and buttons.
+
+import { Theme } from "theme.slint";
+
+// ---------------------------------------------------------------------------------------------
+// Tooltips: one window-level layer (see `TooltipLayer`), fed by any `TipArea` under the pointer.
+// ---------------------------------------------------------------------------------------------
+
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> pending;
+    in-out property <bool> shown;
+
+    public function show(t: string, px: length, py: length) {
+        root.text = t;
+        root.x = px;
+        root.y = py;
+        root.shown = false;
+        root.pending = true;
+    }
+
+    public function hide() {
+        root.pending = false;
+        root.shown = false;
+    }
+}
+
+/// A TouchArea that shows `tip` after a short hover.
+export component TipArea inherits TouchArea {
+    in property <string> tip;
+    changed has-hover => {
+        if self.has-hover && root.tip != "" {
+            Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+        } else {
+            Tip.hide();
+        }
+    }
+    changed pressed => {
+        if self.pressed {
+            Tip.hide();
+        }
+    }
+}
+
+export component TooltipLayer inherits Rectangle {
+    in property <length> window-width;
+    in property <length> window-height;
+    timer := Timer {
+        interval: 550ms;
+        running: Tip.pending && !Tip.shown;
+        triggered => {
+            Tip.shown = true;
+        }
+    }
+    if Tip.shown && Tip.text != "": Rectangle {
+        property <length> w: min(360px, tip-text.preferred-width + 14px);
+        x: max(2px, min(Tip.x, root.window-width - self.w - 4px));
+        y: Tip.y + self.height > root.window-height - 4px ? Tip.y - self.height - 30px : Tip.y;
+        width: self.w;
+        height: tip-text.preferred-height + 10px;
+        background: #1a1a1af8;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        border-radius: 3px;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #000000c0;
+        tip-text := Text {
+            x: 7px;
+            y: 5px;
+            width: parent.width - 14px;
+            text: Tip.text;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Basic primitives
+// ---------------------------------------------------------------------------------------------
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-size;
+    vertical-alignment: center;
+}
+
+export component Muted inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+// Fixed 9px lamp, vertically centred in whatever row it is laid out in.
+export component Led inherits Rectangle {
+    in property <color> tone: Theme.led-offline;
+    width: 9px;
+    min-height: 9px;
+    preferred-height: 9px;
+    Rectangle {
+        x: 0;
+        y: (parent.height - 9px) / 2;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: @radial-gradient(circle, root.tone.brighter(40%) 0%, root.tone 60%, root.tone.darker(40%) 100%);
+        border-width: 1px;
+        border-color: #000000a0;
+    }
+}
+
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.text-secondary;
+    in property <string> tip;
+    callback clicked();
+    in property <bool> clickable;
+    height: 15px;
+    width: tag-text.preferred-width + 8px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.55);
+    background: ta.has-hover && root.clickable ? root.tone.with-alpha(0.3) : root.tone.with-alpha(0.12);
+    tag-text := Text {
+        text: root.text;
+        color: root.tone;
+        font-size: 9px;
+        font-weight: 700;
+        font-family: Theme.font-mono;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Separator inherits Rectangle {
+    height: 1px;
+    background: Theme.border-subtle;
+}
+
+export component SectionHeader inherits Rectangle {
+    in property <string> title;
+    height: 24px;
+    background: Theme.section-header;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.title;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        @children
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------------------------
+
+export component AeroButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> active;
+    in property <bool> compact;
+    in property <string> tip;
+    callback clicked();
+
+    min-height: root.compact ? 20px : 24px;
+    max-height: root.compact ? 24px : 30px;
+    min-width: root.compact ? 20px : 24px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.border-subtle : ta.has-hover ? Theme.border-accent : Theme.border-dark;
+    background: !root.enabled ? Theme.btn-disabled
+        : ta.pressed ? Theme.btn-active
+        : root.active ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
+        : ta.has-hover ? Theme.btn-hover
+        : root.primary ? Theme.btn-primary
+        : Theme.btn;
+
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: Theme.inner-highlight;
+    }
+
+    HorizontalLayout {
+        padding-left: root.text == "" ? 3px : (root.compact ? 6px : 9px);
+        padding-right: root.text == "" ? 3px : (root.compact ? 6px : 9px);
+        spacing: 5px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: root.compact ? 11px : 13px;
+                height: root.compact ? 11px : 13px;
+                colorize: root.enabled ? (root.active && root.danger ? #ffb4aa : Theme.text) : Theme.text-muted;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: root.compact ? Theme.font-size-small : Theme.font-size;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// Flat caption-style icon button (title bar, toolbars).
+export component FlatIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> close-style;
+    in property <length> icon-size: 11px;
+    callback clicked();
+    width: 30px;
+    height: 22px;
+    background: !root.enabled ? transparent
+        : ta.pressed ? Theme.btn-active
+        : ta.has-hover ? (root.close-style ? Theme.close-hover : Theme.btn-hover)
+        : transparent;
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: root.enabled ? Theme.text : Theme.text-muted;
+    }
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// Text link-style button.
+export component LinkButton inherits Text {
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    color: !root.enabled ? Theme.text-muted : ta.has-hover ? Theme.text : Theme.text-accent;
+    font-size: Theme.font-size-small;
+    vertical-alignment: center;
+    ta := TipArea {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inputs
+// ---------------------------------------------------------------------------------------------

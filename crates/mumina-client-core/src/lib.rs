@@ -1,7 +1,7 @@
 //! Headless client engine for Mumina.
 //!
 //! All client state, settings persistence, identity management, audio control, and QUIC
-//! session orchestration live here so they can be integration-tested without Tauri/GUI.
+//! session orchestration live here so they can be integration-tested without a GUI.
 
 pub mod chat;
 pub mod clipboard;

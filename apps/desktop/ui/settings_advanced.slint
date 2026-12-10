@@ -1,0 +1,384 @@
+// Advanced Mode audio tabs: audio I/O buffers, DPDFNet, VAD & PTT, Opus.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, FieldRow, GroupBox, Meter, Muted } from "widgets.slint";
+import { SettingsState, NumberRow } from "settings_state.slint";
+import { MicTest } from "settings_basic.slint";
+
+export component AudioIoTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Audio I/O";
+        FieldRow {
+            label: "Preferred sample rate";
+            AeroComboBox {
+                model: ["48000 Hz (Native Opus / DPDFNet)", "44100 Hz (Resampled)"];
+                current-index: SettingsState.draft.sample-rate;
+                selected(i) => {
+                    SettingsState.draft.sample-rate = i;
+                }
+            }
+        }
+        NumberRow {
+            label: "Audio buffer";
+            value: SettingsState.draft.audio-buffer-ms;
+            minimum: 5;
+            maximum: 60;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.audio-buffer-ms = v;
+            }
+        }
+        NumberRow {
+            label: "High-pass filter";
+            value: SettingsState.draft.high-pass-hz;
+            minimum: 0;
+            maximum: 300;
+            step: 5;
+            unit: "Hz";
+            changed(v) => {
+                SettingsState.draft.high-pass-hz = v;
+            }
+        }
+        AeroCheckBox {
+            text: "WASAPI exclusive mode (Windows)";
+            checked: SettingsState.draft.wasapi-exclusive;
+            toggled(v) => {
+                SettingsState.draft.wasapi-exclusive = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Soft limiter on the output mix";
+            checked: SettingsState.draft.soft-limiter;
+            toggled(v) => {
+                SettingsState.draft.soft-limiter = v;
+            }
+        }
+        NumberRow {
+            label: "Normalization target";
+            value: SettingsState.draft.norm-target;
+            minimum: -30;
+            maximum: -12;
+            unit: "dBFS";
+            changed(v) => {
+                SettingsState.draft.norm-target = v;
+            }
+        }
+        NumberRow {
+            label: "Normalization max boost";
+            value: SettingsState.draft.norm-max-boost;
+            minimum: 0;
+            maximum: 30;
+            unit: "dB";
+            changed(v) => {
+                SettingsState.draft.norm-max-boost = v;
+            }
+        }
+    }
+}
+
+export component DpdfnetTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "DPDFNet Noise Cancellation";
+        FieldRow {
+            label: "Denoiser backend";
+            AeroComboBox {
+                model: ["DPDFNet (fast-dpdfnet / ONNX)", "Bypass (Raw Microphone)"];
+                current-index: SettingsState.draft.denoiser-backend;
+                selected(i) => {
+                    SettingsState.draft.denoiser-backend = i;
+                }
+            }
+        }
+        FieldRow {
+            label: "Model";
+            AeroComboBox {
+                model: SettingsState.dpdfnet-models;
+                current-index: SettingsState.draft.dpdfnet-model;
+                selected(i) => {
+                    SettingsState.draft.dpdfnet-model = i;
+                }
+            }
+        }
+        NumberRow {
+            label: "Attenuation limit";
+            value: SettingsState.draft.attenuation-limit;
+            minimum: 6;
+            maximum: 100;
+            unit: "dB";
+            changed(v) => {
+                SettingsState.draft.attenuation-limit = v;
+            }
+        }
+        NumberRow {
+            label: "Wet mix";
+            value: SettingsState.draft.wet-mix;
+            minimum: 0;
+            maximum: 100;
+            unit: "%";
+            changed(v) => {
+                SettingsState.draft.wet-mix = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Automatically install verified model weights";
+            checked: SettingsState.draft.auto-install-models;
+            toggled(v) => {
+                SettingsState.draft.auto-install-models = v;
+            }
+        }
+        Muted {
+            text: SettingsState.denoiser-status + (SettingsState.model-install-status != "" ? "\n" + SettingsState.model-install-status : "");
+        }
+    }
+    GroupBox {
+        title: "Installed Models (SHA-256 verified)";
+        for m in SettingsState.models: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: m.label + (m.selected ? "  (selected)" : "");
+                color: Theme.text;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                width: 220px;
+                overflow: elide;
+            }
+            Text {
+                text: m.status;
+                color: m.installed ? Theme.led-online : Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if !m.installed: AeroButton {
+                compact: true;
+                text: "Download";
+                enabled: !SettingsState.busy;
+                icon: @image-url("icons/download.svg");
+                clicked => {
+                    SettingsState.download-model(m.id);
+                }
+            }
+            if m.installed: AeroButton {
+                compact: true;
+                text: "Delete";
+                enabled: !SettingsState.busy;
+                clicked => {
+                    SettingsState.delete-model(m.id);
+                }
+            }
+        }
+    }
+    MicTest { }
+}
+
+export component VadTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Voice Activity Detection";
+        NumberRow {
+            label: "Open threshold";
+            value: SettingsState.draft.vad-open;
+            minimum: -80;
+            maximum: 0;
+            unit: "dBFS";
+            changed(v) => {
+                SettingsState.draft.vad-open = v;
+                SettingsState.draft.vad-sensitivity = v;
+                if SettingsState.draft.vad-close > v {
+                    SettingsState.draft.vad-close = v;
+                }
+            }
+        }
+        NumberRow {
+            label: "Close threshold";
+            value: SettingsState.draft.vad-close;
+            minimum: -80;
+            maximum: 0;
+            unit: "dBFS";
+            changed(v) => {
+                SettingsState.draft.vad-close = min(v, SettingsState.draft.vad-open);
+            }
+        }
+        NumberRow {
+            label: "Hold";
+            value: SettingsState.draft.vad-hold;
+            minimum: 0;
+            maximum: 2000;
+            step: 10;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.vad-hold = v;
+            }
+        }
+        NumberRow {
+            label: "Release ramp";
+            value: SettingsState.draft.vad-release;
+            minimum: 0;
+            maximum: 500;
+            step: 5;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.vad-release = v;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                text: SettingsState.calib-phase == 0 || SettingsState.calib-phase == 3 ? "Calibrate VAD..." : "Cancel";
+                enabled: !SettingsState.mic-test-locked;
+                tip: "Measure your room noise and your voice, then suggest open/close thresholds";
+                clicked => {
+                    if SettingsState.calib-phase == 0 || SettingsState.calib-phase == 3 {
+                        SettingsState.start-calibration();
+                    } else {
+                        SettingsState.cancel-calibration();
+                    }
+                }
+            }
+            if SettingsState.calib-phase == 3: AeroButton {
+                text: "Apply Suggestion";
+                primary: true;
+                clicked => {
+                    SettingsState.apply-calibration();
+                }
+            }
+            Text {
+                text: SettingsState.calib-text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        if SettingsState.calib-phase == 1 || SettingsState.calib-phase == 2: Meter {
+            level: SettingsState.calib-progress;
+        }
+    }
+    GroupBox {
+        title: "Push-to-Talk";
+        NumberRow {
+            label: "PTT release delay";
+            value: SettingsState.draft.ptt-release-delay;
+            minimum: 0;
+            maximum: 1000;
+            step: 10;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.ptt-release-delay = v;
+            }
+        }
+        FieldRow {
+            label: "Linux hotkey backend";
+            AeroComboBox {
+                model: ["Auto-detect (Wayland Portal / X11)", "xdg-desktop-portal GlobalShortcuts", "X11 (XInput2)", "evdev (requires input group)"];
+                current-index: SettingsState.draft.linux-hotkey-mode;
+                selected(i) => {
+                    SettingsState.draft.linux-hotkey-mode = i;
+                }
+            }
+        }
+        if SettingsState.hotkey-status != "": Muted {
+            text: SettingsState.hotkey-status;
+        }
+    }
+    MicTest { }
+}
+
+export component OpusTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Opus Encoder";
+        FieldRow {
+            label: "Frame duration";
+            AeroComboBox {
+                model: ["10 ms (Lowest latency)", "20 ms (Default balanced)", "40 ms (Lossy links)"];
+                current-index: SettingsState.draft.opus-frame;
+                selected(i) => {
+                    SettingsState.draft.opus-frame = i;
+                }
+            }
+        }
+        NumberRow {
+            label: "Bitrate";
+            value: SettingsState.draft.opus-bitrate;
+            minimum: 16;
+            maximum: 128;
+            step: 4;
+            unit: "kbps";
+            changed(v) => {
+                SettingsState.draft.opus-bitrate = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Variable bitrate (VBR)";
+            checked: SettingsState.draft.opus-vbr;
+            toggled(v) => {
+                SettingsState.draft.opus-vbr = v;
+            }
+        }
+        AeroCheckBox {
+            text: "In-band forward error correction (FEC)";
+            checked: SettingsState.draft.opus-fec;
+            toggled(v) => {
+                SettingsState.draft.opus-fec = v;
+            }
+        }
+        NumberRow {
+            label: "Expected packet loss";
+            value: SettingsState.draft.opus-loss;
+            minimum: 0;
+            maximum: 50;
+            unit: "%";
+            changed(v) => {
+                SettingsState.draft.opus-loss = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Discontinuous transmission (DTX)";
+            checked: SettingsState.draft.opus-dtx;
+            toggled(v) => {
+                SettingsState.draft.opus-dtx = v;
+            }
+        }
+    }
+    GroupBox {
+        title: "Jitter Buffer";
+        NumberRow {
+            label: "Minimum";
+            value: SettingsState.draft.jitter-min;
+            minimum: 0;
+            maximum: 200;
+            step: 5;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.jitter-min = v;
+            }
+        }
+        NumberRow {
+            label: "Target";
+            value: SettingsState.draft.jitter-target;
+            minimum: 10;
+            maximum: 300;
+            step: 5;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.jitter-target = v;
+            }
+        }
+        NumberRow {
+            label: "Maximum";
+            value: SettingsState.draft.jitter-max;
+            minimum: 20;
+            maximum: 1000;
+            step: 10;
+            unit: "ms";
+            changed(v) => {
+                SettingsState.draft.jitter-max = v;
+            }
+        }
+    }
+}

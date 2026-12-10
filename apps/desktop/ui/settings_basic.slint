@@ -1,0 +1,357 @@
+// Basic Mode settings tabs: General and Audio (with the mic self-test).
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, FieldRow, GroupBox, Label, Meter, Muted, Banner } from "widgets.slint";
+import { UpdateState } from "store.slint";
+import { SettingsState, NumberRow } from "settings_state.slint";
+
+export component GeneralTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Profile & Notifications";
+        FieldRow {
+            label: "Nickname";
+            tip: "Name other people see in channels and chat";
+            AeroLineEdit {
+                text: SettingsState.draft.nickname;
+                edited(t) => {
+                    SettingsState.draft.nickname = t;
+                }
+            }
+        }
+        AeroCheckBox {
+            text: "Desktop notifications for messages in other channels";
+            checked: SettingsState.draft.desktop-notifications;
+            toggled(v) => {
+                SettingsState.draft.desktop-notifications = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Sound cues (join/leave, mute)";
+            checked: SettingsState.draft.sound-cues;
+            toggled(v) => {
+                SettingsState.draft.sound-cues = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Advanced Mode (show DSP, DPDFNet, Opus, jitter, network, identity and diagnostics tabs)";
+            checked: SettingsState.draft.advanced-mode;
+            toggled(v) => {
+                SettingsState.draft.advanced-mode = v;
+            }
+        }
+    }
+    GroupBox {
+        title: "Updates";
+        AeroCheckBox {
+            text: "Check for signed updates on startup";
+            checked: SettingsState.draft.auto-check-updates;
+            toggled(v) => {
+                SettingsState.draft.auto-check-updates = v;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "Version v" + UpdateState.version + " · " + UpdateState.status;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            if UpdateState.available: AeroButton {
+                compact: true;
+                primary: true;
+                enabled: !UpdateState.installing;
+                text: UpdateState.installing ? "Installing..." : "Update to v" + UpdateState.available-version;
+                tip: "Download, verify the Minisign signature, disconnect cleanly, and restart";
+                clicked => {
+                    UpdateState.install();
+                }
+            }
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/refresh.svg");
+                text: UpdateState.checking ? "Checking..." : "Check Now";
+                enabled: !UpdateState.checking && !UpdateState.installing;
+                tip: "Check GitHub Releases for a newer signed client build now";
+                clicked => {
+                    UpdateState.check();
+                }
+            }
+        }
+    }
+    GroupBox {
+        title: "Saved Server Bookmarks";
+        if SettingsState.bookmarks.length == 0: Muted {
+            text: "No saved bookmarks.";
+        }
+        for bm in SettingsState.bookmarks: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: bm.label;
+                color: Theme.text;
+                font-weight: 700;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+            }
+            Text {
+                text: bm.address;
+                color: Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+            Text {
+                text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if bm.has-password: AeroButton {
+                compact: true;
+                text: "Forget Password";
+                tip: "Clear the saved server password from this bookmark";
+                clicked => {
+                    SettingsState.forget-password(bm.id);
+                }
+            }
+            if bm.pinned: AeroButton {
+                compact: true;
+                text: "Revoke Pin";
+                tip: "Remove the pinned TLS fingerprint so you are prompted again on next connect";
+                clicked => {
+                    SettingsState.revoke-pin(bm.id);
+                }
+            }
+            AeroButton {
+                compact: true;
+                text: "Remove";
+                tip: "Delete this server bookmark";
+                clicked => {
+                    SettingsState.remove-bookmark(bm.id);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroLineEdit {
+                width: 120px;
+                placeholder: "Label";
+                text <=> SettingsState.new-bm-label;
+            }
+            AeroLineEdit {
+                placeholder: "Host / IP";
+                mono: true;
+                text <=> SettingsState.new-bm-host;
+            }
+            AeroLineEdit {
+                width: 64px;
+                mono: true;
+                text <=> SettingsState.new-bm-port;
+                tip: "Server UDP port (default 7474)";
+            }
+            AeroButton {
+                text: "Add";
+                tip: "Add this server to your saved bookmarks";
+                clicked => {
+                    SettingsState.add-bookmark();
+                }
+            }
+        }
+    }
+}
+
+export component MicTest inherits GroupBox {
+    title: "Microphone Test";
+    HorizontalLayout {
+        spacing: 6px;
+        AeroButton {
+            text: SettingsState.loopback-active ? "Stop Test" : "Test Microphone (Loopback)";
+            active: SettingsState.loopback-active;
+            enabled: !SettingsState.mic-test-locked;
+            tip: SettingsState.mic-test-locked ? "Leave the voice channel to run the loopback self-test" : "Route your microphone through the full capture chain (DPDFNet included) back to your speakers";
+            clicked => {
+                SettingsState.toggle-loopback(!SettingsState.loopback-active);
+            }
+        }
+        Text {
+            text: SettingsState.mic-text;
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    FieldRow {
+        label: "Post-denoise level";
+        label-width: 120px;
+        Meter {
+            level: SettingsState.mic-level;
+            hot: SettingsState.mic-hot;
+            marker: SettingsState.draft.voice-mode == 1 ? (SettingsState.draft.vad-open + 70) / 70 : -1;
+        }
+    }
+    FieldRow {
+        label: "Raw mic level";
+        label-width: 120px;
+        Meter {
+            level: SettingsState.mic-pre-level;
+        }
+    }
+}
+
+export component AudioTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Devices & Volume";
+        FieldRow {
+            label: "Input device";
+            AeroComboBox {
+                model: SettingsState.input-devices;
+                current-index: SettingsState.draft.input-device;
+                selected(i) => {
+                    SettingsState.draft.input-device = i;
+                }
+            }
+            AeroButton {
+                icon: @image-url("icons/refresh.svg");
+                tip: "Re-scan audio devices";
+                clicked => {
+                    SettingsState.refresh-devices();
+                }
+            }
+        }
+        FieldRow {
+            label: "Output device";
+            AeroComboBox {
+                model: SettingsState.output-devices;
+                current-index: SettingsState.draft.output-device;
+                selected(i) => {
+                    SettingsState.draft.output-device = i;
+                }
+            }
+        }
+        NumberRow {
+            label: "Input volume";
+            value: SettingsState.draft.input-volume;
+            minimum: 0;
+            maximum: 200;
+            unit: "%";
+            changed(v) => {
+                SettingsState.draft.input-volume = v;
+            }
+        }
+        NumberRow {
+            label: "Output volume";
+            value: SettingsState.draft.output-volume;
+            minimum: 0;
+            maximum: 200;
+            unit: "%";
+            changed(v) => {
+                SettingsState.draft.output-volume = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Voice normalization (even out quiet and loud microphones)";
+            checked: SettingsState.draft.voice-normalization;
+            toggled(v) => {
+                SettingsState.draft.voice-normalization = v;
+            }
+        }
+        if SettingsState.audio-error != "": Banner {
+            text: SettingsState.audio-error;
+            tone: Theme.text-danger;
+            closable: false;
+        }
+    }
+    GroupBox {
+        title: "Transmission";
+        FieldRow {
+            label: "Voice mode";
+            AeroComboBox {
+                model: ["Push-to-Talk (PTT)", "Voice Activity (VAD)"];
+                current-index: SettingsState.draft.voice-mode;
+                selected(i) => {
+                    SettingsState.draft.voice-mode = i;
+                }
+            }
+        }
+        if SettingsState.draft.voice-mode == 0: FieldRow {
+            label: "Push-to-talk key";
+            tip: "Click Set Key, then press a key or mouse side button (Mouse4/Mouse5)";
+            AeroLineEdit {
+                mono: true;
+                text: SettingsState.draft.ptt-hotkey;
+                edited(t) => {
+                    SettingsState.draft.ptt-hotkey = t;
+                }
+            }
+            hotkey-btn := AeroButton {
+                text: SettingsState.capturing-hotkey ? "Press a key..." : "Set Key";
+                active: SettingsState.capturing-hotkey;
+                clicked => {
+                    SettingsState.capturing-hotkey = !SettingsState.capturing-hotkey;
+                    if SettingsState.capturing-hotkey {
+                        capture.focus();
+                    }
+                }
+            }
+            capture := FocusScope {
+                width: 0px;
+                key-pressed(e) => {
+                    if SettingsState.capturing-hotkey {
+                        SettingsState.hotkey-captured(e.text);
+                        SettingsState.capturing-hotkey = false;
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+        if SettingsState.draft.voice-mode == 1: NumberRow {
+            label: "VAD sensitivity";
+            tip: "Transmit when your microphone is louder than this level";
+            value: SettingsState.draft.vad-open;
+            minimum: -65;
+            maximum: -10;
+            unit: "dBFS";
+            changed(v) => {
+                SettingsState.draft.vad-open = v;
+                SettingsState.draft.vad-sensitivity = v;
+                if SettingsState.draft.vad-close > v {
+                    SettingsState.draft.vad-close = v;
+                }
+            }
+        }
+        if SettingsState.hotkey-status != "": Muted {
+            text: SettingsState.hotkey-status;
+        }
+    }
+    GroupBox {
+        title: "Noise Cancellation";
+        AeroCheckBox {
+            text: "DPDFNet neural noise suppression";
+            checked: SettingsState.draft.noise-suppression;
+            toggled(v) => {
+                SettingsState.draft.noise-suppression = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Automatically install verified model weights";
+            checked: SettingsState.draft.auto-install-models;
+            toggled(v) => {
+                SettingsState.draft.auto-install-models = v;
+            }
+        }
+        Muted {
+            text: SettingsState.denoiser-status + (SettingsState.model-install-status != "" ? "\n" + SettingsState.model-install-status : "");
+        }
+    }
+    MicTest { }
+}

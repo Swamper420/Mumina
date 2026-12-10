@@ -1,0 +1,676 @@
+//! Deterministic Draw & Guess canvas: the `DrawCanvas` action rules of `mumina-protocol`
+//! (mirrored exactly) plus an anti-aliased software rasterizer.
+//!
+//! This is a line-for-line port of the former TypeScript surface, keeping its f64 arithmetic
+//! and JavaScript rounding (`Math.round` = round half up), so flood fills, undo and late-join
+//! replays produce identical pixels on every client.
+//!
+//! Strokes are smoothed with midpoint quadratic curves: piece `i` runs from
+//! `mid(P[i-2], P[i-1])` to `mid(P[i-1], P[i])` through control `P[i-1]`, so a stroke can be
+//! rendered incrementally as points stream in.
+
+use std::collections::BTreeMap;
+
+use mumina_protocol::{
+    DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_SUBPIXEL, DrawOp, MAX_BRUSH_DIAMETER_PX,
+    MAX_CANVAS_POINTS, MAX_POINTS_PER_OP,
+};
+
+pub const W: usize = DRAW_CANVAS_WIDTH as usize;
+pub const H: usize = DRAW_CANVAS_HEIGHT as usize;
+pub const SUB: f64 = DRAW_SUBPIXEL as f64;
+pub const WHITE: u32 = 0x00FF_FFFF;
+
+/// Fill tolerance: max per-channel difference from the seed colour.
+const FILL_TOLERANCE: i32 = 72;
+/// Keep a raster checkpoint before every Nth action (fast undo).
+const CHECKPOINT_EVERY: usize = 12;
+const MAX_CHECKPOINTS: usize = 10;
+
+#[derive(Debug, Clone)]
+enum Action {
+    Stroke { color: u32, points: Vec<u16> },
+    Fill { x: u16, y: u16, color: u32 },
+    Clear,
+}
+
+impl Action {
+    fn point_count(&self) -> usize {
+        match self {
+            Self::Stroke { points, .. } => points.len() / 3,
+            _ => 0,
+        }
+    }
+}
+
+/// JavaScript `Math.round`: halves round towards +infinity.
+fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+fn clamp_u8(v: f64) -> u8 {
+    v.clamp(0.0, 255.0) as u8
+}
+
+/// Same clamping as `DrawOp::sanitized`. `None` for an empty op.
+#[must_use]
+pub fn sanitize_op(op: DrawOp) -> Option<DrawOp> {
+    op.sanitized()
+}
+
+#[derive(Clone, Copy)]
+struct Rect {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+pub struct DrawingSurface {
+    /// RGBA pixels, always opaque.
+    px: Vec<u8>,
+    cover: Vec<u8>,
+    cover_box: Option<Rect>,
+    region: Vec<u8>,
+    stack: Vec<usize>,
+    actions: Vec<Action>,
+    redo: Vec<Action>,
+    stroke_open: bool,
+    points: usize,
+    checkpoints: BTreeMap<usize, Vec<u8>>,
+    dirty: bool,
+}
+
+impl Default for DrawingSurface {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DrawingSurface {
+    #[must_use]
+    pub fn new() -> Self {
+        let mut s = Self {
+            px: vec![255; W * H * 4],
+            cover: vec![0; W * H],
+            cover_box: None,
+            region: vec![0; W * H],
+            stack: Vec::with_capacity(4096),
+            actions: Vec::new(),
+            redo: Vec::new(),
+            stroke_open: false,
+            points: 0,
+            checkpoints: BTreeMap::new(),
+            dirty: true,
+        };
+        s.wipe();
+        s
+    }
+
+    #[must_use]
+    pub fn pixels(&self) -> &[u8] {
+        &self.px
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn point_count(&self) -> usize {
+        self.points
+    }
+
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Whether pixels changed since the last call.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    pub fn reset(&mut self) {
+        self.actions.clear();
+        self.redo.clear();
+        self.stroke_open = false;
+        self.points = 0;
+        self.checkpoints.clear();
+        self.cover.fill(0);
+        self.cover_box = None;
+        self.wipe();
+    }
+
+    /// Rebuild from a replay op list (`DrawCanvas::replay_ops`).
+    pub fn load(&mut self, ops: &[DrawOp]) {
+        self.reset();
+        for op in ops {
+            self.apply(op.clone());
+        }
+    }
+
+    /// `0xRRGGBB` at a whole pixel.
+    #[must_use]
+    pub fn color_at(&self, x: f64, y: f64) -> u32 {
+        let xi = (x.floor() as i64).clamp(0, W as i64 - 1) as usize;
+        let yi = (y.floor() as i64).clamp(0, H as i64 - 1) as usize;
+        let i = (yi * W + xi) * 4;
+        (u32::from(self.px[i]) << 16) | (u32::from(self.px[i + 1]) << 8) | u32::from(self.px[i + 2])
+    }
+
+    fn redo_points(&self) -> usize {
+        self.redo.iter().map(Action::point_count).sum()
+    }
+
+    /// Apply one op with exactly the server's `DrawCanvas::apply` rules. Returns `false` when
+    /// the op is refused (canvas full / nothing to act on).
+    pub fn apply(&mut self, op: DrawOp) -> bool {
+        match op {
+            DrawOp::Stroke { .. } | DrawOp::Fill { .. } => {
+                let is_stroke = matches!(op, DrawOp::Stroke { .. });
+                let added = match &op {
+                    DrawOp::Stroke { points, .. } => points.len() / 3,
+                    _ => 0,
+                };
+                let redo_points = self.redo_points();
+                if self.points - redo_points + added > MAX_CANVAS_POINTS {
+                    self.stroke_open = false;
+                    return false;
+                }
+                self.points -= redo_points;
+                self.redo.clear();
+                let action = match op {
+                    DrawOp::Stroke { color, points } => Action::Stroke { color, points },
+                    DrawOp::Fill { x, y, color } => Action::Fill { x, y, color },
+                    _ => unreachable!("matched above"),
+                };
+                self.push(action);
+                self.points += added;
+                self.stroke_open = is_stroke;
+                let idx = self.actions.len() - 1;
+                if is_stroke {
+                    self.reset_cover();
+                    let n = self.actions[idx].point_count();
+                    self.render_stroke_range(idx, 0, n);
+                } else {
+                    self.render_action(idx);
+                }
+                true
+            }
+            DrawOp::Extend { points } => {
+                let Some(Action::Stroke { .. }) = self.actions.last() else {
+                    return false;
+                };
+                if !self.stroke_open {
+                    return false;
+                }
+                let added = points.len() / 3;
+                if self.points + added > MAX_CANVAS_POINTS {
+                    return false;
+                }
+                let idx = self.actions.len() - 1;
+                let from = self.actions[idx].point_count();
+                if let Action::Stroke {
+                    points: existing, ..
+                } = &mut self.actions[idx]
+                {
+                    existing.extend_from_slice(&points);
+                }
+                self.points += added;
+                self.render_stroke_range(idx, from, from + added);
+                true
+            }
+            DrawOp::Clear => {
+                if matches!(self.actions.last(), None | Some(Action::Clear)) {
+                    return false;
+                }
+                self.points -= self.redo_points();
+                self.redo.clear();
+                self.push(Action::Clear);
+                self.stroke_open = false;
+                self.wipe();
+                true
+            }
+            DrawOp::Undo => {
+                let Some(action) = self.actions.pop() else {
+                    return false;
+                };
+                self.redo.push(action);
+                self.stroke_open = false;
+                let len = self.actions.len();
+                self.checkpoints.retain(|k, _| *k <= len);
+                self.rebuild();
+                true
+            }
+            DrawOp::Redo => {
+                let Some(action) = self.redo.pop() else {
+                    return false;
+                };
+                self.push(action);
+                self.stroke_open = false;
+                let idx = self.actions.len() - 1;
+                self.render_action(idx);
+                true
+            }
+        }
+    }
+
+    fn push(&mut self, action: Action) {
+        let n = self.actions.len();
+        if n > 0 && n.is_multiple_of(CHECKPOINT_EVERY) && !self.checkpoints.contains_key(&n) {
+            self.checkpoints.insert(n, self.px.clone());
+            while self.checkpoints.len() > MAX_CHECKPOINTS {
+                let first = *self.checkpoints.keys().next().expect("non-empty");
+                self.checkpoints.remove(&first);
+            }
+        }
+        self.actions.push(action);
+    }
+
+    fn rebuild(&mut self) {
+        let mut start = 0;
+        for i in (0..self.actions.len()).rev() {
+            if matches!(self.actions[i], Action::Clear) {
+                start = i + 1;
+                break;
+            }
+        }
+        let best = self
+            .checkpoints
+            .keys()
+            .copied()
+            .filter(|k| *k >= start && *k <= self.actions.len())
+            .max();
+        if let Some(best) = best {
+            self.px.copy_from_slice(&self.checkpoints[&best]);
+            start = best;
+        } else {
+            self.wipe();
+        }
+        for i in start..self.actions.len() {
+            self.render_action(i);
+        }
+        self.dirty = true;
+    }
+
+    fn render_action(&mut self, idx: usize) {
+        match self.actions[idx] {
+            Action::Stroke { .. } => {
+                self.reset_cover();
+                let n = self.actions[idx].point_count();
+                self.render_stroke_range(idx, 0, n);
+            }
+            Action::Fill { x, y, color } => self.flood_fill(usize::from(x), usize::from(y), color),
+            Action::Clear => self.wipe(),
+        }
+    }
+
+    fn wipe(&mut self) {
+        self.px.fill(255);
+        self.dirty = true;
+    }
+
+    fn reset_cover(&mut self) {
+        if let Some(b) = self.cover_box.take() {
+            for y in b.y0..b.y1 {
+                self.cover[y * W + b.x0..y * W + b.x1].fill(0);
+            }
+        }
+    }
+
+    fn render_stroke_range(&mut self, idx: usize, from: usize, to: usize) {
+        let (color, p) = match &self.actions[idx] {
+            Action::Stroke { color, points } => (*color, points.clone()),
+            _ => return,
+        };
+        let r = |k: usize| f64::from(p[k * 3 + 2]) / (2.0 * SUB);
+        let x = |k: usize| f64::from(p[k * 3]) / SUB;
+        let y = |k: usize| f64::from(p[k * 3 + 1]) / SUB;
+        for i in from..to {
+            if i == 0 {
+                self.capsule(x(0), y(0), r(0), x(0), y(0), r(0), color);
+                continue;
+            }
+            let (sx, sy, sr) = if i == 1 {
+                (x(0), y(0), r(0))
+            } else {
+                (
+                    (x(i - 2) + x(i - 1)) / 2.0,
+                    (y(i - 2) + y(i - 1)) / 2.0,
+                    (r(i - 2) + r(i - 1)) / 2.0,
+                )
+            };
+            let (cx, cy) = (x(i - 1), y(i - 1));
+            let ex = (x(i - 1) + x(i)) / 2.0;
+            let ey = (y(i - 1) + y(i)) / 2.0;
+            let er = (r(i - 1) + r(i)) / 2.0;
+            self.quadratic([sx, sy, sr], [cx, cy], [ex, ey, er], color);
+        }
+    }
+
+    fn quadratic(&mut self, s: [f64; 3], c: [f64; 2], e: [f64; 3], color: u32) {
+        let [sx, sy, sr] = s;
+        let [cx, cy] = c;
+        let [ex, ey, er] = e;
+        let len = ((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy)).sqrt()
+            + ((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy)).sqrt();
+        let step = 1f64.max(4f64.min(sr.min(er) * 0.75));
+        let steps = 1f64.max((len / step).ceil()) as u64;
+        let (mut px, mut py, mut pr) = (sx, sy, sr);
+        for k in 1..=steps {
+            let t = k as f64 / steps as f64;
+            let u = 1.0 - t;
+            let qx = u * u * sx + 2.0 * u * t * cx + t * t * ex;
+            let qy = u * u * sy + 2.0 * u * t * cy + t * t * ey;
+            let qr = sr + (er - sr) * t;
+            self.capsule(px, py, pr, qx, qy, qr, color);
+            px = qx;
+            py = qy;
+            pr = qr;
+        }
+    }
+
+    /// Union-of-coverage anti-aliased capsule: a pixel only gets the coverage it gains over
+    /// what this stroke already gave it, so overlapping segments never darken edges.
+    #[allow(clippy::too_many_arguments)] // Justification: mirrors the reference rasterizer.
+    fn capsule(&mut self, ax: f64, ay: f64, ar: f64, bx: f64, by: f64, br: f64, color: u32) {
+        let pad = ar.max(br) + 1.0;
+        let x0 = 0f64.max((ax.min(bx) - pad).floor());
+        let y0 = 0f64.max((ay.min(by) - pad).floor());
+        let x1 = (W as f64).min((ax.max(bx) + pad).ceil() + 1.0);
+        let y1 = (H as f64).min((ay.max(by) + pad).ceil() + 1.0);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+        let dx = bx - ax;
+        let dy = by - ay;
+        let len2 = dx * dx + dy * dy;
+        let cr = f64::from((color >> 16) & 255);
+        let cg = f64::from((color >> 8) & 255);
+        let cb = f64::from(color & 255);
+        for y in y0..y1 {
+            let fy = y as f64 + 0.5 - ay;
+            let row = y * W;
+            for x in x0..x1 {
+                let fx = x as f64 + 0.5 - ax;
+                let mut t = if len2 > 0.0 {
+                    (fx * dx + fy * dy) / len2
+                } else {
+                    0.0
+                };
+                t = t.clamp(0.0, 1.0);
+                let ddx = fx - t * dx;
+                let ddy = fy - t * dy;
+                let radius = ar + (br - ar) * t;
+                let c = radius + 0.5 - (ddx * ddx + ddy * ddy).sqrt();
+                if c <= 0.0 {
+                    continue;
+                }
+                let cov: u8 = if c >= 1.0 {
+                    255
+                } else {
+                    js_round(c * 255.0) as u8
+                };
+                let ci = row + x;
+                let m = self.cover[ci];
+                if cov <= m {
+                    continue;
+                }
+                self.cover[ci] = cov;
+                let i = ci * 4;
+                if cov == 255 {
+                    self.px[i] = cr as u8;
+                    self.px[i + 1] = cg as u8;
+                    self.px[i + 2] = cb as u8;
+                } else {
+                    let f = f64::from(cov - m) / f64::from(255 - m);
+                    for (k, target) in [cr, cg, cb].into_iter().enumerate() {
+                        let cur = f64::from(self.px[i + k]);
+                        self.px[i + k] = clamp_u8(js_round(cur + (target - cur) * f));
+                    }
+                }
+            }
+        }
+        self.cover_box = Some(match self.cover_box {
+            None => Rect { x0, y0, x1, y1 },
+            Some(b) => Rect {
+                x0: b.x0.min(x0),
+                y0: b.y0.min(y0),
+                x1: b.x1.max(x1),
+                y1: b.y1.max(y1),
+            },
+        });
+        self.dirty = true;
+    }
+
+    fn diff(&self, i: usize, seed: [u8; 3]) -> i32 {
+        let j = i * 4;
+        (i32::from(self.px[j]) - i32::from(seed[0]))
+            .abs()
+            .max((i32::from(self.px[j + 1]) - i32::from(seed[1])).abs())
+            .max((i32::from(self.px[j + 2]) - i32::from(seed[2])).abs())
+    }
+
+    /// Scanline flood fill within `FILL_TOLERANCE` of the seed colour, then a one-pixel
+    /// anti-aliased fringe.
+    fn flood_fill(&mut self, sx: usize, sy: usize, color: u32) {
+        let seed = sy * W + sx;
+        let s4 = seed * 4;
+        let sc = [self.px[s4], self.px[s4 + 1], self.px[s4 + 2]];
+        let fc = [
+            ((color >> 16) & 255) as u8,
+            ((color >> 8) & 255) as u8,
+            (color & 255) as u8,
+        ];
+        if sc == fc {
+            return;
+        }
+        self.region.fill(0);
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (sx, sx, sy, sy);
+        self.stack.clear();
+        self.stack.push(seed);
+        let stack_cap = W * H * 2;
+        while let Some(idx) = self.stack.pop() {
+            if self.region[idx] != 0 {
+                continue;
+            }
+            let y = idx / W;
+            let row = y * W;
+            let mut l = idx - row;
+            let mut r = l;
+            while l > 0
+                && self.region[row + l - 1] == 0
+                && self.diff(row + l - 1, sc) <= FILL_TOLERANCE
+            {
+                l -= 1;
+            }
+            while r < W - 1
+                && self.region[row + r + 1] == 0
+                && self.diff(row + r + 1, sc) <= FILL_TOLERANCE
+            {
+                r += 1;
+            }
+            self.region[row + l..=row + r].fill(1);
+            min_x = min_x.min(l);
+            max_x = max_x.max(r);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            for ny in [y.wrapping_sub(1), y + 1] {
+                if ny >= H {
+                    continue;
+                }
+                let nrow = ny * W;
+                let mut in_run = false;
+                for x in l..=r {
+                    let n = nrow + x;
+                    let ok = self.region[n] == 0 && self.diff(n, sc) <= FILL_TOLERANCE;
+                    if ok && !in_run && self.stack.len() < stack_cap {
+                        self.stack.push(n);
+                    }
+                    in_run = ok;
+                }
+            }
+        }
+        // Fringe first (reads unfilled colours), then the region itself.
+        let x0 = min_x.saturating_sub(1);
+        let x1 = (W - 1).min(max_x + 1);
+        let y0 = min_y.saturating_sub(1);
+        let y1 = (H - 1).min(max_y + 1);
+        let mut fringe: Vec<(usize, f64)> = Vec::new();
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y * W + x;
+                if self.region[i] != 0 {
+                    continue;
+                }
+                let (from_x, from_y): (i64, i64) = if x > 0 && self.region[i - 1] != 0 {
+                    (-1, 0)
+                } else if x < W - 1 && self.region[i + 1] != 0 {
+                    (1, 0)
+                } else if y > 0 && self.region[i - W] != 0 {
+                    (0, -1)
+                } else if y < H - 1 && self.region[i + W] != 0 {
+                    (0, 1)
+                } else {
+                    continue;
+                };
+                let fx = x as i64 - from_x;
+                let fy = y as i64 - from_y;
+                let here = self.diff(i, sc);
+                let far = if fx >= 0 && fx < W as i64 && fy >= 0 && fy < H as i64 {
+                    self.diff(fy as usize * W + fx as usize, sc)
+                } else {
+                    here
+                };
+                let denom = here.max(far).max(1);
+                let seed_share = 1.0 - f64::from(here) / f64::from(denom);
+                if seed_share > 0.0 {
+                    fringe.push((i, js_round(seed_share * 255.0)));
+                }
+            }
+        }
+        for (i, w) in fringe {
+            let j = i * 4;
+            let w = w / 255.0;
+            for k in 0..3 {
+                let delta = f64::from(fc[k]) - f64::from(sc[k]);
+                self.px[j + k] = clamp_u8(js_round(f64::from(self.px[j + k]) + delta * w));
+            }
+        }
+        for y in min_y..=max_y {
+            let row = y * W;
+            for x in min_x..=max_x {
+                if self.region[row + x] != 0 {
+                    let j = (row + x) * 4;
+                    self.px[j..j + 3].copy_from_slice(&fc);
+                    self.px[j + 3] = 255;
+                }
+            }
+        }
+        self.dirty = true;
+    }
+}
+
+/// Quantize canvas pixels to protocol sub-pixel units.
+#[must_use]
+pub fn q(v: f64) -> u16 {
+    js_round(v * SUB).clamp(0.0, f64::from(u16::MAX)) as u16
+}
+
+/// Largest brush diameter in pixels.
+pub const MAX_DIAMETER_PX: u16 = MAX_BRUSH_DIAMETER_PX;
+/// Most points one op may carry.
+pub const MAX_OP_POINTS: usize = MAX_POINTS_PER_OP;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mumina_protocol::DrawCanvas;
+
+    fn stroke(color: u32, pts: &[(f64, f64, f64)]) -> DrawOp {
+        DrawOp::Stroke {
+            color,
+            points: pts
+                .iter()
+                .flat_map(|&(x, y, d)| [q(x), q(y), q(d)])
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn strokes_fill_and_undo_follow_protocol_rules() {
+        let mut s = DrawingSurface::new();
+        let mut reference = DrawCanvas::new();
+        let ops = vec![
+            stroke(
+                0x000000,
+                &[
+                    (100.0, 100.0, 6.0),
+                    (300.0, 100.0, 6.0),
+                    (300.0, 100.0, 6.0),
+                ],
+            ),
+            DrawOp::Extend {
+                points: vec![q(300.0), q(300.0), q(6.0), q(300.0), q(300.0), q(6.0)],
+            },
+            DrawOp::Fill {
+                x: 10,
+                y: 10,
+                color: 0xff0000,
+            },
+            DrawOp::Undo,
+            DrawOp::Redo,
+            DrawOp::Clear,
+            DrawOp::Clear, // refused: already clear
+            DrawOp::Undo,
+        ];
+        for op in ops {
+            let a = s.apply(op.clone());
+            let b = reference.apply(op).is_ok();
+            assert_eq!(a, b);
+        }
+        assert_eq!(s.point_count(), reference.point_count());
+        // After undoing the clear, the red fill is visible again in the corner.
+        assert_eq!(s.color_at(10.0, 10.0), 0xff0000);
+        // The stroke itself stays black.
+        assert_eq!(s.color_at(200.0, 100.0), 0x000000);
+    }
+
+    #[test]
+    fn replay_reproduces_identical_pixels() {
+        let mut a = DrawingSurface::new();
+        let mut canvas = DrawCanvas::new();
+        let ops = vec![
+            stroke(
+                0x00ff00,
+                &[(50.0, 50.0, 20.0), (400.0, 380.0, 30.0), (800.0, 90.0, 4.0)],
+            ),
+            DrawOp::Fill {
+                x: 600,
+                y: 600,
+                color: 0x0000ff,
+            },
+            stroke(0xffffff, &[(10.0, 800.0, 60.0), (1190.0, 10.0, 60.0)]),
+            DrawOp::Undo,
+        ];
+        for op in ops {
+            a.apply(op.clone());
+            let _ = canvas.apply(op);
+        }
+        let mut b = DrawingSurface::new();
+        b.load(&canvas.replay_ops());
+        assert!(a.pixels() == b.pixels(), "replay must be pixel-identical");
+        assert!(a.can_redo() && b.can_redo());
+    }
+
+    #[test]
+    fn js_rounding_matches_math_round() {
+        assert_eq!(js_round(2.5), 3.0);
+        assert_eq!(js_round(-2.5), -2.0);
+        assert_eq!(js_round(0.49), 0.0);
+    }
+}

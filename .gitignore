@@ -2,12 +2,6 @@
 /target/
 **/*.rs.bk
 
-# Frontend / Tauri
-node_modules/
-apps/desktop/ui/dist/
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
-
 # Secrets, runtime data, certificates, databases
 *.key
 *.key.pem
@@ -43,8 +37,6 @@ Thumbs.db
 .idea/
 .vscode/
 
-# CI-fetched ONNX Runtime + DPDFNet model bundle inputs (never committed)
-apps/desktop/src-tauri/ort-runtime/
-apps/desktop/src-tauri/ort-bundle.conf.json
-apps/desktop/src-tauri/bundled-models/
-apps/desktop/src-tauri/ffmpeg-runtime/
+# Desktop packaging output (AppImage / NSIS installer, see apps/desktop/packaging/)
+/dist/
+*.AppImage

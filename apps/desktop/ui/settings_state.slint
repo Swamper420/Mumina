@@ -1,0 +1,154 @@
+// Settings view model shared by the dialog and its tabs: the typed draft (`SettingsData`,
+// mapped onto `ClientSettings` in src/settings_map.rs) and the `SettingsState` global.
+
+import { Theme } from "theme.slint";
+import { AeroSlider, FieldRow } from "widgets.slint";
+import { BookmarkRow, ModelRow } from "store.slint";
+
+export struct SettingsData {
+    nickname: string,
+    advanced-mode: bool,
+    input-device: int,
+    output-device: int,
+    input-volume: float,
+    output-volume: float,
+    voice-normalization: bool,
+    voice-mode: int,
+    ptt-hotkey: string,
+    vad-sensitivity: float,
+    noise-suppression: bool,
+    auto-install-models: bool,
+    auto-check-updates: bool,
+    desktop-notifications: bool,
+    sound-cues: bool,
+    sample-rate: int,
+    audio-buffer-ms: float,
+    wasapi-exclusive: bool,
+    high-pass-hz: float,
+    soft-limiter: bool,
+    norm-target: float,
+    norm-max-boost: float,
+    denoiser-backend: int,
+    dpdfnet-model: int,
+    attenuation-limit: float,
+    wet-mix: float,
+    vad-open: float,
+    vad-close: float,
+    vad-hold: float,
+    vad-release: float,
+    ptt-release-delay: float,
+    linux-hotkey-mode: int,
+    opus-frame: int,
+    opus-bitrate: float,
+    opus-vbr: bool,
+    opus-fec: bool,
+    opus-loss: float,
+    opus-dtx: bool,
+    jitter-min: float,
+    jitter-target: float,
+    jitter-max: float,
+    keepalive: float,
+    max-datagram: float,
+    reconnect-backoff: float,
+    telemetry-overlay: bool,
+    share-resolution: int,
+    share-fps: float,
+    share-jpeg-quality: float,
+    share-tile-delta: bool,
+    share-codec: int,
+    share-encoder: int,
+    share-forced-encoder: string,
+    share-bitrate: float,
+    share-abr: bool,
+    share-keyframe: float,
+    share-low-latency: bool,
+    share-audio: bool,
+    hw-decode: bool,
+    log-level: int,
+}
+
+export global SettingsState {
+    in-out property <bool> open;
+    in-out property <string> tab: "general";
+    in-out property <SettingsData> draft;
+    in property <[string]> input-devices;
+    in property <[string]> output-devices;
+    in property <[string]> dpdfnet-models;
+    in property <[string]> resolutions;
+    in property <[ModelRow]> models;
+    in property <[BookmarkRow]> bookmarks;
+    in property <string> identity-fingerprint;
+    in-out property <string> identity-export;
+    in-out property <string> identity-import;
+    in property <string> denoiser-status;
+    in property <string> model-install-status;
+    in property <string> hotkey-status;
+    in property <string> audio-error;
+    in property <string> codec-status;
+    in property <string> log-dir;
+    in property <string> diagnostics-result;
+    in property <bool> loopback-active;
+    in property <bool> loopback-playback;
+    in property <bool> mic-test-locked;
+    in property <float> mic-level;
+    in property <float> mic-pre-level;
+    in property <bool> mic-hot;
+    in property <string> mic-text;
+    in property <int> calib-phase;
+    in property <string> calib-text;
+    in property <float> calib-progress;
+    in property <bool> busy;
+    in-out property <string> error;
+    in-out property <string> new-bm-label;
+    in-out property <string> new-bm-host;
+    in-out property <string> new-bm-port: "7474";
+    in-out property <bool> capturing-hotkey;
+
+    callback save();
+    callback refresh-devices();
+    callback toggle-loopback(bool);
+    callback download-model(string);
+    callback delete-model(string);
+    callback export-identity();
+    callback import-identity();
+    callback forget-password(string);
+    callback revoke-pin(string);
+    callback remove-bookmark(string);
+    callback add-bookmark();
+    callback open-log-folder();
+    callback export-diagnostics();
+    callback start-calibration();
+    callback cancel-calibration();
+    callback apply-calibration();
+    callback hotkey-captured(string);
+    callback copy-text(string);
+}
+
+export component NumberRow inherits FieldRow {
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> step: 1;
+    in property <string> unit;
+    in property <int> decimals: 0;
+    callback changed(float);
+    AeroSlider {
+        value: root.value;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        tip: root.tip;
+        moved(v) => {
+            root.changed(v);
+        }
+    }
+    Text {
+        width: 76px;
+        text: (root.decimals == 0 ? round(root.value) : round(root.value * 10) / 10) + " " + root.unit;
+        color: Theme.text;
+        font-family: Theme.font-mono;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+    }
+}

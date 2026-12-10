@@ -1,0 +1,374 @@
+// Typed UI state shared between the Slint views and the Rust bridge (`src/bridge/*`).
+// Rust owns all state; these globals are just the view model it pushes and the intents
+// (callbacks) the views raise.
+
+export struct TreeRow {
+    // 0 = channel, 1 = peer, 2 = "In Lobby" header
+    kind: int,
+    channel-id: int,
+    name: string,
+    description: string,
+    joined: bool,
+    selected: bool,
+    count: int,
+    unread: int,
+    party: string,
+    game: bool,
+    session-id: int,
+    is-self: bool,
+    speaking: bool,
+    in-voice: bool,
+    self-muted: bool,
+    self-deafened: bool,
+    server-muted: bool,
+    is-admin: bool,
+    is-bot: bool,
+    local-muted: bool,
+    local-volume: int,
+    sharing: bool,
+    watching: bool,
+    fingerprint: string,
+}
+
+export struct ChatRow {
+    id: string,
+    author: string,
+    time: string,
+    body: string,
+    own: bool,
+    edited: bool,
+    deleted: bool,
+    bot: bool,
+    header: bool,
+    // 0 none, 1 image, 2 video, 3 audio, 4 other file
+    att-kind: int,
+    att-name: string,
+    att-size: string,
+    att-media-id: string,
+    att-warning: string,
+    thumb: image,
+    // 0 idle, 1 loading, 2 ready, 3 failed
+    thumb-state: int,
+    thumb-width: int,
+    thumb-height: int,
+    collapsed: bool,
+    hit: bool,
+    current-hit: bool,
+    // Draw & Guess invite card (channel id >= 0)
+    game-channel: int,
+}
+
+export struct ShareTile {
+    session-id: int,
+    title: string,
+    detail: string,
+    frame: image,
+    has-frame: bool,
+    local: bool,
+    audio-volume: int,
+    audio-muted: bool,
+}
+
+export struct BookmarkRow {
+    id: string,
+    label: string,
+    address: string,
+    pinned: bool,
+    has-password: bool,
+}
+
+export struct ModelRow {
+    id: string,
+    label: string,
+    status: string,
+    installed: bool,
+    selected: bool,
+}
+
+export struct DrawPlayerRow {
+    session-id: int,
+    nickname: string,
+    score: int,
+    guessed: bool,
+    drawing: bool,
+    host: bool,
+    is-self: bool,
+    words: int,
+}
+
+export struct DrawChatRow {
+    // 0 chat, 1 guess, 2 close, 3 correct, 4 insider, 5 system, 6 error
+    kind: int,
+    nickname: string,
+    text: string,
+}
+
+export global Store {
+    // --- Window ---
+    in property <bool> maximized;
+    in property <bool> focused: true;
+    in property <string> window-subtitle;
+    in-out property <length> sidebar-width: 256px;
+
+    // --- Connection ---
+    in property <bool> ready;
+    in property <bool> connected;
+    in property <bool> reconnecting;
+    in property <string> status-text: "Disconnected";
+    in property <string> status-tip;
+    in property <int> online-count;
+
+    // --- Channel tree ---
+    in property <[TreeRow]> tree;
+    in property <int> selected-channel: -1;
+    in property <string> selected-channel-name;
+    in property <string> selected-channel-desc;
+    in property <int> current-channel: -1;
+    in property <string> current-channel-name;
+
+    // --- Voice dock ---
+    in property <bool> self-muted;
+    in property <bool> self-deafened;
+    in property <bool> local-speaking;
+    in property <float> input-level;
+    in property <string> input-tip;
+    in property <string> voice-mode-text;
+    in property <string> voice-mode-tip;
+    in property <string> audio-error;
+    in property <bool> loopback-active;
+    in property <bool> local-sharing;
+
+    // --- Telemetry strip ---
+    in property <bool> show-telemetry;
+    in property <string> telemetry-text;
+
+    // --- Update banner ---
+    in property <bool> update-available;
+    in property <string> update-text;
+    in property <bool> update-installing;
+    in-out property <bool> update-dismissed;
+    in property <bool> server-requires-update;
+    in property <string> server-update-text;
+
+    // --- Errors / notices ---
+    in-out property <string> error-text;
+    in-out property <string> notice-text;
+
+    // --- Chat ---
+    in property <[ChatRow]> messages;
+    in property <bool> has-more;
+    in property <bool> loading-history;
+    in property <string> hotkey-warning;
+    in-out property <string> composer;
+    in-out property <int> editing-index: -1;
+    in property <string> attachment-name;
+    in property <string> attachment-warning;
+    in property <bool> uploading;
+    in property <string> upload-text;
+    in property <bool> can-watch-together;
+    in property <int> scroll-request;
+    in property <int> scroll-to-row: -1;
+    in-out property <bool> search-open;
+    in-out property <string> search-query;
+    in-out property <bool> search-filter;
+    in property <int> search-count;
+    in property <int> search-index;
+    in property <string> game-label;
+    in property <bool> game-here;
+    in property <bool> in-game;
+
+    // --- Screen share stage ---
+    in property <[ShareTile]> shares;
+    in property <bool> local-preview;
+    in property <string> share-notice;
+    in property <string> share-error;
+    in-out property <bool> stage-expanded;
+
+    // --- Window callbacks ---
+    callback drag-window();
+    callback start-resize(int);
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+    // (key text, pressed, auto-repeat, a text field has focus)
+    callback key-event(string, bool, bool, bool) -> bool;
+    callback mouse-button(int, bool);
+
+    // --- App intents ---
+    callback open-connect();
+    callback open-settings(string);
+    callback disconnect();
+    callback toggle-telemetry();
+    callback select-channel(int);
+    callback join-channel(int);
+    callback leave-voice();
+    callback toggle-mute();
+    callback toggle-deafen();
+    callback open-share-dialog();
+    callback stop-share();
+    callback toggle-local-preview();
+    callback watch(int, bool);
+    callback set-share-audio(int, int, bool);
+    callback request-keyframe(int);
+    callback open-channel-dialog(int, int);
+    callback open-peer-menu(int, length, length);
+    callback open-channel-menu(int, length, length);
+    callback install-update();
+    callback copy-text(string);
+
+    // --- Chat intents ---
+    callback send-message();
+    callback load-older();
+    callback load-all();
+    callback attach-file();
+    callback paste-attachment() -> bool;
+    callback clear-attachment();
+    callback start-edit(int);
+    callback cancel-edit();
+    callback delete-message(int);
+    callback open-attachment(int);
+    callback save-attachment(int);
+    callback toggle-collapse(int);
+    callback watch-together(int);
+    callback search-changed();
+    callback search-step(int);
+    callback open-game(int);
+    callback create-game();
+}
+
+export global ConnectState {
+    in-out property <bool> open;
+    in property <[BookmarkRow]> bookmarks;
+    in-out property <int> selected: -1;
+    in-out property <string> address;
+    in-out property <string> password;
+    in-out property <string> fingerprint;
+    in-out property <string> label;
+    in-out property <bool> save-bookmark: true;
+    in-out property <bool> remember-password: true;
+    in-out property <bool> show-more;
+    in property <bool> busy;
+    in-out property <string> error;
+    // 0 none, 1 first-use prompt, 2 mismatch
+    in property <int> tofu-kind;
+    in property <string> tofu-address;
+    in property <string> tofu-fingerprint;
+    in property <string> tofu-previous;
+
+    callback select-bookmark(int);
+    callback connect();
+    callback connect-bookmark(int);
+    callback accept-certificate();
+    callback reject-certificate();
+    callback cancel();
+}
+
+export global ChannelDialogState {
+    // 0 closed, 1 create, 2 edit, 3 delete
+    in-out property <int> mode;
+    in-out property <int> channel-id;
+    in-out property <string> name;
+    in-out property <string> description;
+    in property <bool> busy;
+    in-out property <string> error;
+    callback submit();
+}
+
+export global MenuState {
+    // 0 closed, 1 peer, 2 channel, 3 channel area
+    in-out property <int> kind;
+    in-out property <length> x;
+    in-out property <length> y;
+    in property <int> session-id;
+    in property <string> title;
+    in property <bool> is-self;
+    in-out property <float> volume;
+    in-out property <bool> local-muted;
+    in property <bool> sharing;
+    in property <bool> watching;
+    in property <string> fingerprint;
+    in property <int> channel-id;
+    in property <bool> channel-joined;
+    in property <bool> channel-default;
+    callback set-volume(float, bool);
+}
+
+export global ShareDialogState {
+    in-out property <bool> open;
+    in property <[string]> sources;
+    in-out property <int> source-index;
+    in property <bool> loading;
+    in property <bool> busy;
+    in-out property <string> error;
+    in-out property <bool> share-audio: true;
+    in property <bool> audio-supported;
+    in property <string> audio-note;
+    in property <[string]> audio-apps;
+    in-out property <int> audio-app-index;
+    in property <string> codec-text;
+    callback refresh();
+    callback start();
+}
+
+export global MediaState {
+    in-out property <bool> lightbox-open;
+    in property <image> lightbox-image;
+    in property <string> lightbox-title;
+    in property <bool> lightbox-loading;
+    in property <string> lightbox-error;
+    in-out property <bool> player-open;
+    in property <string> player-title;
+    in property <image> player-frame;
+    in property <bool> player-has-frame;
+    in property <bool> player-has-video;
+    in property <bool> player-playing;
+    in property <float> player-position;
+    in property <float> player-duration;
+    in property <string> player-time;
+    in-out property <float> player-volume: 100;
+    in property <string> player-error;
+    in property <bool> player-loading;
+    in property <bool> player-can-party;
+    callback close-lightbox();
+    callback save-lightbox();
+    callback play-pause();
+    callback seek(float);
+    callback set-volume(float);
+    callback close-player();
+    callback party-from-player();
+}
+
+export global PartyState {
+    in property <bool> active;
+    in property <bool> joined;
+    in property <string> title;
+    in property <string> host;
+    in property <bool> is-host;
+    in property <image> frame;
+    in property <bool> has-frame;
+    in property <bool> has-video;
+    in property <bool> playing;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> time;
+    in-out property <float> volume: 20;
+    in-out property <bool> large;
+    in property <string> error;
+    callback join();
+    callback leave();
+    callback play-pause();
+    callback seek(float);
+    callback stop();
+    callback set-volume(float);
+}
+
+export global UpdateState {
+    in property <string> version;
+    in property <string> status;
+    in property <bool> available;
+    in property <bool> checking;
+    in property <bool> installing;
+    in property <string> available-version;
+    callback check();
+    callback install();
+}

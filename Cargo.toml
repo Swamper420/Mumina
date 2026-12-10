@@ -10,7 +10,7 @@ members = [
     "crates/mumina-client-core",
     "crates/mumina-bot",
     "crates/mumina-update",
-    "apps/desktop/src-tauri",
+    "apps/desktop",
 ]
 
 [workspace.package]
@@ -83,7 +83,6 @@ clap = { version = "4", features = ["derive"] }
 directories = "5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
-# Tauri
-tauri = { version = "2", features = [] }
-tauri-build = { version = "2", features = [] }
-tauri-plugin-updater = "2"
+# Desktop UI (Slint)
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
+slint-build = "1.19"

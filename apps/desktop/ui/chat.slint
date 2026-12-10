@@ -1,0 +1,471 @@
+// Channel chat: virtualized history, inline image previews, attachment cards, fuzzy search,
+// edit/delete, and the composer with attachments.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, ListView, Muted, LinkButton } from "widgets.slint";
+import { Store } from "store.slint";
+import { MessageRow } from "chat_message.slint";
+
+component WelcomeCard inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 340px;
+                height: card.preferred-height;
+                background: Theme.glass-card;
+                border-width: 1px;
+                border-radius: 5px;
+                border-color: Theme.border-subtle;
+                card := VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Image {
+                            source: @image-url("icons/brand.svg");
+                            width: 28px;
+                            height: 28px;
+                        }
+                        Text {
+                            text: "Mumina";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Rustingly fast voicecoms.";
+                        color: Theme.text-secondary;
+                        horizontal-alignment: center;
+                        font-size: Theme.font-size;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        AeroButton {
+                            text: "Connect...";
+                            icon: @image-url("icons/connect.svg");
+                            primary: true;
+                            enabled: Store.ready;
+                            clicked => {
+                                Store.open-connect();
+                            }
+                        }
+                        AeroButton {
+                            text: "Audio Settings...";
+                            icon: @image-url("icons/settings.svg");
+                            enabled: Store.ready;
+                            clicked => {
+                                Store.open-settings("audio");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ChatPane inherits Rectangle {
+    background: Theme.glass-chat;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+
+    property <bool> stick: true;
+    property <int> soft-req: Store.scroll-request;
+    property <int> row-req: Store.scroll-to-row;
+    changed soft-req => {
+        if root.stick {
+            list.scroll-to-bottom();
+        }
+    }
+    // New rows, loaded previews and resizes keep a pinned list at the bottom.
+    property <length> list-content-height: list.content-height;
+    property <length> list-visible-height: list.visible-height;
+    changed list-content-height => {
+        if root.stick {
+            list.scroll-to-bottom();
+        }
+    }
+    changed list-visible-height => {
+        if root.stick {
+            list.scroll-to-bottom();
+        }
+    }
+    changed row-req => {
+        if root.row-req == -2 {
+            root.stick = true;
+            list.scroll-to-bottom();
+        } else if root.row-req >= 0 {
+            // Rows have different heights and the list is virtualized: aim proportionally.
+            root.stick = false;
+            let target = root.row-req / max(1, Store.messages.length) * list.content-height - list.visible-height / 2;
+            list.content-y = -clamp(target, 0px, max(0px, list.content-height - list.visible-height));
+        }
+    }
+
+    public function focus-composer() {
+        composer.focus-input();
+    }
+    // A chat text field has keyboard focus (printable push-to-talk keys type instead).
+    out property <bool> typing: composer.has-focus || Store.search-open;
+
+    WelcomeCard {
+        visible: !Store.connected;
+    }
+
+    Rectangle {
+      visible: Store.connected;
+      VerticalLayout {
+        // Header
+        Rectangle {
+            height: 30px;
+            background: Theme.toolbar;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 4px;
+                spacing: 6px;
+                Text {
+                    text: Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "No channel selected";
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: Store.selected-channel-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if Store.selected-channel >= 0: AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 22px;
+                    icon: @image-url("icons/game.svg");
+                    text: Store.game-label;
+                    tip: Store.in-game ? "Open the Draw & Guess window" : Store.game-here ? "Join the Draw & Guess game in this channel" : "Start a Draw & Guess game in this channel";
+                    clicked => {
+                        if Store.game-here || Store.in-game {
+                            Store.open-game(Store.selected-channel);
+                        } else {
+                            Store.create-game();
+                        }
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 22px;
+                    icon: @image-url("icons/search.svg");
+                    text: "Search";
+                    active: Store.search-open;
+                    tip: "Search this channel's messages (Ctrl+F)";
+                    clicked => {
+                        Store.search-open = !Store.search-open;
+                        if !Store.search-open {
+                            Store.search-query = "";
+                            Store.search-changed();
+                        }
+                    }
+                }
+            }
+        }
+        if Store.search-open: Rectangle {
+            height: 30px;
+            background: #101010;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            HorizontalLayout {
+                padding: 4px;
+                padding-left: 8px;
+                spacing: 6px;
+                search := AeroLineEdit {
+                    init => {
+                        self.focus-input();
+                    }
+                    placeholder: "Search messages, authors and file names (typos OK)";
+                    text <=> Store.search-query;
+                    edited => {
+                        Store.search-changed();
+                    }
+                    accepted => {
+                        Store.search-step(1);
+                    }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            Store.search-open = false;
+                            Store.search-query = "";
+                            Store.search-changed();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                Text {
+                    text: Store.search-query == "" ? "" : Store.search-count == 0 ? "No matches" : (Store.search-index + 1) + " / " + Store.search-count;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    width: 70px;
+                }
+                AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/chevron-up.svg");
+                    tip: "Previous match";
+                    enabled: Store.search-count > 0;
+                    clicked => {
+                        Store.search-step(-1);
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/chevron-down.svg");
+                    tip: "Next match";
+                    enabled: Store.search-count > 0;
+                    clicked => {
+                        Store.search-step(1);
+                    }
+                }
+                AeroCheckBox {
+                    width: 60px;
+                    text: "Filter";
+                    tip: "Show only matching messages";
+                    checked <=> Store.search-filter;
+                    toggled => {
+                        Store.search-changed();
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    text: "Full history";
+                    tip: "Load the whole channel history so search covers everything";
+                    enabled: Store.has-more && !Store.loading-history;
+                    clicked => {
+                        Store.load-all();
+                    }
+                }
+            }
+        }
+        if Store.hotkey-warning != "": Banner {
+            text: Store.hotkey-warning;
+            closable: false;
+            AeroButton {
+                compact: true;
+                text: "Audio Settings...";
+                y: 2px;
+                height: 20px;
+                clicked => {
+                    Store.open-settings("audio");
+                }
+            }
+        }
+        if Store.error-text != "": Banner {
+            text: Store.error-text;
+            tone: Theme.text-danger;
+            close => {
+                Store.error-text = "";
+            }
+        }
+        if Store.notice-text != "": Banner {
+            text: Store.notice-text;
+            tone: Theme.text-accent;
+            close => {
+                Store.notice-text = "";
+            }
+        }
+        if Store.has-more: Rectangle {
+            height: 24px;
+            background: #0c0c0c;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                LinkButton {
+                    text: Store.loading-history ? "Loading..." : "Load older messages";
+                    enabled: !Store.loading-history;
+                    clicked => {
+                        Store.load-older();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                width: parent.width;
+                height: parent.height;
+                scrolled => {
+                    root.stick = self.at-bottom;
+                }
+                for row[i] in Store.messages: MessageRow {
+                    data: row;
+                    index: i;
+                }
+            }
+            if Store.messages.length == 0 && Store.selected-channel >= 0: Muted {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: Store.loading-history ? "Loading messages..." : Store.search-filter && Store.search-query != "" ? "No messages match your search." : "No messages yet. Say hi!";
+            }
+            if !root.stick && Store.messages.length > 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 10px;
+                width: 130px;
+                height: 24px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.border-accent;
+                background: jump-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #000000c0;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    Image {
+                        source: @image-url("icons/chevron-down.svg");
+                        width: 11px;
+                        height: 11px;
+                        colorize: Theme.text;
+                    }
+                    Text {
+                        text: "Jump to latest";
+                        color: Theme.text;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                }
+                jump-ta := TouchArea {
+                    clicked => {
+                        root.stick = true;
+                        list.scroll-to-bottom();
+                    }
+                }
+            }
+        }
+        // Composer
+        Rectangle {
+            background: Theme.toolbar;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                if Store.editing-index >= 0: HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Editing message — Enter to save, Esc to cancel";
+                        color: Theme.text-accent;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    LinkButton {
+                        text: "Cancel";
+                        clicked => {
+                            Store.cancel-edit();
+                        }
+                    }
+                }
+                if Store.attachment-name != "": Rectangle {
+                    height: 24px;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: Store.attachment-warning != "" ? Theme.text-warn : Theme.border-control;
+                    background: Theme.glass-card;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        spacing: 6px;
+                        Image {
+                            source: @image-url("icons/attach.svg");
+                            width: 12px;
+                            height: 12px;
+                            colorize: Theme.text-accent;
+                        }
+                        Text {
+                            text: Store.attachment-name + (Store.uploading ? " — " + Store.upload-text : "");
+                            color: Theme.text;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Store.attachment-warning;
+                            color: Theme.text-warn;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        FlatIconButton {
+                            icon: @image-url("icons/close.svg");
+                            icon-size: 9px;
+                            width: 22px;
+                            enabled: !Store.uploading;
+                            tip: "Remove attachment";
+                            clicked => {
+                                Store.clear-attachment();
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    AeroButton {
+                        icon: @image-url("icons/attach.svg");
+                        text: "Attach...";
+                        enabled: Store.selected-channel >= 0 && !Store.uploading && Store.editing-index < 0;
+                        tip: "Attach a file, image or video (you can also paste with Ctrl+V or drop files on the window)";
+                        clicked => {
+                            Store.attach-file();
+                        }
+                    }
+                    composer := AeroTextArea {
+                        placeholder: Store.selected-channel >= 0 ? "Message #" + Store.selected-channel-name + " (Enter to send, Shift+Enter for a new line)" : "Select a channel";
+                        text <=> Store.composer;
+                        enabled: Store.selected-channel >= 0;
+                        key-pressed(e) => {
+                            if e.text == Key.Return && !e.modifiers.shift {
+                                Store.send-message();
+                                return accept;
+                            }
+                            if e.text == Key.Escape && Store.editing-index >= 0 {
+                                Store.cancel-edit();
+                                return accept;
+                            }
+                            if e.text == Key.UpArrow && Store.composer == "" && Store.editing-index < 0 {
+                                Store.start-edit(-1);
+                                return accept;
+                            }
+                            if e.modifiers.control && (e.text == "v" || e.text == "V") {
+                                if Store.paste-attachment() {
+                                    return accept;
+                                }
+                            }
+                            reject
+                        }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/send.svg");
+                        text: Store.editing-index >= 0 ? "Save" : "Send";
+                        primary: true;
+                        enabled: Store.selected-channel >= 0 && !Store.uploading && (Store.composer != "" || Store.attachment-name != "");
+                        clicked => {
+                            Store.send-message();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}

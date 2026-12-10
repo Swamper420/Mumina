@@ -1,6 +1,6 @@
 //! Real-time safe client audio engine primitives for Mumina.
 //!
-//! Boundary invariant: ZERO networking (`quinn`) and ZERO Tauri dependencies.
+//! Boundary invariant: ZERO networking (`quinn`) and ZERO GUI (Slint) dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
 pub mod dpdfnet;

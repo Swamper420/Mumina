@@ -1,10 +1,6 @@
 # Exclude build outputs, dependencies, binary weights, and runtime data from Graphify
 target/
-node_modules/
 dist/
-apps/desktop/ui/dist/
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
 graphify-out/
 models/*.onnx
 models/*.bin

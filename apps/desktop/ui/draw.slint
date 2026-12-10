@@ -1,0 +1,722 @@
+// Draw & Guess game window (a second native window). The canvas is rasterized in Rust by the
+// deterministic surface port; this file only lays out panels and forwards pointer input.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, FieldRow, FlatIconButton, GroupBox, Muted, ScrollView, TipArea, TooltipLayer, Tip, ListView } from "widgets.slint";
+import { DrawPlayerRow, DrawChatRow } from "store.slint";
+
+export global DrawState {
+    in property <string> title: "Draw & Guess";
+    // -1 not in a game, 0 lobby, 1 choosing, 2 drawing, 3 reveal, 4 game over
+    in property <int> phase: -1;
+    in property <bool> is-host;
+    in property <bool> is-drawer;
+    in property <[DrawPlayerRow]> players;
+    in property <[DrawChatRow]> chat;
+    in property <int> chat-tick;
+    in property <image> canvas;
+    in property <string> status;
+    in property <string> hint;
+    in property <string> timer;
+    in property <float> timer-fraction;
+    in property <[string]> choices;
+    in property <string> reveal;
+    in-out property <float> rounds: 3;
+    in-out property <float> draw-time: 80;
+    in-out property <float> word-choices: 3;
+    in-out property <float> max-hints: 3;
+    in-out property <bool> custom-only;
+    in property <int> custom-words-left;
+    in property <[string]> my-words;
+    in-out property <string> words-input;
+    in-out property <int> tool;
+    in-out property <color> color: #000000;
+    in property <[color]> palette;
+    in-out property <float> size: 6;
+    in-out property <int> smoothing: 1;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> preview;
+    in-out property <string> guess;
+    in-out property <string> error;
+
+    callback pointer(int, float, float, bool, bool);
+    callback choose-word(int);
+    callback start();
+    callback configure();
+    callback return-lobby();
+    callback skip();
+    callback leave();
+    callback send-guess();
+    callback submit-words();
+    callback remove-word(string);
+    callback undo();
+    callback redo();
+    callback clear();
+    callback close-window();
+    callback drag-window();
+}
+
+component ToolButton inherits Rectangle {
+    in property <int> id;
+    in property <string> label;
+    in property <string> tip;
+    width: 46px;
+    height: 24px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: DrawState.tool == root.id ? Theme.border-accent : Theme.border-dark;
+    background: DrawState.tool == root.id ? Theme.btn-active : ta.has-hover ? Theme.btn-hover : Theme.btn;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 10px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TipArea {
+        tip: root.tip;
+        clicked => {
+            DrawState.tool = root.id;
+        }
+    }
+}
+
+component Board inherits Rectangle {
+    background: #1a1a1a;
+    property <float> scale: min(self.width / 1200px, self.height / 900px);
+    board := Rectangle {
+        width: 1200px * root.scale;
+        height: 900px * root.scale;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-width: 1px;
+        border-color: #000000;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: DrawState.canvas;
+            image-fit: fill;
+            image-rendering: smooth;
+        }
+        if DrawState.preview != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1200;
+            viewbox-height: 900;
+            commands: DrawState.preview;
+            stroke: DrawState.tool == 1 ? #ffffff : DrawState.color;
+            stroke-width: max(1px, DrawState.size * 1px * root.scale);
+            fill: transparent;
+        }
+        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3: Rectangle {
+            property <length> d: max(4px, DrawState.size * 1px * root.scale);
+            x: ta.mouse-x - self.d / 2;
+            y: ta.mouse-y - self.d / 2;
+            width: self.d;
+            height: self.d;
+            border-radius: self.d / 2;
+            border-width: 1px;
+            border-color: #808080;
+        }
+        ta := TouchArea {
+            mouse-cursor: !(DrawState.is-drawer && DrawState.phase == 2) ? default : DrawState.tool == 2 || DrawState.tool == 3 ? crosshair : none;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    DrawState.pointer(0, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, e.modifiers.shift, e.modifiers.alt);
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    DrawState.pointer(2, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, e.modifiers.shift, e.modifiers.alt);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    DrawState.pointer(1, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, false, false);
+                }
+            }
+        }
+    }
+}
+
+export component DrawWindow inherits Window {
+    title: "Draw & Guess";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: false;
+    min-width: 860px;
+    min-height: 600px;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    property <int> chat-tick: DrawState.chat-tick;
+    changed chat-tick => {
+        chat-list.scroll-to-bottom();
+    }
+
+    VerticalLayout {
+        // Top bar: phase, hint and timer
+        Rectangle {
+            height: 40px;
+            background: Theme.toolbar;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 10px;
+                Image {
+                    source: @image-url("icons/game.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: #ffb35c;
+                }
+                Text {
+                    text: DrawState.title;
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: DrawState.status;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: DrawState.hint;
+                    color: Theme.text;
+                    font-family: Theme.font-mono;
+                    font-size: 18px;
+                    letter-spacing: 3px;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if DrawState.timer != "": VerticalLayout {
+                    width: 90px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: DrawState.timer;
+                        color: DrawState.timer-fraction < 0.2 ? Theme.text-danger : Theme.text;
+                        font-family: Theme.font-mono;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        height: 4px;
+                        background: Theme.panel;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(DrawState.timer-fraction, 0, 1);
+                            background: DrawState.timer-fraction < 0.2 ? Theme.led-danger : Theme.led-online;
+                        }
+                    }
+                }
+                if DrawState.phase >= 0: AeroButton {
+                    text: "Leave Game";
+                    y: 8px;
+                    height: 24px;
+                    clicked => {
+                        DrawState.leave();
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 6px;
+            spacing: 6px;
+            // Players
+            Rectangle {
+                width: 190px;
+                background: Theme.glass-sidebar;
+                border-width: 1px;
+                border-color: Theme.border-dark;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 3px;
+                    Text {
+                        text: "Players";
+                        color: Theme.text-accent;
+                        font-weight: 700;
+                    }
+                    for p in DrawState.players: Rectangle {
+                        height: 34px;
+                        background: p.guessed ? #34c74920 : p.drawing ? #ffb35c20 : transparent;
+                        border-radius: 3px;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: p.nickname + (p.is-self ? " (you)" : "") + (p.drawing ? "  ✎" : "") + (p.guessed ? "  ✓" : "");
+                                    color: Theme.text;
+                                    font-weight: p.is-self ? 700 : 400;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: p.score + " pts" + (p.host ? " · host" : "") + (p.words > 0 ? " · " + p.words + " words" : "");
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+            // Stage
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                Rectangle {
+                    vertical-stretch: 1;
+                    Board {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    // Lobby / game-over panel over the board
+                    if DrawState.phase == 0 || DrawState.phase == 4 || DrawState.phase == -1: Rectangle {
+                        background: #000000b0;
+                        TouchArea { }
+                        Rectangle {
+                            width: min(parent.width - 40px, 440px);
+                            height: lobby.preferred-height;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            background: Theme.glass-dialog;
+                            border-width: 1px;
+                            border-color: Theme.border-control;
+                            border-radius: 4px;
+                            lobby := VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text {
+                                    text: DrawState.phase == -1 ? "You are not in a game." : DrawState.phase == 4 ? "Game over!" : "Lobby";
+                                    color: Theme.text;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                }
+                                if DrawState.phase == 4: Text {
+                                    text: DrawState.reveal;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                                if DrawState.phase == 0 && DrawState.is-host: VerticalLayout {
+                                    spacing: 5px;
+                                    FieldRow {
+                                        label: "Rounds: " + round(DrawState.rounds);
+                                        label-width: 140px;
+                                        AeroSlider {
+                                            value <=> DrawState.rounds;
+                                            minimum: 1;
+                                            maximum: 10;
+                                            released => {
+                                                DrawState.configure();
+                                            }
+                                        }
+                                    }
+                                    FieldRow {
+                                        label: "Draw time: " + round(DrawState.draw-time) + " s";
+                                        label-width: 140px;
+                                        AeroSlider {
+                                            value <=> DrawState.draw-time;
+                                            minimum: 30;
+                                            maximum: 240;
+                                            step: 10;
+                                            released => {
+                                                DrawState.configure();
+                                            }
+                                        }
+                                    }
+                                    FieldRow {
+                                        label: "Word choices: " + round(DrawState.word-choices);
+                                        label-width: 140px;
+                                        AeroSlider {
+                                            value <=> DrawState.word-choices;
+                                            minimum: 1;
+                                            maximum: 5;
+                                            released => {
+                                                DrawState.configure();
+                                            }
+                                        }
+                                    }
+                                    FieldRow {
+                                        label: "Hints: " + round(DrawState.max-hints);
+                                        label-width: 140px;
+                                        AeroSlider {
+                                            value <=> DrawState.max-hints;
+                                            minimum: 0;
+                                            maximum: 5;
+                                            released => {
+                                                DrawState.configure();
+                                            }
+                                        }
+                                    }
+                                    AeroCheckBox {
+                                        text: "Only use the players' custom words";
+                                        checked <=> DrawState.custom-only;
+                                        toggled => {
+                                            DrawState.configure();
+                                        }
+                                    }
+                                }
+                                if DrawState.phase == 0 && !DrawState.is-host: Muted {
+                                    text: "Rounds " + round(DrawState.rounds) + " · " + round(DrawState.draw-time) + " s per turn · " + round(DrawState.word-choices) + " word choices. Waiting for the host to start...";
+                                }
+                                if DrawState.phase == 0: GroupBox {
+                                    title: "Your custom words (" + DrawState.custom-words-left + " left)";
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        AeroLineEdit {
+                                            placeholder: "word, another word, ...";
+                                            text <=> DrawState.words-input;
+                                            accepted => {
+                                                DrawState.submit-words();
+                                            }
+                                        }
+                                        AeroButton {
+                                            text: "Add";
+                                            clicked => {
+                                                DrawState.submit-words();
+                                            }
+                                        }
+                                    }
+                                    Flickable {
+                                        height: min(70px, words-flow.preferred-height);
+                                        words-flow := VerticalLayout {
+                                            spacing: 2px;
+                                            for w in DrawState.my-words: HorizontalLayout {
+                                                spacing: 4px;
+                                                Text {
+                                                    text: w;
+                                                    color: Theme.text-secondary;
+                                                    font-size: Theme.font-size-small;
+                                                    vertical-alignment: center;
+                                                    horizontal-stretch: 1;
+                                                }
+                                                Text {
+                                                    text: "remove";
+                                                    color: Theme.text-accent;
+                                                    font-size: 10px;
+                                                    TouchArea {
+                                                        clicked => {
+                                                            DrawState.remove-word(w);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: end;
+                                    if DrawState.phase == 4 && DrawState.is-host: AeroButton {
+                                        text: "Back to Lobby";
+                                        clicked => {
+                                            DrawState.return-lobby();
+                                        }
+                                    }
+                                    if (DrawState.phase == 0 || DrawState.phase == 4) && DrawState.is-host: AeroButton {
+                                        text: DrawState.phase == 4 ? "Play Again" : "Start Game";
+                                        primary: true;
+                                        enabled: DrawState.players.length >= 2;
+                                        tip: DrawState.players.length >= 2 ? "" : "At least two players are needed";
+                                        clicked => {
+                                            DrawState.start();
+                                        }
+                                    }
+                                    if DrawState.phase == -1: AeroButton {
+                                        text: "Close";
+                                        clicked => {
+                                            DrawState.close-window();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Word choice for the drawer
+                    if DrawState.phase == 1: Rectangle {
+                        background: #000000a0;
+                        TouchArea { }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Text {
+                                text: DrawState.is-drawer ? "Choose a word to draw" : DrawState.status;
+                                color: Theme.text;
+                                font-size: 16px;
+                                horizontal-alignment: center;
+                            }
+                            if DrawState.is-drawer: HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                for w[i] in DrawState.choices: AeroButton {
+                                    text: w;
+                                    primary: true;
+                                    clicked => {
+                                        DrawState.choose-word(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if DrawState.phase == 3: Rectangle {
+                        y: 0;
+                        height: reveal-text.preferred-height + 20px;
+                        background: #000000c0;
+                        reveal-text := Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text: DrawState.reveal;
+                            color: Theme.text;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                // Toolbar (drawer only)
+                if DrawState.is-drawer && DrawState.phase == 2: Rectangle {
+                    height: 64px;
+                    background: Theme.toolbar;
+                    border-width: 1px;
+                    border-color: Theme.border-dark;
+                    HorizontalLayout {
+                        padding: 6px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 3px;
+                                ToolButton {
+                                    id: 0;
+                                    label: "Brush";
+                                    tip: "Freehand brush (B)";
+                                }
+                                ToolButton {
+                                    id: 1;
+                                    label: "Eraser";
+                                    tip: "Paint the canvas white again (E)";
+                                }
+                                ToolButton {
+                                    id: 2;
+                                    label: "Fill";
+                                    tip: "Flood-fill an area with the current colour (F)";
+                                }
+                                ToolButton {
+                                    id: 3;
+                                    label: "Pick";
+                                    tip: "Pick a colour from the canvas (or Alt+click)";
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 3px;
+                                ToolButton {
+                                    id: 4;
+                                    label: "Line";
+                                    tip: "Straight line; Shift snaps to 45°";
+                                }
+                                ToolButton {
+                                    id: 5;
+                                    label: "Rect";
+                                    tip: "Rectangle outline; Shift for a square";
+                                }
+                                ToolButton {
+                                    id: 6;
+                                    label: "Ellipse";
+                                    tip: "Ellipse outline; Shift for a circle";
+                                }
+                                Rectangle {
+                                    width: 46px;
+                                    border-width: 1px;
+                                    border-color: #ffffff;
+                                    background: DrawState.color;
+                                }
+                            }
+                        }
+                        // Palette: two rows
+                        VerticalLayout {
+                            spacing: 3px;
+                            for row in 2: HorizontalLayout {
+                                spacing: 2px;
+                                for i in 13: Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-width: 1px;
+                                    border-color: DrawState.palette[row * 13 + i] == DrawState.color ? #ffffff : #000000;
+                                    background: DrawState.palette[row * 13 + i];
+                                    TouchArea {
+                                        clicked => {
+                                            DrawState.color = DrawState.palette[row * 13 + i];
+                                            if DrawState.tool == 1 || DrawState.tool == 3 {
+                                                DrawState.tool = 0;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: "Size " + round(DrawState.size);
+                                    color: Theme.text-secondary;
+                                    font-size: 10px;
+                                    width: 50px;
+                                    vertical-alignment: center;
+                                }
+                                AeroSlider {
+                                    value <=> DrawState.size;
+                                    minimum: 1;
+                                    maximum: 100;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: "Smooth " + DrawState.smoothing;
+                                    color: Theme.text-secondary;
+                                    font-size: 10px;
+                                    width: 50px;
+                                    vertical-alignment: center;
+                                }
+                                AeroSlider {
+                                    value: DrawState.smoothing;
+                                    minimum: 0;
+                                    maximum: 3;
+                                    moved(v) => {
+                                        DrawState.smoothing = round(v);
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 3px;
+                                AeroButton {
+                                    icon: @image-url("icons/undo.svg");
+                                    enabled: DrawState.can-undo;
+                                    tip: "Undo (Ctrl+Z)";
+                                    clicked => {
+                                        DrawState.undo();
+                                    }
+                                }
+                                AeroButton {
+                                    icon: @image-url("icons/redo.svg");
+                                    enabled: DrawState.can-redo;
+                                    tip: "Redo (Ctrl+Y)";
+                                    clicked => {
+                                        DrawState.redo();
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 3px;
+                                AeroButton {
+                                    text: "Clear";
+                                    compact: true;
+                                    clicked => {
+                                        DrawState.clear();
+                                    }
+                                }
+                                AeroButton {
+                                    text: "Skip";
+                                    compact: true;
+                                    tip: "Give up this turn";
+                                    clicked => {
+                                        DrawState.skip();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !DrawState.is-drawer && DrawState.is-host && DrawState.phase == 2: HorizontalLayout {
+                    alignment: end;
+                    AeroButton {
+                        compact: true;
+                        text: "Skip this turn";
+                        tip: "Host: end the current turn";
+                        clicked => {
+                            DrawState.skip();
+                        }
+                    }
+                }
+            }
+            // Chat & guesses
+            Rectangle {
+                width: 260px;
+                background: Theme.glass-chat;
+                border-width: 1px;
+                border-color: Theme.border-dark;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 4px;
+                    chat-list := ListView {
+                        for line in DrawState.chat: Rectangle {
+                            height: line-text.preferred-height + 4px;
+                            background: line.kind == 3 ? #34c74928 : line.kind == 2 ? #f0ad2820 : line.kind == 6 ? #e0463c28 : transparent;
+                            line-text := Text {
+                                x: 4px;
+                                y: 2px;
+                                width: parent.width - 8px;
+                                text: (line.nickname != "" && line.kind != 5 ? line.nickname + ": " : "") + line.text;
+                                color: line.kind == 5 ? Theme.text-muted : line.kind == 3 ? Theme.led-online : line.kind == 2 ? Theme.led-warn : line.kind == 4 ? Theme.text-accent : line.kind == 6 ? Theme.text-danger : Theme.text;
+                                font-italic: line.kind == 5;
+                                font-size: Theme.font-size;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if DrawState.error != "": Text {
+                        text: DrawState.error;
+                        color: Theme.text-danger;
+                        font-size: Theme.font-size-small;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        AeroLineEdit {
+                            placeholder: DrawState.phase == 2 && !DrawState.is-drawer ? "Type your guess..." : "Chat";
+                            text <=> DrawState.guess;
+                            enabled: DrawState.phase >= 0;
+                            accepted => {
+                                DrawState.send-guess();
+                            }
+                        }
+                        AeroButton {
+                            icon: @image-url("icons/send.svg");
+                            enabled: DrawState.guess != "";
+                            clicked => {
+                                DrawState.send-guess();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    TooltipLayer {
+        window-width: root.width;
+        window-height: root.height;
+    }
+}

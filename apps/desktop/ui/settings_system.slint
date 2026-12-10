@@ -1,0 +1,338 @@
+// Advanced Mode system tabs: network, screen share, identity & certificates, diagnostics.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, FieldRow, GroupBox, Muted } from "widgets.slint";
+import { SettingsState, NumberRow } from "settings_state.slint";
+
+export component NetworkTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "QUIC Transport";
+        NumberRow {
+            label: "Keepalive interval";
+            value: SettingsState.draft.keepalive;
+            minimum: 2;
+            maximum: 60;
+            unit: "s";
+            changed(v) => {
+                SettingsState.draft.keepalive = v;
+            }
+        }
+        NumberRow {
+            label: "Max datagram size";
+            value: SettingsState.draft.max-datagram;
+            minimum: 512;
+            maximum: 1450;
+            step: 2;
+            unit: "B";
+            changed(v) => {
+                SettingsState.draft.max-datagram = v;
+            }
+        }
+        NumberRow {
+            label: "Reconnect max backoff";
+            value: SettingsState.draft.reconnect-backoff;
+            minimum: 2;
+            maximum: 120;
+            unit: "s";
+            changed(v) => {
+                SettingsState.draft.reconnect-backoff = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Show the live telemetry strip (RTT, jitter, loss, bitrate, DPDFNet timing)";
+            checked: SettingsState.draft.telemetry-overlay;
+            toggled(v) => {
+                SettingsState.draft.telemetry-overlay = v;
+            }
+        }
+    }
+}
+
+export component ShareTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Capture & Encoding";
+        FieldRow {
+            label: "Max resolution";
+            AeroComboBox {
+                model: SettingsState.resolutions;
+                current-index: SettingsState.draft.share-resolution;
+                selected(i) => {
+                    SettingsState.draft.share-resolution = i;
+                }
+            }
+        }
+        NumberRow {
+            label: "Frame rate";
+            value: SettingsState.draft.share-fps;
+            minimum: 1;
+            maximum: 60;
+            unit: "FPS";
+            changed(v) => {
+                SettingsState.draft.share-fps = v;
+            }
+        }
+        FieldRow {
+            label: "Codec";
+            AeroComboBox {
+                model: ["H.264 (gameplay, motion)", "JPEG tiles (static desktops, no FFmpeg)"];
+                current-index: SettingsState.draft.share-codec;
+                selected(i) => {
+                    SettingsState.draft.share-codec = i;
+                }
+            }
+        }
+        if SettingsState.draft.share-codec == 0: FieldRow {
+            label: "Encoder";
+            AeroComboBox {
+                model: ["Auto (GPU first, CPU fallback)", "GPU only", "CPU only"];
+                current-index: SettingsState.draft.share-encoder;
+                selected(i) => {
+                    SettingsState.draft.share-encoder = i;
+                }
+            }
+        }
+        if SettingsState.draft.share-codec == 0 && SettingsState.draft.advanced-mode: FieldRow {
+            label: "Force FFmpeg encoder";
+            tip: "Exact FFmpeg encoder name (e.g. h264_nvenc); empty = automatic";
+            AeroLineEdit {
+                mono: true;
+                placeholder: "automatic";
+                text: SettingsState.draft.share-forced-encoder;
+                edited(t) => {
+                    SettingsState.draft.share-forced-encoder = t;
+                }
+            }
+        }
+        if SettingsState.draft.share-codec == 0: NumberRow {
+            label: "Bitrate";
+            value: SettingsState.draft.share-bitrate;
+            minimum: 1000;
+            maximum: 40000;
+            step: 500;
+            unit: "kbps";
+            changed(v) => {
+                SettingsState.draft.share-bitrate = v;
+            }
+        }
+        if SettingsState.draft.share-codec == 0: AeroCheckBox {
+            text: "Adaptive bitrate (back off when the uplink is congested)";
+            checked: SettingsState.draft.share-abr;
+            toggled(v) => {
+                SettingsState.draft.share-abr = v;
+            }
+        }
+        if SettingsState.draft.share-codec == 0: NumberRow {
+            label: "Keyframe interval";
+            value: SettingsState.draft.share-keyframe;
+            minimum: 1;
+            maximum: 30;
+            unit: "s";
+            changed(v) => {
+                SettingsState.draft.share-keyframe = v;
+            }
+        }
+        if SettingsState.draft.share-codec == 0: AeroCheckBox {
+            text: "Low-latency encoder tuning";
+            checked: SettingsState.draft.share-low-latency;
+            toggled(v) => {
+                SettingsState.draft.share-low-latency = v;
+            }
+        }
+        if SettingsState.draft.share-codec == 1: NumberRow {
+            label: "JPEG quality";
+            value: SettingsState.draft.share-jpeg-quality;
+            minimum: 35;
+            maximum: 95;
+            step: 5;
+            unit: "";
+            changed(v) => {
+                SettingsState.draft.share-jpeg-quality = v;
+            }
+        }
+        if SettingsState.draft.share-codec == 1: AeroCheckBox {
+            text: "Send only changed 64×64 tiles";
+            checked: SettingsState.draft.share-tile-delta;
+            toggled(v) => {
+                SettingsState.draft.share-tile-delta = v;
+            }
+        }
+        AeroCheckBox {
+            text: "Share sound by default";
+            checked: SettingsState.draft.share-audio;
+            toggled(v) => {
+                SettingsState.draft.share-audio = v;
+            }
+        }
+    }
+    GroupBox {
+        title: "Watching";
+        AeroCheckBox {
+            text: "Hardware video decoding (VA-API / D3D11VA / CUDA via FFmpeg)";
+            checked: SettingsState.draft.hw-decode;
+            toggled(v) => {
+                SettingsState.draft.hw-decode = v;
+            }
+        }
+        Muted {
+            text: SettingsState.codec-status;
+        }
+    }
+}
+
+export component IdentityTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Ed25519 Identity";
+        FieldRow {
+            label: "Fingerprint";
+            AeroLineEdit {
+                mono: true;
+                read-only: true;
+                text: SettingsState.identity-fingerprint;
+            }
+            AeroButton {
+                text: "Copy";
+                clicked => {
+                    SettingsState.copy-text(SettingsState.identity-fingerprint);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                text: "Export Private Key";
+                tip: "Reveal your identity key (hex) so you can move it to another machine. Keep it secret.";
+                clicked => {
+                    SettingsState.export-identity();
+                }
+            }
+            if SettingsState.identity-export != "": AeroButton {
+                text: "Copy Key";
+                clicked => {
+                    SettingsState.copy-text(SettingsState.identity-export);
+                }
+            }
+            if SettingsState.identity-export != "": AeroButton {
+                text: "Hide";
+                clicked => {
+                    SettingsState.identity-export = "";
+                }
+            }
+        }
+        if SettingsState.identity-export != "": AeroLineEdit {
+            mono: true;
+            read-only: true;
+            text: SettingsState.identity-export;
+        }
+        FieldRow {
+            label: "Import private key";
+            tip: "Replace this identity with an exported key (64 hex characters). Disconnects first.";
+            AeroLineEdit {
+                mono: true;
+                password: true;
+                placeholder: "64-character hex key";
+                text <=> SettingsState.identity-import;
+            }
+            AeroButton {
+                text: "Import";
+                enabled: SettingsState.identity-import != "";
+                clicked => {
+                    SettingsState.import-identity();
+                }
+            }
+        }
+    }
+    GroupBox {
+        title: "Trusted Server Certificates (TOFU)";
+        if SettingsState.bookmarks.length == 0: Muted {
+            text: "No saved servers.";
+        }
+        for bm in SettingsState.bookmarks: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: bm.label + "  " + bm.address;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: bm.pinned ? "Pinned" : "Not pinned";
+                color: bm.pinned ? Theme.led-online : Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+            if bm.pinned: AeroButton {
+                compact: true;
+                text: "Revoke Pin";
+                clicked => {
+                    SettingsState.revoke-pin(bm.id);
+                }
+            }
+        }
+    }
+}
+
+export component DiagnosticsTab inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Logging";
+        FieldRow {
+            label: "Log level";
+            AeroComboBox {
+                model: ["error", "warn", "info", "debug", "trace"];
+                current-index: SettingsState.draft.log-level;
+                selected(i) => {
+                    SettingsState.draft.log-level = i;
+                }
+            }
+        }
+        FieldRow {
+            label: "Log folder";
+            AeroLineEdit {
+                mono: true;
+                read-only: true;
+                text: SettingsState.log-dir;
+            }
+            AeroButton {
+                text: "Open";
+                clicked => {
+                    SettingsState.open-log-folder();
+                }
+            }
+        }
+    }
+    GroupBox {
+        title: "Diagnostic Bundle";
+        Muted {
+            text: "Exports settings, versions, devices and recent logs with secrets redacted.";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                text: "Export Diagnostic Bundle";
+                enabled: !SettingsState.busy;
+                clicked => {
+                    SettingsState.export-diagnostics();
+                }
+            }
+            Text {
+                text: SettingsState.diagnostics-result;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+    GroupBox {
+        title: "Video Codec Runtime";
+        Muted {
+            text: SettingsState.codec-status;
+        }
+    }
+}

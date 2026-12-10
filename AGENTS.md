@@ -14,7 +14,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
    - Account registration systems, OAuth/OIDC, email verification, or complex RBAC.
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
-   - CSS frameworks (Tailwind, MUI, Chakra, shadcn) or UI animation libraries (Framer Motion, etc.).
+   - WebView/web UI stacks (Tauri, Electron, React) or third-party UI kits, including Slint's animated `std-widgets.slint`. The desktop UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`).
    - Screensharing before Milestone 5 is shipped (keep `StreamKind::VideoTrack` reserved only).
 3. **Keep `mumina-server` audio-blind.** The server is a pure SFU packet forwarder for voice datagrams. NEVER decode, mix, or run noise suppression on the server.
 4. **No fake implementations.** Never silently stub out cryptography, TOFU verification, or DPDFNet denoising as "working" when it is a no-op. If a feature is gated (e.g., `BypassDenoiser` when model weights are absent), surface that state explicitly in types and UI.
@@ -23,7 +23,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
 
 ## 2. Codebase Intelligence: Graphify-First Workflow
 
-This repo uses **Graphify** (`graphify-out/graph.json`) as its structural map across Rust crates, TypeScript UI, and Markdown docs.
+This repo uses **Graphify** (`graphify-out/graph.json`) as its structural map across Rust crates (including the desktop client) and Markdown docs.
 
 ### Before Exploring or Refactoring
 Always query the graph before doing broad directory scans or reading many files:
@@ -33,7 +33,7 @@ graphify explain "DpdfNetDenoiser"
 graphify affected "crates/mumina-protocol/src/lib.rs"
 graphify god-nodes
 ```
-- Use `graphify affected <file-or-symbol>` **before** changing any public struct, trait, wire message, or Tauri IPC DTO.
+- Use `graphify affected <file-or-symbol>` **before** changing any public struct, trait, wire message, or Slint view-model struct/global.
 - Use `graphify save-result` when you uncover a non-obvious architectural invariant or dead end so future sessions inherit it.
 
 ### Keeping Graphify Fresh
@@ -46,7 +46,7 @@ graphify god-nodes
   ```bash
   graphify extract . --code-only --cargo
   ```
-- **Know Graphify's limits:** Graphify parses ASTs (Tree-sitter) + `Cargo.toml` crate edges; it does **not** evaluate Rust trait resolution, lifetimes, or proc-macros (`#[tauri::command]`). Always verify types and call sites with `cargo check` / `cargo clippy` and `tsc --noEmit`.
+- **Know Graphify's limits:** Graphify parses ASTs (Tree-sitter) + `Cargo.toml` crate edges; it does **not** evaluate Rust trait resolution, lifetimes, or macros (`slint::include_modules!`), and it does not parse `.slint` files. Always verify types and call sites with `cargo check` / `cargo clippy`. The build script compiles `apps/desktop/ui/*.slint`, so UI type errors fail the build.
 
 ---
 
@@ -56,23 +56,24 @@ graphify god-nodes
 crates/
   mumina-protocol/      Pure wire types, datagram/stream codecs, protocol version. ZERO I/O, ZERO tokio.
   mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD, Argon2id. ZERO net/tokio.
-  mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/tauri.
-  mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback. ZERO net/tokio/tauri.
+  mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/GUI.
+  mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback. ZERO net/tokio/GUI.
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
-  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO tauri.
+  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
   mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). No Mumina crate deps.
 apps/
   desktop/
-    src-tauri/          Thin Tauri v2 bridge (IPC commands/events, tray, window). NO business logic.
-    ui/                 Thin React + TypeScript + Vite + plain Win7 Aero CSS. NO net/audio/crypto/disk logic.
+    src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
+    ui/                 `.slint` markup: zero-animation Dark Aero widget kit, main window, dialogs, settings tabs, Draw & Guess window.
+    packaging/          AppImage (linux/) and per-user NSIS installer (windows/) used by release CI.
 ```
 
 ### Enforced Boundary Rules
 - **Respect the DAG:** `mumina-protocol` and `mumina-crypto` are leaf crates. Never invert dependencies.
-- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` so it can be integration-tested against `mumina-server` via `cargo test` without launching Tauri or a display server.
-- **Typed IPC boundary:** `apps/desktop/src-tauri` exposes explicit typed DTOs to `apps/desktop/ui`. Never pass opaque `serde_json::Value` blobs for core state or settings.
+- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` so it can be integration-tested against `mumina-server` via `cargo test` without launching the desktop UI or a display server.
+- **Typed UI boundary:** `apps/desktop/src` maps typed core state onto typed Slint structs and globals (`Store`, `SettingsState` + `SettingsData`, ...). Never pass opaque JSON strings for core state or settings.
 - **No giant files:** Keep modules focused (~300–500 LOC target). Split cleanly by responsibility when a file grows beyond ~600 LOC.
 
 ---
@@ -119,12 +120,12 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 
 ### 4.6 UI Rules (Windows 7 Aero, Strictly Zero Animations)
 - **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`).
-- **STRICTLY ZERO ANIMATIONS:** Keep `* { transition: none !important; animation: none !important; }` in the root stylesheet. Do NOT add CSS transitions, keyframe animations, smooth scrolling, spinners with CSS animations, or animated skeletons.
+- **STRICTLY ZERO ANIMATIONS:** No `animate` blocks, animated `states` transitions, timers that tween properties, smooth scrolling, spinners or animated skeletons in any `.slint` file. Do NOT import `std-widgets.slint` (its styles animate); add any missing control to the in-house kit (`widgets_base/layout/input.slint`, re-exported by `widgets.slint`).
 - **Simple Main Screen, Exhaustive Advanced Settings:**
   - Keep the main chat + voice window compact and uncluttered.
   - Settings defaults to **Basic Mode** (devices, volume, PTT/VAD, noise cancellation toggle, bookmarks, nickname).
   - Turning on **Advanced Mode** reveals comprehensive DSP, DPDFNet, Opus, jitter buffer, VAD hysteresis, network/telemetry, identity/TOFU, and diagnostic controls—all bound directly to the typed `ClientSettings` struct in `mumina-client-core`.
-- **Plain CSS only:** Use CSS custom properties (`tokens.css`) and modular plain CSS files. No Tailwind, no CSS-in-JS, no third-party component kits.
+- **Design tokens:** Colours, fonts and metrics live in `apps/desktop/ui/theme.slint` (`Theme` global). Keep `.slint` files modular (one concern per file), with no third-party component kits.
 
 ---
 
@@ -142,11 +143,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
    ```bash
    cargo test --workspace
    ```
-3. **Frontend Checks (once `apps/desktop/ui` exists):**
-   ```bash
-   npm --prefix apps/desktop/ui run typecheck
-   npm --prefix apps/desktop/ui run build
-   ```
+3. **Desktop UI:** the `.slint` files are compiled by `apps/desktop/build.rs`, so steps 1–2 already check them. For UI changes, also run the client (`cargo run -p mumina-desktop`) and look at the result, because layout bugs don't fail the build.
 4. **Graphify Sync (when code structure or docs changed):**
    ```bash
    graphify update .
@@ -166,12 +163,12 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 | Pitfall | Correct Approach |
 |---|---|
-| Putting audio or QUIC logic inside `apps/desktop/src-tauri` | Put it in `mumina-audio` / `mumina-client-core`; keep `src-tauri` a thin IPC wrapper. |
+| Putting audio or QUIC logic inside `apps/desktop` | Put it in `mumina-audio` / `mumina-client-core`; keep `apps/desktop` a thin view layer. |
 | Calling `rusqlite` or `argon2` directly inside an `async fn` | Wrap in `tokio::task::spawn_blocking`. |
 | Using `Mutex` or `Vec::push` inside `cpal` audio callbacks | Pre-allocate buffers and use lock-free SPSC `ringbuf`. |
 | Sending voice over reliable QUIC streams | Voice ALWAYS uses QUIC unreliable datagrams (`send_datagram` / `read_datagram`). |
-| Relying on `serde` untyped JSON for wire protocol or IPC | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
-| Adding fade/hover animations "to make Win7 Aero feel polished" | Violates core spec. Zero animations everywhere. |
+| Relying on `serde` untyped JSON for wire protocol or UI state | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
+| Adding fade/hover animations "to make Win7 Aero feel polished", or using Slint std-widgets | Violates core spec. Zero animations everywhere. |
 | Committing `*.onnx`, `*.db`, `*.key`, or `graphify-out/graph.html` bloat | Keep `.gitignore` and `.graphifyignore` respected at all times. |
 
 ---
@@ -259,5 +256,12 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - New `crates/mumina-update` binary shipped in both Linux bundles with `VERSION` + `deploy/mumina-update.{service,timer}` (every 15 min, on by default in the documented install). It verifies `tauri signer`-signed tarballs against the compiled-in desktop updater key (`RELEASE_PUBKEY` / `MUMINA_UPDATE_PUBKEY`), and refuses a `VERSION` other than the one requested as well as non-file entries. It installs into `/opt/mumina-{server,bot}-releases/<ver>` behind an atomic symlink, `try-restart`s the running units, and rolls back (recording the bad version) if a unit is not active with `NRestarts = 0` after 10 s.
   - `ClientError::ProtocolMismatch { server, client }` (`ServerHello` must keep its shape across protocol versions). Bots exit `75` (`EXIT_SERVER_NEWER`) on a newer server, and their units' `ExecStopPost=-+…` starts `mumina-update.service`. The desktop sets `ClientSnapshot.server_requires_update`, runs an update check and shows a banner.
   - Server unit now runs `/opt/mumina-server/mumina-server`; release CI signs the server/bot tarballs. See `docs/adr/0008-server-and-bot-auto-updates.md` and `docs/DEPLOYMENT.md` §4.1.
+- **Unreleased — Native Slint desktop client (replaces Tauri; protocol v5 compatible, branch `slint-desktop`):**
+  - `apps/desktop` is now the `mumina-desktop` crate: Slint 1.19 (winit + FemtoVG, software fallback), with `ui/*.slint` compiled by `build.rs`. `src-tauri/`, the React/TypeScript UI and the whole Node toolchain are gone. Historical entries above that mention Tauri, `mumvid://`, WebGL or `ui/src/*.ts(x)` describe the old client.
+  - The view layer (`src/app.rs` `App` + `UiState`) mirrors `ClientSnapshot`/events onto Slint globals. `App::spawn` runs futures on Tokio and delivers results on the UI thread. Screen shares and attachments are pulled as RGBA on Tokio tasks and handed over through `watch` channels.
+  - The Draw & Guess rasterizer is `src/draw_surface.rs`. Keep it IEEE-exact: no `hypot`/trig. Input smoothing and op batching are in `src/draw_input.rs`, and the window is `DrawWindow` (`ui/draw.slint`).
+  - Self-updater `src/updater.rs` reuses `mumina_update::{Verifier, release}` with the same `latest.json` + Minisign key. It swaps the AppImage at `$APPIMAGE`, or runs the NSIS installer with `/S /UPDATE`.
+  - Packaging: `apps/desktop/packaging/linux/build-appimage.sh` (pinned appimagetool + type2 runtime, resources in `usr/lib/Mumina`, bundled `libopus`) and `apps/desktop/packaging/windows/installer.nsi` (upgrades Tauri installs in place). Release CI no longer needs Node except for `npx @tauri-apps/cli signer sign`, used only as the Minisign tool. Windows clippy covers `mumina-desktop`.
+  - On Linux, pasting files or images now needs `wl-paste`/`xclip` (core `read_clipboard_attachment`), because the GTK clipboard reader went away with GTK. See `docs/adr/0009-slint-desktop.md` and `docs/DEPLOYMENT.md` §7.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

@@ -1,8 +1,8 @@
-//! Minisign verification of release bundles, in the Tauri updater's key and signature format.
+//! Minisign verification of release bundles.
 //!
-//! CI signs every server and bot tarball with `tauri signer sign`, the same key that signs the
-//! desktop updates. Both the public key and the `.sig` file are base64 encodings of the
-//! Minisign text formats.
+//! CI signs every server and bot tarball, and every desktop AppImage / installer, with
+//! `tauri signer sign` (used purely as a Minisign signing tool). Both the public key and the
+//! `.sig` file are base64 encodings of the Minisign text formats.
 
 use std::fs::File;
 use std::io::Read;
@@ -13,8 +13,8 @@ use minisign_verify::{PublicKey, Signature};
 
 use crate::{Result, UpdateError};
 
-/// Release signing public key: the desktop updater key from `tauri.conf.json`, unless the build
-/// overrides it with a non-empty `MUMINA_UPDATE_PUBKEY` (forks with their own key).
+/// Release signing public key, shared by `mumina-update` and the desktop client's updater, unless
+/// the build overrides it with a non-empty `MUMINA_UPDATE_PUBKEY` (forks with their own key).
 pub const RELEASE_PUBKEY: &str = match option_env!("MUMINA_UPDATE_PUBKEY") {
     Some(key) if !key.is_empty() => key,
     _ => {
@@ -31,7 +31,7 @@ pub struct Verifier {
 }
 
 impl Verifier {
-    /// Parse a Tauri-style public key (base64 of the Minisign `.pub` file).
+    /// Parse a public key in `tauri signer` format (base64 of the Minisign `.pub` file).
     pub fn from_tauri_pubkey(encoded: &str) -> Result<Self> {
         let text = decode_base64_text(encoded, "public key")?;
         let key = PublicKey::decode(&text)
@@ -44,7 +44,7 @@ impl Verifier {
         Self::from_tauri_pubkey(RELEASE_PUBKEY)
     }
 
-    /// Verify `path` against a Tauri-style signature (base64 of the Minisign `.sig` file).
+    /// Verify `path` against a `tauri signer` signature (base64 of the Minisign `.sig` file).
     ///
     /// The signature's trusted comment must also name `expected_file`, so a validly signed
     /// tarball of another bundle or architecture cannot stand in for this one.

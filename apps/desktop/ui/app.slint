@@ -1,0 +1,310 @@
+// Mumina desktop main window (Slint). Thin view layer: all networking, audio, crypto, and disk
+// work happens in `mumina-client-core`, driven from `src/` in Rust.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Banner, TooltipLayer, Tip } from "widgets.slint";
+import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, DrawPlayerRow, DrawChatRow } from "store.slint";
+import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
+import { TitleBar, Sidebar } from "sidebar.slint";
+import { ChatPane } from "chat.slint";
+import { ConnectDialog, ChannelDialog, ShareDialog, ContextMenuLayer } from "dialogs.slint";
+import { ShareStage, PartyPanel, Lightbox, PlayerDialog } from "media.slint";
+import { DrawWindow, DrawState } from "draw.slint";
+
+export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, Tip }
+
+component ResizeEdge inherits TouchArea {
+    in property <int> direction;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            Store.start-resize(root.direction);
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Mumina";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: true;
+    min-width: 760px;
+    min-height: 500px;
+    preferred-width: 1000px;
+    preferred-height: 660px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    public function focus-composer() {
+        chat.focus-composer();
+    }
+
+    // Copy text to the system clipboard through a hidden text field.
+    public function copy-to-clipboard(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+    }
+
+    // Window-wide keys: push-to-talk while focused (global hotkey backends cover the rest),
+    // Ctrl+F search, Escape closes the top-most overlay.
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected {
+                Store.search-open = true;
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if MenuState.kind != 0 {
+                    MenuState.kind = 0;
+                    return accept;
+                }
+                if MediaState.lightbox-open {
+                    MediaState.close-lightbox();
+                    return accept;
+                }
+                if MediaState.player-open {
+                    MediaState.close-player();
+                    return accept;
+                }
+                if SettingsState.open && !SettingsState.capturing-hotkey {
+                    SettingsState.open = false;
+                    return accept;
+                }
+                if ShareDialogState.open {
+                    ShareDialogState.open = false;
+                    return accept;
+                }
+                if ChannelDialogState.mode != 0 {
+                    ChannelDialogState.mode = 0;
+                    return accept;
+                }
+                if ConnectState.open {
+                    ConnectState.cancel();
+                    return accept;
+                }
+            }
+            if Store.key-event(e.text, true, e.repeat, chat.typing) {
+                return accept;
+            }
+            reject
+        }
+        capture-key-released(e) => {
+            if Store.key-event(e.text, false, false, chat.typing) {
+                return accept;
+            }
+            reject
+        }
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("icons/carbon.svg");
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+        }
+
+        // Extra mouse buttons (Mouse4/Mouse5) for push-to-talk while focused.
+        TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.back || e.button == PointerEventButton.forward {
+                    Store.mouse-button(e.button == PointerEventButton.back ? 4 : 5, e.kind == PointerEventKind.down);
+                }
+            }
+        }
+
+        frame := Rectangle {
+            border-width: Store.maximized ? 0px : 1px;
+            border-color: Store.focused ? #3a3a3a : #222222;
+            VerticalLayout {
+                // Explicit geometry: the window size must not be derived from this layout,
+                // whose panes size themselves from the window.
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding: Store.maximized ? 0px : 1px;
+                TitleBar { }
+                if Store.update-available && !Store.update-dismissed: Banner {
+                    text: Store.update-text;
+                    tone: Theme.text-accent;
+                    close => {
+                        Store.update-dismissed = true;
+                    }
+                    AeroButton {
+                        compact: true;
+                        y: 2px;
+                        height: 20px;
+                        primary: true;
+                        enabled: !Store.update-installing;
+                        text: Store.update-installing ? "Updating..." : "Update & Restart";
+                        tip: "Download, verify the Minisign signature, disconnect cleanly, and restart Mumina";
+                        clicked => {
+                            Store.install-update();
+                        }
+                    }
+                }
+                if Store.server-requires-update && !Store.update-available: Banner {
+                    text: Store.server-update-text;
+                    tone: Theme.text-warn;
+                    closable: false;
+                }
+                if Store.show-telemetry && Store.telemetry-text != "": Rectangle {
+                    height: 20px;
+                    background: #050505;
+                    border-width: 1px;
+                    border-color: Theme.border-dark;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: Store.telemetry-text;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-mono;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    Sidebar {
+                        width: clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
+                    }
+                    Rectangle {
+                        width: 5px;
+                        background: split.has-hover || split.pressed ? #2a4a6a : #080808;
+                        split := TouchArea {
+                            mouse-cursor: col-resize;
+                            property <length> press-x;
+                            property <length> press-w;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down {
+                                    self.press-x = self.absolute-position.x + self.mouse-x;
+                                    self.press-w = Store.sidebar-width;
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    Store.sidebar-width = clamp(self.press-w + (self.absolute-position.x + self.mouse-x - self.press-x), 200px, 520px);
+                                }
+                            }
+                            double-clicked => {
+                                Store.sidebar-width = 256px;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        if Store.connected && (Store.shares.length > 0 || Store.local-sharing): ShareStage {
+                            vertical-stretch: Store.stage-expanded ? 1 : 0;
+                            min-height: Store.stage-expanded ? 0px : max(220px, root.height * 0.45);
+                            max-height: Store.stage-expanded ? 100000px : max(220px, root.height * 0.45);
+                        }
+                        // Hidden (not removed, so `chat` stays addressable) while the stage is expanded.
+                        chat := ChatPane {
+                            vertical-stretch: 1;
+                            visible: !(Store.stage-expanded && Store.connected && (Store.shares.length > 0 || Store.local-sharing));
+                            min-height: 0px;
+                            max-height: self.visible ? 100000px : 0px;
+                        }
+                    }
+                }
+            }
+        }
+
+        if PartyState.active: PartyPanel {
+            x: root.width - self.width - 14px;
+            y: 74px;
+        }
+
+        if MenuState.kind != 0: ContextMenuLayer { }
+        if ConnectState.open: ConnectDialog { }
+        if ChannelDialogState.mode != 0: ChannelDialog { }
+        if ShareDialogState.open: ShareDialog { }
+        if SettingsState.open: SettingsDialog { }
+        if MediaState.player-open: PlayerDialog { }
+        if MediaState.lightbox-open: Lightbox { }
+
+        // Frameless window resize handles (hidden while maximized).
+        if !Store.maximized: Rectangle {
+            ResizeEdge {
+                direction: 0;
+                x: 6px;
+                y: 0;
+                width: parent.width - 12px;
+                height: 4px;
+                mouse-cursor: n-resize;
+            }
+            ResizeEdge {
+                direction: 1;
+                x: 6px;
+                y: parent.height - 4px;
+                width: parent.width - 12px;
+                height: 4px;
+                mouse-cursor: s-resize;
+            }
+            ResizeEdge {
+                direction: 2;
+                x: 0;
+                y: 6px;
+                width: 4px;
+                height: parent.height - 12px;
+                mouse-cursor: w-resize;
+            }
+            ResizeEdge {
+                direction: 3;
+                x: parent.width - 4px;
+                y: 6px;
+                width: 4px;
+                height: parent.height - 12px;
+                mouse-cursor: e-resize;
+            }
+            ResizeEdge {
+                direction: 4;
+                x: 0;
+                y: 0;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: nw-resize;
+            }
+            ResizeEdge {
+                direction: 5;
+                x: parent.width - 6px;
+                y: 0;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: ne-resize;
+            }
+            ResizeEdge {
+                direction: 6;
+                x: 0;
+                y: parent.height - 6px;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: sw-resize;
+            }
+            ResizeEdge {
+                direction: 7;
+                x: parent.width - 6px;
+                y: parent.height - 6px;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: se-resize;
+            }
+        }
+
+        clip := TextInput {
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            visible: false;
+            read-only: true;
+        }
+
+        TooltipLayer {
+            window-width: root.width;
+            window-height: root.height;
+        }
+    }
+}

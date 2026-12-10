@@ -271,7 +271,7 @@ impl Default for VoiceTelemetry {
     }
 }
 
-/// Events emitted by `ClientController` to subscribers (e.g. Tauri IPC event emitter).
+/// Events emitted by `ClientController` to subscribers (e.g. the desktop UI event pump).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum ControllerEvent {

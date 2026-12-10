@@ -1,0 +1,234 @@
+//! Draw & Guess window lifecycle: create / join a game, build and wire the `DrawWindow`, leave,
+//! and post the chat invite once the server lists a game we just created.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use mumina_client_core::{ClientSnapshot, DrawGameRequest};
+use mumina_protocol::{DrawGameSettings, DrawOp};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+
+use super::{DrawUi, Local, PALETTE, slider_u8};
+use crate::app::App;
+use crate::draw_input::{Input, OpQueue};
+use crate::draw_surface::DrawingSurface;
+use crate::{DrawState, DrawWindow};
+
+/// Create or join the game of `channel` and show the window.
+pub fn open_game(app: &Rc<App>, channel: u16) {
+    let Some(snap) = app.snapshot() else { return };
+    let already = snap.draw_game_channel_id == Some(channel);
+    if already {
+        show_window(app);
+        return;
+    }
+    let existing = snap.draw_games.iter().any(|g| g.channel_id == channel);
+    app.st.borrow_mut().pending_invite = (!existing).then_some(channel);
+    let req = if existing {
+        DrawGameRequest::Join {
+            channel_id: channel,
+        }
+    } else {
+        DrawGameRequest::Create {
+            channel_id: channel,
+        }
+    };
+    let ctrl = app.ctrl();
+    app.spawn(
+        async move { ctrl.draw_game_request(req).await },
+        |app, res| match res {
+            Ok(()) => show_window(app),
+            Err(e) => {
+                app.st.borrow_mut().pending_invite = None;
+                app.error(format!("Draw & Guess: {e}"));
+            }
+        },
+    );
+}
+
+fn show_window(app: &Rc<App>) {
+    let existing = app.draw.borrow().clone();
+    if let Some(ui) = existing {
+        let _ = ui.win.show();
+        ui.resync(app);
+        return;
+    }
+    let win = match DrawWindow::new() {
+        Ok(w) => w,
+        Err(e) => {
+            app.error(format!("Cannot open the game window: {e}"));
+            return;
+        }
+    };
+    let ticker = slint::Timer::default();
+    let ui = Rc::new(DrawUi {
+        win,
+        local: RefCell::new(Local {
+            surface: DrawingSurface::new(),
+            turn_id: 0,
+            seq: 0,
+            state: None,
+            state_at: Instant::now(),
+            phase_total_ms: 0,
+            chat: Vec::new(),
+            input: Input::default(),
+            queue: OpQueue::default(),
+            in_flight: false,
+            flush_timer: None,
+            paint_timer: None,
+            own: app.session_id(),
+        }),
+        _ticker: ticker,
+    });
+    let weak = Rc::downgrade(&ui);
+    ui._ticker.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(250),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.tick();
+            }
+        },
+    );
+    wire(app, &ui);
+    *app.draw.borrow_mut() = Some(Rc::clone(&ui));
+    let _ = ui.win.show();
+    ui.resync(app);
+}
+
+fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let ds = ui.win.global::<DrawState>();
+    let palette: Vec<Color> = PALETTE
+        .iter()
+        .map(|c| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8))
+        .collect();
+    ds.set_palette(ModelRc::new(VecModel::from(palette)));
+
+    macro_rules! on {
+        ($setter:ident, |$ui:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
+            let w = Rc::downgrade(ui);
+            let a = Rc::downgrade(app);
+            ds.$setter(move |$($arg),*| {
+                if let (Some($ui), Some($app)) = (w.upgrade(), a.upgrade()) {
+                    $body;
+                }
+            });
+        }};
+    }
+
+    on!(on_pointer, |ui, app, kind, x, y, shift, alt| ui
+        .pointer(&app, kind, x, y, shift, alt));
+    on!(on_choose_word, |ui, app, i| ui.request(
+        &app,
+        DrawGameRequest::ChooseWord {
+            index: u8::try_from(i).unwrap_or(0)
+        }
+    ));
+    on!(on_start, |ui, app| ui.request(&app, DrawGameRequest::Start));
+    on!(on_configure, |ui, app| {
+        let ds = ui.win.global::<DrawState>();
+        let settings = DrawGameSettings {
+            rounds: slider_u8(ds.get_rounds()),
+            draw_time_secs: u16::from(slider_u8(ds.get_draw_time() / 5.0)) * 5,
+            word_choices: slider_u8(ds.get_word_choices()),
+            max_hints: slider_u8(ds.get_max_hints()),
+            custom_words_only: ds.get_custom_only(),
+        }
+        .sanitized();
+        ui.request(&app, DrawGameRequest::Configure { settings });
+    });
+    on!(on_return_lobby, |ui, app| ui
+        .request(&app, DrawGameRequest::ReturnToLobby));
+    on!(on_skip, |ui, app| ui
+        .request(&app, DrawGameRequest::SkipTurn));
+    on!(on_leave, |ui, app| leave(&app, &ui));
+    on!(on_close_window, |ui, app| leave(&app, &ui));
+    on!(on_send_guess, |ui, app| {
+        let ds = ui.win.global::<DrawState>();
+        let text = ds.get_guess().trim().to_string();
+        if !text.is_empty() {
+            ds.set_guess(SharedString::new());
+            ui.request(&app, DrawGameRequest::Guess { text });
+        }
+    });
+    on!(on_submit_words, |ui, app| {
+        let ds = ui.win.global::<DrawState>();
+        let words: Vec<String> = ds
+            .get_words_input()
+            .split([',', '\n', ';'])
+            .map(|w| w.trim().to_string())
+            .filter(|w| !w.is_empty())
+            .collect();
+        if !words.is_empty() {
+            ds.set_words_input(SharedString::new());
+            ui.request(&app, DrawGameRequest::SubmitWords { words });
+        }
+    });
+    on!(on_remove_word, |ui, app, word| ui.request(
+        &app,
+        DrawGameRequest::RemoveWord {
+            word: word.to_string()
+        }
+    ));
+    on!(on_undo, |ui, app| if ui.can_draw() {
+        ui.emit(&app, DrawOp::Undo);
+    });
+    on!(on_redo, |ui, app| if ui.can_draw() {
+        ui.emit(&app, DrawOp::Redo);
+    });
+    on!(on_clear, |ui, app| if ui.can_draw() {
+        ui.emit(&app, DrawOp::Clear);
+    });
+    let w = Rc::downgrade(ui);
+    ds.on_drag_window(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.win.window().with_winit_window(|win| {
+                let _ = win.drag_window();
+            });
+        }
+    });
+    let w = Rc::downgrade(ui);
+    let a = Rc::downgrade(app);
+    ui.win.window().on_close_requested(move || {
+        if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
+            // Closing the game window leaves the game; the connection stays up.
+            leave(&app, &ui);
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
+fn leave(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let _ = ui.win.hide();
+    app.draw.borrow_mut().take();
+    let ctrl = app.ctrl();
+    app.spawn(async move { ctrl.leave_draw_game().await }, |_, ()| {});
+}
+
+/// Post the chat invite for a game we just created, once the server lists it.
+pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+    if let Some(ui) = app.draw.borrow().clone() {
+        ui.local.borrow_mut().own = snap.session_id;
+        if !crate::view::is_connected(snap) {
+            ui.apply_state(None);
+        }
+    }
+    let Some(channel) = app.st.borrow().pending_invite else {
+        return;
+    };
+    if snap.draw_game_channel_id != Some(channel) {
+        return;
+    }
+    let Some(game) = snap.draw_games.iter().find(|g| g.channel_id == channel) else {
+        return;
+    };
+    app.st.borrow_mut().pending_invite = None;
+    if game.host_nickname != snap.settings.nickname || game.player_count > 1 {
+        return;
+    }
+    let body = crate::chat::invite_body(game.game_id);
+    let ctrl = app.ctrl();
+    app.spawn_try(async move { ctrl.send_chat_message(channel, body, None).await });
+}

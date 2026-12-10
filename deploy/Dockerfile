@@ -4,7 +4,8 @@ FROM rust:1.90-slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
+# Every workspace member manifest must be present for Cargo to resolve the workspace.
+COPY apps/desktop ./apps/desktop
 
 RUN cargo build --release -p mumina-server
 

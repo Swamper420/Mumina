@@ -1,0 +1,289 @@
+// Dark Aero widget kit, part 2: scrolling, meters, dialogs, group boxes, field rows, banners.
+
+import { Theme } from "theme.slint";
+import { TipArea, Label, FlatIconButton } from "widgets_base.slint";
+
+component ScrollBar inherits Rectangle {
+    in-out property <length> value; // <= 0
+    in property <length> maximum; // content - page
+    in property <length> page-size;
+    callback scrolled();
+    property <length> track: root.height - 2px;
+    property <length> thumb-h: root.maximum <= 0px ? 0px : max(18px, root.track * root.page-size / (root.maximum + root.page-size));
+    width: 10px;
+    background: #0a0a0a;
+    border-width: 1px;
+    border-color: #000000;
+    thumb := Rectangle {
+        x: 2px;
+        width: parent.width - 4px;
+        height: root.thumb-h;
+        y: 1px + (root.track - root.thumb-h) * (root.maximum <= 0px ? 0 : (-root.value / root.maximum));
+        border-radius: 3px;
+        background: ta.pressed ? #6a6a6a : ta.has-hover ? #555555 : #3c3c3c;
+    }
+    ta := TouchArea {
+        property <length> press-y;
+        property <length> press-value;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.press-y = self.mouse-y;
+                self.press-value = -root.value;
+                if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
+                    // Page jump towards the click.
+                    let target = (self.mouse-y - root.thumb-h / 2) / max(1px, root.track - root.thumb-h) * root.maximum;
+                    root.value = -clamp(target, 0px, root.maximum);
+                    self.press-value = -root.value;
+                    root.scrolled();
+                }
+            }
+        }
+        moved => {
+            if self.pressed && root.maximum > 0px {
+                let delta = (self.mouse-y - self.press-y) * root.maximum / max(1px, root.track - root.thumb-h);
+                root.value = -clamp(self.press-value + delta, 0px, root.maximum);
+                root.scrolled();
+            }
+        }
+    }
+}
+
+export component ScrollView inherits Rectangle {
+    out property <length> visible-width <=> fl.width;
+    out property <length> visible-height <=> fl.height;
+    in-out property <length> content-width <=> fl.content-width;
+    in-out property <length> content-height <=> fl.content-height;
+    in-out property <length> content-x <=> fl.content-x;
+    in-out property <length> content-y <=> fl.content-y;
+    out property <bool> at-bottom: fl.content-y <= -(fl.content-height - fl.height) + 24px;
+    callback scrolled();
+
+    public function scroll-to-bottom() {
+        fl.content-y = min(0px, -(fl.content-height - fl.height));
+    }
+    public function scroll-to-top() {
+        fl.content-y = 0px;
+    }
+
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-height: 20px;
+
+    fl := Flickable {
+        x: 0;
+        y: 0;
+        // Scrollbar space is always reserved: tying it to the content height would loop.
+        width: parent.width - bar.width;
+        height: parent.height;
+        interactive: false;
+        flicked => {
+            root.scrolled();
+        }
+        @children
+    }
+    bar := ScrollBar {
+        x: parent.width - self.width;
+        y: 0;
+        height: parent.height;
+        visible: fl.content-height > fl.height + 1px;
+        value <=> fl.content-y;
+        maximum: fl.content-height - fl.height;
+        page-size: fl.height;
+        scrolled => {
+            root.scrolled();
+        }
+    }
+}
+
+/// Virtualized list: Slint instantiates only the visible rows of a `for` placed directly inside
+/// a component named `ListView` that exposes these geometry properties.
+export component ListView inherits ScrollView {
+    @children
+}
+
+export component Meter inherits Rectangle {
+    in property <float> level; // 0..1
+    in property <bool> hot;
+    in property <float> marker: -1; // 0..1 threshold marker, <0 hides
+    height: 8px;
+    horizontal-stretch: 1;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    background: Theme.panel;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        height: parent.height - 2px;
+        width: (parent.width - 2px) * clamp(root.level, 0, 1);
+        background: root.hot ? Theme.meter-fill : Theme.meter-idle;
+    }
+    if root.marker >= 0: Rectangle {
+        x: (parent.width - 2px) * clamp(root.marker, 0, 1);
+        width: 2px;
+        height: parent.height;
+        background: #f0ad28;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dialog chrome
+// ---------------------------------------------------------------------------------------------
+
+/// Full-window modal backdrop that swallows clicks; place a `DialogFrame` inside.
+export component ModalBackdrop inherits Rectangle {
+    callback dismiss();
+    background: Theme.backdrop;
+    TouchArea {
+        clicked => {
+            root.dismiss();
+        }
+        scroll-event(e) => {
+            accept
+        }
+    }
+    @children
+}
+
+export component DialogFrame inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    callback close();
+    background: Theme.glass-dialog;
+    border-width: 1px;
+    border-color: #000000;
+    border-radius: 5px;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #000000e0;
+    // Swallow clicks so they don't reach the backdrop.
+    TouchArea { }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.inner-highlight;
+    }
+    VerticalLayout {
+        padding: 1px;
+        Rectangle {
+            height: 28px;
+            background: Theme.dialog-title;
+            border-radius: 4px;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 6px;
+                if root.icon.width > 0: Image {
+                    source: root.icon;
+                    width: 13px;
+                    height: 13px;
+                    colorize: Theme.text;
+                }
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                FlatIconButton {
+                    icon: @image-url("icons/close.svg");
+                    close-style: true;
+                    tip: "Close";
+                    height: 26px;
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+        }
+        @children
+    }
+}
+
+export component GroupBox inherits Rectangle {
+    in property <string> title;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: 3px;
+    background: #ffffff05;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        alignment: start;
+        if root.title != "": Text {
+            text: root.title;
+            color: Theme.text-accent;
+            font-size: Theme.font-size;
+            font-weight: 700;
+        }
+        @children
+    }
+}
+
+/// "Label: control" settings row.
+export component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> tip;
+    in property <length> label-width: 170px;
+    spacing: 8px;
+    Rectangle {
+        width: root.label-width;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        TipArea {
+            tip: root.tip;
+        }
+    }
+    @children
+}
+
+export component Banner inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.text-warn;
+    in property <bool> closable: true;
+    callback close();
+    min-height: 24px;
+    background: root.tone.with-alpha(0.12);
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.5);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 2px;
+        spacing: 6px;
+        Image {
+            source: @image-url("icons/warn.svg");
+            width: 13px;
+            height: 13px;
+            colorize: root.tone;
+        }
+        Text {
+            text: root.text;
+            color: root.tone;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        @children
+        if root.closable: FlatIconButton {
+            icon: @image-url("icons/close.svg");
+            icon-size: 9px;
+            width: 22px;
+            tip: "Dismiss";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+}

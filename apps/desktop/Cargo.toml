@@ -1,0 +1,40 @@
+[package]
+name = "mumina-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Native Slint desktop client for Mumina (thin view layer over mumina-client-core)"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mumina-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+mumina-audio.workspace = true
+mumina-client-core.workspace = true
+mumina-protocol.workspace = true
+mumina-update = { path = "../../crates/mumina-update" }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

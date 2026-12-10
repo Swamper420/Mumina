@@ -1,8 +1,8 @@
 //! Signed self-updater for the Mumina **server** and **bot** release bundles (Linux + systemd).
 //!
-//! The desktop client updates itself through the Tauri updater. Servers and bots run as hardened
-//! systemd services that cannot write their own binaries, so a separate `mumina-update` binary,
-//! run as root by `mumina-update.timer`, keeps them current:
+//! The desktop client updates itself, reusing this crate's release source and [`Verifier`].
+//! Servers and bots run as hardened systemd services that cannot write their own binaries, so a
+//! separate `mumina-update` binary, run as root by `mumina-update.timer`, keeps them current:
 //!
 //! 1. Read the version of the latest (non-pre-release) GitHub release from its `latest.json`.
 //! 2. Download the bundle tarball for this machine's architecture and its `.sig`, and verify the

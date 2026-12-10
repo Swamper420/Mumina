@@ -1,0 +1,66 @@
+// Windows 7 Dark Aero design tokens — strictly ZERO animations anywhere in this UI.
+// (Slint only animates what declares `animate`; no component in this tree does.)
+
+export global Theme {
+    out property <string> font-ui: "Segoe UI";
+    out property <string> font-mono: "Consolas";
+    out property <length> font-size: 12px;
+    out property <length> font-size-small: 11px;
+    out property <length> font-size-title: 13px;
+
+    // Carbon / glass surfaces
+    out property <color> carbon: #020202;
+    out property <color> glass-sidebar: #040404e0;
+    out property <color> glass-chat: #060606d0;
+    out property <color> glass-dialog: #0b0b0bf4;
+    out property <color> glass-card: #141414f0;
+    out property <color> surface: #111111;
+    out property <color> panel: #0e0e0e;
+    out property <color> statusbar: #151515;
+    out property <color> backdrop: #000000a0;
+
+    // Borders & highlights
+    out property <color> border-dark: #050505;
+    out property <color> border-subtle: #282828;
+    out property <color> border-control: #424242;
+    out property <color> border-accent: #56a4e8;
+    out property <color> border-inset: #343434;
+    out property <color> inner-highlight: #ffffff1f;
+
+    // Text
+    out property <color> text: #ededed;
+    out property <color> text-secondary: #a8a8a8;
+    out property <color> text-muted: #767676;
+    out property <color> text-accent: #82c4ff;
+    out property <color> text-danger: #ff8a80;
+    out property <color> text-warn: #f0c060;
+
+    // Selection / rows
+    out property <color> row-hover: #ffffff10;
+    out property <color> row-selected: #2a4a6a90;
+    out property <color> search-hit: #5a4a1060;
+    out property <color> search-current: #8a6a10a0;
+
+    // LEDs
+    out property <color> led-online: #34c749;
+    out property <color> led-warn: #f0ad28;
+    out property <color> led-offline: #686868;
+    out property <color> led-danger: #e0463c;
+
+    // Gradients (Win7 glossy split)
+    out property <brush> btn: @linear-gradient(180deg, #383838 0%, #272727 49%, #191919 50%, #222222 100%);
+    out property <brush> btn-hover: @linear-gradient(180deg, #395c7d 0%, #274868 49%, #1b3752 50%, #264c70 100%);
+    out property <brush> btn-active: @linear-gradient(180deg, #172a3d 0%, #203b55 50%, #284b6e 100%);
+    out property <brush> btn-primary: @linear-gradient(180deg, #3b6a96 0%, #28547e 49%, #1c4266 50%, #285785 100%);
+    out property <brush> btn-danger-active: @linear-gradient(180deg, #7a2a24 0%, #5e1f1a 49%, #4a1612 50%, #5c1c17 100%);
+    out property <brush> btn-disabled: @linear-gradient(180deg, #222222 0%, #1a1a1a 49%, #141414 50%, #181818 100%);
+    out property <brush> titlebar: @linear-gradient(180deg, #343434 0%, #222222 46%, #121212 49%, #1a1a1a 100%);
+    out property <brush> titlebar-unfocused: @linear-gradient(180deg, #242424 0%, #191919 46%, #0e0e0e 49%, #141414 100%);
+    out property <brush> toolbar: @linear-gradient(180deg, #292929 0%, #1c1c1c 48%, #111111 50%, #181818 100%);
+    out property <brush> section-header: @linear-gradient(180deg, #252525 0%, #1a1a1a 48%, #111111 50%, #171717 100%);
+    out property <brush> dialog-title: @linear-gradient(180deg, #34475c 0%, #213142 48%, #152230 50%, #1f3042 100%);
+    out property <brush> input: @linear-gradient(180deg, #0a0a0a 0%, #141414 100%);
+    out property <brush> meter-fill: @linear-gradient(90deg, #2f6f3a 0%, #3fae52 70%, #d8c040 100%);
+    out property <brush> meter-idle: @linear-gradient(90deg, #2c4a68 0%, #3f6f9a 100%);
+    out property <brush> close-hover: @linear-gradient(180deg, #e0685c 0%, #c8402f 49%, #a82a1c 50%, #c63c2c 100%);
+}

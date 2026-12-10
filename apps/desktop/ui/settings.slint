@@ -1,0 +1,150 @@
+// Settings dialog: Basic Mode by default, Advanced Mode reveals every typed `ClientSettings` knob.
+
+import { Theme } from "theme.slint";
+import { AeroButton, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner } from "widgets.slint";
+import { SettingsState } from "settings_state.slint";
+import { GeneralTab, AudioTab } from "settings_basic.slint";
+import { AudioIoTab, DpdfnetTab, VadTab, OpusTab } from "settings_advanced.slint";
+import { NetworkTab, ShareTab, IdentityTab, DiagnosticsTab } from "settings_system.slint";
+
+export { SettingsData, SettingsState } from "settings_state.slint";
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <string> id;
+    height: 24px;
+    background: SettingsState.tab == root.id ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
+    border-width: SettingsState.tab == root.id ? 1px : 0px;
+    border-color: Theme.border-accent.with-alpha(0.5);
+    border-radius: 2px;
+    Text {
+        x: 8px;
+        text: root.text;
+        color: SettingsState.tab == root.id ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => {
+            SettingsState.tab = root.id;
+        }
+    }
+}
+
+/// Slider + numeric readout bound to one float field.
+export component SettingsDialog inherits ModalBackdrop {
+    dismiss => {
+        SettingsState.open = false;
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        title: "Settings";
+        icon: @image-url("icons/settings.svg");
+        width: min(parent.width - 24px, 820px);
+        height: min(parent.height - 24px, 620px);
+        close => {
+            SettingsState.open = false;
+        }
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                width: 150px;
+                spacing: 2px;
+                TabButton {
+                    text: "General";
+                    id: "general";
+                }
+                TabButton {
+                    text: "Audio";
+                    id: "audio";
+                }
+                TabButton {
+                    text: "Screen Share";
+                    id: "share";
+                }
+                if SettingsState.draft.advanced-mode: Separator { }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "Audio I/O";
+                    id: "audio_io";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "DPDFNet";
+                    id: "dpdfnet";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "VAD & PTT";
+                    id: "vad";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "Opus & Jitter";
+                    id: "opus";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "Network";
+                    id: "network";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "Identity & TOFU";
+                    id: "identity";
+                }
+                if SettingsState.draft.advanced-mode: TabButton {
+                    text: "Diagnostics";
+                    id: "diagnostics";
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.border-subtle;
+            }
+            VerticalLayout {
+                spacing: 6px;
+                ScrollView {
+                    VerticalLayout {
+                        padding-right: 6px;
+                        alignment: start;
+                        if SettingsState.tab == "general": GeneralTab { }
+                        if SettingsState.tab == "audio": AudioTab { }
+                        if SettingsState.tab == "share": ShareTab { }
+                        if SettingsState.tab == "audio_io": AudioIoTab { }
+                        if SettingsState.tab == "dpdfnet": DpdfnetTab { }
+                        if SettingsState.tab == "vad": VadTab { }
+                        if SettingsState.tab == "opus": OpusTab { }
+                        if SettingsState.tab == "network": NetworkTab { }
+                        if SettingsState.tab == "identity": IdentityTab { }
+                        if SettingsState.tab == "diagnostics": DiagnosticsTab { }
+                    }
+                }
+                if SettingsState.error != "": Banner {
+                    text: SettingsState.error;
+                    tone: Theme.text-danger;
+                    close => {
+                        SettingsState.error = "";
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    AeroButton {
+                        text: "Cancel";
+                        clicked => {
+                            SettingsState.open = false;
+                        }
+                    }
+                    AeroButton {
+                        text: SettingsState.busy ? "Saving..." : "Save";
+                        primary: true;
+                        enabled: !SettingsState.busy;
+                        clicked => {
+                            SettingsState.save();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,531 @@
+// Custom frameless title bar, channel/peer tree, and the voice dock.
+
+import { Theme } from "theme.slint";
+import { AeroButton, FlatIconButton, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted } from "widgets.slint";
+import { Store, TreeRow } from "store.slint";
+
+export component TitleBar inherits Rectangle {
+    height: 30px;
+    background: Store.focused ? Theme.titlebar : Theme.titlebar-unfocused;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    drag := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                Store.drag-window();
+            }
+        }
+        double-clicked => {
+            Store.toggle-maximize();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 6px;
+        Image {
+            source: @image-url("icons/brand.svg");
+            width: 16px;
+            height: 16px;
+        }
+        Text {
+            text: "Mumina";
+            color: Store.focused ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: Store.window-subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        FlatIconButton {
+            icon: @image-url("icons/minimize.svg");
+            tip: "Minimize";
+            height: 28px;
+            width: 40px;
+            clicked => {
+                Store.minimize();
+            }
+        }
+        FlatIconButton {
+            icon: Store.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+            tip: Store.maximized ? "Restore Down" : "Maximize";
+            height: 28px;
+            width: 40px;
+            clicked => {
+                Store.toggle-maximize();
+            }
+        }
+        FlatIconButton {
+            icon: @image-url("icons/close.svg");
+            tip: "Close";
+            close-style: true;
+            height: 28px;
+            width: 44px;
+            clicked => {
+                Store.close-window();
+            }
+        }
+    }
+}
+
+component ChannelRowView inherits Rectangle {
+    in property <TreeRow> data;
+    height: 24px;
+    background: root.data.selected ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
+    border-width: root.data.joined ? 1px : 0px;
+    border-color: Theme.border-accent.with-alpha(0.35);
+    ta := TipArea {
+        tip: (root.data.description != "" ? root.data.description + "\n" : "") + "Click for chat · Double-click to join voice · Right-click for options";
+        clicked => {
+            Store.select-channel(root.data.channel-id);
+        }
+        double-clicked => {
+            Store.join-channel(root.data.channel-id);
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                Store.open-channel-menu(root.data.channel-id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 5px;
+        Image {
+            source: @image-url("icons/channel-voice.svg");
+            width: 13px;
+            height: 13px;
+            colorize: root.data.joined ? Theme.led-online : Theme.text-accent;
+        }
+        Text {
+            text: root.data.name;
+            color: root.data.joined ? Theme.text : Theme.text-secondary;
+            font-weight: root.data.joined || root.data.unread > 0 ? 700 : 400;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.data.count > 0: Text {
+            text: root.data.count;
+            color: Theme.text-muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        if root.data.party != "": Tag {
+            text: "PARTY";
+            tone: #c58cff;
+            tip: "Watch party: " + root.data.party + "\nJoin the channel to watch along";
+        }
+        if root.data.game: Tag {
+            text: "GAME";
+            tone: #ffb35c;
+            tip: "A Draw & Guess game is open in this channel";
+        }
+        if root.data.unread > 0: Rectangle {
+            width: max(16px, unread-text.preferred-width + 8px);
+            height: 15px;
+            border-radius: 7.5px;
+            background: #2f74c0;
+            unread-text := Text {
+                text: root.data.unread;
+                color: #ffffff;
+                font-size: 9px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if !root.data.joined: AeroButton {
+            compact: true;
+            text: "Join";
+            tip: "Join voice in #" + root.data.name;
+            height: 18px;
+            clicked => {
+                Store.join-channel(root.data.channel-id);
+            }
+        }
+    }
+}
+
+component PeerRowView inherits Rectangle {
+    in property <TreeRow> data;
+    height: 21px;
+    background: ta.has-hover ? Theme.row-hover : transparent;
+    ta := TipArea {
+        tip: root.data.name + (root.data.is-self ? " (you)" : "") + "\n" + (root.data.is-self ? "Right-click for audio & voice options" : "Right-click for per-user volume, local mute & options") + "\nFingerprint: " + root.data.fingerprint;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                Store.open-peer-menu(root.data.session-id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: root.data.in-voice ? 24px : 10px;
+        padding-right: 4px;
+        spacing: 5px;
+        Led {
+            tone: root.data.speaking ? Theme.led-online : Theme.led-offline;
+        }
+        Text {
+            text: root.data.name + (root.data.is-self ? " (you)" : "");
+            color: root.data.speaking ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.data.sharing && !root.data.is-self: Tag {
+            text: "LIVE";
+            tone: root.data.watching ? Theme.led-online : Theme.led-danger;
+            clickable: true;
+            tip: root.data.watching ? "Click to stop watching " + root.data.name + "'s screen share" : "Click to watch " + root.data.name + "'s screen share";
+            clicked => {
+                Store.watch(root.data.session-id, !root.data.watching);
+            }
+        }
+        if root.data.sharing && root.data.is-self: Tag {
+            text: "LIVE";
+            tone: Theme.led-danger;
+            tip: "You are sharing your screen";
+        }
+        if root.data.is-bot: Tag {
+            text: "BOT";
+            tone: #6fc3ff;
+            tip: "Automated bot account";
+        }
+        if root.data.is-admin: Tag {
+            text: "A";
+            tone: Theme.led-warn;
+            tip: "Server admin";
+        }
+        if root.data.server-muted: Tag {
+            text: "SM";
+            tone: Theme.led-danger;
+            tip: "Muted by the server";
+        }
+        if root.data.self-muted: Tag {
+            text: "M";
+            tone: Theme.text-muted;
+            tip: "Microphone muted";
+        }
+        if root.data.self-deafened: Tag {
+            text: "D";
+            tone: Theme.text-muted;
+            tip: "Deafened";
+        }
+        if root.data.local-muted: Tag {
+            text: "LM";
+            tone: Theme.text-danger;
+            tip: "You muted this user locally";
+        }
+        if !root.data.is-self && root.data.local-volume != 100: Tag {
+            text: root.data.local-volume + "%";
+            tip: "Your local volume for this user";
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    background: Theme.glass-sidebar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    VerticalLayout {
+        // Connection controls
+        VerticalLayout {
+            padding: 6px;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 4px;
+                Rectangle {
+                    height: 24px;
+                    horizontal-stretch: 1;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.border-control;
+                    background: pill.has-hover && !Store.connected ? Theme.btn-hover : Theme.btn;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 6px;
+                        Led {
+                            tone: Store.connected ? Theme.led-online : Store.reconnecting ? Theme.led-warn : Theme.led-offline;
+                        }
+                        Text {
+                            text: Store.status-text;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    pill := TipArea {
+                        tip: Store.status-tip;
+                        mouse-cursor: Store.connected ? default : pointer;
+                        clicked => {
+                            if !Store.connected {
+                                Store.open-connect();
+                            }
+                        }
+                    }
+                }
+                AeroButton {
+                    icon: @image-url("icons/telemetry.svg");
+                    active: Store.show-telemetry;
+                    enabled: Store.ready;
+                    tip: Store.show-telemetry ? "Hide the live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip" : "Show the live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip";
+                    clicked => {
+                        Store.toggle-telemetry();
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                if Store.connected: AeroButton {
+                    text: "Disconnect";
+                    icon: @image-url("icons/disconnect.svg");
+                    horizontal-stretch: 1;
+                    tip: "Disconnect from the current Mumina server";
+                    clicked => {
+                        Store.disconnect();
+                    }
+                }
+                if !Store.connected: AeroButton {
+                    text: "Connect...";
+                    icon: @image-url("icons/connect.svg");
+                    primary: true;
+                    horizontal-stretch: 1;
+                    enabled: Store.ready;
+                    tip: "Connect to a Mumina server using bookmarks or an invite URI";
+                    clicked => {
+                        Store.open-connect();
+                    }
+                }
+                AeroButton {
+                    text: "Settings...";
+                    icon: @image-url("icons/settings.svg");
+                    horizontal-stretch: 1;
+                    enabled: Store.ready;
+                    tip: "Configure audio devices, PTT/VAD, DPDFNet, screen share, and advanced settings";
+                    clicked => {
+                        Store.open-settings("general");
+                    }
+                }
+            }
+            if Store.loopback-active: Rectangle {
+                height: 22px;
+                border-radius: 11px;
+                border-width: 1px;
+                border-color: Theme.led-warn.with-alpha(0.6);
+                background: Theme.led-warn.with-alpha(0.12);
+                HorizontalLayout {
+                    padding-left: 9px;
+                    spacing: 6px;
+                    Led {
+                        tone: Theme.led-warn;
+                    }
+                    Text {
+                        text: "Loopback Self-Test";
+                        color: Theme.text;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                }
+                TipArea {
+                    tip: "Your microphone is routed locally through DPDFNet for testing. Click to open Audio Settings.";
+                    clicked => {
+                        Store.open-settings("audio");
+                    }
+                }
+            }
+        }
+        SectionHeader {
+            title: Store.connected ? "Channels (" + Store.online-count + " online)" : "Channels";
+            if Store.connected: AeroButton {
+                compact: true;
+                icon: @image-url("icons/plus.svg");
+                tip: "Create a new voice & text channel";
+                height: 18px;
+                y: 3px;
+                clicked => {
+                    Store.open-channel-dialog(1, -1);
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: #03030360;
+            TouchArea {
+                pointer-event(e) => {
+                    if Store.connected && e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                        Store.open-channel-menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            if !Store.connected: Muted {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                text: "Not connected. Click Connect... above to join a Mumina server.";
+            }
+            if Store.connected: ScrollView {
+                VerticalLayout {
+                    padding-top: 2px;
+                    padding-bottom: 4px;
+                    for row in Store.tree: Rectangle {
+                        height: row.kind == 0 ? 24px : row.kind == 1 ? 21px : 22px;
+                        if row.kind == 0: ChannelRowView {
+                            width: parent.width;
+                            data: row;
+                        }
+                        if row.kind == 1: PeerRowView {
+                            width: parent.width;
+                            data: row;
+                        }
+                        if row.kind == 2: Text {
+                            x: 8px;
+                            text: "In Lobby (No Voice)";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        // Voice dock
+        Rectangle {
+            vertical-stretch: 0;
+            background: Theme.toolbar;
+            border-width: 1px;
+            border-color: Theme.border-dark;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 5px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Led {
+                        tone: Store.current-channel >= 0 ? (Store.local-speaking ? Theme.led-online : Theme.led-warn) : Theme.led-offline;
+                    }
+                    Text {
+                        text: Store.current-channel >= 0 ? "Voice: #" + Store.current-channel-name : Store.connected ? "Voice: Lobby" : "Voice: Idle";
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        height: 18px;
+                        width: mode-text.preferred-width + 12px;
+                        border-radius: 2px;
+                        border-width: 1px;
+                        border-color: Theme.border-control;
+                        background: mode-ta.has-hover ? Theme.btn-hover : Theme.btn;
+                        mode-text := Text {
+                            text: Store.voice-mode-text;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        mode-ta := TipArea {
+                            tip: Store.voice-mode-tip;
+                            enabled: Store.ready;
+                            clicked => {
+                                Store.open-settings("audio");
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 8px;
+                    Meter {
+                        width: parent.width;
+                        level: Store.input-level;
+                        hot: Store.local-speaking;
+                    }
+                    TipArea {
+                        tip: Store.input-tip;
+                    }
+                }
+                if Store.audio-error != "": Text {
+                    text: Store.audio-error;
+                    color: Theme.text-danger;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    AeroButton {
+                        horizontal-stretch: 1;
+                        text: Store.self-muted ? "Unmute" : "Mute";
+                        icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+                        danger: true;
+                        active: Store.self-muted;
+                        enabled: Store.connected;
+                        tip: !Store.connected ? "Connect to a server to mute or unmute your microphone" : Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
+                        clicked => {
+                            Store.toggle-mute();
+                        }
+                    }
+                    AeroButton {
+                        horizontal-stretch: 1;
+                        text: Store.self-deafened ? "Undeafen" : "Deafen";
+                        icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
+                        danger: true;
+                        active: Store.self-deafened;
+                        enabled: Store.connected;
+                        tip: !Store.connected ? "Connect to a server to deafen audio" : Store.self-deafened ? "Undeafen and restore incoming voice audio" : "Deafen (silence all incoming voice and mute your microphone)";
+                        clicked => {
+                            Store.toggle-deafen();
+                        }
+                    }
+                }
+                if Store.connected && Store.current-channel >= 0: HorizontalLayout {
+                    spacing: 4px;
+                    if Store.local-sharing: AeroButton {
+                        horizontal-stretch: 1;
+                        text: "Stop Share";
+                        icon: @image-url("icons/screen.svg");
+                        danger: true;
+                        active: true;
+                        tip: "Stop sharing your screen";
+                        clicked => {
+                            Store.stop-share();
+                        }
+                    }
+                    if !Store.local-sharing: AeroButton {
+                        horizontal-stretch: 1;
+                        text: "Share Screen...";
+                        icon: @image-url("icons/screen.svg");
+                        primary: true;
+                        tip: "Share a screen or window with this channel";
+                        clicked => {
+                            Store.open-share-dialog();
+                        }
+                    }
+                    AeroButton {
+                        horizontal-stretch: 1;
+                        text: "Leave Voice";
+                        icon: @image-url("icons/phone-off.svg");
+                        tip: "Leave the voice channel (you stay connected for chat)";
+                        clicked => {
+                            Store.leave-voice();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
