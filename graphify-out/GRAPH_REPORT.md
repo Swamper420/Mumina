@@ -5,11 +5,11 @@
 
 ## Summary
 - 4795 nodes · 12563 edges · 187 communities (163 shown, 24 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 474 edges (avg confidence: 0.83)
+- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 475 edges (avg confidence: 0.83)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `296db7c8`
+- Built from commit: `facfc7e1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -226,10 +226,10 @@
 - 2-file cycle: `crates/mumina-client-core/src/lib.rs -> crates/mumina-client-core/src/models.rs -> crates/mumina-client-core/src/lib.rs`
 - 2-file cycle: `crates/mumina-client-core/src/lib.rs -> crates/mumina-client-core/src/media_player/mod.rs -> crates/mumina-client-core/src/lib.rs`
 - 2-file cycle: `crates/mumina-client-core/src/diagnostics.rs -> crates/mumina-client-core/src/lib.rs -> crates/mumina-client-core/src/diagnostics.rs`
-- 2-file cycle: `crates/mumina-client-core/src/controller/screen_share.rs -> crates/mumina-client-core/src/lib.rs -> crates/mumina-client-core/src/controller/screen_share.rs`
-- 2-file cycle: `crates/mumina-client-core/src/video/sender.rs -> crates/mumina-client-core/src/video/share_audio_tx.rs -> crates/mumina-client-core/src/video/sender.rs`
 - 2-file cycle: `crates/mumina-video/src/lib.rs -> crates/mumina-video/src/screen_encoder.rs -> crates/mumina-video/src/lib.rs`
 - 2-file cycle: `crates/mumina-video/src/encoder.rs -> crates/mumina-video/src/lib.rs -> crates/mumina-video/src/encoder.rs`
+- 2-file cycle: `crates/mumina-client-core/src/video/sender.rs -> crates/mumina-client-core/src/video/share_audio_tx.rs -> crates/mumina-client-core/src/video/sender.rs`
+- 2-file cycle: `crates/mumina-video/src/capture/mod.rs -> crates/mumina-video/src/lib.rs -> crates/mumina-video/src/capture/mod.rs`
 
 ## Communities (187 total, 24 thin omitted)
 
@@ -894,7 +894,7 @@ Nodes (3): models, note, schema_version
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `ChannelId` connect `jpeg.rs` to `src/view.rs`, `src/engine.rs`, `screen_sharing.rs`, `mumina-client-core`, `ClientController`, `AudioError`, `include`, `ChatFrame`, `src/engine.rs`, `dpdfnet.rs`, `mumina-protocol/src/lib.rs`, `mumina-client-core/src/files.rs`, `ClientController`, `ffmpeg.rs`, `screen_share.rs`, `NetError`, `media_output.rs`, `model_auto_install.rs`, `hw/mod.rs`, `ChannelId`, `.drop_party_player_outside`, `draw/window.rs`, `mumina_ffmpeg.cpp`, `instant`, `mumina_loopback.cpp`, `draw_game/engine.rs`, `media_player/mod.rs`, `mumina-update/src/main.rs`, `ControlMessage`, `draw/view.rs`, `models.rs`, `mumina-client-core/src/watch_party.rs`, `draw_game/mod.rs`, `mumina-bot/src/main.rs`, `mumina_music_bot.rs`, `thumbnails.rs`, `super`, `env`?**
-  _High betweenness centrality (0.067) - this node is a cross-community bridge._
+  _High betweenness centrality (0.075) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `App` (e.g. with `DrawUi` and `FilesUi`) actually correct?**
   _`App` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `audio_codec`, `duration_ms`, `has_audio` to the rest of the system?**
@@ -902,8 +902,8 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ClientError` be split into smaller, more focused modules?**
   _Cohesion score 0.03364197530864198 - nodes in this community are weakly interconnected._
 - **Why does `SessionId` connect `ClientController` to `src/view.rs`, `src/engine.rs`, `mumina-protocol/src/lib.rs`, `ClientController`, `share_audio/linux.rs`, `ClientSettings`, `src/engine.rs`, `dpdfnet.rs`, `mumina-protocol/src/lib.rs`, `ffmpeg.rs`, `screen_share.rs`, `.drop_party_player_outside`, `media_output.rs`, `ChannelId`, `mumina-client-core/src/lib.rs`, `draw/window.rs`, `JitterBuffer`, `server.rs`, `server.rs`, `mumina_ffmpeg.cpp`, `instant`, `media.rs`, `media_player/mod.rs`, `media.rs`, `mumina-update/src/main.rs`, `ControlMessage`, `models.rs`, `Bundle`, `mumina-client-core/src/watch_party.rs`, `ClientEngine`, `draw_game/mod.rs`, `mumina-bot/src/main.rs`, `release.rs`, `encode_cbor_frame`, `thumbnails.rs`, `sink.rs`, `music_bot_e2e.rs`, `env`, `env`, `music/controller.rs`?**
-  _High betweenness centrality (0.061) - this node is a cross-community bridge._
+  _High betweenness centrality (0.068) - this node is a cross-community bridge._
 - **Should `MfmPlayer` be split into smaller, more focused modules?**
   _Cohesion score 0.05017543859649123 - nodes in this community are weakly interconnected._
 - **Why does `ClientError` connect `media_output.rs` to `share_audio/linux.rs`, `include`, `Mumina Self-Hosting & Packaging Guide`, `mumina-net/src/lib.rs`, `src/engine.rs`, `dpdfnet.rs`, `ffmpeg.rs`, `screen_share.rs`, `NetError`, `model_auto_install.rs`, `SessionId`, `ChannelId`, `v0.1.0-alpha.1.md`, `jpeg.rs`, `mixer.rs`, `instant`, `draw_game/engine.rs`, `BotCommand`, `models.rs`, `h264.rs`, `Bundle`, `DecodedPixelFormat`, `bot_e2e.rs`, `FilesFrame`, `format_cert_fingerprint`, `super`, `env`, `connect_cancel.rs`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
+  _High betweenness centrality (0.051) - this node is a cross-community bridge._

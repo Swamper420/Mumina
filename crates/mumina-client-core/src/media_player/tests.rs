@@ -213,6 +213,13 @@ fn audio_clock_drives_real_mp4_playback() {
         volume: 0.0,
         ..MediaPlayerOptions::default()
     };
+    if let Err(err) = mumina_audio::media_output::MediaAudioOutput::open(
+        options.output_device_id.as_deref(),
+        options.audio_buffer_ms,
+    ) {
+        eprintln!("skipping audio clock check: {err}");
+        return;
+    }
     let info = hub.open(bytes, &options).expect("open mp4");
     assert!(info.has_video && info.has_audio);
     if info.audio_device.is_none() {

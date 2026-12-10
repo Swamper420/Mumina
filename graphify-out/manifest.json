@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796904305.9200037,
-    "seen": 1796904310.9790606,
-    "ast_hash": "8884269d953632e169a03a7b5c43418c",
+    "mtime": 1796904794.7376122,
+    "seen": 1796904812.1671019,
+    "ast_hash": "80b10df075aaaa24aa38eb80272e8bf7",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,10 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1796904288.2270932,
-    "seen": 1796904308.9301372,
-    "ast_hash": "09eae9eed87e6110a27bb646ed3c0f41",
-    "semantic_hash": "09eae9eed87e6110a27bb646ed3c0f41",
+    "mtime": 1796904794.7006125,
+    "seen": 1796904810.1482208,
+    "ast_hash": "e70d862bbe1b509f3f4978a5efcd5e15",
+    "semantic_hash": "e70d862bbe1b509f3f4978a5efcd5e15",
     "ast_empty": true
   },
   "crates/mumina-audio/Cargo.toml": {
@@ -511,10 +511,10 @@
     "semantic_hash": "fc8e96d02bad061aeb2a62f2c62cddd5"
   },
   "crates/mumina-client-core/src/media_player/tests.rs": {
-    "mtime": 1796903140.8619406,
-    "seen": 1796903280.8173268,
-    "ast_hash": "3389fc2c34a9fc9865889dd4a3eac4af",
-    "semantic_hash": "3389fc2c34a9fc9865889dd4a3eac4af"
+    "mtime": 1796904763.86076,
+    "seen": 1796904810.1544368,
+    "ast_hash": "d06d4ed6154eb329e3b3223ca3e33c4a",
+    "semantic_hash": "d06d4ed6154eb329e3b3223ca3e33c4a"
   },
   "crates/mumina-video/csrc/mumina_media.cpp": {
     "mtime": 1796668142.3809521,
@@ -1768,6 +1768,12 @@
     "mtime": 1796904288.2750928,
     "seen": 1796904310.9791222,
     "ast_hash": "2e43821c07b89890de73e01dfbfebc91",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v0.6.5-alpha.2.md": {
+    "mtime": 1796904794.8356118,
+    "seen": 1796904812.1671689,
+    "ast_hash": "f51e524044d1a124741c5a8aa7d75234",
     "semantic_hash": ""
   }
 }
