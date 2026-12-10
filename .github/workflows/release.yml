@@ -106,8 +106,9 @@ jobs:
 
   package-server-linux:
     name: Package Linux Server (${{ matrix.arch }})
-    needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
+    # restore caches saved on its own ref or on main, so this keeps release builds warm.
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -155,14 +156,16 @@ jobs:
           tar -C dist -czf "mumina-server-linux-${{ matrix.arch }}.tar.gz" mumina-server
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-server-linux-${{ matrix.arch }}
           path: mumina-server-linux-${{ matrix.arch }}.tar.gz
 
   package-bot-linux:
     name: Package Linux Bot (${{ matrix.arch }})
-    needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
+    # restore caches saved on its own ref or on main, so this keeps release builds warm.
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -231,14 +234,16 @@ jobs:
           tar -C dist -czf "mumina-bot-linux-${{ matrix.arch }}.tar.gz" mumina-bot
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-bot-linux-${{ matrix.arch }}
           path: mumina-bot-linux-${{ matrix.arch }}.tar.gz
 
   package-desktop:
     name: Package Desktop (${{ matrix.os }})
-    needs: [verify, verify-windows]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
+    # restore caches saved on its own ref or on main, so this keeps release builds warm.
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -386,6 +391,7 @@ jobs:
 
       # Updater signatures: the in-app updater (and earlier Tauri-based builds) verify these.
       - name: Sign desktop bundles
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -401,6 +407,7 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-desktop-${{ matrix.os }}
           if-no-files-found: error
@@ -412,7 +419,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [package-server-linux, package-bot-linux, package-desktop]
+    # Packaging runs alongside verification; only publishing waits for both.
+    needs: [verify, verify-windows, package-server-linux, package-bot-linux, package-desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
