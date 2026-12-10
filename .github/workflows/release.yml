@@ -37,7 +37,7 @@ jobs:
     name: Format, Clippy & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux audio & desktop build dependencies
         run: |
@@ -80,7 +80,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -119,7 +119,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install ARM64 cross-compilation toolchain
         if: matrix.arch == 'aarch64'
@@ -155,7 +155,7 @@ jobs:
           cp docs/DEPLOYMENT.md dist/mumina-server/
           tar -C dist -czf "mumina-server-linux-${{ matrix.arch }}.tar.gz" mumina-server
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-server-linux-${{ matrix.arch }}
@@ -181,7 +181,7 @@ jobs:
             ffmpeg_sha_var: FFMPEG_LINUX_ARM64_SHA256
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install audio codec build dependencies
         run: |
@@ -233,7 +233,7 @@ jobs:
           cp docs/BOTS.md dist/mumina-bot/
           tar -C dist -czf "mumina-bot-linux-${{ matrix.arch }}.tar.gz" mumina-bot
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-bot-linux-${{ matrix.arch }}
@@ -259,7 +259,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux desktop packaging dependencies
         if: matrix.os == 'ubuntu-latest'
@@ -406,7 +406,7 @@ jobs:
             test -s "$f.sig"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: mumina-desktop-${{ matrix.os }}
@@ -426,9 +426,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
 
