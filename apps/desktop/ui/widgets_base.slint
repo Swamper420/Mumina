@@ -10,13 +10,15 @@ export global Tip {
     in-out property <string> text;
     in-out property <length> x;
     in-out property <length> y;
+    in-out property <length> anchor-top;
     in-out property <bool> pending;
     in-out property <bool> shown;
 
-    public function show(t: string, px: length, py: length) {
+    public function show(t: string, px: length, py: length, top: length) {
         root.text = t;
         root.x = px;
         root.y = py;
+        root.anchor-top = top;
         root.shown = false;
         root.pending = true;
     }
@@ -32,7 +34,7 @@ export component TipArea inherits TouchArea {
     in property <string> tip;
     changed has-hover => {
         if self.has-hover && root.tip != "" {
-            Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+            Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y);
         } else {
             Tip.hide();
         }
@@ -56,10 +58,12 @@ export component TooltipLayer inherits Rectangle {
     }
     if Tip.shown && Tip.text != "": Rectangle {
         property <length> w: min(360px, tip-text.preferred-width + 14px);
-        x: max(2px, min(Tip.x, root.window-width - self.w - 4px));
-        y: Tip.y + self.height > root.window-height - 4px ? Tip.y - self.height - 30px : Tip.y;
+        property <length> h: tip-text.preferred-height + 10px;
+        property <length> flipped-y: Tip.y + self.h > root.window-height - 4px ? Tip.anchor-top - self.h - 4px : Tip.y;
+        x: clamp(Tip.x, 4px, max(4px, root.window-width - self.w - 4px));
+        y: clamp(self.flipped-y, 4px, max(4px, root.window-height - self.h - 4px));
         width: self.w;
-        height: tip-text.preferred-height + 10px;
+        height: self.h;
         background: #1a1a1af8;
         border-width: 1px;
         border-color: Theme.border-control;
@@ -119,26 +123,35 @@ export component Tag inherits Rectangle {
     in property <string> tip;
     callback clicked();
     in property <bool> clickable;
-    height: 15px;
+    min-height: 15px;
+    preferred-height: 15px;
     width: tag-text.preferred-width + 8px;
-    border-radius: 2px;
-    border-width: 1px;
-    border-color: root.tone.with-alpha(0.55);
-    background: ta.has-hover && root.clickable ? root.tone.with-alpha(0.3) : root.tone.with-alpha(0.12);
-    tag-text := Text {
-        text: root.text;
-        color: root.tone;
-        font-size: 9px;
-        font-weight: 700;
-        font-family: Theme.font-mono;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-    ta := TipArea {
-        tip: root.tip;
-        mouse-cursor: root.clickable ? pointer : default;
-        clicked => {
-            root.clicked();
+    Rectangle {
+        x: 0;
+        y: (parent.height - 15px) / 2;
+        width: parent.width;
+        height: 15px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: root.tone.with-alpha(0.55);
+        background: ta.has-hover && root.clickable ? root.tone.with-alpha(0.3) : root.tone.with-alpha(0.12);
+        tag-text := Text {
+            text: root.text;
+            color: root.tone;
+            font-size: 9px;
+            font-weight: 700;
+            font-family: Theme.font-mono;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        ta := TipArea {
+            tip: root.tip;
+            mouse-cursor: root.clickable ? pointer : default;
+            clicked => {
+                if root.clickable {
+                    root.clicked();
+                }
+            }
         }
     }
 }
@@ -260,10 +273,11 @@ export component AeroButton inherits Rectangle {
 
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.clicked();
+            if root.enabled {
+                root.clicked();
+            }
         }
     }
 }
@@ -290,9 +304,11 @@ export component FlatIconButton inherits Rectangle {
     }
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.clicked();
+            if root.enabled {
+                root.clicked();
+            }
         }
     }
 }
@@ -307,10 +323,11 @@ export component LinkButton inherits Text {
     vertical-alignment: center;
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.clicked();
+            if root.enabled {
+                root.clicked();
+            }
         }
     }
 }

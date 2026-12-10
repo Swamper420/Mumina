@@ -65,11 +65,14 @@ export component ConnectDialog inherits ModalBackdrop {
                                         horizontal-stretch: 1;
                                         overflow: elide;
                                     }
-                                    if bm.pinned: Image {
-                                        source: @image-url("icons/lock.svg");
-                                        width: 11px;
-                                        height: 11px;
-                                        colorize: Theme.led-online;
+                                    if bm.pinned: VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("icons/lock.svg");
+                                            width: 11px;
+                                            height: 11px;
+                                            colorize: Theme.led-online;
+                                        }
                                     }
                                 }
                                 bta := TipArea {
@@ -287,6 +290,9 @@ export component ChannelDialog inherits ModalBackdrop {
                 label: "Name";
                 label-width: 80px;
                 name := AeroLineEdit {
+                    init => {
+                        self.focus-input();
+                    }
                     text <=> ChannelDialogState.name;
                     placeholder: "general";
                     accepted => {
@@ -378,8 +384,8 @@ export component ContextMenuLayer inherits Rectangle {
     menu := Rectangle {
         width: 220px;
         height: items.preferred-height + 2px;
-        x: min(MenuState.x, root.width - self.width - 4px);
-        y: min(MenuState.y, root.height - self.height - 4px);
+        x: clamp(MenuState.x, 4px, max(4px, root.width - self.width - 4px));
+        y: clamp(MenuState.y, 4px, max(4px, root.height - self.height - 4px));
         background: #161616f8;
         border-width: 1px;
         border-color: Theme.border-control;

@@ -19,6 +19,7 @@ use mumina_protocol::SessionId;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
+use crate::cues::{CueMixer, SoundCue, synthesize_cue};
 use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::mixer::{MixerTelemetry, VoiceMixer};
@@ -143,6 +144,7 @@ enum PlaybackCommand {
     },
     SetSoftLimiter(bool),
     SetNormalizer(NormalizerConfig),
+    PlayCue(SoundCue),
     Clear,
 }
 
@@ -350,6 +352,13 @@ impl AudioEngine {
     pub fn clear_mixer(&self) {
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::Clear);
+        }
+    }
+
+    /// Mix a synthesized UI sound cue into the active playback stream.
+    pub fn play_cue(&self, cue: SoundCue) {
+        if let Some(tx) = &self.playback_tx {
+            let _ = tx.try_send(PlaybackCommand::PlayCue(cue));
         }
     }
 
@@ -1106,7 +1115,7 @@ fn run_capture_thread(
     shared.denoiser_inference_us.store(0, Ordering::Relaxed);
 }
 
-fn handle_playback_cmd(mixer: &mut VoiceMixer, cmd: PlaybackCommand) {
+fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: PlaybackCommand) {
     match cmd {
         PlaybackCommand::PushPacket { sender_id, packet } => {
             let _ = mixer.push_packet(sender_id, packet);
@@ -1129,10 +1138,66 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cmd: PlaybackCommand) {
         PlaybackCommand::SetNormalizer(config) => {
             mixer.set_normalizer(config);
         }
+        PlaybackCommand::PlayCue(cue) => {
+            cues.trigger(cue);
+        }
         PlaybackCommand::Clear => {
             mixer.clear();
         }
     }
+}
+
+/// Play a single short UI sound cue on a temporary output stream when no live `AudioEngine` is
+/// running (for example when leaving voice or toggling mute in the lobby).
+///
+/// Safe to call on a background OS thread; silently no-ops if no audio output device is available.
+pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, cue: SoundCue) {
+    static ACTIVE_ONESHOTS: AtomicU8 = AtomicU8::new(0);
+    // Avoid spawning a pile of overlapping temporary streams on rapid button mashing.
+    if ACTIVE_ONESHOTS.fetch_add(1, Ordering::AcqRel) >= 2 {
+        ACTIVE_ONESHOTS.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_ONESHOTS.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let _guard = Guard;
+
+    let Ok(device) = select_output_device(output_device_id) else {
+        return;
+    };
+    let Ok((stream_cfg, sample_format)) = pick_output_config(&device, INTERNAL_SAMPLE_RATE_HZ, 20)
+    else {
+        return;
+    };
+    let device_rate = stream_cfg.sample_rate.0;
+    let gain = (f32::from(output_volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
+    let mono = synthesize_cue(cue);
+    let mut stereo_48k = Vec::with_capacity(mono.len() * 2);
+    for &s in &mono {
+        let v = (s * gain).clamp(-1.0, 1.0);
+        stereo_48k.push(v);
+        stereo_48k.push(v);
+    }
+    let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
+    let mut resampled = Vec::with_capacity(stereo_48k.len() * 2 + 128);
+    resampler.process(&stereo_48k, &mut resampled);
+    // Pad ~60 ms of trailing silence so the hardware buffer finishes draining cleanly.
+    let pad_pairs = ((device_rate as usize) * 60) / 1000;
+    resampled.resize(resampled.len() + pad_pairs * 2, 0.0);
+
+    let rb = HeapRb::<f32>::new(resampled.len().max(4096) + 256);
+    let (mut prod, cons) = rb.split();
+    let _ = prod.push_slice(&resampled);
+
+    let Ok(_stream) = build_playback_stream(&device, &stream_cfg, sample_format, cons) else {
+        return;
+    };
+    let duration_ms = ((resampled.len() / 2) as u64 * 1000) / u64::from(device_rate).max(1);
+    thread::sleep(Duration::from_millis(duration_ms.clamp(120, 600)));
 }
 
 fn run_playback_thread(
@@ -1192,6 +1257,7 @@ fn run_playback_thread(
     }
 
     let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
+    let mut cues = CueMixer::new();
     let mut mixed_48k = vec![0.0_f32; frame_samples * 2];
     let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 4);
     let mut next_mix_at = Instant::now() + frame_duration;
@@ -1199,7 +1265,7 @@ fn run_playback_thread(
     while !shared.stop.load(Ordering::Acquire) {
         loop {
             match playback_rx.try_recv() {
-                Ok(cmd) => handle_playback_cmd(&mut mixer, cmd),
+                Ok(cmd) => handle_playback_cmd(&mut mixer, &mut cues, cmd),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
@@ -1212,15 +1278,20 @@ fn run_playback_thread(
         if now >= next_mix_at || occupied < low_water_buffer {
             if occupied < target_device_buffer {
                 if mixer.mix_frame_stereo(&mut mixed_48k).is_ok() {
+                    let out_gain =
+                        f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
                     let deafened = shared.deafened.load(Ordering::Relaxed);
                     if deafened {
                         mixed_48k.fill(0.0);
                     } else {
-                        let out_gain =
-                            f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
                         for s in mixed_48k.iter_mut() {
                             *s = (*s * out_gain).clamp(-1.0, 1.0);
                         }
+                    }
+                    // Local UI cues (mute/deafen/join/leave) still mix in even when deafened so
+                    // deafening plays its confirmation chime.
+                    if cues.is_active() {
+                        cues.mix_into_stereo(&mut mixed_48k, out_gain);
                     }
 
                     resampled_out.clear();
@@ -1260,7 +1331,7 @@ fn run_playback_thread(
             .min(Duration::from_millis(5));
         if !wait.is_zero() {
             match playback_rx.recv_timeout(wait) {
-                Ok(cmd) => handle_playback_cmd(&mut mixer, cmd),
+                Ok(cmd) => handle_playback_cmd(&mut mixer, &mut cues, cmd),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }

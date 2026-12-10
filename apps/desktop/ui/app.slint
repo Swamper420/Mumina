@@ -46,8 +46,26 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         capture-key-pressed(e) => {
             if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected {
-                Store.search-open = true;
+                if Store.search-open {
+                    chat.focus-search();
+                } else {
+                    Store.search-open = true;
+                }
                 return accept;
+            }
+            if MediaState.player-open && !MediaState.player-loading && MenuState.kind == 0 {
+                if e.text == " " {
+                    MediaState.play-pause();
+                    return accept;
+                }
+                if e.text == Key.LeftArrow {
+                    MediaState.seek-relative(-5000);
+                    return accept;
+                }
+                if e.text == Key.RightArrow {
+                    MediaState.seek-relative(5000);
+                    return accept;
+                }
             }
             if e.text == Key.Escape {
                 if MenuState.kind != 0 {
@@ -80,6 +98,16 @@ export component AppWindow inherits Window {
                 }
                 if ConnectState.open {
                     ConnectState.cancel();
+                    return accept;
+                }
+                if Store.search-open {
+                    Store.search-open = false;
+                    Store.search-query = "";
+                    Store.search-changed();
+                    return accept;
+                }
+                if Store.editing-index >= 0 {
+                    Store.cancel-edit();
                     return accept;
                 }
             }
@@ -212,7 +240,8 @@ export component AppWindow inherits Window {
         }
 
         if PartyState.active && !Store.share-fullscreen: PartyPanel {
-            x: root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px);
+            width: min(root.width - 28px, PartyState.large ? 640px : 380px);
+            x: max(8px, root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px));
             y: 74px;
         }
 

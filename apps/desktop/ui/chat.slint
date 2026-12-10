@@ -109,11 +109,22 @@ export component ChatPane inherits Rectangle {
         }
     }
 
+    property <int> search-focus-req;
     public function focus-composer() {
         composer.focus-input();
     }
+    public function focus-search() {
+        root.search-focus-req += 1;
+    }
+    property <bool> search-has-focus;
+    property <bool> search-open-watch: Store.search-open;
+    changed search-open-watch => {
+        if !root.search-open-watch {
+            root.search-has-focus = false;
+        }
+    }
     // A chat text field has keyboard focus (printable push-to-talk keys type instead).
-    out property <bool> typing: composer.has-focus || Store.search-open;
+    out property <bool> typing: composer.has-focus || root.search-has-focus;
 
     WelcomeCard {
         visible: !Store.connected;
@@ -201,11 +212,18 @@ export component ChatPane inherits Rectangle {
                 padding-left: 8px;
                 spacing: 6px;
                 search := AeroLineEdit {
+                    property <int> focus-req: root.search-focus-req;
+                    changed focus-req => {
+                        self.focus-input();
+                    }
                     init => {
                         self.focus-input();
                     }
                     placeholder: "Search messages, authors and file names (typos OK)";
                     text <=> Store.search-query;
+                    focus-changed(f) => {
+                        root.search-has-focus = f;
+                    }
                     edited => {
                         Store.search-changed();
                     }
@@ -264,6 +282,17 @@ export component ChatPane inherits Rectangle {
                     enabled: Store.has-more && !Store.loading-history;
                     clicked => {
                         Store.load-all();
+                    }
+                }
+                FlatIconButton {
+                    icon: @image-url("icons/close.svg");
+                    icon-size: 9px;
+                    width: 22px;
+                    tip: "Close search (Esc)";
+                    clicked => {
+                        Store.search-open = false;
+                        Store.search-query = "";
+                        Store.search-changed();
                     }
                 }
             }
@@ -414,11 +443,14 @@ export component ChatPane inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px;
                         spacing: 6px;
-                        Image {
-                            source: @image-url("icons/attach.svg");
-                            width: 12px;
-                            height: 12px;
-                            colorize: Theme.text-accent;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("icons/attach.svg");
+                                width: 12px;
+                                height: 12px;
+                                colorize: Theme.text-accent;
+                            }
                         }
                         Text {
                             text: Store.uploading ? Store.upload-text : Store.attachment-name;

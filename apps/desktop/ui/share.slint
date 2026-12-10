@@ -168,6 +168,9 @@ component ShareView inherits Rectangle {
                     maximum: 200;
                     step: 5;
                     tip: "Shared sound volume (" + root.tile.audio-volume + "%)";
+                    moved(v) => {
+                        Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
+                    }
                     released(v) => {
                         Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
                     }
@@ -401,7 +404,8 @@ export component ShareStage inherits Rectangle {
             property <bool> spotlight: Store.share-focus-index >= 0 && Store.shares.length > 1;
             // Spotlight: one big screen plus a strip of thumbnails on the right.
             property <length> strip-w: self.spotlight ? clamp(self.width * 0.2, 140px, 240px) : 0px;
-            property <length> thumb-h: (self.strip-w - 2 * self.gap) * 9 / 16;
+            property <int> strip-count: max(1, Store.shares.length - 1);
+            property <length> thumb-h: min((self.strip-w - 2 * self.gap) * 9 / 16, max(48px, (self.height - (self.strip-count + 1) * self.gap) / self.strip-count));
             // Grid: as square as possible.
             property <int> cols: Store.shares.length <= 1 ? 1 : Store.shares.length <= 4 ? 2 : 3;
             property <int> rows: max(1, ceil(Store.shares.length / self.cols));

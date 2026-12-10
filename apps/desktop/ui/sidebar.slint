@@ -51,11 +51,14 @@ component ChannelRowView inherits Rectangle {
         padding-left: 6px;
         padding-right: 4px;
         spacing: 5px;
-        Image {
-            source: @image-url("icons/channel-voice.svg");
-            width: 13px;
-            height: 13px;
-            colorize: root.data.joined ? Theme.led-online : Theme.text-accent;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/channel-voice.svg");
+                width: 13px;
+                height: 13px;
+                colorize: root.data.joined ? Theme.led-online : Theme.text-accent;
+            }
         }
         Text {
             text: root.data.name;
@@ -83,27 +86,33 @@ component ChannelRowView inherits Rectangle {
             tone: #ffb35c;
             tip: "A Draw & Guess game is open in this channel";
         }
-        if root.data.unread > 0: Rectangle {
-            width: max(16px, unread-text.preferred-width + 8px);
-            height: 15px;
-            border-radius: 7.5px;
-            background: #2f74c0;
-            unread-text := Text {
-                text: root.data.unread;
-                color: #ffffff;
-                font-size: 9px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+        if root.data.unread > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(16px, unread-text.preferred-width + 8px);
+                height: 15px;
+                border-radius: 7.5px;
+                background: #2f74c0;
+                unread-text := Text {
+                    text: root.data.unread;
+                    color: #ffffff;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
         }
-        if !root.data.joined: AeroButton {
-            compact: true;
-            text: "Join";
-            tip: "Join voice in #" + root.data.name;
-            height: 18px;
-            clicked => {
-                Store.join-channel(root.data.channel-id);
+        if !root.data.joined: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                text: "Join";
+                tip: "Join voice in #" + root.data.name;
+                height: 18px;
+                clicked => {
+                    Store.join-channel(root.data.channel-id);
+                }
             }
         }
     }

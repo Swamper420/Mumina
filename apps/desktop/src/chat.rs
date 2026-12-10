@@ -11,7 +11,7 @@ use slint::{ComponentHandle, SharedString};
 use crate::app::App;
 
 mod rows;
-pub use rows::{attachment_kind, format_bytes, format_time, invite_body, render};
+pub use rows::{attachment_kind, format_bytes, format_time, invite_body, render, strip_invite};
 
 /// History page size.
 const PAGE: u16 = 50;
@@ -355,13 +355,14 @@ pub fn on_message(app: &Rc<App>, msg: ChatMessageView) {
         if let Some(log) = st.chat.logs.get_mut(&channel)
             && log.loaded
         {
-            merge(&mut log.messages, vec![msg]);
+            merge(&mut log.messages, vec![msg.clone()]);
         }
         if !selected && !own {
             *st.chat.unread.entry(channel).or_insert(0) += 1;
         }
         selected
     };
+    crate::notify::on_chat_message(app, &msg, selected);
     if selected {
         render(app);
         if own {

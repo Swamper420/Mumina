@@ -15,20 +15,23 @@ export component AeroCheckBox inherits Rectangle {
     HorizontalLayout {
         spacing: 6px;
         alignment: start;
-        Rectangle {
-            width: 13px;
-            height: 13px;
-            border-width: 1px;
-            border-radius: 2px;
-            border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
-            background: Theme.input;
-            if root.checked: Path {
-                width: 9px;
-                height: 9px;
-                commands: "M 1 5 L 4 8 L 9 1";
-                stroke: root.enabled ? Theme.text-accent : Theme.text-muted;
-                stroke-width: 1.8px;
-                fill: transparent;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 13px;
+                height: 13px;
+                border-width: 1px;
+                border-radius: 2px;
+                border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
+                background: Theme.input;
+                if root.checked: Path {
+                    width: 9px;
+                    height: 9px;
+                    commands: "M 1 5 L 4 8 L 9 1";
+                    stroke: root.enabled ? Theme.text-accent : Theme.text-muted;
+                    stroke-width: 1.8px;
+                    fill: transparent;
+                }
             }
         }
         if root.text != "": Text {
@@ -42,10 +45,12 @@ export component AeroCheckBox inherits Rectangle {
     }
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
+            if root.enabled {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
         }
     }
 }
@@ -62,7 +67,12 @@ export component AeroLineEdit inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     callback accepted(string);
     callback edited(string);
+    callback focus-changed(bool);
     callback key-pressed(KeyEvent) -> EventResult;
+
+    changed has-focus => {
+        root.focus-changed(self.has-focus);
+    }
 
     public function focus-input() {
         input.focus();
@@ -163,6 +173,14 @@ export component AeroTextArea inherits Rectangle {
         mouse-cursor: MouseCursor.text;
         clicked => {
             input.focus();
+        }
+        scroll-event(e) => {
+            let max-scroll = max(0px, input.preferred-height - (root.height - 8px));
+            if e.delta-y == 0 || max-scroll <= 0px {
+                return reject;
+            }
+            input.scroll = clamp(input.scroll + e.delta-y * 0.6, -max-scroll, 0px);
+            accept
         }
     }
     Rectangle {
@@ -267,8 +285,11 @@ export component AeroSlider inherits Rectangle {
     }
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         pointer-event(e) => {
+            if !root.enabled {
+                return;
+            }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.set-from(self.mouse-x);
             }
@@ -277,7 +298,7 @@ export component AeroSlider inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed {
+            if root.enabled && self.pressed {
                 root.set-from(self.mouse-x);
             }
         }
@@ -339,18 +360,23 @@ export component AeroComboBox inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        Image {
-            source: @image-url("icons/chevron-down.svg");
-            width: 10px;
-            height: 10px;
-            colorize: Theme.text-secondary;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/chevron-down.svg");
+                width: 10px;
+                height: 10px;
+                colorize: Theme.text-secondary;
+            }
         }
     }
     ta := TipArea {
         tip: root.tip;
-        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            popup.show();
+            if root.enabled {
+                popup.show();
+            }
         }
     }
     popup := PopupWindow {

@@ -77,6 +77,26 @@ pub fn install(app: &Rc<App>) {
         }
     });
     let a = Rc::clone(app);
+    m.on_seek_relative(move |delta_ms| {
+        let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);
+        let Some(id) = id else { return };
+        let m = a.ui.global::<MediaState>();
+        let duration = m.get_player_duration();
+        let next = if duration > 0.0 {
+            (m.get_player_position() + delta_ms).clamp(0.0, duration)
+        } else {
+            (m.get_player_position() + delta_ms).max(0.0)
+        };
+        m.set_player_position(next);
+        control(
+            &a,
+            id,
+            MediaPlayerCommand::Seek {
+                position_ms: ms_u64(next),
+            },
+        );
+    });
+    let a = Rc::clone(app);
     m.on_set_volume(move |v| {
         a.ui.global::<MediaState>().set_player_volume(v);
         let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);

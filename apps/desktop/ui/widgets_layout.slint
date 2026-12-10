@@ -198,11 +198,14 @@ export component DialogFrame inherits Rectangle {
             HorizontalLayout {
                 padding-left: 8px;
                 spacing: 6px;
-                if root.icon.width > 0: Image {
-                    source: root.icon;
-                    width: 13px;
-                    height: 13px;
-                    colorize: Theme.text;
+                if root.icon.width > 0: VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: root.icon;
+                        width: 13px;
+                        height: 13px;
+                        colorize: Theme.text;
+                    }
                 }
                 Text {
                     text: root.title;
@@ -285,11 +288,14 @@ export component Banner inherits Rectangle {
         padding-left: 8px;
         padding-right: 2px;
         spacing: 6px;
-        Image {
-            source: @image-url("icons/warn.svg");
-            width: 13px;
-            height: 13px;
-            colorize: root.tone;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/warn.svg");
+                width: 13px;
+                height: 13px;
+                colorize: root.tone;
+            }
         }
         Text {
             text: root.text;
@@ -300,13 +306,16 @@ export component Banner inherits Rectangle {
             horizontal-stretch: 1;
         }
         @children
-        if root.closable: FlatIconButton {
-            icon: @image-url("icons/close.svg");
-            icon-size: 9px;
-            width: 22px;
-            tip: "Dismiss";
-            clicked => {
-                root.close();
+        if root.closable: VerticalLayout {
+            alignment: center;
+            FlatIconButton {
+                icon: @image-url("icons/close.svg");
+                icon-size: 9px;
+                width: 22px;
+                tip: "Dismiss";
+                clicked => {
+                    root.close();
+                }
             }
         }
     }

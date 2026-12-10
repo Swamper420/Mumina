@@ -19,20 +19,24 @@ component TransportBar inherits HorizontalLayout {
     AeroButton {
         icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
         enabled: root.enabled;
-        tip: root.playing ? "Pause" : "Play";
+        tip: root.playing ? "Pause (Space)" : "Play (Space)";
         clicked => {
             root.play-pause();
         }
     }
-    AeroSlider {
-        enabled: root.enabled && root.duration > 0;
-        value: root.position;
-        minimum: 0;
-        maximum: max(1, root.duration);
-        step: 250;
-        tip: "Seek";
-        released(v) => {
-            root.seek(v);
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        AeroSlider {
+            enabled: root.enabled && root.duration > 0;
+            value: root.position;
+            minimum: 0;
+            maximum: max(1, root.duration);
+            step: 250;
+            tip: "Seek (Left / Right arrows for ±5s)";
+            released(v) => {
+                root.seek(v);
+            }
         }
     }
     Text {
@@ -42,28 +46,35 @@ component TransportBar inherits HorizontalLayout {
         font-size: 10px;
         vertical-alignment: center;
     }
-    Image {
-        source: @image-url("icons/speaker.svg");
-        width: 13px;
-        height: 13px;
-        colorize: Theme.text-secondary;
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("icons/speaker.svg");
+            width: 13px;
+            height: 13px;
+            colorize: Theme.text-secondary;
+        }
     }
-    AeroSlider {
+    VerticalLayout {
         width: 70px;
-        value: root.volume;
-        minimum: 0;
-        maximum: 100;
-        step: 5;
-        tip: "Volume";
-        moved(v) => {
-            root.volume-changed(v);
+        alignment: center;
+        AeroSlider {
+            width: 70px;
+            value: root.volume;
+            minimum: 0;
+            maximum: 100;
+            step: 5;
+            tip: "Volume";
+            moved(v) => {
+                root.volume-changed(v);
+            }
         }
     }
 }
 
 export component PartyPanel inherits Rectangle {
     width: PartyState.large ? 640px : 380px;
-    height: (PartyState.has-video ? (PartyState.large ? 360px : 214px) : 0px) + 86px;
+    height: body.preferred-height;
     background: Theme.glass-dialog;
     border-width: 1px;
     border-color: #000000;
@@ -71,7 +82,7 @@ export component PartyPanel inherits Rectangle {
     drop-shadow-blur: 14px;
     drop-shadow-color: #000000e0;
     TouchArea { }
-    VerticalLayout {
+    body := VerticalLayout {
         padding: 1px;
         Rectangle {
             height: 26px;
@@ -79,11 +90,14 @@ export component PartyPanel inherits Rectangle {
             HorizontalLayout {
                 padding-left: 8px;
                 spacing: 6px;
-                Image {
-                    source: @image-url("icons/video-file.svg");
-                    width: 13px;
-                    height: 13px;
-                    colorize: #c58cff;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("icons/video-file.svg");
+                        width: 13px;
+                        height: 13px;
+                        colorize: #c58cff;
+                    }
                 }
                 Text {
                     text: "Watch party: " + PartyState.title;
@@ -113,7 +127,7 @@ export component PartyPanel inherits Rectangle {
             }
         }
         if PartyState.has-video: Rectangle {
-            vertical-stretch: 1;
+            height: PartyState.large ? 360px : 214px;
             background: #000000;
             if PartyState.has-frame: Image {
                 width: parent.width;

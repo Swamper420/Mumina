@@ -24,15 +24,19 @@ component FilesTransportBar inherits HorizontalLayout {
             root.play-pause();
         }
     }
-    AeroSlider {
-        enabled: root.enabled && root.duration > 0;
-        value: root.position;
-        minimum: 0;
-        maximum: max(1, root.duration);
-        step: 250;
-        tip: "Seek (Left / Right arrows for ±5s)";
-        released(v) => {
-            root.seek(v);
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        AeroSlider {
+            enabled: root.enabled && root.duration > 0;
+            value: root.position;
+            minimum: 0;
+            maximum: max(1, root.duration);
+            step: 250;
+            tip: "Seek (Left / Right arrows for ±5s)";
+            released(v) => {
+                root.seek(v);
+            }
         }
     }
     Text {
@@ -51,15 +55,19 @@ component FilesTransportBar inherits HorizontalLayout {
             colorize: Theme.text-secondary;
         }
     }
-    AeroSlider {
+    VerticalLayout {
         width: 72px;
-        value: root.volume;
-        minimum: 0;
-        maximum: 100;
-        step: 5;
-        tip: "Volume";
-        moved(v) => {
-            root.volume-changed(v);
+        alignment: center;
+        AeroSlider {
+            width: 72px;
+            value: root.volume;
+            minimum: 0;
+            maximum: 100;
+            step: 5;
+            tip: "Volume";
+            moved(v) => {
+                root.volume-changed(v);
+            }
         }
     }
 }

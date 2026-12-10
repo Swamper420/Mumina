@@ -18,11 +18,14 @@ component AttachmentCard inherits Rectangle {
         padding-left: 8px;
         padding-right: 4px;
         spacing: 6px;
-        Image {
-            source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-            width: 14px;
-            height: 14px;
-            colorize: Theme.text-accent;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                width: 14px;
+                height: 14px;
+                colorize: Theme.text-accent;
+            }
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -121,7 +124,6 @@ export component MessageRow inherits Rectangle {
                 if root.data.bot: Tag {
                     text: "BOT";
                     tone: #6fc3ff;
-                    y: 1px;
                 }
                 Text {
                     text: root.data.time;
@@ -168,11 +170,14 @@ export component MessageRow inherits Rectangle {
                         padding-left: 8px;
                         padding-right: 6px;
                         spacing: 6px;
-                        Image {
-                            source: @image-url("icons/game.svg");
-                            width: 14px;
-                            height: 14px;
-                            colorize: #ffb35c;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("icons/game.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: #ffb35c;
+                            }
                         }
                         Text {
                             text: "Draw & Guess — join the game!";

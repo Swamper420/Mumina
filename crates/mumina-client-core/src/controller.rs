@@ -11,7 +11,7 @@ use directories::UserDirs;
 use mumina_audio::{
     AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DenoiserStatus,
     EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, MixerTelemetry,
-    OpusConfig, OpusFrameDuration, list_audio_devices,
+    OpusConfig, OpusFrameDuration, SoundCue, list_audio_devices, play_cue_oneshot,
 };
 use mumina_crypto::{
     IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
@@ -378,6 +378,8 @@ struct ControllerState {
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
     peer_overrides: HashMap<SessionId, PeerPreference>,
+    /// Last known voice channel per peer session, used to trigger peer join/leave sound cues.
+    peer_channels: HashMap<SessionId, Option<ChannelId>>,
     /// Bot peers in the roster; their audio skips automatic level normalization.
     bot_sessions: HashSet<SessionId>,
     self_muted: bool,
@@ -461,8 +463,28 @@ impl ControllerState {
         }
     }
 
+    /// Play a synthesized sound cue when `ClientSettings::sound_cues` is enabled.
+    fn play_cue(&self, cue: SoundCue) {
+        let settings = self.engine.settings();
+        if !settings.sound_cues {
+            return;
+        }
+        if let Some(audio) = &self.audio {
+            audio.play_cue(cue);
+            return;
+        }
+        let device_id = settings.output_device_id.clone();
+        let volume_pct = settings.output_volume_pct;
+        let _ = std::thread::Builder::new()
+            .name("mumina-sound-cue".to_string())
+            .spawn(move || {
+                play_cue_oneshot(device_id.as_deref(), volume_pct, cue);
+            });
+    }
+
     fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
         for peer in peers {
+            self.peer_channels.insert(peer.session_id, peer.channel_id);
             let fp = format_pubkey_fingerprint(&peer.pubkey);
             let pref = self
                 .engine
@@ -692,6 +714,7 @@ impl ClientController {
             manual_ptt,
             active_channel_atomic: Arc::new(AtomicU16::new(0)),
             peer_overrides: HashMap::new(),
+            peer_channels: HashMap::new(),
             bot_sessions: HashSet::new(),
             self_muted: false,
             self_deafened: false,
@@ -941,6 +964,7 @@ impl ClientController {
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
+            guard.peer_channels.clear();
             guard.bot_sessions.clear();
             let initial_peers = session.peers().await;
             guard.hydrate_peer_preferences(&initial_peers);
@@ -1017,6 +1041,8 @@ impl ClientController {
             guard.rtt_ms = None;
             guard.audio_error = None;
             guard.peer_overrides.clear();
+            guard.peer_channels.clear();
+            guard.bot_sessions.clear();
             guard.engine.set_connection(ConnectionState::Disconnected);
             let snap = guard.build_snapshot().await;
             (sess, snap)
@@ -1071,10 +1097,16 @@ impl ClientController {
                     } else if let Some(audio) = &guard.audio {
                         audio.clear_mixer();
                     }
+                    if prev_channel != Some(cid) {
+                        guard.play_cue(SoundCue::JoinChannel);
+                    }
                 }
                 None => {
                     guard.stop_audio();
                     guard.audio_error = None;
+                    if prev_channel.is_some() {
+                        guard.play_cue(SoundCue::LeaveChannel);
+                    }
                 }
             }
             guard.build_snapshot().await
@@ -1301,9 +1333,17 @@ impl ClientController {
         let (session, deafened) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
+            let prev_muted = guard.self_muted;
             guard.self_muted = muted;
             if let Some(audio) = &guard.audio {
                 audio.set_muted(muted);
+            }
+            if prev_muted != muted {
+                guard.play_cue(if muted {
+                    SoundCue::Mute
+                } else {
+                    SoundCue::Unmute
+                });
             }
             (sess, guard.self_deafened)
         };
@@ -1320,6 +1360,7 @@ impl ClientController {
         let (session, muted) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
+            let prev_deafened = guard.self_deafened;
             guard.self_deafened = deafened;
             self.video_hub.audio.set_deafened(deafened);
             if deafened {
@@ -1328,6 +1369,13 @@ impl ClientController {
             if let Some(audio) = &guard.audio {
                 audio.set_deafened(deafened);
                 audio.set_muted(guard.self_muted);
+            }
+            if prev_deafened != deafened {
+                guard.play_cue(if deafened {
+                    SoundCue::Deafen
+                } else {
+                    SoundCue::Undeafen
+                });
             }
             (sess, guard.self_muted)
         };
@@ -1850,6 +1898,8 @@ impl ClientController {
                 match evt {
                     SessionEvent::PeerJoined(peer) => {
                         let mut guard = state_ctrl.write().await;
+                        let peer_sid = peer.session_id;
+                        let peer_ch = peer.channel_id;
                         guard.hydrate_peer_preferences(&[peer]);
                         let prev_channel = guard.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
@@ -1863,12 +1913,23 @@ impl ClientController {
                             guard.stop_audio();
                             guard.audio_error = None;
                         }
+                        if peer_sid != sess_ctrl.session_id()
+                            && !guard.self_deafened
+                            && next_channel.is_some()
+                            && peer_ch == next_channel
+                        {
+                            guard.play_cue(SoundCue::PeerJoined);
+                        }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::PeerUpdated(_) => {
+                    SessionEvent::PeerUpdated(peer) => {
                         let mut guard = state_ctrl.write().await;
+                        let prev_peer_ch = guard
+                            .peer_channels
+                            .insert(peer.session_id, peer.channel_id)
+                            .flatten();
                         let prev_channel = guard.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
                         guard.current_channel_id = next_channel;
@@ -1881,6 +1942,17 @@ impl ClientController {
                             guard.stop_audio();
                             guard.audio_error = None;
                         }
+                        if peer.session_id != sess_ctrl.session_id()
+                            && !guard.self_deafened
+                            && prev_peer_ch != peer.channel_id
+                            && let Some(my_ch) = next_channel
+                        {
+                            if peer.channel_id == Some(my_ch) {
+                                guard.play_cue(SoundCue::PeerJoined);
+                            } else if prev_peer_ch == Some(my_ch) {
+                                guard.play_cue(SoundCue::PeerLeft);
+                            }
+                        }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
@@ -1888,11 +1960,18 @@ impl ClientController {
                     SessionEvent::PeerLeft { session_id } => {
                         let mut guard = state_ctrl.write().await;
                         guard.peer_overrides.remove(&session_id);
+                        let prev_peer_ch = guard.peer_channels.remove(&session_id).flatten();
                         if let Some(audio) = &guard.audio {
                             audio.remove_sender(session_id);
                         }
                         if guard.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
+                        }
+                        if !guard.self_deafened
+                            && prev_peer_ch.is_some()
+                            && prev_peer_ch == guard.current_channel_id
+                        {
+                            guard.play_cue(SoundCue::PeerLeft);
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -2509,6 +2588,7 @@ async fn run_reconnect_loop(
                     guard.audio_error = None;
                     guard.server_requires_update = false;
                     guard.peer_overrides.clear();
+                    guard.peer_channels.clear();
                     guard.bot_sessions.clear();
                     let initial_peers = session.peers().await;
                     guard.hydrate_peer_preferences(&initial_peers);

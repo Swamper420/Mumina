@@ -3365,7 +3365,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "audiopus",
  "bytes",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3435,7 +3435,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3448,11 +3448,12 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "dbus",
  "image",
  "libc",
  "mumina-audio",
@@ -3475,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3490,7 +3491,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3500,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "bytes",
  "clap",
@@ -3523,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3543,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "0.6.6-alpha.1"
+version = "0.6.7"
 dependencies = [
  "bytes",
  "cc",

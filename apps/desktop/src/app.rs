@@ -29,6 +29,7 @@ pub struct UiState {
     pub video: crate::video::VideoUi,
     pub keys: crate::window::KeyState,
     pub clipboard: crate::clipboard::ClipboardUi,
+    pub notify: crate::notify::NotifyUi,
     pub update: crate::updater::UpdaterUi,
     /// Channel whose freshly created Draw & Guess game still needs its chat invite.
     pub pending_invite: Option<u16>,

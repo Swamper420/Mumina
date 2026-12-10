@@ -20,14 +20,14 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         AeroCheckBox {
-            text: "Desktop notifications for messages in other channels";
+            text: "Desktop notifications for chat messages (unfocused or other channels)";
             checked: SettingsState.draft.desktop-notifications;
             toggled(v) => {
                 SettingsState.draft.desktop-notifications = v;
             }
         }
         AeroCheckBox {
-            text: "Sound cues (join/leave, mute)";
+            text: "Sound cues (voice join/leave, mute, deafen)";
             checked: SettingsState.draft.sound-cues;
             toggled(v) => {
                 SettingsState.draft.sound-cues = v;
@@ -191,17 +191,25 @@ export component MicTest inherits GroupBox {
     FieldRow {
         label: "Post-denoise level";
         label-width: 120px;
-        Meter {
-            level: SettingsState.mic-level;
-            hot: SettingsState.mic-hot;
-            marker: SettingsState.draft.voice-mode == 1 ? (SettingsState.draft.vad-open + 70) / 70 : -1;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Meter {
+                level: SettingsState.mic-level;
+                hot: SettingsState.mic-hot;
+                marker: SettingsState.draft.voice-mode == 1 ? (SettingsState.draft.vad-open + 70) / 70 : -1;
+            }
         }
     }
     FieldRow {
         label: "Raw mic level";
         label-width: 120px;
-        Meter {
-            level: SettingsState.mic-pre-level;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Meter {
+                level: SettingsState.mic-pre-level;
+            }
         }
     }
 }
