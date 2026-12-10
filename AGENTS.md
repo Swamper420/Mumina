@@ -281,5 +281,8 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Desktop: frameless `FilesWindow` (`ui/files*.slint`, `src/files/`), opened from the chat header's *Files* button. It has a channel filter, Images/Videos/Audio/Files categories, search, sorting, grid/list views, a details pane and lazy thumbnails.
   - Chat message Copy/Edit/Delete buttons are clickable again: they live inside the row's `TouchArea`. The carbon fibre weave is denser, and buttons, headers and controls have Tauri-style gloss (`Gloss` in `widgets_base.slint`).
   - See `docs/adr/0010-shared-files-library.md`.
+- **`v0.6.5-alpha.1` pre-release — Draw & Guess colour wheel and video thumbnails (protocol v5 compatible):**
+  - The current colour swatch opens a hue and saturation wheel with a brightness slider.
+  - Chat and Shared Files fetch server-generated JPEGs over `StreamKind::MediaThumbnail` (`0x06`). Thumbnail generation uses `ffmpeg` on the Linux server and supports existing video attachments up to 32 MiB. See `docs/adr/0011-video-thumbnails.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

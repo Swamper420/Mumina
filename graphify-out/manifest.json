@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796900312.5132408,
-    "seen": 1796900367.9936275,
-    "ast_hash": "ffbc1830297ef903f49835ce17694098",
+    "mtime": 1796904305.9200037,
+    "seen": 1796904310.9790606,
+    "ast_hash": "8884269d953632e169a03a7b5c43418c",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,10 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1796900279.4467306,
-    "seen": 1796903280.8122451,
-    "ast_hash": "b056750d4a95b68d70ec5e663ebdba7b",
-    "semantic_hash": "b056750d4a95b68d70ec5e663ebdba7b",
+    "mtime": 1796904288.2270932,
+    "seen": 1796904308.9301372,
+    "ast_hash": "09eae9eed87e6110a27bb646ed3c0f41",
+    "semantic_hash": "09eae9eed87e6110a27bb646ed3c0f41",
     "ast_empty": true
   },
   "crates/mumina-audio/Cargo.toml": {
@@ -260,9 +260,9 @@
   },
   ".github/workflows/release.yml": {
     "mtime": 1796903287.236126,
-    "seen": 1796903329.4845917,
+    "seen": 1796904308.9300244,
     "ast_hash": "c77221eff4e313d5c66853924770468e",
-    "semantic_hash": ""
+    "semantic_hash": "c77221eff4e313d5c66853924770468e"
   },
   "crates/mumina-client-core/src/diagnostics.rs": {
     "mtime": 1796572744.9772558,
@@ -1762,6 +1762,12 @@
     "mtime": 1796903236.9534857,
     "seen": 1796903329.4849026,
     "ast_hash": "185bf49d91c2e72ca085dfebcdd05a8e",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v0.6.5-alpha.1.md": {
+    "mtime": 1796904288.2750928,
+    "seen": 1796904310.9791222,
+    "ast_hash": "2e43821c07b89890de73e01dfbfebc91",
     "semantic_hash": ""
   }
 }
