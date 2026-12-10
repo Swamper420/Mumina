@@ -5,8 +5,10 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use mumina_audio::SoundCue;
 use mumina_protocol::{
-    ChannelId, DrawCanvas, DrawChatEntry, DrawGameEvent, DrawGamePhase, DrawGameState, DrawOp,
+    ChannelId, DRAW_LOW_TIME_MS, DrawCanvas, DrawChatEntry, DrawGameEvent, DrawGamePhase,
+    DrawGameState, DrawOp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +52,7 @@ pub struct LocalDrawGame {
     canvas_turn: u32,
     chat: VecDeque<DrawChatEntry>,
     seq: u64,
+    warned_turn: Option<(u32, u32)>,
 }
 
 /// Re-anchor a server-stamped remaining time to `elapsed_ms` later.
@@ -65,6 +68,30 @@ fn age_phase(phase: &mut DrawGamePhase, elapsed_ms: u32) {
 }
 
 impl LocalDrawGame {
+    /// Pick one local cue for a new phase or the first low-time update of a turn.
+    pub(crate) fn cue_for(&mut self, next: &DrawGameState) -> Option<SoundCue> {
+        let previous = self.state.as_ref().map(|(state, _)| state)?;
+        let turn = (next.game_id, next.turn_id);
+        if (previous.game_id, previous.turn_id) != turn {
+            return None;
+        }
+        match (&previous.phase, &next.phase) {
+            (DrawGamePhase::Drawing { .. }, DrawGamePhase::Drawing { remaining_ms, .. })
+                if *remaining_ms <= DRAW_LOW_TIME_MS && self.warned_turn != Some(turn) =>
+            {
+                self.warned_turn = Some(turn);
+                Some(SoundCue::DrawTimeLow)
+            }
+            (DrawGamePhase::Choosing { .. }, DrawGamePhase::Drawing { .. }) => {
+                Some(SoundCue::DrawStart)
+            }
+            (DrawGamePhase::Drawing { .. }, DrawGamePhase::Reveal { .. }) => {
+                Some(SoundCue::DrawEnd)
+            }
+            _ => None,
+        }
+    }
+
     /// Channel of the game we are in.
     #[must_use]
     pub fn channel_id(&self) -> Option<ChannelId> {
@@ -210,6 +237,36 @@ mod tests {
             color: 0,
             points: vec![4, 4, 8],
         }
+    }
+
+    #[test]
+    fn low_time_cue_does_not_repeat_when_state_refreshes() {
+        let now = Instant::now();
+        let mut game = LocalDrawGame::default();
+        let drawing = state(7, 2, 30_000);
+        let mut choosing = drawing.clone();
+        choosing.phase = DrawGamePhase::Choosing {
+            drawer: 1,
+            remaining_ms: 15_000,
+            choices: Vec::new(),
+        };
+        game.apply(&DrawGameEvent::State(choosing), now);
+        assert_eq!(game.cue_for(&drawing), Some(SoundCue::DrawStart));
+        game.apply(&DrawGameEvent::State(drawing), now);
+        let warning = state(7, 2, 10_000);
+        assert_eq!(game.cue_for(&warning), Some(SoundCue::DrawTimeLow));
+        game.apply(&DrawGameEvent::State(warning), now);
+        let low = state(7, 2, 9_000);
+        assert_eq!(game.cue_for(&low), None);
+        let mut reveal = low;
+        reveal.phase = DrawGamePhase::Reveal {
+            drawer: 1,
+            word: "cat".into(),
+            remaining_ms: 6000,
+            reason: mumina_protocol::DrawTurnEndReason::TimeUp,
+            scores: Vec::new(),
+        };
+        assert_eq!(game.cue_for(&reveal), Some(SoundCue::DrawEnd));
     }
 
     #[test]

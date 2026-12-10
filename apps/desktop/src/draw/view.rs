@@ -3,8 +3,11 @@
 
 use std::collections::HashMap;
 
-use mumina_protocol::{DrawGamePhase, DrawGameSettings, DrawGameState, DrawTurnEndReason};
+use mumina_protocol::{
+    DRAW_LOW_TIME_MS, DrawGamePhase, DrawGameSettings, DrawGameState, DrawTurnEndReason,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::DrawUi;
 use crate::{DrawPlayerRow, DrawScoreRow, DrawState, DrawWordRow};
@@ -14,8 +17,6 @@ const ROUNDS: [u16; 8] = [1, 2, 3, 4, 5, 6, 8, 10];
 const DRAW_TIMES: [u16; 10] = [30, 45, 60, 80, 100, 120, 150, 180, 240, 300];
 const WORD_CHOICES: [u16; 5] = [1, 2, 3, 4, 5];
 const HINTS: [u16; 7] = [0, 1, 2, 3, 4, 5, 6];
-/// The timer turns red below this while drawing.
-const LOW_TIME_MS: u32 = 10_000;
 
 /// Fill the lobby combo boxes once per window.
 pub fn set_options(ds: &DrawState) {
@@ -29,7 +30,7 @@ pub fn set_options(ds: &DrawState) {
 }
 
 /// The settings currently picked in the lobby combo boxes.
-pub fn settings_from(ds: &DrawState) -> DrawGameSettings {
+pub fn settings_from(ds: &DrawState, word_list_id: Option<u32>) -> DrawGameSettings {
     let pick = |values: &[u16], index: i32| {
         let i = usize::try_from(index).unwrap_or(0).min(values.len() - 1);
         values[i]
@@ -41,6 +42,7 @@ pub fn settings_from(ds: &DrawState) -> DrawGameSettings {
         word_choices: byte(pick(&WORD_CHOICES, ds.get_word_choices_index())),
         max_hints: byte(pick(&HINTS, ds.get_hints_index())),
         custom_words_only: ds.get_custom_only(),
+        word_list_id,
     }
     .sanitized()
 }
@@ -64,10 +66,10 @@ pub fn hint_cells(text: &str) -> (Vec<String>, String) {
         if i > 0 {
             cells.push(" ".to_string());
         }
-        cells.extend(word.chars().map(|c| c.to_uppercase().collect::<String>()));
+        cells.extend(word.graphemes(true).map(str::to_uppercase));
         lens.push(
-            word.chars()
-                .filter(|c| *c != '-' && *c != '\'')
+            word.graphemes(true)
+                .filter(|cell| !matches!(*cell, "-" | "'"))
                 .count()
                 .to_string(),
         );
@@ -142,6 +144,7 @@ impl DrawUi {
             ds.set_timer(SharedString::new());
             ds.set_word_label(SharedString::new());
             ds.set_hint_chars(ModelRc::default());
+            ds.set_shaped_word(SharedString::new());
             ds.set_word_note(SharedString::new());
             ds.set_choices(ModelRc::default());
             ds.set_players(ModelRc::default());
@@ -205,10 +208,17 @@ impl DrawUi {
             DrawGamePhase::Reveal { word, .. } => (3, "", Some(word.as_str()), ""),
             DrawGamePhase::GameOver => (4, "", None, "Game over"),
         };
-        let (cells, lens) = word.map(hint_cells).unwrap_or_default();
+        let (mut cells, lens) = word.map(hint_cells).unwrap_or_default();
+        // Let Slint shape complex scripts and apply bidirectional layout as one text run.
+        // Long prompts also need a flexible text width at the minimum window size.
+        let shaped = word.filter(|w| !w.is_ascii() || cells.len() > 19);
+        if shaped.is_some() {
+            cells.clear();
+        }
         ds.set_phase(phase);
         ds.set_word_label(label.into());
         ds.set_hint_chars(strings(cells));
+        ds.set_shaped_word(shaped.unwrap_or_default().into());
         ds.set_hint_len(lens.into());
         ds.set_word_note(note.into());
 
@@ -255,6 +265,7 @@ impl DrawUi {
         ds.set_word_choices_index(index_of(&WORD_CHOICES, u16::from(s.settings.word_choices)));
         ds.set_hints_index(index_of(&HINTS, u16::from(s.settings.max_hints)));
         ds.set_custom_only(s.settings.custom_words_only);
+        self.render_word_list_selection(s.settings.word_list_id);
         let unused = s.my_words.iter().filter(|w| !w.used).count();
         let others = usize::from(s.custom_words_left).saturating_sub(unused);
         ds.set_others_words(i32::try_from(others).unwrap_or(i32::MAX));
@@ -298,7 +309,7 @@ impl DrawUi {
                 let elapsed = u32::try_from(l.state_at.elapsed().as_millis()).unwrap_or(u32::MAX);
                 let left = ms.saturating_sub(elapsed);
                 ds.set_timer(format_seconds(left).into());
-                ds.set_timer_low(drawing && left < LOW_TIME_MS);
+                ds.set_timer_low(drawing && left <= DRAW_LOW_TIME_MS);
                 #[allow(clippy::cast_precision_loss)] // Display only.
                 let frac = if l.phase_total_ms > 0 {
                     left as f32 / l.phase_total_ms as f32

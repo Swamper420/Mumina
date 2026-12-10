@@ -27,7 +27,8 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         AeroCheckBox {
-            text: "Sound cues (voice join/leave, mute, deafen)";
+            text: "Sound cues";
+            tip: "Play sounds for voice activity, mute and deafen changes, and Draw & Guess turns.";
             checked: SettingsState.draft.sound-cues;
             toggled(v) => {
                 SettingsState.draft.sound-cues = v;

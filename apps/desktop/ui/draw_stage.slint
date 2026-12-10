@@ -78,7 +78,7 @@ export component Board inherits Rectangle {
 }
 
 /// Dimmed backdrop with a centred card; swallows clicks so the board underneath stays inert.
-component Overlay inherits Rectangle {
+export component Overlay inherits Rectangle {
     in property <length> card-width: 380px;
     in property <bool> light;
     background: root.light ? #00000060 : #0000009e;
@@ -467,7 +467,7 @@ export component LobbyPanel inherits Rectangle {
                             font-weight: 700;
                         }
                         Text {
-                            text: "One player draws, everyone else races to guess the word in chat. Faster guesses score more; the drawer scores when people guess.";
+                            text: "Guess quickly to earn more points. When you draw, your score depends on how many players solve the word and how quickly they do.";
                             color: Theme.text-secondary;
                             wrap: word-wrap;
                         }
@@ -484,11 +484,12 @@ export component LobbyPanel inherits Rectangle {
                         }
                     }
                 }
-                HorizontalLayout {
+                FlexboxLayout {
                     spacing: 12px;
                     Card {
                         title: "Game settings";
                         note: DrawState.is-host ? "" : "(set by " + DrawState.host-name + ")";
+                        preferred-width: 300px;
                         horizontal-stretch: 1;
                         min-width: 300px;
                         HorizontalLayout {
@@ -545,10 +546,33 @@ export component LobbyPanel inherits Rectangle {
                                 }
                             }
                         }
+                        Setting {
+                            label: "Word source";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AeroComboBox {
+                                    model: DrawState.word-list-options;
+                                    current-index <=> DrawState.word-list-index;
+                                    enabled: DrawState.is-host && DrawState.word-lists-ready;
+                                    tip: "Use a saved word list for the whole game.";
+                                    selected => { DrawState.configure(); }
+                                }
+                                AeroButton {
+                                    compact: true;
+                                    text: "Word Lists…";
+                                    enabled: DrawState.connected;
+                                    clicked => {
+                                        DrawState.word-list-editor = false;
+                                        DrawState.word-lists-open = true;
+                                        DrawState.refresh-word-lists();
+                                    }
+                                }
+                            }
+                        }
                         AeroCheckBox {
                             text: "Custom words only";
                             tip: "Only offer words players submitted. Falls back to built-in words when none are left.";
-                            enabled: DrawState.is-host;
+                            enabled: DrawState.is-host && DrawState.word-list-index == 0;
                             checked <=> DrawState.custom-only;
                             toggled => {
                                 DrawState.configure();
@@ -593,10 +617,13 @@ export component LobbyPanel inherits Rectangle {
                     }
                     Card {
                         title: "Your secret words";
+                        preferred-width: 300px;
                         horizontal-stretch: 1;
                         min-width: 300px;
                         Text {
-                            text: "Words you add are given to the other players to draw, never to you. Nobody else sees your list. Separate words with commas.";
+                            text: DrawState.word-list-index == 0
+                                ? "Words you add are given to the other players to draw, never to you. Nobody else sees your list. Separate words with commas."
+                                : "Secret words are available with the built-in word source.";
                             color: Theme.text-secondary;
                             wrap: word-wrap;
                         }
@@ -605,6 +632,7 @@ export component LobbyPanel inherits Rectangle {
                             words := AeroLineEdit {
                                 placeholder: "e.g. rubber duck, lava lamp, moon boot";
                                 text <=> DrawState.words-input;
+                                enabled: DrawState.word-list-index == 0;
                                 accepted => {
                                     DrawState.submit-words();
                                 }
@@ -612,7 +640,7 @@ export component LobbyPanel inherits Rectangle {
                             AeroButton {
                                 text: "Add";
                                 primary: true;
-                                enabled: DrawState.words-input != "";
+                                enabled: DrawState.word-list-index == 0 && DrawState.words-input != "";
                                 clicked => {
                                     DrawState.submit-words();
                                 }

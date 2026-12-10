@@ -27,10 +27,16 @@ pub enum SoundCue {
     Deafen = 6,
     /// Local audio undeafened.
     Undeafen = 7,
+    /// Draw & Guess drawing opens.
+    DrawStart = 8,
+    /// Ten seconds remain in a drawing turn.
+    DrawTimeLow = 9,
+    /// The word and points are revealed.
+    DrawEnd = 10,
 }
 
 impl SoundCue {
-    const COUNT: usize = 8;
+    const COUNT: usize = 11;
 
     const ALL: [Self; Self::COUNT] = [
         Self::JoinChannel,
@@ -41,6 +47,9 @@ impl SoundCue {
         Self::Unmute,
         Self::Deafen,
         Self::Undeafen,
+        Self::DrawStart,
+        Self::DrawTimeLow,
+        Self::DrawEnd,
     ];
 }
 
@@ -187,6 +196,42 @@ fn notes_for(cue: SoundCue) -> &'static [ToneNote] {
                 harmonic2: 0.10,
             },
         ],
+        SoundCue::DrawStart => {
+            const {
+                &[
+                    game_note(0.0, 100.0, 587.33, 0.12),
+                    game_note(70.0, 160.0, 880.0, 0.13),
+                ]
+            }
+        }
+        SoundCue::DrawTimeLow => {
+            const {
+                &[
+                    game_note(0.0, 80.0, 783.99, 0.15),
+                    game_note(115.0, 80.0, 783.99, 0.15),
+                    game_note(230.0, 120.0, 987.77, 0.15),
+                ]
+            }
+        }
+        SoundCue::DrawEnd => {
+            const {
+                &[
+                    game_note(0.0, 120.0, 698.46, 0.12),
+                    game_note(90.0, 170.0, 523.25, 0.12),
+                ]
+            }
+        }
+    }
+}
+
+const fn game_note(start_ms: f32, duration_ms: f32, frequency: f32, gain: f32) -> ToneNote {
+    ToneNote {
+        start_ms,
+        duration_ms,
+        freq_start_hz: frequency,
+        freq_end_hz: frequency,
+        gain,
+        harmonic2: 0.10,
     }
 }
 

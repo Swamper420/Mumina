@@ -9,22 +9,25 @@
 //! - a game closes when its last player leaves or its channel is deleted.
 
 mod engine;
-mod words;
+pub(crate) mod words;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{
     ChannelId, ControlMessage, DrawChatEntry, DrawChatKind, DrawGameEvent, DrawGameRequest,
-    DrawGameSummary, SessionId,
+    DrawGameSummary, DrawWordListResponse, PublicKeyBytes, SessionId,
 };
 use tokio::sync::{RwLock, mpsc};
 use tokio::task::JoinHandle;
-use tracing::info;
+use tracing::{info, warn};
 
 pub use engine::{CHOOSE_TIME, DrawGame, GameEffect, MAX_PLAYERS, REVEAL_TIME};
 
+use crate::config::ServerError;
 use crate::state::ServerState;
+use crate::store::ServerStore;
 
 /// How often running games are checked for expired timers and due hints.
 const TICK_INTERVAL: Duration = Duration::from_millis(200);
@@ -200,6 +203,7 @@ impl ServerState {
         session_id: SessionId,
         request: DrawGameRequest,
         now: Instant,
+        start_words: Option<(u32, u32, Vec<String>)>,
     ) -> Result<Vec<Outbound>, String> {
         let mut out = Vec::new();
         match request {
@@ -222,7 +226,15 @@ impl ServerState {
                     DrawGameRequest::Configure { settings } => {
                         game.configure(session_id, settings)?
                     }
-                    DrawGameRequest::Start => game.start(session_id, now)?,
+                    DrawGameRequest::Start => {
+                        let words = start_words
+                            .filter(|(game_id, list_id, _)| {
+                                *game_id == game.game_id()
+                                    && Some(*list_id) == game.word_list_for_start(session_id)
+                            })
+                            .map_or_else(Vec::new, |(_, _, words)| words);
+                        game.start(session_id, now, words)?
+                    }
                     DrawGameRequest::ReturnToLobby => game.return_to_lobby(session_id)?,
                     DrawGameRequest::ChooseWord { index } => {
                         game.choose_word(session_id, index, now)?
@@ -304,11 +316,32 @@ pub(crate) async fn handle_draw_game_request(
     session_id: SessionId,
     state: &Arc<RwLock<ServerState>>,
     reply_tx: &mpsc::Sender<ControlMessage>,
+    store: &ServerStore,
 ) {
-    let result = state
-        .write()
-        .await
-        .draw_game_request(session_id, request, Instant::now());
+    let result = async {
+        let mut start_words = None;
+        if matches!(request, DrawGameRequest::Start) {
+            let selected = {
+                let state = state.read().await;
+                state
+                    .draw_game_channel_of(session_id)
+                    .and_then(|channel| state.draw_games.get(&channel))
+                    .and_then(|game| Some((game.game_id(), game.word_list_for_start(session_id)?)))
+            };
+            if let Some((game_id, list_id)) = selected {
+                start_words = store
+                    .draw_words_for_game(list_id)
+                    .await
+                    .map_err(word_list_error)?
+                    .map(|words| (game_id, list_id, words));
+            }
+        }
+        state
+            .write()
+            .await
+            .draw_game_request(session_id, request, Instant::now(), start_words)
+    }
+    .await;
     match result {
         Ok(out) => deliver(out).await,
         Err(text) => {
@@ -320,6 +353,34 @@ pub(crate) async fn handle_draw_game_request(
                     text,
                 })))
                 .await;
+        }
+    }
+}
+
+pub(crate) async fn handle_word_lists_stream(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    store: ServerStore,
+    pubkey: PublicKeyBytes,
+    is_admin: bool,
+) {
+    let Ok(Some(request)) = read_cbor_frame(&mut recv).await else {
+        return;
+    };
+    let response = store
+        .draw_word_lists(request, pubkey, is_admin)
+        .await
+        .unwrap_or_else(|err| DrawWordListResponse::Error(word_list_error(err)));
+    let _ = write_cbor_frame(&mut send, &response).await;
+    let _ = send.finish();
+}
+
+fn word_list_error(err: ServerError) -> String {
+    match err {
+        ServerError::Store(message) => message,
+        other => {
+            warn!(error = %other, "Draw & Guess word list storage failed");
+            "The server could not access its word lists.".into()
         }
     }
 }

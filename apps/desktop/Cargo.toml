@@ -32,6 +32,7 @@ slint.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-segmentation = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native desktop notifications over org.freedesktop.Notifications (already in tree via mumina-video).

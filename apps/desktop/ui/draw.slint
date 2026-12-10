@@ -7,6 +7,7 @@ import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawG
 import { PlayerList, GameChat } from "draw_side.slint";
 import { Board, LobbyPanel, ChoosingOverlay, RevealOverlay, GameOverPanel, NoGamePanel } from "draw_stage.slint";
 import { DrawToolbar } from "draw_toolbar.slint";
+import { WordListsPanel } from "draw_word_lists.slint";
 
 export { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow }
 
@@ -54,7 +55,7 @@ component TopBar inherits Rectangle {
         padding-right: 10px;
         spacing: 10px;
         HorizontalLayout {
-            min-width: 180px;
+            min-width: 150px;
             horizontal-stretch: 1;
             spacing: 8px;
             alignment: start;
@@ -95,6 +96,7 @@ component TopBar inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             alignment: center;
+            horizontal-stretch: 2;
             if DrawState.word-label != "": Text {
                 text: DrawState.word-label;
                 color: Theme.text-muted;
@@ -104,14 +106,23 @@ component TopBar inherits Rectangle {
                 alignment: center;
                 HintWord { }
             }
-            if DrawState.hint-chars.length == 0: Text {
+            if DrawState.shaped-word != "": Text {
+                text: DrawState.shaped-word;
+                color: Theme.text;
+                font-size: 19px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if DrawState.hint-chars.length == 0 && DrawState.shaped-word == "": Text {
                 text: DrawState.word-note;
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
         }
         HorizontalLayout {
-            min-width: 180px;
+            min-width: 150px;
             horizontal-stretch: 1;
             spacing: 6px;
             alignment: end;
@@ -166,6 +177,17 @@ export component DrawWindow inherits Window {
             self.focus();
         }
         key-pressed(e) => {
+            if DrawState.phase == 0 && DrawState.word-lists-open && e.text == Key.Escape && !DrawState.word-lists-busy {
+                if DrawState.word-list-confirm-remove {
+                    DrawState.word-list-confirm-remove = false;
+                } else if DrawState.word-list-editor {
+                    DrawState.word-list-editor = false;
+                    DrawState.word-lists-error = "";
+                } else {
+                    DrawState.word-lists-open = false;
+                }
+                return accept;
+            }
             if DrawState.phase == 1 && DrawState.is-drawer && root.digit(e.text) >= 1 && root.digit(e.text) <= DrawState.choices.length {
                 DrawState.choose-word(root.digit(e.text) - 1);
                 return accept;
@@ -277,6 +299,12 @@ export component DrawWindow inherits Window {
                     }
                 }
             }
+        }
+
+        if DrawState.phase == 0 && DrawState.word-lists-open: WordListsPanel {
+            y: 30px;
+            width: parent.width;
+            height: parent.height - self.y;
         }
 
         if !DrawState.maximized: ResizeEdges {

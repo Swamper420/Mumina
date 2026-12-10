@@ -83,6 +83,7 @@ fn show_window(app: &Rc<App>) {
             invite_sent_for: None,
             focus_turn: 0,
         }),
+        word_lists: RefCell::default(),
         _ticker: ticker,
     });
     let weak = Rc::downgrade(&ui);
@@ -96,12 +97,14 @@ fn show_window(app: &Rc<App>) {
         },
     );
     wire(app, &ui);
+    super::word_lists::wire(app, &ui);
     *app.draw.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         on_snapshot(app, &snap);
     }
     let _ = ui.win.show();
     ui.resync(app);
+    ui.refresh_word_lists(app);
 }
 
 fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
@@ -135,8 +138,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     ));
     on!(on_start, |ui, app| ui.request(&app, DrawGameRequest::Start));
     on!(on_configure, |ui, app| {
-        let settings = view::settings_from(&ui.win.global::<DrawState>());
-        ui.request(&app, DrawGameRequest::Configure { settings });
+        ui.configure(&app);
     });
     on!(on_join, |ui, app, channel| ui.request(
         &app,
@@ -255,10 +257,16 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
     };
     let ui = app.draw.borrow().clone();
     if let Some(ui) = &ui {
-        ui.local.borrow_mut().own = snap.session_id;
+        let previous_session = std::mem::replace(&mut ui.local.borrow_mut().own, snap.session_id);
         let connected = crate::view::is_connected(snap);
         if !connected {
             ui.apply_state(None);
+        }
+        if previous_session != snap.session_id {
+            ui.reset_word_lists();
+            if connected {
+                ui.refresh_word_lists(app);
+            }
         }
         let ds = ui.win.global::<DrawState>();
         ds.set_connected(connected);

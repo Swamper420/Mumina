@@ -25,7 +25,9 @@ use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
-use crate::draw_game::{deliver, handle_draw_game_request, spawn_draw_game_ticker};
+use crate::draw_game::{
+    deliver, handle_draw_game_request, handle_word_lists_stream, spawn_draw_game_ticker,
+};
 use crate::files::handle_files_stream;
 use crate::state::{ScreenShareRequest, ServerState, WatchSubscription};
 use crate::store::thumbnails::handle_thumbnail_stream;
@@ -316,6 +318,9 @@ async fn handle_connection(
                     }
                     StreamKind::Files => {
                         handle_files_stream(send, recv, peer_pubkey, peer_is_admin, sr).await;
+                    }
+                    StreamKind::DrawWordLists => {
+                        handle_word_lists_stream(send, recv, sr, peer_pubkey, peer_is_admin).await;
                     }
                     other => {
                         debug!(
@@ -625,7 +630,7 @@ async fn handle_connection(
                 handle_watch_party_message(&msg, session_id, &state, &store, &control_tx).await;
             }
             ControlMessage::DrawGame(request) => {
-                handle_draw_game_request(request, session_id, &state, &control_tx).await;
+                handle_draw_game_request(request, session_id, &state, &control_tx, &store).await;
             }
             ControlMessage::Ping { nonce } => {
                 if control_tx

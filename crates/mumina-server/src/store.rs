@@ -24,6 +24,7 @@ use tokio::sync::{broadcast, mpsc};
 use crate::config::ServerError;
 
 mod blobs;
+mod draw_word_lists;
 mod library;
 pub(crate) mod thumbnails;
 pub use blobs::OpenedMediaBlob;
@@ -118,6 +119,7 @@ impl ServerStore {
                  ON messages (channel_id, id DESC);",
         )?;
         library::migrate(&conn)?;
+        draw_word_lists::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;
         let uploads = blobs::UploadManager::new(&media_dir)?;
 

@@ -1,0 +1,142 @@
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, AeroTextArea } from "widgets.slint";
+import { DrawState } from "draw_state.slint";
+import { Overlay } from "draw_stage.slint";
+
+component FieldLabel inherits Text {
+    color: Theme.text-secondary;
+}
+
+export component WordListsPanel inherits Overlay {
+    card-width: 500px;
+
+    Text {
+        text: DrawState.word-list-editor ? (DrawState.word-list-existing ? "Edit Word List" : "New Word List") : "Saved Word Lists";
+        color: Theme.text;
+        font-size: 18px;
+        font-weight: 700;
+    }
+
+    if !DrawState.word-list-editor: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Save lists on this server and choose one under Word source.";
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        if DrawState.editable-lists.length > 0: HorizontalLayout {
+            spacing: 6px;
+            AeroComboBox {
+                model: DrawState.editable-lists;
+                current-index <=> DrawState.editable-list-index;
+                enabled: !DrawState.word-lists-busy;
+                tip: "Lists you can edit";
+            }
+            AeroButton {
+                text: "Edit";
+                enabled: !DrawState.word-lists-busy;
+                clicked => { DrawState.edit-word-list(DrawState.editable-list-index); }
+            }
+        }
+        if DrawState.word-lists-ready && DrawState.editable-lists.length == 0: FieldLabel {
+            text: "You have no editable word lists.";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                text: "New List";
+                primary: true;
+                enabled: DrawState.word-lists-ready && !DrawState.word-lists-busy;
+                clicked => { DrawState.new-word-list(); }
+            }
+            AeroButton {
+                text: "Refresh";
+                enabled: !DrawState.word-lists-busy;
+                clicked => { DrawState.refresh-word-lists(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            AeroButton {
+                text: "Close";
+                enabled: !DrawState.word-lists-busy;
+                clicked => { DrawState.word-lists-open = false; }
+            }
+        }
+    }
+
+    if DrawState.word-list-editor: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                spacing: 4px;
+                FieldLabel { text: "Name"; }
+                AeroLineEdit {
+                    text <=> DrawState.word-list-name;
+                    placeholder: "e.g. Animals";
+                    enabled: !DrawState.word-lists-busy;
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                FieldLabel { text: "Language"; }
+                AeroLineEdit {
+                    text <=> DrawState.word-list-language;
+                    placeholder: "e.g. Suomi";
+                    enabled: !DrawState.word-lists-busy;
+                }
+            }
+        }
+        FieldLabel { text: "Words · one per line or separated by commas"; }
+        AeroTextArea {
+            height: 190px;
+            text <=> DrawState.word-list-words;
+            enabled: !DrawState.word-lists-busy;
+        }
+        if DrawState.word-list-confirm-remove: FieldLabel {
+            text: "Delete this word list from the server?";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if DrawState.word-list-existing: AeroButton {
+                text: DrawState.word-list-confirm-remove ? "Confirm Delete" : "Delete…";
+                danger: true;
+                enabled: !DrawState.word-lists-busy;
+                clicked => {
+                    if DrawState.word-list-confirm-remove {
+                        DrawState.remove-word-list();
+                    } else {
+                        DrawState.word-list-confirm-remove = true;
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            AeroButton {
+                text: "Cancel";
+                enabled: !DrawState.word-lists-busy;
+                clicked => {
+                    if DrawState.word-list-confirm-remove {
+                        DrawState.word-list-confirm-remove = false;
+                    } else {
+                        DrawState.word-list-editor = false;
+                        DrawState.word-lists-error = "";
+                    }
+                }
+            }
+            AeroButton {
+                text: "Save";
+                primary: true;
+                enabled: !DrawState.word-lists-busy && !DrawState.word-list-confirm-remove
+                    && DrawState.word-list-name != "" && DrawState.word-list-language != "" && DrawState.word-list-words != "";
+                clicked => { DrawState.save-word-list(); }
+            }
+        }
+    }
+    if DrawState.word-lists-busy: FieldLabel {
+        text: "Contacting server…";
+    }
+    if DrawState.word-lists-error != "": Text {
+        text: DrawState.word-lists-error;
+        color: Theme.text-danger;
+        wrap: word-wrap;
+    }
+}

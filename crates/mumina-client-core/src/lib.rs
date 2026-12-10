@@ -128,6 +128,8 @@ pub enum ClientError {
     InvalidInput(String),
     #[error("chat request failed: {0}")]
     ChatError(String),
+    #[error("{0}")]
+    DrawWordList(String),
     #[error("media transfer failed: {0}")]
     MediaError(String),
 }

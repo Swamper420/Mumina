@@ -393,6 +393,29 @@ impl StorageKey {
         self.decrypt_with_aad(&aad, nonce_bytes, ciphertext)
     }
 
+    /// Encrypt the prompts in a saved Draw & Guess list.
+    pub fn encrypt_draw_words(
+        &self,
+        list_id: u32,
+        revision: u32,
+        owner: &[u8; 32],
+        plaintext: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&draw_words_aad(list_id, revision, owner), plaintext)
+    }
+
+    /// Decrypt prompts bound to their list, revision and creator.
+    pub fn decrypt_draw_words(
+        &self,
+        list_id: u32,
+        revision: u32,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&draw_words_aad(list_id, revision, owner), nonce, ciphertext)
+    }
+
     fn encrypt_with_aad(
         &self,
         aad: &[u8],
@@ -430,6 +453,14 @@ impl StorageKey {
             )
             .map_err(|_| CryptoError::DecryptFailed)
     }
+}
+
+fn draw_words_aad(list_id: u32, revision: u32, owner: &[u8; 32]) -> Vec<u8> {
+    let mut aad = b"mumina-draw-words-v1".to_vec();
+    aad.extend_from_slice(&list_id.to_be_bytes());
+    aad.extend_from_slice(&revision.to_be_bytes());
+    aad.extend_from_slice(owner);
+    aad
 }
 
 fn prefixed_media_id_aad(prefix: &[u8], media_id: &str) -> Vec<u8> {
@@ -526,6 +557,21 @@ mod tests {
 
         // Swapping channel_id must fail authentication.
         assert!(key.decrypt_message(2, 55, &pubkey, &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn draw_word_list_aead_binds_list_owner_and_revision() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let words = "jäätelö".as_bytes();
+        let (nonce, ct) = key.encrypt_draw_words(5, 1, &owner, words).unwrap();
+        assert_eq!(
+            key.decrypt_draw_words(5, 1, &owner, &nonce, &ct).unwrap(),
+            words
+        );
+        assert!(key.decrypt_draw_words(6, 1, &owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_draw_words(5, 2, &owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_draw_words(5, 1, &[8; 32], &nonce, &ct).is_err());
     }
 
     #[test]

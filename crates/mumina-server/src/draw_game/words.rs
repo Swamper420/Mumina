@@ -2,7 +2,13 @@
 
 use std::sync::OnceLock;
 
-use mumina_protocol::MAX_DRAW_WORD_CHARS;
+use icu_normalizer::ComposingNormalizer;
+use icu_properties::{
+    CodePointMapData,
+    props::{GeneralCategory, GeneralCategoryGroup},
+};
+use mumina_protocol::{MAX_DRAW_GUESS_CHARS, MAX_DRAW_WORD_CHARS};
+use unicode_segmentation::UnicodeSegmentation;
 
 const BUILTIN_WORDS_TXT: &str = include_str!("words.txt");
 
@@ -18,35 +24,62 @@ pub fn builtin_words() -> &'static [&'static str] {
     })
 }
 
-/// Validate and tidy a submitted word: trimmed, inner whitespace collapsed to one space,
-/// 2..=`MAX_DRAW_WORD_CHARS` characters of letters, digits, spaces, `-` and `'`, with at least
-/// two letters or digits.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(c, '\u{200c}' | '\u{200d}')
+        || GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(c))
+}
+
+fn is_word_cell(cell: &str) -> bool {
+    cell.starts_with(char::is_alphanumeric) && cell.chars().all(is_word_char)
+}
+
+/// Lobby submissions retain the two-letter minimum.
 pub fn clean_custom_word(raw: &str) -> Option<String> {
-    let word = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chars = word.chars().count();
-    let alnum = word.chars().filter(|c| c.is_alphanumeric()).count();
-    let allowed = word
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '\'');
-    (allowed && (2..=MAX_DRAW_WORD_CHARS).contains(&chars) && alnum >= 2).then_some(word)
+    clean_saved_word(raw)
+        .filter(|word| word.chars().filter(|c| c.is_alphanumeric()).take(2).count() == 2)
+}
+
+/// Validate and tidy a saved prompt, preserving Unicode letters and combining marks.
+pub fn clean_saved_word(raw: &str) -> Option<String> {
+    if raw.chars().count() > MAX_DRAW_GUESS_CHARS {
+        return None;
+    }
+    let word = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('’', "'");
+    let word = ComposingNormalizer::new_nfc().normalize(&word).into_owned();
+    let cells = word.graphemes(true);
+    let allowed = cells.clone().count() <= MAX_DRAW_WORD_CHARS
+        && cells.clone().any(is_word_cell)
+        && cells
+            .clone()
+            .all(|cell| matches!(cell, " " | "-" | "'") || is_word_cell(cell));
+    allowed.then_some(word)
 }
 
 /// Lower-case letters and digits only ("T-Shirt" and "t shirt" both become "tshirt").
 pub fn compact(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
+    let key: String = ComposingNormalizer::new_nfc()
+        .normalize(text)
+        .chars()
+        .filter(|&c| is_word_char(c))
         .flat_map(char::to_lowercase)
-        .collect()
+        .collect();
+    ComposingNormalizer::new_nfc().normalize(&key).into_owned()
 }
 
 /// Lower-case alphanumeric tokens, space separated and padded (" is it a cat ").
 fn padded_tokens(text: &str) -> String {
     let mut out = String::from(" ");
-    for token in text
-        .split(|c: char| !c.is_alphanumeric())
+    for token in ComposingNormalizer::new_nfc()
+        .normalize(text)
+        .split(|c: char| !is_word_char(c))
         .filter(|t| !t.is_empty())
     {
-        out.extend(token.chars().flat_map(char::to_lowercase));
+        out.push_str(&compact(token));
         out.push(' ');
     }
     out
@@ -103,24 +136,24 @@ pub fn match_guess(guess: &str, word: &str) -> GuessMatch {
     }
 }
 
-/// Char indices of a word that hints may reveal (letters and digits).
+/// Grapheme indices of a word that hints may reveal.
 pub fn hintable_positions(word: &str) -> Vec<usize> {
-    word.chars()
+    word.graphemes(true)
         .enumerate()
-        .filter(|(_, c)| c.is_alphanumeric())
+        .filter(|(_, cell)| is_word_cell(cell))
         .map(|(i, _)| i)
         .collect()
 }
 
 /// The word with every letter/digit not in `revealed` replaced by `_`.
 pub fn hint_mask(word: &str, revealed: &[usize]) -> String {
-    word.chars()
+    word.graphemes(true)
         .enumerate()
-        .map(|(i, c)| {
-            if c.is_alphanumeric() && !revealed.contains(&i) {
-                '_'
+        .map(|(i, cell)| {
+            if is_word_cell(cell) && !revealed.contains(&i) {
+                "_"
             } else {
-                c
+                cell
             }
         })
         .collect()
@@ -151,6 +184,7 @@ mod tests {
         assert_eq!(clean_custom_word("T-Shirt").as_deref(), Some("T-Shirt"));
         assert_eq!(clean_custom_word("señor").as_deref(), Some("señor"));
         assert_eq!(clean_custom_word("a"), None);
+        assert_eq!(clean_saved_word("猫").as_deref(), Some("猫"));
         assert_eq!(clean_custom_word("--"), None);
         assert_eq!(clean_custom_word("snake_case"), None);
         assert_eq!(clean_custom_word("<script>"), None);
@@ -180,5 +214,19 @@ mod tests {
         assert_eq!(hint_mask("ice cream", &[]), "___ _____");
         assert_eq!(hint_mask("T-Shirt", &[0, 4]), "T-__i__");
         assert_eq!(hintable_positions("a b-c"), vec![0, 2, 4]);
+    }
+
+    #[test]
+    fn multilingual_guesses_and_hints_preserve_graphemes() {
+        let word = "किताब";
+        assert_eq!(clean_custom_word(word).as_deref(), Some(word));
+        assert_eq!(hint_mask(word, &[]), "___");
+        assert_eq!(hint_mask(word, &[0]), "कि__");
+        assert_eq!(match_guess("यह किताब है", word), GuessMatch::Correct);
+        assert_eq!(
+            match_guess("SÄHKÖ", "sa\u{308}hko\u{308}"),
+            GuessMatch::Correct
+        );
+        assert_eq!(match_guess("かな", "がな"), GuessMatch::Wrong);
     }
 }

@@ -6,9 +6,10 @@
 use std::time::{Duration, Instant};
 
 use mumina_protocol::{
-    DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGamePhase, DrawGameSettings,
-    DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo, DrawTurnEndReason, DrawTurnScore,
-    MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, SessionId,
+    DRAW_LOW_TIME_MS, DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGamePhase,
+    DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo, DrawTurnEndReason,
+    DrawTurnScore, MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH,
+    SessionId,
 };
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -89,6 +90,7 @@ enum Phase {
         /// Pending hint reveals: (when, char index), soonest first.
         hints: Vec<(Instant, usize)>,
         revealed: Vec<usize>,
+        warned: bool,
         correct: u32,
     },
     Reveal {
@@ -119,6 +121,9 @@ pub struct DrawGame {
     custom: Vec<CustomWord>,
     next_custom_id: u32,
     used_builtin: Vec<bool>,
+    /// Snapshot of the selected list for this match, with a deck of unused prompts.
+    saved_words: Vec<String>,
+    unused_saved: Vec<usize>,
     canvas: DrawCanvas,
     rng: StdRng,
 }
@@ -151,6 +156,8 @@ impl DrawGame {
             custom: Vec::new(),
             next_custom_id: 1,
             used_builtin: vec![false; builtin_words().len()],
+            saved_words: Vec::new(),
+            unused_saved: Vec::new(),
             canvas: DrawCanvas::new(),
             rng: StdRng::seed_from_u64(seed),
         }
@@ -331,7 +338,12 @@ impl DrawGame {
 
     /// # Errors
     /// Not the host, already running, or fewer than two players.
-    pub fn start(&mut self, by: SessionId, now: Instant) -> Result<Effects, String> {
+    pub fn start(
+        &mut self,
+        by: SessionId,
+        now: Instant,
+        saved_words: Vec<String>,
+    ) -> Result<Effects, String> {
         self.require_host(by)?;
         if self.in_progress() {
             return Err("the game is already running".to_string());
@@ -339,6 +351,11 @@ impl DrawGame {
         if self.players.len() < 2 {
             return Err("at least two players are needed to start".to_string());
         }
+        if self.settings.word_list_id.is_some() && saved_words.is_empty() {
+            return Err("The selected word list is unavailable. Choose a different list.".into());
+        }
+        self.saved_words = saved_words;
+        self.unused_saved.clear();
         for p in &mut self.players {
             p.score = 0;
         }
@@ -352,6 +369,14 @@ impl DrawGame {
         ))];
         self.begin_next_turn(now, &mut fx);
         Ok(fx)
+    }
+
+    pub(super) fn word_list_for_start(&self, by: SessionId) -> Option<u32> {
+        if self.host == by && !self.in_progress() && self.players.len() >= 2 {
+            self.settings.word_list_id
+        } else {
+            None
+        }
     }
 
     /// # Errors
@@ -448,6 +473,21 @@ impl DrawGame {
 
     fn pick_choices(&mut self, drawer: SessionId, fx: &mut Effects) -> Vec<WordPick> {
         let wanted = usize::from(self.settings.word_choices.max(1));
+        if !self.saved_words.is_empty() {
+            if self.unused_saved.is_empty() {
+                self.unused_saved.extend(0..self.saved_words.len());
+            }
+            self.unused_saved.shuffle(&mut self.rng);
+            return self
+                .unused_saved
+                .iter()
+                .take(wanted)
+                .map(|&i| WordPick {
+                    text: self.saved_words[i].clone(),
+                    custom_id: None,
+                })
+                .collect();
+        }
         let mut pool: Vec<usize> = self
             .custom
             .iter()
@@ -533,6 +573,13 @@ impl DrawGame {
     }
 
     fn start_drawing(&mut self, drawer: SessionId, pick: WordPick, now: Instant, fx: &mut Effects) {
+        if let Some(pos) = self
+            .unused_saved
+            .iter()
+            .position(|&i| self.saved_words[i] == pick.text)
+        {
+            self.unused_saved.swap_remove(pos);
+        }
         if let Some(id) = pick.custom_id
             && let Some(w) = self.custom.iter_mut().find(|w| w.id == id)
         {
@@ -558,6 +605,7 @@ impl DrawGame {
             deadline: now + total,
             hints,
             revealed: Vec::new(),
+            warned: false,
             correct: 0,
         };
         fx.push(self.system(format!("{} is drawing now!", self.nickname(drawer))));
@@ -589,7 +637,11 @@ impl DrawGame {
             .collect();
         let eligible = u32::try_from(guessers.len().max(1)).unwrap_or(1);
         let earned: u32 = guessers.iter().map(|p| p.turn_points).sum();
-        let drawer_points = earned / eligible;
+        let solved = u32::try_from(guessers.iter().filter(|p| p.guessed).count()).unwrap_or(0);
+        // Give the drawer 100 points for full participation, prorated by solves, plus
+        // 30% of the average guess score. In a duel each player benefits more from
+        // a fast guess they make than from one made by their opponent.
+        let drawer_points = (100 * solved + 3 * earned / 10) / eligible;
         let mut scores = Vec::new();
         for p in &mut self.players {
             let points = if p.session_id == drawer {
@@ -683,6 +735,9 @@ impl DrawGame {
                 text,
             )]);
         };
+        if now >= *deadline {
+            return Ok(self.tick(now));
+        }
         let drawer = *drawer;
         if by == drawer || already_guessed {
             let insiders = self
@@ -783,7 +838,10 @@ impl DrawGame {
         let mut note = format!("Added {added} word{}.", if added == 1 { "" } else { "s" });
         for (n, what) in [
             (duplicate, "already in the pool"),
-            (invalid, "invalid (2-32 letters, digits, spaces, - or ')"),
+            (
+                invalid,
+                "invalid (use 2–32 characters with at least two letters or digits)",
+            ),
             (full, "over the word limit"),
         ] {
             if n > 0 {
@@ -832,10 +890,16 @@ impl DrawGame {
                 self.end_turn(DrawTurnEndReason::TimeUp, now, &mut fx);
             }
             Phase::Drawing {
-                hints, revealed, ..
+                hints,
+                revealed,
+                deadline,
+                warned,
+                ..
             } => {
                 let due = hints.iter().take_while(|(at, _)| *at <= now).count();
-                if due > 0 {
+                let low = !*warned && remaining_ms(*deadline, now) <= DRAW_LOW_TIME_MS;
+                if due > 0 || low {
+                    *warned |= low;
                     revealed.extend(hints.drain(..due).map(|(_, pos)| pos));
                     fx.push(GameEffect::State);
                 }

@@ -34,6 +34,8 @@ pub const MAX_DRAW_WORD_CHARS: usize = 32;
 pub const MAX_DRAW_GUESS_CHARS: usize = 120;
 /// Most custom words one player may have in a game.
 pub const MAX_CUSTOM_WORDS_PER_PLAYER: usize = 200;
+/// The drawing countdown's low-time threshold.
+pub const DRAW_LOW_TIME_MS: u32 = 10_000;
 
 /// Host-adjustable game rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +50,9 @@ pub struct DrawGameSettings {
     pub max_hints: u8,
     /// Offer only words submitted by players (falls back to built-in words when none are left).
     pub custom_words_only: bool,
+    /// A saved list replaces the built-in and per-game word pools when selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_list_id: Option<u32>,
 }
 
 impl Default for DrawGameSettings {
@@ -58,6 +63,7 @@ impl Default for DrawGameSettings {
             word_choices: 3,
             max_hints: 3,
             custom_words_only: false,
+            word_list_id: None,
         }
     }
 }
@@ -71,7 +77,8 @@ impl DrawGameSettings {
             draw_time_secs: self.draw_time_secs.clamp(30, 300),
             word_choices: self.word_choices.clamp(1, 5),
             max_hints: self.max_hints.min(6),
-            custom_words_only: self.custom_words_only,
+            custom_words_only: self.custom_words_only && self.word_list_id.is_none(),
+            word_list_id: self.word_list_id,
         }
     }
 }
@@ -588,6 +595,7 @@ mod tests {
             word_choices: 9,
             max_hints: 50,
             custom_words_only: true,
+            word_list_id: None,
         }
         .sanitized();
         assert_eq!(

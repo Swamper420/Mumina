@@ -7,16 +7,22 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 mod draw_game;
+mod draw_word_lists;
 mod files;
 mod media;
 mod watch_party;
 
 pub use draw_game::{
-    CanvasReject, DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_SUBPIXEL, DrawCanvas, DrawChatEntry,
-    DrawChatKind, DrawCustomWord, DrawGameEvent, DrawGamePhase, DrawGameRequest, DrawGameSettings,
-    DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo, DrawTurnEndReason, DrawTurnScore,
-    MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS, MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS,
-    MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS, MAX_POINTS_PER_OP,
+    CanvasReject, DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_LOW_TIME_MS, DRAW_SUBPIXEL,
+    DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGameEvent, DrawGamePhase,
+    DrawGameRequest, DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo,
+    DrawTurnEndReason, DrawTurnScore, MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS,
+    MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS,
+    MAX_POINTS_PER_OP,
+};
+pub use draw_word_lists::{
+    DrawWordListDraft, DrawWordListRequest, DrawWordListResponse, DrawWordListSummary,
+    DrawWordListVersion, MAX_DRAW_LIST_WORDS,
 };
 pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_file};
 pub use media::{
@@ -113,6 +119,8 @@ pub enum StreamKind {
     MediaUploadChunked = 0x07,
     /// Range / chunked media download (additive in protocol v5).
     MediaDownloadChunked = 0x08,
+    /// One request and response for the server's Draw & Guess word lists.
+    DrawWordLists = 0x09,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -137,6 +145,7 @@ impl TryFrom<u8> for StreamKind {
             0x06 => Ok(Self::MediaThumbnail),
             0x07 => Ok(Self::MediaUploadChunked),
             0x08 => Ok(Self::MediaDownloadChunked),
+            0x09 => Ok(Self::DrawWordLists),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }

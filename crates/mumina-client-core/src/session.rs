@@ -186,6 +186,36 @@ pub struct ClientSession {
 }
 
 impl ClientSession {
+    /// Send one authenticated request to the server's word list catalog.
+    pub(crate) async fn draw_word_list_request(
+        &self,
+        request: mumina_protocol::DrawWordListRequest,
+    ) -> Result<mumina_protocol::DrawWordListResponse, ClientError> {
+        use mumina_protocol::DrawWordListResponse;
+
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let (mut send, mut recv) = self
+                .conn
+                .open_bi()
+                .await
+                .map_err(mumina_net::NetError::from)?;
+            write_stream_kind(&mut send, StreamKind::DrawWordLists).await?;
+            write_cbor_frame(&mut send, &request).await?;
+            let _ = send.finish();
+            match read_cbor_frame(&mut recv).await? {
+                Some(DrawWordListResponse::Error(message)) => {
+                    Err(ClientError::DrawWordList(message))
+                }
+                Some(response) => Ok(response),
+                None => Err(ClientError::DrawWordList(
+                    "This server does not support saved word lists.".into(),
+                )),
+            }
+        })
+        .await
+        .map_err(|_| ClientError::DrawWordList("The word list request timed out.".into()))?
+    }
+
     /// Connect over QUIC with TOFU pinning and complete Mumble-style challenge-response auth.
     pub async fn connect(
         identity: &IdentityKeypair,

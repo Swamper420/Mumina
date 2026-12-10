@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use mumina_protocol::{DrawGameEvent, DrawGameRequest};
+use mumina_protocol::{DrawGameEvent, DrawGameRequest, DrawWordListRequest, DrawWordListResponse};
 use tokio::sync::{RwLock, broadcast};
 
 use super::{ClientController, ControllerEvent, ControllerState};
@@ -12,6 +12,15 @@ use crate::ClientError;
 use crate::draw_game::{DrawGameEnvelope, DrawGameView};
 
 impl ClientController {
+    /// Browse and manage the connected server's saved Draw & Guess word lists.
+    pub async fn draw_word_list_request(
+        &self,
+        request: DrawWordListRequest,
+    ) -> Result<DrawWordListResponse, ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.draw_word_list_request(request).await
+    }
+
     /// Send a game request. Our own drawing is applied to the local canvas immediately (the
     /// server echoes it to everyone else only).
     pub async fn draw_game_request(&self, request: DrawGameRequest) -> Result<(), ClientError> {
@@ -54,6 +63,12 @@ pub(super) async fn on_draw_game_event(
     event: DrawGameEvent,
 ) {
     let mut guard = state.write().await;
+    if let DrawGameEvent::State(draw) = &event
+        && let Some(cue) = guard.draw_game.cue_for(draw)
+        && !guard.self_deafened
+    {
+        guard.play_cue(cue);
+    }
     let change = guard.draw_game.apply(&event, Instant::now());
     let listing = matches!(
         event,

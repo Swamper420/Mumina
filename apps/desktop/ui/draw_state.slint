@@ -67,6 +67,7 @@ export global DrawState {
     // Word bar: one entry per character ("_" blank, " " word gap), or a muted note instead.
     in property <string> word-label;
     in property <[string]> hint-chars;
+    in property <string> shaped-word;
     in property <string> hint-len;
     in property <string> word-note;
     in property <[string]> choices;
@@ -89,6 +90,21 @@ export global DrawState {
     in property <int> others-words;
     in property <bool> invite-sent;
     in-out property <string> words-input;
+
+    in property <[string]> word-list-options;
+    in-out property <int> word-list-index;
+    in-out property <bool> word-lists-open;
+    in property <bool> word-lists-ready;
+    in property <bool> word-lists-busy;
+    in-out property <string> word-lists-error;
+    in property <[string]> editable-lists;
+    in-out property <int> editable-list-index;
+    in-out property <bool> word-list-editor;
+    in property <bool> word-list-existing;
+    in-out property <bool> word-list-confirm-remove;
+    in-out property <string> word-list-name;
+    in-out property <string> word-list-language;
+    in-out property <string> word-list-words;
 
     // --- Tools ---
     in-out property <int> tool;
@@ -117,6 +133,11 @@ export global DrawState {
     callback send-guess();
     callback submit-words();
     callback remove-word(string);
+    callback refresh-word-lists();
+    callback new-word-list();
+    callback edit-word-list(int);
+    callback save-word-list();
+    callback remove-word-list();
     callback undo();
     callback redo();
     callback clear();

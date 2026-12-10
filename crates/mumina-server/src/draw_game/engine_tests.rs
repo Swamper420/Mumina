@@ -32,7 +32,7 @@ fn phase(g: &DrawGame, viewer: u16, now: Instant) -> DrawGamePhase {
 
 /// Start the game and have the first drawer pick choice 0; returns (drawer, word).
 fn start_and_choose(g: &mut DrawGame, now: Instant) -> (u16, String) {
-    g.start(ANN, now).expect("start");
+    g.start(ANN, now, Vec::new()).expect("start");
     let DrawGamePhase::Choosing { drawer, .. } = phase(g, ANN, now) else {
         panic!("expected choosing");
     };
@@ -50,11 +50,11 @@ fn start_and_choose(g: &mut DrawGame, now: Instant) -> (u16, String) {
 fn start_needs_host_and_two_players() {
     let now = Instant::now();
     let mut solo = game_with(&[(ANN, "Ann")]);
-    assert!(solo.start(ANN, now).is_err());
+    assert!(solo.start(ANN, now, Vec::new()).is_err());
     let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
-    assert!(g.start(BO, now).is_err());
+    assert!(g.start(BO, now, Vec::new()).is_err());
     assert!(g.configure(BO, DrawGameSettings::default()).is_err());
-    assert!(g.start(ANN, now).is_ok());
+    assert!(g.start(ANN, now, Vec::new()).is_ok());
     assert!(g.configure(ANN, DrawGameSettings::default()).is_err());
 }
 
@@ -95,7 +95,7 @@ fn word_is_secret_until_guessed_and_scores_add_up() {
     to.sort_unstable();
     assert_eq!(to, vec![ANN, BO]);
 
-    // Cy guesses last: the turn ends and the drawer scores the average.
+    // Cy guesses last: the turn ends and the drawer receives credit for both solves.
     let fx = g.guess(CY, &word, later).unwrap();
     assert!(
         chats(&fx)
@@ -117,7 +117,7 @@ fn word_is_secret_until_guessed_and_scores_add_up() {
             .score
     };
     assert!(score(BO) > score(CY), "first guesser earns more");
-    assert_eq!(score(ANN), (score(BO) + score(CY)) / 2);
+    assert_eq!(score(ANN), 100 + 3 * (score(BO) + score(CY)) / 20);
 
     // After the reveal the next player draws.
     let next = later + Duration::from_secs(7);
@@ -133,6 +133,74 @@ fn word_is_secret_until_guessed_and_scores_add_up() {
     assert!(
         matches!(phase(&g, ANN, next), DrawGamePhase::Choosing { choices, .. } if choices.is_empty())
     );
+}
+
+#[test]
+fn faster_guesser_wins_a_duel() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            rounds: 1,
+            draw_time_secs: 30,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    let (_, word) = start_and_choose(&mut g, now);
+    let first_solve = now + Duration::from_secs(3);
+    g.guess(BO, &word, first_solve).unwrap();
+    let DrawGamePhase::Reveal { scores, .. } = phase(&g, BO, first_solve) else {
+        panic!("first solve should reveal the word");
+    };
+    assert!(scores[1].points > scores[0].points);
+
+    let second_turn = first_solve + super::REVEAL_TIME;
+    g.tick(second_turn);
+    g.choose_word(BO, 0, second_turn).unwrap();
+    let DrawGamePhase::Drawing {
+        word: Some(word), ..
+    } = phase(&g, BO, second_turn)
+    else {
+        panic!("Bo should draw next");
+    };
+    let second_solve = second_turn + Duration::from_secs(20);
+    g.guess(ANN, &word, second_solve).unwrap();
+    let finish = second_solve + super::REVEAL_TIME;
+    g.tick(finish);
+    let state = g.state_for(ANN, finish);
+    assert_eq!(state.phase, DrawGamePhase::GameOver);
+    assert!(state.players[1].score > state.players[0].score, "{state:?}");
+}
+
+#[test]
+fn low_time_update_is_sent_once_and_late_guesses_score_zero() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.configure(
+        ANN,
+        DrawGameSettings {
+            draw_time_secs: 30,
+            max_hints: 0,
+            ..DrawGameSettings::default()
+        },
+    )
+    .unwrap();
+    let (_, word) = start_and_choose(&mut g, now);
+    assert!(g.tick(now + Duration::from_secs(19)).is_empty());
+    assert_eq!(
+        g.tick(now + Duration::from_secs(20)),
+        vec![GameEffect::State]
+    );
+    assert!(g.tick(now + Duration::from_secs(21)).is_empty());
+    let deadline = now + Duration::from_secs(30);
+    g.guess(BO, &word, deadline).unwrap();
+    let DrawGamePhase::Reveal { scores, reason, .. } = phase(&g, BO, deadline) else {
+        panic!("the deadline should end the drawing");
+    };
+    assert_eq!(reason, DrawTurnEndReason::TimeUp);
+    assert!(scores.iter().all(|score| score.points == 0));
 }
 
 #[test]
@@ -190,7 +258,7 @@ fn custom_words_go_to_other_players_only() {
     assert_eq!(ann_view.players[1].words_submitted, 2);
 
     // Ann draws first and is offered only Bo's words.
-    g.start(ANN, now).unwrap();
+    g.start(ANN, now, Vec::new()).unwrap();
     let DrawGamePhase::Choosing { choices, .. } = phase(&g, ANN, now) else {
         panic!("choosing");
     };
@@ -249,7 +317,7 @@ fn timers_reveal_hints_auto_pick_and_end_the_game() {
         },
     )
     .unwrap();
-    g.start(ANN, now).unwrap();
+    g.start(ANN, now, Vec::new()).unwrap();
     let mut t = now + Duration::from_secs(16);
     g.tick(t);
     let DrawGamePhase::Drawing { hint, .. } = phase(&g, BO, t) else {

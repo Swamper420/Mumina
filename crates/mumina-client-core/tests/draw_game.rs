@@ -11,7 +11,10 @@ use mumina_client_core::{
 };
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::generate_self_signed_cert;
-use mumina_protocol::{DrawChatKind, DrawGamePhase, DrawOp};
+use mumina_protocol::{
+    DrawChatKind, DrawGamePhase, DrawOp, DrawWordListDraft, DrawWordListRequest,
+    DrawWordListResponse,
+};
 use mumina_server::{MuminaServer, ServerConfig};
 use tokio::sync::watch;
 
@@ -237,6 +240,157 @@ async fn two_players_draw_and_guess_over_loopback() {
     let _ = shutdown_tx.send(true);
     let _ = server_handle.await;
     for tag in ["server", "ann", "bo"] {
+        let _ = std::fs::remove_dir_all(temp_dir(tag));
+    }
+}
+
+#[tokio::test]
+async fn saved_word_list_survives_restart_and_supplies_the_game() {
+    let password = "list-secret";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .unwrap()
+        .unwrap();
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).unwrap();
+    let fingerprint = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let srv_dir = temp_dir("list-server");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir, pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let start_server = || {
+        let server = MuminaServer::bind(
+            cfg.clone(),
+            cert.cert_der.clone(),
+            cert.key_pkcs8_der.clone(),
+        )
+        .unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (shutdown, rx) = watch::channel(false);
+        (port, shutdown, tokio::spawn(server.run(rx)))
+    };
+
+    let (port, stop, server) = start_server();
+    let bo = controller("list-bo", "Bo").await;
+    connect(&bo, port, password, &fingerprint).await;
+    let save = |version, word: &str| DrawWordListRequest::Save {
+        version,
+        draft: DrawWordListDraft {
+            name: "Arjen sanat".into(),
+            language: "Suomi".into(),
+            words: vec![word.into(), word.to_uppercase()],
+        },
+    };
+    let DrawWordListResponse::Catalog(created) = bo
+        .draw_word_list_request(save(None, "sähkö"))
+        .await
+        .unwrap()
+    else {
+        panic!("catalog after creation");
+    };
+    let version = created[0].version;
+    assert_eq!(created[0].word_count, 1);
+    bo.disconnect().await;
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
+
+    let (port, stop, server) = start_server();
+    let ann = controller("list-ann", "Ann").await;
+    connect(&bo, port, password, &fingerprint).await;
+    connect(&ann, port, password, &fingerprint).await;
+    let DrawWordListResponse::Catalog(persisted) = ann
+        .draw_word_list_request(DrawWordListRequest::List)
+        .await
+        .unwrap()
+    else {
+        panic!("catalog after restarting");
+    };
+    assert_eq!(persisted[0].version, version);
+    assert_eq!(persisted[0].language, "Suomi");
+    assert!(!persisted[0].can_edit);
+    let edit = DrawWordListRequest::Edit { id: version.id };
+    assert!(ann.draw_word_list_request(edit.clone()).await.is_err());
+    assert!(
+        ann.draw_word_list_request(save(Some(version), "unauthorized"))
+            .await
+            .is_err()
+    );
+    let DrawWordListResponse::Draft { draft, .. } = bo.draw_word_list_request(edit).await.unwrap()
+    else {
+        panic!("owner can edit after restarting");
+    };
+    assert_eq!(draft.words, vec!["sähkö"]);
+    bo.draw_word_list_request(save(Some(version), "jäätelö"))
+        .await
+        .unwrap();
+    assert!(
+        bo.draw_word_list_request(save(Some(version), "stale"))
+            .await
+            .is_err()
+    );
+
+    let channel_id = ann.snapshot().await.channels[0].id;
+    ann.draw_game_request(DrawGameRequest::Create { channel_id })
+        .await
+        .unwrap();
+    let view = wait_view(&ann, "lobby", |v| v.state.is_some()).await;
+    bo.draw_game_request(DrawGameRequest::Join { channel_id })
+        .await
+        .unwrap();
+    wait_view(&ann, "two players", |v| {
+        v.state.as_ref().is_some_and(|s| s.players.len() == 2)
+    })
+    .await;
+    let mut settings = view.state.unwrap().settings;
+    settings.word_list_id = Some(version.id);
+    ann.draw_game_request(DrawGameRequest::Configure { settings })
+        .await
+        .unwrap();
+    ann.draw_game_request(DrawGameRequest::Start).await.unwrap();
+    let view = wait_view(&ann, "saved list prompts", |v| {
+        matches!(
+            v.state.as_ref().map(|s| &s.phase),
+            Some(DrawGamePhase::Choosing { .. })
+        )
+    })
+    .await;
+    assert!(
+        matches!(view.state.unwrap().phase, DrawGamePhase::Choosing { choices, .. } if choices == ["jäätelö"])
+    );
+    let peer = wait_view(&bo, "guesser's choosing phase", |v| {
+        matches!(
+            v.state.as_ref().map(|s| &s.phase),
+            Some(DrawGamePhase::Choosing { .. })
+        )
+    })
+    .await;
+    assert!(
+        matches!(peer.state.unwrap().phase, DrawGamePhase::Choosing { choices, .. } if choices.is_empty())
+    );
+    ann.draw_game_request(DrawGameRequest::ChooseWord { index: 0 })
+        .await
+        .unwrap();
+    wait_view(&bo, "drawing", |v| {
+        matches!(
+            v.state.as_ref().map(|s| &s.phase),
+            Some(DrawGamePhase::Drawing { .. })
+        )
+    })
+    .await;
+    bo.draw_game_request(DrawGameRequest::Guess {
+        text: "JA\u{308}A\u{308}TELÖ".into(),
+    })
+    .await
+    .unwrap();
+    wait_view(&ann, "correct multilingual guess", |v| {
+        v.chat.iter().any(|c| c.kind == DrawChatKind::Correct)
+    })
+    .await;
+
+    ann.disconnect().await;
+    bo.disconnect().await;
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
+    for tag in ["list-server", "list-ann", "list-bo"] {
         let _ = std::fs::remove_dir_all(temp_dir(tag));
     }
 }

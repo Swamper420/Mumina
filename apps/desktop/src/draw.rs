@@ -18,6 +18,7 @@ use crate::{DrawChatRow, DrawState, DrawWindow};
 
 mod view;
 mod window;
+mod word_lists;
 pub use window::{on_snapshot, open_game};
 
 /// Batching interval for outgoing drawing ops (about 30 updates per second for viewers).
@@ -57,6 +58,7 @@ struct Local {
 pub struct DrawUi {
     win: DrawWindow,
     local: RefCell<Local>,
+    word_lists: RefCell<word_lists::WordLists>,
     _ticker: slint::Timer,
 }
 
@@ -75,7 +77,24 @@ impl DrawUi {
         }
         match env.event {
             DrawGameEvent::Listed(_) | DrawGameEvent::Closed { .. } => {}
-            DrawGameEvent::State(state) => self.apply_state(Some(state)),
+            DrawGameEvent::State(state) => {
+                let old_list = self
+                    .local
+                    .borrow()
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.settings.word_list_id);
+                let list_changed = state.settings.word_list_id != old_list;
+                let needs_refresh = list_changed
+                    && state
+                        .settings
+                        .word_list_id
+                        .is_some_and(|id| !self.has_word_list(id));
+                self.apply_state(Some(state));
+                if needs_refresh {
+                    self.refresh_word_lists(app);
+                }
+            }
             DrawGameEvent::Draw { turn_id, ops } => {
                 let mut l = self.local.borrow_mut();
                 if turn_id == l.turn_id {
@@ -107,7 +126,6 @@ impl DrawUi {
                 self.render_chat();
             }
         }
-        let _ = app;
     }
 
     /// Reload everything from the core's view (after a lag or on open).
