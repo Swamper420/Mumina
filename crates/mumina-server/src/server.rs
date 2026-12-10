@@ -24,6 +24,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{ServerConfig, ServerError};
 use crate::draw_game::{deliver, handle_draw_game_request, spawn_draw_game_ticker};
+use crate::files::handle_files_stream;
 use crate::state::{ScreenShareRequest, ServerState, WatchSubscription};
 use crate::store::ServerStore;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
@@ -237,7 +238,7 @@ async fn handle_connection(
     let peer_nickname = reg.peer.nickname.clone();
     let peer_is_admin = reg.peer.is_admin;
     if let Err(err) = store
-        .upsert_known_peer(peer_pubkey, peer_nickname.clone())
+        .upsert_known_peer(peer_pubkey, peer_nickname.clone(), is_bot)
         .await
     {
         warn!(session_id, error = %err, "failed to persist known_peer record");
@@ -300,6 +301,9 @@ async fn handle_connection(
                     }
                     StreamKind::MediaDownload => {
                         handle_media_download_stream(send, recv, sr).await;
+                    }
+                    StreamKind::Files => {
+                        handle_files_stream(send, recv, peer_pubkey, peer_is_admin, sr).await;
                     }
                     other => {
                         debug!(

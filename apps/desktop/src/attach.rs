@@ -336,7 +336,7 @@ fn open_attachment(app: &Rc<App>, row: i32) {
     }
 }
 
-fn open_lightbox(app: &Rc<App>, att: AttachmentMetaDto) {
+pub fn open_lightbox(app: &Rc<App>, att: AttachmentMetaDto) {
     let media = app.ui.global::<MediaState>();
     media.set_lightbox_title(format!("{} ({})", att.filename, format_bytes(att.byte_len)).into());
     media.set_lightbox_error(SharedString::new());

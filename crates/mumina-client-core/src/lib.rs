@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod controller;
 pub mod diagnostics;
 pub mod draw_game;
+pub mod files;
 pub mod hotkeys;
 pub mod media_player;
 pub mod models;
@@ -37,10 +38,12 @@ pub use clipboard::{
 pub use controller::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
     ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, ShareAudioOptions,
-    ShareAudioRequest, VideoCodecStatus, VoiceTelemetry, parse_invite_uri,
+    ShareAudioRequest, SharedFileView, SharedFilesView, VideoCodecStatus, VoiceTelemetry,
+    parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use draw_game::{DrawGameEnvelope, DrawGameView, LocalDrawGame};
+pub use files::{SharedFiles, SharedFilesStatus};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use media_player::{
     MediaFramePull, MediaPlayerCommand, MediaPlayerHub, MediaPlayerInfo, MediaPlayerOptions,
@@ -49,7 +52,7 @@ pub use media_player::{
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::{
     AttachmentMetaDto, DrawGameEvent, DrawGameRequest, DrawGameSummary, ScreenShareInfo,
-    VideoCodec, WatchPartyAction, WatchPartyState,
+    SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
 pub use mumina_video::{
     CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,

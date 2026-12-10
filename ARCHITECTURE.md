@@ -131,6 +131,11 @@ Every QUIC stream opens with a 1-byte `StreamKind` tag:
 - `0x02` **`Chat`** (bidirectional): Send text message, edit/delete own message, paginate channel history (`before_id`, `limit`), receive live message broadcasts.
 - `0x03` **`MediaUpload`** (client-initiated bidirectional): Header frame (`channel_id`, `filename`, `mime_type`, `byte_len`, `content_sha256`) followed by raw byte stream; server replies with `AttachmentMetaDto` (`media_id`) on completion.
 - `0x04` **`MediaDownload`** (client-initiated bidirectional): Request `media_id` → server replies with metadata + `content_sha256` and streams decrypted bytes over TLS.
+- `0x05` **`Files`** (*Shared Files library, additive within protocol v5, see `docs/adr/0010-shared-files-library.md`*; client-initiated bidirectional, CBOR `FilesFrame`s):
+  - Lists every file on the server, newest first: library uploads and attachments of live chat messages. Each `SharedFileDto` carries its channel (the file's folder), uploader pubkey/nickname/bot flag, `in_library` and the newest chat `message_id`.
+  - Requests carry a `request_id`: `List` (answered by `Listing` pages of up to 256 files, `done` on the last), `AddToLibrary { media_id }` (publish a file uploaded on `MediaUpload`), `Rename` and `Remove`. They are answered by `Done` or `Error`. Only the uploader or an admin may publish, rename or remove (`can_manage_shared_file`).
+  - The server pushes `Upsert`, `Removed` and `Resync` to every open Files stream from one change feed (`tokio::sync::broadcast`). A lagging stream, or a deleted channel, gets `Resync`, and the client lists again.
+  - An older server drops the unknown stream kind; the client reports `SharedFilesStatus::Unsupported`.
 - `0x10` **`VideoTrack`** (*screen sharing, protocol v2*): unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets.
   - Codecs: `VideoCodec::H264` (one Annex-B access unit per frame, IDRs always carry SPS/PPS), or the fallbacks `Jpeg` and `JpegTiles`.
   - The server stays codec-blind and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once) through bounded per-watcher queues.
@@ -315,6 +320,10 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Streaming chunked `XChaCha20-Poly1305` (64 KiB plaintext chunks).
   - Per-file random 256-bit data encryption key (DEK) wrapped with `storage.key` (stored in SQLite `attachments` table alongside encrypted original filename & MIME type).
   - Each chunk uses a deterministic nonce derived from `(file_nonce_prefix || chunk_index_u64 || is_final_u8)` and AAD = `(media_id || chunk_index || is_final)` so files stream with O(1) RAM and detect truncation or reordering.
+- **Shared Files library (ADR 0010):**
+  - `attachments.library` (0/1) marks files published to the library. `known_peers.is_bot` keeps the uploader's last bot flag. Indexes: `idx_messages_attachment_id`, `idx_attachments_created`. These columns are added by an idempotent migration (`store/library.rs`).
+  - A file is listed while it is in the library or a live message carries it. A rename re-encrypts the stored filename and is allowed for library files only.
+  - Removing a file from the library clears `library` when a chat message still carries it. Otherwise it deletes the row and the `<media_id>.enc` blob. Attachments of deleted messages are kept, as before, because bots reuse `media_id`s.
 - **Media Safety:** Enforce configurable `max_upload_bytes` (default `25 MiB`) and total `max_media_storage_bytes` (default `2 GiB`), sanitize filenames, never execute uploaded content, and decode images in the client with the pure-Rust `image` crate (bounded dimensions) and save files only to the user's Downloads folder.
 
 ---
@@ -331,6 +340,12 @@ The server stores persistent state under a single data directory (`data_dir`, e.
   - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
   - Floating **watch party window** (bots & watch parties, §4.4): when the current voice channel has a party, a small draggable Aero window shows the controller-synced native player. Its play, pause and seek controls drive the party for everyone; volume and "Leave" are local. A collapsed "Join" pill remains after leaving. Channels with a party show a PARTY badge, playable chat attachments offer **Watch together**, and bot peers and bot chat messages carry a BOT badge.
   - **Draw & Guess window** (§4.5): a separate frameless Slint window (`DrawWindow` in `ui/draw.slint`, driven by `src/draw.rs`) opened from the chat header's *Draw & Guess* button or a chat invite card (`[draw-game:<id>]` marker messages). Closing it leaves the game. It renders with a deterministic pure-Rust anti-aliased rasterizer (`src/draw_surface.rs`: union-of-coverage capsules along midpoint-quadratic curves, tolerance flood fill with an anti-aliased fringe, checkpointed undo; kept IEEE-exact, with no `hypot` or trig) so every client produces identical pixels. Input smoothing, shape constraints and op batching live in `src/draw_input.rs`. Drawing tools: stabilized pressure-aware brush, eraser, fill, eyedropper (or Alt+click), Shift-constrained line/rectangle/ellipse, 26-colour palette + custom colour, sizes 1–100 px, undo/redo/clear, keyboard shortcuts.
+  - **Files window** (§4.3 `Files`): a separate frameless Slint window (`FilesWindow` in `ui/files*.slint`, driven by `src/files/`) opened from the chat header's *Files* button. It browses the whole server's shared files:
+    - a channel filter and Images/Videos/Audio/Files categories, with counts
+    - search and sorting
+    - a thumbnail grid or a list view, with a details pane
+    - actions: upload into a channel's folder, open (lightbox or native player), save to Downloads, post to chat, publish a chat file to the library, rename and remove
+    - thumbnails are downloaded lazily, a few at a time, into a bounded cache (`src/files/thumbs.rs`)
   - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image thumbnails, click-to-play inline video/audio played by the native attachment player (§6.1), clickable media attachment cards, drag-and-drop / clipboard paste upload, multi-line input box).
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode

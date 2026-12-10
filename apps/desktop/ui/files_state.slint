@@ -1,0 +1,109 @@
+// View model of the Files window (Shared Files library), filled from `src/files/`.
+
+/// One file in the grid or the list.
+export struct FileTile {
+    id: string,
+    name: string,
+    // Grid caption under the name ("2.4 MiB · Alice").
+    detail: string,
+    // 1 image, 2 video, 3 audio, 4 document, 5 archive, 6 other.
+    kind: int,
+    type-label: string,
+    size: string,
+    uploader: string,
+    channel: string,
+    date: string,
+    thumb: image,
+    has-thumb: bool,
+    in-library: bool,
+    in-chat: bool,
+}
+
+/// One grid row (as many tiles as fit the width).
+export struct FileRow {
+    tiles: [FileTile],
+}
+
+/// A category or folder in the left navigation.
+export struct FileNavItem {
+    id: int,
+    label: string,
+    count: int,
+}
+
+export global FilesState {
+    // Window chrome.
+    in-out property <bool> focused: true;
+    in-out property <bool> maximized;
+    in property <string> subtitle;
+
+    // 0 loading, 1 ready, 2 server without Files, 3 failed, 4 not connected.
+    in property <int> status;
+    in property <string> status-text;
+
+    // Navigation and filters.
+    in property <[FileNavItem]> categories;
+    in property <[FileNavItem]> folders;
+    // 0 all, 1 images, 2 videos, 3 audio, 4 documents, 5 archives, 6 other.
+    in-out property <int> category;
+    // Channel id, or -1 for every channel.
+    in-out property <int> folder: -1;
+    in-out property <string> query;
+    in property <[string]> sort-options;
+    in-out property <int> sort-index;
+    in-out property <bool> show-bots;
+    in-out property <bool> library-only;
+    // 0 grid, 1 list.
+    in-out property <int> view-mode;
+
+    // Content.
+    in property <[FileRow]> rows;
+    in property <[FileTile]> list;
+    in property <int> shown;
+    in property <string> summary;
+    in property <string> empty-text;
+    in-out property <string> selected-id;
+
+    // Details of the selected file.
+    in property <FileTile> sel;
+    in property <bool> has-selection;
+    in property <string> sel-where;
+    in property <image> sel-preview;
+    in property <bool> sel-has-preview;
+    in property <bool> sel-can-manage;
+    in property <bool> sel-can-publish;
+
+    // Uploads and messages.
+    in property <string> upload-target;
+    in property <bool> uploading;
+    in property <string> upload-text;
+    in-out property <string> error;
+    in-out property <string> notice;
+
+    // Rename and remove dialogs.
+    in-out property <bool> rename-open;
+    in-out property <string> rename-text;
+    in-out property <bool> confirm-open;
+    in property <string> confirm-text;
+
+    callback filters-changed();
+    callback columns-changed(int);
+    callback select(string);
+    callback open(string);
+    callback want-thumb(string);
+    callback upload();
+    callback save();
+    callback post();
+    callback publish();
+    callback rename-start();
+    callback rename-commit();
+    callback remove-ask();
+    callback remove-confirm();
+    callback refresh();
+
+    callback drag-window();
+    callback start-resize(int);
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+}

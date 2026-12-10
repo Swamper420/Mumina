@@ -1,7 +1,7 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted, WindowTitleBar } from "widgets.slint";
+import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 
 export component TitleBar inherits WindowTitleBar {
@@ -25,9 +25,14 @@ export component TitleBar inherits WindowTitleBar {
 component ChannelRowView inherits Rectangle {
     in property <TreeRow> data;
     height: 24px;
-    background: root.data.selected ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
-    border-width: root.data.joined ? 1px : 0px;
-    border-color: Theme.border-accent.with-alpha(0.35);
+    background: root.data.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    border-radius: 2px;
+    border-width: root.data.selected || ta.has-hover || root.data.joined ? 1px : 0px;
+    border-color: root.data.selected ? Theme.row-selected-border : ta.has-hover ? Theme.row-hover-border : Theme.border-accent.with-alpha(0.35);
+    if root.data.selected: Gloss {
+        radius: 2px;
+        tone: Theme.inner-highlight;
+    }
     ta := TipArea {
         tip: (root.data.description != "" ? root.data.description + "\n" : "") + "Click for chat · Double-click to join voice · Right-click for options";
         clicked => {
@@ -198,8 +203,13 @@ export component Sidebar inherits Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 12px;
                     border-width: 1px;
-                    border-color: Theme.border-control;
+                    border-color: pill.has-hover && !Store.connected ? Theme.border-accent : Theme.border-control;
                     background: pill.has-hover && !Store.connected ? Theme.btn-hover : Theme.btn;
+                    drop-shadow-offset-y: 1px;
+                    drop-shadow-color: Theme.btn-shadow;
+                    Gloss {
+                        radius: 12px;
+                    }
                     HorizontalLayout {
                         padding-left: 9px;
                         padding-right: 9px;
@@ -311,7 +321,7 @@ export component Sidebar inherits Rectangle {
         }
         Rectangle {
             vertical-stretch: 1;
-            background: #03030360;
+            background: Theme.glass-tree;
             TouchArea {
                 pointer-event(e) => {
                     if Store.connected && e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
@@ -380,6 +390,9 @@ export component Sidebar inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.border-control;
                         background: mode-ta.has-hover ? Theme.btn-hover : Theme.btn;
+                        Gloss {
+                            radius: 2px;
+                        }
                         mode-text := Text {
                             text: Store.voice-mode-text;
                             color: Theme.text-secondary;

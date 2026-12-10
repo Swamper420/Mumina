@@ -42,6 +42,7 @@ pub struct App {
     pub st: RefCell<UiState>,
     pub chat_rows: Rc<VecModel<ChatRow>>,
     pub draw: RefCell<Option<Rc<crate::draw::DrawUi>>>,
+    pub files: RefCell<Option<Rc<crate::files::FilesUi>>>,
 }
 
 impl App {
@@ -59,6 +60,7 @@ impl App {
             st: RefCell::new(UiState::default()),
             chat_rows: Rc::new(VecModel::default()),
             draw: RefCell::new(None),
+            files: RefCell::new(None),
         })
     }
 
@@ -151,6 +153,7 @@ impl App {
         if let Some(draw) = self.draw.borrow_mut().take() {
             draw.close();
         }
+        crate::files::close(self);
     }
 }
 
@@ -166,6 +169,7 @@ pub fn install(app: &Rc<App>) {
     crate::connect::install(app);
     crate::settings_ui::install(app);
     crate::media::install(app);
+    crate::files::install(app);
     crate::updater::install(app);
     start_event_pump(app);
     app.refresh();
@@ -184,6 +188,7 @@ fn start_event_pump(app: &Rc<App>) {
                     if let Some(draw) = app.draw.borrow().clone() {
                         draw.resync(&app);
                     }
+                    crate::files::on_changed(&app);
                 }
                 Err(RecvError::Closed) => break,
             }
@@ -202,6 +207,7 @@ fn on_event(app: &Rc<App>, event: ControllerEvent) {
         ControllerEvent::ChatMessageUpdated(msg) => crate::chat::on_updated(app, msg),
         ControllerEvent::ChatMessageDeleted(ev) => crate::chat::on_deleted(app, &ev),
         ControllerEvent::ChatError { message } => app.error(message),
+        ControllerEvent::SharedFilesChanged => crate::files::on_changed(app),
         ControllerEvent::DrawGame(env) => {
             let draw = app.draw.borrow().clone();
             if let Some(draw) = draw {

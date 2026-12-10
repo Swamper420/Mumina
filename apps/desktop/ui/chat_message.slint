@@ -88,182 +88,189 @@ export component MessageRow inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
     background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover ? Theme.row-hover : transparent;
-    ta := TouchArea { }
-    VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: root.data.header ? 6px : 1px;
-        padding-bottom: 2px;
-        spacing: 2px;
-        if root.data.header: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: root.data.author;
-                color: root.data.own ? #9fd59f : Theme.text-accent;
-                font-weight: 700;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-            }
-            if root.data.bot: Tag {
-                text: "BOT";
-                tone: #6fc3ff;
-                y: 1px;
-            }
-            Text {
-                text: root.data.time;
-                color: Theme.text-muted;
-                font-size: 10px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-        }
-        if root.data.deleted: Text {
-            text: "Message deleted";
-            color: Theme.text-muted;
-            font-italic: true;
-            font-size: Theme.font-size;
-        }
-        if !root.data.deleted && root.data.body != "": StyledText {
-            text: root.data.rich;
-            selectable: true;
-            default-color: Theme.text;
-            default-font-size: Theme.font-size;
-            link-color: Theme.text-accent;
-            selection-background-color: #2f5f8f;
-            selection-foreground-color: #ffffff;
-            link-clicked(url) => {
-                Store.open-link(url);
-            }
-        }
-        if !root.data.deleted && root.data.edited: Text {
-            text: "(edited)";
-            color: Theme.text-muted;
-            font-size: 10px;
-        }
-        if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
-          alignment: start;
-          Rectangle {
-            height: 36px;
-            min-width: 160px;
-            preferred-width: 340px;
-            border-width: 1px;
-            border-radius: 3px;
-            border-color: #ffb35c80;
-            background: #ffb35c18;
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 6px;
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
+    // The content and the hover actions are children of this TouchArea: a parent TouchArea
+    // stays hovered while the pointer is over a child, so moving onto the Copy/Edit/Delete
+    // buttons (or the selectable text) no longer hides them before they can be clicked.
+    ta := TouchArea {
+        content := VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: root.data.header ? 6px : 1px;
+            padding-bottom: 2px;
+            spacing: 2px;
+            if root.data.header: HorizontalLayout {
                 spacing: 6px;
-                Image {
-                    source: @image-url("icons/game.svg");
-                    width: 14px;
-                    height: 14px;
-                    colorize: #ffb35c;
+                Text {
+                    text: root.data.author;
+                    color: root.data.own ? #9fd59f : Theme.text-accent;
+                    font-weight: 700;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                }
+                if root.data.bot: Tag {
+                    text: "BOT";
+                    tone: #6fc3ff;
+                    y: 1px;
                 }
                 Text {
-                    text: "Draw & Guess — join the game!";
-                    color: Theme.text;
-                    font-size: Theme.font-size;
+                    text: root.data.time;
+                    color: Theme.text-muted;
+                    font-size: 10px;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                AeroButton {
-                    compact: true;
-                    text: "Open";
-                    y: 7px;
-                    height: 20px;
-                    clicked => {
-                        Store.open-game(root.data.game-channel);
+            }
+            if root.data.deleted: Text {
+                text: "Message deleted";
+                color: Theme.text-muted;
+                font-italic: true;
+                font-size: Theme.font-size;
+            }
+            if !root.data.deleted && root.data.body != "": StyledText {
+                text: root.data.rich;
+                selectable: true;
+                default-color: Theme.text;
+                default-font-size: Theme.font-size;
+                link-color: Theme.text-accent;
+                selection-background-color: #2f5f8f;
+                selection-foreground-color: #ffffff;
+                link-clicked(url) => {
+                    Store.open-link(url);
+                }
+            }
+            if !root.data.deleted && root.data.edited: Text {
+                text: "(edited)";
+                color: Theme.text-muted;
+                font-size: 10px;
+            }
+            if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 36px;
+                    min-width: 160px;
+                    preferred-width: 340px;
+                    border-width: 1px;
+                    border-radius: 3px;
+                    border-color: #ffb35c80;
+                    background: #ffb35c18;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        Image {
+                            source: @image-url("icons/game.svg");
+                            width: 14px;
+                            height: 14px;
+                            colorize: #ffb35c;
+                        }
+                        Text {
+                            text: "Draw & Guess — join the game!";
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        AeroButton {
+                            compact: true;
+                            text: "Open";
+                            y: 7px;
+                            height: 20px;
+                            clicked => {
+                                Store.open-game(root.data.game-channel);
+                            }
+                        }
                     }
                 }
             }
-          }
-        }
-        if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 2: HorizontalLayout {
-          alignment: start;
-          Rectangle {
-            property <float> scale: min(1, (root.width - 24px) / max(1px, root.data.thumb-width * 1px));
-            width: root.data.thumb-width * 1px * self.scale;
-            height: root.data.thumb-height * 1px * self.scale;
-            border-width: 1px;
-            border-color: Theme.border-subtle;
-            Image {
-                source: root.data.thumb;
-                width: parent.width;
-                height: parent.height;
-                image-fit: contain;
+            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 2: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    property <float> scale: min(1, (root.width - 24px) / max(1px, root.data.thumb-width * 1px));
+                    width: root.data.thumb-width * 1px * self.scale;
+                    height: root.data.thumb-height * 1px * self.scale;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    Image {
+                        source: root.data.thumb;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+                    img-ta := TipArea {
+                        tip: root.data.att-name + " · click to open";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Store.open-attachment(root.index);
+                        }
+                        // Child of img-ta so it stays hovered while the pointer is on these buttons.
+                        if img-ta.has-hover: HorizontalLayout {
+                            x: parent.width - self.preferred-width - 4px;
+                            y: 4px;
+                            width: self.preferred-width;
+                            height: 20px;
+                            spacing: 3px;
+                            AeroButton {
+                                compact: true;
+                                icon: @image-url("icons/chevron-up.svg");
+                                tip: "Collapse preview";
+                                clicked => {
+                                    Store.toggle-collapse(root.index);
+                                }
+                            }
+                            AeroButton {
+                                compact: true;
+                                icon: @image-url("icons/download.svg");
+                                tip: "Save to Downloads";
+                                clicked => {
+                                    Store.save-attachment(root.index);
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            img-ta := TipArea {
-                tip: root.data.att-name + " · click to open";
-                mouse-cursor: pointer;
+            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Muted {
+                text: "Loading " + root.data.att-name + "...";
+            }
+            if !root.data.deleted && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
+                alignment: start;
+                AttachmentCard {
+                    data: root.data;
+                    index: root.index;
+                }
+            }
+        }
+        if ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+            x: parent.width - self.preferred-width - 8px;
+            y: 2px;
+            width: self.preferred-width;
+            height: 20px;
+            spacing: 2px;
+            if root.data.body != "": AeroButton {
+                compact: true;
+                text: "Copy";
+                tip: "Copy the message text";
                 clicked => {
-                    Store.open-attachment(root.index);
+                    Store.copy-text(root.data.body);
                 }
             }
-            if img-ta.has-hover: HorizontalLayout {
-                x: parent.width - self.preferred-width - 4px;
-                y: 4px;
-                width: self.preferred-width;
-                height: 20px;
-                spacing: 3px;
-                AeroButton {
-                    compact: true;
-                    icon: @image-url("icons/chevron-up.svg");
-                    tip: "Collapse preview";
-                    clicked => {
-                        Store.toggle-collapse(root.index);
-                    }
-                }
-                AeroButton {
-                    compact: true;
-                    icon: @image-url("icons/download.svg");
-                    tip: "Save to Downloads";
-                    clicked => {
-                        Store.save-attachment(root.index);
-                    }
+            if root.data.own: AeroButton {
+                compact: true;
+                icon: @image-url("icons/edit.svg");
+                tip: "Edit message";
+                clicked => {
+                    Store.start-edit(root.index);
                 }
             }
-          }
-        }
-        if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Muted {
-            text: "Loading " + root.data.att-name + "...";
-        }
-        if !root.data.deleted && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
-            alignment: start;
-            AttachmentCard {
-                data: root.data;
-                index: root.index;
-            }
-        }
-    }
-    if ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
-        x: parent.width - self.preferred-width - 8px;
-        y: 2px;
-        width: self.preferred-width;
-        height: 20px;
-        spacing: 2px;
-        if root.data.body != "": AeroButton {
-            compact: true;
-            text: "Copy";
-            tip: "Copy the message text";
-            clicked => {
-                Store.copy-text(root.data.body);
-            }
-        }
-        if root.data.own: AeroButton {
-            compact: true;
-            icon: @image-url("icons/edit.svg");
-            tip: "Edit message";
-            clicked => {
-                Store.start-edit(root.index);
-            }
-        }
-        if root.data.own: AeroButton {
-            compact: true;
-            icon: @image-url("icons/trash.svg");
-            tip: "Delete message";
-            clicked => {
-                Store.delete-message(root.index);
+            if root.data.own: AeroButton {
+                compact: true;
+                icon: @image-url("icons/trash.svg");
+                tip: "Delete message";
+                clicked => {
+                    Store.delete-message(root.index);
+                }
             }
         }
     }

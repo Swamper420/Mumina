@@ -11,17 +11,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
 use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, MAX_CHANNEL_DESCRIPTION_CHARS,
-    MAX_CHANNEL_NAME_CHARS, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
+    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, FilesFrame,
+    MAX_CHANNEL_DESCRIPTION_CHARS, MAX_CHANNEL_NAME_CHARS, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::config::ServerError;
+
+mod library;
+pub use library::LibraryRemoval;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredAttachmentMeta {
@@ -35,6 +38,8 @@ struct ServerStoreInner {
     storage_key: Arc<StorageKey>,
     max_upload_bytes: u64,
     max_media_storage_bytes: u64,
+    /// Shared Files change feed (see `store::library`).
+    library_tx: broadcast::Sender<FilesFrame>,
 }
 
 /// Persistent SQLite + encrypted filesystem store for `MuminaServer`.
@@ -107,6 +112,7 @@ impl ServerStore {
              CREATE INDEX IF NOT EXISTS idx_messages_channel_id_id
                  ON messages (channel_id, id DESC);",
         )?;
+        library::migrate(&conn)?;
 
         let channel_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
@@ -128,6 +134,7 @@ impl ServerStore {
                 storage_key,
                 max_upload_bytes,
                 max_media_storage_bytes,
+                library_tx: broadcast::channel(library::LIBRARY_EVENT_CAPACITY).0,
             }),
         })
     }
@@ -268,6 +275,8 @@ impl ServerStore {
                 "DELETE FROM channels WHERE id = ?1",
                 params![i64::from(channel_id)],
             )?;
+            // Its files are no longer listed.
+            library::notify_resync(&inner);
             Ok(channel_id)
         })
         .await
@@ -278,6 +287,7 @@ impl ServerStore {
         &self,
         pubkey: PublicKeyBytes,
         nickname: String,
+        is_bot: bool,
     ) -> Result<(), ServerError> {
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
@@ -287,12 +297,13 @@ impl ServerStore {
                 .lock()
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
             conn.execute(
-                "INSERT INTO known_peers (pubkey, last_nickname, first_seen_ms, last_seen_ms)
-                 VALUES (?1, ?2, ?3, ?3)
+                "INSERT INTO known_peers (pubkey, last_nickname, first_seen_ms, last_seen_ms, is_bot)
+                 VALUES (?1, ?2, ?3, ?3, ?4)
                  ON CONFLICT(pubkey) DO UPDATE SET
                      last_nickname = excluded.last_nickname,
-                     last_seen_ms = excluded.last_seen_ms",
-                params![pubkey.as_slice(), nickname, now],
+                     last_seen_ms = excluded.last_seen_ms,
+                     is_bot = excluded.is_bot",
+                params![pubkey.as_slice(), nickname, now, i64::from(is_bot)],
             )?;
             Ok(())
         })
@@ -372,6 +383,9 @@ impl ServerStore {
             )?;
 
             tx.commit()?;
+            if let Some(aid) = &attachment_id {
+                library::notify_file(&inner, &conn, aid);
+            }
 
             Ok(ChatMessageDto {
                 id: message_id,
@@ -521,7 +535,7 @@ impl ServerStore {
 
             let row = tx
                 .query_row(
-                    "SELECT channel_id, sender_pubkey, deleted_at_ms
+                    "SELECT channel_id, sender_pubkey, deleted_at_ms, attachment_id
                      FROM messages WHERE id = ?1",
                     params![message_id],
                     |r| {
@@ -529,12 +543,13 @@ impl ServerStore {
                             r.get::<_, i64>(0)?,
                             r.get::<_, Vec<u8>>(1)?,
                             r.get::<_, Option<i64>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
                         ))
                     },
                 )
                 .optional()?;
 
-            let Some((channel_raw, sender_blob, deleted_at)) = row else {
+            let Some((channel_raw, sender_blob, deleted_at, attachment_id)) = row else {
                 return Err(ServerError::Store("message not found".into()));
             };
 
@@ -566,6 +581,9 @@ impl ServerStore {
             )?;
 
             tx.commit()?;
+            if let Some(aid) = &attachment_id {
+                library::notify_file(&inner, &conn, aid);
+            }
             Ok((channel_id, message_id, now))
         })
         .await

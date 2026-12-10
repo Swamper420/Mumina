@@ -2,7 +2,7 @@
 // edit/delete, and the composer with attachments.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, ListView, Muted, LinkButton } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
 import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 
@@ -146,6 +146,17 @@ export component ChatPane inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
+                }
+                AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 22px;
+                    icon: @image-url("icons/folder.svg");
+                    text: "Files";
+                    tip: "Browse every image, video, song and file shared on this server";
+                    clicked => {
+                        Store.open-files();
+                    }
                 }
                 if Store.selected-channel >= 0: AeroButton {
                     compact: true;
@@ -338,6 +349,9 @@ export component ChatPane inherits Rectangle {
                 background: jump-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
                 drop-shadow-blur: 6px;
                 drop-shadow-color: #000000c0;
+                Gloss {
+                    radius: 12px;
+                }
                 jump-row := HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 13px;

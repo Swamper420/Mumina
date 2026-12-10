@@ -180,7 +180,7 @@ pub fn format_bytes(n: u64) -> String {
     }
 }
 
-fn format_time(unix_ms: i64) -> String {
+pub fn format_time(unix_ms: i64) -> String {
     let Some(t) = chrono::Local.timestamp_millis_opt(unix_ms).single() else {
         return String::new();
     };

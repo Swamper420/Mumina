@@ -1,7 +1,7 @@
 // Dark Aero widget kit, part 3: check boxes, text inputs, sliders and combo boxes.
 
 import { Theme } from "theme.slint";
-import { TipArea } from "widgets_base.slint";
+import { Gloss, TipArea } from "widgets_base.slint";
 import { ScrollView } from "widgets_layout.slint";
 
 export component AeroCheckBox inherits Rectangle {
@@ -259,8 +259,11 @@ export component AeroSlider inherits Rectangle {
         height: root.height - 2px;
         border-radius: 2px;
         border-width: 1px;
-        border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-dark;
+        border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
         background: root.enabled ? (ta.pressed ? Theme.btn-active : Theme.btn-primary) : Theme.btn-disabled;
+        Gloss {
+            radius: 2px;
+        }
     }
     ta := TipArea {
         tip: root.tip;
@@ -314,8 +317,15 @@ export component AeroComboBox inherits Rectangle {
     horizontal-stretch: 1;
     border-width: 1px;
     border-radius: 2px;
-    border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-dark;
+    border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
     background: root.enabled ? (ta.has-hover ? Theme.btn-hover : Theme.btn) : Theme.btn-disabled;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.btn-shadow;
+
+    Gloss {
+        radius: 2px;
+        tone: root.enabled ? Theme.gloss : Theme.gloss-soft;
+    }
 
     HorizontalLayout {
         padding-left: 6px;
@@ -402,8 +412,11 @@ export component SegmentedButtons inherits Rectangle {
     min-width: root.options.length * 44px;
     border-width: 1px;
     border-radius: 3px;
-    border-color: Theme.border-dark;
+    border-color: Theme.border-control;
     background: Theme.btn;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.btn-shadow;
+    Gloss { }
     HorizontalLayout {
         padding: 1px;
         for option[i] in root.options: Rectangle {

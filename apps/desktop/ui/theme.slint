@@ -7,12 +7,14 @@ export global Theme {
     out property <length> font-size-small: 11px;
     out property <length> font-size-title: 13px;
 
-    // Carbon / glass surfaces
+    // Carbon / glass surfaces. The glass is translucent on purpose: the carbon weave
+    // (icons/carbon.svg, tiled in app.slint) must stay visible through the panels.
     out property <color> carbon: #020202;
-    out property <color> glass-sidebar: #040404e0;
-    out property <color> glass-chat: #060606d0;
-    out property <color> glass-dialog: #0b0b0bf4;
-    out property <color> glass-card: #141414f0;
+    out property <color> glass-sidebar: #04040480;
+    out property <color> glass-tree: #03030357;
+    out property <color> glass-chat: #0404046b;
+    out property <color> glass-dialog: #070707c7;
+    out property <color> glass-card: #101010d6;
     out property <color> surface: #111111;
     out property <color> panel: #0e0e0e;
     out property <color> statusbar: #151515;
@@ -25,6 +27,11 @@ export global Theme {
     out property <color> border-accent: #56a4e8;
     out property <color> border-inset: #343434;
     out property <color> inner-highlight: #ffffff1f;
+    // Glossy top edge of buttons and the 1px drop shadow under them.
+    out property <color> gloss: #ffffff33;
+    out property <color> gloss-soft: #ffffff1a;
+    out property <color> btn-shadow: #00000080;
+    out property <color> border-pressed: #5299d9;
 
     // Text
     out property <color> text: #ededed;
@@ -37,6 +44,10 @@ export global Theme {
     // Selection / rows
     out property <color> row-hover: #ffffff10;
     out property <color> row-selected: #2a4a6a90;
+    out property <brush> row-selected-glass: @linear-gradient(180deg, #2a4869 0%, #1d354f 100%);
+    out property <color> row-selected-border: #5492cc;
+    out property <color> row-hover-accent: #56a4e824;
+    out property <color> row-hover-border: #365f87;
     out property <color> search-hit: #5a4a1060;
     out property <color> search-current: #8a6a10a0;
 
@@ -51,7 +62,8 @@ export global Theme {
     out property <brush> btn-hover: @linear-gradient(180deg, #395c7d 0%, #274868 49%, #1b3752 50%, #264c70 100%);
     out property <brush> btn-active: @linear-gradient(180deg, #172a3d 0%, #203b55 50%, #284b6e 100%);
     out property <brush> btn-primary: @linear-gradient(180deg, #3b6a96 0%, #28547e 49%, #1c4266 50%, #285785 100%);
-    out property <brush> btn-danger-active: @linear-gradient(180deg, #7a2a24 0%, #5e1f1a 49%, #4a1612 50%, #5c1c17 100%);
+    out property <brush> btn-danger-hover: @linear-gradient(180deg, #a6372f 0%, #82251f 49%, #691a15 50%, #80241e 100%);
+    out property <brush> btn-danger-active: @linear-gradient(180deg, #942f28 0%, #75211c 49%, #5e1713 50%, #73201b 100%);
     out property <brush> btn-disabled: @linear-gradient(180deg, #222222 0%, #1a1a1a 49%, #141414 50%, #181818 100%);
     out property <brush> titlebar: @linear-gradient(180deg, #343434 0%, #222222 46%, #121212 49%, #1a1a1a 100%);
     out property <brush> titlebar-unfocused: @linear-gradient(180deg, #242424 0%, #191919 46%, #0e0e0e 49%, #141414 100%);

@@ -143,6 +143,21 @@ export component Tag inherits Rectangle {
     }
 }
 
+/// Glossy 1px top edge of a Win7 control (CSS `inset 0 1px 0`): put it first inside a
+/// bevelled control so content draws over it.
+/// Fills its parent (the default geometry) and draws the line inside.
+export component Gloss inherits Rectangle {
+    in property <length> radius: 3px;
+    in property <color> tone: Theme.gloss;
+    Rectangle {
+        x: root.radius;
+        y: 1px;
+        width: max(0px, root.width - 2 * root.radius);
+        height: 1px;
+        background: root.tone;
+    }
+}
+
 export component Separator inherits Rectangle {
     height: 1px;
     background: Theme.border-subtle;
@@ -154,13 +169,17 @@ export component SectionHeader inherits Rectangle {
     background: Theme.section-header;
     border-width: 1px;
     border-color: Theme.border-dark;
+    Gloss {
+        radius: 1px;
+        tone: Theme.inner-highlight;
+    }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
         spacing: 4px;
         Text {
             text: root.title;
-            color: Theme.text-secondary;
+            color: Theme.text-accent;
             font-size: Theme.font-size-small;
             font-weight: 700;
             vertical-alignment: center;
@@ -186,6 +205,9 @@ export component AeroButton inherits Rectangle {
     in property <string> tip;
     callback clicked();
 
+    property <bool> hot: root.enabled && ta.has-hover;
+    property <bool> down: root.enabled && (ta.pressed || root.active);
+
     min-height: root.compact ? 20px : 24px;
     max-height: root.compact ? 24px : 30px;
     min-width: root.compact ? 20px : 24px;
@@ -193,28 +215,30 @@ export component AeroButton inherits Rectangle {
     vertical-stretch: 0;
     border-radius: 3px;
     border-width: 1px;
-    border-color: !root.enabled ? Theme.border-subtle : ta.has-hover ? Theme.border-accent : Theme.border-dark;
+    border-color: !root.enabled ? Theme.border-subtle
+        : root.down ? (root.danger ? #d45d55 : Theme.border-pressed)
+        : root.hot ? (root.danger ? #e06d65 : Theme.border-accent)
+        : root.primary ? Theme.border-accent
+        : Theme.border-control;
     background: !root.enabled ? Theme.btn-disabled
         : ta.pressed ? Theme.btn-active
         : root.active ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
-        : ta.has-hover ? Theme.btn-hover
+        : root.hot ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover)
         : root.primary ? Theme.btn-primary
         : Theme.btn;
+    // 1px shadow under the button (CSS `0 1px 0 rgba(0,0,0,.5)`); pressed buttons sit flat.
+    drop-shadow-offset-y: root.down || !root.enabled ? 0px : 1px;
+    drop-shadow-color: Theme.btn-shadow;
 
-    Rectangle {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
-        border-radius: 2px;
-        border-width: 1px;
-        border-color: Theme.inner-highlight;
+    // Pressed: a dark inner top edge instead of the gloss.
+    Gloss {
+        tone: !root.enabled ? Theme.gloss-soft : root.down ? #000000a6 : Theme.gloss;
     }
 
     HorizontalLayout {
         padding-left: root.text == "" ? 3px : (root.compact ? 6px : 9px);
         padding-right: root.text == "" ? 3px : (root.compact ? 6px : 9px);
-        spacing: 5px;
+        spacing: root.compact ? 4px : 5px;
         alignment: center;
         if root.icon.width > 0: VerticalLayout {
             alignment: center;
@@ -222,13 +246,14 @@ export component AeroButton inherits Rectangle {
                 source: root.icon;
                 width: root.compact ? 11px : 13px;
                 height: root.compact ? 11px : 13px;
-                colorize: root.enabled ? (root.active && root.danger ? #ffb4aa : Theme.text) : Theme.text-muted;
+                colorize: !root.enabled ? Theme.text-muted : root.active && root.danger ? #fff2f1 : root.hot ? #ffffff : Theme.text;
             }
         }
         if root.text != "": Text {
             text: root.text;
-            color: root.enabled ? Theme.text : Theme.text-muted;
+            color: !root.enabled ? Theme.text-muted : root.active && root.danger ? #fff2f1 : root.hot ? #ffffff : root.primary ? #f5faff : Theme.text;
             font-size: root.compact ? Theme.font-size-small : Theme.font-size;
+            font-weight: root.primary ? 600 : 400;
             vertical-alignment: center;
         }
     }

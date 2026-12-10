@@ -1,0 +1,283 @@
+// Files window content: thumbnail grid and detail list. Both are virtualized, and a tile asks
+// for its thumbnail only once it exists, so only visible images are downloaded.
+
+import { Theme } from "theme.slint";
+import { ListView, TipArea } from "widgets.slint";
+import { FilesState, FileTile } from "files_state.slint";
+
+/// Icon and colour of a file kind (see `FileTile.kind`); kind 0 is a folder.
+export component KindIcon inherits Image {
+    in property <int> kind;
+    source: root.kind == 0 ? @image-url("icons/folder.svg")
+        : root.kind == 1 ? @image-url("icons/image.svg")
+        : root.kind == 2 ? @image-url("icons/video-file.svg")
+        : root.kind == 3 ? @image-url("icons/music.svg")
+        : root.kind == 4 ? @image-url("icons/document.svg")
+        : root.kind == 5 ? @image-url("icons/archive.svg")
+        : @image-url("icons/file.svg");
+    colorize: root.kind == 1 ? #82c4ff
+        : root.kind == 2 ? #c49bff
+        : root.kind == 3 ? #7fd88f
+        : root.kind == 4 ? #f0c060
+        : root.kind == 5 ? #e0a070
+        : Theme.text-secondary;
+}
+
+/// Small library / chat markers.
+component Badges inherits HorizontalLayout {
+    in property <FileTile> data;
+    spacing: 3px;
+    if root.data.in-library: Image {
+        source: @image-url("icons/folder.svg");
+        width: 10px;
+        height: 10px;
+        colorize: Theme.text-accent;
+    }
+    if root.data.in-chat: Image {
+        source: @image-url("icons/chat.svg");
+        width: 10px;
+        height: 10px;
+        colorize: Theme.text-secondary;
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <FileTile> data;
+    property <bool> selected: FilesState.selected-id == root.data.id;
+    // Rows are recycled while scrolling: ask again whenever the tile shows another file.
+    property <string> file-id: root.data.id;
+
+    function want() {
+        if root.data.kind == 1 && !root.data.has-thumb {
+            FilesState.want-thumb(root.data.id);
+        }
+    }
+    init => {
+        root.want();
+    }
+    changed file-id => {
+        root.want();
+    }
+
+    width: 148px;
+    height: 160px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.row-selected-border : ta.has-hover ? Theme.row-hover-border : transparent;
+    background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+
+    ta := TipArea {
+        tip: root.data.name + "\n" + root.data.type-label + " · " + root.data.size + " · " + root.data.uploader + "\n#" + root.data.channel + " · " + root.data.date;
+        mouse-cursor: pointer;
+        clicked => {
+            FilesState.select(root.data.id);
+        }
+        double-clicked => {
+            FilesState.open(root.data.id);
+        }
+
+        VerticalLayout {
+            padding: 5px;
+            spacing: 4px;
+            Rectangle {
+                height: 104px;
+                border-radius: 2px;
+                background: #00000070;
+                border-width: 1px;
+                border-color: #ffffff10;
+                clip: true;
+                if root.data.has-thumb: Image {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    source: root.data.thumb;
+                    image-fit: contain;
+                    image-rendering: smooth;
+                }
+                if !root.data.has-thumb: KindIcon {
+                    kind: root.data.kind;
+                    width: 34px;
+                    height: 34px;
+                }
+                if root.data.kind == 2 && !root.data.has-thumb: Image {
+                    x: parent.width - 20px;
+                    y: parent.height - 20px;
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("icons/play.svg");
+                    colorize: #ffffffa0;
+                }
+                Badges {
+                    x: 4px;
+                    y: 4px;
+                    data: root.data;
+                }
+            }
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.detail;
+                color: Theme.text-muted;
+                font-size: 10px;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+/// Thumbnail grid. Reports how many columns fit, so the rows can be rebuilt in Rust.
+export component FileGrid inherits Rectangle {
+    // Tile width + spacing; the list reserves room for its scrollbar.
+    property <int> cols: max(1, floor((root.width - 30px) / 152px));
+    init => {
+        FilesState.columns-changed(root.cols);
+    }
+    changed cols => {
+        FilesState.columns-changed(root.cols);
+    }
+    ListView {
+        for row in FilesState.rows: HorizontalLayout {
+            height: 168px;
+            padding-left: 8px;
+            padding-top: 6px;
+            spacing: 4px;
+            alignment: start;
+            for tile in row.tiles: Tile {
+                data: tile;
+            }
+        }
+    }
+}
+
+component Cell inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-size-small;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component ListRow inherits Rectangle {
+    in property <FileTile> data;
+    property <bool> selected: FilesState.selected-id == root.data.id;
+    height: 26px;
+    background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.row-selected-border;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            FilesState.select(root.data.id);
+        }
+        double-clicked => {
+            FilesState.open(root.data.id);
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                KindIcon {
+                    kind: root.data.kind;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 120px;
+            }
+            VerticalLayout {
+                alignment: center;
+                width: 26px;
+                Badges {
+                    data: root.data;
+                }
+            }
+            Cell {
+                text: root.data.type-label;
+                width: 80px;
+            }
+            Cell {
+                text: root.data.size;
+                width: 70px;
+                horizontal-alignment: right;
+            }
+            Cell {
+                text: root.data.uploader;
+                width: 110px;
+            }
+            Cell {
+                text: "#" + root.data.channel;
+                width: 100px;
+            }
+            Cell {
+                text: root.data.date;
+                width: 110px;
+            }
+        }
+    }
+}
+
+/// Detail list with one row per file.
+export component FileList inherits VerticalLayout {
+    Rectangle {
+        height: 22px;
+        background: Theme.section-header;
+        border-width: 1px;
+        border-color: Theme.border-dark;
+        HorizontalLayout {
+            padding-left: 8px;
+            // Room for the list's scrollbar.
+            padding-right: 18px;
+            spacing: 8px;
+            Rectangle {
+                width: 14px;
+            }
+            Cell {
+                text: "Name";
+                horizontal-stretch: 1;
+                min-width: 120px;
+            }
+            Rectangle {
+                width: 26px;
+            }
+            Cell {
+                text: "Type";
+                width: 80px;
+            }
+            Cell {
+                text: "Size";
+                width: 70px;
+                horizontal-alignment: right;
+            }
+            Cell {
+                text: "Uploaded by";
+                width: 110px;
+            }
+            Cell {
+                text: "Folder";
+                width: 100px;
+            }
+            Cell {
+                text: "Added";
+                width: 110px;
+            }
+        }
+    }
+    ListView {
+        for tile in FilesState.list: ListRow {
+            data: tile;
+        }
+    }
+}

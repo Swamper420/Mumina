@@ -10,7 +10,7 @@ use slint::SharedString;
 use crate::app::App;
 
 mod rows;
-pub use rows::{attachment_kind, format_bytes, invite_body, render};
+pub use rows::{attachment_kind, format_bytes, format_time, invite_body, render};
 
 /// History page size.
 const PAGE: u16 = 50;

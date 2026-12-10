@@ -18,6 +18,7 @@ mod connect;
 mod draw;
 mod draw_input;
 mod draw_surface;
+mod files;
 mod fuzzy;
 mod intents;
 mod links;

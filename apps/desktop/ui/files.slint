@@ -1,0 +1,651 @@
+// Files window (a second native window): browse every file shared on the server (library
+// uploads and chat attachments), upload into the library, and save / post / rename / remove.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, ResizeEdges, ScrollView, SectionHeader, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { FilesState, FileTile, FileRow, FileNavItem } from "files_state.slint";
+import { FileGrid, FileList, KindIcon } from "files_grid.slint";
+
+export { FilesState, FileTile, FileRow, FileNavItem }
+
+component NavRow inherits Rectangle {
+    in property <FileNavItem> item;
+    in property <int> kind;
+    in property <bool> active;
+    callback clicked();
+    height: 24px;
+    border-radius: 2px;
+    border-width: root.active || ta.has-hover ? 1px : 0px;
+    border-color: root.active ? Theme.row-selected-border : Theme.row-hover-border;
+    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            KindIcon {
+                kind: root.kind;
+                width: 13px;
+                height: 13px;
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: root.active ? #ffffff : Theme.text;
+            font-size: Theme.font-size;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.item.count;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component NavPane inherits Rectangle {
+    background: Theme.glass-sidebar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    VerticalLayout {
+        SectionHeader {
+            title: "Show";
+        }
+        VerticalLayout {
+            padding: 4px;
+            spacing: 1px;
+            for c in FilesState.categories: NavRow {
+                item: c;
+                kind: c.id == 0 ? 0 : c.id;
+                active: FilesState.category == c.id;
+                clicked => {
+                    FilesState.category = c.id;
+                    FilesState.filters-changed();
+                }
+            }
+        }
+        SectionHeader {
+            title: "Folders";
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 1px;
+                alignment: start;
+                for f in FilesState.folders: NavRow {
+                    item: f;
+                    kind: 0;
+                    active: FilesState.folder == f.id;
+                    clicked => {
+                        FilesState.folder = f.id;
+                        FilesState.filters-changed();
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+            AeroCheckBox {
+                text: "Library only";
+                tip: "Hide files that were only attached to chat messages";
+                checked <=> FilesState.library-only;
+                toggled => {
+                    FilesState.filters-changed();
+                }
+            }
+            AeroCheckBox {
+                text: "Include bot posts";
+                tip: "Show files posted by bots (for example music bot song covers)";
+                checked <=> FilesState.show-bots;
+                toggled => {
+                    FilesState.filters-changed();
+                }
+            }
+        }
+    }
+}
+
+component Toolbar inherits Rectangle {
+    callback search-ready();
+    height: 34px;
+    background: Theme.toolbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    Rectangle {
+        y: 1px;
+        height: 1px;
+        background: Theme.inner-highlight;
+    }
+    HorizontalLayout {
+        padding: 5px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        AeroButton {
+            primary: true;
+            icon: @image-url("icons/upload.svg");
+            text: "Upload...";
+            enabled: FilesState.status == 1 && !FilesState.uploading;
+            tip: "Add files to the library" + (FilesState.upload-target != "" ? " (into #" + FilesState.upload-target + ")" : "") + ". You can also drop files on this window.";
+            clicked => {
+                FilesState.upload();
+            }
+        }
+        search := AeroLineEdit {
+            placeholder: "Search names, types and uploaders";
+            text <=> FilesState.query;
+            edited => {
+                FilesState.filters-changed();
+            }
+        }
+        AeroComboBox {
+            width: 150px;
+            horizontal-stretch: 0;
+            model: FilesState.sort-options;
+            current-index <=> FilesState.sort-index;
+            tip: "Sort order";
+            selected => {
+                FilesState.filters-changed();
+            }
+        }
+        AeroButton {
+            icon: @image-url("icons/grid.svg");
+            active: FilesState.view-mode == 0;
+            tip: "Thumbnails";
+            clicked => {
+                FilesState.view-mode = 0;
+            }
+        }
+        AeroButton {
+            icon: @image-url("icons/list.svg");
+            active: FilesState.view-mode == 1;
+            tip: "Details list";
+            clicked => {
+                FilesState.view-mode = 1;
+            }
+        }
+        AeroButton {
+            icon: @image-url("icons/refresh.svg");
+            tip: "Reload the list";
+            enabled: FilesState.status != 4;
+            clicked => {
+                FilesState.refresh();
+            }
+        }
+    }
+
+    public function focus-search() {
+        search.focus-input();
+    }
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        width: 72px;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component DetailsPane inherits Rectangle {
+    background: Theme.glass-sidebar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    VerticalLayout {
+        SectionHeader {
+            title: "Details";
+        }
+        ScrollView {
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                alignment: start;
+                Rectangle {
+                    height: 170px;
+                    border-radius: 3px;
+                    background: #000000a0;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    clip: true;
+                    if FilesState.sel-has-preview: Image {
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        source: FilesState.sel-preview;
+                        image-fit: contain;
+                        image-rendering: smooth;
+                    }
+                    if !FilesState.sel-has-preview: KindIcon {
+                        kind: FilesState.sel.kind;
+                        width: 48px;
+                        height: 48px;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        double-clicked => {
+                            FilesState.open(FilesState.sel.id);
+                        }
+                    }
+                }
+                Text {
+                    text: FilesState.sel.name;
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Field {
+                    label: "Type";
+                    value: FilesState.sel.type-label;
+                }
+                Field {
+                    label: "Size";
+                    value: FilesState.sel.size;
+                }
+                Field {
+                    label: "Uploaded by";
+                    value: FilesState.sel.uploader;
+                }
+                Field {
+                    label: "Folder";
+                    value: "#" + FilesState.sel.channel;
+                }
+                Field {
+                    label: "Added";
+                    value: FilesState.sel.date;
+                }
+                Field {
+                    label: "Shared";
+                    value: FilesState.sel-where;
+                }
+                VerticalLayout {
+                    padding-top: 4px;
+                    spacing: 5px;
+                    AeroButton {
+                        primary: true;
+                        icon: FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? @image-url("icons/play.svg") : @image-url("icons/eye.svg");
+                        text: FilesState.sel.kind == 1 ? "View" : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play" : "Open (save)";
+                        tip: FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Open it in the main window" : "Save it to your Downloads folder";
+                        clicked => {
+                            FilesState.open(FilesState.sel.id);
+                        }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/download.svg");
+                        text: "Save to Downloads";
+                        clicked => {
+                            FilesState.save();
+                        }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/send.svg");
+                        text: "Post in #" + FilesState.sel.channel;
+                        tip: "Post this file in its folder's chat";
+                        clicked => {
+                            FilesState.post();
+                        }
+                    }
+                    if FilesState.sel-can-publish: AeroButton {
+                        icon: @image-url("icons/folder.svg");
+                        text: "Add to library";
+                        tip: "Keep this chat attachment in the library";
+                        clicked => {
+                            FilesState.publish();
+                        }
+                    }
+                    if FilesState.sel-can-manage && FilesState.sel.in-library: AeroButton {
+                        icon: @image-url("icons/edit.svg");
+                        text: "Rename...";
+                        tip: "Rename (F2)";
+                        clicked => {
+                            FilesState.rename-start();
+                        }
+                    }
+                    if FilesState.sel-can-manage && FilesState.sel.in-library: AeroButton {
+                        danger: true;
+                        icon: @image-url("icons/trash.svg");
+                        text: "Remove from library...";
+                        tip: "Remove (Delete)";
+                        clicked => {
+                            FilesState.remove-ask();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component StatusMessage inherits VerticalLayout {
+    alignment: center;
+    spacing: 10px;
+    HorizontalLayout {
+        alignment: center;
+        KindIcon {
+            kind: 0;
+            width: 40px;
+            height: 40px;
+            colorize: Theme.text-muted;
+        }
+    }
+    Text {
+        text: FilesState.status-text;
+        color: Theme.text-secondary;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if FilesState.status == 3: HorizontalLayout {
+        alignment: center;
+        AeroButton {
+            icon: @image-url("icons/refresh.svg");
+            text: "Try again";
+            clicked => {
+                FilesState.refresh();
+            }
+        }
+    }
+}
+
+component RenameDialog inherits ModalBackdrop {
+    dismiss => {
+        FilesState.rename-open = false;
+    }
+    DialogFrame {
+        title: "Rename file";
+        icon: @image-url("icons/edit.svg");
+        width: 380px;
+        height: 132px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            FilesState.rename-open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            name := AeroLineEdit {
+                init => {
+                    self.focus-input();
+                    self.select-all();
+                }
+                text <=> FilesState.rename-text;
+                accepted => {
+                    FilesState.rename-commit();
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        FilesState.rename-open = false;
+                    }
+                }
+                AeroButton {
+                    primary: true;
+                    text: "Rename";
+                    enabled: FilesState.rename-text != "";
+                    clicked => {
+                        FilesState.rename-commit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ConfirmDialog inherits ModalBackdrop {
+    dismiss => {
+        FilesState.confirm-open = false;
+    }
+    DialogFrame {
+        title: "Remove from library";
+        icon: @image-url("icons/trash.svg");
+        width: 400px;
+        height: 150px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            FilesState.confirm-open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            Text {
+                text: FilesState.confirm-text;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        FilesState.confirm-open = false;
+                    }
+                }
+                AeroButton {
+                    danger: true;
+                    active: true;
+                    text: "Remove";
+                    clicked => {
+                        FilesState.remove-confirm();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FilesWindow inherits Window {
+    title: "Files - " + FilesState.subtitle + " - Mumina";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: true;
+    min-width: 760px;
+    min-height: 480px;
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                toolbar.focus-search();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if FilesState.rename-open {
+                    FilesState.rename-open = false;
+                    return accept;
+                }
+                if FilesState.confirm-open {
+                    FilesState.confirm-open = false;
+                    return accept;
+                }
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if FilesState.rename-open || FilesState.confirm-open || !FilesState.has-selection {
+                return reject;
+            }
+            if e.text == Key.Return {
+                FilesState.open(FilesState.selected-id);
+                return accept;
+            }
+            if e.text == Key.F2 && FilesState.sel-can-manage && FilesState.sel.in-library {
+                FilesState.rename-start();
+                return accept;
+            }
+            if e.text == Key.Delete && FilesState.sel-can-manage && FilesState.sel.in-library {
+                FilesState.remove-ask();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                FilesState.select("");
+                return accept;
+            }
+            reject
+        }
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("icons/carbon.svg");
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+        }
+
+        Rectangle {
+            border-width: FilesState.maximized ? 0px : 1px;
+            border-color: FilesState.focused ? #3a3a3a : #222222;
+            VerticalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding: FilesState.maximized ? 0px : 1px;
+                WindowTitleBar {
+                    icon: @image-url("icons/folder.svg");
+                    title: "Files";
+                    subtitle: FilesState.subtitle;
+                    focused: FilesState.focused;
+                    maximized: FilesState.maximized;
+                    drag => {
+                        FilesState.drag-window();
+                    }
+                    minimize => {
+                        FilesState.minimize();
+                    }
+                    toggle-maximize => {
+                        FilesState.toggle-maximize();
+                    }
+                    close => {
+                        FilesState.close-window();
+                    }
+                }
+                toolbar := Toolbar { }
+                if FilesState.error != "": Banner {
+                    text: FilesState.error;
+                    tone: Theme.text-danger;
+                    close => {
+                        FilesState.error = "";
+                    }
+                }
+                if FilesState.notice != "": Banner {
+                    text: FilesState.notice;
+                    tone: Theme.text-accent;
+                    close => {
+                        FilesState.notice = "";
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    NavPane {
+                        width: 200px;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: Theme.glass-chat;
+                        border-width: 1px;
+                        border-color: Theme.border-dark;
+                        // Clicking empty space clears the selection and takes focus off the search.
+                        TouchArea {
+                            clicked => {
+                                FilesState.select("");
+                                keys.focus();
+                            }
+                        }
+                        if FilesState.status != 1: StatusMessage {
+                            padding: 30px;
+                        }
+                        if FilesState.status == 1 && FilesState.shown == 0: Muted {
+                            text: FilesState.empty-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 0: FileGrid { }
+                        if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 1: FileList { }
+                    }
+                    if FilesState.has-selection: DetailsPane {
+                        width: 260px;
+                    }
+                }
+                // Status bar.
+                Rectangle {
+                    height: 22px;
+                    background: Theme.statusbar;
+                    border-width: 1px;
+                    border-color: Theme.border-dark;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 10px;
+                        Text {
+                            text: FilesState.summary;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if FilesState.uploading: Text {
+                            text: FilesState.upload-text;
+                            color: Theme.text-accent;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        if FilesState.rename-open: RenameDialog { }
+        if FilesState.confirm-open: ConfirmDialog { }
+
+        if !FilesState.maximized: ResizeEdges {
+            start-resize(d) => {
+                FilesState.start-resize(d);
+            }
+        }
+    }
+
+    TooltipLayer {
+        window-width: root.width;
+        window-height: root.height;
+    }
+}

@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod draw_game;
+pub mod files;
 pub mod server;
 pub mod state;
 pub mod store;

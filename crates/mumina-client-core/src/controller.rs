@@ -44,12 +44,14 @@ use crate::settings::{
 use crate::{ClientEngine, ClientError, ConnectionState};
 
 mod draw_game;
+mod files;
 mod media_playback;
 mod model_install;
 mod screen_share;
 mod share_audio;
 mod watch_party;
 
+pub use files::{SharedFileView, SharedFilesView};
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
 pub use share_audio::{ShareAudioOptions, ShareAudioRequest};
@@ -285,6 +287,8 @@ pub enum ControllerEvent {
     },
     /// A Draw & Guess event for the game window.
     DrawGame(crate::draw_game::DrawGameEnvelope),
+    /// The Shared Files list or its status changed (read it with `shared_files`).
+    SharedFilesChanged,
 }
 
 /// Parsed components of a `mumina://host:port#sha256:...` invite URI.
@@ -404,6 +408,8 @@ struct ControllerState {
     video_hub: Arc<VideoSinkHub>,
     party_player: Option<PartyPlayer>,
     draw_game: crate::draw_game::LocalDrawGame,
+    /// The Files stream, opened when the library is first used.
+    shared_files: Option<files::SharedFilesHandle>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -711,6 +717,7 @@ impl ClientController {
             video_hub: Arc::clone(&video_hub),
             party_player: None,
             draw_game: crate::draw_game::LocalDrawGame::default(),
+            shared_files: None,
             tasks: Vec::new(),
         };
 
@@ -985,6 +992,7 @@ impl ClientController {
             guard.stop_local_screen_share();
             guard.reset_video_receive();
             guard.draw_game.reset();
+            guard.shared_files = None;
             guard.screen_share_error = None;
             guard.screen_share_notice = None;
             guard.stop_audio();

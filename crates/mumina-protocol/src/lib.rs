@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 mod draw_game;
+mod files;
 mod watch_party;
 
 pub use draw_game::{
@@ -16,6 +17,7 @@ pub use draw_game::{
     MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS, MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS,
     MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS, MAX_POINTS_PER_OP,
 };
+pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_file};
 pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
 
 /// Current Mumina wire protocol version (v5: Draw & Guess games).
@@ -96,6 +98,8 @@ pub enum StreamKind {
     Chat = 0x02,
     MediaUpload = 0x03,
     MediaDownload = 0x04,
+    /// Bidirectional Shared Files library stream (see `FilesFrame`).
+    Files = 0x05,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -116,6 +120,7 @@ impl TryFrom<u8> for StreamKind {
             0x02 => Ok(Self::Chat),
             0x03 => Ok(Self::MediaUpload),
             0x04 => Ok(Self::MediaDownload),
+            0x05 => Ok(Self::Files),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
@@ -866,6 +871,7 @@ mod tests {
             StreamKind::Chat,
             StreamKind::MediaUpload,
             StreamKind::MediaDownload,
+            StreamKind::Files,
             StreamKind::VideoTrack,
         ] {
             assert_eq!(StreamKind::try_from(kind.as_u8()).unwrap(), kind);
