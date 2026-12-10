@@ -155,6 +155,8 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         max_datagram: f32::from(s.max_datagram_bytes),
         reconnect_backoff: f32::from(s.reconnect_max_backoff_secs),
         telemetry_overlay: s.show_telemetry_overlay,
+        upload_speed_limit: f(s.upload_speed_limit_kib_s),
+        download_speed_limit: f(s.download_speed_limit_kib_s),
         share_resolution: resolution_index(s.screen_share_max_width, s.screen_share_max_height),
         share_fps: f32::from(s.screen_share_fps),
         share_jpeg_quality: f32::from(s.screen_share_jpeg_quality),
@@ -254,6 +256,8 @@ pub fn from_data(
     s.max_datagram_bytes = clamp_u16(d.max_datagram);
     s.reconnect_max_backoff_secs = clamp_u16(d.reconnect_backoff);
     s.show_telemetry_overlay = d.telemetry_overlay;
+    s.upload_speed_limit_kib_s = clamp_u32(d.upload_speed_limit);
+    s.download_speed_limit_kib_s = clamp_u32(d.download_speed_limit);
     if let Some((w, h, _)) = usize::try_from(d.share_resolution)
         .ok()
         .and_then(|i| RESOLUTIONS.get(i))

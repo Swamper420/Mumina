@@ -40,7 +40,7 @@ pub fn render(app: &Rc<App>) {
             });
             let mut row = message_row(chat, m, header);
             row.hit = hits.contains(&m.id);
-            row.current_hit = current == Some(m.id);
+            row.current_hit = current == Some(m.id) || chat.highlighted == Some(m.id);
             if row.att_kind == 1 && row.thumb_state == 0 && !row.collapsed {
                 wanted_thumbs.push((m.attachment.clone(), m.id));
             }

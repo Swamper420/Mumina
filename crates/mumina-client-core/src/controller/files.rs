@@ -104,10 +104,27 @@ impl ClientController {
         channel_id: ChannelId,
         path: &Path,
     ) -> Result<(), ClientError> {
+        self.upload_to_library_with_progress(channel_id, path, &crate::TransferObserver::default())
+            .await
+            .map(|_| ())
+    }
+
+    /// Upload a local file into `channel_id`'s folder of the library with progress & cancellation,
+    /// returning whether the file was deduplicated on the server.
+    pub async fn upload_to_library_with_progress(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        observer: &crate::TransferObserver,
+    ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         let files = self.ready_files(&session).await?;
-        let meta = session.upload_media_file(channel_id, path, None).await?;
-        files.add_to_library(meta.media_id).await
+        let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
+        let outcome = session
+            .upload_media_file_with_progress(channel_id, path, None, &obs)
+            .await?;
+        files.add_to_library(outcome.meta.media_id.clone()).await?;
+        Ok(outcome)
     }
 
     /// Upload in-memory bytes (a pasted image) into the library.

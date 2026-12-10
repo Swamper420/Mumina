@@ -12,7 +12,8 @@
 mod session;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::io::{Read, Seek};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -170,6 +171,37 @@ impl MediaPlayerHub {
         bytes: Vec<u8>,
         options: &MediaPlayerOptions,
     ) -> Result<MediaPlayerInfo, ClientError> {
+        self.register_player(options, |player_id, config, opts| {
+            session::spawn_bytes(player_id, bytes, config, opts)
+        })
+    }
+
+    /// Probe a seekable `Read + Seek + Send` source of known `size` (such as a chunked remote
+    /// stream or local file) and start a player thread without loading the whole file into memory.
+    pub fn open_reader<R: Read + Seek + Send + 'static>(
+        &self,
+        reader: R,
+        size: u64,
+        cancel: Option<Arc<AtomicBool>>,
+        options: &MediaPlayerOptions,
+    ) -> Result<MediaPlayerInfo, ClientError> {
+        self.register_player(options, |player_id, config, opts| {
+            session::spawn_reader(player_id, reader, size, cancel, config, opts)
+        })
+    }
+
+    fn register_player<F>(
+        &self,
+        options: &MediaPlayerOptions,
+        spawner: F,
+    ) -> Result<MediaPlayerInfo, ClientError>
+    where
+        F: FnOnce(
+            u32,
+            MediaDecoderConfig,
+            &MediaPlayerOptions,
+        ) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError>,
+    {
         let config = MediaDecoderConfig {
             max_width: options.max_width.clamp(16, 7680),
             max_height: options.max_height.clamp(16, 4320),
@@ -178,7 +210,7 @@ impl MediaPlayerHub {
             audio_rate: None,
         };
         let player_id = self.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-        let (shared, info) = session::spawn(player_id, bytes, config, options)?;
+        let (shared, info) = spawner(player_id, config, options)?;
         let mut players = self.players.lock().map_err(|_| poisoned())?;
         players.retain(|_, entry| !entry.shared.is_closed());
         while players.len() >= MAX_MEDIA_PLAYERS {

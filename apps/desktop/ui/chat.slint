@@ -405,7 +405,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                 }
-                if Store.attachment-name != "": Rectangle {
+                if Store.attachment-name != "" || Store.uploading: Rectangle {
                     height: 24px;
                     border-radius: 3px;
                     border-width: 1px;
@@ -421,8 +421,8 @@ export component ChatPane inherits Rectangle {
                             colorize: Theme.text-accent;
                         }
                         Text {
-                            text: Store.attachment-name + (Store.uploading ? " — " + Store.upload-text : "");
-                            color: Theme.text;
+                            text: Store.uploading ? Store.upload-text : Store.attachment-name;
+                            color: Store.uploading ? Theme.text-accent : Theme.text;
                             font-size: Theme.font-size-small;
                             vertical-alignment: center;
                             overflow: elide;

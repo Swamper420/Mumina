@@ -345,6 +345,7 @@ impl ServerStore {
                 params![&media_id],
                 |r| r.get(0),
             )?;
+            let mut blob_to_delete: Option<String> = None;
             let outcome = if in_chat {
                 tx.execute(
                     "UPDATE attachments SET library = 0 WHERE media_id = ?1",
@@ -352,15 +353,23 @@ impl ServerStore {
                 )?;
                 LibraryRemoval::KeptInChat
             } else {
+                let blob_id: String = tx.query_row(
+                    "SELECT COALESCE(blob_id, media_id) FROM attachments WHERE media_id = ?1",
+                    params![&media_id],
+                    |r| r.get(0),
+                )?;
                 tx.execute(
                     "DELETE FROM attachments WHERE media_id = ?1",
                     params![&media_id],
                 )?;
+                if super::blobs::cleanup_blob_if_unreferenced(&tx, &blob_id)? {
+                    blob_to_delete = Some(blob_id);
+                }
                 LibraryRemoval::Deleted
             };
             tx.commit()?;
-            if outcome == LibraryRemoval::Deleted {
-                let blob = inner.media_dir.join(format!("{media_id}.enc"));
+            if let Some(blob_id) = blob_to_delete {
+                let blob = inner.media_dir.join(format!("{blob_id}.enc"));
                 if let Err(err) = fs::remove_file(&blob) {
                     tracing::warn!(error = %err, "could not delete a removed file's blob");
                 }

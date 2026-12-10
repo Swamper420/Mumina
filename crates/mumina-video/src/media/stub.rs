@@ -1,5 +1,6 @@
 //! Built without FFmpeg headers: media playback reports itself unavailable.
 
+use std::io::{Read, Seek};
 use std::path::PathBuf;
 
 use super::{MediaDecoderConfig, MediaInfo, MediaItem};
@@ -17,6 +18,17 @@ pub struct MediaDecoder {
 impl MediaDecoder {
     pub fn open(
         _data: Vec<u8>,
+        _config: &MediaDecoderConfig,
+    ) -> Result<(Self, MediaInfo), VideoError> {
+        super::ensure_media_loaded()?;
+        Err(VideoError::CodecUnavailable(
+            "this build has no FFmpeg support".into(),
+        ))
+    }
+
+    pub fn open_reader<R: Read + Seek + Send + 'static>(
+        _reader: R,
+        _size: u64,
         _config: &MediaDecoderConfig,
     ) -> Result<(Self, MediaInfo), VideoError> {
         super::ensure_media_loaded()?;

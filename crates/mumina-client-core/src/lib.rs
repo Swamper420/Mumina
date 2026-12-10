@@ -11,6 +11,7 @@ pub mod draw_game;
 pub mod files;
 pub mod hotkeys;
 pub mod media_player;
+pub mod media_transfer;
 pub mod models;
 pub mod session;
 pub mod settings;
@@ -49,6 +50,9 @@ pub use media_player::{
     MediaFramePull, MediaPlayerCommand, MediaPlayerHub, MediaPlayerInfo, MediaPlayerOptions,
     MediaPlayerStatus,
 };
+pub use media_transfer::{
+    TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadOutcome,
+};
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_protocol::{
     AttachmentMetaDto, DrawGameEvent, DrawGameRequest, DrawGameSummary, ScreenShareInfo,
@@ -65,8 +69,8 @@ pub use session::{
 };
 pub use settings::{
     ClientSettings, DenoiserBackend, LinuxHotkeyMode, MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT,
-    OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode,
-    VoiceActivationMode,
+    MAX_TRANSFER_SPEED_LIMIT_KIB_S, OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION,
+    ServerBookmark, VideoRenderMode, VoiceActivationMode,
 };
 pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,

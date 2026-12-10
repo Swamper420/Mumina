@@ -18,13 +18,11 @@ use mumina_net::{
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
     DrawGameEvent, DrawGameRequest, DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES,
-    MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse, MediaUploadRequest,
-    MediaUploadResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind,
-    VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction,
-    WatchPartyState,
+    MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse, PROTOCOL_VERSION,
+    PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyState,
 };
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -988,53 +986,16 @@ impl ClientSession {
         mime_type: String,
         data: Vec<u8>,
     ) -> Result<AttachmentMetaDto, ClientError> {
-        let byte_len = data.len() as u64;
-        if byte_len == 0 {
-            return Err(ClientError::MediaError("cannot upload empty file".into()));
-        }
-        if byte_len > self.max_upload_bytes {
-            return Err(ClientError::MediaError(format!(
-                "file size ({byte_len} bytes) exceeds server limit ({} bytes)",
-                self.max_upload_bytes
-            )));
-        }
-
-        let content_sha256: [u8; 32] = Sha256::digest(&data).into();
-        let (mut send, mut recv) = self
-            .conn
-            .open_bi()
-            .await
-            .map_err(mumina_net::NetError::from)?;
-        write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
-        write_cbor_frame(
-            &mut send,
-            &MediaUploadRequest {
-                channel_id,
-                filename,
-                mime_type,
-                byte_len,
-                content_sha256,
-            },
+        let outcome = crate::media_transfer::upload_bytes_chunked(
+            &self.conn,
+            self.max_upload_bytes,
+            channel_id,
+            filename,
+            mime_type,
+            data,
         )
         .await?;
-
-        let mut write_err: Option<ClientError> = None;
-        for chunk in data.chunks(MEDIA_CHUNK_PLAINTEXT_LEN) {
-            if let Err(err) = send.write_all(chunk).await {
-                write_err = Some(ClientError::Net(err.into()));
-                break;
-            }
-        }
-        if write_err.is_none() {
-            let _ = send.finish();
-        }
-
-        match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
-            Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
-            Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
-            Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
-            Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
-        }
+        Ok(outcome.meta)
     }
 
     pub async fn upload_media_file(
@@ -1043,77 +1004,40 @@ impl ClientSession {
         path: &Path,
         mime_type: Option<String>,
     ) -> Result<AttachmentMetaDto, ClientError> {
-        let meta = tokio::fs::metadata(path).await?;
-        let byte_len = meta.len();
-        if byte_len == 0 {
-            return Err(ClientError::MediaError("cannot upload empty file".into()));
-        }
-        if byte_len > self.max_upload_bytes {
-            return Err(ClientError::MediaError(format!(
-                "file size ({byte_len} bytes) exceeds server limit ({} bytes)",
-                self.max_upload_bytes
-            )));
-        }
+        let outcome = self
+            .upload_media_file_with_progress(
+                channel_id,
+                path,
+                mime_type,
+                &crate::media_transfer::TransferObserver::default(),
+            )
+            .await?;
+        Ok(outcome.meta)
+    }
 
+    pub async fn upload_media_file_with_progress(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        mime_type: Option<String>,
+        observer: &crate::media_transfer::TransferObserver,
+    ) -> Result<crate::media_transfer::UploadOutcome, ClientError> {
         let filename = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("attachment.bin")
             .to_string();
         let resolved_mime = mime_type.unwrap_or_else(|| guess_mime_from_filename(&filename));
-
-        let mut hash_file = tokio::fs::File::open(path).await?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
-        loop {
-            let n = hash_file.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        let content_sha256: [u8; 32] = hasher.finalize().into();
-
-        let (mut send, mut recv) = self
-            .conn
-            .open_bi()
-            .await
-            .map_err(mumina_net::NetError::from)?;
-        write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
-        write_cbor_frame(
-            &mut send,
-            &MediaUploadRequest {
-                channel_id,
-                filename,
-                mime_type: resolved_mime,
-                byte_len,
-                content_sha256,
-            },
+        crate::media_transfer::upload_file_chunked(
+            &self.conn,
+            self.max_upload_bytes,
+            channel_id,
+            path,
+            filename,
+            resolved_mime,
+            observer,
         )
-        .await?;
-
-        let mut file = tokio::fs::File::open(path).await?;
-        let mut write_err: Option<ClientError> = None;
-        loop {
-            let n = file.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            if let Err(err) = send.write_all(&buf[..n]).await {
-                write_err = Some(ClientError::Net(err.into()));
-                break;
-            }
-        }
-        if write_err.is_none() {
-            let _ = send.finish();
-        }
-
-        match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
-            Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
-            Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
-            Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
-            Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
-        }
+        .await
     }
 
     pub(crate) async fn download_video_thumbnail(
@@ -1226,92 +1150,30 @@ impl ClientSession {
         media_id: &str,
         dest_path: &Path,
     ) -> Result<AttachmentMetaDto, ClientError> {
-        let (mut send, mut recv) = self
-            .conn
-            .open_bi()
-            .await
-            .map_err(mumina_net::NetError::from)?;
-        write_stream_kind(&mut send, StreamKind::MediaDownload).await?;
-        write_cbor_frame(
-            &mut send,
-            &MediaDownloadRequest {
-                media_id: media_id.to_string(),
-            },
+        self.download_media_to_path_with_progress(
+            media_id,
+            dest_path,
+            &crate::media_transfer::TransferObserver::default(),
         )
-        .await?;
-        let _ = send.finish();
+        .await
+    }
 
-        let (meta, expected_sha) = match read_cbor_frame::<MediaDownloadResponse>(&mut recv).await?
-        {
-            Some(MediaDownloadResponse::Ok {
-                meta,
-                content_sha256,
-            }) => (meta, content_sha256),
-            Some(MediaDownloadResponse::Err { reason }) => {
-                return Err(ClientError::MediaError(reason));
-            }
-            None => return Err(ClientError::ChannelClosed),
-        };
+    pub async fn download_media_to_path_with_progress(
+        &self,
+        media_id: &str,
+        dest_path: &Path,
+        observer: &crate::media_transfer::TransferObserver,
+    ) -> Result<AttachmentMetaDto, ClientError> {
+        crate::media_transfer::download_to_path_chunked(&self.conn, media_id, dest_path, observer)
+            .await
+    }
 
-        if let Some(parent) = dest_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-
-        let tmp_name = format!(
-            ".{}.part.{}",
-            dest_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("mumina"),
-            std::process::id()
-        );
-        let tmp_path = dest_path.with_file_name(tmp_name);
-
-        let stream_res = async {
-            let mut file = tokio::fs::File::create(&tmp_path).await?;
-            let mut hasher = Sha256::new();
-            let mut written: u64 = 0;
-            let mut chunk = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
-
-            while written < meta.byte_len {
-                let remaining = (meta.byte_len - written) as usize;
-                let to_read = remaining.min(chunk.len());
-                match recv.read(&mut chunk[..to_read]).await.map_err(|e| {
-                    ClientError::MediaError(format!("media download read error: {e}"))
-                })? {
-                    Some(n) => {
-                        hasher.update(&chunk[..n]);
-                        file.write_all(&chunk[..n]).await?;
-                        written += n as u64;
-                    }
-                    None => {
-                        return Err(ClientError::MediaError(
-                            "media download stream truncated".into(),
-                        ));
-                    }
-                }
-            }
-
-            let actual_sha: [u8; 32] = hasher.finalize().into();
-            if actual_sha != expected_sha {
-                return Err(ClientError::MediaError(
-                    "downloaded media SHA-256 verification failed".into(),
-                ));
-            }
-
-            file.flush().await?;
-            file.sync_all().await?;
-            Ok(())
-        }
-        .await;
-
-        if let Err(err) = stream_res {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(err);
-        }
-
-        tokio::fs::rename(&tmp_path, dest_path).await?;
-        Ok(meta)
+    pub(crate) async fn open_remote_media_reader(
+        &self,
+        media_id: &str,
+    ) -> Result<crate::media_transfer::RemoteReaderInit, ClientError> {
+        crate::media_transfer::RemoteMediaReader::open(self.conn.clone(), media_id.to_string())
+            .await
     }
 
     /// Wrap an `EncodedVoiceFrame` in a `VoiceDatagram` and transmit over QUIC unreliable datagrams.

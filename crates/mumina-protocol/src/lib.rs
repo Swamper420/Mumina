@@ -8,6 +8,7 @@ use thiserror::Error;
 
 mod draw_game;
 mod files;
+mod media;
 mod watch_party;
 
 pub use draw_game::{
@@ -18,6 +19,12 @@ pub use draw_game::{
     MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS, MAX_POINTS_PER_OP,
 };
 pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_file};
+pub use media::{
+    ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
+    ChunkedUploadInit, ChunkedUploadInitResponse, DEFAULT_TRANSFER_CHUNK_BYTES,
+    DownloadChunkHeader, MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES,
+    normalize_transfer_chunk_bytes,
+};
 pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
 
 /// Current Mumina wire protocol version (v5: Draw & Guess games).
@@ -102,6 +109,10 @@ pub enum StreamKind {
     Files = 0x05,
     /// Fetch one server-generated thumbnail for a stored video attachment.
     MediaThumbnail = 0x06,
+    /// Chunked, resumable, deduplicating media upload (additive in protocol v5).
+    MediaUploadChunked = 0x07,
+    /// Range / chunked media download (additive in protocol v5).
+    MediaDownloadChunked = 0x08,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -124,6 +135,8 @@ impl TryFrom<u8> for StreamKind {
             0x04 => Ok(Self::MediaDownload),
             0x05 => Ok(Self::Files),
             0x06 => Ok(Self::MediaThumbnail),
+            0x07 => Ok(Self::MediaUploadChunked),
+            0x08 => Ok(Self::MediaDownloadChunked),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
@@ -886,6 +899,8 @@ mod tests {
             StreamKind::MediaDownload,
             StreamKind::Files,
             StreamKind::MediaThumbnail,
+            StreamKind::MediaUploadChunked,
+            StreamKind::MediaDownloadChunked,
             StreamKind::VideoTrack,
         ] {
             assert_eq!(StreamKind::try_from(kind.as_u8()).unwrap(), kind);

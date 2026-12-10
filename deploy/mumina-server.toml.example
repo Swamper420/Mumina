@@ -14,11 +14,11 @@ data_dir = "/var/lib/mumina"
 # Small-group hard cap (recommended <= 10)
 max_users = 10
 
-# Per-upload attachment cap (25 MiB default)
-max_upload_bytes = 26214400
+# Per-upload attachment cap (5 GiB default)
+max_upload_bytes = 5368709120
 
-# Total encrypted media quota on disk (2 GiB default)
-max_media_storage_bytes = 2147483648
+# Total deduplicated encrypted media quota on disk (100 GiB default)
+max_media_storage_bytes = 107374182400
 
 # Argon2id hash generated via `mumina-server hash-password --password "..."`
 server_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$REPLACE_WITH_HASH"

@@ -66,6 +66,10 @@ struct MfmItem {
     int32_t audio_frames; // stereo frames (2 floats each)
 };
 
+using MfmReadFn = int (*)(void *opaque, uint8_t *buf, int buf_size);
+using MfmSeekFn = int64_t (*)(void *opaque, int64_t offset, int whence);
+using MfmCloseFn = void (*)(void *opaque);
+
 #ifndef MFM_AVAILABLE
 
 extern "C" int mfm_available(void) { return 0; }
@@ -75,6 +79,14 @@ extern "C" int mfm_load(const char *, char *err, int errlen) {
 }
 extern "C" void *mfm_open(const uint8_t *, int64_t, int, int, int, int, MfmInfo *, char *err,
                           int errlen) {
+    mfm_copy_err(err, errlen, "media playback not compiled in");
+    return nullptr;
+}
+extern "C" void *mfm_open_io(void *opaque, int64_t, MfmReadFn, MfmSeekFn, MfmCloseFn close_fn,
+                             int, int, int, int, MfmInfo *, char *err, int errlen) {
+    if (close_fn && opaque) {
+        close_fn(opaque);
+    }
     mfm_copy_err(err, errlen, "media playback not compiled in");
     return nullptr;
 }
@@ -220,6 +232,10 @@ struct MfmPlayer {
     const uint8_t *data = nullptr;
     int64_t size = 0;
     int64_t pos = 0;
+    void *io_opaque = nullptr;
+    MfmReadFn io_read = nullptr;
+    MfmSeekFn io_seek = nullptr;
+    MfmCloseFn io_close = nullptr;
     AVIOContext *avio = nullptr;
     AVFormatContext *fmt = nullptr;
     int vidx = -1;
@@ -251,6 +267,17 @@ struct MfmPlayer {
 
 static int mfm_read(void *opaque, uint8_t *buf, int buf_size) {
     MfmPlayer *p = static_cast<MfmPlayer *>(opaque);
+    if (p->io_read) {
+        int n = p->io_read(p->io_opaque, buf, buf_size);
+        if (n == 0) {
+            return AVERROR_EOF;
+        }
+        if (n < 0) {
+            return AVERROR(EIO);
+        }
+        p->pos += n;
+        return n;
+    }
     const int64_t remaining = p->size - p->pos;
     if (remaining <= 0) {
         return AVERROR_EOF;
@@ -267,6 +294,28 @@ static int64_t mfm_avio_seek(void *opaque, int64_t offset, int whence) {
         return p->size;
     }
     whence &= ~AVSEEK_FORCE;
+    if (p->io_seek) {
+        int origin = -1;
+        switch (whence) {
+        case SEEK_SET:
+            origin = 0;
+            break;
+        case SEEK_CUR:
+            origin = 1;
+            break;
+        case SEEK_END:
+            origin = 2;
+            break;
+        default:
+            return AVERROR(EINVAL);
+        }
+        int64_t pos = p->io_seek(p->io_opaque, offset, origin);
+        if (pos < 0) {
+            return AVERROR(EINVAL);
+        }
+        p->pos = pos;
+        return pos;
+    }
     int64_t target;
     switch (whence) {
     case SEEK_SET:
@@ -317,6 +366,10 @@ static void player_free(MfmPlayer *p) {
         m_av_free(p->avio->buffer);
         p->avio->buffer = nullptr;
         m_avio_context_free(&p->avio);
+    }
+    if (p->io_close && p->io_opaque) {
+        p->io_close(p->io_opaque);
+        p->io_opaque = nullptr;
     }
     delete p;
 }
@@ -373,21 +426,8 @@ static const char *FORMAT_WHITELIST =
     "mov,matroska,webm,ogg,mp3,flac,aac,aiff,avi,flv,mpegts,mpeg,wav,yuv4mpegpipe,"
     "jpeg_pipe,png_pipe,webp_pipe,bmp_pipe,mjpeg";
 
-// `audio_rate` 0 disables audio decoding. `max_w`/`max_h` bound the converted picture size.
-extern "C" MfmPlayer *mfm_open(const uint8_t *data, int64_t size, int max_w, int max_h,
-                               int out_fmt, int audio_rate, MfmInfo *info, char *err,
-                               int errlen) {
-    if (!g_media_loaded) {
-        mfm_copy_err(err, errlen, "FFmpeg media libraries not loaded");
-        return nullptr;
-    }
-    if (!data || size <= 0 || !info) {
-        mfm_copy_err(err, errlen, "empty media buffer");
-        return nullptr;
-    }
-    MfmPlayer *p = new MfmPlayer();
-    p->data = data;
-    p->size = size;
+static MfmPlayer *mfm_open_player(MfmPlayer *p, int max_w, int max_h, int out_fmt, int audio_rate,
+                                  MfmInfo *info, char *err, int errlen) {
     p->out_fmt = out_fmt == MFM_OUT_RGBA ? MFM_OUT_RGBA : MFM_OUT_I420;
     p->out_rate = audio_rate;
 
@@ -498,6 +538,52 @@ extern "C" MfmPlayer *mfm_open(const uint8_t *data, int64_t size, int max_w, int
         return nullptr;
     }
     return p;
+}
+
+// `audio_rate` 0 disables audio decoding. `max_w`/`max_h` bound the converted picture size.
+extern "C" MfmPlayer *mfm_open(const uint8_t *data, int64_t size, int max_w, int max_h,
+                               int out_fmt, int audio_rate, MfmInfo *info, char *err,
+                               int errlen) {
+    if (!g_media_loaded) {
+        mfm_copy_err(err, errlen, "FFmpeg media libraries not loaded");
+        return nullptr;
+    }
+    if (!data || size <= 0 || !info) {
+        mfm_copy_err(err, errlen, "empty media buffer");
+        return nullptr;
+    }
+    MfmPlayer *p = new MfmPlayer();
+    p->data = data;
+    p->size = size;
+    return mfm_open_player(p, max_w, max_h, out_fmt, audio_rate, info, err, errlen);
+}
+
+// Open media from caller-supplied read/seek callbacks (e.g. chunked network stream or disk file).
+extern "C" MfmPlayer *mfm_open_io(void *io_opaque, int64_t size, MfmReadFn io_read,
+                                  MfmSeekFn io_seek, MfmCloseFn io_close, int max_w, int max_h,
+                                  int out_fmt, int audio_rate, MfmInfo *info, char *err,
+                                  int errlen) {
+    if (!g_media_loaded) {
+        if (io_close && io_opaque) {
+            io_close(io_opaque);
+        }
+        mfm_copy_err(err, errlen, "FFmpeg media libraries not loaded");
+        return nullptr;
+    }
+    if (!io_opaque || !io_read || !io_seek || size <= 0 || !info) {
+        if (io_close && io_opaque) {
+            io_close(io_opaque);
+        }
+        mfm_copy_err(err, errlen, "invalid media reader");
+        return nullptr;
+    }
+    MfmPlayer *p = new MfmPlayer();
+    p->size = size;
+    p->io_opaque = io_opaque;
+    p->io_read = io_read;
+    p->io_seek = io_seek;
+    p->io_close = io_close;
+    return mfm_open_player(p, max_w, max_h, out_fmt, audio_rate, info, err, errlen);
 }
 
 static int64_t frame_ms(MfmPlayer *p, int stream_idx, int64_t ts, int64_t fallback) {

@@ -1,11 +1,59 @@
 // Advanced Mode system tabs: network, screen share, identity & certificates, diagnostics.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, FieldRow, GroupBox, Muted } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted } from "widgets.slint";
 import { SettingsState, NumberRow } from "settings_state.slint";
+
+component SpeedLimitRow inherits FieldRow {
+    in property <float> value;
+    callback changed(float);
+    AeroSlider {
+        value: root.value;
+        minimum: 0;
+        maximum: 51200;
+        step: 128;
+        tip: root.tip;
+        moved(v) => {
+            root.changed(v);
+        }
+    }
+    Text {
+        width: 86px;
+        text: root.value <= 0 ? "Unlimited"
+            : root.value < 1024 ? round(root.value) + " KiB/s"
+            : (round(root.value * 10 / 1024) / 10) + " MiB/s";
+        color: root.value > 0 ? Theme.text-accent : Theme.text-secondary;
+        font-family: Theme.font-mono;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+    }
+}
 
 export component NetworkTab inherits VerticalLayout {
     spacing: 8px;
+    GroupBox {
+        title: "File Transfer Speed Limits";
+        SpeedLimitRow {
+            label: "Max upload speed";
+            tip: "Cap file upload bandwidth so large uploads do not lag voice or games (0 = unlimited)";
+            value: SettingsState.draft.upload-speed-limit;
+            changed(v) => {
+                SettingsState.draft.upload-speed-limit = v;
+            }
+        }
+        SpeedLimitRow {
+            label: "Max download speed";
+            tip: "Cap file download bandwidth for Save to Downloads (0 = unlimited)";
+            value: SettingsState.draft.download-speed-limit;
+            changed(v) => {
+                SettingsState.draft.download-speed-limit = v;
+            }
+        }
+        Muted {
+            text: "0 = Unlimited. Changes take effect immediately on active file uploads and downloads.";
+        }
+    }
     GroupBox {
         title: "QUIC Transport";
         NumberRow {

@@ -6,8 +6,11 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use mumina_client_core::{ClientSnapshot, SharedFileView, SharedFilesStatus, SharedFilesView};
+use mumina_client_core::{
+    ClientSnapshot, SharedFileView, SharedFilesStatus, SharedFilesView, TransferControl,
+};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -18,6 +21,7 @@ use crate::{FileNavItem, FileRow, FileTile, FilesState, FilesWindow};
 use crate::{pixels, thumbs::Thumbs};
 
 mod actions;
+mod player;
 mod view;
 
 // Decode at twice the tile size for HiDPI rendering.
@@ -49,8 +53,11 @@ struct Local {
     reload_again: bool,
     uploads: VecDeque<PathBuf>,
     upload_done: usize,
+    upload_dedup: usize,
     upload_total: usize,
     upload_failed: usize,
+    transfer_control: Option<Arc<TransferControl>>,
+    viewer: player::ViewerState,
 }
 
 pub fn install(app: &Rc<App>) {
@@ -117,6 +124,8 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 
 pub fn close(app: &App) {
     if let Some(ui) = app.files.borrow_mut().take() {
+        actions::cancel_transfer(&ui);
+        player::close_all(app, &ui);
         let _ = ui.win.hide();
     }
 }
@@ -138,6 +147,39 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
         let _ = &app;
         ui.render();
     });
+    on!(on_sort_by_column, |ui, app, col| {
+        let _ = &app;
+        let fs = ui.state();
+        let cur = fs.get_sort_index();
+        let next = match col {
+            // Name: A-Z (2) <-> Z-A (3)
+            0 => {
+                if cur == 2 {
+                    3
+                } else {
+                    2
+                }
+            }
+            // Size: Largest (4) <-> Smallest (5)
+            1 => {
+                if cur == 4 {
+                    5
+                } else {
+                    4
+                }
+            }
+            // Date: Newest (0) <-> Oldest (1)
+            _ => {
+                if cur == 0 {
+                    1
+                } else {
+                    0
+                }
+            }
+        };
+        fs.set_sort_index(next);
+        ui.render();
+    });
     on!(on_columns_changed, |ui, app, n| {
         let _ = &app;
         let n = usize::try_from(n).unwrap_or(1).max(1);
@@ -154,7 +196,47 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
     on!(on_want_thumb, |ui, app, id| ui.want_thumb(&app, &id));
     on!(on_open, |ui, app, id| actions::open(&app, &ui, &id));
     on!(on_upload, |ui, app| actions::pick_uploads(&app, &ui));
-    on!(on_save, |ui, app| actions::save(&app, &ui));
+    on!(on_save_file, |ui, app, id| actions::save_by_id(
+        &app, &ui, &id
+    ));
+    on!(on_go_to_message, |ui, app, id| actions::go_to_message(
+        &app, &ui, &id
+    ));
+    on!(on_play_for_everyone, |ui, app, id| {
+        actions::play_for_everyone(&app, &ui, &id)
+    });
+    on!(on_toggle_pause_transfer, |ui, app| {
+        let _ = &app;
+        actions::toggle_pause_transfer(&ui);
+    });
+    on!(on_cancel_transfer, |ui, app| {
+        let _ = &app;
+        actions::cancel_transfer(&ui);
+    });
+    on!(on_apply_speed_limits, |ui, app| {
+        actions::apply_speed_limits(&app, &ui);
+    });
+    on!(on_viewer_close, |ui, app| {
+        let _ = &app;
+        player::close_image(&ui);
+    });
+    on!(on_viewer_step, |ui, app, delta| player::step_image(
+        &app, &ui, delta
+    ));
+    on!(on_player_play_pause, |ui, app| player::play_pause(
+        &app, &ui
+    ));
+    on!(on_player_seek, |ui, app, ms| player::seek(&app, &ui, ms));
+    on!(on_player_seek_relative, |ui, app, delta| {
+        player::seek_relative(&app, &ui, delta)
+    });
+    on!(on_player_set_volume, |ui, app, v| player::set_volume(
+        &app, &ui, v
+    ));
+    on!(on_player_step, |ui, app, delta| player::step_media(
+        &app, &ui, delta
+    ));
+    on!(on_player_close, |ui, app| player::close_media(&app, &ui));
     on!(on_post, |ui, app| actions::post(&app, &ui));
     on!(on_publish, |ui, app| actions::publish(&app, &ui));
     on!(on_rename_start, |ui, app| {
@@ -258,8 +340,23 @@ impl FilesUi {
             }
             changed
         };
-        self.state()
-            .set_subtitle(snap.server_name.clone().unwrap_or_default().into());
+        let fs = self.state();
+        fs.set_subtitle(snap.server_name.clone().unwrap_or_default().into());
+        let voice_channel_name = snap
+            .current_channel_id
+            .and_then(|cid| snap.channels.iter().find(|c| c.id == cid))
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        fs.set_can_play_for_everyone(connected && snap.current_channel_id.is_some());
+        fs.set_voice_channel_name(voice_channel_name.into());
+        actions::sync_speed_limits(
+            self,
+            snap.settings.upload_speed_limit_kib_s,
+            snap.settings.download_speed_limit_kib_s,
+        );
+        if !connected {
+            player::close_all(app, self);
+        }
         if changed {
             self.reload(app);
         } else {
@@ -438,6 +535,7 @@ impl FilesUi {
         replace_if_changed(&self.list, tiles);
         self.rows.set_vec(rows);
         self.render_details();
+        player::refresh_nav(self);
     }
 
     fn upload_target_name(&self) -> String {

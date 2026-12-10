@@ -41,6 +41,10 @@ export global FilesState {
     in property <int> status;
     in property <string> status-text;
 
+    // Voice channel state (for "Play for everyone" / Watch Party).
+    in property <bool> can-play-for-everyone;
+    in property <string> voice-channel-name;
+
     // Navigation and filters.
     in property <[FileNavItem]> categories;
     in property <[FileNavItem]> folders;
@@ -73,12 +77,52 @@ export global FilesState {
     in property <bool> sel-can-manage;
     in property <bool> sel-can-publish;
 
-    // Uploads and messages.
+    // In-window Image Viewer (Lightbox).
+    in-out property <bool> viewer-open;
+    in property <string> viewer-id;
+    in property <string> viewer-title;
+    in property <string> viewer-subtitle;
+    in property <image> viewer-image;
+    in property <bool> viewer-loading;
+    in property <string> viewer-error;
+    in property <bool> viewer-in-chat;
+    in property <bool> viewer-has-prev;
+    in property <bool> viewer-has-next;
+
+    // In-window Media Player (Video theater overlay + docked Audio bar).
+    in-out property <bool> player-open;
+    in property <bool> player-is-video;
+    in property <string> player-id;
+    in property <string> player-title;
+    in property <string> player-subtitle;
+    in property <bool> player-loading;
+    in property <string> player-error;
+    in property <bool> player-has-frame;
+    in property <image> player-frame;
+    in property <bool> player-playing;
+    in-out property <float> player-position;
+    in property <float> player-duration;
+    in property <string> player-time;
+    in-out property <float> player-volume: 80;
+    in property <bool> player-in-chat;
+    in property <bool> player-has-prev;
+    in property <bool> player-has-next;
+
+    // Transfers (chunked uploads & downloads) and status messages.
     in property <string> upload-target;
     in property <bool> uploading;
-    in property <string> upload-text;
+    in property <bool> transfer-active;
+    in property <bool> transfer-paused;
+    in property <float> transfer-progress;
+    in property <string> transfer-text;
     in-out property <string> error;
     in-out property <string> notice;
+
+    // Speed limiters (KiB/s, 0 = unlimited), synced live with ClientSettings.
+    in-out property <bool> limits-open;
+    in-out property <float> upload-limit-kib;
+    in-out property <float> download-limit-kib;
+    in property <string> limits-label: "Speed";
 
     // Rename and remove dialogs.
     in-out property <bool> rename-open;
@@ -88,11 +132,14 @@ export global FilesState {
 
     callback filters-changed();
     callback columns-changed(int);
+    callback sort-by-column(int);
     callback select(string);
     callback open(string);
     callback want-thumb(string);
     callback upload();
-    callback save();
+    callback save-file(string);
+    callback go-to-message(string);
+    callback play-for-everyone(string);
     callback post();
     callback publish();
     callback rename-start();
@@ -100,6 +147,19 @@ export global FilesState {
     callback remove-ask();
     callback remove-confirm();
     callback refresh();
+    callback toggle-pause-transfer();
+    callback cancel-transfer();
+    callback apply-speed-limits();
+
+    // In-window viewer & player callbacks.
+    callback viewer-close();
+    callback viewer-step(int);
+    callback player-play-pause();
+    callback player-seek(float);
+    callback player-seek-relative(float);
+    callback player-set-volume(float);
+    callback player-step(int);
+    callback player-close();
 
     callback drag-window();
     callback start-resize(int);

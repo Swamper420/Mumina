@@ -186,8 +186,9 @@ docker run -d --name mumina-server --restart unless-stopped \
 
 - **Allowed by default.** The server accepts bots unless `allow_bots = false` is set in
   `mumina-server.toml`. Bots count towards `max_users`.
-- **Party file size.** Watch parties play chat attachments, so raise `max_upload_bytes` (and
-  `max_media_storage_bytes`) if people or bots should share full-length films.
+- **Party file size.** Watch parties play stored attachments and library files (default limits:
+  `max_upload_bytes = 5 GiB`, `max_media_storage_bytes = 100 GiB` deduplicated by SHA-256). Raise
+  these in `mumina-server.toml` if your group needs even larger files or storage.
 - **Running the party bot.** Extract `mumina-bot-linux-x86_64.tar.gz` (or
   `mumina-bot-linux-aarch64.tar.gz` on ARM64) to `/opt` (it creates `/opt/mumina-bot/`). Put
   `MUMINA_BOT_PASSWORD=...` in `/etc/mumina-bot.env`, set the invite URI in

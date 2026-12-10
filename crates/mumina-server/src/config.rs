@@ -48,6 +48,12 @@ pub struct ServerConfig {
     pub allow_bots: bool,
 }
 
+/// Default maximum single upload size (5 GiB).
+pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Default total unique media storage quota on disk (100 GiB).
+pub const DEFAULT_MAX_MEDIA_STORAGE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+
 const fn default_allow_bots() -> bool {
     true
 }
@@ -60,8 +66,8 @@ impl ServerConfig {
             listen_addr: SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT)),
             data_dir,
             max_users: 10,
-            max_upload_bytes: 25 * 1024 * 1024,
-            max_media_storage_bytes: 2 * 1024 * 1024 * 1024,
+            max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
+            max_media_storage_bytes: DEFAULT_MAX_MEDIA_STORAGE_BYTES,
             server_password_hash: password_hash,
             admin_pubkeys: Vec::new(),
             tls_cert_path: None,

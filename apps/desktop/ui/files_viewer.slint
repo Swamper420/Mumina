@@ -1,0 +1,503 @@
+// In-window Image Viewer, Video Player overlay, and docked Audio Player bar for FilesWindow.
+// Files play and view right inside the Files window rather than kicking back to chat.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroSlider, DialogFrame, FlatIconButton, ModalBackdrop } from "widgets.slint";
+import { FilesState } from "files_state.slint";
+
+component FilesTransportBar inherits HorizontalLayout {
+    in property <bool> playing;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> time;
+    in property <float> volume;
+    in property <bool> enabled: true;
+    callback play-pause();
+    callback seek(float);
+    callback volume-changed(float);
+    spacing: 6px;
+    AeroButton {
+        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        enabled: root.enabled;
+        tip: root.playing ? "Pause (Space)" : "Play (Space)";
+        clicked => {
+            root.play-pause();
+        }
+    }
+    AeroSlider {
+        enabled: root.enabled && root.duration > 0;
+        value: root.position;
+        minimum: 0;
+        maximum: max(1, root.duration);
+        step: 250;
+        tip: "Seek (Left / Right arrows for ±5s)";
+        released(v) => {
+            root.seek(v);
+        }
+    }
+    Text {
+        text: root.time;
+        color: Theme.text-secondary;
+        font-family: Theme.font-mono;
+        font-size: 10px;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("icons/speaker.svg");
+            width: 13px;
+            height: 13px;
+            colorize: Theme.text-secondary;
+        }
+    }
+    AeroSlider {
+        width: 72px;
+        value: root.volume;
+        minimum: 0;
+        maximum: 100;
+        step: 5;
+        tip: "Volume";
+        moved(v) => {
+            root.volume-changed(v);
+        }
+    }
+}
+
+/// Full-window image viewer inside FilesWindow: scroll zooms, drag pans, double-click fits/100%,
+/// Left/Right steps through images in the current view.
+export component FilesImageViewer inherits ModalBackdrop {
+    dismiss => {
+        FilesState.viewer-close();
+    }
+    background: #000000e4;
+
+    property <length> area-x: 20px;
+    property <length> area-y: 48px;
+    property <length> area-w: root.width - 40px;
+    property <length> area-h: root.height - self.area-y - 34px;
+    property <length> img-w: max(1px, FilesState.viewer-image.width * 1px);
+    property <length> img-h: max(1px, FilesState.viewer-image.height * 1px);
+    property <float> fit: min(1, min(self.area-w / self.img-w, self.area-h / self.img-h));
+    property <float> zoom: 1;
+    property <float> max-zoom: max(1, 8 / self.fit);
+    property <float> scale: self.fit * self.zoom;
+    property <length> shown-w: self.img-w * self.scale;
+    property <length> shown-h: self.img-h * self.scale;
+    property <length> max-pan-x: max(0px, (self.shown-w - self.area-w) / 2);
+    property <length> max-pan-y: max(0px, (self.shown-h - self.area-h) / 2);
+    property <length> pan-x;
+    property <length> pan-y;
+    property <bool> ready: !FilesState.viewer-loading && FilesState.viewer-error == "";
+    property <string> current-id: FilesState.viewer-id;
+
+    changed current-id => {
+        root.zoom = 1;
+        root.pan-x = 0px;
+        root.pan-y = 0px;
+    }
+
+    function set-zoom(z: float) {
+        root.zoom = clamp(z, 1, root.max-zoom);
+        root.pan(root.pan-x, root.pan-y);
+    }
+    function pan(x: length, y: length) {
+        root.pan-x = clamp(x, -root.max-pan-x, root.max-pan-x);
+        root.pan-y = clamp(y, -root.max-pan-y, root.max-pan-y);
+    }
+
+    if FilesState.viewer-loading: Text {
+        text: "Loading image...";
+        color: Theme.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if FilesState.viewer-error != "": Text {
+        text: FilesState.viewer-error;
+        color: Theme.text-danger;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.ready: Image {
+        x: root.area-x + (root.area-w - self.width) / 2 + root.pan-x;
+        y: root.area-y + (root.area-h - self.height) / 2 + root.pan-y;
+        width: root.shown-w;
+        height: root.shown-h;
+        source: FilesState.viewer-image;
+        image-fit: fill;
+        image-rendering: root.scale >= 2 ? pixelated : smooth;
+        TouchArea {
+            property <length> press-x;
+            property <length> press-y;
+            property <length> start-x;
+            property <length> start-y;
+            mouse-cursor: root.zoom > 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.press-x = self.absolute-position.x + self.mouse-x;
+                    self.press-y = self.absolute-position.y + self.mouse-y;
+                    self.start-x = root.pan-x;
+                    self.start-y = root.pan-y;
+                }
+            }
+            moved => {
+                if self.pressed && root.zoom > 1 {
+                    root.pan(self.start-x + self.absolute-position.x + self.mouse-x - self.press-x, self.start-y + self.absolute-position.y + self.mouse-y - self.press-y);
+                }
+            }
+            double-clicked => {
+                if root.zoom > 1 {
+                    root.set-zoom(1);
+                } else {
+                    root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
+                }
+            }
+            scroll-event(e) => {
+                if e.delta-y > 0 {
+                    root.set-zoom(root.zoom * 1.25);
+                } else if e.delta-y < 0 {
+                    root.set-zoom(root.zoom / 1.25);
+                }
+                accept
+            }
+        }
+    }
+
+    // Header overlay.
+    Rectangle {
+        y: 0;
+        height: 46px;
+        background: @linear-gradient(180deg, #000000d8 0%, #00000000 100%);
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: FilesState.viewer-title;
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                if FilesState.viewer-subtitle != "": Text {
+                    text: FilesState.viewer-subtitle;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+            }
+            if FilesState.viewer-has-prev: AeroButton {
+                text: "Prev";
+                tip: "Previous image (Left arrow)";
+                clicked => {
+                    FilesState.viewer-step(-1);
+                }
+            }
+            if FilesState.viewer-has-next: AeroButton {
+                text: "Next";
+                tip: "Next image (Right arrow)";
+                clicked => {
+                    FilesState.viewer-step(1);
+                }
+            }
+            if root.ready: AeroButton {
+                icon: @image-url("icons/search.svg");
+                text: root.zoom > 1 ? "Fit" : "100%";
+                tip: root.zoom > 1 ? "Fit the picture to the window" : "Show the picture at 100%";
+                clicked => {
+                    if root.zoom > 1 {
+                        root.set-zoom(1);
+                    } else {
+                        root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
+                    }
+                }
+            }
+            if FilesState.viewer-in-chat: AeroButton {
+                icon: @image-url("icons/chat.svg");
+                text: "Go to message";
+                tip: "Jump to the chat message with this image";
+                clicked => {
+                    FilesState.go-to-message(FilesState.viewer-id);
+                }
+            }
+            AeroButton {
+                text: "Save";
+                icon: @image-url("icons/download.svg");
+                tip: "Save to your Downloads folder";
+                clicked => {
+                    FilesState.save-file(FilesState.viewer-id);
+                }
+            }
+            AeroButton {
+                text: "Close";
+                icon: @image-url("icons/close.svg");
+                tip: "Close (Esc, or click outside the picture)";
+                clicked => {
+                    FilesState.viewer-close();
+                }
+            }
+        }
+    }
+
+    if root.ready: Text {
+        y: root.height - 26px;
+        height: 18px;
+        width: root.width;
+        text: round(root.scale * 100) + "%  ·  " + FilesState.viewer-image.width + " x " + FilesState.viewer-image.height + "  ·  scroll to zoom, ←/→ prev/next, Esc to close";
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// In-window video theater player inside FilesWindow.
+export component FilesVideoPlayer inherits ModalBackdrop {
+    dismiss => {
+        FilesState.player-close();
+    }
+    background: #000000cc;
+
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        title: FilesState.player-title;
+        icon: @image-url("icons/video-file.svg");
+        width: min(parent.width - 28px, 1040px);
+        height: min(parent.height - 32px, 680px);
+        close => {
+            FilesState.player-close();
+        }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            // Video surface.
+            Rectangle {
+                vertical-stretch: 1;
+                background: #000000;
+                border-width: 1px;
+                border-color: Theme.border-dark;
+                clip: true;
+                if FilesState.player-has-frame: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: FilesState.player-frame;
+                    image-fit: contain;
+                    image-rendering: smooth;
+                }
+                if FilesState.player-loading: Text {
+                    text: "Opening stream...";
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        FilesState.player-play-pause();
+                    }
+                }
+            }
+            if FilesState.player-error != "": Text {
+                text: FilesState.player-error;
+                color: Theme.text-danger;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+            FilesTransportBar {
+                enabled: !FilesState.player-loading;
+                playing: FilesState.player-playing;
+                position: FilesState.player-position;
+                duration: FilesState.player-duration;
+                time: FilesState.player-time;
+                volume: FilesState.player-volume;
+                play-pause => {
+                    FilesState.player-play-pause();
+                }
+                seek(v) => {
+                    FilesState.player-seek(v);
+                }
+                volume-changed(v) => {
+                    FilesState.player-volume = v;
+                    FilesState.player-set-volume(v);
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: FilesState.player-subtitle;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if FilesState.player-has-prev: AeroButton {
+                    compact: true;
+                    text: "Prev";
+                    tip: "Previous video";
+                    clicked => {
+                        FilesState.player-step(-1);
+                    }
+                }
+                if FilesState.player-has-next: AeroButton {
+                    compact: true;
+                    text: "Next";
+                    tip: "Next video";
+                    clicked => {
+                        FilesState.player-step(1);
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    primary: FilesState.can-play-for-everyone;
+                    icon: @image-url("icons/speaker.svg");
+                    text: "Play for everyone";
+                    enabled: FilesState.can-play-for-everyone;
+                    tip: FilesState.can-play-for-everyone
+                        ? "Start a synchronized watch party for everyone in #" + FilesState.voice-channel-name
+                        : "Join a voice channel first to play for everyone";
+                    clicked => {
+                        FilesState.play-for-everyone(FilesState.player-id);
+                    }
+                }
+                if FilesState.player-in-chat: AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/chat.svg");
+                    text: "Go to message";
+                    tip: "Jump to the chat message carrying this video";
+                    clicked => {
+                        FilesState.go-to-message(FilesState.player-id);
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/download.svg");
+                    text: "Save";
+                    tip: "Save to your Downloads folder";
+                    clicked => {
+                        FilesState.save-file(FilesState.player-id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Docked audio player bar at the bottom of FilesWindow (lets you keep browsing while listening).
+export component FilesAudioBar inherits Rectangle {
+    height: FilesState.player-error != "" ? 66px : 46px;
+    background: Theme.glass-dialog;
+    border-width: 1px;
+    border-color: Theme.border-accent;
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("icons/music.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: #7fd88f;
+                }
+            }
+            VerticalLayout {
+                width: 190px;
+                alignment: center;
+                Text {
+                    text: FilesState.player-title;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: FilesState.player-loading ? "Opening audio stream..." : FilesState.player-subtitle;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+            }
+            if FilesState.player-has-prev: AeroButton {
+                compact: true;
+                text: "‹";
+                tip: "Previous track";
+                clicked => {
+                    FilesState.player-step(-1);
+                }
+            }
+            if FilesState.player-has-next: AeroButton {
+                compact: true;
+                text: "›";
+                tip: "Next track";
+                clicked => {
+                    FilesState.player-step(1);
+                }
+            }
+            FilesTransportBar {
+                horizontal-stretch: 1;
+                enabled: !FilesState.player-loading;
+                playing: FilesState.player-playing;
+                position: FilesState.player-position;
+                duration: FilesState.player-duration;
+                time: FilesState.player-time;
+                volume: FilesState.player-volume;
+                play-pause => {
+                    FilesState.player-play-pause();
+                }
+                seek(v) => {
+                    FilesState.player-seek(v);
+                }
+                volume-changed(v) => {
+                    FilesState.player-volume = v;
+                    FilesState.player-set-volume(v);
+                }
+            }
+            AeroButton {
+                compact: true;
+                primary: FilesState.can-play-for-everyone;
+                text: "Play for everyone";
+                enabled: FilesState.can-play-for-everyone;
+                tip: FilesState.can-play-for-everyone
+                    ? "Play for everyone in #" + FilesState.voice-channel-name + " (Watch Party)"
+                    : "Join a voice channel first to play for everyone";
+                clicked => {
+                    FilesState.play-for-everyone(FilesState.player-id);
+                }
+            }
+            if FilesState.player-in-chat: AeroButton {
+                compact: true;
+                icon: @image-url("icons/chat.svg");
+                tip: "Go to message in chat";
+                clicked => {
+                    FilesState.go-to-message(FilesState.player-id);
+                }
+            }
+            FlatIconButton {
+                icon: @image-url("icons/close.svg");
+                tip: "Stop and close audio player (Esc)";
+                width: 22px;
+                clicked => {
+                    FilesState.player-close();
+                }
+            }
+        }
+        if FilesState.player-error != "": Text {
+            text: FilesState.player-error;
+            color: Theme.text-danger;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+}

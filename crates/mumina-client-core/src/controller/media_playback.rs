@@ -11,6 +11,7 @@ use crate::media_player::{
     MediaFramePull, MediaPlayerCommand, MediaPlayerHub, MediaPlayerInfo, MediaPlayerOptions,
     MediaPlayerStatus,
 };
+use crate::media_transfer::RemoteReaderInit;
 
 impl ClientController {
     /// Fetch the server-generated JPEG thumbnail without downloading the original video.
@@ -49,7 +50,7 @@ impl ClientController {
         autoplay: bool,
         volume: f32,
     ) -> Result<MediaPlayerInfo, ClientError> {
-        let downloaded = self.download_media_bytes(media_id).await?;
+        let (session, _) = self.active_session_and_pubkey().await?;
         let settings = self.settings().await;
         let options = MediaPlayerOptions {
             max_width,
@@ -62,9 +63,26 @@ impl ClientController {
             autoplay,
         };
         let hub = Arc::clone(&self.media_players);
-        tokio::task::spawn_blocking(move || hub.open(downloaded.bytes, &options))
+
+        match session.open_remote_media_reader(media_id).await? {
+            RemoteReaderInit::Ready {
+                reader,
+                size,
+                cancel,
+            } => tokio::task::spawn_blocking(move || {
+                hub.open_reader(reader, size, Some(cancel), &options)
+            })
             .await
-            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?
+            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?,
+            RemoteReaderInit::Unsupported => {
+                let downloaded = session.download_media_bytes(media_id).await?;
+                tokio::task::spawn_blocking(move || hub.open(downloaded.bytes, &options))
+                    .await
+                    .map_err(|e| {
+                        ClientError::MediaError(format!("media player task failed: {e}"))
+                    })?
+            }
+        }
     }
 
     pub fn media_player_control(

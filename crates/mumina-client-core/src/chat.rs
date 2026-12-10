@@ -344,12 +344,11 @@ pub fn inspect_local_file(
     let mut compatibility = check_media_compatibility(&filename, &mime_type, byte_len);
 
     // If the extension looks like playable audio/video and FFmpeg is loaded, verify the container
-    // and codecs can actually be opened so broken or unsupported codecs are caught before upload.
+    // and codecs can actually be opened using a streaming file reader (no full-file RAM copy).
     if compatibility == MediaCompatibility::Compatible
         && PLAYABLE_MEDIA_MIMES.contains(&mime_type.as_str())
-        && byte_len <= 64 * 1024 * 1024
         && media_playback_status().is_ok()
-        && let Ok(bytes) = std::fs::read(path)
+        && let Ok(file) = std::fs::File::open(path)
     {
         let probe_cfg = MediaDecoderConfig {
             max_width: 320,
@@ -357,7 +356,7 @@ pub fn inspect_local_file(
             format: DecodedPixelFormat::I420,
             audio_rate: Some(48_000),
         };
-        if let Err(err) = MediaDecoder::open(bytes, &probe_cfg) {
+        if let Err(err) = MediaDecoder::open_reader(file, byte_len, &probe_cfg) {
             compatibility = MediaCompatibility::IncompatibleMedia {
                 reason: format!(
                     "Incompatible media file \"{filename}\": {err}. It cannot be played inline or in Watch Together, though you can still send it as a downloadable file."

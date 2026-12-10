@@ -1,6 +1,8 @@
 //! One player: its dedicated decode thread, A/V clock, and paced picture queue.
 
 use std::collections::VecDeque;
+use std::io::{Read, Seek};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -175,6 +177,7 @@ pub(super) struct PlayerState {
 pub(super) struct PlayerShared {
     player_id: u32,
     format: DecodedPixelFormat,
+    cancel: Option<Arc<AtomicBool>>,
     state: Mutex<PlayerState>,
     cond: Condvar,
 }
@@ -192,6 +195,9 @@ impl PlayerShared {
     }
 
     pub(super) fn close(&self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
         self.lock().closed = true;
         self.cond.notify_all();
     }
@@ -297,16 +303,48 @@ impl PlayerShared {
 
 type OpenReply = Result<MediaPlayerInfo, ClientError>;
 
-/// Start the decode thread and wait until the media is probed (and audio output opened).
-pub(super) fn spawn(
+/// Start the decode thread from an in-memory buffer and wait until the media is probed.
+pub(super) fn spawn_bytes(
     player_id: u32,
     bytes: Vec<u8>,
     config: MediaDecoderConfig,
     options: &MediaPlayerOptions,
 ) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError> {
+    spawn_with(player_id, None, config, options, move |cfg| {
+        MediaDecoder::open(bytes, cfg).map_err(ClientError::from)
+    })
+}
+
+/// Start the decode thread from a seekable reader and wait until the media is probed.
+pub(super) fn spawn_reader<R: Read + Seek + Send + 'static>(
+    player_id: u32,
+    reader: R,
+    size: u64,
+    cancel: Option<Arc<AtomicBool>>,
+    config: MediaDecoderConfig,
+    options: &MediaPlayerOptions,
+) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError> {
+    spawn_with(player_id, cancel, config, options, move |cfg| {
+        MediaDecoder::open_reader(reader, size, cfg).map_err(ClientError::from)
+    })
+}
+
+fn spawn_with<F>(
+    player_id: u32,
+    cancel: Option<Arc<AtomicBool>>,
+    config: MediaDecoderConfig,
+    options: &MediaPlayerOptions,
+    open_decoder: F,
+) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError>
+where
+    F: FnOnce(&MediaDecoderConfig) -> Result<(MediaDecoder, mumina_video::MediaInfo), ClientError>
+        + Send
+        + 'static,
+{
     let shared = Arc::new(PlayerShared {
         player_id,
         format: config.format,
+        cancel,
         state: Mutex::new(PlayerState {
             frames: VecDeque::with_capacity(MAX_QUEUED_FRAMES),
             next_counter: 1,
@@ -330,7 +368,7 @@ pub(super) fn spawn(
     let options = options.clone();
     thread::Builder::new()
         .name(format!("mumina-media-{player_id}"))
-        .spawn(move || run(&thread_shared, bytes, config, &options, &reply_tx))
+        .spawn(move || run(&thread_shared, open_decoder, config, &options, &reply_tx))
         .map_err(ClientError::Io)?;
     let info = reply_rx
         .recv()
@@ -361,13 +399,15 @@ fn open_audio(device_id: Option<&str>, buffer_ms: u16) -> Result<MediaAudioOutpu
     MediaAudioOutput::open(device_id, buffer_ms).map_err(|e| e.to_string())
 }
 
-fn run(
+fn run<F>(
     shared: &Arc<PlayerShared>,
-    bytes: Vec<u8>,
+    open_decoder: F,
     mut config: MediaDecoderConfig,
     options: &MediaPlayerOptions,
     reply: &mpsc::SyncSender<OpenReply>,
-) {
+) where
+    F: FnOnce(&MediaDecoderConfig) -> Result<(MediaDecoder, mumina_video::MediaInfo), ClientError>,
+{
     let (mut audio_out, mut audio_error) = if options.audio {
         match open_audio(options.output_device_id.as_deref(), options.audio_buffer_ms) {
             Ok(out) => (Some(out), None),
@@ -377,11 +417,11 @@ fn run(
         (None, None)
     };
     config.audio_rate = audio_out.as_ref().map(MediaAudioOutput::sample_rate);
-    let (decoder, media) = match MediaDecoder::open(bytes, &config) {
+    let (decoder, media) = match open_decoder(&config) {
         Ok(v) => v,
         Err(e) => {
             shared.close();
-            let _ = reply.send(Err(e.into()));
+            let _ = reply.send(Err(e));
             return;
         }
     };

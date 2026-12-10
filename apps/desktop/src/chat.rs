@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mumina_client_core::{ChatMessageDeletedEvent, ChatMessageView, ClientSnapshot};
-use slint::SharedString;
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, SharedString};
 
 use crate::app::App;
 
@@ -52,6 +53,8 @@ pub struct ChatState {
     /// Rendered row index -> message id.
     pub row_ids: Vec<i64>,
     pub editing: Option<i64>,
+    /// Message highlighted briefly after jumping from the Files browser.
+    pub highlighted: Option<i64>,
     hits: Vec<i64>,
     hit_index: usize,
     bots: HashSet<String>,
@@ -82,6 +85,7 @@ impl ChatState {
         self.unread.clear();
         self.row_ids.clear();
         self.editing = None;
+        self.highlighted = None;
         self.hits.clear();
         self.hit_index = 0;
     }
@@ -199,6 +203,7 @@ pub fn select_channel(app: &Rc<App>, id: u16) {
         let chat = &mut st.chat;
         if chat.selected != Some(id) {
             chat.editing = None;
+            chat.highlighted = None;
             chat.hits.clear();
             chat.hit_index = 0;
         }
@@ -559,5 +564,135 @@ fn jump_to_hit(app: &Rc<App>) {
     if let Some(row) = row {
         app.store().set_scroll_row_top(false);
         request_row(app, i32::try_from(row).unwrap_or(0));
+    }
+}
+
+/// Switch to `channel_id`, load older history pages until `message_id` is in view, scroll to it,
+/// highlight it briefly, and focus the main chat window.
+pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
+    let window = app.ui.window();
+    window.set_minimized(false);
+    window.with_winit_window(|w| w.focus_window());
+
+    let (already_loaded, oldest_id, can_load_more) = {
+        let mut st = app.st.borrow_mut();
+        let chat = &mut st.chat;
+        if chat.selected != Some(channel_id) {
+            chat.editing = None;
+        }
+        chat.selected = Some(channel_id);
+        chat.unread.remove(&channel_id);
+        chat.hits.clear();
+        chat.hit_index = 0;
+        chat.highlighted = Some(message_id);
+        let log = chat.logs.entry(channel_id).or_default();
+        let found = log.messages.iter().any(|m| m.id == message_id);
+        let oldest = log.messages.first().map(|m| m.id);
+        let more = !log.loaded || log.has_more;
+        if !found && more {
+            log.loading = true;
+        }
+        (found, oldest, more)
+    };
+
+    let store = app.store();
+    store.set_editing_index(-1);
+    store.set_search_filter(false);
+    store.set_search_query(SharedString::new());
+    store.set_search_count(0);
+    render(app);
+    crate::view::rebuild_tree(app);
+    if let Some(snap) = app.snapshot() {
+        update_header(app, &snap);
+    }
+
+    // Clear the jump highlight after a few seconds so the row returns to normal.
+    let clear_app = Rc::clone(app);
+    slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+        let changed = {
+            let mut st = clear_app.st.borrow_mut();
+            if st.chat.highlighted == Some(message_id) {
+                st.chat.highlighted = None;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            render(&clear_app);
+        }
+    });
+
+    if already_loaded {
+        scroll_to_message_id(app, message_id);
+        return;
+    }
+    if !can_load_more {
+        app.notice("That message is no longer in this channel.");
+        return;
+    }
+
+    store.set_loading_history(true);
+    let ctrl = app.ctrl();
+    app.spawn(
+        async move {
+            let mut fetched = Vec::new();
+            let mut before = oldest_id;
+            loop {
+                let page = ctrl
+                    .fetch_chat_history(channel_id, before, PAGE_ALL)
+                    .await?;
+                let found = page.messages.iter().any(|m| m.id == message_id);
+                let min_id = page.messages.iter().map(|m| m.id).min();
+                let has_more = page.has_more && !page.messages.is_empty();
+                before = min_id.or(before);
+                fetched.extend(page.messages);
+                let passed_target = min_id.is_some_and(|id| id <= message_id);
+                if found || passed_target || !has_more || fetched.len() >= LOAD_ALL_CAP {
+                    return Ok::<_, mumina_client_core::ClientError>((fetched, has_more));
+                }
+            }
+        },
+        move |app, res| {
+            {
+                let mut st = app.st.borrow_mut();
+                let log = st.chat.logs.entry(channel_id).or_default();
+                log.loading = false;
+                if let Ok((msgs, more)) = res.as_ref() {
+                    log.loaded = true;
+                    log.has_more = *more;
+                    merge(&mut log.messages, msgs.clone());
+                }
+            }
+            app.store().set_loading_history(false);
+            match res {
+                Ok(_) => {
+                    if app.st.borrow().chat.selected == Some(channel_id) {
+                        render(app);
+                        if !scroll_to_message_id(app, message_id) {
+                            app.notice("That message is no longer in this channel.");
+                        }
+                    }
+                }
+                Err(e) => app.error(format!("Could not load chat history: {e}")),
+            }
+        },
+    );
+}
+
+fn scroll_to_message_id(app: &Rc<App>, message_id: i64) -> bool {
+    let row = app
+        .st
+        .borrow()
+        .chat
+        .row_ids
+        .iter()
+        .position(|id| *id == message_id);
+    if let Some(row) = row {
+        app.store().set_scroll_row_top(false);
+        request_row(app, i32::try_from(row).unwrap_or(0));
+        true
+    } else {
+        false
     }
 }

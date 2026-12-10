@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
 
+/// Highest configurable file transfer speed limit (1 GiB/s in KiB/s; `0` = unlimited).
+pub const MAX_TRANSFER_SPEED_LIMIT_KIB_S: u32 = 1_048_576;
+
 /// Highest Opus voice bitrate the client exposes (and the default). Mono 48 kHz voice is
 /// transparent here, and a 40 ms frame (~640 bytes) still fits the default 1200-byte datagram.
 pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
@@ -191,6 +194,10 @@ pub struct ClientSettings {
     pub max_datagram_bytes: u16,
     pub reconnect_max_backoff_secs: u16,
     pub show_telemetry_overlay: bool,
+    /// Maximum file upload speed in KiB/s (`0` = unlimited). Applied live to active transfers.
+    pub upload_speed_limit_kib_s: u32,
+    /// Maximum file download speed in KiB/s (`0` = unlimited). Applied live to active transfers.
+    pub download_speed_limit_kib_s: u32,
 
     // --- Screen Sharing ---
     pub screen_share_max_width: u16,
@@ -281,6 +288,8 @@ impl Default for ClientSettings {
             max_datagram_bytes: 1200,
             reconnect_max_backoff_secs: 15,
             show_telemetry_overlay: false,
+            upload_speed_limit_kib_s: 0,
+            download_speed_limit_kib_s: 0,
             screen_share_max_width: 1920,
             screen_share_max_height: 1080,
             screen_share_fps: 60,
@@ -401,6 +410,12 @@ impl ClientSettings {
         self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
         self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
         self.reconnect_max_backoff_secs = self.reconnect_max_backoff_secs.clamp(2, 120);
+        self.upload_speed_limit_kib_s = self
+            .upload_speed_limit_kib_s
+            .min(MAX_TRANSFER_SPEED_LIMIT_KIB_S);
+        self.download_speed_limit_kib_s = self
+            .download_speed_limit_kib_s
+            .min(MAX_TRANSFER_SPEED_LIMIT_KIB_S);
 
         self.screen_share_max_width = self.screen_share_max_width.clamp(320, 3840) & !1;
         self.screen_share_max_height = self.screen_share_max_height.clamp(240, 2160) & !1;

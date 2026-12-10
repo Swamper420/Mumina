@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use directories::UserDirs;
@@ -642,6 +642,10 @@ pub struct ClientController {
     events_tx: broadcast::Sender<ControllerEvent>,
     video_hub: Arc<VideoSinkHub>,
     media_players: Arc<MediaPlayerHub>,
+    /// Live upload speed cap in bytes/sec (`0` = unlimited), synced with `ClientSettings`.
+    upload_limit_bps: Arc<AtomicU64>,
+    /// Live download speed cap in bytes/sec (`0` = unlimited), synced with `ClientSettings`.
+    download_limit_bps: Arc<AtomicU64>,
 }
 
 impl ClientController {
@@ -721,6 +725,12 @@ impl ClientController {
             tasks: Vec::new(),
         };
 
+        let upload_limit_bps = Arc::new(AtomicU64::new(
+            u64::from(settings.upload_speed_limit_kib_s) * 1024,
+        ));
+        let download_limit_bps = Arc::new(AtomicU64::new(
+            u64::from(settings.download_speed_limit_kib_s) * 1024,
+        ));
         Self {
             state: Arc::new(RwLock::new(state)),
             connect_lock: Mutex::new(()),
@@ -728,6 +738,8 @@ impl ClientController {
             events_tx,
             video_hub,
             media_players: Arc::new(MediaPlayerHub::new()),
+            upload_limit_bps,
+            download_limit_bps,
         }
     }
 
@@ -1188,8 +1200,29 @@ impl ClientController {
         path: &Path,
         mime_type: Option<String>,
     ) -> Result<AttachmentMetaDto, ClientError> {
+        let outcome = self
+            .upload_media_file_with_progress(
+                channel_id,
+                path,
+                mime_type,
+                &crate::TransferObserver::default(),
+            )
+            .await?;
+        Ok(outcome.meta)
+    }
+
+    pub async fn upload_media_file_with_progress(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        mime_type: Option<String>,
+        observer: &crate::TransferObserver,
+    ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        session.upload_media_file(channel_id, path, mime_type).await
+        let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
+        session
+            .upload_media_file_with_progress(channel_id, path, mime_type, &obs)
+            .await
     }
 
     /// Inspect a local file (drag-and-drop / clipboard path) against the active server's upload
@@ -1219,6 +1252,15 @@ impl ClientController {
         &self,
         media_id: &str,
     ) -> Result<SavedMediaInfo, ClientError> {
+        self.save_media_to_downloads_with_progress(media_id, &crate::TransferObserver::default())
+            .await
+    }
+
+    pub async fn save_media_to_downloads_with_progress(
+        &self,
+        media_id: &str,
+        observer: &crate::TransferObserver,
+    ) -> Result<SavedMediaInfo, ClientError> {
         let (session, downloads_dir) = {
             let guard = self.state.read().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
@@ -1227,7 +1269,10 @@ impl ClientController {
 
         tokio::fs::create_dir_all(&downloads_dir).await?;
         let tmp_dest = downloads_dir.join(format!(".{media_id}.download.{}", std::process::id()));
-        let meta = session.download_media_to_path(media_id, &tmp_dest).await?;
+        let obs = observer.with_default_limit(Arc::clone(&self.download_limit_bps));
+        let meta = session
+            .download_media_to_path_with_progress(media_id, &tmp_dest, &obs)
+            .await?;
         let final_dest = unique_destination_path(&downloads_dir, &meta.filename);
         if let Err(err) = tokio::fs::rename(&tmp_dest, &final_dest).await {
             let _ = tokio::fs::remove_file(&tmp_dest).await;
@@ -1374,6 +1419,19 @@ impl ClientController {
         let _ = (manual, hotkey_flag, has_audio, audio_ptr_pressed);
     }
 
+    /// Update only the file transfer speed limits (in KiB/s, `0` = unlimited), persisting to
+    /// `settings.toml` and applying immediately to any active upload or download.
+    pub async fn set_transfer_speed_limits(
+        &self,
+        upload_kib_s: u32,
+        download_kib_s: u32,
+    ) -> Result<ClientSnapshot, ClientError> {
+        let mut next = self.settings().await;
+        next.upload_speed_limit_kib_s = upload_kib_s;
+        next.download_speed_limit_kib_s = download_kib_s;
+        self.update_settings(next).await
+    }
+
     pub async fn update_settings(
         &self,
         next: ClientSettings,
@@ -1402,6 +1460,14 @@ impl ClientController {
                 .video_hub
                 .audio
                 .set_output_device(saved.output_device_id.clone());
+            self.upload_limit_bps.store(
+                u64::from(saved.upload_speed_limit_kib_s) * 1024,
+                Ordering::Relaxed,
+            );
+            self.download_limit_bps.store(
+                u64::from(saved.download_speed_limit_kib_s) * 1024,
+                Ordering::Relaxed,
+            );
 
             let model_recheck = guard.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);

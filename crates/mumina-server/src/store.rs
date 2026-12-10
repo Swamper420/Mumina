@@ -23,8 +23,10 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::config::ServerError;
 
+mod blobs;
 mod library;
 pub(crate) mod thumbnails;
+pub use blobs::OpenedMediaBlob;
 pub use library::LibraryRemoval;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -42,6 +44,7 @@ struct ServerStoreInner {
     /// Shared Files change feed (see `store::library`).
     library_tx: broadcast::Sender<FilesFrame>,
     thumbnails: thumbnails::ThumbnailCache,
+    uploads: blobs::UploadManager,
 }
 
 /// Persistent SQLite + encrypted filesystem store for `MuminaServer`.
@@ -63,7 +66,7 @@ impl ServerStore {
 
         let storage_key = Arc::new(StorageKey::load_or_create(&data_dir.join("storage.key"))?);
         let db_path = data_dir.join("mumina.db");
-        let conn = Connection::open(db_path)?;
+        let mut conn = Connection::open(db_path)?;
 
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -115,6 +118,8 @@ impl ServerStore {
                  ON messages (channel_id, id DESC);",
         )?;
         library::migrate(&conn)?;
+        blobs::migrate_blobs(&mut conn, &media_dir)?;
+        let uploads = blobs::UploadManager::new(&media_dir)?;
 
         let channel_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
@@ -138,6 +143,7 @@ impl ServerStore {
                 max_media_storage_bytes,
                 library_tx: broadcast::channel(library::LIBRARY_EVENT_CAPACITY).0,
                 thumbnails: thumbnails::ThumbnailCache::default(),
+                uploads,
             }),
         })
     }
@@ -741,12 +747,7 @@ impl ServerStore {
                 .conn
                 .lock()
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
-            let used: i64 = conn.query_row(
-                "SELECT COALESCE(SUM(byte_len), 0) FROM attachments",
-                [],
-                |r| r.get(0),
-            )?;
-            let used_u64 = u64::try_from(used).unwrap_or(0);
+            let used_u64 = blobs::total_unique_storage_bytes(&conn)?;
             if used_u64.saturating_add(byte_len) > inner.max_media_storage_bytes {
                 return Err(ServerError::Store(format!(
                     "server media storage quota exceeded ({used_u64} + {byte_len} > {})",
@@ -779,6 +780,80 @@ impl ServerStore {
 
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
+            let safe_filename = sanitize_filename(&filename);
+            let safe_mime = sanitize_mime_type(&mime_type);
+
+            // Fast-path dedup check: if an identical blob already exists on disk, still stream
+            // and hash the payload to authenticate the upload without writing a duplicate file.
+            let existing_blob = {
+                let conn = inner
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+                blobs::find_existing_blob(
+                    &conn,
+                    &inner.media_dir,
+                    &expected_sha256,
+                    expected_byte_len,
+                )?
+            };
+
+            if let Some(blob) = existing_blob {
+                let mut hasher = Sha256::new();
+                let mut bytes_written: u64 = 0;
+                while let Some(chunk) = chunk_rx.blocking_recv() {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    if chunk.len() > MEDIA_CHUNK_PLAINTEXT_LEN {
+                        return Err(ServerError::Store("chunk exceeds 64 KiB limit".into()));
+                    }
+                    let next_total = bytes_written.saturating_add(chunk.len() as u64);
+                    if next_total > expected_byte_len {
+                        return Err(ServerError::Store(
+                            "uploaded stream exceeded declared byte_len".into(),
+                        ));
+                    }
+                    let is_final = next_total == expected_byte_len;
+                    if !is_final && chunk.len() != MEDIA_CHUNK_PLAINTEXT_LEN {
+                        return Err(ServerError::Store(
+                            "non-final media chunk must be full 64 KiB".into(),
+                        ));
+                    }
+                    hasher.update(&chunk);
+                    bytes_written = next_total;
+                }
+                if bytes_written != expected_byte_len {
+                    return Err(ServerError::Store(format!(
+                        "upload truncated: expected {expected_byte_len} bytes, got {bytes_written}"
+                    )));
+                }
+                let actual_sha256: [u8; 32] = hasher.finalize().into();
+                if actual_sha256 != expected_sha256 {
+                    return Err(ServerError::Store(
+                        "upload SHA-256 checksum mismatch".into(),
+                    ));
+                }
+
+                let mut conn = inner
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+                let tx = conn.transaction()?;
+                let meta = blobs::insert_dedup_attachment_in_tx(
+                    &tx,
+                    &inner.storage_key,
+                    channel_id,
+                    uploader_pubkey,
+                    &safe_filename,
+                    &safe_mime,
+                    &expected_sha256,
+                    &blob,
+                )?;
+                tx.commit()?;
+                return Ok(meta);
+            }
+
             let media_id = generate_media_id();
             let dek = StorageKey::generate();
             let mut file_nonce_prefix = [0u8; 15];
@@ -850,81 +925,34 @@ impl ServerStore {
                 return Err(err);
             }
 
-            let safe_filename = sanitize_filename(&filename);
-            let safe_mime = sanitize_mime_type(&mime_type);
-            let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
-                filename: safe_filename.clone(),
-                mime_type: safe_mime.clone(),
-            })
-            .map_err(|e| ServerError::Store(format!("metadata encode failed: {e}")))?;
-
-            let (dek_nonce, dek_ciphertext) = inner.storage_key.wrap_dek(&media_id, &dek)?;
-            let (meta_nonce, meta_ciphertext) = inner
-                .storage_key
-                .encrypt_attachment_meta(&media_id, &meta_bytes)?;
-
             if let Err(err) = fs::rename(&tmp_path, &final_path) {
                 let _ = fs::remove_file(&tmp_path);
                 return Err(ServerError::Io(err));
             }
 
-            let db_res = (|| -> Result<(), ServerError> {
-                let now = unix_now_ms();
-                let mut conn = inner
-                    .conn
-                    .lock()
-                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
-                let tx = conn.transaction()?;
-                let used: i64 = tx.query_row(
-                    "SELECT COALESCE(SUM(byte_len), 0) FROM attachments",
-                    [],
-                    |r| r.get(0),
-                )?;
-                let used_u64 = u64::try_from(used).unwrap_or(0);
-                if used_u64.saturating_add(expected_byte_len) > inner.max_media_storage_bytes {
-                    return Err(ServerError::Store(
-                        "server media storage quota exceeded".into(),
-                    ));
-                }
-
-                let byte_len_i64 = i64::try_from(expected_byte_len)
-                    .map_err(|_| ServerError::Store("byte_len overflows i64".into()))?;
-
-                tx.execute(
-                    "INSERT INTO attachments (
-                         media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
-                         file_nonce_prefix, dek_nonce, dek_ciphertext,
-                         meta_nonce, meta_ciphertext, created_at_ms
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    params![
-                        &media_id,
-                        i64::from(channel_id),
-                        uploader_pubkey.as_slice(),
-                        byte_len_i64,
-                        expected_sha256.as_slice(),
-                        file_nonce_prefix.as_slice(),
-                        dek_nonce.as_slice(),
-                        dek_ciphertext.as_slice(),
-                        meta_nonce.as_slice(),
-                        meta_ciphertext.as_slice(),
-                        now,
-                    ],
-                )?;
-                tx.commit()?;
-                Ok(())
-            })();
-
-            if let Err(err) = db_res {
-                let _ = fs::remove_file(&final_path);
-                return Err(err);
-            }
-
-            Ok(AttachmentMetaDto {
+            match blobs::commit_new_blob_and_attachment(
+                &inner,
+                channel_id,
+                uploader_pubkey,
+                safe_filename,
+                safe_mime,
+                expected_byte_len,
+                expected_sha256,
                 media_id,
-                filename: safe_filename,
-                mime_type: safe_mime,
-                byte_len: expected_byte_len,
-            })
+                file_nonce_prefix,
+                &dek,
+            ) {
+                Ok((meta, duplicate_won_race)) => {
+                    if duplicate_won_race {
+                        let _ = fs::remove_file(&final_path);
+                    }
+                    Ok(meta)
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&final_path);
+                    Err(err)
+                }
+            }
         })
         .await
         .map_err(|e| ServerError::Store(format!("store_media_stream task failed: {e}")))?
@@ -968,7 +996,7 @@ impl ServerStore {
 
         let inner = Arc::clone(&self.inner);
         let lookup_id = media_id.clone();
-        let (meta, content_sha256, dek, file_nonce_prefix) =
+        let (meta, content_sha256, blob_id, dek, file_nonce_prefix) =
             tokio::task::spawn_blocking(move || {
                 let conn = inner
                     .conn
@@ -977,25 +1005,33 @@ impl ServerStore {
 
                 let row = conn
                     .query_row(
-                        "SELECT byte_len, content_sha256, file_nonce_prefix,
-                            dek_nonce, dek_ciphertext, meta_nonce, meta_ciphertext
-                     FROM attachments WHERE media_id = ?1",
+                        "SELECT a.byte_len, a.content_sha256,
+                                COALESCE(b.blob_id, a.media_id),
+                                COALESCE(b.file_nonce_prefix, a.file_nonce_prefix),
+                                COALESCE(b.dek_nonce, a.dek_nonce),
+                                COALESCE(b.dek_ciphertext, a.dek_ciphertext),
+                                a.meta_nonce, a.meta_ciphertext
+                         FROM attachments a
+                         LEFT JOIN media_blobs b ON b.blob_id = a.blob_id
+                         WHERE a.media_id = ?1",
                         params![&lookup_id],
                         |r| {
                             Ok((
                                 r.get::<_, i64>(0)?,
                                 r.get::<_, Vec<u8>>(1)?,
-                                r.get::<_, Vec<u8>>(2)?,
+                                r.get::<_, String>(2)?,
                                 r.get::<_, Vec<u8>>(3)?,
                                 r.get::<_, Vec<u8>>(4)?,
                                 r.get::<_, Vec<u8>>(5)?,
                                 r.get::<_, Vec<u8>>(6)?,
+                                r.get::<_, Vec<u8>>(7)?,
                             ))
                         },
                     )
                     .optional()?;
 
-                let Some((byte_len_i64, sha_blob, prefix_blob, dn, dct, mn, mct)) = row else {
+                let Some((byte_len_i64, sha_blob, blob_id, prefix_blob, dn, dct, mn, mct)) = row
+                else {
                     return Err(ServerError::Store("attachment not found".into()));
                 };
 
@@ -1015,14 +1051,14 @@ impl ServerStore {
                 let dek_nonce: [u8; 24] = dn
                     .try_into()
                     .map_err(|_| ServerError::Store("corrupt dek_nonce".into()))?;
-                let dek = inner.storage_key.unwrap_dek(&lookup_id, &dek_nonce, &dct)?;
+                let dek = inner.storage_key.unwrap_dek(&blob_id, &dek_nonce, &dct)?;
 
-                Ok((meta, content_sha256, dek, file_nonce_prefix))
+                Ok((meta, content_sha256, blob_id, dek, file_nonce_prefix))
             })
             .await
             .map_err(|e| ServerError::Store(format!("media lookup failed: {e}")))??;
 
-        let blob_path = self.inner.media_dir.join(format!("{media_id}.enc"));
+        let blob_path = self.inner.media_dir.join(format!("{blob_id}.enc"));
         let total_plain_len = meta.byte_len;
         let (chunk_tx, chunk_rx) = mpsc::channel::<Result<Vec<u8>, ServerError>>(4);
 
@@ -1043,7 +1079,7 @@ impl ServerStore {
                     reader.read_exact(&mut ct)?;
 
                     let plaintext = dek.decrypt_media_chunk(
-                        &media_id,
+                        &blob_id,
                         &file_nonce_prefix,
                         chunk_index,
                         is_final,

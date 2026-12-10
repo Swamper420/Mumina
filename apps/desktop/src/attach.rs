@@ -6,9 +6,12 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use mumina_client_core::{
-    AttachmentMetaDto, ClipboardAttachment, MediaCompatibility, check_media_compatibility,
+    AttachmentMetaDto, ClipboardAttachment, MediaCompatibility, TransferObserver, TransferPhase,
+    TransferProgress, check_media_compatibility,
 };
 use slint::{ComponentHandle, SharedString};
+use std::sync::Arc;
+use tokio::sync::watch;
 
 use crate::app::{App, UiState};
 use crate::chat::{Thumb, format_bytes};
@@ -257,11 +260,53 @@ pub fn send_with_attachment(app: &Rc<App>, channel: u16, body: String) {
     store.set_composer(SharedString::new());
     let ctrl = app.ctrl();
     let restore = body.clone();
+    let upload_name = pending.name().to_string();
+    let (prog_tx, mut prog_rx) = watch::channel::<Option<TransferProgress>>(None);
+    let weak_app = Rc::downgrade(app);
+    let _ = slint::spawn_local(async move {
+        while prog_rx.changed().await.is_ok() {
+            let p = *prog_rx.borrow_and_update();
+            let (Some(app), Some(p)) = (weak_app.upgrade(), p) else {
+                continue;
+            };
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss
+            )]
+            let pct = if p.total_bytes == 0 {
+                0
+            } else {
+                ((p.bytes_done as f64 / p.total_bytes as f64).clamp(0.0, 1.0) * 100.0).round()
+                    as u32
+            };
+            let text = match p.phase {
+                TransferPhase::Hashing => format!("Hashing {upload_name} ({pct}%)..."),
+                TransferPhase::Uploading => format!(
+                    "Uploading {upload_name}: {} / {} ({pct}%)",
+                    format_bytes(p.bytes_done),
+                    format_bytes(p.total_bytes)
+                ),
+                TransferPhase::Deduplicated => format!("Deduplicated {upload_name}!"),
+                TransferPhase::Downloading => format!("Downloading {upload_name} ({pct}%)"),
+            };
+            app.store().set_upload_text(text.into());
+        }
+    });
+    let observer = TransferObserver {
+        control: None,
+        speed_limit_bps: None,
+        on_progress: Some(Arc::new(move |p| {
+            let _ = prog_tx.send(Some(p));
+        })),
+    };
     app.spawn(
         async move {
             let meta = match pending {
                 Pending::File { path, mime, .. } => {
-                    ctrl.upload_media_file(channel, &path, Some(mime)).await?
+                    ctrl.upload_media_file_with_progress(channel, &path, Some(mime), &observer)
+                        .await?
+                        .meta
                 }
                 Pending::Bytes { name, mime, bytes } => {
                     ctrl.upload_media_bytes(channel, name, mime, bytes).await?

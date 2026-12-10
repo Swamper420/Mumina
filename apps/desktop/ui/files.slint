@@ -2,9 +2,10 @@
 // uploads and chat attachments), upload into the library, and save / post / rename / remove.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, ResizeEdges, ScrollView, SectionHeader, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, ResizeEdges, ScrollView, SectionHeader, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
 import { FilesState, FileTile, FileRow, FileNavItem } from "files_state.slint";
 import { FileGrid, FileList, KindIcon } from "files_grid.slint";
+import { FilesAudioBar, FilesImageViewer, FilesVideoPlayer } from "files_viewer.slint";
 
 export { FilesState, FileTile, FileRow, FileNavItem }
 
@@ -145,9 +146,19 @@ component Toolbar inherits Rectangle {
             }
         }
         search := AeroLineEdit {
-            placeholder: "Search names, types and uploaders";
+            placeholder: "Search names, types, uploaders, or #channel";
             text <=> FilesState.query;
             edited => {
+                FilesState.filters-changed();
+            }
+        }
+        if FilesState.query != "": FlatIconButton {
+            icon: @image-url("icons/close.svg");
+            icon-size: 9px;
+            width: 22px;
+            tip: "Clear search";
+            clicked => {
+                FilesState.query = "";
                 FilesState.filters-changed();
             }
         }
@@ -175,6 +186,15 @@ component Toolbar inherits Rectangle {
             tip: "Details list";
             clicked => {
                 FilesState.view-mode = 1;
+            }
+        }
+        AeroButton {
+            icon: @image-url("icons/telemetry.svg");
+            text: FilesState.limits-label;
+            active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
+            tip: "Set upload and download speed limits (applies immediately)";
+            clicked => {
+                FilesState.limits-open = true;
             }
         }
         AeroButton {
@@ -229,7 +249,7 @@ component DetailsPane inherits Rectangle {
                     border-radius: 3px;
                     background: #000000a0;
                     border-width: 1px;
-                    border-color: Theme.border-subtle;
+                    border-color: prev-ta.has-hover ? Theme.border-accent : Theme.border-subtle;
                     clip: true;
                     if FilesState.sel-has-preview: Image {
                         width: parent.width - 2px;
@@ -243,8 +263,30 @@ component DetailsPane inherits Rectangle {
                         width: 48px;
                         height: 48px;
                     }
-                    TouchArea {
+                    if FilesState.sel.kind == 2 || FilesState.sel.kind == 3: Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        border-width: 1px;
+                        border-color: #ffffff90;
+                        background: prev-ta.has-hover ? #1c3a5ce8 : #000000b8;
+                        Image {
+                            width: 18px;
+                            height: 18px;
+                            source: @image-url("icons/play.svg");
+                            colorize: #ffffff;
+                        }
+                    }
+                    prev-ta := TipArea {
+                        tip: FilesState.sel.kind == 1 ? "Click to view full size"
+                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Click to play here"
+                            : "Double-click to save to Downloads";
                         mouse-cursor: pointer;
+                        clicked => {
+                            if FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3 {
+                                FilesState.open(FilesState.sel.id);
+                            }
+                        }
                         double-clicked => {
                             FilesState.open(FilesState.sel.id);
                         }
@@ -286,18 +328,43 @@ component DetailsPane inherits Rectangle {
                     spacing: 5px;
                     AeroButton {
                         primary: true;
-                        icon: FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? @image-url("icons/play.svg") : @image-url("icons/eye.svg");
-                        text: FilesState.sel.kind == 1 ? "View" : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play" : "Open (save)";
-                        tip: FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Open it in the main window" : "Save it to your Downloads folder";
+                        icon: FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? @image-url("icons/play.svg")
+                            : FilesState.sel.kind == 1 ? @image-url("icons/eye.svg")
+                            : @image-url("icons/download.svg");
+                        text: FilesState.sel.kind == 1 ? "View"
+                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play"
+                            : "Save to Downloads";
+                        tip: FilesState.sel.kind == 1 ? "View full size in this window (Enter)"
+                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play right here in the Files window (Enter)"
+                            : "Save to your Downloads folder (Enter)";
                         clicked => {
                             FilesState.open(FilesState.sel.id);
                         }
                     }
-                    AeroButton {
+                    if FilesState.sel.kind == 2 || FilesState.sel.kind == 3: AeroButton {
+                        icon: @image-url("icons/speaker.svg");
+                        text: "Play for everyone";
+                        enabled: FilesState.can-play-for-everyone;
+                        tip: FilesState.can-play-for-everyone
+                            ? "Start a synchronized watch party for everyone in #" + FilesState.voice-channel-name
+                            : "Join a voice channel first to play for everyone";
+                        clicked => {
+                            FilesState.play-for-everyone(FilesState.sel.id);
+                        }
+                    }
+                    if FilesState.sel.in-chat: AeroButton {
+                        icon: @image-url("icons/chat.svg");
+                        text: "Go to message";
+                        tip: "Jump to the chat message carrying this file in #" + FilesState.sel.channel;
+                        clicked => {
+                            FilesState.go-to-message(FilesState.sel.id);
+                        }
+                    }
+                    if FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3: AeroButton {
                         icon: @image-url("icons/download.svg");
                         text: "Save to Downloads";
                         clicked => {
-                            FilesState.save();
+                            FilesState.save-file(FilesState.sel.id);
                         }
                     }
                     AeroButton {
@@ -360,6 +427,15 @@ component StatusMessage inherits VerticalLayout {
     }
     if FilesState.status == 3: HorizontalLayout {
         alignment: center;
+        AeroButton {
+            icon: @image-url("icons/telemetry.svg");
+            text: FilesState.limits-label;
+            active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
+            tip: "Set upload and download speed limits (applies immediately)";
+            clicked => {
+                FilesState.limits-open = true;
+            }
+        }
         AeroButton {
             icon: @image-url("icons/refresh.svg");
             text: "Try again";
@@ -465,6 +541,215 @@ component ConfirmDialog inherits ModalBackdrop {
     }
 }
 
+component SpeedLimitsDialog inherits ModalBackdrop {
+    dismiss => {
+        FilesState.limits-open = false;
+    }
+    DialogFrame {
+        title: "Transfer Speed Limits";
+        icon: @image-url("icons/telemetry.svg");
+        width: 440px;
+        height: 244px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            FilesState.limits-open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            // Upload limit.
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Max upload speed";
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: FilesState.upload-limit-kib <= 0 ? "Unlimited"
+                            : FilesState.upload-limit-kib < 1024 ? round(FilesState.upload-limit-kib) + " KiB/s"
+                            : (round(FilesState.upload-limit-kib * 10 / 1024) / 10) + " MiB/s";
+                        color: FilesState.upload-limit-kib > 0 ? Theme.text-accent : Theme.text-secondary;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-size-small;
+                    }
+                }
+                AeroSlider {
+                    value: FilesState.upload-limit-kib;
+                    minimum: 0;
+                    maximum: 51200;
+                    step: 128;
+                    moved(v) => {
+                        FilesState.upload-limit-kib = v;
+                        FilesState.apply-speed-limits();
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    AeroButton {
+                        compact: true;
+                        text: "Unlimited";
+                        active: FilesState.upload-limit-kib == 0;
+                        clicked => {
+                            FilesState.upload-limit-kib = 0;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "512 KiB/s";
+                        active: FilesState.upload-limit-kib == 512;
+                        clicked => {
+                            FilesState.upload-limit-kib = 512;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "2 MiB/s";
+                        active: FilesState.upload-limit-kib == 2048;
+                        clicked => {
+                            FilesState.upload-limit-kib = 2048;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "5 MiB/s";
+                        active: FilesState.upload-limit-kib == 5120;
+                        clicked => {
+                            FilesState.upload-limit-kib = 5120;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "10 MiB/s";
+                        active: FilesState.upload-limit-kib == 10240;
+                        clicked => {
+                            FilesState.upload-limit-kib = 10240;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "25 MiB/s";
+                        active: FilesState.upload-limit-kib == 25600;
+                        clicked => {
+                            FilesState.upload-limit-kib = 25600;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                }
+            }
+            // Download limit.
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Max download speed";
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: FilesState.download-limit-kib <= 0 ? "Unlimited"
+                            : FilesState.download-limit-kib < 1024 ? round(FilesState.download-limit-kib) + " KiB/s"
+                            : (round(FilesState.download-limit-kib * 10 / 1024) / 10) + " MiB/s";
+                        color: FilesState.download-limit-kib > 0 ? Theme.text-accent : Theme.text-secondary;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-size-small;
+                    }
+                }
+                AeroSlider {
+                    value: FilesState.download-limit-kib;
+                    minimum: 0;
+                    maximum: 51200;
+                    step: 128;
+                    moved(v) => {
+                        FilesState.download-limit-kib = v;
+                        FilesState.apply-speed-limits();
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    AeroButton {
+                        compact: true;
+                        text: "Unlimited";
+                        active: FilesState.download-limit-kib == 0;
+                        clicked => {
+                            FilesState.download-limit-kib = 0;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "512 KiB/s";
+                        active: FilesState.download-limit-kib == 512;
+                        clicked => {
+                            FilesState.download-limit-kib = 512;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "2 MiB/s";
+                        active: FilesState.download-limit-kib == 2048;
+                        clicked => {
+                            FilesState.download-limit-kib = 2048;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "5 MiB/s";
+                        active: FilesState.download-limit-kib == 5120;
+                        clicked => {
+                            FilesState.download-limit-kib = 5120;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "10 MiB/s";
+                        active: FilesState.download-limit-kib == 10240;
+                        clicked => {
+                            FilesState.download-limit-kib = 10240;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "25 MiB/s";
+                        active: FilesState.download-limit-kib == 25600;
+                        clicked => {
+                            FilesState.download-limit-kib = 25600;
+                            FilesState.apply-speed-limits();
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    primary: true;
+                    text: "Done";
+                    clicked => {
+                        FilesState.limits-open = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component FilesWindow inherits Window {
     title: "Files - " + FilesState.subtitle + " - Mumina";
     icon: @image-url("../icons/128x128.png");
@@ -495,11 +780,54 @@ export component FilesWindow inherits Window {
                     FilesState.confirm-open = false;
                     return accept;
                 }
+                if FilesState.limits-open {
+                    FilesState.limits-open = false;
+                    return accept;
+                }
+                if FilesState.viewer-open {
+                    FilesState.viewer-close();
+                    return accept;
+                }
+                if FilesState.player-open {
+                    FilesState.player-close();
+                    return accept;
+                }
+            }
+            if FilesState.viewer-open && !FilesState.rename-open && !FilesState.confirm-open {
+                if e.text == Key.LeftArrow && FilesState.viewer-has-prev {
+                    FilesState.viewer-step(-1);
+                    return accept;
+                }
+                if e.text == Key.RightArrow && FilesState.viewer-has-next {
+                    FilesState.viewer-step(1);
+                    return accept;
+                }
+            }
+            if FilesState.player-open && FilesState.player-is-video && !FilesState.rename-open && !FilesState.confirm-open {
+                if e.text == " " {
+                    FilesState.player-play-pause();
+                    return accept;
+                }
+                if e.text == Key.LeftArrow {
+                    FilesState.player-seek-relative(-5000);
+                    return accept;
+                }
+                if e.text == Key.RightArrow {
+                    FilesState.player-seek-relative(5000);
+                    return accept;
+                }
             }
             reject
         }
         key-pressed(e) => {
-            if FilesState.rename-open || FilesState.confirm-open || !FilesState.has-selection {
+            if FilesState.rename-open || FilesState.confirm-open || FilesState.viewer-open || (FilesState.player-open && FilesState.player-is-video) {
+                return reject;
+            }
+            if FilesState.player-open && !FilesState.player-is-video && e.text == " " {
+                FilesState.player-play-pause();
+                return accept;
+            }
+            if !FilesState.has-selection {
                 return reject;
             }
             if e.text == Key.Return {
@@ -604,16 +932,17 @@ export component FilesWindow inherits Window {
                         width: 260px;
                     }
                 }
-                // Status bar.
+                if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { }
+                // Status bar with live chunked transfer progress bar.
                 Rectangle {
-                    height: 22px;
+                    height: 24px;
                     background: Theme.statusbar;
                     border-width: 1px;
                     border-color: Theme.border-dark;
                     HorizontalLayout {
                         padding-left: 8px;
-                        padding-right: 8px;
-                        spacing: 10px;
+                        padding-right: 6px;
+                        spacing: 8px;
                         Text {
                             text: FilesState.summary;
                             color: Theme.text-secondary;
@@ -622,20 +951,66 @@ export component FilesWindow inherits Window {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        if FilesState.uploading: Text {
-                            text: FilesState.upload-text;
-                            color: Theme.text-accent;
-                            font-size: Theme.font-size-small;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        if FilesState.transfer-active: HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            Text {
+                                text: FilesState.transfer-text;
+                                color: Theme.text-accent;
+                                font-size: Theme.font-size-small;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 120px;
+                                    height: 8px;
+                                    border-radius: 2px;
+                                    background: #0a0a0a;
+                                    border-width: 1px;
+                                    border-color: Theme.border-subtle;
+                                    clip: true;
+                                    Rectangle {
+                                        x: 0;
+                                        y: 0;
+                                        height: parent.height;
+                                        width: parent.width * clamp(FilesState.transfer-progress, 0, 1);
+                                        background: Theme.btn-primary;
+                                    }
+                                }
+                            }
+                            FlatIconButton {
+                                icon: FilesState.transfer-paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                                icon-size: 10px;
+                                width: 18px;
+                                height: 18px;
+                                tip: FilesState.transfer-paused ? "Resume transfer" : "Pause transfer";
+                                clicked => {
+                                    FilesState.toggle-pause-transfer();
+                                }
+                            }
+                            FlatIconButton {
+                                icon: @image-url("icons/close.svg");
+                                icon-size: 9px;
+                                width: 18px;
+                                height: 18px;
+                                tip: "Cancel transfer";
+                                clicked => {
+                                    FilesState.cancel-transfer();
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
+        if FilesState.viewer-open: FilesImageViewer { }
+        if FilesState.player-open && FilesState.player-is-video: FilesVideoPlayer { }
         if FilesState.rename-open: RenameDialog { }
         if FilesState.confirm-open: ConfirmDialog { }
+        if FilesState.limits-open: SpeedLimitsDialog { }
 
         if !FilesState.maximized: ResizeEdges {
             start-resize(d) => {
