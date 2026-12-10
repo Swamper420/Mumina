@@ -184,7 +184,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, **`v0.5.0`**, and the **`v0.6.0-alpha.1`** pre-release of the native Slint client (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, **`v0.5.0`**, and the **`v0.6.0-alpha.1`** and **`v0.6.1-alpha.1`** pre-releases of the native Slint client (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -264,5 +264,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Self-updater `src/updater.rs` reuses `mumina_update::{Verifier, release}` with the same `latest.json` + Minisign key. It swaps the AppImage at `$APPIMAGE`, or runs the NSIS installer with `/S /UPDATE`.
   - Packaging: `apps/desktop/packaging/linux/build-appimage.sh` (pinned appimagetool + type2 runtime, resources in `usr/lib/Mumina`, bundled `libopus`) and `apps/desktop/packaging/windows/installer.nsi` (upgrades Tauri installs in place). Release CI no longer needs Node except for `npx @tauri-apps/cli signer sign`, used only as the Minisign tool. Windows clippy covers `mumina-desktop`.
   - On Linux, pasting files or images now needs `wl-paste`/`xclip` (core `read_clipboard_attachment`), because the GTK clipboard reader went away with GTK. See `docs/adr/0009-slint-desktop.md` and `docs/DEPLOYMENT.md` §7.
+- **`v0.6.1-alpha.1` pre-release — Slint client fixes (client-only, protocol v5 compatible):**
+  - Draw & Guess restored to the pre-Slint layout: frameless window sharing the kit's `WindowTitleBar`/`ResizeEdges` (`ui/widgets_window.slint`), letter-box hint, ranked players, two-card lobby, score/medal overlays, open-games list, icon toolbar and keyboard shortcuts. UI split into `ui/draw_{state,side,stage,toolbar}.slint`; view mapping in `src/draw/view.rs`.
+  - The kit `ScrollView`/`ListView` handle the mouse wheel themselves and move instantly (`wheel-speed`), because Slint's `Flickable` eased every wheel tick over 180 ms.
+  - Chat loads older pages when scrolled to the top (`Store.scroll-row-top` keeps the old first row at the top).
+  - The zero-animation rule is dropped (§4.6): short, purposeful animations are allowed.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
