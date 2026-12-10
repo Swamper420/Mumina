@@ -1,0 +1,128 @@
+// Draw & Guess view model: everything `src/draw` mirrors from the core's game state.
+
+export struct DrawPlayerRow {
+    session-id: int,
+    nickname: string,
+    score: int,
+    // Rank by score (ties share a rank).
+    rank: int,
+    // Points gained this turn (reveal phase only).
+    gain: int,
+    guessed: bool,
+    drawing: bool,
+    host: bool,
+    is-self: bool,
+    words: int,
+}
+
+export struct DrawChatRow {
+    // 0 chat, 1 guess, 2 close, 3 correct, 4 insider, 5 system, 6 error
+    kind: int,
+    nickname: string,
+    text: string,
+}
+
+export struct DrawScoreRow {
+    name: string,
+    points: int,
+    drew: bool,
+}
+
+export struct DrawWordRow {
+    text: string,
+    used: bool,
+}
+
+export struct DrawGameRow {
+    channel-id: int,
+    channel: string,
+    detail: string,
+}
+
+export global DrawState {
+    // --- Window chrome ---
+    in property <string> subtitle: "Draw & Guess";
+    in property <bool> focused: true;
+    in property <bool> maximized;
+
+    // --- Game ---
+    // -1 not in a game, 0 lobby, 1 choosing, 2 drawing, 3 reveal, 4 game over
+    in property <int> phase: -1;
+    in property <bool> connected: true;
+    in property <bool> is-host;
+    in property <bool> is-drawer;
+    in property <bool> my-guessed;
+    in property <string> host-name;
+    in property <string> drawer-name;
+    in property <string> round-text;
+    in property <[DrawPlayerRow]> players;
+    in property <[DrawChatRow]> chat;
+    in property <int> chat-tick;
+    // Bumped when a guesser's turn to type starts (focuses the guess box).
+    in property <int> focus-guess;
+    in property <image> canvas;
+    in property <string> timer;
+    in property <bool> timer-low;
+    in property <float> timer-fraction;
+    // Word bar: one entry per character ("_" blank, " " word gap), or a muted note instead.
+    in property <string> word-label;
+    in property <[string]> hint-chars;
+    in property <string> hint-len;
+    in property <string> word-note;
+    in property <[string]> choices;
+    in property <string> reveal-reason;
+    in property <string> reveal-word;
+    in property <[DrawScoreRow]> reveal-scores;
+    in property <[DrawGameRow]> games;
+
+    // --- Lobby ---
+    in-out property <int> rounds-index;
+    in-out property <int> draw-time-index;
+    in-out property <int> word-choices-index;
+    in-out property <int> hints-index;
+    in-out property <bool> custom-only;
+    in property <[string]> rounds-options;
+    in property <[string]> draw-time-options;
+    in property <[string]> word-choices-options;
+    in property <[string]> hints-options;
+    in property <[DrawWordRow]> my-words;
+    in property <int> others-words;
+    in property <bool> invite-sent;
+    in-out property <string> words-input;
+
+    // --- Tools ---
+    in-out property <int> tool;
+    in-out property <color> color: #000000;
+    in property <[color]> palette;
+    in-out property <float> size: 6;
+    in-out property <int> smoothing: 1;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> can-clear;
+    // Share of the canvas point budget used, 0..1.
+    in property <float> fullness;
+    in property <string> preview;
+    in-out property <string> guess;
+    in-out property <string> error;
+
+    callback pointer(int, float, float, bool, bool);
+    callback choose-word(int);
+    callback start();
+    callback configure();
+    callback return-lobby();
+    callback skip();
+    callback leave();
+    callback invite();
+    callback join(int);
+    callback send-guess();
+    callback submit-words();
+    callback remove-word(string);
+    callback undo();
+    callback redo();
+    callback clear();
+    callback close-window();
+    callback drag-window();
+    callback minimize();
+    callback toggle-maximize();
+    callback start-resize(int);
+}

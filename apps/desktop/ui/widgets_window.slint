@@ -1,0 +1,192 @@
+// Dark Aero widget kit, part 4: frameless window chrome shared by the main and game windows.
+
+import { Theme } from "theme.slint";
+import { FlatIconButton } from "widgets_base.slint";
+
+/// Custom title bar: icon, title, subtitle and caption buttons. Dragging it moves the window and
+/// double-clicking toggles maximize; the owner wires the callbacks to the native window.
+export component WindowTitleBar inherits Rectangle {
+    in property <image> icon: @image-url("icons/brand.svg");
+    in property <string> title: "Mumina";
+    in property <string> subtitle;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    callback drag();
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+
+    height: 30px;
+    background: root.focused ? Theme.titlebar : Theme.titlebar-unfocused;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag();
+            }
+        }
+        double-clicked => {
+            root.toggle-maximize();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        Text {
+            text: root.title;
+            color: root.focused ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        FlatIconButton {
+            icon: @image-url("icons/minimize.svg");
+            tip: "Minimize";
+            height: 28px;
+            width: 40px;
+            clicked => {
+                root.minimize();
+            }
+        }
+        FlatIconButton {
+            icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+            tip: root.maximized ? "Restore Down" : "Maximize";
+            height: 28px;
+            width: 40px;
+            clicked => {
+                root.toggle-maximize();
+            }
+        }
+        FlatIconButton {
+            icon: @image-url("icons/close.svg");
+            tip: "Close";
+            close-style: true;
+            height: 28px;
+            width: 44px;
+            clicked => {
+                root.close();
+            }
+        }
+    }
+}
+
+component ResizeEdge inherits TouchArea {
+    in property <int> direction;
+    callback start(int);
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            root.start(root.direction);
+        }
+    }
+}
+
+/// Invisible resize handles along the edges and corners of a frameless window. Place it last
+/// (on top) and fill the window. Directions: 0 N, 1 S, 2 W, 3 E, 4 NW, 5 NE, 6 SW, 7 SE.
+export component ResizeEdges inherits Rectangle {
+    callback start-resize(int);
+    ResizeEdge {
+        direction: 0;
+        x: 6px;
+        y: 0;
+        width: parent.width - 12px;
+        height: 4px;
+        mouse-cursor: n-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 1;
+        x: 6px;
+        y: parent.height - 4px;
+        width: parent.width - 12px;
+        height: 4px;
+        mouse-cursor: s-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 2;
+        x: 0;
+        y: 6px;
+        width: 4px;
+        height: parent.height - 12px;
+        mouse-cursor: w-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 3;
+        x: parent.width - 4px;
+        y: 6px;
+        width: 4px;
+        height: parent.height - 12px;
+        mouse-cursor: e-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 4;
+        x: 0;
+        y: 0;
+        width: 6px;
+        height: 6px;
+        mouse-cursor: nw-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 5;
+        x: parent.width - 6px;
+        y: 0;
+        width: 6px;
+        height: 6px;
+        mouse-cursor: ne-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 6;
+        x: 0;
+        y: parent.height - 6px;
+        width: 6px;
+        height: 6px;
+        mouse-cursor: sw-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+    ResizeEdge {
+        direction: 7;
+        x: parent.width - 6px;
+        y: parent.height - 6px;
+        width: 6px;
+        height: 6px;
+        mouse-cursor: se-resize;
+        start(d) => {
+            root.start-resize(d);
+        }
+    }
+}

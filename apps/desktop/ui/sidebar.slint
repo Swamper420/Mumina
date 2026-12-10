@@ -1,75 +1,24 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted } from "widgets.slint";
+import { AeroButton, FlatIconButton, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 
-export component TitleBar inherits Rectangle {
-    height: 30px;
-    background: Store.focused ? Theme.titlebar : Theme.titlebar-unfocused;
-    border-width: 1px;
-    border-color: Theme.border-dark;
-    drag := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                Store.drag-window();
-            }
-        }
-        double-clicked => {
-            Store.toggle-maximize();
-        }
+export component TitleBar inherits WindowTitleBar {
+    subtitle: Store.window-subtitle;
+    focused: Store.focused;
+    maximized: Store.maximized;
+    drag => {
+        Store.drag-window();
     }
-    HorizontalLayout {
-        padding-left: 8px;
-        spacing: 6px;
-        Image {
-            source: @image-url("icons/brand.svg");
-            width: 16px;
-            height: 16px;
-        }
-        Text {
-            text: "Mumina";
-            color: Store.focused ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        Text {
-            text: Store.window-subtitle;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-small;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        FlatIconButton {
-            icon: @image-url("icons/minimize.svg");
-            tip: "Minimize";
-            height: 28px;
-            width: 40px;
-            clicked => {
-                Store.minimize();
-            }
-        }
-        FlatIconButton {
-            icon: Store.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
-            tip: Store.maximized ? "Restore Down" : "Maximize";
-            height: 28px;
-            width: 40px;
-            clicked => {
-                Store.toggle-maximize();
-            }
-        }
-        FlatIconButton {
-            icon: @image-url("icons/close.svg");
-            tip: "Close";
-            close-style: true;
-            height: 28px;
-            width: 44px;
-            clicked => {
-                Store.close-window();
-            }
-        }
+    minimize => {
+        Store.minimize();
+    }
+    toggle-maximize => {
+        Store.toggle-maximize();
+    }
+    close => {
+        Store.close-window();
     }
 }
 

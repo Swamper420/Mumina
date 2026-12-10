@@ -14,7 +14,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
    - Account registration systems, OAuth/OIDC, email verification, or complex RBAC.
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
-   - WebView/web UI stacks (Tauri, Electron, React) or third-party UI kits, including Slint's animated `std-widgets.slint`. The desktop UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`).
+   - WebView/web UI stacks (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`).
    - Screensharing before Milestone 5 is shipped (keep `StreamKind::VideoTrack` reserved only).
 3. **Keep `mumina-server` audio-blind.** The server is a pure SFU packet forwarder for voice datagrams. NEVER decode, mix, or run noise suppression on the server.
 4. **No fake implementations.** Never silently stub out cryptography, TOFU verification, or DPDFNet denoising as "working" when it is a no-op. If a feature is gated (e.g., `BypassDenoiser` when model weights are absent), surface that state explicitly in types and UI.
@@ -66,7 +66,7 @@ crates/
 apps/
   desktop/
     src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
-    ui/                 `.slint` markup: zero-animation Dark Aero widget kit, main window, dialogs, settings tabs, Draw & Guess window.
+    ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs, Draw & Guess window.
     packaging/          AppImage (linux/) and per-user NSIS installer (windows/) used by release CI.
 ```
 
@@ -118,9 +118,10 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - **Linux Wayland PTT:** Do not assume X11-only global hooks work everywhere. Support `xdg-desktop-portal` `GlobalShortcuts` (`ashpd`) on Wayland alongside X11 and optional `evdev` fallback.
 - Never hardcode `/` path separators or home paths—use `std::path::PathBuf` and `directories::ProjectDirs`.
 
-### 4.6 UI Rules (Windows 7 Aero, Strictly Zero Animations)
+### 4.6 UI Rules (Windows 7 Aero)
 - **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`).
-- **STRICTLY ZERO ANIMATIONS:** No `animate` blocks, animated `states` transitions, timers that tween properties, smooth scrolling, spinners or animated skeletons in any `.slint` file. Do NOT import `std-widgets.slint` (its styles animate); add any missing control to the in-house kit (`widgets_base/layout/input.slint`, re-exported by `widgets.slint`).
+- **Animations:** Allowed, but keep them short and purposeful (hover/press feedback, smooth scrolling). Never let one delay input or slow scrolling down, and keep idle CPU/GPU near zero (no looping animations while nothing changes).
+- **In-house controls only:** Do NOT import `std-widgets.slint`; add any missing control to the in-house kit (`widgets_base/layout/input/window.slint`, re-exported by `widgets.slint`).
 - **Simple Main Screen, Exhaustive Advanced Settings:**
   - Keep the main chat + voice window compact and uncluttered.
   - Settings defaults to **Basic Mode** (devices, volume, PTT/VAD, noise cancellation toggle, bookmarks, nickname).
@@ -168,7 +169,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 | Using `Mutex` or `Vec::push` inside `cpal` audio callbacks | Pre-allocate buffers and use lock-free SPSC `ringbuf`. |
 | Sending voice over reliable QUIC streams | Voice ALWAYS uses QUIC unreliable datagrams (`send_datagram` / `read_datagram`). |
 | Relying on `serde` untyped JSON for wire protocol or UI state | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
-| Adding fade/hover animations "to make Win7 Aero feel polished", or using Slint std-widgets | Violates core spec. Zero animations everywhere. |
+| Using Slint std-widgets or a third-party component kit | Add the control to the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`). |
 | Committing `*.onnx`, `*.db`, `*.key`, or `graphify-out/graph.html` bloat | Keep `.gitignore` and `.graphifyignore` respected at all times. |
 
 ---

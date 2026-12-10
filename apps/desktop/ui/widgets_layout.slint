@@ -65,6 +65,11 @@ export component ScrollView inherits Rectangle {
         fl.content-y = 0px;
     }
 
+    // Set by `ListView`: a virtualized list's content element does not move with `content-y`.
+    in property <bool> virtualized;
+    // Logical pixels per wheel line (winit reports 60 px per line).
+    in property <float> wheel-speed: 1.5;
+
     horizontal-stretch: 1;
     vertical-stretch: 1;
     min-height: 20px;
@@ -78,6 +83,24 @@ export component ScrollView inherits Rectangle {
         interactive: false;
         flicked => {
             root.scrolled();
+        }
+        // Wheel catcher under the content, pinned to the visible area. Slint's Flickable eases
+        // every wheel tick over 180 ms, which makes fast scrolling through long chats feel capped;
+        // this moves the viewport immediately instead. Rows ignore wheel events, so they land here.
+        TouchArea {
+            x: 0;
+            y: root.virtualized ? 0px : -fl.content-y;
+            width: fl.width;
+            height: fl.height;
+            scroll-event(e) => {
+                let max-y = fl.content-height - fl.height;
+                if e.delta-y == 0 || max-y <= 0 || e.modifiers.control {
+                    return reject;
+                }
+                fl.content-y = clamp(fl.content-y + e.delta-y * root.wheel-speed, -max-y, 0px);
+                root.scrolled();
+                accept
+            }
         }
         @children
     }
@@ -98,6 +121,7 @@ export component ScrollView inherits Rectangle {
 /// Virtualized list: Slint instantiates only the visible rows of a `for` placed directly inside
 /// a component named `ListView` that exposes these geometry properties.
 export component ListView inherits ScrollView {
+    virtualized: true;
     @children
 }
 

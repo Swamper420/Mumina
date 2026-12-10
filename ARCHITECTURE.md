@@ -11,7 +11,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 2. **Lowest possible voice latency.** Client-side DPDFNet denoising + single Opus encode → QUIC Datagram → server packet forwarding (SFU) → client Opus decode + jitter buffer. Zero server-side audio transcoding.
 3. **Single-port self-hosting.** One UDP port (`7474/udp` default) carries TLS 1.3 encrypted control, chat, media, voice datagrams, and future video via QUIC. Works directly on a raw IP using Trust-On-First-Use (TOFU) certificate pinning.
 4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The native Slint desktop client (`apps/desktop`) is a strictly thin presentation layer.
-5. **Zero visual fluff.** Classic Windows 7 Aero styling with **strictly zero animations or transitions**—instant feedback, low idle CPU/GPU, crisp information density.
+5. **Zero visual fluff.** Classic Windows 7 Aero styling—instant feedback, low idle CPU/GPU, crisp information density. Short, purposeful animations are allowed; nothing may slow input down.
 
 ### Explicit Non-Goals
 - Federation, multi-tenant cloud hosting, or public server directories.
@@ -59,7 +59,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 ├── apps/
 │   └── desktop/
 │       ├── src/                   # Thin Slint view layer: maps ClientController snapshots/events onto Slint globals, forwards intents
-│       ├── ui/                    # `.slint` markup: Dark Aero widget kit, main window, dialogs, settings, Draw & Guess window (ZERO animations)
+│       ├── ui/                    # `.slint` markup: Dark Aero widget kit, main window, dialogs, settings, Draw & Guess window
 │       ├── icons/                 # App icons (window, Windows exe resource, AppImage)
 │       └── packaging/             # AppImage (linux/) and NSIS installer (windows/) scripts used by release CI
 ├── deploy/                        # systemd units (server, bots, mumina-update service + timer), example mumina-server.toml, optional Dockerfile
@@ -319,12 +319,12 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 
 ---
 
-## 8. Desktop UI Architecture (Windows 7 Aero, Zero Animations)
+## 8. Desktop UI Architecture (Windows 7 Aero)
 
 ### Visual & Interaction Rules
 - **Theme:** Classic **Windows 7 Aero** aesthetic:
   - Cool steel-blue / frosted-silver linear gradients, crisp 1px outer dark border (`#3c7fb1` / `#707070`) with 1px inner glossy specular highlight (`rgba(255,255,255,0.65)`), beveled buttons with active pressed inset state, classic sunken white text inputs, crisp Segoe UI / system sans-serif typography (`12px–13px`), classic status LEDs.
-  - **Strict Zero Animations:** no `animate` blocks, `states` transitions or animated std-widgets anywhere in `apps/desktop/ui/*.slint`. All controls come from the in-house Dark Aero kit (`widgets.slint`, colours and metrics in `theme.slint`). Every state change (speaking LED, mute toggle, tab switch, modal open, settings toggle) is instantaneous.
+  - **Animations:** allowed when short and purposeful; they must never delay input or keep the GPU busy while idle. No std-widgets: all controls come from the in-house Dark Aero kit (`widgets.slint`, colours and metrics in `theme.slint`).
 - **Main Window Layout (Simple & Focused):**
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–1000% (non-linear slider, 100% centred) + local mute + reset + copy fingerprint, and self audio toggles).

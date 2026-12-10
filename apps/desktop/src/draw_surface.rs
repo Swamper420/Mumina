@@ -112,7 +112,6 @@ impl DrawingSurface {
         &self.px
     }
 
-    #[cfg(test)]
     #[must_use]
     pub const fn point_count(&self) -> usize {
         self.points

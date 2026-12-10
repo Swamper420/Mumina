@@ -26,21 +26,7 @@ pub fn install(app: &Rc<App>) {
         });
     });
     let a = Rc::clone(app);
-    store.on_start_resize(move |dir| {
-        let direction = match dir {
-            0 => ResizeDirection::North,
-            1 => ResizeDirection::South,
-            2 => ResizeDirection::West,
-            3 => ResizeDirection::East,
-            4 => ResizeDirection::NorthWest,
-            5 => ResizeDirection::NorthEast,
-            6 => ResizeDirection::SouthWest,
-            _ => ResizeDirection::SouthEast,
-        };
-        a.ui.window().with_winit_window(|w| {
-            let _ = w.drag_resize_window(direction);
-        });
-    });
+    store.on_start_resize(move |dir| start_resize(a.ui.window(), dir));
     let a = Rc::clone(app);
     store.on_minimize(move || a.ui.window().set_minimized(true));
     let a = Rc::clone(app);
@@ -95,6 +81,23 @@ pub fn install(app: &Rc<App>) {
             _ => {}
         }
         EventResult::Propagate
+    });
+}
+
+/// Start an OS resize drag of a frameless window from edge `dir` (see `ResizeEdges`).
+pub fn start_resize(window: &slint::Window, dir: i32) {
+    let direction = match dir {
+        0 => ResizeDirection::North,
+        1 => ResizeDirection::South,
+        2 => ResizeDirection::West,
+        3 => ResizeDirection::East,
+        4 => ResizeDirection::NorthWest,
+        5 => ResizeDirection::NorthEast,
+        6 => ResizeDirection::SouthWest,
+        _ => ResizeDirection::SouthEast,
+    };
+    window.with_winit_window(|w| {
+        let _ = w.drag_resize_window(direction);
     });
 }
 

@@ -1,8 +1,9 @@
-// Zero-animation Windows 7 Dark Aero widget kit.
+// Windows 7 Dark Aero widget kit.
 //
-// Slint's bundled std-widgets styles animate scrollbars, checkboxes, sliders and combo boxes, which
-// AGENTS.md §4.6 forbids, so Mumina draws every control itself. Nothing here declares `animate`.
+// Mumina draws every control itself instead of importing Slint's std-widgets, so all controls share
+// one look (AGENTS.md §4.6).
 
 export { Tip, TipArea, TooltipLayer, Label, Muted, Led, Tag, Separator, SectionHeader, AeroButton, FlatIconButton, LinkButton } from "widgets_base.slint";
 export { ScrollView, ListView, Meter, ModalBackdrop, DialogFrame, GroupBox, FieldRow, Banner } from "widgets_layout.slint";
 export { AeroCheckBox, AeroLineEdit, AeroTextArea, AeroSlider, AeroComboBox } from "widgets_input.slint";
+export { WindowTitleBar, ResizeEdges } from "widgets_window.slint";

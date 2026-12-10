@@ -1,0 +1,255 @@
+// Draw & Guess drawer toolbar: tools, brush size, stabilizer, palette and history.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroSlider, TipArea } from "widgets.slint";
+import { DrawState } from "draw_state.slint";
+
+component ToolButton inherits AeroButton {
+    in property <int> id;
+    width: 30px;
+    height: 28px;
+    active: DrawState.tool == root.id;
+    clicked => {
+        DrawState.tool = root.id;
+    }
+}
+
+component SizeButton inherits Rectangle {
+    in property <int> size;
+    property <length> dot: max(2px, round(root.size / 3.2) * 1px);
+    width: 26px;
+    height: 26px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.border-accent : Theme.border-dark;
+    background: round(DrawState.size) == root.size ? Theme.btn-active : ta.has-hover ? Theme.btn-hover : Theme.btn;
+    Rectangle {
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: Theme.text;
+    }
+    ta := TipArea {
+        tip: "Brush size " + root.size + " px";
+        clicked => {
+            DrawState.size = root.size;
+        }
+    }
+}
+
+component Group inherits HorizontalLayout {
+    spacing: 3px;
+    alignment: start;
+}
+
+export component DrawToolbar inherits Rectangle {
+    background: Theme.toolbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    Rectangle {
+        y: 1px;
+        height: 1px;
+        background: Theme.inner-highlight;
+    }
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 8px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 14px;
+            Group {
+                ToolButton {
+                    id: 0;
+                    icon: @image-url("icons/brush.svg");
+                    tip: "Brush (B): freehand brush";
+                }
+                ToolButton {
+                    id: 1;
+                    icon: @image-url("icons/tool-eraser.svg");
+                    tip: "Eraser (E): paint the canvas white again";
+                }
+                ToolButton {
+                    id: 2;
+                    icon: @image-url("icons/bucket.svg");
+                    tip: "Fill (F): flood-fill an area with the current colour";
+                }
+                ToolButton {
+                    id: 3;
+                    icon: @image-url("icons/tool-picker.svg");
+                    tip: "Pick colour (I): pick a colour from the canvas, or Alt+click with any tool";
+                }
+                ToolButton {
+                    id: 4;
+                    icon: @image-url("icons/tool-line.svg");
+                    tip: "Line (L): hold Shift to snap to 45°";
+                }
+                ToolButton {
+                    id: 5;
+                    icon: @image-url("icons/tool-rect.svg");
+                    tip: "Rectangle (R): hold Shift for a square";
+                }
+                ToolButton {
+                    id: 6;
+                    icon: @image-url("icons/tool-ellipse.svg");
+                    tip: "Ellipse (O): hold Shift for a circle";
+                }
+            }
+            Group {
+                for s in [3, 6, 12, 22, 36, 60]: VerticalLayout {
+                    alignment: center;
+                    SizeButton {
+                        size: s;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroSlider {
+                        width: 110px;
+                        value <=> DrawState.size;
+                        minimum: 1;
+                        maximum: 100;
+                        tip: "Brush size ([ and ] keys, Ctrl+wheel on the canvas)";
+                    }
+                }
+                Text {
+                    text: round(DrawState.size) + "px";
+                    width: 38px;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    vertical-alignment: center;
+                }
+            }
+            Group {
+                Text {
+                    text: "Smooth";
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroComboBox {
+                        width: 86px;
+                        model: ["Off", "Low", "Medium", "High"];
+                        current-index <=> DrawState.smoothing;
+                        tip: "Stroke stabilizer: smooths shaky lines by letting the brush trail the pointer slightly";
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            height: 38px;
+            Rectangle {
+                width: 38px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: #000000;
+                background: DrawState.color;
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    border-radius: 2px;
+                    border-width: 1px;
+                    border-color: #ffffff8c;
+                }
+                TipArea {
+                    tip: "Current colour";
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                for row in 2: HorizontalLayout {
+                    spacing: 2px;
+                    for i in 13: Rectangle {
+                        property <color> c: DrawState.palette[row * 13 + i];
+                        property <bool> current: self.c == DrawState.color;
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 2px;
+                        border-width: self.current ? 2px : 1px;
+                        border-color: self.current ? #8ac9ff : #000000;
+                        background: self.c;
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            border-width: 1px;
+                            border-color: swatch-ta.has-hover ? #ffffffe0 : parent.current ? #000000 : #ffffff40;
+                        }
+                        swatch-ta := TipArea {
+                            tip: row == 0 && i < 9 ? "Colour (" + (i + 1) + ")" : "";
+                            clicked => {
+                                DrawState.color = parent.c;
+                                if DrawState.tool == 1 || DrawState.tool == 3 {
+                                    DrawState.tool = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if DrawState.fullness > 0.85: Text {
+                text: DrawState.fullness >= 1 ? "Canvas full" : "Canvas " + round(DrawState.fullness * 100) + "% full";
+                color: Theme.led-warn;
+                font-weight: 700;
+                vertical-alignment: center;
+                TipArea {
+                    tip: "The canvas holds a limited number of points per turn.";
+                }
+            }
+            Group {
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        width: 30px;
+                        height: 28px;
+                        icon: @image-url("icons/undo.svg");
+                        enabled: DrawState.can-undo;
+                        tip: "Undo (Ctrl+Z)";
+                        clicked => {
+                            DrawState.undo();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        width: 30px;
+                        height: 28px;
+                        icon: @image-url("icons/redo.svg");
+                        enabled: DrawState.can-redo;
+                        tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)";
+                        clicked => {
+                            DrawState.redo();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        width: 30px;
+                        height: 28px;
+                        icon: @image-url("icons/trash.svg");
+                        enabled: DrawState.can-clear;
+                        tip: "Clear the canvas (undoable)";
+                        clicked => {
+                            DrawState.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -85,24 +85,6 @@ export struct ModelRow {
     selected: bool,
 }
 
-export struct DrawPlayerRow {
-    session-id: int,
-    nickname: string,
-    score: int,
-    guessed: bool,
-    drawing: bool,
-    host: bool,
-    is-self: bool,
-    words: int,
-}
-
-export struct DrawChatRow {
-    // 0 chat, 1 guess, 2 close, 3 correct, 4 insider, 5 system, 6 error
-    kind: int,
-    nickname: string,
-    text: string,
-}
-
 export global Store {
     // --- Window ---
     in property <bool> maximized;
@@ -168,6 +150,8 @@ export global Store {
     in property <bool> can-watch-together;
     in property <int> scroll-request;
     in property <int> scroll-to-row: -1;
+    // Put `scroll-to-row` at the top of the view (older page loaded) instead of the middle.
+    in property <bool> scroll-row-top;
     in-out property <bool> search-open;
     in-out property <string> search-query;
     in-out property <bool> search-filter;

@@ -6,15 +6,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mumina_client_core::{ClientSnapshot, DrawGameRequest};
-use mumina_protocol::{DrawGameSettings, DrawOp};
-use slint::winit_030::WinitWindowAccessor;
+use mumina_protocol::DrawOp;
+use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
-use super::{DrawUi, Local, PALETTE, slider_u8};
+use super::{DrawUi, Local, PALETTE, view};
 use crate::app::App;
 use crate::draw_input::{Input, OpQueue};
 use crate::draw_surface::DrawingSurface;
-use crate::{DrawState, DrawWindow};
+use crate::{DrawGameRow, DrawState, DrawWindow};
 
 /// Create or join the game of `channel` and show the window.
 pub fn open_game(app: &Rc<App>, channel: u16) {
@@ -79,6 +80,8 @@ fn show_window(app: &Rc<App>) {
             flush_timer: None,
             paint_timer: None,
             own: app.session_id(),
+            invite_sent_for: None,
+            focus_turn: 0,
         }),
         _ticker: ticker,
     });
@@ -94,12 +97,16 @@ fn show_window(app: &Rc<App>) {
     );
     wire(app, &ui);
     *app.draw.borrow_mut() = Some(Rc::clone(&ui));
+    if let Some(snap) = app.snapshot() {
+        on_snapshot(app, &snap);
+    }
     let _ = ui.win.show();
     ui.resync(app);
 }
 
 fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     let ds = ui.win.global::<DrawState>();
+    view::set_options(&ds);
     let palette: Vec<Color> = PALETTE
         .iter()
         .map(|c| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8))
@@ -128,17 +135,16 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     ));
     on!(on_start, |ui, app| ui.request(&app, DrawGameRequest::Start));
     on!(on_configure, |ui, app| {
-        let ds = ui.win.global::<DrawState>();
-        let settings = DrawGameSettings {
-            rounds: slider_u8(ds.get_rounds()),
-            draw_time_secs: u16::from(slider_u8(ds.get_draw_time() / 5.0)) * 5,
-            word_choices: slider_u8(ds.get_word_choices()),
-            max_hints: slider_u8(ds.get_max_hints()),
-            custom_words_only: ds.get_custom_only(),
-        }
-        .sanitized();
+        let settings = view::settings_from(&ui.win.global::<DrawState>());
         ui.request(&app, DrawGameRequest::Configure { settings });
     });
+    on!(on_join, |ui, app, channel| ui.request(
+        &app,
+        DrawGameRequest::Join {
+            channel_id: u16::try_from(channel).unwrap_or(0)
+        }
+    ));
+    on!(on_invite, |ui, app| invite(&app, &ui));
     on!(on_return_lobby, |ui, app| ui
         .request(&app, DrawGameRequest::ReturnToLobby));
     on!(on_skip, |ui, app| ui
@@ -190,6 +196,39 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
         }
     });
     let w = Rc::downgrade(ui);
+    ds.on_start_resize(move |dir| {
+        if let Some(ui) = w.upgrade() {
+            crate::window::start_resize(ui.win.window(), dir);
+        }
+    });
+    let w = Rc::downgrade(ui);
+    ds.on_minimize(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.win.window().set_minimized(true);
+        }
+    });
+    let w = Rc::downgrade(ui);
+    ds.on_toggle_maximize(move || {
+        if let Some(ui) = w.upgrade() {
+            let win = ui.win.window();
+            let next = !win.is_maximized();
+            win.set_maximized(next);
+            ui.win.global::<DrawState>().set_maximized(next);
+        }
+    });
+    let w = Rc::downgrade(ui);
+    ui.win.window().on_winit_window_event(move |window, event| {
+        if let Some(ui) = w.upgrade() {
+            let ds = ui.win.global::<DrawState>();
+            match event {
+                WindowEvent::Focused(focused) => ds.set_focused(*focused),
+                WindowEvent::Resized(_) => ds.set_maximized(window.is_maximized()),
+                _ => {}
+            }
+        }
+        EventResult::Propagate
+    });
+    let w = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
     ui.win.window().on_close_requested(move || {
         if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
@@ -207,13 +246,53 @@ fn leave(app: &Rc<App>, ui: &Rc<DrawUi>) {
     app.spawn(async move { ctrl.leave_draw_game().await }, |_, ()| {});
 }
 
-/// Post the chat invite for a game we just created, once the server lists it.
+/// Mirror connection, open games and the game's channel into the window, and post the chat
+/// invite for a game we just created once the server lists it.
 pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
-    if let Some(ui) = app.draw.borrow().clone() {
+    let channel_name = |id: u16| {
+        snap.channels
+            .iter()
+            .find(|c| c.id == id)
+            .map_or_else(|| format!("channel {id}"), |c| c.name.clone())
+    };
+    let ui = app.draw.borrow().clone();
+    if let Some(ui) = &ui {
         ui.local.borrow_mut().own = snap.session_id;
-        if !crate::view::is_connected(snap) {
+        let connected = crate::view::is_connected(snap);
+        if !connected {
             ui.apply_state(None);
         }
+        let ds = ui.win.global::<DrawState>();
+        ds.set_connected(connected);
+        ds.set_subtitle(
+            snap.draw_game_channel_id
+                .map_or_else(
+                    || "Draw & Guess".to_string(),
+                    |id| format!("#{}", channel_name(id)),
+                )
+                .into(),
+        );
+        let games: Vec<DrawGameRow> = snap
+            .draw_games
+            .iter()
+            .map(|g| DrawGameRow {
+                channel_id: i32::from(g.channel_id),
+                channel: channel_name(g.channel_id).into(),
+                detail: format!(
+                    "hosted by {} · {} player{} · {}",
+                    g.host_nickname,
+                    g.player_count,
+                    if g.player_count == 1 { "" } else { "s" },
+                    if g.in_progress {
+                        format!("round {}/{}", g.round, g.rounds)
+                    } else {
+                        "in the lobby".to_string()
+                    }
+                )
+                .into(),
+            })
+            .collect();
+        ds.set_games(ModelRc::new(VecModel::from(games)));
     }
     let Some(channel) = app.st.borrow().pending_invite else {
         return;
@@ -229,6 +308,46 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         return;
     }
     let body = crate::chat::invite_body(game.game_id);
+    let game_id = game.game_id;
     let ctrl = app.ctrl();
-    app.spawn_try(async move { ctrl.send_chat_message(channel, body, None).await });
+    app.spawn(
+        async move { ctrl.send_chat_message(channel, body, None).await },
+        move |app, res| match res {
+            Ok(_) => mark_invited(app, game_id),
+            Err(e) => app.error(format!("Could not post the game invite: {e}")),
+        },
+    );
+}
+
+/// Post a Join card for the current game in its channel's chat.
+fn invite(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let Some((channel, game_id)) = ui
+        .local
+        .borrow()
+        .state
+        .as_ref()
+        .map(|s| (s.channel_id, s.game_id))
+    else {
+        return;
+    };
+    let body = crate::chat::invite_body(game_id);
+    let ctrl = app.ctrl();
+    let me = Rc::clone(ui);
+    app.spawn(
+        async move { ctrl.send_chat_message(channel, body, None).await },
+        move |app, res| match res {
+            Ok(_) => mark_invited(app, game_id),
+            Err(e) => me
+                .win
+                .global::<DrawState>()
+                .set_error(format!("Could not post the invite: {e}").into()),
+        },
+    );
+}
+
+fn mark_invited(app: &Rc<App>, game_id: u32) {
+    if let Some(ui) = app.draw.borrow().clone() {
+        ui.local.borrow_mut().invite_sent_for = Some(game_id);
+        ui.render_state();
+    }
 }

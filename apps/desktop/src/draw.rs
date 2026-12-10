@@ -7,15 +7,16 @@ use std::time::{Duration, Instant};
 
 use mumina_client_core::{DrawGameEnvelope, DrawGameEvent, DrawGameRequest, DrawGameView};
 use mumina_protocol::{
-    DrawChatEntry, DrawChatKind, DrawGamePhase, DrawGameState, DrawOp, DrawTurnEndReason,
+    DrawChatEntry, DrawChatKind, DrawGamePhase, DrawGameState, DrawOp, MAX_CANVAS_POINTS,
 };
 use slint::{Color, ComponentHandle, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::app::App;
 use crate::draw_input::{Action, Input, OpQueue, Tool, Tools, preview_path};
 use crate::draw_surface::{DrawingSurface, H, MAX_DIAMETER_PX, W, sanitize_op};
-use crate::{DrawChatRow, DrawPlayerRow, DrawState, DrawWindow};
+use crate::{DrawChatRow, DrawState, DrawWindow};
 
+mod view;
 mod window;
 pub use window::{on_snapshot, open_game};
 
@@ -47,6 +48,10 @@ struct Local {
     flush_timer: Option<slint::Timer>,
     paint_timer: Option<slint::Timer>,
     own: Option<u16>,
+    /// Game whose chat invite was posted (the lobby shows "Invite Posted").
+    invite_sent_for: Option<u32>,
+    /// Turn whose start already focused the guess box.
+    focus_turn: u32,
 }
 
 pub struct DrawUi {
@@ -165,180 +170,6 @@ impl DrawUi {
         self.schedule_paint();
     }
 
-    fn render_state(&self) {
-        let ds = self.win.global::<DrawState>();
-        let l = self.local.borrow();
-        let Some(s) = l.state.as_ref() else {
-            ds.set_phase(-1);
-            ds.set_status("You are not in a game. Start or join one from a channel's chat.".into());
-            ds.set_hint(SharedString::new());
-            ds.set_timer(SharedString::new());
-            ds.set_choices(ModelRc::default());
-            ds.set_players(ModelRc::default());
-            return;
-        };
-        let own = l.own;
-        let name = |sid: u16| {
-            s.players
-                .iter()
-                .find(|p| p.session_id == sid)
-                .map_or_else(|| "Someone".to_string(), |p| p.nickname.clone())
-        };
-        let drawer = match &s.phase {
-            DrawGamePhase::Choosing { drawer, .. }
-            | DrawGamePhase::Drawing { drawer, .. }
-            | DrawGamePhase::Reveal { drawer, .. } => Some(*drawer),
-            _ => None,
-        };
-        let is_drawer = drawer.is_some() && drawer == own;
-        ds.set_is_host(own == Some(s.host_session_id));
-        ds.set_is_drawer(is_drawer);
-        ds.set_title(
-            if s.round > 0 {
-                format!("Draw & Guess - Round {}/{}", s.round, s.settings.rounds)
-            } else {
-                "Draw & Guess".to_string()
-            }
-            .into(),
-        );
-        let (phase, status, hint, choices, reveal) = match &s.phase {
-            DrawGamePhase::Lobby => (
-                0,
-                format!("Lobby - {} player(s)", s.players.len()),
-                String::new(),
-                Vec::new(),
-                String::new(),
-            ),
-            DrawGamePhase::Choosing { choices, .. } => (
-                1,
-                if is_drawer {
-                    "Choose a word to draw".to_string()
-                } else {
-                    format!(
-                        "{} is choosing a word...",
-                        drawer.map(name).unwrap_or_default()
-                    )
-                },
-                String::new(),
-                choices.clone(),
-                String::new(),
-            ),
-            DrawGamePhase::Drawing { hint, word, .. } => (
-                2,
-                match (is_drawer, word) {
-                    (true, _) => "Your turn: draw the word!".to_string(),
-                    (false, Some(_)) => "You guessed it! Chat with the others who did.".to_string(),
-                    (false, None) => format!(
-                        "{} is drawing. Guess the word!",
-                        drawer.map(name).unwrap_or_default()
-                    ),
-                },
-                word.clone().unwrap_or_else(|| spaced(hint)),
-                Vec::new(),
-                String::new(),
-            ),
-            DrawGamePhase::Reveal {
-                word,
-                reason,
-                scores,
-                ..
-            } => {
-                let why = match reason {
-                    DrawTurnEndReason::AllGuessed => "Everyone guessed it!",
-                    DrawTurnEndReason::TimeUp => "Time is up.",
-                    DrawTurnEndReason::DrawerLeft => "The drawer left.",
-                    DrawTurnEndReason::Skipped => "The turn was skipped.",
-                };
-                let mut text = format!("The word was \"{word}\". {why}");
-                for sc in scores.iter().filter(|sc| sc.points > 0) {
-                    text.push_str(&format!("\n{} +{}", name(sc.session_id), sc.points));
-                }
-                (3, "Turn over".to_string(), word.clone(), Vec::new(), text)
-            }
-            DrawGamePhase::GameOver => {
-                let mut ranked: Vec<_> = s.players.iter().collect();
-                ranked.sort_by_key(|p| std::cmp::Reverse(p.score));
-                let mut text = String::from("Final scores:");
-                for (i, p) in ranked.iter().enumerate() {
-                    text.push_str(&format!("\n{}. {} - {}", i + 1, p.nickname, p.score));
-                }
-                let winner = ranked
-                    .first()
-                    .map(|p| p.nickname.clone())
-                    .unwrap_or_default();
-                (
-                    4,
-                    format!("Game over - {winner} wins!"),
-                    String::new(),
-                    Vec::new(),
-                    text,
-                )
-            }
-        };
-        ds.set_phase(phase);
-        ds.set_status(status.into());
-        ds.set_hint(hint.into());
-        ds.set_choices(strings(choices));
-        ds.set_reveal(reveal.into());
-        let players: Vec<DrawPlayerRow> = s
-            .players
-            .iter()
-            .map(|p| DrawPlayerRow {
-                session_id: i32::from(p.session_id),
-                nickname: p.nickname.clone().into(),
-                score: i32::try_from(p.score).unwrap_or(i32::MAX),
-                guessed: p.guessed,
-                drawing: drawer == Some(p.session_id),
-                host: p.session_id == s.host_session_id,
-                is_self: Some(p.session_id) == own,
-                words: i32::from(p.words_submitted),
-            })
-            .collect();
-        ds.set_players(ModelRc::new(VecModel::from(players)));
-        ds.set_rounds(f32::from(s.settings.rounds));
-        ds.set_draw_time(f32::from(s.settings.draw_time_secs));
-        ds.set_word_choices(f32::from(s.settings.word_choices));
-        ds.set_max_hints(f32::from(s.settings.max_hints));
-        ds.set_custom_only(s.settings.custom_words_only);
-        ds.set_custom_words_left(i32::from(s.custom_words_left));
-        ds.set_my_words(strings(
-            s.my_words
-                .iter()
-                .filter(|w| !w.used)
-                .map(|w| w.text.clone())
-                .collect(),
-        ));
-        drop(l);
-        self.tick();
-    }
-
-    /// Countdown text and bar.
-    fn tick(&self) {
-        let ds = self.win.global::<DrawState>();
-        let l = self.local.borrow();
-        let remaining = l.state.as_ref().and_then(|s| match &s.phase {
-            DrawGamePhase::Choosing { remaining_ms, .. }
-            | DrawGamePhase::Drawing { remaining_ms, .. }
-            | DrawGamePhase::Reveal { remaining_ms, .. } => Some(*remaining_ms),
-            _ => None,
-        });
-        match remaining {
-            Some(ms) => {
-                let elapsed = u32::try_from(l.state_at.elapsed().as_millis()).unwrap_or(u32::MAX);
-                let left = ms.saturating_sub(elapsed);
-                ds.set_timer(format!("{}", left.div_ceil(1000)).into());
-                #[allow(clippy::cast_precision_loss)] // Display only.
-                let frac = if l.phase_total_ms > 0 {
-                    left as f32 / l.phase_total_ms as f32
-                } else {
-                    0.0
-                };
-                ds.set_timer_fraction(frac);
-            }
-            None => ds.set_timer(SharedString::new()),
-        }
-    }
-
     fn render_chat(&self) {
         let ds = self.win.global::<DrawState>();
         let rows: Vec<DrawChatRow> = self
@@ -388,6 +219,8 @@ impl DrawUi {
         let mut l = self.local.borrow_mut();
         l.paint_timer = None;
         let (can_undo, can_redo) = (l.surface.can_undo(), l.surface.can_redo());
+        #[allow(clippy::cast_precision_loss)] // Display only.
+        let fullness = l.surface.point_count() as f32 / MAX_CANVAS_POINTS as f32;
         if l.surface.take_dirty() {
             #[allow(clippy::cast_possible_truncation)] // 1200x900.
             let buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
@@ -400,6 +233,8 @@ impl DrawUi {
         }
         ds.set_can_undo(can_undo);
         ds.set_can_redo(can_redo);
+        ds.set_can_clear(can_undo);
+        ds.set_fullness(fullness);
     }
 
     fn tools(&self) -> Tools {
@@ -541,22 +376,4 @@ impl DrawUi {
             },
         );
     }
-}
-
-fn spaced(hint: &str) -> String {
-    hint.chars()
-        .map(|c| c.to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn strings(items: Vec<String>) -> ModelRc<SharedString> {
-    let v: Vec<SharedString> = items.into_iter().map(SharedString::from).collect();
-    ModelRc::new(VecModel::from(v))
-}
-
-fn slider_u8(v: f32) -> u8 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Clamped.
-    let out = v.round().clamp(0.0, 255.0) as u8;
-    out
 }

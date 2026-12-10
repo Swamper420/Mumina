@@ -103,7 +103,8 @@ export component ChatPane inherits Rectangle {
         } else if root.row-req >= 0 {
             // Rows have different heights and the list is virtualized: aim proportionally.
             root.stick = false;
-            let target = root.row-req / max(1, Store.messages.length) * list.content-height - list.visible-height / 2;
+            let row-y = root.row-req / max(1, Store.messages.length) * list.content-height;
+            let target = Store.scroll-row-top ? row-y : row-y - list.visible-height / 2;
             list.content-y = -clamp(target, 0px, max(0px, list.content-height - list.visible-height));
         }
     }
@@ -283,21 +284,6 @@ export component ChatPane inherits Rectangle {
                 Store.notice-text = "";
             }
         }
-        if Store.has-more: Rectangle {
-            height: 24px;
-            background: #0c0c0c;
-            HorizontalLayout {
-                alignment: center;
-                spacing: 10px;
-                LinkButton {
-                    text: Store.loading-history ? "Loading..." : "Load older messages";
-                    enabled: !Store.loading-history;
-                    clicked => {
-                        Store.load-older();
-                    }
-                }
-            }
-        }
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
@@ -305,6 +291,10 @@ export component ChatPane inherits Rectangle {
                 height: parent.height;
                 scrolled => {
                     root.stick = self.at-bottom;
+                    // Reaching the top pulls in the next page of older messages.
+                    if self.content-y >= -1px && Store.has-more && !Store.loading-history && Store.messages.length > 0 {
+                        Store.load-older();
+                    }
                 }
                 for row[i] in Store.messages: MessageRow {
                     data: row;
@@ -317,10 +307,30 @@ export component ChatPane inherits Rectangle {
                 width: parent.width - 24px;
                 text: Store.loading-history ? "Loading messages..." : Store.search-filter && Store.search-query != "" ? "No messages match your search." : "No messages yet. Say hi!";
             }
+            if Store.loading-history && Store.messages.length > 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 8px;
+                width: loading-row.preferred-width;
+                height: 22px;
+                border-radius: 11px;
+                border-width: 1px;
+                border-color: Theme.border-control;
+                background: #101010f0;
+                loading-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: "Loading older messages...";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
             if !root.stick && Store.messages.length > 0: Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height - 10px;
-                width: 130px;
+                width: jump-row.preferred-width;
                 height: 24px;
                 border-radius: 12px;
                 border-width: 1px;
@@ -328,14 +338,18 @@ export component ChatPane inherits Rectangle {
                 background: jump-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
                 drop-shadow-blur: 6px;
                 drop-shadow-color: #000000c0;
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 5px;
-                    Image {
-                        source: @image-url("icons/chevron-down.svg");
-                        width: 11px;
-                        height: 11px;
-                        colorize: Theme.text;
+                jump-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 13px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("icons/chevron-down.svg");
+                            width: 12px;
+                            height: 12px;
+                            colorize: Theme.text;
+                        }
                     }
                     Text {
                         text: "Jump to latest";
@@ -345,6 +359,7 @@ export component ChatPane inherits Rectangle {
                     }
                 }
                 jump-ta := TouchArea {
+                    mouse-cursor: pointer;
                     clicked => {
                         root.stick = true;
                         list.scroll-to-bottom();

@@ -1,0 +1,645 @@
+// Draw & Guess stage: the drawing board and the panels shown over or instead of it (lobby, word
+// choice, turn reveal, game over, no game).
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Muted, ScrollView, TipArea } from "widgets.slint";
+import { DrawState } from "draw_state.slint";
+
+export component Board inherits Rectangle {
+    // Pressing the board hands keyboard shortcuts back to the window.
+    callback pressed();
+    property <float> scale: min((self.width - 20px) / 1200px, (self.height - 20px) / 900px);
+    board := Rectangle {
+        width: 1200px * root.scale;
+        height: 900px * root.scale;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: #ffffff;
+        border-width: 1px;
+        border-color: #000000;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: DrawState.canvas;
+            image-fit: fill;
+            image-rendering: smooth;
+        }
+        if DrawState.preview != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1200;
+            viewbox-height: 900;
+            commands: DrawState.preview;
+            stroke: DrawState.tool == 1 ? #ffffff : DrawState.color;
+            stroke-width: max(1px, DrawState.size * 1px * root.scale);
+            fill: transparent;
+        }
+        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3: Rectangle {
+            property <length> d: max(4px, DrawState.size * 1px * root.scale);
+            x: ta.mouse-x - self.d / 2;
+            y: ta.mouse-y - self.d / 2;
+            width: self.d;
+            height: self.d;
+            border-radius: self.d / 2;
+            border-width: 1px;
+            border-color: #808080;
+        }
+        ta := TouchArea {
+            mouse-cursor: !(DrawState.is-drawer && DrawState.phase == 2) ? default : DrawState.tool == 2 || DrawState.tool == 3 ? crosshair : none;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.pressed();
+                    DrawState.pointer(0, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, e.modifiers.shift, e.modifiers.alt);
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    DrawState.pointer(2, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, e.modifiers.shift, e.modifiers.alt);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    DrawState.pointer(1, self.mouse-x / self.width * 1200, self.mouse-y / self.height * 900, false, false);
+                }
+            }
+            // Ctrl+wheel resizes the brush.
+            scroll-event(e) => {
+                if !e.modifiers.control || !(DrawState.is-drawer && DrawState.phase == 2) {
+                    return reject;
+                }
+                let step = max(1, round(DrawState.size * 0.12));
+                DrawState.size = clamp(DrawState.size + (e.delta-y > 0 ? step : -step), 1, 100);
+                accept
+            }
+        }
+    }
+}
+
+/// Dimmed backdrop with a centred card; swallows clicks so the board underneath stays inert.
+component Overlay inherits Rectangle {
+    in property <length> card-width: 380px;
+    in property <bool> light;
+    background: root.light ? #00000060 : #0000009e;
+    TouchArea { }
+    Rectangle {
+        width: min(parent.width - 40px, root.card-width);
+        height: card.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.glass-dialog;
+        border-width: 1px;
+        border-color: #3c3c3c;
+        border-radius: 5px;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #000000d0;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: Theme.inner-highlight;
+        }
+        card := VerticalLayout {
+            padding-top: 16px;
+            padding-bottom: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+component OverlayTitle inherits Text {
+    color: Theme.text;
+    font-size: 17px;
+    font-weight: 700;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+component OverlaySub inherits Text {
+    color: Theme.text-secondary;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+/// One row of a score / podium list.
+component ListRow inherits Rectangle {
+    height: 24px;
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        @children
+    }
+}
+
+export component ChoosingOverlay inherits Overlay {
+    card-width: 520px;
+    OverlayTitle {
+        text: DrawState.is-drawer ? "Choose a word to draw" : DrawState.drawer-name + " is choosing a word...";
+    }
+    if DrawState.is-drawer: HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-top: 6px;
+        for w[i] in DrawState.choices: Rectangle {
+            height: 34px;
+            width: choice-text.preferred-width + 32px;
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: choice-ta.has-hover ? Theme.border-accent : Theme.border-dark;
+            background: choice-ta.pressed ? Theme.btn-active : choice-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
+            choice-text := Text {
+                text: w;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            choice-ta := TipArea {
+                tip: "Press " + (i + 1) + " to pick";
+                mouse-cursor: pointer;
+                clicked => {
+                    DrawState.choose-word(i);
+                }
+            }
+        }
+    }
+    OverlaySub {
+        text: DrawState.round-text + (DrawState.timer != "" ? " · " + DrawState.timer + " s" : "") + (DrawState.is-drawer ? " until one is picked for you" : "");
+    }
+}
+
+export component RevealOverlay inherits Overlay {
+    light: true;
+    OverlaySub {
+        text: DrawState.reveal-reason;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text {
+            text: "The word was";
+            color: Theme.text;
+            font-size: 17px;
+            font-weight: 700;
+        }
+        Text {
+            text: DrawState.reveal-word;
+            color: #8ad1ff;
+            font-size: 17px;
+            font-weight: 700;
+        }
+    }
+    VerticalLayout {
+        padding-top: 4px;
+        for s in DrawState.reveal-scores: ListRow {
+            Text {
+                text: s.name + (s.drew ? " (drew)" : "");
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: "+" + s.points;
+                color: s.points > 0 ? #6fe08a : Theme.text-muted;
+                font-family: Theme.font-mono;
+                font-weight: s.points > 0 ? 700 : 400;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component Medal inherits Rectangle {
+    in property <int> place;
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    border-width: root.place <= 3 ? 1px : 0px;
+    border-color: #00000080;
+    background: root.place == 1 ? @radial-gradient(circle, #ffe9a0 0%, #e0b030 60%, #9a7414 100%)
+        : root.place == 2 ? @radial-gradient(circle, #ffffff 0%, #c4c8cc 60%, #7d8388 100%)
+        : root.place == 3 ? @radial-gradient(circle, #f7c9a0 0%, #c4803f 60%, #7c4a1c 100%)
+        : transparent;
+    Text {
+        text: root.place <= 3 ? root.place : "#" + root.place;
+        color: root.place <= 3 ? #1a1a1a : Theme.text-secondary;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component GameOverPanel inherits Overlay {
+    card-width: 420px;
+    OverlayTitle {
+        text: "Game over!";
+    }
+    VerticalLayout {
+        for p in DrawState.players: ListRow {
+            height: 30px;
+            VerticalLayout {
+                alignment: center;
+                Medal {
+                    place: p.rank;
+                }
+            }
+            Text {
+                text: p.nickname;
+                color: p.rank == 1 ? #f0c862 : Theme.text;
+                font-size: 14px;
+                font-weight: p.rank == 1 ? 700 : 400;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: p.score + " pts";
+                color: p.rank == 1 ? #f0c862 : Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if DrawState.is-host: HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-top: 6px;
+        AeroButton {
+            text: "Play Again";
+            primary: true;
+            enabled: DrawState.players.length >= 2;
+            tip: DrawState.players.length >= 2 ? "Start a new game with the same settings" : "At least two players are needed";
+            clicked => {
+                DrawState.start();
+            }
+        }
+        AeroButton {
+            text: "Back to Lobby";
+            tip: "Change settings and words before the next game";
+            clicked => {
+                DrawState.return-lobby();
+            }
+        }
+    }
+    if !DrawState.is-host: OverlaySub {
+        text: "Waiting for " + DrawState.host-name + " to start a new game...";
+    }
+}
+
+export component NoGamePanel inherits Overlay {
+    card-width: 480px;
+    OverlayTitle {
+        text: DrawState.connected ? "You are not in a game" : "Not connected to a server";
+    }
+    if DrawState.connected && DrawState.games.length > 0: VerticalLayout {
+        for g in DrawState.games: ListRow {
+            height: 30px;
+            Text {
+                text: "#" + g.channel;
+                color: Theme.text;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: g.detail;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                AeroButton {
+                    text: "Join";
+                    compact: true;
+                    primary: true;
+                    clicked => {
+                        DrawState.join(g.channel-id);
+                    }
+                }
+            }
+        }
+    }
+    if DrawState.connected && DrawState.games.length == 0: OverlaySub {
+        text: "Start a game with the Draw & Guess button in a channel's chat.";
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 6px;
+        AeroButton {
+            text: "Close Window";
+            clicked => {
+                DrawState.close-window();
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    background: Theme.glass-card;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: 4px;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Theme.inner-highlight;
+    }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.title;
+                color: Theme.text-accent;
+                font-weight: 700;
+            }
+            Text {
+                text: root.note;
+                color: Theme.text-muted;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}
+
+component Setting inherits VerticalLayout {
+    in property <string> label;
+    spacing: 3px;
+    Text {
+        text: root.label;
+        color: Theme.text-secondary;
+    }
+    @children
+}
+
+component WordChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> used;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    background: @linear-gradient(180deg, #2b2b2b 0%, #1c1c1c 100%);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: root.used ? 8px : 3px;
+        spacing: 4px;
+        Text {
+            text: root.text + (root.used ? "  (drawn)" : "");
+            color: root.used ? Theme.text-muted : Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if !root.used: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                background: x-ta.has-hover ? #ffffff20 : transparent;
+                Text {
+                    text: "×";
+                    color: x-ta.has-hover ? Theme.text : Theme.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                x-ta := TipArea {
+                    tip: "Remove this word";
+                    mouse-cursor: pointer;
+                    clicked => {
+                        DrawState.remove-word(root.text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LobbyPanel inherits Rectangle {
+    out property <bool> typing: words.has-focus;
+    ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            padding: 14px;
+            VerticalLayout {
+                max-width: 900px;
+                spacing: 12px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Draw & Guess";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "One player draws, everyone else races to guess the word in chat. Faster guesses score more; the drawer scores when people guess.";
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        AeroButton {
+                            text: DrawState.invite-sent ? "Invite Posted" : "Invite to Chat";
+                            icon: DrawState.invite-sent ? @image-url("icons/check.svg") : @image-url("icons/send.svg");
+                            tip: "Post a Join card in this channel's chat";
+                            clicked => {
+                                DrawState.invite();
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Card {
+                        title: "Game settings";
+                        note: DrawState.is-host ? "" : "(set by " + DrawState.host-name + ")";
+                        horizontal-stretch: 1;
+                        min-width: 300px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Setting {
+                                label: "Rounds";
+                                AeroComboBox {
+                                    model: DrawState.rounds-options;
+                                    current-index <=> DrawState.rounds-index;
+                                    enabled: DrawState.is-host;
+                                    tip: "Every player draws once per round.";
+                                    selected => {
+                                        DrawState.configure();
+                                    }
+                                }
+                            }
+                            Setting {
+                                label: "Draw time";
+                                AeroComboBox {
+                                    model: DrawState.draw-time-options;
+                                    current-index <=> DrawState.draw-time-index;
+                                    enabled: DrawState.is-host;
+                                    tip: "Seconds the drawer has per turn.";
+                                    selected => {
+                                        DrawState.configure();
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Setting {
+                                label: "Word choices";
+                                AeroComboBox {
+                                    model: DrawState.word-choices-options;
+                                    current-index <=> DrawState.word-choices-index;
+                                    enabled: DrawState.is-host;
+                                    tip: "How many words the drawer picks from.";
+                                    selected => {
+                                        DrawState.configure();
+                                    }
+                                }
+                            }
+                            Setting {
+                                label: "Hints";
+                                AeroComboBox {
+                                    model: DrawState.hints-options;
+                                    current-index <=> DrawState.hints-index;
+                                    enabled: DrawState.is-host;
+                                    tip: "Letters revealed over time (never more than half the word).";
+                                    selected => {
+                                        DrawState.configure();
+                                    }
+                                }
+                            }
+                        }
+                        AeroCheckBox {
+                            text: "Custom words only";
+                            tip: "Only offer words players submitted. Falls back to built-in words when none are left.";
+                            enabled: DrawState.is-host;
+                            checked <=> DrawState.custom-only;
+                            toggled => {
+                                DrawState.configure();
+                            }
+                        }
+                        Rectangle {
+                            height: 4px;
+                        }
+                        if DrawState.is-host: HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                height: 32px;
+                                width: start-text.preferred-width + 44px;
+                                border-radius: 3px;
+                                border-width: 1px;
+                                border-color: DrawState.players.length < 2 ? Theme.border-subtle : start-ta.has-hover ? Theme.border-accent : Theme.border-dark;
+                                background: DrawState.players.length < 2 ? Theme.btn-disabled : start-ta.pressed ? Theme.btn-active : start-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
+                                start-text := Text {
+                                    text: "Start Game";
+                                    color: DrawState.players.length < 2 ? Theme.text-muted : Theme.text;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                start-ta := TipArea {
+                                    tip: DrawState.players.length >= 2 ? "Start the game for everyone" : "Waiting for a second player";
+                                    enabled: DrawState.players.length >= 2;
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        DrawState.start();
+                                    }
+                                }
+                            }
+                        }
+                        if !DrawState.is-host: Muted {
+                            text: "Waiting for " + DrawState.host-name + " to start the game...";
+                        }
+                        if DrawState.players.length < 2: Muted {
+                            text: "At least two players are needed.";
+                        }
+                    }
+                    Card {
+                        title: "Your secret words";
+                        horizontal-stretch: 1;
+                        min-width: 300px;
+                        Text {
+                            text: "Words you add are given to the other players to draw, never to you. Nobody else sees your list. Separate words with commas.";
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            words := AeroLineEdit {
+                                placeholder: "e.g. rubber duck, lava lamp, moon boot";
+                                text <=> DrawState.words-input;
+                                accepted => {
+                                    DrawState.submit-words();
+                                }
+                            }
+                            AeroButton {
+                                text: "Add";
+                                primary: true;
+                                enabled: DrawState.words-input != "";
+                                clicked => {
+                                    DrawState.submit-words();
+                                }
+                            }
+                        }
+                        if DrawState.my-words.length == 0: Muted {
+                            text: "You have not added any words yet.";
+                        }
+                        if DrawState.my-words.length > 0: ScrollView {
+                            height: min(160px, DrawState.my-words.length * 23px + 2px);
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                spacing: 3px;
+                                for w in DrawState.my-words: WordChip {
+                                    text: w.text;
+                                    used: w.used;
+                                }
+                            }
+                        }
+                        Text {
+                            text: DrawState.others-words > 0 ? DrawState.others-words + (DrawState.others-words == 1 ? " word" : " words") + " from other players waiting for you." : "No words from other players yet.";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

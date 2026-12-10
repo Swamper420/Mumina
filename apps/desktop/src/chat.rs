@@ -250,7 +250,8 @@ fn fetch_page(app: &Rc<App>, channel: u16, before: Option<i64>, older: bool) {
                     if app.st.borrow().chat.selected == Some(channel) {
                         render(app);
                         if older {
-                            // Keep the first previously visible message near the top.
+                            // Keep the first previously visible message at the top.
+                            app.store().set_scroll_row_top(true);
                             request_row(app, i32::try_from(n).unwrap_or(0));
                         } else {
                             request_row(app, -2);
@@ -555,6 +556,7 @@ fn jump_to_hit(app: &Rc<App>) {
     app.store()
         .set_search_index(i32::try_from(index).unwrap_or(0));
     if let Some(row) = row {
+        app.store().set_scroll_row_top(false);
         request_row(app, i32::try_from(row).unwrap_or(0));
     }
 }

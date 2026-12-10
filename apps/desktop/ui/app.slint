@@ -2,25 +2,16 @@
 // work happens in `mumina-client-core`, driven from `src/` in Rust.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Banner, TooltipLayer, Tip } from "widgets.slint";
-import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, DrawPlayerRow, DrawChatRow } from "store.slint";
+import { AeroButton, Banner, TooltipLayer, Tip, ResizeEdges } from "widgets.slint";
+import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
 import { ConnectDialog, ChannelDialog, ShareDialog, ContextMenuLayer } from "dialogs.slint";
 import { ShareStage, PartyPanel, Lightbox, PlayerDialog } from "media.slint";
-import { DrawWindow, DrawState } from "draw.slint";
+import { DrawWindow, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw.slint";
 
-export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, Tip }
-
-component ResizeEdge inherits TouchArea {
-    in property <int> direction;
-    pointer-event(e) => {
-        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-            Store.start-resize(root.direction);
-        }
-    }
-}
+export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, Tip }
 
 export component AppWindow inherits Window {
     title: "Mumina";
@@ -226,70 +217,9 @@ export component AppWindow inherits Window {
         if MediaState.lightbox-open: Lightbox { }
 
         // Frameless window resize handles (hidden while maximized).
-        if !Store.maximized: Rectangle {
-            ResizeEdge {
-                direction: 0;
-                x: 6px;
-                y: 0;
-                width: parent.width - 12px;
-                height: 4px;
-                mouse-cursor: n-resize;
-            }
-            ResizeEdge {
-                direction: 1;
-                x: 6px;
-                y: parent.height - 4px;
-                width: parent.width - 12px;
-                height: 4px;
-                mouse-cursor: s-resize;
-            }
-            ResizeEdge {
-                direction: 2;
-                x: 0;
-                y: 6px;
-                width: 4px;
-                height: parent.height - 12px;
-                mouse-cursor: w-resize;
-            }
-            ResizeEdge {
-                direction: 3;
-                x: parent.width - 4px;
-                y: 6px;
-                width: 4px;
-                height: parent.height - 12px;
-                mouse-cursor: e-resize;
-            }
-            ResizeEdge {
-                direction: 4;
-                x: 0;
-                y: 0;
-                width: 6px;
-                height: 6px;
-                mouse-cursor: nw-resize;
-            }
-            ResizeEdge {
-                direction: 5;
-                x: parent.width - 6px;
-                y: 0;
-                width: 6px;
-                height: 6px;
-                mouse-cursor: ne-resize;
-            }
-            ResizeEdge {
-                direction: 6;
-                x: 0;
-                y: parent.height - 6px;
-                width: 6px;
-                height: 6px;
-                mouse-cursor: sw-resize;
-            }
-            ResizeEdge {
-                direction: 7;
-                x: parent.width - 6px;
-                y: parent.height - 6px;
-                width: 6px;
-                height: 6px;
-                mouse-cursor: se-resize;
+        if !Store.maximized: ResizeEdges {
+            start-resize(d) => {
+                Store.start-resize(d);
             }
         }
 
