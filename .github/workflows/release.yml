@@ -271,7 +271,7 @@ jobs:
         run: |
           PY=$(command -v python3 || command -v python)
           VERSION=$(cargo metadata --no-deps --format-version 1 \
-            | "$PY" -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mumina-desktop"))')
+            | "$PY" -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mumina-desktop"))' | tr -d '\r')
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_NUM=${VERSION%%-*}" >> "$GITHUB_ENV"
           # Everything that ships next to the executable; see `resource_dirs()` in apps/desktop/src/main.rs.
@@ -339,6 +339,8 @@ jobs:
               sys.exit("model missing from manifest")
           print(m["filename"], m["download_url"], m["sha256"])
           ' "$MODEL_ID")
+          # Windows Python prints CRLF; `read` keeps the CR, which breaks the checksum line.
+          MODEL_SHA=${MODEL_SHA%$'\r'}
           mkdir -p "$STAGE/models"
           curl -sSfL -o "$STAGE/models/${MODEL_FILE}" "$MODEL_URL"
           echo "${MODEL_SHA}  $STAGE/models/${MODEL_FILE}" | sha256sum -c -
