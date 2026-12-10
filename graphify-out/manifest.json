@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796908230.433796,
-    "seen": 1796908274.356547,
-    "ast_hash": "5017099dcb26fd2261c6dc8849200a4f",
+    "mtime": 1796919342.8614445,
+    "seen": 1796919750.655673,
+    "ast_hash": "530053131cff6474273b2b26c71bfa2f",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -1823,5 +1823,11 @@
     "seen": 1796919668.7200575,
     "ast_hash": "f35d391130451d78311f20dd52aaa1cd",
     "semantic_hash": "f35d391130451d78311f20dd52aaa1cd"
+  },
+  "docs/release-notes/v0.6.7.md": {
+    "mtime": 1796919342.8324447,
+    "seen": 1796919750.655729,
+    "ast_hash": "6e4aa67b8c666aea892865404f62a510",
+    "semantic_hash": ""
   }
 }

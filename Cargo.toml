@@ -86,3 +86,11 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # Desktop UI (Slint)
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
 slint-build = "1.19"
+
+# Keep `target/debug` compact and linking fast: workspace crates keep file+line backtraces,
+# while third-party dependencies skip full DWARF debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

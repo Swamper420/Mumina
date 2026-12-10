@@ -157,6 +157,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 - Keep changes tightly scoped to one task or sub-milestone.
 - Prefer real unit + loopback integration tests over mocks for `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, and `mumina-client-core`.
 - Treat compiler warnings as errors (`-D warnings`). Never silence warnings with blanket `#[allow(...)]` unless accompanied by a brief justification comment.
+- **Keep `target/` lean (< 10 GiB):** Cargo never garbage-collects old artifacts in `target/debug/{deps,incremental}`. `[profile.dev]` strips third-party DWARF info (`debug = false`) and uses `line-tables-only` for workspace crates, and `.git/hooks/post-commit` auto-cleans `target/` if it exceeds 10 GiB. After workspace version bumps or cross-target builds, run `cargo clean` if `target/` has grown stale.
 
 ---
 
