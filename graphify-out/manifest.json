@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1796891131.2562196,
-    "seen": 1796891176.1253207,
-    "ast_hash": "da948c6b98bfb072a9071d49ab8427fd",
+    "mtime": 1796895266.6026578,
+    "seen": 1796895634.9153094,
+    "ast_hash": "25db090fae0246c310a892f541f7f623",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -1147,9 +1147,9 @@
     "semantic_hash": "eb9cb7dfa19540b5b851366f5a032230"
   },
   "docs/adr/0009-slint-desktop.md": {
-    "mtime": 1796891010.972454,
-    "seen": 1796891014.7928011,
-    "ast_hash": "6b9401f1ab085bf77ca18fd2d859648d",
+    "mtime": 1796895266.601765,
+    "seen": 1796895634.915329,
+    "ast_hash": "2bf89406b337becdfe14fd7ac202dbd9",
     "semantic_hash": ""
   },
   "apps/desktop/icons/128x128.png": {
@@ -1631,5 +1631,11 @@
     "seen": 1796895312.8335083,
     "ast_hash": "758b014ece82d2e44e6a63d01088571a",
     "semantic_hash": "758b014ece82d2e44e6a63d01088571a"
+  },
+  "docs/release-notes/v0.6.3-alpha.1.md": {
+    "mtime": 1796895617.3290882,
+    "seen": 1796895634.9153547,
+    "ast_hash": "164623d901bd1cff920f70d0051dd4de",
+    "semantic_hash": ""
   }
 }

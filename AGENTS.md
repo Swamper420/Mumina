@@ -184,7 +184,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, **`v0.5.0`**, and the **`v0.6.0-alpha.1`** and **`v0.6.1-alpha.1`** pre-releases of the native Slint client (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, **`v0.5.0`**, and the **`v0.6.0-alpha.1`**, **`v0.6.1-alpha.1`** and **`v0.6.3-alpha.1`** pre-releases of the native Slint client (GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet and signed Tauri v2 auto-updater manifests).
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -269,7 +269,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - The kit `ScrollView`/`ListView` handle the mouse wheel themselves and move instantly (`wheel-speed`), because Slint's `Flickable` eased every wheel tick over 180 ms.
   - Chat loads older pages when scrolled to the top (`Store.scroll-row-top` keeps the old first row at the top).
   - The zero-animation rule is dropped (§4.6): short, purposeful animations are allowed.
-- **Unreleased — Slint client polish (client-only, protocol v5 compatible):**
+- **`v0.6.3-alpha.1` pre-release — Slint client polish (client-only, protocol v5 compatible; there is no 0.6.2):**
   - Frameless move/resize no longer leaves Slint's mouse grab stuck: `src/window.rs` `start_move`/`start_resize` send the left-button release the compositor swallows.
   - Screen sharing: Share dialog with source cards and resolution/fps presets (`ui/share_dialog.slint`, `src/share.rs`); stage with hover controls, spotlight layout and window fullscreen (`ui/share.slint`). The telemetry strip became the **Live Stats** panel (`ui/stats.slint`, `src/stats.rs`) with per-stream decode stats; codec details left the share headers.
   - Chat: clickable links via Slint `StyledText` (`src/links.rs`: everything escaped except detected `http(s)`/`www.`/`mumina://` links), a Copy button on every message, and a lightbox that closes on clicks beside the picture, with wheel zoom, drag-pan and 100%/fit.
