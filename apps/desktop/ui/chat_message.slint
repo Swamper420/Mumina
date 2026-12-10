@@ -123,14 +123,17 @@ export component MessageRow inherits Rectangle {
             font-italic: true;
             font-size: Theme.font-size;
         }
-        if !root.data.deleted && root.data.body != "": TextInput {
-            text: root.data.body;
-            read-only: true;
-            wrap: word-wrap;
-            color: Theme.text;
-            font-size: Theme.font-size;
+        if !root.data.deleted && root.data.body != "": StyledText {
+            text: root.data.rich;
+            selectable: true;
+            default-color: Theme.text;
+            default-font-size: Theme.font-size;
+            link-color: Theme.text-accent;
             selection-background-color: #2f5f8f;
             selection-foreground-color: #ffffff;
+            link-clicked(url) => {
+                Store.open-link(url);
+            }
         }
         if !root.data.deleted && root.data.edited: Text {
             text: "(edited)";
@@ -233,13 +236,21 @@ export component MessageRow inherits Rectangle {
             }
         }
     }
-    if ta.has-hover && root.data.own && !root.data.deleted: HorizontalLayout {
+    if ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
         x: parent.width - self.preferred-width - 8px;
         y: 2px;
         width: self.preferred-width;
         height: 20px;
         spacing: 2px;
-        AeroButton {
+        if root.data.body != "": AeroButton {
+            compact: true;
+            text: "Copy";
+            tip: "Copy the message text";
+            clicked => {
+                Store.copy-text(root.data.body);
+            }
+        }
+        if root.data.own: AeroButton {
             compact: true;
             icon: @image-url("icons/edit.svg");
             tip: "Edit message";
@@ -247,7 +258,7 @@ export component MessageRow inherits Rectangle {
                 Store.start-edit(root.index);
             }
         }
-        AeroButton {
+        if root.data.own: AeroButton {
             compact: true;
             icon: @image-url("icons/trash.svg");
             tip: "Delete message";

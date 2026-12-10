@@ -1,9 +1,10 @@
-//! Cross-platform OS clipboard attachment reader for files and images.
+//! Cross-platform OS clipboard attachment reader for files and images (copied files from a file
+//! manager, screenshots). Text paste is the UI toolkit's job; this finds what it cannot paste.
 //!
-//! WebView2 (Windows) and WebKitGTK (Linux) frequently omit OS file copies (`CF_HDROP`,
-//! `text/uri-list`, `x-special/gnome-copied-files`) and some screenshot images from the
-//! DOM `ClipboardEvent.clipboardData` object. This module reads them directly from the OS
-//! clipboard so Ctrl+V works reliably on Linux (Wayland/X11) and Windows.
+//! - Windows: Win32 clipboard (`CF_HDROP`, PNG, `CF_DIB`).
+//! - Linux: a native X11 client (`x11rb`, no `xclip` needed), then `wl-paste` / `xclip` as a
+//!   last resort. Wayland itself only lets the focused window read the clipboard, so the desktop
+//!   app reads it over its own connection and calls [`attachment_from_offers`] with the result.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,57 @@ pub fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
     {
         None
     }
+}
+
+/// Largest clipboard image Mumina will attach.
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+
+/// Clipboard formats naming copied files, best first.
+const FILE_LIST_MIMES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
+
+/// Clipboard image formats Mumina attaches, best first, with the file name it uses.
+const IMAGE_MIMES: [(&str, &str); 5] = [
+    ("image/png", "clipboard-image.png"),
+    ("image/jpeg", "clipboard-image.jpg"),
+    ("image/webp", "clipboard-image.webp"),
+    ("image/bmp", "clipboard-image.bmp"),
+    ("image/gif", "clipboard-image.gif"),
+];
+
+/// Pick the attachment from a clipboard that offers the `offered` MIME types (X11 targets or
+/// Wayland offer types), fetching payloads with `fetch`: a copied file that exists on disk wins,
+/// then an image no larger than [`MAX_CLIPBOARD_IMAGE_BYTES`].
+pub fn attachment_from_offers(
+    offered: &[String],
+    mut fetch: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Option<ClipboardAttachment> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+
+    let offers = |mime: &str| offered.iter().any(|o| o.trim() == mime);
+    for mime in FILE_LIST_MIMES {
+        if offers(mime)
+            && let Some(bytes) = fetch(mime)
+            && let Some(path) = parse_file_uri_list(&String::from_utf8_lossy(&bytes))
+                .into_iter()
+                .find(|p| std::path::Path::new(p).exists())
+        {
+            return Some(ClipboardAttachment::FilePath { path });
+        }
+    }
+    for (mime, filename) in IMAGE_MIMES {
+        if offers(mime)
+            && let Some(bytes) = fetch(mime)
+            && !bytes.is_empty()
+            && bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES
+        {
+            return Some(ClipboardAttachment::Image {
+                filename: filename.to_string(),
+                mime_type: mime.to_string(),
+                data_base64: BASE64_STANDARD.encode(&bytes),
+            });
+        }
+    }
+    None
 }
 
 /// Parse `text/uri-list` or `x-special/gnome-copied-files` payload into local filesystem paths.
@@ -135,38 +187,43 @@ pub(crate) fn wrap_dib_as_bmp(dib: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "linux")]
+mod x11;
+
+#[cfg(target_os = "linux")]
 mod linux {
-    use std::path::Path;
     use std::process::{Command, Stdio};
 
-    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+    use super::{ClipboardAttachment, attachment_from_offers};
 
-    use super::{ClipboardAttachment, parse_file_uri_list};
-
-    const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
-    const IMAGE_MIME_CANDIDATES: &[(&str, &str)] = &[
-        ("image/png", "clipboard-image.png"),
-        ("image/jpeg", "clipboard-image.jpg"),
-        ("image/webp", "clipboard-image.webp"),
-        ("image/bmp", "clipboard-image.bmp"),
-        ("image/gif", "clipboard-image.gif"),
-    ];
-
+    /// Native X11 first (also reaches the Wayland clipboard through XWayland on most desktops),
+    /// then `wl-paste` / `xclip` if they happen to be installed.
     pub(super) fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
+        let x11 = std::env::var_os("DISPLAY").is_some();
+        if x11 && let Some(att) = super::x11::read_clipboard_attachment() {
+            return Some(att);
+        }
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
-            && let Some(att) = read_wayland()
+            && let Some(att) = read_with_tool("wl-paste", &["--list-types"], |mime| {
+                vec!["--no-newline".into(), "--type".into(), mime.into()]
+            })
         {
             return Some(att);
         }
-        if std::env::var_os("DISPLAY").is_some()
-            && let Some(att) = read_x11()
-        {
-            return Some(att);
+        if x11 {
+            return read_with_tool(
+                "xclip",
+                &["-selection", "clipboard", "-t", "TARGETS", "-o"],
+                |mime| {
+                    ["-selection", "clipboard", "-t", mime, "-o"]
+                        .map(String::from)
+                        .to_vec()
+                },
+            );
         }
         None
     }
 
-    fn run_cmd(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    fn run_cmd<S: AsRef<std::ffi::OsStr>>(program: &str, args: &[S]) -> Option<Vec<u8>> {
         let output = Command::new(program)
             .args(args)
             .stdin(Stdio::null())
@@ -179,71 +236,18 @@ mod linux {
         Some(output.stdout)
     }
 
-    fn pick_existing_file(raw_uris: &[u8]) -> Option<String> {
-        let text = std::str::from_utf8(raw_uris).ok()?;
-        parse_file_uri_list(text)
-            .into_iter()
-            .find(|p| Path::new(p).exists())
-    }
-
-    fn read_wayland() -> Option<ClipboardAttachment> {
-        let types_raw = run_cmd("wl-paste", &["--list-types"])?;
-        let types_str = std::str::from_utf8(&types_raw).ok()?;
-        let types: Vec<&str> = types_str.lines().map(str::trim).collect();
-
-        for uri_mime in ["text/uri-list", "x-special/gnome-copied-files"] {
-            if types.contains(&uri_mime)
-                && let Some(bytes) = run_cmd("wl-paste", &["--no-newline", "--type", uri_mime])
-                && let Some(path) = pick_existing_file(&bytes)
-            {
-                return Some(ClipboardAttachment::FilePath { path });
-            }
-        }
-
-        for &(mime, filename) in IMAGE_MIME_CANDIDATES {
-            if types.contains(&mime)
-                && let Some(bytes) = run_cmd("wl-paste", &["--no-newline", "--type", mime])
-                && bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES
-            {
-                return Some(ClipboardAttachment::Image {
-                    filename: filename.to_string(),
-                    mime_type: mime.to_string(),
-                    data_base64: BASE64_STANDARD.encode(&bytes),
-                });
-            }
-        }
-        None
-    }
-
-    fn read_x11() -> Option<ClipboardAttachment> {
-        let targets_raw = run_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])?;
-        let targets_str = std::str::from_utf8(&targets_raw).ok()?;
-        let targets: Vec<&str> = targets_str.lines().map(str::trim).collect();
-
-        for uri_mime in ["text/uri-list", "x-special/gnome-copied-files"] {
-            if targets.contains(&uri_mime)
-                && let Some(bytes) =
-                    run_cmd("xclip", &["-selection", "clipboard", "-t", uri_mime, "-o"])
-                && let Some(path) = pick_existing_file(&bytes)
-            {
-                return Some(ClipboardAttachment::FilePath { path });
-            }
-        }
-
-        for &(mime, filename) in IMAGE_MIME_CANDIDATES {
-            if targets.contains(&mime)
-                && let Some(bytes) =
-                    run_cmd("xclip", &["-selection", "clipboard", "-t", mime, "-o"])
-                && bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES
-            {
-                return Some(ClipboardAttachment::Image {
-                    filename: filename.to_string(),
-                    mime_type: mime.to_string(),
-                    data_base64: BASE64_STANDARD.encode(&bytes),
-                });
-            }
-        }
-        None
+    /// Last resort: an external clipboard tool, when one is installed.
+    fn read_with_tool(
+        program: &str,
+        list_args: &[&str],
+        fetch_args: impl Fn(&str) -> Vec<String>,
+    ) -> Option<ClipboardAttachment> {
+        let listed = run_cmd(program, list_args)?;
+        let offered: Vec<String> = String::from_utf8_lossy(&listed)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .collect();
+        attachment_from_offers(&offered, |mime| run_cmd(program, &fetch_args(mime)))
     }
 }
 
@@ -259,7 +263,7 @@ mod windows {
 
     const CF_DIB: u32 = 8;
     const CF_HDROP: u32 = 15;
-    const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+    use super::MAX_CLIPBOARD_IMAGE_BYTES;
 
     // Justification: Minimal Win32 clipboard FFI for reading Explorer file copies (CF_HDROP)
     // and clipboard images (PNG / CF_DIB) without adding heavy external Windows crates.
@@ -386,6 +390,62 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offers_prefer_existing_files_then_images() {
+        let dir = std::env::temp_dir();
+        let file = dir.join(format!("mumina-clip-{}.txt", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let uri = format!("file://{}\n", file.display()).into_bytes();
+        let offered: Vec<String> = ["TARGETS", "image/png", "text/uri-list"]
+            .map(String::from)
+            .to_vec();
+        let mut asked = Vec::new();
+        let found = attachment_from_offers(&offered, |mime| {
+            asked.push(mime.to_string());
+            Some(if mime == "image/png" {
+                vec![1]
+            } else {
+                uri.clone()
+            })
+        });
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            found,
+            Some(ClipboardAttachment::FilePath {
+                path: file.display().to_string()
+            })
+        );
+        assert_eq!(asked, ["text/uri-list"]);
+
+        // A missing file falls through to the image; types that are not offered are not asked.
+        let mut asked = Vec::new();
+        let found = attachment_from_offers(&offered, |mime| {
+            asked.push(mime.to_string());
+            Some(if mime == "image/png" {
+                vec![0x89, b'P']
+            } else {
+                b"file:///nonexistent/mumina\n".to_vec()
+            })
+        });
+        assert!(
+            matches!(found, Some(ClipboardAttachment::Image { ref mime_type, .. }) if mime_type == "image/png")
+        );
+        assert_eq!(asked, ["text/uri-list", "image/png"]);
+    }
+
+    #[test]
+    fn oversized_or_empty_images_are_skipped() {
+        let offered = vec!["image/png".to_string(), "image/jpeg".to_string()];
+        let found = attachment_from_offers(&offered, |mime| {
+            Some(if mime == "image/png" {
+                vec![0; MAX_CLIPBOARD_IMAGE_BYTES + 1]
+            } else {
+                Vec::new()
+            })
+        });
+        assert_eq!(found, None);
+    }
 
     #[test]
     fn parses_gnome_and_uri_list_payloads() {

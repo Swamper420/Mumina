@@ -37,7 +37,7 @@ impl Pump {
 pub struct MediaUi {
     pub pending: Option<crate::attach::Pending>,
     pub lightbox_media: Option<String>,
-    pub share: crate::intents::ShareChoices,
+    pub share: crate::share::ShareChoices,
     player: Option<Pump>,
     player_media: Option<String>,
     party: Option<Pump>,

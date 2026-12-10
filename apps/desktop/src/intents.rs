@@ -1,20 +1,11 @@
-//! Voice, channel, context-menu and screen-share intents raised by the main window.
+//! Voice, channel and context-menu intents raised by the main window (screen share: `share.rs`).
 
 use std::rc::Rc;
 
-use mumina_client_core::{ScreenSource, ShareAudioRequest};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString};
 
 use crate::app::App;
-use crate::{ChannelDialogState, MenuState, ShareDialogState};
-
-/// Screen sources and audio apps offered by the open share dialog.
-#[derive(Default)]
-pub struct ShareChoices {
-    sources: Vec<ScreenSource>,
-    /// App ids behind the "Audio from" combo (index 0 = everything except Mumina).
-    apps: Vec<Option<String>>,
-}
+use crate::{ChannelDialogState, MenuState};
 
 pub fn install(app: &Rc<App>) {
     let store = app.store();
@@ -52,46 +43,9 @@ pub fn install(app: &Rc<App>) {
         a.spawn_snapshot(async move { ctrl.set_deafen(deafened).await });
     });
     let a = Rc::clone(app);
-    store.on_stop_share(move || {
-        let ctrl = a.ctrl();
-        a.spawn_snapshot(async move { ctrl.stop_screen_share().await });
-    });
-    let a = Rc::clone(app);
-    store.on_toggle_local_preview(move || {
-        let on = !a.store().get_local_preview();
-        let ctrl = a.ctrl();
-        a.spawn(
-            async move { ctrl.set_local_video_preview(on).await },
-            |app, snap| {
-                crate::view::apply_snapshot(app, snap);
-            },
-        );
-    });
-    let a = Rc::clone(app);
-    store.on_watch(move |sid, on| {
-        let Ok(sid) = u16::try_from(sid) else { return };
-        let ctrl = a.ctrl();
-        a.spawn_snapshot(async move { ctrl.watch_screen_share(sid, on).await });
-    });
-    let a = Rc::clone(app);
-    store.on_set_share_audio(move |sid, volume, muted| {
-        let (Ok(sid), Ok(volume)) = (u16::try_from(sid), u16::try_from(volume.max(0))) else {
-            return;
-        };
-        let ctrl = a.ctrl();
-        a.spawn(
-            async move { ctrl.set_screen_share_volume(sid, volume, muted).await },
-            crate::view::apply_snapshot,
-        );
-    });
-    let a = Rc::clone(app);
-    store.on_request_keyframe(move |sid| {
-        if let Ok(sid) = u16::try_from(sid) {
-            a.ctrl.request_video_keyframe(sid);
-        }
-    });
-    let a = Rc::clone(app);
     store.on_copy_text(move |text| a.ui.invoke_copy_to_clipboard(text));
+    let a = Rc::clone(app);
+    store.on_open_link(move |url| crate::links::open(&a, &url));
     let a = Rc::clone(app);
     store.on_open_peer_menu(move |sid, x, y| open_peer_menu(&a, sid, x, y));
     let a = Rc::clone(app);
@@ -132,14 +86,6 @@ pub fn install(app: &Rc<App>) {
     app.ui
         .global::<ChannelDialogState>()
         .on_submit(move || submit_channel_dialog(&a));
-
-    let a = Rc::clone(app);
-    store.on_open_share_dialog(move || open_share_dialog(&a));
-    let sd = app.ui.global::<ShareDialogState>();
-    let a = Rc::clone(app);
-    sd.on_refresh(move || load_share_sources(&a));
-    let a = Rc::clone(app);
-    sd.on_start(move || start_share(&a));
 }
 
 fn open_peer_menu(app: &Rc<App>, sid: i32, x: f32, y: f32) {
@@ -226,131 +172,6 @@ fn submit_channel_dialog(app: &Rc<App>) {
             match res {
                 Ok(()) => d.set_mode(0),
                 Err(e) => d.set_error(e.to_string().into()),
-            }
-        },
-    );
-}
-
-fn open_share_dialog(app: &Rc<App>) {
-    let sd = app.ui.global::<ShareDialogState>();
-    sd.set_error(SharedString::new());
-    sd.set_busy(false);
-    if let Some(snap) = app.snapshot() {
-        let s = &snap.settings;
-        sd.set_share_audio(s.screen_share_audio);
-        sd.set_codec_text(
-            format!(
-                "{} up to {}x{} @ {} fps{}. Change in Settings.",
-                match s.screen_share_codec {
-                    mumina_client_core::CodecPreference::H264 => "H.264",
-                    mumina_client_core::CodecPreference::Jpeg => "JPEG tiles",
-                },
-                s.screen_share_max_width,
-                s.screen_share_max_height,
-                s.screen_share_fps,
-                if s.screen_share_codec == mumina_client_core::CodecPreference::H264 {
-                    format!(", {} kbps", s.screen_share_bitrate_kbps)
-                } else {
-                    String::new()
-                }
-            )
-            .into(),
-        );
-    }
-    sd.set_open(true);
-    load_share_sources(app);
-}
-
-fn load_share_sources(app: &Rc<App>) {
-    let sd = app.ui.global::<ShareDialogState>();
-    sd.set_loading(true);
-    let ctrl = app.ctrl();
-    app.spawn(
-        async move {
-            let sources = ctrl.list_screen_sources().await;
-            let audio = ctrl.share_audio_options().await;
-            let saved_app = ctrl.settings().await.screen_share_audio_app;
-            (sources, audio, saved_app)
-        },
-        |app, (sources, audio, saved_app)| {
-            let sd = app.ui.global::<ShareDialogState>();
-            sd.set_loading(false);
-            let labels: Vec<SharedString> = sources
-                .iter()
-                .map(|s| {
-                    let mut l = s.name.clone();
-                    if s.width > 0 && s.height > 0 {
-                        l.push_str(&format!(" ({}x{})", s.width, s.height));
-                    }
-                    if s.is_primary {
-                        l.push_str(" - primary");
-                    }
-                    l.into()
-                })
-                .collect();
-            let primary = sources.iter().position(|s| s.is_primary).unwrap_or(0);
-            sd.set_sources(ModelRc::new(VecModel::from(labels)));
-            sd.set_source_index(i32::try_from(primary).unwrap_or(0));
-            if sources.is_empty() {
-                sd.set_error("No screens or windows are available to share.".into());
-            }
-
-            let mut app_ids = vec![None];
-            let mut app_labels = vec![SharedString::from("Everything except Mumina")];
-            for a in &audio.apps {
-                app_ids.push(Some(a.id.clone()));
-                app_labels.push(a.name.clone().into());
-            }
-            let selected = app_ids
-                .iter()
-                .position(|id| id.as_deref() == Some(saved_app.as_str()))
-                .unwrap_or(0);
-            sd.set_audio_apps(ModelRc::new(VecModel::from(app_labels)));
-            sd.set_audio_app_index(i32::try_from(selected).unwrap_or(0));
-            sd.set_audio_supported(audio.support.available);
-            sd.set_audio_note(audio.support.reason.unwrap_or_default().into());
-            app.st.borrow_mut().media.share = ShareChoices {
-                sources,
-                apps: app_ids,
-            };
-        },
-    );
-}
-
-fn start_share(app: &Rc<App>) {
-    let sd = app.ui.global::<ShareDialogState>();
-    let (source, app_id) = {
-        let st = app.st.borrow();
-        let choices = &st.media.share;
-        (
-            usize::try_from(sd.get_source_index())
-                .ok()
-                .and_then(|i| choices.sources.get(i))
-                .map(|s| s.id.clone()),
-            usize::try_from(sd.get_audio_app_index())
-                .ok()
-                .and_then(|i| choices.apps.get(i).cloned())
-                .flatten(),
-        )
-    };
-    let audio = ShareAudioRequest {
-        enabled: sd.get_share_audio() && sd.get_audio_supported(),
-        app_id,
-    };
-    sd.set_busy(true);
-    sd.set_error(SharedString::new());
-    let ctrl = app.ctrl();
-    app.spawn(
-        async move { ctrl.start_screen_share(source, audio).await },
-        |app, res| {
-            let sd = app.ui.global::<ShareDialogState>();
-            sd.set_busy(false);
-            match res {
-                Ok(snap) => {
-                    sd.set_open(false);
-                    crate::view::apply_snapshot(app, snap);
-                }
-                Err(e) => sd.set_error(e.to_string().into()),
             }
         },
     );

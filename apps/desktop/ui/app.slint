@@ -3,15 +3,18 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, TooltipLayer, Tip, ResizeEdges } from "widgets.slint";
-import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow } from "store.slint";
+import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
-import { ConnectDialog, ChannelDialog, ShareDialog, ContextMenuLayer } from "dialogs.slint";
-import { ShareStage, PartyPanel, Lightbox, PlayerDialog } from "media.slint";
+import { ConnectDialog, ChannelDialog, ContextMenuLayer } from "dialogs.slint";
+import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
+import { ShareStage } from "share.slint";
+import { ShareDialog } from "share_dialog.slint";
+import { StatsPanel } from "stats.slint";
 import { DrawWindow, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw.slint";
 
-export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, TreeRow, ChatRow, ShareTile, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, Tip }
+export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, Tip }
 
 export component AppWindow inherits Window {
     title: "Mumina";
@@ -52,6 +55,10 @@ export component AppWindow inherits Window {
                 }
                 if MediaState.lightbox-open {
                     MediaState.close-lightbox();
+                    return accept;
+                }
+                if Store.share-fullscreen {
+                    Store.set-share-fullscreen(false);
                     return accept;
                 }
                 if MediaState.player-open {
@@ -140,22 +147,6 @@ export component AppWindow inherits Window {
                     tone: Theme.text-warn;
                     closable: false;
                 }
-                if Store.show-telemetry && Store.telemetry-text != "": Rectangle {
-                    height: 20px;
-                    background: #050505;
-                    border-width: 1px;
-                    border-color: Theme.border-dark;
-                    Text {
-                        x: 8px;
-                        width: parent.width - 16px;
-                        text: Store.telemetry-text;
-                        color: Theme.text-secondary;
-                        font-family: Theme.font-mono;
-                        font-size: 10px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
                 HorizontalLayout {
                     vertical-stretch: 1;
                     Sidebar {
@@ -186,7 +177,7 @@ export component AppWindow inherits Window {
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        if Store.connected && (Store.shares.length > 0 || Store.local-sharing): ShareStage {
+                        if Store.connected && (Store.shares.length > 0 || Store.local-sharing) && !Store.share-fullscreen: ShareStage {
                             vertical-stretch: Store.stage-expanded ? 1 : 0;
                             min-height: Store.stage-expanded ? 0px : max(220px, root.height * 0.45);
                             max-height: Store.stage-expanded ? 100000px : max(220px, root.height * 0.45);
@@ -194,7 +185,7 @@ export component AppWindow inherits Window {
                         // Hidden (not removed, so `chat` stays addressable) while the stage is expanded.
                         chat := ChatPane {
                             vertical-stretch: 1;
-                            visible: !(Store.stage-expanded && Store.connected && (Store.shares.length > 0 || Store.local-sharing));
+                            visible: !(Store.stage-expanded && !Store.share-fullscreen && Store.connected && (Store.shares.length > 0 || Store.local-sharing));
                             min-height: 0px;
                             max-height: self.visible ? 100000px : 0px;
                         }
@@ -203,8 +194,24 @@ export component AppWindow inherits Window {
             }
         }
 
-        if PartyState.active: PartyPanel {
+        // Fullscreen screen share covers the whole window, chrome included.
+        if Store.share-fullscreen: ShareStage {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            fullscreen: true;
+        }
+
+        stats := StatsPanel {
+            visible: Store.show-telemetry;
             x: root.width - self.width - 14px;
+            y: Store.share-fullscreen ? 14px : 40px;
+            limit-height: root.height - self.y - 14px;
+        }
+
+        if PartyState.active && !Store.share-fullscreen: PartyPanel {
+            x: root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px);
             y: 74px;
         }
 
@@ -217,7 +224,7 @@ export component AppWindow inherits Window {
         if MediaState.lightbox-open: Lightbox { }
 
         // Frameless window resize handles (hidden while maximized).
-        if !Store.maximized: ResizeEdges {
+        if !Store.maximized && !Store.share-fullscreen: ResizeEdges {
             start-resize(d) => {
                 Store.start-resize(d);
             }

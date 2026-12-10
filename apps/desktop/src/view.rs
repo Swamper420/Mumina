@@ -1,5 +1,5 @@
 //! Snapshot and telemetry -> `Store` mapping (connection pill, channel tree, voice dock,
-//! telemetry strip). Feature modules hook in for their own parts of the snapshot.
+//! Live Stats). Feature modules hook in for their own parts of the snapshot.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -101,6 +101,7 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
     crate::chat::on_snapshot(app, &snap, was_connected);
     rebuild_tree(app);
     crate::video::sync(app, &snap);
+    crate::stats::refresh(app);
     crate::media::sync_party(app, &snap);
     crate::settings_ui::on_snapshot(app, &snap);
     crate::connect::on_snapshot(app, &snap);
@@ -120,6 +121,7 @@ fn on_disconnected(app: &Rc<App>) {
     app.ui.global::<ShareDialogState>().set_open(false);
     let store = app.store();
     store.set_stage_expanded(false);
+    crate::share::set_fullscreen(app, false);
     store.set_search_open(false);
     store.set_search_query(SharedString::new());
     app.st.borrow_mut().speaking.clear();
@@ -318,62 +320,16 @@ pub fn apply_telemetry(app: &Rc<App>, t: VoiceTelemetry) {
     );
     let speaking: BTreeSet<u16> = t.speaking_session_ids.iter().copied().collect();
     let changed = app.st.borrow().speaking != speaking;
-    let (local_sharing, watching) = {
-        let st = app.st.borrow();
-        st.snap.as_ref().map_or((false, false), |s| {
-            (
-                s.local_screen_sharing.is_some(),
-                !s.watching_session_ids.is_empty(),
-            )
-        })
-    };
-    store.set_telemetry_text(telemetry_text(&t, local_sharing || watching, local_sharing).into());
     crate::settings_ui::on_telemetry(app, &t);
     {
         let mut st = app.st.borrow_mut();
         st.speaking = speaking;
         st.telemetry = Some(t);
     }
+    crate::stats::refresh(app);
     if changed {
         rebuild_tree(app);
     }
-}
-
-fn telemetry_text(t: &VoiceTelemetry, video: bool, sharing: bool) -> String {
-    let rtt = t
-        .rtt_ms
-        .map_or_else(|| "-".to_string(), |r| format!("{r} ms"));
-    let mut s = format!(
-        "RTT {rtt}  |  Jitter {:.1} ms  |  Loss {:.1}%  |  TX/RX {:.1}/{:.1} kbps  |  Talkers {}  |  DPDFNet {:.2} ms (RTF {:.2})  |  Mic {:.1}/{:.1} dB  |  PLC/Late {}/{}",
-        t.jitter_ms,
-        t.packet_loss_pct,
-        t.tx_kbps,
-        t.rx_kbps,
-        t.active_talkers,
-        t.denoiser_inference_ms,
-        t.denoiser_inference_ms / 10.0,
-        t.input_level_db,
-        t.input_peak_db,
-        t.plc_frames,
-        t.late_dropped,
-    );
-    if video || t.video_tx_kbps > 0.0 || t.video_rx_kbps > 0.0 {
-        s.push_str(&format!(
-            "  |  Video {:.0}/{:.0} kbps ({:.1} fps",
-            t.video_tx_kbps, t.video_rx_kbps, t.video_fps
-        ));
-        if sharing {
-            s.push_str(&format!(
-                ", enc {:.1} ms, target {} kbps",
-                t.video_encode_ms, t.video_target_kbps
-            ));
-        }
-        if t.video_dropped_frames > 0 {
-            s.push_str(&format!(", {} dropped", t.video_dropped_frames));
-        }
-        s.push(')');
-    }
-    s
 }
 
 #[cfg(test)]

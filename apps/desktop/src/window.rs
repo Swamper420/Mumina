@@ -20,13 +20,9 @@ pub struct KeyState {
 pub fn install(app: &Rc<App>) {
     let store = app.store();
     let a = Rc::clone(app);
-    store.on_drag_window(move || {
-        a.ui.window().with_winit_window(|w| {
-            let _ = w.drag_window();
-        });
-    });
+    store.on_drag_window(move || start_move(&a.ui));
     let a = Rc::clone(app);
-    store.on_start_resize(move |dir| start_resize(a.ui.window(), dir));
+    store.on_start_resize(move |dir| start_resize(&a.ui, dir));
     let a = Rc::clone(app);
     store.on_minimize(move || a.ui.window().set_minimized(true));
     let a = Rc::clone(app);
@@ -65,6 +61,7 @@ pub fn install(app: &Rc<App>) {
         let Some(app) = weak.upgrade() else {
             return EventResult::Propagate;
         };
+        crate::clipboard::on_window_event(&app, window);
         match event {
             WindowEvent::DroppedFile(path) => {
                 crate::attach::attach_path(&app, path.clone());
@@ -84,8 +81,16 @@ pub fn install(app: &Rc<App>) {
     });
 }
 
+/// Start an OS move drag of a frameless window (title bar press).
+pub fn start_move<C: ComponentHandle + 'static>(ui: &C) {
+    ui.window().with_winit_window(|w| {
+        let _ = w.drag_window();
+    });
+    release_grab(ui);
+}
+
 /// Start an OS resize drag of a frameless window from edge `dir` (see `ResizeEdges`).
-pub fn start_resize(window: &slint::Window, dir: i32) {
+pub fn start_resize<C: ComponentHandle + 'static>(ui: &C, dir: i32) {
     let direction = match dir {
         0 => ResizeDirection::North,
         1 => ResizeDirection::South,
@@ -96,8 +101,29 @@ pub fn start_resize(window: &slint::Window, dir: i32) {
         6 => ResizeDirection::SouthWest,
         _ => ResizeDirection::SouthEast,
     };
-    window.with_winit_window(|w| {
+    ui.window().with_winit_window(|w| {
         let _ = w.drag_resize_window(direction);
+    });
+    release_grab(ui);
+}
+
+/// Once the OS owns a move/resize drag, the compositor swallows the left-button release, so
+/// Slint keeps its mouse grab on the title bar / resize edge `TouchArea` and the next left press
+/// anywhere starts another drag. Hand Slint the release it missed (outside the window, so no
+/// `clicked` fires) on the next event-loop turn, after the press dispatch has finished.
+fn release_grab<C: ComponentHandle + 'static>(ui: &C) {
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let position = slint::LogicalPosition::new(-1.0, -1.0);
+        let window = ui.window();
+        window.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+        window.dispatch_event(slint::platform::WindowEvent::PointerExited);
     });
 }
 

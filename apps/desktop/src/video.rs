@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_client_core::{
-    ClientController, ClientSnapshot, DecodedPixelFormat, ScreenShareInfo, VideoCodec, VideoPull,
-    VideoPullMode,
+    ClientController, ClientSnapshot, DecodedPixelFormat, VideoPull, VideoPullMode,
 };
 use slint::{Model, ModelRc, VecModel};
 use tokio::sync::watch;
@@ -30,6 +29,8 @@ struct Viewer {
 pub struct VideoUi {
     viewers: HashMap<u16, Viewer>,
     tiles: Option<Rc<VecModel<ShareTile>>>,
+    /// Spotlighted presenter (session id); `None` shows every tile in a grid.
+    focus: Option<u16>,
 }
 
 impl VideoUi {
@@ -104,41 +105,45 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
                 .and_then(|v| v.frame.clone());
             ShareTile {
                 session_id: i32::from(*sid),
-                title: if *local {
-                    format!(
-                        "Your screen (preview) - {}",
-                        info.map_or("", |i| &i.source_name)
-                    )
-                } else {
-                    format!("{name} - {}", info.map_or("", |i| &i.source_name))
-                }
-                .into(),
-                detail: info.map(detail).unwrap_or_default().into(),
+                name: if *local { "You".to_string() } else { name }.into(),
+                source: info.map_or("", |i| i.source_name.as_str()).into(),
                 has_frame: frame.is_some(),
                 frame: frame.unwrap_or_default(),
                 local: *local,
+                has_audio: info.is_some_and(|i| i.has_audio),
                 audio_volume: peer.map_or(100, |p| i32::from(p.screen_share_volume_pct)),
                 audio_muted: peer.is_some_and(|p| p.screen_share_muted),
             }
         })
         .collect();
+    let empty = tiles.is_empty();
     let model = Rc::new(VecModel::from(tiles));
-    app.store().set_shares(ModelRc::from(Rc::clone(&model)));
+    let store = app.store();
+    store.set_shares(ModelRc::from(Rc::clone(&model)));
+    let local = snap.local_screen_sharing.as_ref().filter(|_| connected);
+    store.set_local_share_source(local.map_or("", |i| i.source_name.as_str()).into());
+    store.set_local_share_watchers(local.map_or(0, |i| i32::from(i.watcher_count)));
     app.st.borrow_mut().video.tiles = Some(model);
+    let focus = app.st.borrow().video.focus;
+    set_focus(app, focus);
+    if empty {
+        crate::share::set_fullscreen(app, false);
+    }
 }
 
-fn detail(i: &ScreenShareInfo) -> String {
-    let codec = match i.codec {
-        VideoCodec::H264 => "H.264",
-        VideoCodec::Jpeg | VideoCodec::JpegTiles => "JPEG",
-        VideoCodec::Opus => "Opus",
+/// Spotlight presenter `sid` (or show the grid for `None` / a presenter that is gone).
+pub fn set_focus(app: &App, sid: Option<u16>) {
+    let index = {
+        let st = app.st.borrow();
+        st.video.tiles.as_ref().and_then(|tiles| {
+            sid.and_then(|sid| tiles.iter().position(|t| t.session_id == i32::from(sid)))
+        })
     };
-    let mut s = format!("{codec} {}x{} @ {} fps", i.width, i.height, i.fps);
-    if !i.encoder_name.is_empty() {
-        s.push_str(&format!(" - {}", i.encoder_name));
-    }
-    s.push_str(&format!(" - {} watching", i.watcher_count));
-    s
+    let sid = sid.filter(|_| index.is_some());
+    app.st.borrow_mut().video.focus = sid;
+    let store = app.store();
+    store.set_share_focus(sid.map_or(-1, i32::from));
+    store.set_share_focus_index(index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
 }
 
 fn start_viewer(app: &Rc<App>, sid: u16) {

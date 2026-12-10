@@ -33,6 +33,13 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Clipboard files/images over the window's own Wayland connection (see src/clipboard_wayland.rs).
+# All three are already in the tree through Slint/winit.
+libc = "0.2"
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
+wayland-client = { version = "0.31", default-features = false }
+
 [dev-dependencies]
 bytes.workspace = true
 

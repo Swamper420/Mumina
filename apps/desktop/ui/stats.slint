@@ -1,0 +1,110 @@
+// Live Stats panel: connection, voice, and screen-share numbers behind the sidebar's stats button.
+// Rust rebuilds `Store.stats` on every telemetry tick (`src/stats.rs`).
+
+import { Theme } from "theme.slint";
+import { FlatIconButton, ScrollView } from "widgets.slint";
+import { Store } from "store.slint";
+
+export component StatsPanel inherits Rectangle {
+    in property <length> limit-height: 600px;
+    width: 300px;
+    height: min(root.limit-height, body.preferred-height + 30px);
+    background: Theme.glass-dialog;
+    border-width: 1px;
+    border-color: #000000;
+    border-radius: 4px;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #000000e0;
+    // Keep clicks from reaching whatever is below.
+    TouchArea { }
+    VerticalLayout {
+        padding: 1px;
+        Rectangle {
+            height: 26px;
+            background: Theme.dialog-title;
+            border-radius: 3px;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("icons/telemetry.svg");
+                        width: 13px;
+                        height: 13px;
+                        colorize: Theme.text;
+                    }
+                }
+                Text {
+                    text: "Live Stats";
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                FlatIconButton {
+                    icon: @image-url("icons/close.svg");
+                    close-style: true;
+                    tip: "Hide the live stats";
+                    height: 24px;
+                    clicked => {
+                        Store.toggle-telemetry();
+                    }
+                }
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            body := VerticalLayout {
+                padding: 8px;
+                padding-top: 4px;
+                spacing: 0px;
+                if Store.stats.length == 0: Text {
+                    text: "Waiting for the first measurements...";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                }
+                for row in Store.stats: Rectangle {
+                    height: row.section ? 26px : 17px;
+                    if row.section: Text {
+                        y: 10px;
+                        height: 14px;
+                        width: parent.width;
+                        text: row.label;
+                        color: Theme.text-accent;
+                        font-size: Theme.font-size-small;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    if row.section: Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.border-subtle;
+                    }
+                    if !row.section: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: row.label;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: row.value;
+                            color: row.tone == 1 ? Theme.led-online : row.tone == 2 ? Theme.text-warn : row.tone == 3 ? Theme.text-danger : Theme.text;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-size-small;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 190px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,7 +7,6 @@ use std::rc::Rc;
 use base64::Engine as _;
 use mumina_client_core::{
     AttachmentMetaDto, ClipboardAttachment, MediaCompatibility, check_media_compatibility,
-    read_clipboard_attachment,
 };
 use slint::{ComponentHandle, SharedString};
 
@@ -197,13 +196,9 @@ pub fn attach_path(app: &Rc<App>, path: PathBuf) {
 }
 
 fn paste(app: &Rc<App>) {
+    let read = crate::clipboard::reader(app);
     app.spawn(
-        async move {
-            tokio::task::spawn_blocking(read_clipboard_attachment)
-                .await
-                .ok()
-                .flatten()
-        },
+        async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
         |app, found| match found {
             Some(ClipboardAttachment::FilePath { path }) => {
                 // The text paste may have inserted the path or URI as well; drop it again.

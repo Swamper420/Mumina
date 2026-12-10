@@ -1,192 +1,9 @@
-// Screen-share stage, floating watch-party panel, image lightbox and the native media player.
+// Floating watch-party panel, image lightbox and the native media player.
 // All pictures arrive as RGBA frames decoded in Rust (FFmpeg / JPEG); nothing here animates.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, TipArea } from "widgets.slint";
-import { MediaState, PartyState, ShareTile, Store } from "store.slint";
-
-component ShareView inherits Rectangle {
-    in property <ShareTile> tile;
-    background: #000000;
-    border-width: 1px;
-    border-color: Theme.border-subtle;
-    if root.tile.has-frame: Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.tile.frame;
-        image-fit: contain;
-        image-rendering: smooth;
-    }
-    if !root.tile.has-frame: Text {
-        text: "Waiting for video from " + root.tile.title + "...";
-        color: Theme.text-muted;
-        font-size: Theme.font-size;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    // Caption strip
-    Rectangle {
-        y: 0;
-        height: 24px;
-        background: #000000b0;
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 2px;
-            spacing: 6px;
-            Text {
-                text: root.tile.title;
-                color: Theme.text;
-                font-size: Theme.font-size-small;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.tile.detail;
-                color: Theme.text-muted;
-                font-family: Theme.font-mono;
-                font-size: 10px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if !root.tile.local: FlatIconButton {
-                icon: root.tile.audio-muted ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
-                width: 24px;
-                tip: root.tile.audio-muted ? "Unmute shared sound" : "Mute shared sound";
-                clicked => {
-                    Store.set-share-audio(root.tile.session-id, root.tile.audio-volume, !root.tile.audio-muted);
-                }
-            }
-            if !root.tile.local: AeroSlider {
-                width: 80px;
-                y: 3px;
-                value: root.tile.audio-volume;
-                minimum: 0;
-                maximum: 200;
-                step: 5;
-                tip: "Shared sound volume";
-                released(v) => {
-                    Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
-                }
-            }
-            if !root.tile.local: FlatIconButton {
-                icon: @image-url("icons/refresh.svg");
-                width: 24px;
-                tip: "Request a fresh keyframe (fixes a smeared picture)";
-                clicked => {
-                    Store.request-keyframe(root.tile.session-id);
-                }
-            }
-            FlatIconButton {
-                icon: @image-url("icons/close.svg");
-                width: 24px;
-                tip: root.tile.local ? "Hide my preview" : "Stop watching";
-                clicked => {
-                    if root.tile.local {
-                        Store.toggle-local-preview();
-                    } else {
-                        Store.watch(root.tile.session-id, false);
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component ShareStage inherits Rectangle {
-    background: #000000;
-    VerticalLayout {
-        Rectangle {
-            height: 28px;
-            background: Theme.toolbar;
-            border-width: 1px;
-            border-color: Theme.border-dark;
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 4px;
-                spacing: 6px;
-                Image {
-                    source: @image-url("icons/screen.svg");
-                    width: 13px;
-                    height: 13px;
-                    colorize: Theme.led-danger;
-                }
-                Text {
-                    text: "Screen Sharing";
-                    color: Theme.text;
-                    font-size: Theme.font-size;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: Store.share-notice;
-                    color: Theme.text-warn;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                if Store.local-sharing: AeroButton {
-                    compact: true;
-                    y: 4px;
-                    height: 20px;
-                    text: Store.local-preview ? "Hide Preview" : "Preview";
-                    active: Store.local-preview;
-                    tip: "Show what you are sending";
-                    clicked => {
-                        Store.toggle-local-preview();
-                    }
-                }
-                if Store.local-sharing: AeroButton {
-                    compact: true;
-                    y: 4px;
-                    height: 20px;
-                    text: "Stop Sharing";
-                    danger: true;
-                    active: true;
-                    clicked => {
-                        Store.stop-share();
-                    }
-                }
-                AeroButton {
-                    compact: true;
-                    y: 4px;
-                    height: 20px;
-                    text: Store.stage-expanded ? "Show Chat" : "Expand";
-                    tip: Store.stage-expanded ? "Show the chat below the video" : "Give the video the whole workspace";
-                    clicked => {
-                        Store.stage-expanded = !Store.stage-expanded;
-                    }
-                }
-            }
-        }
-        if Store.share-error != "": Banner {
-            text: Store.share-error;
-            tone: Theme.text-danger;
-            closable: false;
-        }
-        if Store.shares.length == 0: Rectangle {
-            vertical-stretch: 1;
-            Muted {
-                width: parent.width - 20px;
-                horizontal-alignment: center;
-                text: Store.local-sharing ? "You are sharing your screen. Click Preview to see what others see." : "Click LIVE next to someone sharing to watch.";
-            }
-        }
-        if Store.shares.length > 0: Rectangle {
-            vertical-stretch: 1;
-            property <int> cols: Store.shares.length <= 1 ? 1 : Store.shares.length <= 4 ? 2 : 3;
-            property <int> rows: ceil(Store.shares.length / self.cols);
-            for tile[i] in Store.shares: ShareView {
-                tile: tile;
-                width: parent.width / parent.cols;
-                height: parent.height / parent.rows;
-                x: mod(i, parent.cols) * self.width;
-                y: floor(i / parent.cols) * self.height;
-            }
-        }
-    }
-}
+import { AeroButton, AeroSlider, DialogFrame, FlatIconButton, ModalBackdrop } from "widgets.slint";
+import { MediaState, PartyState } from "store.slint";
 
 component TransportBar inherits HorizontalLayout {
     in property <bool> playing;
@@ -379,11 +196,43 @@ export component PartyPanel inherits Rectangle {
     }
 }
 
+/// Full-window image viewer. Clicking anywhere but the picture closes it; the wheel zooms,
+/// dragging pans a zoomed picture, and a double-click toggles between fit and 100%.
 export component Lightbox inherits ModalBackdrop {
     dismiss => {
         MediaState.close-lightbox();
     }
     background: #000000e0;
+
+    property <length> area-x: 20px;
+    property <length> area-y: 48px;
+    property <length> area-w: root.width - 40px;
+    property <length> area-h: root.height - self.area-y - 34px;
+    property <length> img-w: max(1px, MediaState.lightbox-image.width * 1px);
+    property <length> img-h: max(1px, MediaState.lightbox-image.height * 1px);
+    // Fit inside the area without enlarging past the picture's own size.
+    property <float> fit: min(1, min(self.area-w / self.img-w, self.area-h / self.img-h));
+    // Zoom as a multiple of `fit` (1 = fitted), up to 8x the picture's own size.
+    property <float> zoom: 1;
+    property <float> max-zoom: max(1, 8 / self.fit);
+    property <float> scale: self.fit * self.zoom;
+    property <length> shown-w: self.img-w * self.scale;
+    property <length> shown-h: self.img-h * self.scale;
+    property <length> max-pan-x: max(0px, (self.shown-w - self.area-w) / 2);
+    property <length> max-pan-y: max(0px, (self.shown-h - self.area-h) / 2);
+    property <length> pan-x;
+    property <length> pan-y;
+    property <bool> ready: !MediaState.lightbox-loading && MediaState.lightbox-error == "";
+
+    function set-zoom(z: float) {
+        root.zoom = clamp(z, 1, root.max-zoom);
+        root.pan(root.pan-x, root.pan-y);
+    }
+    function pan(x: length, y: length) {
+        root.pan-x = clamp(x, -root.max-pan-x, root.max-pan-x);
+        root.pan-y = clamp(y, -root.max-pan-y, root.max-pan-y);
+    }
+
     if MediaState.lightbox-loading: Text {
         text: "Loading...";
         color: Theme.text-secondary;
@@ -396,43 +245,108 @@ export component Lightbox inherits ModalBackdrop {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    if !MediaState.lightbox-loading && MediaState.lightbox-error == "": Image {
-        x: 20px;
-        y: 44px;
-        width: parent.width - 40px;
-        height: parent.height - 64px;
+    if root.ready: Image {
+        x: root.area-x + (root.area-w - self.width) / 2 + root.pan-x;
+        y: root.area-y + (root.area-h - self.height) / 2 + root.pan-y;
+        width: root.shown-w;
+        height: root.shown-h;
         source: MediaState.lightbox-image;
-        image-fit: contain;
-        TouchArea { }
+        image-fit: fill;
+        image-rendering: root.scale >= 2 ? pixelated : smooth;
+        // Only the picture itself is "inside": clicks beside it reach the backdrop and close.
+        TouchArea {
+            property <length> press-x;
+            property <length> press-y;
+            property <length> start-x;
+            property <length> start-y;
+            mouse-cursor: root.zoom > 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.press-x = self.absolute-position.x + self.mouse-x;
+                    self.press-y = self.absolute-position.y + self.mouse-y;
+                    self.start-x = root.pan-x;
+                    self.start-y = root.pan-y;
+                }
+            }
+            moved => {
+                if self.pressed && root.zoom > 1 {
+                    root.pan(self.start-x + self.absolute-position.x + self.mouse-x - self.press-x, self.start-y + self.absolute-position.y + self.mouse-y - self.press-y);
+                }
+            }
+            double-clicked => {
+                if root.zoom > 1 {
+                    root.set-zoom(1);
+                } else {
+                    root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
+                }
+            }
+            scroll-event(e) => {
+                if e.delta-y > 0 {
+                    root.set-zoom(root.zoom * 1.25);
+                } else if e.delta-y < 0 {
+                    root.set-zoom(root.zoom / 1.25);
+                }
+                accept
+            }
+        }
     }
-    HorizontalLayout {
-        y: 8px;
-        x: 12px;
-        width: parent.width - 24px;
-        height: 28px;
-        spacing: 6px;
-        Text {
-            text: MediaState.lightbox-title;
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        AeroButton {
-            text: "Save";
-            icon: @image-url("icons/download.svg");
-            clicked => {
-                MediaState.save-lightbox();
+    Rectangle {
+        y: 0;
+        height: 44px;
+        background: @linear-gradient(180deg, #000000c0 0%, #00000000 100%);
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            Text {
+                text: MediaState.lightbox-title;
+                color: Theme.text;
+                font-size: Theme.font-size-title;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.ready: AeroButton {
+                icon: @image-url("icons/search.svg");
+                text: root.zoom > 1 ? "Fit" : "100%";
+                tip: root.zoom > 1 ? "Fit the picture to the window" : "Show the picture at its own size";
+                clicked => {
+                    if root.zoom > 1 {
+                        root.set-zoom(1);
+                    } else {
+                        root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
+                    }
+                }
+            }
+            AeroButton {
+                text: "Save";
+                icon: @image-url("icons/download.svg");
+                tip: "Save to your Downloads folder";
+                clicked => {
+                    MediaState.save-lightbox();
+                }
+            }
+            AeroButton {
+                text: "Close";
+                icon: @image-url("icons/close.svg");
+                tip: "Close (Esc, or click outside the picture)";
+                clicked => {
+                    MediaState.close-lightbox();
+                }
             }
         }
-        AeroButton {
-            text: "Close";
-            icon: @image-url("icons/close.svg");
-            clicked => {
-                MediaState.close-lightbox();
-            }
-        }
+    }
+    if root.ready: Text {
+        y: root.height - 26px;
+        height: 18px;
+        width: root.width;
+        text: round(root.scale * 100) + "%  ·  " + MediaState.lightbox-image.width + " x " + MediaState.lightbox-image.height + "  ·  scroll to zoom, double-click for 100%, click outside to close";
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 

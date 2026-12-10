@@ -35,6 +35,8 @@ export struct ChatRow {
     author: string,
     time: string,
     body: string,
+    // `body` with clickable links (see `src/links.rs`).
+    rich: styled-text,
     own: bool,
     edited: bool,
     deleted: bool,
@@ -60,13 +62,33 @@ export struct ChatRow {
 
 export struct ShareTile {
     session-id: int,
-    title: string,
-    detail: string,
+    // Presenter nickname ("You" for the local preview) and the shared screen/window name.
+    name: string,
+    source: string,
     frame: image,
     has-frame: bool,
     local: bool,
+    has-audio: bool,
     audio-volume: int,
     audio-muted: bool,
+}
+
+/// One line of the Live Stats panel: a section heading, or a label/value pair.
+export struct StatRow {
+    section: bool,
+    label: string,
+    value: string,
+    // 0 normal, 1 good, 2 warning, 3 bad
+    tone: int,
+}
+
+/// A screen or window offered by the Share Screen dialog.
+export struct ShareSource {
+    name: string,
+    detail: string,
+    // 0 monitor, 1 system picker (Wayland portal), 2 test pattern
+    kind: int,
+    primary: bool,
 }
 
 export struct BookmarkRow {
@@ -120,9 +142,9 @@ export global Store {
     in property <bool> loopback-active;
     in property <bool> local-sharing;
 
-    // --- Telemetry strip ---
+    // --- Live Stats panel ---
     in property <bool> show-telemetry;
-    in property <string> telemetry-text;
+    in property <[StatRow]> stats;
 
     // --- Update banner ---
     in property <bool> update-available;
@@ -167,6 +189,12 @@ export global Store {
     in property <string> share-notice;
     in property <string> share-error;
     in-out property <bool> stage-expanded;
+    // Spotlighted presenter (session id, -1 = grid) and its index in `shares`.
+    in property <int> share-focus: -1;
+    in property <int> share-focus-index: -1;
+    in property <bool> share-fullscreen;
+    in property <string> local-share-source;
+    in property <int> local-share-watchers;
 
     // --- Window callbacks ---
     callback drag-window();
@@ -194,11 +222,14 @@ export global Store {
     callback watch(int, bool);
     callback set-share-audio(int, int, bool);
     callback request-keyframe(int);
+    callback focus-share(int);
+    callback set-share-fullscreen(bool);
     callback open-channel-dialog(int, int);
     callback open-peer-menu(int, length, length);
     callback open-channel-menu(int, length, length);
     callback install-update();
     callback copy-text(string);
+    callback open-link(string);
 
     // --- Chat intents ---
     callback send-message();
@@ -279,8 +310,12 @@ export global MenuState {
 
 export global ShareDialogState {
     in-out property <bool> open;
-    in property <[string]> sources;
+    in property <[ShareSource]> sources;
     in-out property <int> source-index;
+    // Quality presets (see `src/share.rs`); -1 = a custom value from Settings (`custom-quality`).
+    in-out property <int> resolution-index: 1;
+    in-out property <int> fps-index: 2;
+    in property <string> custom-quality;
     in property <bool> loading;
     in property <bool> busy;
     in-out property <string> error;

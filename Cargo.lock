@@ -3430,6 +3430,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
+ "x11rb",
 ]
 
 [[package]]
@@ -3453,6 +3454,7 @@ dependencies = [
  "bytes",
  "chrono",
  "image",
+ "libc",
  "mumina-audio",
  "mumina-client-core",
  "mumina-protocol",
@@ -3466,6 +3468,8 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wayland-backend",
+ "wayland-client",
  "winresource",
 ]
 

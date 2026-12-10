@@ -119,6 +119,16 @@ fn open(app: &Rc<App>) {
     cs.set_open(true);
 }
 
+/// Open the Connect dialog with `address` (e.g. a clicked `mumina://` invite) filled in.
+pub fn open_with_address(app: &Rc<App>, address: &str) {
+    app.st.borrow_mut().connect.prefilled = true;
+    open(app);
+    let cs = app.ui.global::<ConnectState>();
+    cs.set_selected(-1);
+    cs.set_address(address.into());
+    cs.set_label(SharedString::new());
+}
+
 fn select_bookmark(app: &Rc<App>, index: i32) {
     let bm = usize::try_from(index)
         .ok()

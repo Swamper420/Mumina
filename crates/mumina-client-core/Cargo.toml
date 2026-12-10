@@ -30,3 +30,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 mumina-server = { path = "../mumina-server" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Native X11 clipboard reads (pure Rust; already in the tree through Slint/winit).
+x11rb = { version = "0.13", default-features = false }

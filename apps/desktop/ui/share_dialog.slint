@@ -1,0 +1,280 @@
+// Share Screen dialog: pick a screen/window, a quality preset and whether to send sound.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, Banner, DialogFrame, ModalBackdrop, Muted, SegmentedButtons, Tag, TipArea } from "widgets.slint";
+import { ShareDialogState, ShareSource, Store } from "store.slint";
+
+component SectionLabel inherits Text {
+    color: Theme.text-accent;
+    font-size: Theme.font-size;
+    font-weight: 700;
+}
+
+component SourceCard inherits Rectangle {
+    in property <ShareSource> source;
+    in property <bool> selected;
+    callback picked();
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.border-accent : ta.has-hover ? Theme.border-control : Theme.border-subtle;
+    background: root.selected ? Theme.row-selected : ta.has-hover ? #ffffff0c : #ffffff05;
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 10px;
+        Rectangle {
+            width: 40px;
+            border-radius: 3px;
+            background: root.selected ? #56a4e830 : #00000060;
+            border-width: 1px;
+            border-color: #ffffff14;
+            Image {
+                source: root.source.kind == 1 ? @image-url("icons/window.svg")
+                    : root.source.kind == 2 ? @image-url("icons/grid.svg")
+                    : @image-url("icons/screen.svg");
+                width: 22px;
+                height: 22px;
+                colorize: root.selected ? Theme.text-accent : Theme.text-secondary;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.source.name;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: root.selected ? 700 : 400;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.source.primary: Tag {
+                    text: "PRIMARY";
+                    tone: Theme.text-accent;
+                }
+            }
+            if root.source.detail != "": Text {
+                text: root.source.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TipArea {
+        tip: root.source.kind == 1 ? "Your desktop asks which screen or window to share" : "";
+        mouse-cursor: pointer;
+        clicked => {
+            root.picked();
+        }
+        double-clicked => {
+            root.picked();
+            if !ShareDialogState.busy {
+                ShareDialogState.start();
+            }
+        }
+    }
+}
+
+export component ShareDialog inherits ModalBackdrop {
+    dismiss => {
+        if !ShareDialogState.busy {
+            ShareDialogState.open = false;
+        }
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        title: "Share Your Screen";
+        icon: @image-url("icons/screen.svg");
+        width: min(parent.width - 24px, 580px);
+        height: min(parent.height - 16px, self.preferred-height);
+        close => {
+            ShareDialogState.open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            // --- What to share ---
+            HorizontalLayout {
+                spacing: 6px;
+                SectionLabel {
+                    text: "What to share";
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/refresh.svg");
+                    text: "Refresh";
+                    tip: "Look for screens and windows again";
+                    enabled: !ShareDialogState.loading;
+                    clicked => {
+                        ShareDialogState.refresh();
+                    }
+                }
+            }
+            if ShareDialogState.loading: Rectangle {
+                height: 54px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                background: #ffffff05;
+                Muted {
+                    text: "Looking for screens and windows...";
+                    horizontal-alignment: center;
+                }
+            }
+            if !ShareDialogState.loading && ShareDialogState.sources.length > 0: Rectangle {
+                property <int> cols: min(3, ShareDialogState.sources.length);
+                property <int> rows: ceil(ShareDialogState.sources.length / self.cols);
+                property <length> gap: 6px;
+                property <length> card-h: 54px;
+                property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                height: self.rows * (self.card-h + self.gap) - self.gap;
+                for src[i] in ShareDialogState.sources: SourceCard {
+                    source: src;
+                    selected: i == ShareDialogState.source-index;
+                    x: mod(i, parent.cols) * (parent.card-w + parent.gap);
+                    y: floor(i / parent.cols) * (parent.card-h + parent.gap);
+                    width: parent.card-w;
+                    height: parent.card-h;
+                    picked => {
+                        ShareDialogState.source-index = i;
+                    }
+                }
+            }
+            if !ShareDialogState.loading && ShareDialogState.source-index >= 0 && ShareDialogState.source-index < ShareDialogState.sources.length && ShareDialogState.sources[ShareDialogState.source-index].kind == 1: Muted {
+                text: "After you click Start Sharing, your desktop asks which screen or window to share.";
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            // --- Quality ---
+            SectionLabel {
+                text: "Quality";
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 80px;
+                    text: "Resolution";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                }
+                SegmentedButtons {
+                    horizontal-stretch: 1;
+                    options: ["720p", "1080p", "1440p", "4K"];
+                    current-index <=> ShareDialogState.resolution-index;
+                    tip: "Largest picture size to send; smaller screens are sent as they are";
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 80px;
+                    text: "Frame rate";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                }
+                SegmentedButtons {
+                    horizontal-stretch: 1;
+                    options: ["15 fps", "30 fps", "60 fps"];
+                    current-index <=> ShareDialogState.fps-index;
+                    tip: "60 fps for games and video, 15 fps for slides and documents";
+                }
+            }
+            if ShareDialogState.custom-quality != "" && (ShareDialogState.resolution-index < 0 || ShareDialogState.fps-index < 0): Muted {
+                text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
+                wrap: word-wrap;
+            }
+            Muted {
+                text: ShareDialogState.codec-text;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            // --- Sound ---
+            SectionLabel {
+                text: "Sound";
+            }
+            AeroCheckBox {
+                text: "Share sound";
+                enabled: ShareDialogState.audio-supported;
+                checked <=> ShareDialogState.share-audio;
+                tip: "Send what you hear (except Mumina itself) to the people watching";
+            }
+            if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 80px;
+                    text: "Sound from";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                }
+                AeroComboBox {
+                    model: ShareDialogState.audio-apps;
+                    current-index <=> ShareDialogState.audio-app-index;
+                    tip: "Send the sound of one app only, or everything except Mumina";
+                }
+            }
+            if ShareDialogState.audio-note != "": Muted {
+                text: ShareDialogState.audio-note;
+                wrap: word-wrap;
+            }
+
+            if ShareDialogState.error != "": Banner {
+                text: ShareDialogState.error;
+                tone: Theme.text-danger;
+                close => {
+                    ShareDialogState.error = "";
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                padding-top: 4px;
+                AeroButton {
+                    icon: @image-url("icons/settings.svg");
+                    text: "More Settings...";
+                    tip: "Codec, bitrate, encoder and keyframe settings";
+                    clicked => {
+                        ShareDialogState.open = false;
+                        Store.open-settings("share");
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        ShareDialogState.open = false;
+                    }
+                }
+                AeroButton {
+                    text: ShareDialogState.busy ? "Starting..." : "Start Sharing";
+                    icon: @image-url("icons/screen.svg");
+                    primary: true;
+                    enabled: !ShareDialogState.busy && !ShareDialogState.loading && ShareDialogState.sources.length > 0;
+                    clicked => {
+                        ShareDialogState.start();
+                    }
+                }
+            }
+        }
+    }
+}

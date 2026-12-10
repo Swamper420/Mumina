@@ -190,15 +190,13 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     let w = Rc::downgrade(ui);
     ds.on_drag_window(move || {
         if let Some(ui) = w.upgrade() {
-            ui.win.window().with_winit_window(|win| {
-                let _ = win.drag_window();
-            });
+            crate::window::start_move(&ui.win);
         }
     });
     let w = Rc::downgrade(ui);
     ds.on_start_resize(move |dir| {
         if let Some(ui) = w.upgrade() {
-            crate::window::start_resize(ui.win.window(), dir);
+            crate::window::start_resize(&ui.win, dir);
         }
     });
     let w = Rc::downgrade(ui);

@@ -28,6 +28,7 @@ pub struct UiState {
     pub media: crate::media::MediaUi,
     pub video: crate::video::VideoUi,
     pub keys: crate::window::KeyState,
+    pub clipboard: crate::clipboard::ClipboardUi,
     pub update: crate::updater::UpdaterUi,
     /// Channel whose freshly created Draw & Guess game still needs its chat invite.
     pub pending_invite: Option<u16>,
@@ -144,6 +145,7 @@ impl App {
 
     /// Stop background work before the runtime shuts down.
     pub fn shutdown(&self) {
+        crate::clipboard::shutdown(self);
         self.st.borrow_mut().video.stop_all();
         crate::media::close_all(self);
         if let Some(draw) = self.draw.borrow_mut().take() {
@@ -158,6 +160,7 @@ pub fn install(app: &Rc<App>) {
         .set_messages(slint::ModelRc::from(Rc::clone(&app.chat_rows)));
     crate::window::install(app);
     crate::intents::install(app);
+    crate::share::install(app);
     crate::chat::install(app);
     crate::attach::install(app);
     crate::connect::install(app);

@@ -230,7 +230,7 @@ export component Sidebar inherits Rectangle {
                     icon: @image-url("icons/telemetry.svg");
                     active: Store.show-telemetry;
                     enabled: Store.ready;
-                    tip: Store.show-telemetry ? "Hide the live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip" : "Show the live RTT, jitter, packet loss, bitrate, and DPDFNet timing strip";
+                    tip: Store.show-telemetry ? "Hide Live Stats" : "Live Stats: RTT, jitter, packet loss, bitrate, DPDFNet timing and screen-share streams";
                     clicked => {
                         Store.toggle-telemetry();
                     }

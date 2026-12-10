@@ -384,3 +384,62 @@ export component AeroComboBox inherits Rectangle {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Segmented buttons
+// ---------------------------------------------------------------------------------------------
+
+/// A row of joined toggle buttons where exactly one option is selected (`current-index`,
+/// -1 = none of them, e.g. a custom value set elsewhere).
+export component SegmentedButtons inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current-index: 0;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback selected(int);
+
+    height: 22px;
+    min-width: root.options.length * 44px;
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: Theme.border-dark;
+    background: Theme.btn;
+    HorizontalLayout {
+        padding: 1px;
+        for option[i] in root.options: Rectangle {
+            property <bool> on: i == root.current-index;
+            horizontal-stretch: 1;
+            background: !root.enabled ? Theme.btn-disabled
+                : sa.pressed || self.on ? Theme.btn-active
+                : sa.has-hover ? Theme.btn-hover
+                : transparent;
+            border-radius: 2px;
+            border-width: self.on ? 1px : 0px;
+            border-color: Theme.border-accent.with-alpha(0.6);
+            if i > 0 && !self.on && i - 1 != root.current-index: Rectangle {
+                x: 0;
+                y: 4px;
+                width: 1px;
+                height: parent.height - 8px;
+                background: Theme.border-subtle;
+            }
+            Text {
+                text: option;
+                color: !root.enabled ? Theme.text-muted : parent.on ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                font-weight: parent.on ? 700 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sa := TipArea {
+                tip: root.tip;
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current-index = i;
+                    root.selected(i);
+                }
+            }
+        }
+    }
+}

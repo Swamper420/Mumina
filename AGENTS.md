@@ -269,5 +269,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - The kit `ScrollView`/`ListView` handle the mouse wheel themselves and move instantly (`wheel-speed`), because Slint's `Flickable` eased every wheel tick over 180 ms.
   - Chat loads older pages when scrolled to the top (`Store.scroll-row-top` keeps the old first row at the top).
   - The zero-animation rule is dropped (§4.6): short, purposeful animations are allowed.
+- **Unreleased — Slint client polish (client-only, protocol v5 compatible):**
+  - Frameless move/resize no longer leaves Slint's mouse grab stuck: `src/window.rs` `start_move`/`start_resize` send the left-button release the compositor swallows.
+  - Screen sharing: Share dialog with source cards and resolution/fps presets (`ui/share_dialog.slint`, `src/share.rs`); stage with hover controls, spotlight layout and window fullscreen (`ui/share.slint`). The telemetry strip became the **Live Stats** panel (`ui/stats.slint`, `src/stats.rs`) with per-stream decode stats; codec details left the share headers.
+  - Chat: clickable links via Slint `StyledText` (`src/links.rs`: everything escaped except detected `http(s)`/`www.`/`mumina://` links), a Copy button on every message, and a lightbox that closes on clicks beside the picture, with wheel zoom, drag-pan and 100%/fit.
+  - Linux clipboard files/images without external tools: `src/clipboard_wayland.rs` reads the selection over the window's own `wl_display` (works on GNOME, KDE and wlroots), core `clipboard/x11.rs` reads X11 with `x11rb` (incl. `INCR`), and `attachment_from_offers` picks the format for every backend. `wl-paste`/`xclip` are only a last resort.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

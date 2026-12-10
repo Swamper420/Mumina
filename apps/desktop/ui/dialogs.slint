@@ -1,9 +1,9 @@
-// Connect (with TOFU certificate prompts), channel create/edit/delete, Share Screen, and the
+// Connect (with TOFU certificate prompts), channel create/edit/delete, and the
 // right-click context menus for peers and channels.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, DialogFrame, FieldRow, LinkButton, ModalBackdrop, Muted, ScrollView, Separator, TipArea } from "widgets.slint";
-import { ChannelDialogState, ConnectState, MenuState, ShareDialogState, Store } from "store.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
+import { ChannelDialogState, ConnectState, MenuState, Store } from "store.slint";
 
 export component ConnectDialog inherits ModalBackdrop {
     dismiss => {
@@ -333,103 +333,6 @@ export component ChannelDialog inherits ModalBackdrop {
                     enabled: !ChannelDialogState.busy && (ChannelDialogState.mode == 3 || ChannelDialogState.name != "");
                     clicked => {
                         ChannelDialogState.submit();
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component ShareDialog inherits ModalBackdrop {
-    dismiss => {
-        if !ShareDialogState.busy {
-            ShareDialogState.open = false;
-        }
-    }
-    DialogFrame {
-        x: (root.width - self.width) / 2;
-        y: max(8px, (root.height - self.height) / 2);
-        title: "Share Screen";
-        icon: @image-url("icons/screen.svg");
-        width: min(parent.width - 24px, 460px);
-        height: min(parent.height - 16px, self.preferred-height);
-        close => {
-            ShareDialogState.open = false;
-        }
-        VerticalLayout {
-            padding: 10px;
-            spacing: 8px;
-            FieldRow {
-                label: "Source";
-                label-width: 80px;
-                AeroComboBox {
-                    model: ShareDialogState.sources;
-                    current-index <=> ShareDialogState.source-index;
-                    enabled: !ShareDialogState.loading && ShareDialogState.sources.length > 0;
-                }
-                AeroButton {
-                    icon: @image-url("icons/refresh.svg");
-                    tip: "Re-scan screens and windows";
-                    enabled: !ShareDialogState.loading;
-                    clicked => {
-                        ShareDialogState.refresh();
-                    }
-                }
-            }
-            if ShareDialogState.loading: Muted {
-                text: "Looking for screens and windows...";
-            }
-            AeroCheckBox {
-                text: "Share audio";
-                enabled: ShareDialogState.audio-supported;
-                checked <=> ShareDialogState.share-audio;
-                tip: "Send what you hear (except Mumina itself) to the people watching";
-            }
-            if ShareDialogState.share-audio && ShareDialogState.audio-apps.length > 1: FieldRow {
-                label: "Audio from";
-                label-width: 80px;
-                AeroComboBox {
-                    model: ShareDialogState.audio-apps;
-                    current-index <=> ShareDialogState.audio-app-index;
-                }
-            }
-            if ShareDialogState.audio-note != "": Muted {
-                text: ShareDialogState.audio-note;
-            }
-            Muted {
-                text: ShareDialogState.codec-text;
-            }
-            if ShareDialogState.error != "": Banner {
-                text: ShareDialogState.error;
-                tone: Theme.text-danger;
-                close => {
-                    ShareDialogState.error = "";
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: end;
-                AeroButton {
-                    text: "Settings...";
-                    tip: "Resolution, frame rate, codec and bitrate";
-                    clicked => {
-                        ShareDialogState.open = false;
-                        Store.open-settings("share");
-                    }
-                }
-                AeroButton {
-                    text: "Cancel";
-                    clicked => {
-                        ShareDialogState.open = false;
-                    }
-                }
-                AeroButton {
-                    text: ShareDialogState.busy ? "Starting..." : "Start Sharing";
-                    icon: @image-url("icons/screen.svg");
-                    primary: true;
-                    enabled: !ShareDialogState.busy && !ShareDialogState.loading;
-                    clicked => {
-                        ShareDialogState.start();
                     }
                 }
             }

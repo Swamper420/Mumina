@@ -76,6 +76,9 @@ and a TypeScript consumer. Pictures crossed a custom `mumvid://` URI scheme. Rec
   through the core `read_clipboard_attachment`, because the v0.3.0 GTK clipboard reader went away
   with GTK. Text copy and paste work through Slint itself. Drag-and-drop and the portal file
   picker (`rfd` with `xdg-portal`) need no extra tools.
+  *Update (after `v0.6.1-alpha.1`):* no longer true. The desktop reads files and images over its
+  own Wayland connection (`apps/desktop/src/clipboard_wayland.rs`), and core reads X11 natively
+  with `x11rb`. `wl-paste`/`xclip` are only a silent last resort.
 - Attachment playback and H.264 viewing require FFmpeg, which every release bundle ships. Without
   it, JPEG-tile shares still work and video attachments can be downloaded.
 - `ui/draw.slint` (one window component) and `src/draw_surface.rs` (one rasterizer) stay somewhat

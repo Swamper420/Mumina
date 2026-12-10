@@ -40,7 +40,7 @@ export component NetworkTab inherits VerticalLayout {
             }
         }
         AeroCheckBox {
-            text: "Show the live telemetry strip (RTT, jitter, loss, bitrate, DPDFNet timing)";
+            text: "Show the Live Stats panel (RTT, jitter, loss, bitrate, DPDFNet timing, screen-share streams)";
             checked: SettingsState.draft.telemetry-overlay;
             toggled(v) => {
                 SettingsState.draft.telemetry-overlay = v;

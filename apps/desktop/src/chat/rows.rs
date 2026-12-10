@@ -102,6 +102,7 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
         }
         .into(),
         time: format_time(m.created_at_unix_ms).into(),
+        rich: crate::links::styled(&body),
         body: body.into(),
         own: m.is_own,
         edited: m.edited_at_unix_ms.is_some(),
