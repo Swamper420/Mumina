@@ -71,6 +71,11 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_open_attachment(move |row| open_attachment(&a, row));
     let a = Rc::clone(app);
+    store.on_want_video_thumb(move |id| {
+        a.st.borrow_mut().chat.video_thumbs.want(&id);
+        pump_video_thumbs(&a);
+    });
+    let a = Rc::clone(app);
     store.on_save_attachment(move |row| {
         if let Some(att) = attachment_at(&a, row) {
             save(&a, att.media_id);
@@ -308,6 +313,34 @@ pub fn load_thumb(app: &Rc<App>, att: AttachmentMetaDto) {
             crate::chat::render(app);
         },
     );
+}
+
+fn pump_video_thumbs(app: &Rc<App>) {
+    loop {
+        let Some(id) = app.st.borrow_mut().chat.video_thumbs.next() else {
+            return;
+        };
+        let ctrl = app.ctrl();
+        let media_id = id.clone();
+        app.spawn(
+            async move { pixels::download_video_thumb(&ctrl, &media_id, 320, 240).await },
+            move |app, result| {
+                let image = match result {
+                    Ok(buf) => Some(slint::Image::from_rgba8(buf)),
+                    Err(error) => {
+                        tracing::debug!("video preview of {id} failed: {error}");
+                        None
+                    }
+                };
+                let ready = image.is_some();
+                app.st.borrow_mut().chat.video_thumbs.done(&id, image);
+                if ready {
+                    crate::chat::render(app);
+                }
+                pump_video_thumbs(app);
+            },
+        );
+    }
 }
 
 async fn download_decoded(

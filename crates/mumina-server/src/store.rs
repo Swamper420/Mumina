@@ -24,6 +24,7 @@ use tokio::sync::{broadcast, mpsc};
 use crate::config::ServerError;
 
 mod library;
+pub(crate) mod thumbnails;
 pub use library::LibraryRemoval;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,6 +41,7 @@ struct ServerStoreInner {
     max_media_storage_bytes: u64,
     /// Shared Files change feed (see `store::library`).
     library_tx: broadcast::Sender<FilesFrame>,
+    thumbnails: thumbnails::ThumbnailCache,
 }
 
 /// Persistent SQLite + encrypted filesystem store for `MuminaServer`.
@@ -135,6 +137,7 @@ impl ServerStore {
                 max_upload_bytes,
                 max_media_storage_bytes,
                 library_tx: broadcast::channel(library::LIBRARY_EVENT_CAPACITY).0,
+                thumbnails: thumbnails::ThumbnailCache::default(),
             }),
         })
     }

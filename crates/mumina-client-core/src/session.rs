@@ -17,10 +17,11 @@ use mumina_net::{
 };
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
-    DrawGameEvent, DrawGameRequest, DrawGameSummary, MediaDownloadRequest, MediaDownloadResponse,
-    MediaUploadRequest, MediaUploadResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo,
-    SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame,
-    VoiceDatagram, WatchPartyAction, WatchPartyState,
+    DrawGameEvent, DrawGameRequest, DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES,
+    MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse, MediaUploadRequest,
+    MediaUploadResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind,
+    VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction,
+    WatchPartyState,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1113,6 +1114,40 @@ impl ClientSession {
             Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
             Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
         }
+    }
+
+    pub(crate) async fn download_video_thumbnail(
+        &self,
+        media_id: &str,
+    ) -> Result<Option<Vec<u8>>, ClientError> {
+        tokio::time::timeout(Duration::from_secs(35), async {
+            let (mut send, mut recv) = self
+                .conn
+                .open_bi()
+                .await
+                .map_err(mumina_net::NetError::from)?;
+            write_stream_kind(&mut send, StreamKind::MediaThumbnail).await?;
+            write_cbor_frame(
+                &mut send,
+                &MediaDownloadRequest {
+                    media_id: media_id.to_owned(),
+                },
+            )
+            .await?;
+            let _ = send.finish();
+            match read_cbor_frame(&mut recv).await? {
+                Some(MediaThumbnailResponse::Jpeg) => recv
+                    .read_to_end(MAX_MEDIA_THUMBNAIL_BYTES)
+                    .await
+                    .map(Some)
+                    .map_err(|err| {
+                        ClientError::MediaError(format!("video thumbnail read failed: {err}"))
+                    }),
+                Some(MediaThumbnailResponse::Unavailable) | None => Ok(None),
+            }
+        })
+        .await
+        .map_err(|_| ClientError::MediaError("video thumbnail request timed out".into()))?
     }
 
     pub async fn download_media_bytes(

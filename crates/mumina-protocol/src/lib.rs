@@ -100,6 +100,8 @@ pub enum StreamKind {
     MediaDownload = 0x04,
     /// Bidirectional Shared Files library stream (see `FilesFrame`).
     Files = 0x05,
+    /// Fetch one server-generated thumbnail for a stored video attachment.
+    MediaThumbnail = 0x06,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -121,6 +123,7 @@ impl TryFrom<u8> for StreamKind {
             0x03 => Ok(Self::MediaUpload),
             0x04 => Ok(Self::MediaDownload),
             0x05 => Ok(Self::Files),
+            0x06 => Ok(Self::MediaThumbnail),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
@@ -780,7 +783,7 @@ pub enum MediaUploadResponse {
     Err { reason: String },
 }
 
-/// Request header sent at the start of `StreamKind::MediaDownload`.
+/// Attachment ID requested on `StreamKind::MediaDownload` or `StreamKind::MediaThumbnail`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaDownloadRequest {
     pub media_id: String,
@@ -796,6 +799,16 @@ pub enum MediaDownloadResponse {
     Err {
         reason: String,
     },
+}
+
+/// Maximum size of the JPEG payload on a thumbnail stream.
+pub const MAX_MEDIA_THUMBNAIL_BYTES: usize = 128 * 1024;
+
+/// Response on `StreamKind::MediaThumbnail`. `Jpeg` is followed by raw JPEG bytes until EOF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaThumbnailResponse {
+    Jpeg,
+    Unavailable,
 }
 
 /// Encode any serde value as a 4-byte big-endian length-prefixed CBOR frame.
@@ -872,6 +885,7 @@ mod tests {
             StreamKind::MediaUpload,
             StreamKind::MediaDownload,
             StreamKind::Files,
+            StreamKind::MediaThumbnail,
             StreamKind::VideoTrack,
         ] {
             assert_eq!(StreamKind::try_from(kind.as_u8()).unwrap(), kind);

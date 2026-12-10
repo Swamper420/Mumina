@@ -27,6 +27,7 @@ use crate::draw_game::{deliver, handle_draw_game_request, spawn_draw_game_ticker
 use crate::files::handle_files_stream;
 use crate::state::{ScreenShareRequest, ServerState, WatchSubscription};
 use crate::store::ServerStore;
+use crate::store::thumbnails::handle_thumbnail_stream;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
 use crate::watch_party::{broadcast_parties_ended, handle_watch_party_message};
 
@@ -301,6 +302,9 @@ async fn handle_connection(
                     }
                     StreamKind::MediaDownload => {
                         handle_media_download_stream(send, recv, sr).await;
+                    }
+                    StreamKind::MediaThumbnail => {
+                        handle_thumbnail_stream(send, recv, sr).await;
                     }
                     StreamKind::Files => {
                         handle_files_stream(send, recv, peer_pubkey, peer_is_admin, sr).await;

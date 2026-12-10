@@ -1,0 +1,143 @@
+import { Theme } from "theme.slint";
+import { AeroButton, AeroSlider, TipArea } from "widgets.slint";
+import { DrawState } from "draw_state.slint";
+
+export component DrawColourSwatch inherits Rectangle {
+    property <angle> hue;
+    property <float> saturation;
+    property <float> brightness;
+    property <color> candidate: Colors.hsv(root.hue, root.saturation, root.brightness);
+
+    width: 38px;
+    height: 38px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: swatch-hit.has-hover ? Theme.border-accent : #000000;
+    background: DrawState.color;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: #ffffff8c;
+    }
+    swatch-hit := TipArea {
+        tip: "Choose a custom colour";
+        mouse-cursor: pointer;
+        clicked => {
+            let current = DrawState.color.to-hsv();
+            root.hue = current.hue * 1deg;
+            root.saturation = current.saturation;
+            root.brightness = current.value;
+            picker.show();
+        }
+    }
+
+    picker := PopupWindow {
+        x: 0px;
+        y: -self.height - 6px;
+        width: 286px;
+        height: 176px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: #161616;
+            border-width: 1px;
+            border-radius: 4px;
+            border-color: Theme.border-control;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+                wheel := Rectangle {
+                    width: 152px;
+                    height: 152px;
+                    border-radius: 76px;
+                    background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg,
+                        #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                    Rectangle {
+                        border-radius: 76px;
+                        background: @radial-gradient(circle 76px, #ffffff, #ffffff00);
+                    }
+                    Rectangle {
+                        width: 12px;
+                        height: 12px;
+                        x: (parent.width - self.width) / 2 + sin(root.hue) * root.saturation * 73px;
+                        y: (parent.height - self.height) / 2 - cos(root.hue) * root.saturation * 73px;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: #000000;
+                        background: root.candidate;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            border-width: 1px;
+                            border-color: #ffffff;
+                        }
+                    }
+                    wheel-hit := TouchArea {
+                        mouse-cursor: crosshair;
+                        function select(inside-only: bool) {
+                            let dx = (self.mouse-x - wheel.width / 2) / 76px;
+                            let dy = (self.mouse-y - wheel.height / 2) / 76px;
+                            let distance = sqrt(dx * dx + dy * dy);
+                            if !inside-only || distance <= 1 {
+                                if distance > 0 {
+                                    root.hue = mod(atan2(dx, -dy) / 1deg + 360, 360) * 1deg;
+                                }
+                                root.saturation = min(distance, 1);
+                                if root.brightness == 0 {
+                                    root.brightness = 1;
+                                }
+                            }
+                        }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                self.select(true);
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                self.select(false);
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 5px;
+                    Rectangle {
+                        height: 43px;
+                        border-width: 1px;
+                        border-radius: 3px;
+                        border-color: Theme.border-control;
+                        background: root.candidate;
+                    }
+                    Text {
+                        text: "Brightness " + round(root.brightness * 100) + "%";
+                        color: Theme.text-secondary;
+                    }
+                    AeroSlider {
+                        value <=> root.brightness;
+                        minimum: 0;
+                        maximum: 1;
+                        step: 0.01;
+                        tip: "Colour brightness";
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    AeroButton {
+                        text: "Apply";
+                        primary: true;
+                        clicked => {
+                            DrawState.color = root.candidate;
+                            if DrawState.tool == 1 || DrawState.tool == 3 {
+                                DrawState.tool = 0;
+                            }
+                            picker.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

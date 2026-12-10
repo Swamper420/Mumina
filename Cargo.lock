@@ -3510,6 +3510,7 @@ dependencies = [
  "mumina-protocol",
  "rand 0.8.8",
  "rusqlite",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2",

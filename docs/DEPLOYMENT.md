@@ -31,6 +31,17 @@ sudo ln -sf /opt/mumina-server/mumina-server /usr/local/bin/mumina-server
 A source build has no `VERSION` file. If you also enable automatic updates (§4.1), the next
 release replaces it.
 
+### 1.3 Video thumbnails
+
+Install the `ffmpeg` package on the server to enable video previews in chat and Shared Files.
+The server runs the `ffmpeg` executable from its `PATH`. On Debian or Ubuntu, install it with
+`sudo apt install ffmpeg`. Restart `mumina-server` after installation. The Docker image built
+from this repository already includes FFmpeg.
+
+Previews are generated when requested for supported video attachments up to 32 MiB, including
+videos uploaded before this feature. When a preview is unavailable, the attachment card still
+offers playback and download.
+
 ---
 
 ## 2. First-Run Initialization & Invite URI

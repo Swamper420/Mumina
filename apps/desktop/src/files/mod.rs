@@ -15,10 +15,14 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::app::App;
 use crate::chat::{attachment_kind, format_bytes, format_time};
 use crate::{FileNavItem, FileRow, FileTile, FilesState, FilesWindow};
+use crate::{pixels, thumbs::Thumbs};
 
 mod actions;
-mod thumbs;
 mod view;
+
+// Decode at twice the tile size for HiDPI rendering.
+const THUMB_W: u32 = 272;
+const THUMB_H: u32 = 208;
 
 pub struct FilesUi {
     win: FilesWindow,
@@ -40,7 +44,7 @@ struct Local {
     columns: usize,
     /// Ids on screen, in display order.
     shown: Vec<String>,
-    thumbs: thumbs::Thumbs,
+    thumbs: Thumbs,
     loading: bool,
     reload_again: bool,
     uploads: VecDeque<PathBuf>,
@@ -143,9 +147,9 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
         }
     });
     on!(on_select, |ui, app, id| {
-        let _ = &app;
-        ui.win.global::<FilesState>().set_selected_id(id);
+        ui.win.global::<FilesState>().set_selected_id(id.clone());
         ui.render_details();
+        ui.want_thumb(&app, &id);
     });
     on!(on_want_thumb, |ui, app, id| ui.want_thumb(&app, &id));
     on!(on_open, |ui, app, id| actions::open(&app, &ui, &id));
@@ -446,11 +450,9 @@ impl FilesUi {
             .unwrap_or_default()
     }
 
-    fn tile(&self, f: &SharedFileView, thumbs: &thumbs::Thumbs) -> FileTile {
+    fn tile(&self, f: &SharedFileView, thumbs: &Thumbs) -> FileTile {
         let kind = view::kind_of(&f.mime_type, &f.filename);
-        let thumb = (kind == view::IMAGE)
-            .then(|| thumbs.get(&f.media_id))
-            .flatten();
+        let thumb = thumbs.get(&f.media_id);
         FileTile {
             id: f.media_id.clone().into(),
             name: f.filename.clone().into(),
@@ -517,16 +519,11 @@ impl FilesUi {
 
     fn want_thumb(self: &Rc<Self>, app: &Rc<App>, id: &str) {
         let Some(file) = self.file(id) else { return };
-        {
-            let mut l = self.local.borrow_mut();
-            // Only raster images small enough for inline previews get thumbnails.
-            if attachment_kind(&file.mime_type, file.byte_len) != 1 {
-                l.thumbs.done(id, None);
-                return;
-            }
-            l.thumbs.want(id);
+        let video = view::kind_of(&file.mime_type, &file.filename) == view::VIDEO;
+        if video || attachment_kind(&file.mime_type, file.byte_len) == 1 {
+            self.local.borrow_mut().thumbs.want(id);
+            self.pump_thumbs(app);
         }
-        self.pump_thumbs(app);
     }
 
     fn pump_thumbs(self: &Rc<Self>, app: &Rc<App>) {
@@ -534,17 +531,26 @@ impl FilesUi {
             let Some(id) = self.local.borrow_mut().thumbs.next() else {
                 return;
             };
+            let Some(file) = self.file(&id) else {
+                self.local.borrow_mut().thumbs.done(&id, None);
+                continue;
+            };
+            let video = view::kind_of(&file.mime_type, &file.filename) == view::VIDEO;
             let ctrl = app.ctrl();
             let me = Rc::clone(self);
             let media_id = id.clone();
             app.spawn(
                 async move {
+                    if video {
+                        return pixels::download_video_thumb(&ctrl, &media_id, THUMB_W, THUMB_H)
+                            .await;
+                    }
                     let media = ctrl
                         .download_media_bytes(&media_id)
                         .await
                         .map_err(|e| e.to_string())?;
                     tokio::task::spawn_blocking(move || {
-                        crate::pixels::decode_image(&media.bytes, thumbs::THUMB_W, thumbs::THUMB_H)
+                        pixels::decode_image(&media.bytes, THUMB_W, THUMB_H)
                     })
                     .await
                     .map_err(|e| e.to_string())?

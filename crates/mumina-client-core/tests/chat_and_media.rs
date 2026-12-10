@@ -21,6 +21,92 @@ fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mumina-m4-{tag}-{}", std::process::id()))
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn server_generates_jpeg_for_an_uploaded_video() {
+    let ffmpeg_available = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !ffmpeg_available {
+        assert_ne!(std::env::var("MUMINA_REQUIRE_FFMPEG").as_deref(), Ok("1"));
+        eprintln!("skipping video thumbnail test: ffmpeg executable unavailable");
+        return;
+    }
+    let password = "thumbnail-test";
+    let hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("password hash");
+    let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("certificate");
+    let fingerprint = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let root = temp_dir("thumbnail");
+    let mut config = ServerConfig::default_with_data_dir(root.join("server"), hash);
+    config.listen_addr = ([127, 0, 0, 1], 0).into();
+    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).expect("server");
+    let port = server.local_addr().expect("address").port();
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let task = tokio::spawn(server.run(shutdown_rx));
+
+    let client = ClientController::open_in_dir(&root.join("client")).expect("client");
+    let connected = client
+        .connect(ConnectRequest {
+            host: "127.0.0.1".into(),
+            port,
+            password: Some(password.into()),
+            expected_fingerprint: Some(fingerprint),
+            save_bookmark: false,
+            bookmark_label: None,
+            remember_password: false,
+        })
+        .await
+        .expect("connect");
+    assert!(matches!(connected, ConnectResult::Connected { .. }));
+
+    // A single, uncompressed frame makes a genuine video fixture without shipping binary data.
+    let mut video = b"YUV4MPEG2 W160 H90 F10:1 Ip A1:1 C420jpeg\nFRAME\n".to_vec();
+    video.extend(std::iter::repeat_n(100, 160 * 90));
+    video.extend(std::iter::repeat_n(128, 160 * 90 / 2));
+    let attachment = client
+        .upload_media_bytes(
+            1,
+            "frame.y4m".into(),
+            "video/x-yuv4mpeg".into(),
+            video.clone(),
+        )
+        .await
+        .expect("upload video");
+    let id = &attachment.media_id;
+    let (first, second) = tokio::join!(
+        client.download_video_thumbnail(id),
+        client.download_video_thumbnail(id)
+    );
+    let jpeg = first.expect("first thumbnail request").expect("JPEG");
+    assert!(jpeg.starts_with(b"\xff\xd8\xff") && jpeg.ends_with(b"\xff\xd9"));
+    assert!(jpeg.len() < video.len());
+    assert_eq!(second.expect("concurrent thumbnail request"), Some(jpeg));
+    assert_eq!(
+        client
+            .download_media_bytes(id)
+            .await
+            .expect("original video")
+            .bytes,
+        video
+    );
+    assert!(
+        client
+            .download_video_thumbnail("missing")
+            .await
+            .expect("missing thumbnail")
+            .is_none()
+    );
+
+    client.disconnect().await;
+    let _ = shutdown.send(true);
+    task.await.expect("server task").expect("server shutdown");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 async fn next_event_matching<F, T>(rx: &mut broadcast::Receiver<ControllerEvent>, mut pred: F) -> T
 where
     F: FnMut(ControllerEvent) -> Option<T>,

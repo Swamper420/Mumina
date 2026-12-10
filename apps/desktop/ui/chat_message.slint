@@ -87,6 +87,15 @@ component AttachmentCard inherits Rectangle {
 export component MessageRow inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
+    // Virtualized rows only request video previews when they are instantiated or reused.
+    property <string> video-preview-id: root.data.att-kind == 2 && root.data.thumb-state == 0 ? root.data.att-media-id : "";
+    function want-video-thumb() {
+        if root.video-preview-id != "" {
+            Store.want-video-thumb(root.video-preview-id);
+        }
+    }
+    init => { root.want-video-thumb(); }
+    changed video-preview-id => { root.want-video-thumb(); }
     background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover ? Theme.row-hover : transparent;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
@@ -184,10 +193,10 @@ export component MessageRow inherits Rectangle {
                     }
                 }
             }
-            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 2: HorizontalLayout {
+            if root.data.thumb-state == 2 && (root.data.att-kind == 2 || !root.data.collapsed): HorizontalLayout {
                 alignment: start;
                 Rectangle {
-                    property <float> scale: min(1, (root.width - 24px) / max(1px, root.data.thumb-width * 1px));
+                    property <float> scale: clamp((root.width - 24px) / max(1px, root.data.thumb-width * 1px), 0, 1);
                     width: root.data.thumb-width * 1px * self.scale;
                     height: root.data.thumb-height * 1px * self.scale;
                     border-width: 1px;
@@ -198,14 +207,28 @@ export component MessageRow inherits Rectangle {
                         height: parent.height;
                         image-fit: contain;
                     }
+                    if root.data.att-kind == 2: Rectangle {
+                        width: min(42px, parent.width, parent.height);
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        border-width: 1px;
+                        border-color: #ffffff90;
+                        background: img-ta.has-hover ? #18283be8 : #000000b8;
+                        Image {
+                            width: parent.width / 2;
+                            height: self.width;
+                            source: @image-url("icons/play.svg");
+                            colorize: #ffffff;
+                        }
+                    }
                     img-ta := TipArea {
-                        tip: root.data.att-name + " · click to open";
+                        tip: root.data.att-name + (root.data.att-kind == 2 ? " · click to play" : " · click to open");
                         mouse-cursor: pointer;
                         clicked => {
                             Store.open-attachment(root.index);
                         }
                         // Child of img-ta so it stays hovered while the pointer is on these buttons.
-                        if img-ta.has-hover: HorizontalLayout {
+                        if img-ta.has-hover && root.data.att-kind == 1: HorizontalLayout {
                             x: parent.width - self.preferred-width - 4px;
                             y: 4px;
                             width: self.preferred-width;

@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroComboBox, AeroSlider, Gloss, TipArea } from "widgets.slint";
 import { DrawState } from "draw_state.slint";
+import { DrawColourSwatch } from "draw_colour.slint";
 
 component ToolButton inherits AeroButton {
     in property <int> id;
@@ -147,25 +148,7 @@ export component DrawToolbar inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             height: 38px;
-            Rectangle {
-                width: 38px;
-                border-radius: 3px;
-                border-width: 1px;
-                border-color: #000000;
-                background: DrawState.color;
-                Rectangle {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    border-radius: 2px;
-                    border-width: 1px;
-                    border-color: #ffffff8c;
-                }
-                TipArea {
-                    tip: "Current colour";
-                }
-            }
+            DrawColourSwatch { }
             VerticalLayout {
                 spacing: 2px;
                 alignment: center;

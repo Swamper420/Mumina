@@ -1,5 +1,4 @@
-//! Thumbnail cache of the Files window: a bounded set of decoded images plus a small download
-//! queue, so scrolling through hundreds of images downloads only a few at a time.
+//! Bounded thumbnail cache and download queue for virtualized media lists.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -9,10 +8,6 @@ const MAX_READY: usize = 400;
 const MAX_IN_FLIGHT: usize = 3;
 /// Queued requests (older ones are dropped: their tiles have scrolled away).
 const MAX_QUEUED: usize = 64;
-
-/// Thumbnail decode bounds (2x the tile for sharp HiDPI rendering).
-pub const THUMB_W: u32 = 272;
-pub const THUMB_H: u32 = 208;
 
 #[derive(Default)]
 pub struct Thumbs {

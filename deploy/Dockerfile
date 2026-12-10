@@ -12,7 +12,7 @@ RUN cargo build --release -p mumina-server
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --home-dir /var/lib/mumina --create-home --shell /usr/sbin/nologin mumina
 

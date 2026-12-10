@@ -46,6 +46,7 @@ pub struct ChatState {
     logs: HashMap<u16, ChannelLog>,
     unread: HashMap<u16, u32>,
     pub thumbs: HashMap<String, Thumb>,
+    pub video_thumbs: crate::thumbs::Thumbs,
     /// Image previews the user collapsed (kept for the app session).
     pub collapsed: HashSet<String>,
     /// Rendered row index -> message id.

@@ -3,7 +3,7 @@
 //! with `createImageBitmap`; here it is plain Rust on a worker thread).
 
 use image::{GenericImageView, ImageReader, imageops::FilterType};
-use mumina_client_core::VideoCodec;
+use mumina_client_core::{ClientController, VideoCodec};
 use mumina_protocol::{VideoFrame, decode_jpeg_tiles};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
@@ -37,6 +37,22 @@ pub fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Rgba, String
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     rgba_from_bytes(rgba.as_raw(), w, h).ok_or_else(|| "empty image".to_string())
+}
+
+pub async fn download_video_thumb(
+    ctrl: &ClientController,
+    id: &str,
+    max_w: u32,
+    max_h: u32,
+) -> Result<Rgba, String> {
+    let jpeg = ctrl
+        .download_video_thumbnail(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "server did not provide a video thumbnail".to_string())?;
+    tokio::task::spawn_blocking(move || decode_image(&jpeg, max_w, max_h))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Reassembles legacy `Jpeg` / `JpegTiles` screen-share frames into a full RGBA canvas.

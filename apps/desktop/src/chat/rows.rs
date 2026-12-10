@@ -139,6 +139,14 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
                 }
                 Some(Thumb::Failed) => row.thumb_state = 3,
             }
+        } else if row.att_kind == 2
+            && let Some(image) = chat.video_thumbs.get(&att.media_id)
+        {
+            let size = image.size();
+            row.thumb_state = 2;
+            row.thumb_width = i32::try_from(size.width).unwrap_or(0);
+            row.thumb_height = i32::try_from(size.height).unwrap_or(0);
+            row.thumb = image;
         }
     }
     row

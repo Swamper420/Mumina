@@ -13,6 +13,15 @@ use crate::media_player::{
 };
 
 impl ClientController {
+    /// Fetch the server-generated JPEG thumbnail without downloading the original video.
+    pub async fn download_video_thumbnail(
+        &self,
+        media_id: &str,
+    ) -> Result<Option<Vec<u8>>, ClientError> {
+        let (session, _) = self.active_session_and_pubkey().await?;
+        session.download_video_thumbnail(media_id).await
+    }
+
     /// Download + decrypt an attachment into memory and open a native player for it, playing
     /// on the configured output device at the configured output volume.
     pub async fn open_media_player(

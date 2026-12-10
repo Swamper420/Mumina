@@ -29,6 +29,7 @@ mod settings_map;
 mod settings_ui;
 mod share;
 mod stats;
+mod thumbs;
 mod updater;
 mod video;
 mod view;
