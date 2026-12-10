@@ -284,5 +284,9 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 - **`v0.6.5-alpha.2` pre-release — Draw & Guess colour wheel and video thumbnails (protocol v5 compatible):**
   - The current colour swatch opens a hue and saturation wheel with a brightness slider.
   - Chat and Shared Files fetch server-generated JPEGs over `StreamKind::MediaThumbnail` (`0x06`). Thumbnail generation uses `ffmpeg` on the Linux server and supports existing video attachments up to 32 MiB. See `docs/adr/0011-video-thumbnails.md`.
+- **`v0.6.6-alpha.1` pre-release — Files browser polish, in-window playback, chunked transfers, SHA-256 deduplication & speed limiters (protocol v5 compatible):**
+  - `FilesWindow` plays videos (in-window theater overlay), audio (docked bottom player bar), and images (in-window zoom/pan lightbox with Prev/Next) directly inside the Files window without returning to chat, and adds **Go to message**, **Play for everyone**, clickable sortable list headers, and live transfer progress with Pause/Resume, Cancel, and live Upload/Download Speed Limiters (also in **Settings → Network**).
+  - Server defaults raised to `max_upload_bytes = 5 GiB` and `max_media_storage_bytes = 100 GiB`, with SHA-256 content-addressed blob deduplication (`media_blobs`, ref-counted deletion, idempotent migration in `store/blobs.rs`).
+  - Additive protocol v5 streams `StreamKind::MediaUploadChunked` (`0x07`) and `StreamKind::MediaDownloadChunked` (`0x08`) with per-chunk SHA-256 verification, resumable transfers, O(1)-seek ranged AEAD decryption, and `MediaDecoder::open_reader` / `RemoteMediaReader` for streaming multi-gigabyte media with ~16 MiB RAM.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.
