@@ -2,7 +2,7 @@
 // work happens in `mumina-client-core`, driven from `src/` in Rust.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Banner, TooltipLayer, Tip, ResizeEdges } from "widgets.slint";
+import { AeroButton, Banner, Meter, TooltipLayer, Tip, ResizeEdges } from "widgets.slint";
 import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
@@ -152,19 +152,28 @@ export component AppWindow inherits Window {
                 height: parent.height;
                 padding: Store.maximized ? 0px : 1px;
                 TitleBar { }
-                if Store.update-available && !Store.update-dismissed: Banner {
-                    text: Store.update-text;
+                if Store.update-installing || (Store.update-available && !Store.update-dismissed): Banner {
+                    text: Store.update-installing ? UpdateState.status : Store.update-text;
                     tone: Theme.text-accent;
+                    closable: !Store.update-installing;
                     close => {
                         Store.update-dismissed = true;
                     }
-                    AeroButton {
+                    if Store.update-installing: VerticalLayout {
+                        width: 120px;
+                        alignment: center;
+                        Meter {
+                            level: UpdateState.progress;
+                            hot: true;
+                        }
+                    }
+                    if !Store.update-installing: AeroButton {
                         compact: true;
                         y: 2px;
                         height: 20px;
                         primary: true;
-                        enabled: !Store.update-installing;
-                        text: Store.update-installing ? "Updating..." : "Update & Restart";
+                        enabled: !UpdateState.checking;
+                        text: "Update & Restart";
                         tip: "Download, verify the Minisign signature, disconnect cleanly, and restart Mumina";
                         clicked => {
                             Store.install-update();

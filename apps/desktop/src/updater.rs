@@ -12,9 +12,11 @@ use mumina_update::{ReleaseSource, Verifier};
 use semver::Version;
 use serde::Deserialize;
 use slint::ComponentHandle;
+use tokio::sync::watch;
 
 use crate::UpdateState;
 use crate::app::App;
+use crate::chat::format_bytes;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
@@ -46,6 +48,39 @@ pub struct UpdaterUi {
     pub checked_for_server: bool,
     release: Option<Release>,
     installing: bool,
+}
+
+#[derive(Clone, Copy)]
+enum InstallProgress {
+    Downloading { written: u64, total: Option<u64> },
+    Verifying,
+    Installing,
+}
+
+impl InstallProgress {
+    fn show(self, state: &UpdateState<'_>) {
+        let (fraction, status) = match self {
+            Self::Downloading { written, total } => {
+                if let Some(total) = total.filter(|&total| total > 0) {
+                    // The byte count is capped by the downloader, and the percentage is at most 100.
+                    let percent = u8::try_from(written.min(total) * 100 / total).unwrap_or(100);
+                    (
+                        f32::from(percent) / 100.0,
+                        format!("Downloading update… {percent}%"),
+                    )
+                } else {
+                    (
+                        0.0,
+                        format!("Downloading update… {}", format_bytes(written)),
+                    )
+                }
+            }
+            Self::Verifying => (1.0, "Verifying update signature…".into()),
+            Self::Installing => (1.0, "Installing update and restarting…".into()),
+        };
+        state.set_progress(fraction);
+        state.set_status(status.into());
+    }
 }
 
 fn current_version() -> Version {
@@ -112,7 +147,7 @@ pub fn on_first_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 
 pub fn check(app: &Rc<App>, manual: bool) {
     let u = app.ui.global::<UpdateState>();
-    if u.get_checking() {
+    if u.get_checking() || u.get_installing() {
         return;
     }
     u.set_checking(true);
@@ -172,14 +207,16 @@ pub fn sync_state(app: &App) {
 
 fn set_installing(app: &App, on: bool, status: &str) {
     app.st.borrow_mut().update.installing = on;
-    app.ui.global::<UpdateState>().set_status(status.into());
+    let u = app.ui.global::<UpdateState>();
+    u.set_progress(0.0);
+    u.set_status(status.into());
     sync_state(app);
 }
 
 fn install_update(app: &Rc<App>) {
     let release = app.st.borrow().update.release.clone();
     let Some(release) = release else { return };
-    if app.st.borrow().update.installing {
+    if app.st.borrow().update.installing || app.ui.global::<UpdateState>().get_checking() {
         return;
     }
     let Some(asset) = release.asset.clone() else {
@@ -196,24 +233,43 @@ fn install_update(app: &Rc<App>) {
             return;
         }
     };
-    set_installing(app, true, "Downloading the update...");
+    set_installing(app, true, "Downloading update…");
+    let (progress_tx, mut progress_rx) = watch::channel(InstallProgress::Downloading {
+        written: 0,
+        total: None,
+    });
+    let weak = app.ui.as_weak();
+    let progress_task = slint::spawn_local(async move {
+        while progress_rx.changed().await.is_ok() {
+            let progress = *progress_rx.borrow_and_update();
+            if let Some(ui) = weak.upgrade() {
+                progress.show(&ui.global::<UpdateState>());
+            }
+        }
+    });
     let ctrl = app.ctrl();
     app.spawn(
         async move {
-            let file = download_verified(&asset, &target).await?;
+            let file = download_verified(&asset, &target, &progress_tx).await?;
+            progress_tx.send_replace(InstallProgress::Installing);
             // Verified: only now leave voice cleanly.
             let _ = tokio::time::timeout(Duration::from_millis(300), ctrl.disconnect()).await;
             tokio::task::spawn_blocking(move || apply(&file, &target))
                 .await
                 .map_err(|e| e.to_string())?
         },
-        |app, res| match res {
-            Ok(()) => {
-                let _ = slint::quit_event_loop();
+        move |app, res| {
+            if let Ok(task) = progress_task {
+                task.abort();
             }
-            Err(e) => {
-                set_installing(app, false, "Update failed");
-                app.error(format!("Update failed: {e}"));
+            match res {
+                Ok(()) => {
+                    let _ = slint::quit_event_loop();
+                }
+                Err(e) => {
+                    set_installing(app, false, "Update failed");
+                    app.error(format!("Update failed: {e}"));
+                }
             }
         },
     );
@@ -251,7 +307,11 @@ fn asset_file_name(url: &str) -> Result<String, String> {
         .ok_or_else(|| format!("bad update URL: {url}"))
 }
 
-async fn download_verified(asset: &PlatformAsset, target: &Target) -> Result<PathBuf, String> {
+async fn download_verified(
+    asset: &PlatformAsset,
+    target: &Target,
+    progress: &watch::Sender<InstallProgress>,
+) -> Result<PathBuf, String> {
     let name = asset_file_name(&asset.url)?;
     let dest = match target {
         // Same folder, so the final rename is atomic.
@@ -262,9 +322,12 @@ async fn download_verified(asset: &PlatformAsset, target: &Target) -> Result<Pat
         Target::Installer(dir) => dir.join(&name),
     };
     let http = Http::new().map_err(|e| e.to_string())?;
-    http.download(&asset.url, &dest)
-        .await
-        .map_err(|e| e.to_string())?;
+    http.download_with_progress(&asset.url, &dest, |written, total| {
+        progress.send_replace(InstallProgress::Downloading { written, total });
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    progress.send_replace(InstallProgress::Verifying);
     let verifier = Verifier::release().map_err(|e| e.to_string())?;
     let sig = asset.signature.clone();
     let check = dest.clone();

@@ -64,7 +64,7 @@ export component GeneralTab inherits VerticalLayout {
             if UpdateState.available: AeroButton {
                 compact: true;
                 primary: true;
-                enabled: !UpdateState.installing;
+                enabled: !UpdateState.checking && !UpdateState.installing;
                 text: UpdateState.installing ? "Installing..." : "Update to v" + UpdateState.available-version;
                 tip: "Download, verify the Minisign signature, disconnect cleanly, and restart";
                 clicked => {
@@ -81,6 +81,10 @@ export component GeneralTab inherits VerticalLayout {
                     UpdateState.check();
                 }
             }
+        }
+        if UpdateState.installing: Meter {
+            level: UpdateState.progress;
+            hot: true;
         }
     }
     GroupBox {

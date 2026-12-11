@@ -121,7 +121,18 @@ impl Http {
 
     /// Stream `url` into a new file at `dest`.
     pub async fn download(&self, url: &str, dest: &Path) -> Result<u64> {
+        self.download_with_progress(url, dest, |_, _| {}).await
+    }
+
+    /// Report bytes written after each chunk, with the response length when known.
+    pub async fn download_with_progress(
+        &self,
+        url: &str,
+        dest: &Path,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<u64> {
         let mut resp = self.get(url).await?;
+        let content_length = resp.content_length();
         let mut file = tokio::fs::File::create(dest)
             .await
             .map_err(|e| UpdateError::io(dest, e))?;
@@ -140,6 +151,7 @@ impl Http {
             file.write_all(&chunk)
                 .await
                 .map_err(|e| UpdateError::io(dest, e))?;
+            progress(total, content_length);
         }
         file.sync_all()
             .await
@@ -151,6 +163,57 @@ impl Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn download_reports_bytes_before_the_response_finishes() {
+        let http = Http::new().unwrap();
+        let dest =
+            std::env::temp_dir().join(format!("mumina-update-progress-{}", std::process::id()));
+        for content_length in [Some(8), None] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/bundle", listener.local_addr().unwrap());
+            let (observed, wait_for_progress) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                let response: &[u8] = if content_length.is_some() {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+                };
+                stream.write_all(response).await.unwrap();
+                stream.write_all(b"abcd").await.unwrap();
+                wait_for_progress.await.unwrap();
+                stream.write_all(b"efgh").await.unwrap();
+            });
+            let mut observed = Some(observed);
+            let mut received = 0;
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                http.download_with_progress(&url, &dest, |written, total| {
+                    assert_eq!(total, content_length);
+                    assert!(written > received);
+                    received = written;
+                    if written == 4 {
+                        observed.take().unwrap().send(()).unwrap();
+                    }
+                }),
+            )
+            .await;
+            let contents = tokio::fs::read(&dest).await;
+            let _ = tokio::fs::remove_file(&dest).await;
+            assert_eq!(result.unwrap().unwrap(), 8);
+            assert_eq!(received, 8);
+            assert_eq!(contents.unwrap(), b"abcdefgh");
+            server.await.unwrap();
+        }
+    }
 
     #[test]
     fn manifest_version_and_urls() {
