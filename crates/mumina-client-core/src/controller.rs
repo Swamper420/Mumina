@@ -43,6 +43,7 @@ use crate::settings::{
 };
 use crate::{ClientEngine, ClientError, ConnectionState};
 
+mod bot_panel;
 mod draw_game;
 mod files;
 mod media_playback;
@@ -51,6 +52,7 @@ mod screen_share;
 mod share_audio;
 mod watch_party;
 
+pub use bot_panel::{BotPanelView, BotPanelsView, panel_request_timeout};
 pub use files::{SharedFileView, SharedFilesView};
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
@@ -289,6 +291,8 @@ pub enum ControllerEvent {
     DrawGame(crate::draw_game::DrawGameEnvelope),
     /// The Shared Files list or its status changed (read it with `shared_files`).
     SharedFilesChanged,
+    /// A bot panel was published, changed or removed (read them with `bot_panels`).
+    BotPanelsChanged,
 }
 
 /// Parsed components of a `mumina://host:port#sha256:...` invite URI.
@@ -412,6 +416,8 @@ struct ControllerState {
     draw_game: crate::draw_game::LocalDrawGame,
     /// The Files stream, opened when the library is first used.
     shared_files: Option<files::SharedFilesHandle>,
+    /// The BotPanel stream, opened when bot panels are first read.
+    bot_panels: Option<bot_panel::BotPanelsHandle>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -745,6 +751,7 @@ impl ClientController {
             party_player: None,
             draw_game: crate::draw_game::LocalDrawGame::default(),
             shared_files: None,
+            bot_panels: None,
             tasks: Vec::new(),
         };
 
@@ -1029,6 +1036,7 @@ impl ClientController {
             guard.reset_video_receive();
             guard.draw_game.reset();
             guard.shared_files = None;
+            guard.bot_panels = None;
             guard.screen_share_error = None;
             guard.screen_share_notice = None;
             guard.stop_audio();

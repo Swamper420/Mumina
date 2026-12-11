@@ -722,6 +722,11 @@ impl ClientSession {
         self.max_upload_bytes
     }
 
+    /// Open the bot panel stream (see `crate::bot_panel`).
+    pub async fn open_bot_panels(&self) -> Result<crate::bot_panel::BotPanels, ClientError> {
+        crate::bot_panel::BotPanels::open(&self.conn).await
+    }
+
     /// Open the Shared Files library stream (see `crate::files`).
     pub async fn open_shared_files(&self) -> Result<crate::files::SharedFiles, ClientError> {
         crate::files::SharedFiles::open(&self.conn).await

@@ -24,6 +24,7 @@ use rand::rngs::OsRng;
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
+use crate::bot_panels::{BotPanelHub, PanelPeer, handle_bot_panel_stream};
 use crate::config::{ServerConfig, ServerError};
 use crate::draw_game::{
     deliver, handle_draw_game_request, handle_word_lists_stream, spawn_draw_game_ticker,
@@ -43,6 +44,7 @@ pub struct MuminaServer {
     cert_fingerprint_display: String,
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
+    panels: BotPanelHub,
 }
 
 impl MuminaServer {
@@ -75,6 +77,7 @@ impl MuminaServer {
             cert_fingerprint_display,
             state,
             store,
+            panels: BotPanelHub::default(),
         })
     }
 
@@ -122,10 +125,11 @@ impl MuminaServer {
                     let cfg = Arc::clone(&shared_config);
                     let state = Arc::clone(&self.state);
                     let store = self.store.clone();
+                    let panels = self.panels.clone();
                     let cert_fp = self.cert_fingerprint_sha256;
                     tokio::spawn(async move {
                         if let Err(err) =
-                            handle_connection(incoming, cfg, cert_fp, state, store).await
+                            handle_connection(incoming, cfg, cert_fp, state, store, panels).await
                         {
                             debug!(error = %err, "client connection ended");
                         }
@@ -147,6 +151,7 @@ async fn handle_connection(
     cert_sha256: [u8; 32],
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
+    panels: BotPanelHub,
 ) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;
     let remote = conn.remote_address();
@@ -283,6 +288,7 @@ async fn handle_connection(
             let st = Arc::clone(&stream_state);
             let sr = stream_store.clone();
             let nick = peer_nickname.clone();
+            let hub = panels.clone();
             tokio::spawn(async move {
                 let Ok(kind) = read_stream_kind(&mut recv).await else {
                     return;
@@ -321,6 +327,14 @@ async fn handle_connection(
                     }
                     StreamKind::DrawWordLists => {
                         handle_word_lists_stream(send, recv, sr, peer_pubkey, peer_is_admin).await;
+                    }
+                    StreamKind::BotPanel => {
+                        let peer = PanelPeer {
+                            session_id,
+                            nickname: nick,
+                            is_bot,
+                        };
+                        handle_bot_panel_stream(send, recv, peer, hub).await;
                     }
                     other => {
                         debug!(

@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use mumina_client_core::{
-    ChatHistoryPageRaw, ClientError, ClientSession, ClientSettings, ConnectParams, SessionEvent,
-    WatchPartyView, guess_mime_from_filename,
+    BotPanels, BotPanelsStatus, ChatHistoryPageRaw, ClientError, ClientSession, ClientSettings,
+    ConnectParams, IncomingPanelRequest, SessionEvent, WatchPartyView, guess_mime_from_filename,
 };
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint};
 use mumina_net::TofuProbePolicy;
 use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo, SessionId,
-    WatchPartyAction, WatchPartyState, is_watch_party_mime,
+    AttachmentMetaDto, BotPanel, BotPanelResponse, ChannelId, ChannelInfo, ChatMessageDto,
+    PeerInfo, SessionId, WatchPartyAction, WatchPartyState, is_watch_party_mime,
 };
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -74,6 +74,9 @@ pub enum BotEvent {
         track_id: u64,
         message: String,
     },
+    /// Someone sent a request to the bot's published panel (see [`Bot::publish_panel`]); answer
+    /// it with [`Bot::respond_panel`].
+    PanelRequest(IncomingPanelRequest),
     /// The server refused something the bot asked for.
     Error(String),
     /// The connection is gone; no further events follow.
@@ -92,6 +95,11 @@ pub struct Bot {
     channel: Arc<AtomicU16>,
     speaker: VoiceSpeaker,
     events: Mutex<mpsc::Receiver<BotEvent>>,
+    /// Lets the panel stream add `PanelRequest` events without keeping the queue open.
+    events_tx: mpsc::WeakSender<BotEvent>,
+    /// The bot panel stream, opened by the first publish.
+    panels: Mutex<Option<Arc<BotPanels>>>,
+    panel_task: std::sync::Mutex<Option<JoinHandle<()>>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -179,6 +187,7 @@ impl Bot {
             None
         };
 
+        let events_weak = events_tx.downgrade();
         let mut tasks = Vec::new();
         tasks.push(tokio::spawn(pump_session_events(
             Arc::clone(&session),
@@ -222,6 +231,9 @@ impl Bot {
             channel,
             speaker,
             events: Mutex::new(events_rx),
+            events_tx: events_weak,
+            panels: Mutex::new(None),
+            panel_task: std::sync::Mutex::new(None),
             tasks,
         })
     }
@@ -631,6 +643,73 @@ impl Bot {
         Ok(self.session.stop_watch_party().await?)
     }
 
+    // ---- panels -----------------------------------------------------------------------------
+
+    /// Publish (or replace) the bot's panel: structured UI that clients draw (a music player
+    /// ...). Requests people send to it arrive as [`BotEvent::PanelRequest`].
+    pub async fn publish_panel(&self, panel: BotPanel) -> Result<(), BotError> {
+        Ok(self.panel_stream().await?.publish(panel).await?)
+    }
+
+    /// Take the bot's panel down.
+    pub async fn retract_panel(&self) -> Result<(), BotError> {
+        let panels = self.panels.lock().await.clone();
+        match panels {
+            Some(panels) => Ok(panels.retract().await?),
+            None => Ok(()),
+        }
+    }
+
+    /// Answer a [`BotEvent::PanelRequest`].
+    pub async fn respond_panel(
+        &self,
+        request: &IncomingPanelRequest,
+        response: BotPanelResponse,
+    ) -> Result<(), BotError> {
+        Ok(self
+            .panel_stream()
+            .await?
+            .respond(request.from_session_id, request.request_id, response)
+            .await?)
+    }
+
+    async fn panel_stream(&self) -> Result<Arc<BotPanels>, BotError> {
+        let mut guard = self.panels.lock().await;
+        if let Some(panels) = guard.as_ref() {
+            match panels.status() {
+                BotPanelsStatus::Loading | BotPanelsStatus::Ready => return Ok(Arc::clone(panels)),
+                // Do not reopen on every publish against a server without panels.
+                BotPanelsStatus::Unsupported => {
+                    return Err(mumina_client_core::bot_panel::unsupported().into());
+                }
+                BotPanelsStatus::Failed(_) => {}
+            }
+        }
+        let panels = Arc::new(self.session.open_bot_panels().await?);
+        let forward = Arc::clone(&panels);
+        let events = self.events_tx.clone();
+        let task = tokio::spawn(async move {
+            while let Some(request) = forward.next_incoming().await {
+                let Some(tx) = events.upgrade() else {
+                    break;
+                };
+                if tx.send(BotEvent::PanelRequest(request)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let old = self
+            .panel_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(task);
+        if let Some(old) = old {
+            old.abort();
+        }
+        *guard = Some(Arc::clone(&panels));
+        Ok(panels)
+    }
+
     // ---- lifecycle --------------------------------------------------------------------------
 
     /// Close the connection and stop all background work.
@@ -646,6 +725,14 @@ impl Bot {
 impl Drop for Bot {
     fn drop(&mut self) {
         for task in &self.tasks {
+            task.abort();
+        }
+        if let Some(task) = self
+            .panel_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             task.abort();
         }
     }

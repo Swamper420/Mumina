@@ -3,6 +3,8 @@
 import { Theme } from "theme.slint";
 import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
+import { MusicBar } from "music_state.slint";
+import { NowPlayingBar } from "music_bar.slint";
 
 export component TitleBar inherits WindowTitleBar {
     subtitle: Store.window-subtitle;
@@ -369,6 +371,9 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
+        }
+        if MusicBar.visible && Store.connected: NowPlayingBar {
+            vertical-stretch: 0;
         }
         // Voice dock
         Rectangle {

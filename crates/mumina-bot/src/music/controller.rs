@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
@@ -12,9 +13,12 @@ use crate::commands::format_timestamp;
 use crate::music::cache::CachedTrack;
 use crate::music::commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode, parse_music_command};
 use crate::music::downloader::{AsyncMusicCache, TrackDownloader};
+use crate::music::library::SavedSong;
 use crate::music::playlist::{PlaybackStatus, Playlist, TrackEntry};
 use crate::music::ytdlp::{BoxFuture, MediaResolver, ResolvedTrack, validate_media_url};
-use crate::{Bot, BotEvent, ChannelId, ChatMessageDto};
+use crate::{Bot, BotEvent, ChannelId};
+
+mod panel;
 
 const QUEUE_PAGE_SIZE: usize = 15;
 const MAX_CONSECUTIVE_ERRORS: usize = 5;
@@ -32,6 +36,8 @@ pub struct MusicEngineConfig {
     pub normalize_loudness: bool,
     /// Automatically stop playback when no human listeners remain in the bot's voice channel.
     pub autostop_when_empty: bool,
+    /// Post a chat message (with cover art) whenever a song starts.
+    pub announce_tracks: bool,
 }
 
 impl Default for MusicEngineConfig {
@@ -44,6 +50,7 @@ impl Default for MusicEngineConfig {
             thumbnails: true,
             normalize_loudness: true,
             autostop_when_empty: true,
+            announce_tracks: true,
         }
     }
 }
@@ -55,6 +62,17 @@ struct PlaybackState {
     active_gen: u64,
     reply_channel: ChannelId,
     consecutive_errors: usize,
+    /// Latest notable event (a failed track ...) for the player panel, and when it happened.
+    notice: Option<(String, Instant)>,
+}
+
+/// Where a command came from, and so where its replies go.
+#[derive(Clone)]
+enum Origin {
+    /// A chat command: replies go to this channel's chat.
+    Chat(ChannelId),
+    /// A player panel request: replies are collected and become the request's answer.
+    Panel(Arc<std::sync::Mutex<Vec<String>>>),
 }
 
 /// Persistent core state of a music bot that survives server reconnects.
@@ -106,6 +124,7 @@ impl MusicBotCore {
                 active_gen: 0,
                 reply_channel: 0,
                 consecutive_errors: 0,
+                notice: None,
             }),
         }
     }
@@ -131,10 +150,15 @@ impl MusicBotCore {
             st.volume_pct
         };
         bot.set_volume_pct(vol);
+        let panel = Arc::new(panel::PanelPublisher::spawn(
+            Arc::clone(self),
+            Arc::downgrade(&bot),
+        ));
         MusicBotEngine {
             core: Arc::clone(self),
             bot,
             uploaded_thumbs: Arc::new(Mutex::new(HashMap::new())),
+            panel,
         }
     }
 }
@@ -147,6 +171,8 @@ pub struct MusicBotEngine {
     /// Reuse uploaded thumbnail `media_id`s per `(channel_id, canonical_key)` so `!now` and
     /// replays never re-upload duplicate JPEGs to the server.
     uploaded_thumbs: Arc<Mutex<HashMap<(ChannelId, String), String>>>,
+    /// Publishes the player panel; stops when the last engine clone is dropped.
+    panel: Arc<panel::PanelPublisher>,
 }
 
 impl MusicBotEngine {
@@ -158,7 +184,21 @@ impl MusicBotEngine {
                     return;
                 }
                 match parse_music_command(&self.core.config.prefix, &msg.body) {
-                    Some(Ok(cmd)) => self.run_command(cmd, msg).await,
+                    Some(Ok(cmd)) => {
+                        let to = Origin::Chat(msg.channel_id);
+                        let requester = msg.sender_nickname;
+                        if is_slow(&cmd) {
+                            // Resolving can take seconds; keep !skip, !stop ... instant meanwhile.
+                            let engine = self.clone();
+                            tokio::spawn(async move {
+                                engine.run_command(cmd, to, requester).await;
+                                engine.poke_panel();
+                            });
+                        } else {
+                            self.run_command(cmd, to, requester).await;
+                        }
+                        self.poke_panel();
+                    }
                     Some(Err(usage)) => self.reply(msg.channel_id, usage).await,
                     None => {}
                 }
@@ -168,10 +208,13 @@ impl MusicBotEngine {
             }
             BotEvent::TrackFinished { track_id } => {
                 self.on_track_finished(track_id).await;
+                self.poke_panel();
             }
             BotEvent::TrackError { track_id, message } => {
                 self.on_track_error(track_id, message).await;
+                self.poke_panel();
             }
+            BotEvent::PanelRequest(request) => self.on_panel_request(request).await,
             BotEvent::Error(message) => {
                 warn!(%message, "server refused a music-bot request");
             }
@@ -179,9 +222,37 @@ impl MusicBotEngine {
         }
     }
 
+    /// Publish the player panel now instead of at the next tick.
+    fn poke_panel(&self) {
+        self.panel.poke();
+    }
+
     async fn reply(&self, channel_id: ChannelId, text: impl Into<String>) {
+        if channel_id == 0 {
+            return;
+        }
         if let Err(err) = self.bot.send_message_to(channel_id, text).await {
             warn!(error = %err, "could not send music-bot reply");
+        }
+    }
+
+    /// Answer a command where it came from: its chat channel, or the panel request's reply.
+    async fn respond(&self, to: &Origin, text: impl Into<String>) {
+        match to {
+            Origin::Chat(ch) => self.reply(*ch, text).await,
+            Origin::Panel(replies) => replies
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(text.into()),
+        }
+    }
+
+    /// Chat channel for "Playing ..." announcements of a command from `to`: its own channel for
+    /// chat commands; panel requests keep announcing where chat commands last came from.
+    async fn announce_channel(&self, to: &Origin) -> ChannelId {
+        match to {
+            Origin::Chat(ch) => *ch,
+            Origin::Panel(_) => self.core.state.lock().await.reply_channel,
         }
     }
 
@@ -282,74 +353,66 @@ impl MusicBotEngine {
                 st.active_gen = st.active_gen.wrapping_add(1);
                 st.status = PlaybackStatus::Stopped;
                 st.consecutive_errors = 0;
+                st.notice = Some((
+                    "Everyone left the channel, so playback stopped.".into(),
+                    Instant::now(),
+                ));
                 true
             } else {
                 false
             }
         };
         if stopped {
+            self.poke_panel();
             self.bot.stop_speaking();
             self.reply(my_ch, "Everyone left the channel — stopped playback.")
                 .await;
         }
     }
 
-    async fn run_command(&self, cmd: MusicCommand, msg: ChatMessageDto) {
-        let ch = msg.channel_id;
-        {
+    /// Run one command; replies go to `to`. Slow commands (links, searches, playlists) resolve
+    /// before returning, so callers that must stay responsive spawn them (see [`is_slow`]).
+    async fn run_command(&self, cmd: MusicCommand, to: Origin, requester: String) {
+        if let Origin::Chat(ch) = to {
             let mut st = self.core.state.lock().await;
             st.reply_channel = ch;
         }
-
+        let to = &to;
         match cmd {
             MusicCommand::Help => {
                 let text = MUSIC_HELP_TEXT.replace("{p}", &self.core.config.prefix);
-                self.reply(ch, text).await;
+                self.respond(to, text).await;
             }
-            MusicCommand::Ping => self.reply(ch, "pong").await,
-            MusicCommand::Who => self.handle_who(ch).await,
-            MusicCommand::Pause => self.handle_pause(ch).await,
-            MusicCommand::Stop => self.handle_stop(ch).await,
-            MusicCommand::Play(num) => self.handle_play(ch, num).await,
-            MusicCommand::Skip => self.handle_skip(ch).await,
-            MusicCommand::Previous => self.handle_previous(ch).await,
-            MusicCommand::Volume(vol) => self.handle_volume(ch, vol).await,
-            MusicCommand::Now => self.handle_now(ch).await,
-            MusicCommand::Queue { page } => self.handle_queue(ch, page).await,
-            MusicCommand::Seek(target) => self.handle_seek(ch, target).await,
-            MusicCommand::Remove(num) => self.handle_remove(ch, num).await,
-            MusicCommand::Clear => self.handle_clear(ch).await,
-            MusicCommand::Shuffle => self.handle_shuffle(ch).await,
-            MusicCommand::Repeat(mode) => self.handle_repeat(ch, mode).await,
-            MusicCommand::Saved(query) => self.handle_saved(ch, query).await,
+            MusicCommand::Ping => self.respond(to, "pong").await,
+            MusicCommand::Who => self.handle_who(to).await,
+            MusicCommand::Pause => self.handle_pause(to).await,
+            MusicCommand::Stop => self.handle_stop(to).await,
+            MusicCommand::Play(num) => self.handle_play(to, num).await,
+            MusicCommand::Skip => self.handle_skip(to).await,
+            MusicCommand::Previous => self.handle_previous(to).await,
+            MusicCommand::Volume(vol) => self.handle_volume(to, vol).await,
+            MusicCommand::Now => self.handle_now(to).await,
+            MusicCommand::Queue { page } => self.handle_queue(to, page).await,
+            MusicCommand::Seek(target) => self.handle_seek(to, target).await,
+            MusicCommand::Remove(num) => self.handle_remove(to, num).await,
+            MusicCommand::Clear => self.handle_clear(to).await,
+            MusicCommand::Shuffle => self.handle_shuffle(to).await,
+            MusicCommand::Repeat(mode) => self.handle_repeat(to, mode).await,
+            MusicCommand::Saved(query) => self.handle_saved(to, query).await,
             MusicCommand::AddLocal(query) => {
-                self.handle_add_local(ch, query, msg.sender_nickname).await;
+                self.handle_add_local(to, query, requester).await;
             }
-            MusicCommand::AddUrl(url) => {
-                let engine = self.clone();
-                let requester = msg.sender_nickname;
-                tokio::spawn(async move {
-                    engine.handle_add_url(ch, url, requester).await;
-                });
-            }
+            MusicCommand::AddUrl(url) => self.handle_add_url(to, url, requester).await,
             MusicCommand::AddPlaylist { url, offset } => {
-                let engine = self.clone();
-                let requester = msg.sender_nickname;
-                tokio::spawn(async move {
-                    engine.handle_add_playlist(ch, url, offset, requester).await;
-                });
+                self.handle_add_playlist(to, url, offset, requester).await;
             }
             MusicCommand::YoutubePlay(keywords) => {
-                let engine = self.clone();
-                let requester = msg.sender_nickname;
-                tokio::spawn(async move {
-                    engine.handle_yplay(ch, keywords, requester).await;
-                });
+                self.handle_yplay(to, keywords, requester).await;
             }
         }
     }
 
-    async fn handle_who(&self, ch: ChannelId) {
+    async fn handle_who(&self, to: &Origin) {
         let here = self.bot.current_channel().await;
         let names: Vec<String> = self
             .bot
@@ -365,11 +428,11 @@ impl MusicBotEngine {
                 }
             })
             .collect();
-        self.reply(ch, format!("In this channel: {}", names.join(", ")))
+        self.respond(to, format!("In this channel: {}", names.join(", ")))
             .await;
     }
 
-    async fn handle_pause(&self, ch: ChannelId) {
+    async fn handle_pause(&self, to: &Origin) {
         let msg = {
             let mut st = self.core.state.lock().await;
             match st.status {
@@ -392,10 +455,10 @@ impl MusicBotEngine {
                 PlaybackStatus::Stopped => "Nothing is playing right now.".to_string(),
             }
         };
-        self.reply(ch, msg).await;
+        self.respond(to, msg).await;
     }
 
-    async fn handle_stop(&self, ch: ChannelId) {
+    async fn handle_stop(&self, to: &Origin) {
         {
             let mut st = self.core.state.lock().await;
             st.active_gen = st.active_gen.wrapping_add(1);
@@ -403,10 +466,10 @@ impl MusicBotEngine {
             st.consecutive_errors = 0;
         }
         self.bot.stop_speaking();
-        self.reply(ch, "Stopped playback.").await;
+        self.respond(to, "Stopped playback.").await;
     }
 
-    async fn handle_play(&self, ch: ChannelId, num: Option<usize>) {
+    async fn handle_play(&self, to: &Origin, num: Option<usize>) {
         enum Action {
             Reply(String),
             StartIndex(usize),
@@ -453,12 +516,15 @@ impl MusicBotEngine {
         };
 
         match action {
-            Action::Reply(text) => self.reply(ch, text).await,
-            Action::StartIndex(idx) => self.start_index(idx, ch, true).await,
+            Action::Reply(text) => self.respond(to, text).await,
+            Action::StartIndex(idx) => {
+                self.start_index(idx, self.announce_channel(to).await, true)
+                    .await
+            }
         }
     }
 
-    async fn handle_skip(&self, ch: ChannelId) {
+    async fn handle_skip(&self, to: &Origin) {
         let next = {
             let mut st = self.core.state.lock().await;
             let next = st.playlist.skip();
@@ -469,30 +535,36 @@ impl MusicBotEngine {
             next
         };
         match next {
-            Some(idx) => self.start_index(idx, ch, true).await,
+            Some(idx) => {
+                self.start_index(idx, self.announce_channel(to).await, true)
+                    .await
+            }
             None => {
                 self.bot.stop_speaking();
-                self.reply(ch, "Reached end of playlist.").await;
+                self.respond(to, "Reached end of playlist.").await;
             }
         }
     }
 
-    async fn handle_previous(&self, ch: ChannelId) {
+    async fn handle_previous(&self, to: &Origin) {
         let prev = {
             let mut st = self.core.state.lock().await;
             st.playlist.previous()
         };
         match prev {
-            Some(idx) => self.start_index(idx, ch, true).await,
-            None => self.reply(ch, "Playlist is empty.").await,
+            Some(idx) => {
+                self.start_index(idx, self.announce_channel(to).await, true)
+                    .await
+            }
+            None => self.respond(to, "Playlist is empty.").await,
         }
     }
 
-    async fn handle_volume(&self, ch: ChannelId, new_vol: Option<u8>) {
+    async fn handle_volume(&self, to: &Origin, new_vol: Option<u8>) {
         match new_vol {
             None => {
                 let vol = self.core.state.lock().await.volume_pct;
-                self.reply(ch, format!("Volume: {vol}%")).await;
+                self.respond(to, format!("Volume: {vol}%")).await;
             }
             Some(vol) => {
                 let clamped = vol.min(100);
@@ -506,12 +578,12 @@ impl MusicBotEngine {
                     .cache
                     .set_state("volume_pct".into(), clamped.to_string())
                     .await;
-                self.reply(ch, format!("Volume set to {clamped}%.")).await;
+                self.respond(to, format!("Volume set to {clamped}%.")).await;
             }
         }
     }
 
-    async fn handle_now(&self, ch: ChannelId) {
+    async fn handle_now(&self, to: &Origin) {
         let elapsed_ms = self.bot.playback_position().as_millis() as u64;
         let (text, current_entry) = {
             let st = self.core.state.lock().await;
@@ -520,38 +592,37 @@ impl MusicBotEngine {
                 .format_now_playing(st.status, elapsed_ms, st.volume_pct);
             (text, st.playlist.current_track().cloned())
         };
-        if let Some(entry) = current_entry {
-            self.reply_with_track_thumb(ch, &entry, text).await;
-        } else {
-            self.reply(ch, text).await;
+        match (to, current_entry) {
+            (Origin::Chat(ch), Some(entry)) => self.reply_with_track_thumb(*ch, &entry, text).await,
+            _ => self.respond(to, text).await,
         }
     }
 
-    async fn handle_queue(&self, ch: ChannelId, page: Option<usize>) {
+    async fn handle_queue(&self, to: &Origin, page: Option<usize>) {
         let text = {
             let st = self.core.state.lock().await;
             st.playlist.format_queue(st.status, page, QUEUE_PAGE_SIZE)
         };
-        self.reply(ch, text).await;
+        self.respond(to, text).await;
     }
 
-    async fn handle_seek(&self, ch: ChannelId, target: crate::commands::SeekTarget) {
+    async fn handle_seek(&self, to: &Origin, target: crate::commands::SeekTarget) {
         let elapsed_ms = self.bot.playback_position().as_millis() as u64;
         let active = {
             let st = self.core.state.lock().await;
             matches!(st.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
         };
         if !active {
-            self.reply(ch, "Nothing is playing right now.").await;
+            self.respond(to, "Nothing is playing right now.").await;
             return;
         }
         let dest_ms = target.resolve(elapsed_ms);
         self.bot.seek_playback(dest_ms);
-        self.reply(ch, format!("Seeking to {}.", format_timestamp(dest_ms)))
+        self.respond(to, format!("Seeking to {}.", format_timestamp(dest_ms)))
             .await;
     }
 
-    async fn handle_remove(&self, ch: ChannelId, num: usize) {
+    async fn handle_remove(&self, to: &Origin, num: usize) {
         let outcome = {
             let mut st = self.core.state.lock().await;
             let res = st.playlist.remove_one_based(num);
@@ -583,11 +654,12 @@ impl MusicBotEngine {
         };
 
         match outcome {
-            Err(msg) => self.reply(ch, msg).await,
+            Err(msg) => self.respond(to, msg).await,
             Ok((title, next_to_play, stop_now)) => {
-                self.reply(ch, format!("Removed #{num}: {title}")).await;
+                self.respond(to, format!("Removed #{num}: {title}")).await;
                 if let Some(idx) = next_to_play {
-                    self.start_index(idx, ch, true).await;
+                    self.start_index(idx, self.announce_channel(to).await, true)
+                        .await;
                 } else if stop_now {
                     self.bot.stop_speaking();
                 }
@@ -595,7 +667,7 @@ impl MusicBotEngine {
         }
     }
 
-    async fn handle_clear(&self, ch: ChannelId) {
+    async fn handle_clear(&self, to: &Origin) {
         {
             let mut st = self.core.state.lock().await;
             st.active_gen = st.active_gen.wrapping_add(1);
@@ -604,29 +676,29 @@ impl MusicBotEngine {
             st.consecutive_errors = 0;
         }
         self.bot.stop_speaking();
-        self.reply(ch, "Cleared playlist and stopped playback.")
+        self.respond(to, "Cleared playlist and stopped playback.")
             .await;
     }
 
-    async fn handle_shuffle(&self, ch: ChannelId) {
+    async fn handle_shuffle(&self, to: &Origin) {
         let count = {
             let mut st = self.core.state.lock().await;
             st.playlist.shuffle_upcoming()
         };
         if count == 0 {
-            self.reply(ch, "No upcoming tracks to shuffle.").await;
+            self.respond(to, "No upcoming tracks to shuffle.").await;
         } else {
-            self.reply(ch, format!("Shuffled {count} upcoming tracks."))
+            self.respond(to, format!("Shuffled {count} upcoming tracks."))
                 .await;
             self.maybe_prefetch_next().await;
         }
     }
 
-    async fn handle_repeat(&self, ch: ChannelId, mode: Option<RepeatMode>) {
+    async fn handle_repeat(&self, to: &Origin, mode: Option<RepeatMode>) {
         match mode {
             None => {
                 let current = self.core.state.lock().await.playlist.repeat();
-                self.reply(ch, format!("Repeat mode: {}", current.as_str()))
+                self.respond(to, format!("Repeat mode: {}", current.as_str()))
                     .await;
             }
             Some(new_mode) => {
@@ -639,24 +711,25 @@ impl MusicBotEngine {
                     .cache
                     .set_state("repeat_mode".into(), new_mode.as_str().to_string())
                     .await;
-                self.reply(ch, format!("Repeat mode set to {}.", new_mode.as_str()))
+                self.respond(to, format!("Repeat mode set to {}.", new_mode.as_str()))
                     .await;
             }
         }
     }
 
-    async fn handle_saved(&self, ch: ChannelId, query: Option<String>) {
+    async fn handle_saved(&self, to: &Origin, query: Option<String>) {
         let stats = match self.core.cache.stats().await {
             Ok(s) => s,
             Err(err) => {
-                self.reply(ch, format!("Cache error: {err}")).await;
+                self.respond(to, format!("Cache error: {err}")).await;
                 return;
             }
         };
         let items = match self.core.cache.search(query.clone(), 12).await {
             Ok(list) => list,
             Err(err) => {
-                self.reply(ch, format!("Cache search failed: {err}")).await;
+                self.respond(to, format!("Cache search failed: {err}"))
+                    .await;
                 return;
             }
         };
@@ -669,7 +742,7 @@ impl MusicBotEngine {
                 ),
                 None => "Local song cache is empty.".to_string(),
             };
-            self.reply(ch, msg).await;
+            self.respond(to, msg).await;
             return;
         }
         let mut lines = Vec::with_capacity(items.len() + 2);
@@ -684,10 +757,10 @@ impl MusicBotEngine {
             lines.push(format!("  [id:{}] {} [{dur}]", t.id, t.title));
         }
         lines.push("Queue any saved song with !local <id or keywords>.".to_string());
-        self.reply(ch, lines.join("\n")).await;
+        self.respond(to, lines.join("\n")).await;
     }
 
-    async fn handle_add_local(&self, ch: ChannelId, query: String, requester: String) {
+    async fn handle_add_local(&self, to: &Origin, query: String, requester: String) {
         let found = if let Ok(id) = query.trim().parse::<i64>() {
             self.core.cache.lookup_by_id(id).await.ok().flatten()
         } else {
@@ -699,39 +772,106 @@ impl MusicBotEngine {
                 .and_then(|mut v| v.pop())
         };
         let Some(cached) = found else {
-            self.reply(ch, format!("No locally saved song matches '{query}'."))
+            self.respond(to, format!("No locally saved song matches '{query}'."))
                 .await;
             return;
         };
-        self.enqueue_one(ch, entry_from_cached(&cached, requester))
+        self.enqueue_one(to, entry_from_cached(&cached, requester))
             .await;
     }
 
-    async fn handle_add_url(&self, ch: ChannelId, url: String, requester: String) {
-        let clean = match validate_media_url(&url) {
-            Ok(u) => u,
-            Err(err) => {
-                self.reply(ch, format!("Invalid URL: {err}")).await;
+    async fn handle_add_url(&self, to: &Origin, url: String, requester: String) {
+        match self.resolve_link(&url, requester).await {
+            Ok(entry) => self.enqueue_one(to, entry).await,
+            Err(msg) => self.respond(to, msg).await,
+        }
+    }
+
+    async fn handle_yplay(&self, to: &Origin, keywords: String, requester: String) {
+        match self.resolve_search(&keywords, requester).await {
+            Ok(entry) => self.enqueue_one(to, entry).await,
+            Err(msg) => self.respond(to, msg).await,
+        }
+    }
+
+    async fn handle_add_playlist(
+        &self,
+        to: &Origin,
+        url: String,
+        offset: usize,
+        requester: String,
+    ) {
+        let resolved = match self.resolve_playlist_link(&url, offset, requester).await {
+            Ok(r) => r,
+            Err(msg) => {
+                self.respond(to, msg).await;
                 return;
             }
         };
+        let count = resolved.entries.len();
+        let (first_idx, auto_start) = {
+            let mut st = self.core.state.lock().await;
+            let first = st.playlist.extend(resolved.entries);
+            let idle = st.status == PlaybackStatus::Stopped;
+            if idle && let Some(idx) = first {
+                let _ = st.playlist.select_one_based(idx + 1);
+            }
+            (first, idle)
+        };
+        let Some(first_idx) = first_idx else {
+            self.respond(to, "Playlist had no playable items.").await;
+            return;
+        };
+
+        let pl_title = resolved
+            .title
+            .map(|t| format!(" from \"{t}\""))
+            .unwrap_or_default();
+        let offset_note = if offset > 1 {
+            format!(" starting at #{offset}")
+        } else {
+            String::new()
+        };
+        let cache_note = if resolved.cached_hits > 0 {
+            format!(" ({} already saved locally)", resolved.cached_hits)
+        } else {
+            String::new()
+        };
+        self.respond(
+            to,
+            format!(
+                "Added {count} track{}{pl_title}{offset_note}{cache_note} (queue #{}-#{}).",
+                if count == 1 { "" } else { "s" },
+                first_idx + 1,
+                first_idx + count,
+            ),
+        )
+        .await;
+
+        if auto_start {
+            self.start_index(first_idx, self.announce_channel(to).await, true)
+                .await;
+        } else {
+            self.maybe_prefetch_next().await;
+        }
+    }
+
+    /// One song from a link: offline cache hit first, else `yt-dlp` metadata.
+    async fn resolve_link(&self, url: &str, requester: String) -> Result<TrackEntry, String> {
+        let clean = validate_media_url(url).map_err(|err| format!("Invalid URL: {err}"))?;
 
         // Fast path: offline local cache hit without invoking yt-dlp at all!
         if let Ok(Some(cached)) = self.core.cache.lookup_by_url(clean.clone()).await {
-            debug!(key = %cached.canonical_key, "local cache hit for !url");
-            self.enqueue_one(ch, entry_from_cached(&cached, requester))
-                .await;
-            return;
+            debug!(key = %cached.canonical_key, "local cache hit for a link");
+            return Ok(entry_from_cached(&cached, requester));
         }
 
-        // Resolve metadata via yt-dlp.
-        let resolved = match self.core.resolver.resolve_url(&clean).await {
-            Ok(r) => r,
-            Err(err) => {
-                self.reply(ch, format!("Could not load URL: {err}")).await;
-                return;
-            }
-        };
+        let resolved = self
+            .core
+            .resolver
+            .resolve_url(&clean)
+            .await
+            .map_err(|err| format!("Could not load URL: {err}"))?;
 
         // Secondary cache hit (e.g. SoundCloud redirect or alias resolving to an already-saved ID).
         if let Ok(Some(cached)) = self
@@ -745,69 +885,50 @@ impl MusicBotEngine {
                 .cache
                 .record_url_alias(clean, cached.canonical_key.clone())
                 .await;
-            self.enqueue_one(ch, entry_from_cached(&cached, requester))
-                .await;
-            return;
+            return Ok(entry_from_cached(&cached, requester));
         }
-
-        self.enqueue_one(ch, entry_from_resolved(resolved, Some(clean), requester))
-            .await;
+        Ok(entry_from_resolved(resolved, Some(clean), requester))
     }
 
-    async fn handle_yplay(&self, ch: ChannelId, keywords: String, requester: String) {
-        let resolved = match self.core.resolver.search_youtube(&keywords).await {
-            Ok(r) => r,
-            Err(err) => {
-                self.reply(ch, format!("YouTube search failed: {err}"))
-                    .await;
-                return;
-            }
-        };
-
+    /// The best YouTube match for `keywords`.
+    async fn resolve_search(
+        &self,
+        keywords: &str,
+        requester: String,
+    ) -> Result<TrackEntry, String> {
+        let resolved = self
+            .core
+            .resolver
+            .search_youtube(keywords)
+            .await
+            .map_err(|err| format!("YouTube search failed: {err}"))?;
         if let Ok(Some(cached)) = self
             .core
             .cache
             .lookup_by_key(resolved.canonical_key.clone())
             .await
         {
-            debug!(key = %cached.canonical_key, "local cache hit for !yplay");
-            self.enqueue_one(ch, entry_from_cached(&cached, requester))
-                .await;
-            return;
+            debug!(key = %cached.canonical_key, "local cache hit for a search");
+            return Ok(entry_from_cached(&cached, requester));
         }
-
-        self.enqueue_one(ch, entry_from_resolved(resolved, None, requester))
-            .await;
+        Ok(entry_from_resolved(resolved, None, requester))
     }
 
-    async fn handle_add_playlist(
+    /// Every song of a playlist link (from 1-based `offset`), using saved copies where possible.
+    async fn resolve_playlist_link(
         &self,
-        ch: ChannelId,
-        url: String,
+        url: &str,
         offset: usize,
         requester: String,
-    ) {
-        let clean = match validate_media_url(&url) {
-            Ok(u) => u,
-            Err(err) => {
-                self.reply(ch, format!("Invalid playlist URL: {err}")).await;
-                return;
-            }
-        };
-
-        let resolved = match self
+    ) -> Result<ResolvedLinkPlaylist, String> {
+        let clean =
+            validate_media_url(url).map_err(|err| format!("Invalid playlist URL: {err}"))?;
+        let resolved = self
             .core
             .resolver
             .resolve_playlist(&clean, offset, self.core.config.max_playlist_items)
             .await
-        {
-            Ok(p) => p,
-            Err(err) => {
-                self.reply(ch, format!("Could not load playlist: {err}"))
-                    .await;
-                return;
-            }
-        };
+            .map_err(|err| format!("Could not load playlist: {err}"))?;
 
         let keys: Vec<String> = resolved
             .entries
@@ -820,9 +941,8 @@ impl MusicBotEngine {
             .lookup_many_keys(keys)
             .await
             .unwrap_or_default();
-
         let mut cached_hits = 0usize;
-        let entries: Vec<TrackEntry> = resolved
+        let entries = resolved
             .entries
             .into_iter()
             .map(|r| {
@@ -834,56 +954,14 @@ impl MusicBotEngine {
                 }
             })
             .collect();
-        let count = entries.len();
-
-        let (first_idx, auto_start) = {
-            let mut st = self.core.state.lock().await;
-            let first = st.playlist.extend(entries);
-            let idle = st.status == PlaybackStatus::Stopped;
-            if idle && let Some(idx) = first {
-                let _ = st.playlist.select_one_based(idx + 1);
-            }
-            (first, idle)
-        };
-
-        let Some(first_idx) = first_idx else {
-            self.reply(ch, "Playlist had no playable items.").await;
-            return;
-        };
-
-        let pl_title = resolved
-            .title
-            .map(|t| format!(" from \"{t}\""))
-            .unwrap_or_default();
-        let offset_note = if offset > 1 {
-            format!(" starting at #{offset}")
-        } else {
-            String::new()
-        };
-        let cache_note = if cached_hits > 0 {
-            format!(" ({cached_hits} already saved locally)")
-        } else {
-            String::new()
-        };
-        self.reply(
-            ch,
-            format!(
-                "Added {count} track{}{pl_title}{offset_note}{cache_note} (queue #{}-#{}).",
-                if count == 1 { "" } else { "s" },
-                first_idx + 1,
-                first_idx + count,
-            ),
-        )
-        .await;
-
-        if auto_start {
-            self.start_index(first_idx, ch, true).await;
-        } else {
-            self.maybe_prefetch_next().await;
-        }
+        Ok(ResolvedLinkPlaylist {
+            title: resolved.title,
+            entries,
+            cached_hits,
+        })
     }
 
-    async fn enqueue_one(&self, ch: ChannelId, entry: TrackEntry) {
+    async fn enqueue_one(&self, to: &Origin, entry: TrackEntry) {
         let title = entry.title.clone();
         let dur = entry.display_duration();
         let is_saved = entry.is_cached();
@@ -898,11 +976,12 @@ impl MusicBotEngine {
         };
 
         if auto_start {
-            self.start_index(idx, ch, true).await;
+            self.start_index(idx, self.announce_channel(to).await, true)
+                .await;
         } else {
             let saved_tag = if is_saved { " [saved]" } else { "" };
-            self.reply(
-                ch,
+            self.respond(
+                to,
                 format!("Queued #{}: {title} [{dur}]{saved_tag}", idx + 1),
             )
             .await;
@@ -1045,6 +1124,14 @@ impl MusicBotEngine {
         if let Some(key) = entry.canonical_key.clone() {
             let _ = self.core.cache.record_play(key).await;
         }
+        if let Err(err) = self
+            .core
+            .cache
+            .record_history(SavedSong::from_entry(&entry), entry.requested_by.clone())
+            .await
+        {
+            warn!(error = %err, "could not record the play history");
+        }
 
         let gain_db = if self.core.config.normalize_loudness {
             entry.gain_db.unwrap_or(0.0)
@@ -1054,7 +1141,8 @@ impl MusicBotEngine {
         self.bot
             .start_track_with_gain(play_gen, local_path, gain_db);
 
-        if announce {
+        self.poke_panel();
+        if announce && self.core.config.announce_tracks {
             let total = self.core.state.lock().await.playlist.len();
             let dur = entry.display_duration();
             let tag = if from_cache { " [saved]" } else { "" };
@@ -1099,6 +1187,10 @@ impl MusicBotEngine {
                 .map_or_else(|| "track".to_string(), |t| t.title.clone());
             st.consecutive_errors += 1;
             let ch = st.reply_channel;
+            st.notice = Some((
+                format!("Could not play \"{title}\": {message}"),
+                Instant::now(),
+            ));
             if st.consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
                 st.status = PlaybackStatus::Stopped;
                 (ch, title, None, true)
@@ -1179,6 +1271,21 @@ impl MusicBotEngine {
             }
         });
     }
+}
+
+/// Songs of a playlist link, ready to queue.
+struct ResolvedLinkPlaylist {
+    title: Option<String>,
+    entries: Vec<TrackEntry>,
+    cached_hits: usize,
+}
+
+/// Commands that may wait on the network (`yt-dlp`) before answering.
+fn is_slow(cmd: &MusicCommand) -> bool {
+    matches!(
+        cmd,
+        MusicCommand::AddUrl(_) | MusicCommand::AddPlaylist { .. } | MusicCommand::YoutubePlay(_)
+    )
 }
 
 fn entry_from_cached(cached: &CachedTrack, requested_by: String) -> TrackEntry {

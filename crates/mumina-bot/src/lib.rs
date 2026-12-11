@@ -28,10 +28,10 @@ use thiserror::Error;
 
 pub use bot::{Bot, BotEvent, VoiceChunk};
 pub use config::{BotAudioMode, BotConfig, KnownServers, ServerTarget};
-pub use mumina_client_core::WatchPartyView;
+pub use mumina_client_core::{IncomingPanelRequest, WatchPartyView};
 pub use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo, SessionId,
-    WatchPartyAction, WatchPartyState,
+    AttachmentMetaDto, BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, ChannelInfo,
+    ChatMessageDto, PeerInfo, SessionId, WatchPartyAction, WatchPartyState,
 };
 pub use voice::volume_pct_to_gain;
 
@@ -77,4 +77,7 @@ pub enum BotError {
     NotInChannel,
     #[error("background task failed: {0}")]
     Task(String),
+    /// A request was refused (bad input, a name already taken ...); the text is user-facing.
+    #[error("{0}")]
+    Rejected(String),
 }

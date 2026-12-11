@@ -3,6 +3,7 @@
 //! All client state, settings persistence, identity management, audio control, and QUIC
 //! session orchestration live here so they can be integration-tested without a GUI.
 
+pub mod bot_panel;
 pub mod chat;
 pub mod clipboard;
 pub mod controller;
@@ -27,6 +28,10 @@ use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use bot_panel::{
+    BotPanels, BotPanelsStatus, IncomingPanelRequest, LivePanel, PANEL_REQUEST_TIMEOUT,
+    PANEL_SLOW_REQUEST_TIMEOUT,
+};
 pub use chat::{
     ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia,
     LocalFileInspection, MediaCompatibility, SavedMediaInfo, check_media_compatibility,
@@ -37,10 +42,10 @@ pub use clipboard::{
     read_clipboard_attachment,
 };
 pub use controller::{
-    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
-    ModelAutoInstallState, ModelInstallSource, ParsedInviteUri, PeerView, ShareAudioOptions,
-    ShareAudioRequest, SharedFileView, SharedFilesView, VideoCodecStatus, VoiceTelemetry,
-    parse_invite_uri,
+    BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectRequest, ConnectResult,
+    ControllerEvent, EncoderProbe, ModelAutoInstallState, ModelInstallSource, ParsedInviteUri,
+    PeerView, ShareAudioOptions, ShareAudioRequest, SharedFileView, SharedFilesView,
+    VideoCodecStatus, VoiceTelemetry, panel_request_timeout, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use draw_game::{DrawGameEnvelope, DrawGameView, LocalDrawGame};
@@ -132,6 +137,9 @@ pub enum ClientError {
     DrawWordList(String),
     #[error("media transfer failed: {0}")]
     MediaError(String),
+    /// A bot panel request failed (the bot refused it, timed out, or the server lacks panels).
+    #[error("{0}")]
+    BotPanel(String),
 }
 
 impl ClientError {

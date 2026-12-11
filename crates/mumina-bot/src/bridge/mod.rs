@@ -314,6 +314,7 @@ async fn map_event(
         | BotEvent::TrackFinished { .. }
         | BotEvent::TrackError { .. }
         | BotEvent::Voice(_)
+        | BotEvent::PanelRequest(_)
         | BotEvent::Disconnected { .. } => return None,
     })
 }

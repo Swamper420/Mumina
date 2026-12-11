@@ -196,6 +196,7 @@ export MUMINA_BOT_PASSWORD='the shared server password'
 | `--no-autostop` | Keep playing even after every human leaves the voice channel (default: stops automatically). |
 | `--prefix` | Chat command prefix (default `!`). |
 | `--greeting` | Optional message posted after joining. |
+| `--no-chat-announce` | Do not post a "Playing …" chat message for each song (the desktop player shows it anyway). |
 
 Use `deploy/mumina-music-bot.service` to run it under systemd. The playlist, saved volume, and
 repeat mode are preserved across transient reconnects.
@@ -239,6 +240,30 @@ same YouTube video — even through different URL forms (`youtu.be/...`, `youtub
 - **Empty-channel auto-stop:** when the last human listener leaves the bot's voice channel,
   playback stops automatically while keeping the playlist intact for `!play`.
 
+### Music player window (desktop)
+
+On servers that support bot panels (ADR 0012), the desktop shows the music bot in a
+**now-playing bar** above the voice controls in the sidebar. The bar has the cover, title,
+progress and previous / play-pause / next buttons. It follows the music bot in your voice
+channel, else the one in the chat channel you read, else any music bot.
+
+Click the bar to open the **Music** window:
+
+- **Now playing:** large cover, a link to the song, seek bar, transport, shuffle, repeat and
+  the bot's volume.
+- **Add box:** paste a link or type a search, then *Add*, *Play next* or *Play now*. Press
+  `Ctrl+L` to focus it.
+- **Queue:** play, reorder or remove songs, shuffle, clear, or save the queue as a playlist.
+- **History:** every song the bot played, newest first, with who queued it.
+- **Library:** the bot's saved songs, searchable and sortable by recently played, most played,
+  title or recently added. They play straight from the bot's disk.
+- **Playlists:** create, rename and delete playlists, add any song from the other lists, and
+  queue or play a whole list.
+
+Hover a song for its actions. Double-click a song to play it now, and right-click a song to
+copy its link. Everyone on the server can control the bot, just as with chat commands. The
+history and playlists live in the bot's `cache.db`.
+
 ---
 
 ## 4. Writing your own bot (Rust SDK)
@@ -275,6 +300,7 @@ while let Some(event) = bot.next_event().await {
 | `host_watch_party(path, caption)`, `start_watch_party(media_id, probe)`, `control_watch_party(Play \| Pause \| Seek)`, `stop_watch_party()`, `watch_party()` | Watch parties. The start calls return once the server has confirmed the party, so `watch_party()` shows it straight away. |
 | `peers()`, `channels()`, `find_channel(name)`, `join_channel(id)`, `set_voice_state(muted, deafened)` | Roster and channel presence. A deafened bot receives no voice. |
 | `session()` | The underlying `ClientSession`, for anything else. |
+| `publish_panel(BotPanel)`, `retract_panel()`, `respond_panel(&request, BotPanelResponse)` | Publish a structured panel (today `BotPanel::Music`) that desktop clients draw natively. Requests from users arrive as `BotEvent::PanelRequest` with the sender's authenticated session and nickname. See ADR 0012. |
 
 Incoming voice is decoded per speaker in arrival order. Late or duplicate packets are dropped, and
 there is no jitter buffering or packet-loss concealment. That suits recording, transcription and

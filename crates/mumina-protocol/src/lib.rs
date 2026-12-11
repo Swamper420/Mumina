@@ -6,12 +6,21 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
+mod bot_panel;
+pub(crate) mod cbor_bytes;
 mod draw_game;
 mod draw_word_lists;
 mod files;
 mod media;
 mod watch_party;
 
+pub use bot_panel::{
+    BotPanel, BotPanelEntry, BotPanelFrame, BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE,
+    MAX_PANEL_QUEUE, MAX_PANEL_TEXT, MAX_PLAYLIST_NAME, MusicHistoryEntry, MusicLibraryEntry,
+    MusicLibrarySort, MusicPanel, MusicPlacement, MusicPlaylistItem, MusicPlaylistSummary,
+    MusicRepeat, MusicRequest, MusicResponse, MusicSource, MusicStatus, MusicTrack, clip_chars,
+    clip_panel_text,
+};
 pub use draw_game::{
     CanvasReject, DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_LOW_TIME_MS, DRAW_SUBPIXEL,
     DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGameEvent, DrawGamePhase,
@@ -121,6 +130,9 @@ pub enum StreamKind {
     MediaDownloadChunked = 0x08,
     /// One request and response for the server's Draw & Guess word lists.
     DrawWordLists = 0x09,
+    /// Bidirectional bot panel stream: bots publish panels, clients send them requests
+    /// (see `BotPanelFrame`; additive in protocol v5).
+    BotPanel = 0x0A,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -146,6 +158,7 @@ impl TryFrom<u8> for StreamKind {
             0x07 => Ok(Self::MediaUploadChunked),
             0x08 => Ok(Self::MediaDownloadChunked),
             0x09 => Ok(Self::DrawWordLists),
+            0x0A => Ok(Self::BotPanel),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
@@ -910,6 +923,8 @@ mod tests {
             StreamKind::MediaThumbnail,
             StreamKind::MediaUploadChunked,
             StreamKind::MediaDownloadChunked,
+            StreamKind::DrawWordLists,
+            StreamKind::BotPanel,
             StreamKind::VideoTrack,
         ] {
             assert_eq!(StreamKind::try_from(kind.as_u8()).unwrap(), kind);

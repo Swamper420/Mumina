@@ -24,6 +24,7 @@ mod intents;
 mod links;
 mod logging;
 mod media;
+mod music;
 mod notify;
 mod pixels;
 mod settings_map;

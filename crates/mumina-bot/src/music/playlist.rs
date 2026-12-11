@@ -130,6 +130,49 @@ impl Playlist {
         Some(first)
     }
 
+    /// Insert `entries` before 0-based `index` (clamped to the end), keeping the cursor on the
+    /// same track. Returns the index of the first inserted track (if any).
+    pub fn insert_at(&mut self, index: usize, entries: Vec<TrackEntry>) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        let at = index.min(self.items.len());
+        let n = entries.len();
+        self.items.splice(at..at, entries);
+        if let Some(cur) = self.current
+            && cur >= at
+        {
+            self.current = Some(cur + n);
+        }
+        Some(at)
+    }
+
+    /// Move the track at 0-based `from` to 0-based `to` (clamped), keeping the cursor on the same
+    /// track. Returns false when `from` is out of range.
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.items.len() {
+            return false;
+        }
+        let to = to.min(self.items.len() - 1);
+        if from == to {
+            return true;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        if let Some(cur) = self.current {
+            self.current = Some(if cur == from {
+                to
+            } else if from < cur && cur <= to {
+                cur - 1
+            } else if to <= cur && cur < from {
+                cur + 1
+            } else {
+                cur
+            });
+        }
+        true
+    }
+
     /// Select a 1-based playlist position. Returns the 0-based index if in range.
     pub fn select_one_based(&mut self, num: usize) -> Option<usize> {
         if num == 0 || num > self.items.len() {
@@ -484,6 +527,41 @@ mod tests {
         pl.set_repeat(RepeatMode::All);
         assert_eq!(pl.skip(), Some(0));
         assert_eq!(pl.previous(), Some(2));
+    }
+
+    fn titles(pl: &Playlist) -> Vec<&str> {
+        pl.items().iter().map(|t| t.title.as_str()).collect()
+    }
+
+    #[test]
+    fn insert_and_move_keep_the_cursor_on_the_same_track() {
+        let mut pl = Playlist::new();
+        for t in ["A", "B", "C", "D"] {
+            pl.push(sample(t));
+        }
+        pl.select_one_based(2); // B
+
+        // Insert right after the current track ("play next").
+        assert_eq!(pl.insert_at(2, vec![sample("X"), sample("Y")]), Some(2));
+        assert_eq!(titles(&pl), ["A", "B", "X", "Y", "C", "D"]);
+        assert_eq!(pl.current_track().expect("cur").title, "B");
+
+        // Inserting before the cursor shifts it.
+        assert_eq!(pl.insert_at(0, vec![sample("Z")]), Some(0));
+        assert_eq!(pl.current_track().expect("cur").title, "B");
+        assert_eq!(pl.insert_at(99, vec![sample("End")]), Some(7));
+        assert_eq!(pl.insert_at(0, Vec::new()), None);
+
+        // Moving the current track, and moving others across it.
+        assert!(pl.move_item(2, 0));
+        assert_eq!(pl.current_index(), Some(0));
+        assert_eq!(pl.current_track().expect("cur").title, "B");
+        assert!(pl.move_item(3, 0));
+        assert_eq!(pl.current_track().expect("cur").title, "B");
+        assert!(pl.move_item(0, 100));
+        assert_eq!(titles(&pl).last().copied(), Some("X"));
+        assert_eq!(pl.current_track().expect("cur").title, "B");
+        assert!(!pl.move_item(42, 0));
     }
 
     #[test]

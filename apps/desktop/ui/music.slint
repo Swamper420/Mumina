@@ -1,0 +1,633 @@
+// Music window (a second native window): a music bot's player — now playing with cover art and
+// transport controls, the queue, play history, the bot's saved songs and saved playlists.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, AeroSlider, Banner, DialogFrame, FlatIconButton, LinkButton, ModalBackdrop, Muted, ResizeEdges, ScrollView, SegmentedButtons, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music_state.slint";
+import { CoverArt, NowPlayingBar } from "music_bar.slint";
+import { QueuePane, HistoryPane, LibraryPane, PlaylistsPane } from "music_lists.slint";
+
+export { MusicState, MusicRow, MusicPlaylistRow, MusicBar, NowPlayingBar }
+
+component AddBar inherits Rectangle {
+    height: 36px;
+    background: Theme.toolbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    Rectangle {
+        y: 1px;
+        height: 1px;
+        background: Theme.inner-highlight;
+    }
+    HorizontalLayout {
+        padding: 5px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        if MusicState.bots.length > 1: AeroComboBox {
+            width: 150px;
+            horizontal-stretch: 0;
+            model: MusicState.bots;
+            current-index <=> MusicState.bot-index;
+            tip: "Which music bot to control";
+            selected(i) => {
+                MusicState.select-bot(i);
+            }
+        }
+        add := AeroLineEdit {
+            placeholder: "Paste a song or playlist link, or type words to search YouTube";
+            text <=> MusicState.add-text;
+            enabled: MusicState.has-bot;
+            accepted => {
+                MusicState.add(0);
+            }
+        }
+        AeroButton {
+            text: "Add";
+            icon: @image-url("icons/queue-add.svg");
+            primary: true;
+            enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.busy;
+            tip: "Add to the end of the queue (Enter)";
+            clicked => {
+                MusicState.add(0);
+            }
+        }
+        AeroButton {
+            text: "Play next";
+            icon: @image-url("icons/play-next.svg");
+            enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.busy;
+            tip: "Play right after the current song";
+            clicked => {
+                MusicState.add(1);
+            }
+        }
+        AeroButton {
+            text: "Play now";
+            icon: @image-url("icons/play.svg");
+            enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.busy;
+            tip: "Play it immediately (the current song moves back in the queue)";
+            clicked => {
+                MusicState.add(2);
+            }
+        }
+    }
+
+    public function focus-add() {
+        add.focus-input();
+    }
+}
+
+component Transport inherits FlatIconButton {
+    width: 32px;
+    height: 32px;
+    icon-size: 14px;
+}
+
+component NowPlayingPane inherits Rectangle {
+    background: Theme.glass-sidebar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    ScrollView {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            alignment: start;
+            CoverArt {
+                height: self.width;
+                source: MusicState.art;
+                has-art: MusicState.has-art;
+            }
+            Text {
+                text: MusicState.has-current ? MusicState.title : "Nothing playing";
+                color: Theme.text;
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            if MusicState.artist != "": Text {
+                text: MusicState.artist;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            if MusicState.requested-by != "": Muted {
+                text: "Queued by " + MusicState.requested-by;
+            }
+            if MusicState.url != "": LinkButton {
+                text: MusicState.url;
+                tip: "Open in your browser · right-click to copy";
+                overflow: elide;
+                clicked => {
+                    MusicState.open-link(MusicState.url);
+                }
+            }
+            // Seek bar.
+            VerticalLayout {
+                spacing: 2px;
+                seek := AeroSlider {
+                    minimum: 0;
+                    maximum: max(1, MusicState.duration-ms);
+                    value <=> MusicState.position-ms;
+                    step: 1000;
+                    enabled: MusicState.has-current && MusicState.duration-ms > 0 && (MusicState.status == 2 || MusicState.status == 3);
+                    tip: "Seek";
+                    moved(v) => {
+                        MusicState.seek-preview(v);
+                    }
+                    released(v) => {
+                        MusicState.seek(v);
+                    }
+                }
+                HorizontalLayout {
+                    Text {
+                        text: MusicState.position-text;
+                        color: Theme.text-muted;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-size-small;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: MusicState.duration-text;
+                        color: Theme.text-muted;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-size-small;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Transport {
+                    icon: @image-url("icons/skip-prev.svg");
+                    enabled: MusicState.has-bot;
+                    tip: "Previous song";
+                    clicked => {
+                        MusicState.transport(3);
+                    }
+                }
+                Transport {
+                    width: 40px;
+                    height: 40px;
+                    icon-size: 18px;
+                    icon: MusicState.status == 2 ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                    enabled: MusicState.has-bot;
+                    tip: MusicState.status == 2 ? "Pause" : MusicState.status == 3 ? "Resume" : "Play the queue";
+                    clicked => {
+                        MusicState.transport(0);
+                    }
+                }
+                Transport {
+                    icon: @image-url("icons/stop.svg");
+                    enabled: MusicState.has-bot && MusicState.status != 0;
+                    tip: "Stop";
+                    clicked => {
+                        MusicState.transport(1);
+                    }
+                }
+                Transport {
+                    icon: @image-url("icons/skip-next.svg");
+                    enabled: MusicState.has-bot;
+                    tip: "Next song";
+                    clicked => {
+                        MusicState.transport(2);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    icon: @image-url("icons/shuffle.svg");
+                    enabled: MusicState.has-bot && MusicState.queue.length > 1;
+                    tip: "Shuffle the songs after the current one";
+                    clicked => {
+                        MusicState.transport(4);
+                    }
+                }
+                AeroButton {
+                    icon: MusicState.repeat == 2 ? @image-url("icons/repeat-one.svg") : @image-url("icons/repeat.svg");
+                    active: MusicState.repeat != 0;
+                    enabled: MusicState.has-bot;
+                    tip: MusicState.repeat == 0 ? "Repeat: off (click to repeat the queue)" : MusicState.repeat == 1 ? "Repeat: whole queue (click to repeat one song)" : "Repeat: this song (click to turn off)";
+                    clicked => {
+                        MusicState.transport(5);
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        source: MusicState.volume == 0 ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
+                        colorize: Theme.text-secondary;
+                    }
+                }
+                AeroSlider {
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: 100;
+                    step: 5;
+                    value <=> MusicState.volume;
+                    enabled: MusicState.has-bot;
+                    tip: "Bot volume for everyone (" + round(MusicState.volume) + "%)";
+                    released(v) => {
+                        MusicState.set-volume(round(v));
+                    }
+                }
+                Text {
+                    width: 34px;
+                    text: round(MusicState.volume) + "%";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+            if MusicState.bot-notice != "": Text {
+                text: MusicState.bot-notice;
+                color: Theme.text-warn;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component NameDialog inherits ModalBackdrop {
+    dismiss => {
+        MusicState.prompt-kind = 0;
+    }
+    DialogFrame {
+        title: MusicState.prompt-kind == 3 ? "Rename playlist" : MusicState.prompt-kind == 2 ? "Save queue as playlist" : "New playlist";
+        icon: @image-url("icons/list.svg");
+        width: 380px;
+        height: 132px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            MusicState.prompt-kind = 0;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            AeroLineEdit {
+                init => {
+                    self.focus-input();
+                    self.select-all();
+                }
+                placeholder: "Playlist name";
+                text <=> MusicState.prompt-text;
+                accepted => {
+                    MusicState.prompt-accept();
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        MusicState.prompt-kind = 0;
+                    }
+                }
+                AeroButton {
+                    primary: true;
+                    text: MusicState.prompt-kind == 3 ? "Rename" : MusicState.prompt-kind == 2 ? "Save" : "Create";
+                    enabled: MusicState.prompt-text != "";
+                    clicked => {
+                        MusicState.prompt-accept();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ConfirmDialog inherits ModalBackdrop {
+    dismiss => {
+        MusicState.confirm-open = false;
+    }
+    DialogFrame {
+        title: "Delete playlist";
+        icon: @image-url("icons/trash.svg");
+        width: 400px;
+        height: 140px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            MusicState.confirm-open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            Text {
+                text: MusicState.confirm-text;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        MusicState.confirm-open = false;
+                    }
+                }
+                AeroButton {
+                    danger: true;
+                    active: true;
+                    text: "Delete";
+                    clicked => {
+                        MusicState.confirm-accept();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PlaylistPicker inherits ModalBackdrop {
+    dismiss => {
+        MusicState.picker-open = false;
+    }
+    DialogFrame {
+        title: "Add to playlist";
+        icon: @image-url("icons/list.svg");
+        width: 360px;
+        height: min(parent.height - 40px, 360px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            MusicState.picker-open = false;
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Muted {
+                text: MusicState.picker-song;
+                overflow: elide;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.input;
+                border-width: 1px;
+                border-color: Theme.border-inset;
+                if MusicState.playlists.length == 0: Muted {
+                    text: "No playlists yet: create one below.";
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ScrollView {
+                    VerticalLayout {
+                        padding: 3px;
+                        alignment: start;
+                        for p in MusicState.playlists: Rectangle {
+                            height: 26px;
+                            background: pick-ta.has-hover ? Theme.row-hover-accent : transparent;
+                            pick-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    MusicState.pick-playlist(p.id);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Text {
+                                    text: p.name;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: p.detail;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-small;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    text: "New playlist…";
+                    icon: @image-url("icons/plus.svg");
+                    tip: "Create a playlist with this song in it";
+                    clicked => {
+                        MusicState.pick-playlist(-1);
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Cancel";
+                    clicked => {
+                        MusicState.picker-open = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MusicWindow inherits Window {
+    title: "Music - " + MusicState.subtitle + " - Mumina";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: true;
+    min-width: 720px;
+    min-height: 460px;
+    preferred-width: 980px;
+    preferred-height: 660px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if MusicState.prompt-kind != 0 {
+                    MusicState.prompt-kind = 0;
+                    return accept;
+                }
+                if MusicState.confirm-open {
+                    MusicState.confirm-open = false;
+                    return accept;
+                }
+                if MusicState.picker-open {
+                    MusicState.picker-open = false;
+                    return accept;
+                }
+            }
+            if e.modifiers.control && (e.text == "l" || e.text == "L") {
+                addbar.focus-add();
+                return accept;
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if MusicState.prompt-kind != 0 || MusicState.confirm-open || MusicState.picker-open {
+                return reject;
+            }
+            if e.text == " " && MusicState.has-bot {
+                MusicState.transport(0);
+                return accept;
+            }
+            reject
+        }
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("icons/carbon.svg");
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+        }
+
+        Rectangle {
+            border-width: MusicState.maximized ? 0px : 1px;
+            border-color: MusicState.focused ? #3a3a3a : #222222;
+            VerticalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                padding: MusicState.maximized ? 0px : 1px;
+                WindowTitleBar {
+                    icon: @image-url("icons/music.svg");
+                    title: "Music";
+                    subtitle: MusicState.subtitle;
+                    focused: MusicState.focused;
+                    maximized: MusicState.maximized;
+                    drag => {
+                        MusicState.drag-window();
+                    }
+                    minimize => {
+                        MusicState.minimize();
+                    }
+                    toggle-maximize => {
+                        MusicState.toggle-maximize();
+                    }
+                    close => {
+                        MusicState.close-window();
+                    }
+                }
+                addbar := AddBar { }
+                if MusicState.error != "": Banner {
+                    text: MusicState.error;
+                    tone: Theme.text-danger;
+                    close => {
+                        MusicState.error = "";
+                    }
+                }
+                if MusicState.notice != "": Banner {
+                    text: MusicState.notice;
+                    tone: Theme.text-accent;
+                    close => {
+                        MusicState.notice = "";
+                    }
+                }
+                if !MusicState.has-bot: Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.glass-chat;
+                    Muted {
+                        x: 40px;
+                        width: parent.width - 80px;
+                        text: MusicState.empty-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                if MusicState.has-bot: HorizontalLayout {
+                    vertical-stretch: 1;
+                    NowPlayingPane {
+                        width: 280px;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.toolbar;
+                            border-width: 1px;
+                            border-color: Theme.border-dark;
+                            HorizontalLayout {
+                                padding: 5px;
+                                padding-left: 8px;
+                                SegmentedButtons {
+                                    options: MusicState.tab-labels;
+                                    current-index <=> MusicState.tab;
+                                    selected => {
+                                        MusicState.tab-changed();
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.glass-chat;
+                            border-width: 1px;
+                            border-color: Theme.border-dark;
+                            if MusicState.tab == 0: QueuePane { }
+                            if MusicState.tab == 1: HistoryPane { }
+                            if MusicState.tab == 2: LibraryPane { }
+                            if MusicState.tab == 3: PlaylistsPane { }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 22px;
+                    background: Theme.statusbar;
+                    border-width: 1px;
+                    border-color: Theme.border-dark;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: MusicState.busy ? "Working…" : MusicState.bot-channel;
+                            color: MusicState.busy ? Theme.text-accent : Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: "Space play/pause · Ctrl+L add · double-click a song to play it";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        if MusicState.prompt-kind != 0: NameDialog { }
+        if MusicState.confirm-open: ConfirmDialog { }
+        if MusicState.picker-open: PlaylistPicker { }
+
+        if !MusicState.maximized: ResizeEdges {
+            start-resize(d) => {
+                MusicState.start-resize(d);
+            }
+        }
+    }
+
+    TooltipLayer {
+        window-width: root.width;
+        window-height: root.height;
+    }
+}

@@ -37,7 +37,7 @@ impl AsyncMusicCache {
         &self.tmp_dir
     }
 
-    async fn run<F, T>(&self, f: F) -> Result<T, BotError>
+    pub(super) async fn run<F, T>(&self, f: F) -> Result<T, BotError>
     where
         F: FnOnce(&MusicCache) -> Result<T, BotError> + Send + 'static,
         T: Send + 'static,

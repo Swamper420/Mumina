@@ -1,0 +1,150 @@
+// View model of the music player: the now-playing bar in the main window's sidebar (`MusicBar`)
+// and the Music window (`MusicState`), both filled from `src/music/`.
+
+/// One song in a queue, history, library or playlist list.
+export struct MusicRow {
+    // Queue index, history id, library id or playlist item id (depends on the list).
+    id: int,
+    // Cover art key.
+    key: string,
+    title: string,
+    artist: string,
+    // Second line ("Queued by Alice", "Played 5 min ago by Bob", "12 plays · 4.1 MiB").
+    sub: string,
+    duration: string,
+    url: string,
+    thumb: image,
+    has-thumb: bool,
+    // The bot has cover art for it.
+    art: bool,
+    cached: bool,
+    // The current song (queue only).
+    current: bool,
+}
+
+/// A saved playlist.
+export struct MusicPlaylistRow {
+    id: int,
+    name: string,
+    detail: string,
+}
+
+/// The sidebar's now-playing bar (main window).
+export global MusicBar {
+    in property <bool> visible;
+    in property <string> bot-name;
+    in property <string> title;
+    in property <string> artist;
+    in property <image> art;
+    in property <bool> has-art;
+    // 0 stopped, 1 loading, 2 playing, 3 paused.
+    in property <int> status;
+    in property <float> progress;
+    in property <string> time-text;
+    in property <int> queue-count;
+    callback open();
+    callback play-pause();
+    callback next();
+    callback previous();
+}
+
+export global MusicState {
+    // Window chrome.
+    in-out property <bool> focused: true;
+    in-out property <bool> maximized;
+    in property <string> subtitle;
+
+    // Music bots with a player, and the one shown.
+    in property <[string]> bots;
+    in-out property <int> bot-index;
+    in property <bool> has-bot;
+    in property <string> empty-text;
+    in property <string> bot-channel;
+
+    // Now playing.
+    in property <bool> has-current;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> requested-by;
+    in property <string> url;
+    in property <image> art;
+    in property <bool> has-art;
+    // 0 stopped, 1 loading, 2 playing, 3 paused.
+    in property <int> status;
+    // Two-way bound to the seek slider; Rust holds updates while the user drags it.
+    in-out property <float> position-ms;
+    in property <float> duration-ms;
+    in property <string> position-text;
+    in property <string> duration-text;
+    in-out property <float> volume;
+    // 0 off, 1 all, 2 one.
+    in property <int> repeat;
+    in property <string> bot-notice;
+
+    // Lists. Tabs: 0 queue, 1 history, 2 library, 3 playlists.
+    in-out property <int> tab;
+    in property <[string]> tab-labels;
+    in property <[MusicRow]> queue;
+    in property <int> queue-current: -1;
+    in property <[MusicRow]> history;
+    in property <bool> history-more;
+    in property <[MusicRow]> library;
+    in property <bool> library-more;
+    in-out property <string> library-query;
+    in property <[string]> sort-options;
+    in-out property <int> library-sort;
+    in property <[MusicPlaylistRow]> playlists;
+    in-out property <int> playlist-id: -1;
+    in property <[MusicRow]> playlist-items;
+    in property <string> playlist-title;
+    in property <string> playlist-detail;
+    in property <bool> list-loading;
+
+    // Add box and status.
+    in-out property <string> add-text;
+    in property <bool> busy;
+    in-out property <string> error;
+    in-out property <string> notice;
+    in property <string> summary;
+
+    // Dialogs. Prompt kinds: 0 closed, 1 new playlist, 2 save queue as playlist, 3 rename.
+    in-out property <int> prompt-kind;
+    in-out property <string> prompt-text;
+    in-out property <bool> confirm-open;
+    in property <string> confirm-text;
+    // "Add to playlist" picker for one song.
+    in-out property <bool> picker-open;
+    in property <string> picker-song;
+
+    // Window chrome callbacks.
+    callback drag-window();
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+    callback start-resize(int);
+
+    callback select-bot(int);
+    // 0 play/pause, 1 stop, 2 next, 3 previous, 4 shuffle, 5 cycle repeat, 6 clear queue.
+    callback transport(int);
+    callback seek(float);
+    callback seek-preview(float);
+    callback set-volume(int);
+    // Placement: 0 end of queue, 1 next, 2 now.
+    callback add(int);
+    callback tab-changed();
+    // Row actions: 0 play now, 1 add to queue, 2 play next, 3 remove, 4 move up, 5 move down,
+    // 6 add to playlist.
+    callback row-action(int, int, int);
+    callback open-link(string);
+    callback copy-link(string);
+    callback want-thumb(string);
+    callback load-more();
+    callback library-changed();
+    callback select-playlist(int);
+    // 0 add all to queue, 1 play all now, 2 rename, 3 delete, 4 new playlist, 5 save queue.
+    callback playlist-action(int);
+    callback prompt-accept();
+    callback confirm-accept();
+    callback pick-playlist(int);
+    callback refresh();
+}

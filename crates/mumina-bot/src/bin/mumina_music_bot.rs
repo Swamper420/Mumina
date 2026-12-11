@@ -83,6 +83,9 @@ struct Cli {
     /// Keep playing even when all human listeners leave the voice channel.
     #[arg(long)]
     no_autostop: bool,
+    /// Do not post a chat message when a song starts (the desktop player bar still shows it).
+    #[arg(long)]
+    no_chat_announce: bool,
     /// Message posted after joining the channel.
     #[arg(long)]
     greeting: Option<String>,
@@ -155,6 +158,7 @@ async fn main() -> ExitCode {
                 thumbnails: !cli.no_thumbnails,
                 normalize_loudness: !cli.no_normalize,
                 autostop_when_empty: !cli.no_autostop,
+                announce_tracks: !cli.no_chat_announce,
             },
             cache,
             ytdlp,

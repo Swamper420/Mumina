@@ -62,7 +62,7 @@ pub struct MusicCache {
     thumbs_dir: PathBuf,
     tmp_dir: PathBuf,
     max_cache_bytes: Option<u64>,
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
 impl MusicCache {
@@ -118,6 +118,7 @@ impl MusicCache {
         .map_err(sqlite_err)?;
 
         migrate_tracks_columns(&conn)?;
+        crate::music::library::create_library_tables(&conn)?;
 
         Ok(Self {
             root_dir: root_dir.to_path_buf(),
@@ -448,7 +449,7 @@ impl MusicCache {
         Ok(())
     }
 
-    fn row_to_track(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedTrack> {
+    pub(super) fn row_to_track(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedTrack> {
         let file_name: String = row.get(6)?;
         let thumb_file: Option<String> = row.get(9)?;
         let thumb_path = thumb_file
@@ -475,7 +476,10 @@ impl MusicCache {
         })
     }
 
-    fn verify_or_prune(&self, track: Option<CachedTrack>) -> Result<Option<CachedTrack>, BotError> {
+    pub(super) fn verify_or_prune(
+        &self,
+        track: Option<CachedTrack>,
+    ) -> Result<Option<CachedTrack>, BotError> {
         let Some(track) = track else {
             return Ok(None);
         };
@@ -569,11 +573,11 @@ fn migrate_tracks_columns(conn: &Connection) -> Result<(), BotError> {
     Ok(())
 }
 
-fn sqlite_err(err: rusqlite::Error) -> BotError {
+pub(super) fn sqlite_err(err: rusqlite::Error) -> BotError {
     BotError::Audio(format!("music cache database error: {err}"))
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
