@@ -166,4 +166,38 @@ export global FilesState {
     callback minimize();
     callback toggle-maximize();
     callback close-window();
+    // A page of the main window (`back`, `detach`) or its own window (`attach`).
+    callback back();
+    callback detach();
+    callback attach();
+
+    // Esc / mouse back: close the top-most dialog, viewer or player, then the selection; false
+    // when nothing was open.
+    public function escape() -> bool {
+        if self.rename-open {
+            self.rename-open = false;
+            return true;
+        }
+        if self.confirm-open {
+            self.confirm-open = false;
+            return true;
+        }
+        if self.limits-open {
+            self.limits-open = false;
+            return true;
+        }
+        if self.viewer-open {
+            self.viewer-close();
+            return true;
+        }
+        if self.player-open {
+            self.player-close();
+            return true;
+        }
+        if self.has-selection {
+            self.select("");
+            return true;
+        }
+        false
+    }
 }

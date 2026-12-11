@@ -25,6 +25,7 @@ use mumina_bot::music::{AsyncMusicCache, MusicBotCore, MusicEngineConfig};
 use mumina_bot::{Bot, BotConfig, BotEvent, ChatMessageDto, SessionId};
 use mumina_client_core::{
     BotPanels, ClientEngine, ClientError, ClientSession, ConnectParams, SessionEvent,
+    TransferObserver,
 };
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
@@ -802,6 +803,10 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     assert!(idle.queue.is_empty());
     assert_eq!(idle.volume_pct, 50);
     assert_eq!(idle.command_prefix, "!");
+    assert!(
+        idle.song_files,
+        "the bot offers its saved songs for download"
+    );
 
     // A link starts playing at once when the bot is idle.
     let reply = done_text(
@@ -961,6 +966,39 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
         }
         other => panic!("expected library, got {other:?}"),
     };
+
+    // A saved song downloads in pieces, byte for byte.
+    let copy_path = bot_dir.join("alpha-copy");
+    let progress = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&progress);
+    let observer = TransferObserver {
+        on_progress: Some(Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..TransferObserver::default()
+    };
+    let copy = panels
+        .download_song_file(bot_id, &alpha.key, &copy_path, &observer)
+        .await
+        .expect("download the saved song");
+    let original = stereo_tone_wav(440.0, 0.0, 5.0);
+    assert_eq!(copy.file_name, "Alpha Artist - Alpha Track.wav");
+    assert_eq!(copy.byte_len, original.len() as u64);
+    assert!(
+        std::fs::read(&copy_path).expect("read the copy") == original,
+        "the copy matches the bot's file"
+    );
+    assert!(
+        progress.load(Ordering::SeqCst) >= 2,
+        "a song larger than one chunk reports progress per chunk"
+    );
+    let missing = panels
+        .download_song_file(bot_id, "youtube:notsaved000", &copy_path, &observer)
+        .await;
+    assert!(
+        matches!(&missing, Err(ClientError::BotPanel(msg)) if msg.contains("not saved")),
+        "{missing:?}"
+    );
 
     // Clear, then play the saved playlist and a library song "now".
     done_text(ask(&panels, bot_id, MusicRequest::ClearQueue).await);

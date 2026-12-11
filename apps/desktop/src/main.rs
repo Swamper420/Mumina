@@ -26,6 +26,7 @@ mod logging;
 mod media;
 mod music;
 mod notify;
+mod pages;
 mod pixels;
 mod settings_map;
 mod settings_ui;

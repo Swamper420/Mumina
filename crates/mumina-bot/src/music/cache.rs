@@ -53,6 +53,8 @@ pub struct NewCachedTrack {
 pub struct CacheStats {
     pub track_count: u64,
     pub total_bytes: u64,
+    /// The configured size limit (`--max-cache-mb`), if any.
+    pub limit_bytes: Option<u64>,
 }
 
 /// SQLite-indexed local song store.
@@ -422,6 +424,7 @@ impl MusicCache {
                     Ok(CacheStats {
                         track_count: r.get::<_, i64>(0)?.max(0) as u64,
                         total_bytes: r.get::<_, i64>(1)?.max(0) as u64,
+                        limit_bytes: self.max_cache_bytes,
                     })
                 },
             )

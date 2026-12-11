@@ -30,6 +30,7 @@ long-lived bidirectional stream of CBOR `BotPanelFrame`s (`mumina-protocol::bot_
 The music bot (`mumina-music-bot`) publishes a `MusicPanel`:
 - status, current song, position and volume;
 - repeat mode, up to 500 queued songs, the queue's total length and the library size;
+- the cache's byte size and size limit, and `song_files` (the bot hands out saved song files);
 - a transient notice and the chat command prefix.
 
 It answers `MusicRequest`s for:
@@ -39,7 +40,9 @@ It answers `MusicRequest`s for:
   or now);
 - history and library pages (library search and sort);
 - playlist create, save-queue, rename, delete, add and remove;
-- cover thumbnails (JPEG as a CBOR byte string, scaled down to the requested size).
+- cover thumbnails (JPEG as a CBOR byte string, scaled down to the requested size);
+- saved song files, read in `MAX_SONG_CHUNK` (512 KiB) pieces with `SongFile { key, offset,
+  max_len }` so listeners can keep a copy (`ClientController::save_bot_song_to_downloads`).
 
 Panel requests run through the same handlers as chat commands, so both stay consistent, and
 their reply text becomes the response instead of a chat message. Playback announcements still go
@@ -61,6 +64,11 @@ On the desktop, `ClientController::bot_panels()` / `bot_panel_request()` drive:
 - The server must be updated for bot panels. On older servers the stream is reset and the client
   reports `BotPanelsStatus::Unsupported`. Chat commands keep working everywhere.
 - Any client in the server can control any music bot, the same trust model as its chat commands.
+- The server decodes frames with the typed enums, so a new `MusicRequest` variant needs a server
+  that knows it. New capabilities are therefore announced with `#[serde(default)]` panel fields
+  (`library_bytes`, `library_limit_bytes`, `song_files`): an older server drops unknown fields when
+  it relays the panel, and an older bot never sets them, so clients only offer song downloads
+  when the bot and the server both support them.
 - A panel is at most a few hundred KiB (500 queue entries). Thumbnails are fetched on demand and
   cached by the client, so panels stay small.
 - Third-party Rust bots can publish panels via `Bot::publish_panel` / `respond_panel` and

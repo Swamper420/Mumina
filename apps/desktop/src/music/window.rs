@@ -1,4 +1,5 @@
-//! The Music window: now playing, queue, history, the bot's cached library and saved playlists.
+//! The music player (a page of the main window, or its own window once detached): now playing,
+//! queue, history, the bot's cached library and saved playlists.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,8 +15,13 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use super::download;
+use super::selection::Selection;
 use super::{ART_PX, ROW_PX, rows, thumb};
+
+mod actions;
 use crate::app::App;
+use crate::pages::{self, Host};
 use crate::{MusicPlaylistRow, MusicRow, MusicState, MusicWindow};
 
 /// Songs per history or library page.
@@ -24,11 +30,19 @@ const PAGE: u16 = 100;
 const SEEK_HOLD: Duration = Duration::from_millis(1500);
 /// Wait this long after the last keystroke before searching the library.
 const SEARCH_DELAY: Duration = Duration::from_millis(250);
+/// How long an action's result stays in the status bar.
+const STATUS_TTL: Duration = Duration::from_secs(6);
 
 const TAB_QUEUE: i32 = 0;
 const TAB_HISTORY: i32 = 1;
 const TAB_LIBRARY: i32 = 2;
 const TAB_PLAYLISTS: i32 = 3;
+
+// Lists as `SongRow.list` names them.
+const LIST_QUEUE: i32 = 0;
+const LIST_HISTORY: i32 = 1;
+const LIST_LIBRARY: i32 = 2;
+const LIST_ITEMS: i32 = 3;
 
 const SORTS: [(&str, MusicLibrarySort); 4] = [
     ("Recently played", MusicLibrarySort::Recent),
@@ -38,7 +52,7 @@ const SORTS: [(&str, MusicLibrarySort); 4] = [
 ];
 
 pub struct MusicWin {
-    win: MusicWindow,
+    host: Host<MusicWindow>,
     local: RefCell<WinLocal>,
     queue: Rc<VecModel<MusicRow>>,
     history: Rc<VecModel<MusicRow>>,
@@ -46,6 +60,7 @@ pub struct MusicWin {
     items: Rc<VecModel<MusicRow>>,
     playlists: Rc<VecModel<MusicPlaylistRow>>,
     search_timer: slint::Timer,
+    status_timer: slint::Timer,
 }
 
 #[derive(Default)]
@@ -69,10 +84,12 @@ struct WinLocal {
     seen_library: u32,
     seen_volume: Option<u8>,
     seek_hold: Option<Instant>,
-    /// Song the "Add to playlist" picker is for.
-    picker_source: Option<MusicSource>,
-    /// A new playlist created from the picker gets this song.
-    add_after_create: Option<MusicSource>,
+    /// Songs the "Add to playlist" picker is for.
+    picker_sources: Vec<MusicSource>,
+    /// A new playlist created from the picker gets these songs.
+    add_after_create: Vec<MusicSource>,
+    /// Picked rows of the shown list.
+    selection: Selection,
     busy: u32,
 }
 
@@ -81,23 +98,14 @@ const GEN_LIBRARY: usize = 1;
 const GEN_PLAYLISTS: usize = 2;
 const GEN_ITEMS: usize = 3;
 
-/// Show the Music window (creating it on first use), on `bot` if given.
+/// Show the music player (a page of the main window unless it was detached), on `bot` if given.
 pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
     let existing = app.music.win.borrow().clone();
     let ui = if let Some(ui) = existing {
-        let _ = ui.win.show();
-        ui.win.window().with_winit_window(|w| w.focus_window());
         ui
     } else {
-        let win = match MusicWindow::new() {
-            Ok(w) => w,
-            Err(e) => {
-                app.error(format!("Cannot open the Music window: {e}"));
-                return;
-            }
-        };
         let ui = Rc::new(MusicWin {
-            win,
+            host: Host::new(&app.ui),
             local: RefCell::new(WinLocal::default()),
             queue: Rc::new(VecModel::default()),
             history: Rc::new(VecModel::default()),
@@ -105,6 +113,7 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             items: Rc::new(VecModel::default()),
             playlists: Rc::new(VecModel::default()),
             search_timer: slint::Timer::default(),
+            status_timer: slint::Timer::default(),
         });
         {
             let ms = ui.state();
@@ -116,27 +125,92 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
             ms.set_sort_options(ModelRc::new(VecModel::from(sorts)));
         }
-        wire(app, &ui);
+        wire(app, &ui, &ui.host.main_state());
         *app.music.win.borrow_mut() = Some(Rc::clone(&ui));
-        let _ = ui.win.show();
         ui
     };
+    match ui.host.window() {
+        Some(own) => pages::focus(own),
+        None => pages::show(app, pages::MUSIC),
+    }
     if let Some(bot) = bot {
         ui.set_bot(app, Some(bot));
     }
     super::reload(app);
     super::render(app);
+    download::show(app);
 }
 
 pub fn close(app: &App) {
-    if let Some(ui) = app.music.win.borrow_mut().take() {
+    let ui = app.music.win.borrow_mut().take();
+    if let Some(ui) = ui {
         ui.search_timer.stop();
-        let _ = ui.win.hide();
+        ui.status_timer.stop();
+        if let Some(own) = ui.host.window() {
+            let _ = own.hide();
+        }
     }
+    pages::hide(app, pages::MUSIC);
+}
+
+/// Move the player into its own window.
+fn detach(app: &Rc<App>, ui: &Rc<MusicWin>) {
+    let (own, created) = match ui.host.own_or_create(MusicWindow::new) {
+        Ok(own) => own,
+        Err(e) => {
+            ui.show_error(&format!("Cannot open the Music window: {e}"));
+            return;
+        }
+    };
+    if created {
+        wire(app, ui, &own.global::<MusicState>());
+        wire_window(app, ui, own);
+    }
+    pages::copy_music_state(&ui.host.main_state(), &own.global::<MusicState>());
+    ui.host.set_detached(true);
+    pages::hide(app, pages::MUSIC);
+    pages::focus(own);
+}
+
+/// Put the detached player back into the main window.
+fn attach(app: &Rc<App>, ui: &Rc<MusicWin>) {
+    let Some(own) = ui.host.window() else {
+        return;
+    };
+    pages::copy_music_state(&own.global::<MusicState>(), &ui.host.main_state());
+    let _ = own.hide();
+    ui.host.set_detached(false);
+    pages::show(app, pages::MUSIC);
 }
 
 fn win(app: &App) -> Option<Rc<MusicWin>> {
     app.music.win.borrow().clone()
+}
+
+/// Song download progress for the status bar (`None` when nothing downloads).
+pub fn show_download(app: &App, view: Option<(f32, String)>) {
+    let Some(ui) = win(app) else {
+        return;
+    };
+    let ms = ui.state();
+    ms.set_downloading(view.is_some());
+    let (progress, text) = view.unwrap_or_default();
+    ms.set_download_progress(progress);
+    ms.set_download_text(text.into());
+}
+
+/// A short-lived result in the status bar.
+pub fn show_status(app: &App, message: &str) {
+    if let Some(ui) = win(app) {
+        ui.show_status(message);
+    }
+}
+
+pub fn show_error(app: &App, message: &str) {
+    match win(app) {
+        Some(ui) => ui.show_error(message),
+        None => app.error(message.to_string()),
+    }
 }
 
 /// The shown bot plays something (the timer moves its seek bar).
@@ -223,6 +297,8 @@ pub fn render(app: &Rc<App>) {
         ms.set_has_current(false);
         ms.set_subtitle("".into());
         ms.set_empty_text(empty_text(app, status.as_ref()).into());
+        ms.set_cache_text("".into());
+        ms.set_can_download(false);
         ui.queue.set_vec(Vec::new());
         ms.set_tab_labels(tab_labels(None));
         return;
@@ -345,7 +421,7 @@ pub fn on_thumb(app: &Rc<App>, id: &str) {
 
 impl MusicWin {
     fn state(&self) -> MusicState<'_> {
-        self.win.global::<MusicState>()
+        self.host.state::<MusicState>()
     }
 
     fn bot(&self) -> Option<u16> {
@@ -395,6 +471,14 @@ impl MusicWin {
             MusicRepeat::One => 2,
         });
         ms.set_bot_notice(music.notice.clone().unwrap_or_default().into());
+        ms.set_can_download(music.song_files);
+        let (cache, cache_tip) = rows::cache_text(
+            music.library_count,
+            music.library_bytes,
+            music.library_limit_bytes,
+        );
+        ms.set_cache_text(cache.into());
+        ms.set_cache_tip(cache_tip.into());
         if self.local.borrow().seen_volume != Some(music.volume_pct) {
             self.local.borrow_mut().seen_volume = Some(music.volume_pct);
             ms.set_volume(f32::from(music.volume_pct));
@@ -404,6 +488,7 @@ impl MusicWin {
             .as_ref()
             .filter(|_| music.status != MusicStatus::Stopped);
         ms.set_has_current(current.is_some());
+        ms.set_current_cached(current.is_some_and(|t| t.cached));
         let Some(track) = current else {
             ms.set_title("".into());
             ms.set_artist("".into());
@@ -442,7 +527,7 @@ impl MusicWin {
 
     fn render_queue(&self, app: &Rc<App>, music: &MusicPanel) {
         let ms = self.state();
-        let rows = self.with_thumbs(app, rows::queue_rows(music));
+        let rows = self.prepare(app, LIST_QUEUE, rows::queue_rows(music));
         sync(&self.queue, rows);
         ms.set_queue_current(
             music
@@ -593,7 +678,7 @@ impl MusicWin {
                                 (l.history.len() as u64) < u64::from(l.history_total),
                             )
                         };
-                        sync(&ui.history, ui.with_thumbs(app, rows));
+                        sync(&ui.history, ui.prepare(app, LIST_HISTORY, rows));
                         ui.state().set_history_more(has_more);
                     }
                     Ok(_) => ui.show_error("The bot gave an unexpected answer."),
@@ -654,15 +739,22 @@ impl MusicWin {
                             l.library_bytes = total_bytes;
                             l.loaded[1] = true;
                         }
-                        let (rows, has_more) = {
+                        let (rows, has_more, summary) = {
                             let l = ui.local.borrow();
                             (
                                 rows::library_rows(&l.library),
                                 (l.library.len() as u64) < u64::from(l.library_total),
+                                rows::library_summary(
+                                    l.library.len(),
+                                    l.library_total,
+                                    l.library_bytes,
+                                    !ui.state().get_library_query().trim().is_empty(),
+                                ),
                             )
                         };
-                        sync(&ui.library, ui.with_thumbs(app, rows));
+                        sync(&ui.library, ui.prepare(app, LIST_LIBRARY, rows));
                         ui.state().set_library_more(has_more);
+                        ui.state().set_library_summary(summary.into());
                     }
                     Ok(_) => ui.show_error("The bot gave an unexpected answer."),
                     Err(e) => ui.show_error(&e),
@@ -746,7 +838,7 @@ impl MusicWin {
                 }
                 match res {
                     Ok(BotPanelResponse::Music(MusicResponse::PlaylistItems { items, .. })) => {
-                        let rows = ui.with_thumbs(app, rows::playlist_item_rows(&items));
+                        let rows = ui.prepare(app, LIST_ITEMS, rows::playlist_item_rows(&items));
                         sync(&ui.items, rows);
                         ui.local.borrow_mut().items = items;
                     }
@@ -758,15 +850,26 @@ impl MusicWin {
     }
 
     fn show_error(&self, message: &str) {
-        let ms = self.state();
-        ms.set_notice("".into());
-        ms.set_error(message.into());
+        self.state().set_error(message.into());
     }
 
-    fn show_notice(&self, message: &str) {
+    /// An action's result: shown in the status bar for a few seconds, never as a banner.
+    fn show_status(&self, message: &str) {
         let ms = self.state();
         ms.set_error("".into());
-        ms.set_notice(message.into());
+        ms.set_status_text(message.into());
+        // Clear it in whichever window shows the player by then.
+        let main = self.host.main_weak();
+        let own = self.host.own().map(ComponentHandle::as_weak);
+        self.status_timer
+            .start(slint::TimerMode::SingleShot, STATUS_TTL, move || {
+                if let Some(main) = main.upgrade() {
+                    main.global::<MusicState>().set_status_text("".into());
+                }
+                if let Some(own) = own.as_ref().and_then(slint::Weak::upgrade) {
+                    own.global::<MusicState>().set_status_text("".into());
+                }
+            });
     }
 
     fn set_busy(&self, delta: i32) {
@@ -798,7 +901,7 @@ impl MusicWin {
             match res {
                 Ok(BotPanelResponse::Done { message }) => {
                     if let Some(m) = message {
-                        ui.show_notice(&m);
+                        ui.show_status(&m);
                     }
                     after(&ui, app);
                 }
@@ -858,146 +961,6 @@ impl MusicWin {
         );
     }
 
-    fn row_action(self: &Rc<Self>, app: &Rc<App>, list: i32, id: i32, action: i32) {
-        let source = match list {
-            0 => match u32::try_from(id) {
-                Ok(index) => MusicSource::Queue { index },
-                Err(_) => return,
-            },
-            1 => MusicSource::History {
-                entry_id: i64::from(id),
-            },
-            2 => MusicSource::Library {
-                track_id: i64::from(id),
-            },
-            3 => MusicSource::PlaylistItem {
-                playlist_id: i64::from(self.state().get_playlist_id()),
-                item_id: i64::from(id),
-            },
-            _ => return,
-        };
-        let index = u32::try_from(id).unwrap_or(0);
-        let request = match (list, action) {
-            (0, 0) => MusicRequest::PlayQueued { index },
-            (0, 3) => MusicRequest::RemoveQueued { index },
-            (0, 4) if index > 0 => MusicRequest::MoveQueued {
-                from: index,
-                to: index - 1,
-            },
-            (0, 5) => MusicRequest::MoveQueued {
-                from: index,
-                to: index + 1,
-            },
-            (3, 3) => MusicRequest::RemoveFromPlaylist {
-                playlist_id: i64::from(self.state().get_playlist_id()),
-                item_id: i64::from(id),
-            },
-            (_, 6) => {
-                self.open_picker(app, source);
-                return;
-            }
-            (_, 0..=2) => MusicRequest::Enqueue {
-                source,
-                placement: match action {
-                    0 => MusicPlacement::Now,
-                    2 => MusicPlacement::Next,
-                    _ => MusicPlacement::End,
-                },
-            },
-            _ => return,
-        };
-        let playlist_edit = list == 3 && action == 3;
-        self.act(app, request, move |ui, app| {
-            if playlist_edit {
-                ui.load_playlists(app);
-            }
-        });
-    }
-
-    fn open_picker(self: &Rc<Self>, app: &Rc<App>, source: MusicSource) {
-        let title = self.song_title(app, &source).unwrap_or_default();
-        self.local.borrow_mut().picker_source = Some(source);
-        let ms = self.state();
-        ms.set_picker_song(title.into());
-        ms.set_picker_open(true);
-        if !self.local.borrow().loaded[2] {
-            self.load_playlists(app);
-        }
-    }
-
-    fn song_title(&self, app: &App, source: &MusicSource) -> Option<String> {
-        let l = self.local.borrow();
-        match source {
-            MusicSource::Queue { index } => {
-                let panel = self.panel(app)?;
-                panel.queue.get(*index as usize).map(|t| t.title.clone())
-            }
-            MusicSource::History { entry_id } => l
-                .history
-                .iter()
-                .find(|e| e.id == *entry_id)
-                .map(|e| e.track.title.clone()),
-            MusicSource::Library { track_id } => l
-                .library
-                .iter()
-                .find(|e| e.id == *track_id)
-                .map(|e| e.track.title.clone()),
-            MusicSource::PlaylistItem { item_id, .. } => l
-                .items
-                .iter()
-                .find(|i| i.id == *item_id)
-                .map(|i| i.track.title.clone()),
-            _ => None,
-        }
-    }
-
-    fn pick_playlist(self: &Rc<Self>, app: &Rc<App>, id: i32) {
-        let ms = self.state();
-        ms.set_picker_open(false);
-        let Some(source) = self.local.borrow_mut().picker_source.take() else {
-            return;
-        };
-        if id < 0 {
-            self.local.borrow_mut().add_after_create = Some(source);
-            ms.set_prompt_text("".into());
-            ms.set_prompt_kind(1);
-            return;
-        }
-        self.act(
-            app,
-            MusicRequest::AddToPlaylist {
-                playlist_id: i64::from(id),
-                source,
-            },
-            |ui, app| ui.load_playlists(app),
-        );
-    }
-
-    /// After "New playlist…" from the picker: add the song to the playlist just made.
-    fn finish_add_after_create(self: &Rc<Self>, app: &Rc<App>) {
-        let Some(source) = self.local.borrow_mut().add_after_create.take() else {
-            return;
-        };
-        let wanted = self.state().get_prompt_text().trim().to_lowercase();
-        let id = self
-            .local
-            .borrow()
-            .playlists
-            .iter()
-            .find(|p| p.name.to_lowercase() == wanted)
-            .map(|p| p.id);
-        if let Some(playlist_id) = id {
-            self.act(
-                app,
-                MusicRequest::AddToPlaylist {
-                    playlist_id,
-                    source,
-                },
-                |ui, app| ui.load_playlists(app),
-            );
-        }
-    }
-
     fn playlist_action(self: &Rc<Self>, app: &Rc<App>, action: i32) {
         let ms = self.state();
         let id = i64::from(ms.get_playlist_id());
@@ -1029,7 +992,7 @@ impl MusicWin {
                 ms.set_confirm_open(true);
             }
             4 | 5 => {
-                self.local.borrow_mut().add_after_create = None;
+                self.local.borrow_mut().add_after_create.clear();
                 ms.set_prompt_text("".into());
                 ms.set_prompt_kind(if action == 4 { 1 } else { 2 });
             }
@@ -1157,8 +1120,8 @@ fn placement_of(placement: i32) -> MusicPlacement {
     }
 }
 
-fn wire(app: &Rc<App>, ui: &Rc<MusicWin>) {
-    let ms = ui.state();
+/// Connect the callbacks of one window's copy of `MusicState`.
+fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     macro_rules! on {
         ($setter:ident, |$ui:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
             let w = Rc::downgrade(ui);
@@ -1193,7 +1156,29 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>) {
         ui.act(&app, MusicRequest::SetVolume { pct }, |_, _| {});
     });
     on!(on_add, |ui, app, placement| ui.add(&app, placement));
-    on!(on_tab_changed, |ui, app| ui.load_tab_if_needed(&app));
+    on!(on_tab_changed, |ui, app| {
+        ui.clear_selection();
+        ui.load_tab_if_needed(&app);
+    });
+    on!(on_row_click, |ui, app, list, id, ctrl, shift| {
+        let _ = &app;
+        ui.row_click(list, id, ctrl, shift);
+    });
+    on!(on_selection_action, |ui, app, action| ui
+        .selection_action(&app, action));
+    on!(on_select_all, |ui, app| {
+        let _ = &app;
+        ui.select_all();
+    });
+    on!(on_clear_selection, |ui, app| {
+        let _ = &app;
+        ui.clear_selection();
+    });
+    on!(on_download_current, |ui, app| ui.download_current(&app));
+    on!(on_cancel_download, |ui, app| {
+        let _ = &ui;
+        download::cancel(&app);
+    });
     on!(on_row_action, |ui, app, list, id, action| ui
         .row_action(&app, list, id, action));
     on!(on_open_link, |ui, app, url| {
@@ -1202,7 +1187,7 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>) {
     });
     on!(on_copy_link, |ui, app, url| {
         app.ui.invoke_copy_to_clipboard(url);
-        ui.show_notice("Link copied.");
+        ui.show_status("Link copied.");
     });
     on!(on_want_thumb, |ui, app, key| {
         if let Some(bot) = ui.bot() {
@@ -1244,36 +1229,45 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>) {
         close(&app);
         super::update_timer(&app);
     });
-
-    let w = Rc::downgrade(ui);
-    ms.on_drag_window(move || {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_move(&ui.win);
+    on!(on_back, |ui, app| {
+        let _ = &ui;
+        super::back(&app);
+    });
+    on!(on_detach, |ui, app| detach(&app, &ui));
+    on!(on_attach, |ui, app| attach(&app, &ui));
+    on!(on_drag_window, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_move(own);
         }
     });
-    let w = Rc::downgrade(ui);
-    ms.on_start_resize(move |dir| {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_resize(&ui.win, dir);
+    on!(on_start_resize, |ui, app, dir| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_resize(own, dir);
         }
     });
-    let w = Rc::downgrade(ui);
-    ms.on_minimize(move || {
-        if let Some(ui) = w.upgrade() {
-            ui.win.window().set_minimized(true);
+    on!(on_minimize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            own.window().set_minimized(true);
         }
     });
-    let w = Rc::downgrade(ui);
-    ms.on_toggle_maximize(move || {
-        if let Some(ui) = w.upgrade() {
-            let win = ui.win.window();
+    on!(on_toggle_maximize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            let win = own.window();
             let next = !win.is_maximized();
             win.set_maximized(next);
             ui.state().set_maximized(next);
         }
     });
+}
+
+/// Native window events of the player's own window.
+fn wire_window(app: &Rc<App>, ui: &Rc<MusicWin>, own: &MusicWindow) {
     let w = Rc::downgrade(ui);
-    ui.win.window().on_winit_window_event(move |window, event| {
+    own.window().on_winit_window_event(move |window, event| {
         if let Some(ui) = w.upgrade() {
             let ms = ui.state();
             match event {
@@ -1285,7 +1279,7 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>) {
         EventResult::Propagate
     });
     let a = Rc::downgrade(app);
-    ui.win.window().on_close_requested(move || {
+    own.window().on_close_requested(move || {
         if let Some(app) = a.upgrade() {
             close(&app);
             super::update_timer(&app);

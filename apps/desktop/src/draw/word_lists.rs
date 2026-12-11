@@ -6,7 +6,7 @@ use mumina_protocol::{
     DrawGameRequest, DrawWordListDraft, DrawWordListRequest, DrawWordListResponse,
     DrawWordListSummary, DrawWordListVersion, MAX_DRAW_LIST_WORDS,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ModelRc, SharedString, VecModel};
 
 use super::{DrawUi, view};
 use crate::DrawState;
@@ -34,7 +34,7 @@ fn label(list: &DrawWordListSummary) -> String {
 
 impl DrawUi {
     pub(super) fn configure(self: &Rc<Self>, app: &Rc<App>) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let word_list_id = match usize::try_from(ds.get_word_list_index()) {
             Ok(index) if index > 0 => self
                 .word_lists
@@ -62,7 +62,7 @@ impl DrawUi {
     }
 
     pub(super) fn render_word_list_selection(&self, selected: Option<u32>) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let lists = self.word_lists.borrow();
         let mut options = vec!["Built-in English".to_string()];
         options.extend(lists.catalog.iter().map(label));
@@ -90,7 +90,7 @@ impl DrawUi {
             generation,
             ..WordLists::default()
         });
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         ds.set_word_lists_open(false);
         ds.set_word_lists_busy(false);
         ds.set_word_lists_ready(false);
@@ -105,7 +105,7 @@ impl DrawUi {
 
     fn new_list(&self) {
         self.word_lists.borrow_mut().editing = None;
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         ds.set_word_list_editor(true);
         ds.set_word_list_existing(false);
         ds.set_word_list_confirm_remove(false);
@@ -116,7 +116,7 @@ impl DrawUi {
     }
 
     fn save_list(self: &Rc<Self>, app: &Rc<App>) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let input = ds.get_word_list_words();
         let words: Vec<String> = input
             .split([',', '\n'])
@@ -140,7 +140,7 @@ impl DrawUi {
     }
 
     fn word_list_request(self: &Rc<Self>, app: &Rc<App>, request: DrawWordListRequest) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         if ds.get_word_lists_busy() {
             return;
         }
@@ -157,7 +157,7 @@ impl DrawUi {
                 if ui.word_lists.borrow().generation != generation {
                     return;
                 }
-                let ds = ui.win.global::<DrawState>();
+                let ds = ui.state();
                 ds.set_word_lists_busy(false);
                 match result {
                     Ok(DrawWordListResponse::Catalog(catalog)) => {
@@ -197,8 +197,8 @@ impl DrawUi {
     }
 }
 
-pub(super) fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    let ds = ui.win.global::<DrawState>();
+/// Connect the word-list callbacks of one window's copy of `DrawState`.
+pub(super) fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
     let weak = Rc::downgrade(ui);
     let app_weak = Rc::downgrade(app);
     ds.on_refresh_word_lists(move || {

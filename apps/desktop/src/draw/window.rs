@@ -1,5 +1,6 @@
-//! Draw & Guess window lifecycle: create / join a game, build and wire the `DrawWindow`, leave,
-//! and post the chat invite once the server lists a game we just created.
+//! Draw & Guess lifecycle: create / join a game, show it (a page of the main window, or the
+//! `DrawWindow` once detached), leave, and post the chat invite once the server lists a game we
+//! just created.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use super::{DrawUi, Local, PALETTE, view};
 use crate::app::App;
 use crate::draw_input::{Input, OpQueue};
 use crate::draw_surface::DrawingSurface;
+use crate::pages::{self, Host};
 use crate::{DrawGameRow, DrawState, DrawWindow};
 
 /// Create or join the game of `channel` and show the window.
@@ -52,20 +54,13 @@ pub fn open_game(app: &Rc<App>, channel: u16) {
 fn show_window(app: &Rc<App>) {
     let existing = app.draw.borrow().clone();
     if let Some(ui) = existing {
-        let _ = ui.win.show();
+        show(app, &ui);
         ui.resync(app);
         return;
     }
-    let win = match DrawWindow::new() {
-        Ok(w) => w,
-        Err(e) => {
-            app.error(format!("Cannot open the game window: {e}"));
-            return;
-        }
-    };
     let ticker = slint::Timer::default();
     let ui = Rc::new(DrawUi {
-        win,
+        host: Host::new(&app.ui),
         local: RefCell::new(Local {
             surface: DrawingSurface::new(),
             turn_id: 0,
@@ -96,20 +91,69 @@ fn show_window(app: &Rc<App>) {
             }
         },
     );
-    wire(app, &ui);
-    super::word_lists::wire(app, &ui);
+    {
+        let ds = ui.host.main_state::<DrawState>();
+        wire(app, &ui, &ds);
+        super::word_lists::wire(app, &ui, &ds);
+    }
     *app.draw.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         on_snapshot(app, &snap);
     }
-    let _ = ui.win.show();
+    show(app, &ui);
     ui.resync(app);
     ui.refresh_word_lists(app);
 }
 
-fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    let ds = ui.win.global::<DrawState>();
-    view::set_options(&ds);
+/// Bring the game up where it lives: its own window, or the main window's page.
+fn show(app: &Rc<App>, ui: &DrawUi) {
+    match ui.host.window() {
+        Some(own) => pages::focus(own),
+        None => pages::show(app, pages::DRAW),
+    }
+}
+
+/// Leave the game page; the game goes on (Leave, or closing a detached game window, leaves it).
+pub fn back(app: &Rc<App>) {
+    pages::hide(app, pages::DRAW);
+}
+
+/// Move the game into its own window.
+fn detach(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let (own, created) = match ui.host.own_or_create(DrawWindow::new) {
+        Ok(own) => own,
+        Err(e) => {
+            ui.state()
+                .set_error(format!("Cannot open the game window: {e}").into());
+            return;
+        }
+    };
+    if created {
+        let ds = own.global::<DrawState>();
+        wire(app, ui, &ds);
+        super::word_lists::wire(app, ui, &ds);
+        wire_window(app, ui, own);
+    }
+    pages::copy_draw_state(&ui.host.main_state(), &own.global::<DrawState>());
+    ui.host.set_detached(true);
+    pages::hide(app, pages::DRAW);
+    pages::focus(own);
+}
+
+/// Put the detached game back into the main window.
+fn attach(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let Some(own) = ui.host.window() else {
+        return;
+    };
+    pages::copy_draw_state(&own.global::<DrawState>(), &ui.host.main_state());
+    let _ = own.hide();
+    ui.host.set_detached(false);
+    pages::show(app, pages::DRAW);
+}
+
+/// Connect the callbacks of one window's copy of `DrawState`.
+fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
+    view::set_options(ds);
     let palette: Vec<Color> = PALETTE
         .iter()
         .map(|c| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8))
@@ -154,7 +198,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     on!(on_leave, |ui, app| leave(&app, &ui));
     on!(on_close_window, |ui, app| leave(&app, &ui));
     on!(on_send_guess, |ui, app| {
-        let ds = ui.win.global::<DrawState>();
+        let ds = ui.state();
         let text = ds.get_guess().trim().to_string();
         if !text.is_empty() {
             ds.set_guess(SharedString::new());
@@ -162,7 +206,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
         }
     });
     on!(on_submit_words, |ui, app| {
-        let ds = ui.win.global::<DrawState>();
+        let ds = ui.state();
         let words: Vec<String> = ds
             .get_words_input()
             .split([',', '\n', ';'])
@@ -189,37 +233,47 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     on!(on_clear, |ui, app| if ui.can_draw() {
         ui.emit(&app, DrawOp::Clear);
     });
-    let w = Rc::downgrade(ui);
-    ds.on_drag_window(move || {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_move(&ui.win);
+    on!(on_back, |ui, app| {
+        let _ = &ui;
+        back(&app);
+    });
+    on!(on_detach, |ui, app| detach(&app, &ui));
+    on!(on_attach, |ui, app| attach(&app, &ui));
+    on!(on_drag_window, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_move(own);
         }
     });
-    let w = Rc::downgrade(ui);
-    ds.on_start_resize(move |dir| {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_resize(&ui.win, dir);
+    on!(on_start_resize, |ui, app, dir| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_resize(own, dir);
         }
     });
-    let w = Rc::downgrade(ui);
-    ds.on_minimize(move || {
-        if let Some(ui) = w.upgrade() {
-            ui.win.window().set_minimized(true);
+    on!(on_minimize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            own.window().set_minimized(true);
         }
     });
-    let w = Rc::downgrade(ui);
-    ds.on_toggle_maximize(move || {
-        if let Some(ui) = w.upgrade() {
-            let win = ui.win.window();
+    on!(on_toggle_maximize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            let win = own.window();
             let next = !win.is_maximized();
             win.set_maximized(next);
-            ui.win.global::<DrawState>().set_maximized(next);
+            ui.state().set_maximized(next);
         }
     });
+}
+
+/// Native window events of the game's own window.
+fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>, own: &DrawWindow) {
     let w = Rc::downgrade(ui);
-    ui.win.window().on_winit_window_event(move |window, event| {
+    own.window().on_winit_window_event(move |window, event| {
         if let Some(ui) = w.upgrade() {
-            let ds = ui.win.global::<DrawState>();
+            let ds = ui.state();
             match event {
                 WindowEvent::Focused(focused) => ds.set_focused(*focused),
                 WindowEvent::Resized(_) => ds.set_maximized(window.is_maximized()),
@@ -230,7 +284,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
     });
     let w = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
-    ui.win.window().on_close_requested(move || {
+    own.window().on_close_requested(move || {
         if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
             // Closing the game window leaves the game; the connection stays up.
             leave(&app, &ui);
@@ -240,7 +294,8 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>) {
 }
 
 fn leave(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    let _ = ui.win.hide();
+    ui.close();
+    pages::hide(app, pages::DRAW);
     app.draw.borrow_mut().take();
     let ctrl = app.ctrl();
     app.spawn(async move { ctrl.leave_draw_game().await }, |_, ()| {});
@@ -268,7 +323,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
                 ui.refresh_word_lists(app);
             }
         }
-        let ds = ui.win.global::<DrawState>();
+        let ds = ui.state();
         ds.set_connected(connected);
         ds.set_subtitle(
             snap.draw_game_channel_id
@@ -344,8 +399,7 @@ fn invite(app: &Rc<App>, ui: &Rc<DrawUi>) {
         move |app, res| match res {
             Ok(_) => mark_invited(app, game_id),
             Err(e) => me
-                .win
-                .global::<DrawState>()
+                .state()
                 .set_error(format!("Could not post the invite: {e}").into()),
         },
     );

@@ -25,6 +25,8 @@ pub const MAX_PANEL_PAGE: u16 = 200;
 pub const MAX_PANEL_TEXT: usize = 300;
 /// Longest saved-playlist name, in characters.
 pub const MAX_PLAYLIST_NAME: usize = 80;
+/// Largest piece of a song file a bot sends in one `MusicResponse::SongFile`.
+pub const MAX_SONG_CHUNK: u32 = 512 * 1024;
 
 /// What a bot shows. Clients ignore panel kinds they do not know how to draw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +169,17 @@ pub struct MusicPanel {
     pub queue_total: u32,
     /// Songs in the bot's local cache.
     pub library_count: u32,
+    /// Bytes the bot's local cache holds (0 from bots that do not report it).
+    #[serde(default)]
+    pub library_bytes: u64,
+    /// Size limit of the bot's local cache, when it has one.
+    #[serde(default)]
+    pub library_limit_bytes: Option<u64>,
+    /// The bot hands out its saved song files (`MusicRequest::SongFile`). Older bots leave this
+    /// false, and older servers drop it when they relay the panel, so clients only offer
+    /// downloads when the whole path understands them.
+    #[serde(default)]
+    pub song_files: bool,
     /// Latest notable event the bot wants people to see (a failed track ...).
     pub notice: Option<String>,
     /// Chat command prefix (`!`), for help texts.
@@ -312,6 +325,14 @@ pub enum MusicRequest {
         key: String,
         max_px: u16,
     },
+    /// Up to `max_len` bytes (at most `MAX_SONG_CHUNK`) of the saved audio file of `key`,
+    /// starting at `offset`, so a listener can keep a copy. Only sent to bots whose panel sets
+    /// `MusicPanel::song_files`.
+    SongFile {
+        key: String,
+        offset: u64,
+        max_len: u32,
+    },
 }
 
 /// A song in the play history.
@@ -372,6 +393,16 @@ pub enum MusicResponse {
         #[serde(with = "crate::cbor_bytes")]
         jpeg: Vec<u8>,
     },
+    /// A piece of a saved song file (empty at or past its end).
+    SongFile {
+        key: String,
+        /// Suggested name for the saved file, with its extension.
+        file_name: String,
+        total_bytes: u64,
+        offset: u64,
+        #[serde(with = "crate::cbor_bytes")]
+        bytes: Vec<u8>,
+    },
 }
 
 /// Cut `text` to at most `MAX_PANEL_TEXT` characters (on a character boundary).
@@ -425,6 +456,9 @@ mod tests {
             queue: vec![track(0), track(1)],
             queue_total: 2,
             library_count: 12,
+            library_bytes: 48 << 20,
+            library_limit_bytes: Some(1 << 30),
+            song_files: true,
             notice: Some("Skipped a track".into()),
             command_prefix: "!".into(),
         });
@@ -468,6 +502,26 @@ mod tests {
                 }],
             },
             BotPanelFrame::Removed { bot_session_id: 3 },
+            BotPanelFrame::Request {
+                bot_session_id: 3,
+                request_id: 10,
+                request: BotPanelRequest::Music(MusicRequest::SongFile {
+                    key: "youtube:x".into(),
+                    offset: 1 << 20,
+                    max_len: MAX_SONG_CHUNK,
+                }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 3,
+                request_id: 10,
+                response: BotPanelResponse::Music(MusicResponse::SongFile {
+                    key: "youtube:x".into(),
+                    file_name: "Artist - Song.opus".into(),
+                    total_bytes: 3 << 20,
+                    offset: 1 << 20,
+                    bytes: vec![7; 64],
+                }),
+            },
             BotPanelFrame::Reply {
                 bot_session_id: 3,
                 request_id: 9,
@@ -516,6 +570,48 @@ mod tests {
             }),
         });
         assert!(encode_cbor_frame(&frame).is_ok());
+    }
+
+    #[test]
+    fn a_full_song_chunk_fits_in_one_frame() {
+        let frame = BotPanelFrame::Reply {
+            bot_session_id: 1,
+            request_id: u64::MAX,
+            response: BotPanelResponse::Music(MusicResponse::SongFile {
+                key: "k".repeat(MAX_PANEL_TEXT),
+                file_name: "n".repeat(MAX_PANEL_TEXT),
+                total_bytes: u64::MAX,
+                offset: u64::MAX,
+                bytes: vec![0xff; MAX_SONG_CHUNK as usize],
+            }),
+        };
+        assert!(encode_cbor_frame(&frame).is_ok());
+    }
+
+    #[test]
+    fn panels_from_older_bots_still_decode() {
+        let panel = MusicPanel {
+            library_count: 3,
+            library_bytes: 9,
+            library_limit_bytes: Some(10),
+            song_files: true,
+            ..MusicPanel::default()
+        };
+        let mut value = ciborium::Value::serialized(&panel).expect("to value");
+        let ciborium::Value::Map(fields) = &mut value else {
+            panic!("a panel is a CBOR map");
+        };
+        fields.retain(|(k, _)| {
+            !matches!(
+                k.as_text(),
+                Some("library_bytes" | "library_limit_bytes" | "song_files")
+            )
+        });
+        let old: MusicPanel = value.deserialized().expect("decode an older panel");
+        assert_eq!(old.library_count, 3);
+        assert_eq!(old.library_bytes, 0);
+        assert_eq!(old.library_limit_bytes, None);
+        assert!(!old.song_files);
     }
 
     #[test]

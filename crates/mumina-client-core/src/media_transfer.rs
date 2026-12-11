@@ -256,13 +256,13 @@ pub struct UploadOutcome {
 }
 
 /// Sliding-window throughput meter for smooth bytes/sec reporting.
-struct SpeedMeter {
+pub(crate) struct SpeedMeter {
     samples: VecDeque<(Instant, u64)>,
     window: Duration,
 }
 
 impl SpeedMeter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             samples: VecDeque::with_capacity(32),
             window: Duration::from_millis(750),
@@ -273,7 +273,7 @@ impl SpeedMeter {
         self.samples.clear();
     }
 
-    fn record(&mut self, bytes: u64) -> u64 {
+    pub(crate) fn record(&mut self, bytes: u64) -> u64 {
         let now = Instant::now();
         self.samples.push_back((now, bytes));
         let cutoff = now.checked_sub(self.window).unwrap_or(now);

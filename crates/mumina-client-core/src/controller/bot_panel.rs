@@ -2,6 +2,7 @@
 //! panel (with its bot's nickname and channel), forward requests to bots, and tell the UI about
 //! changes with `ControllerEvent::BotPanelsChanged`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -11,11 +12,13 @@ use mumina_protocol::{
 use tokio::task::JoinHandle;
 
 use super::{ClientController, ControllerEvent};
-use crate::ClientError;
 use crate::bot_panel::{
     BotPanels, BotPanelsStatus, PANEL_REQUEST_TIMEOUT, PANEL_SLOW_REQUEST_TIMEOUT,
 };
+use crate::bot_song::SavedBotSong;
+use crate::chat::unique_destination_path;
 use crate::session::ClientSession;
+use crate::{ClientError, TransferObserver};
 
 /// The BotPanel stream of one session, plus the task that reports its changes.
 pub(super) struct BotPanelsHandle {
@@ -105,6 +108,50 @@ impl ClientController {
         let panels = self.bot_panels_handle(&session).await?;
         let timeout = panel_request_timeout(&request);
         panels.request(bot_session_id, request, timeout).await
+    }
+
+    /// Save the audio file of song `key` (as in `MusicTrack::key`) from music bot
+    /// `bot_session_id` into the downloads folder, under a name that does not clash.
+    pub async fn save_bot_song_to_downloads(
+        &self,
+        bot_session_id: SessionId,
+        key: &str,
+        observer: &TransferObserver,
+    ) -> Result<SavedBotSong, ClientError> {
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        let session = self.active_session_and_pubkey().await?.0;
+        let panels = self.bot_panels_handle(&session).await?;
+        let downloads_dir = self.state.read().await.downloads_dir.clone();
+        tokio::fs::create_dir_all(&downloads_dir).await?;
+        let tmp = downloads_dir.join(format!(
+            ".mumina-song.{}.{}.download",
+            std::process::id(),
+            NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let obs = observer.with_default_limit(Arc::clone(&self.download_limit_bps));
+        let info = match panels
+            .download_song_file(bot_session_id, key, &tmp, &obs)
+            .await
+        {
+            Ok(info) => info,
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(err);
+            }
+        };
+        let dest = unique_destination_path(&downloads_dir, &info.file_name);
+        if let Err(err) = tokio::fs::rename(&tmp, &dest).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(ClientError::Io(err));
+        }
+        Ok(SavedBotSong {
+            file_name: dest.file_name().map_or_else(
+                || info.file_name.clone(),
+                |n| n.to_string_lossy().into_owned(),
+            ),
+            path: dest,
+            byte_len: info.byte_len,
+        })
     }
 
     async fn bot_panels_handle(

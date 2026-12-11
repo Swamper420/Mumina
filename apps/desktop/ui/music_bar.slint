@@ -86,9 +86,10 @@ export component NowPlayingBar inherits Rectangle {
             alignment: center;
             HorizontalLayout {
                 spacing: 1px;
+                // Same height for all three so their icons sit on one line.
                 FlatIconButton {
                     width: 22px;
-                    height: 22px;
+                    height: 24px;
                     icon: @image-url("icons/skip-prev.svg");
                     icon-size: 11px;
                     tip: "Previous song";
@@ -108,7 +109,7 @@ export component NowPlayingBar inherits Rectangle {
                 }
                 FlatIconButton {
                     width: 22px;
-                    height: 22px;
+                    height: 24px;
                     icon: @image-url("icons/skip-next.svg");
                     icon-size: 11px;
                     tip: "Next song";

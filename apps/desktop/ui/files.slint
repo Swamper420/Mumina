@@ -2,7 +2,7 @@
 // uploads and chat attachments), upload into the library, and save / post / rename / remove.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, ResizeEdges, ScrollView, SectionHeader, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, Banner, DialogFrame, FlatIconButton, ModalBackdrop, Muted, PageHeader, ResizeEdges, ScrollView, SectionHeader, TipArea, TooltipLayer, WindowTitleBar } from "widgets.slint";
 import { FilesState, FileTile, FileRow, FileNavItem } from "files_state.slint";
 import { FileGrid, FileList, KindIcon } from "files_grid.slint";
 import { FilesAudioBar, FilesImageViewer, FilesVideoPlayer } from "files_viewer.slint";
@@ -750,17 +750,10 @@ component SpeedLimitsDialog inherits ModalBackdrop {
     }
 }
 
-export component FilesWindow inherits Window {
-    title: "Files - " + FilesState.subtitle + " - Mumina";
-    icon: @image-url("../icons/128x128.png");
-    no-frame: true;
-    min-width: 760px;
-    min-height: 480px;
-    preferred-width: 1120px;
-    preferred-height: 720px;
-    default-font-family: Theme.font-ui;
-    default-font-size: Theme.font-size;
-    background: Theme.carbon;
+/// The Files browser: a page of the main window (`embedded`, with Back and Detach) or the
+/// content of `FilesWindow`.
+export component FilesView inherits Rectangle {
+    in property <bool> embedded;
 
     keys := FocusScope {
         init => {
@@ -772,24 +765,11 @@ export component FilesWindow inherits Window {
                 return accept;
             }
             if e.text == Key.Escape {
-                if FilesState.rename-open {
-                    FilesState.rename-open = false;
+                if FilesState.escape() {
                     return accept;
                 }
-                if FilesState.confirm-open {
-                    FilesState.confirm-open = false;
-                    return accept;
-                }
-                if FilesState.limits-open {
-                    FilesState.limits-open = false;
-                    return accept;
-                }
-                if FilesState.viewer-open {
-                    FilesState.viewer-close();
-                    return accept;
-                }
-                if FilesState.player-open {
-                    FilesState.player-close();
+                if root.embedded {
+                    FilesState.back();
                     return accept;
                 }
             }
@@ -842,163 +822,138 @@ export component FilesWindow inherits Window {
                 FilesState.remove-ask();
                 return accept;
             }
-            if e.text == Key.Escape {
-                FilesState.select("");
-                return accept;
-            }
             reject
         }
 
-        Image {
+        VerticalLayout {
+            x: 0;
+            y: 0;
             width: parent.width;
             height: parent.height;
-            source: @image-url("icons/carbon.svg");
-            horizontal-tiling: repeat;
-            vertical-tiling: repeat;
-        }
-
-        Rectangle {
-            border-width: FilesState.maximized ? 0px : 1px;
-            border-color: FilesState.focused ? #3a3a3a : #222222;
-            VerticalLayout {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: parent.height;
-                padding: FilesState.maximized ? 0px : 1px;
-                WindowTitleBar {
-                    icon: @image-url("icons/folder.svg");
-                    title: "Files";
-                    subtitle: FilesState.subtitle;
-                    focused: FilesState.focused;
-                    maximized: FilesState.maximized;
-                    drag => {
-                        FilesState.drag-window();
-                    }
-                    minimize => {
-                        FilesState.minimize();
-                    }
-                    toggle-maximize => {
-                        FilesState.toggle-maximize();
-                    }
-                    close => {
-                        FilesState.close-window();
-                    }
+            if root.embedded: PageHeader {
+                icon: @image-url("icons/folder.svg");
+                title: "Files";
+                subtitle: FilesState.subtitle;
+                back => {
+                    FilesState.back();
                 }
-                toolbar := Toolbar { }
-                if FilesState.error != "": Banner {
-                    text: FilesState.error;
-                    tone: Theme.text-danger;
-                    close => {
-                        FilesState.error = "";
-                    }
+                detach => {
+                    FilesState.detach();
                 }
-                if FilesState.notice != "": Banner {
-                    text: FilesState.notice;
-                    tone: Theme.text-accent;
-                    close => {
-                        FilesState.notice = "";
-                    }
+            }
+            toolbar := Toolbar { }
+            if FilesState.error != "": Banner {
+                text: FilesState.error;
+                tone: Theme.text-danger;
+                close => {
+                    FilesState.error = "";
                 }
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    NavPane {
-                        width: 200px;
-                    }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        background: Theme.glass-chat;
-                        border-width: 1px;
-                        border-color: Theme.border-dark;
-                        // Clicking empty space clears the selection and takes focus off the search.
-                        TouchArea {
-                            clicked => {
-                                FilesState.select("");
-                                keys.focus();
-                            }
-                        }
-                        if FilesState.status != 1: StatusMessage {
-                            padding: 30px;
-                        }
-                        if FilesState.status == 1 && FilesState.shown == 0: Muted {
-                            text: FilesState.empty-text;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 0: FileGrid { }
-                        if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 1: FileList { }
-                    }
-                    if FilesState.has-selection: DetailsPane {
-                        width: 260px;
-                    }
+            }
+            if FilesState.notice != "": Banner {
+                text: FilesState.notice;
+                tone: Theme.text-accent;
+                close => {
+                    FilesState.notice = "";
                 }
-                if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { }
-                // Status bar with live chunked transfer progress bar.
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                NavPane {
+                    width: 200px;
+                }
                 Rectangle {
-                    height: 24px;
-                    background: Theme.statusbar;
+                    horizontal-stretch: 1;
+                    background: Theme.glass-chat;
                     border-width: 1px;
                     border-color: Theme.border-dark;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 6px;
-                        spacing: 8px;
+                    // Clicking empty space clears the selection and takes focus off the search.
+                    TouchArea {
+                        clicked => {
+                            FilesState.select("");
+                            keys.focus();
+                        }
+                    }
+                    if FilesState.status != 1: StatusMessage {
+                        padding: 30px;
+                    }
+                    if FilesState.status == 1 && FilesState.shown == 0: Muted {
+                        text: FilesState.empty-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 0: FileGrid { }
+                    if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 1: FileList { }
+                }
+                if FilesState.has-selection: DetailsPane {
+                    width: 260px;
+                }
+            }
+            if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { }
+            // Status bar with live chunked transfer progress bar.
+            Rectangle {
+                height: 24px;
+                background: Theme.statusbar;
+                border-width: 1px;
+                border-color: Theme.border-dark;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: FilesState.summary;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if FilesState.transfer-active: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
                         Text {
-                            text: FilesState.summary;
-                            color: Theme.text-secondary;
+                            text: FilesState.transfer-text;
+                            color: Theme.text-accent;
                             font-size: Theme.font-size-small;
                             vertical-alignment: center;
-                            horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        if FilesState.transfer-active: HorizontalLayout {
-                            spacing: 6px;
-                            alignment: end;
-                            Text {
-                                text: FilesState.transfer-text;
-                                color: Theme.text-accent;
-                                font-size: Theme.font-size-small;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            VerticalLayout {
-                                alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 120px;
+                                height: 8px;
+                                border-radius: 2px;
+                                background: #0a0a0a;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                clip: true;
                                 Rectangle {
-                                    width: 120px;
-                                    height: 8px;
-                                    border-radius: 2px;
-                                    background: #0a0a0a;
-                                    border-width: 1px;
-                                    border-color: Theme.border-subtle;
-                                    clip: true;
-                                    Rectangle {
-                                        x: 0;
-                                        y: 0;
-                                        height: parent.height;
-                                        width: parent.width * clamp(FilesState.transfer-progress, 0, 1);
-                                        background: Theme.btn-primary;
-                                    }
+                                    x: 0;
+                                    y: 0;
+                                    height: parent.height;
+                                    width: parent.width * clamp(FilesState.transfer-progress, 0, 1);
+                                    background: Theme.btn-primary;
                                 }
                             }
-                            FlatIconButton {
-                                icon: FilesState.transfer-paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
-                                icon-size: 10px;
-                                width: 18px;
-                                height: 18px;
-                                tip: FilesState.transfer-paused ? "Resume transfer" : "Pause transfer";
-                                clicked => {
-                                    FilesState.toggle-pause-transfer();
-                                }
+                        }
+                        FlatIconButton {
+                            icon: FilesState.transfer-paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                            icon-size: 10px;
+                            width: 18px;
+                            height: 18px;
+                            tip: FilesState.transfer-paused ? "Resume transfer" : "Pause transfer";
+                            clicked => {
+                                FilesState.toggle-pause-transfer();
                             }
-                            FlatIconButton {
-                                icon: @image-url("icons/close.svg");
-                                icon-size: 9px;
-                                width: 18px;
-                                height: 18px;
-                                tip: "Cancel transfer";
-                                clicked => {
-                                    FilesState.cancel-transfer();
-                                }
+                        }
+                        FlatIconButton {
+                            icon: @image-url("icons/close.svg");
+                            icon-size: 9px;
+                            width: 18px;
+                            height: 18px;
+                            tip: "Cancel transfer";
+                            clicked => {
+                                FilesState.cancel-transfer();
                             }
                         }
                     }
@@ -1011,11 +966,70 @@ export component FilesWindow inherits Window {
         if FilesState.rename-open: RenameDialog { }
         if FilesState.confirm-open: ConfirmDialog { }
         if FilesState.limits-open: SpeedLimitsDialog { }
+    }
+}
 
-        if !FilesState.maximized: ResizeEdges {
-            start-resize(d) => {
-                FilesState.start-resize(d);
+export component FilesWindow inherits Window {
+    title: "Files - " + FilesState.subtitle + " - Mumina";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: true;
+    min-width: 760px;
+    min-height: 480px;
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("icons/carbon.svg");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+
+    Rectangle {
+        border-width: FilesState.maximized ? 0px : 1px;
+        border-color: FilesState.focused ? #3a3a3a : #222222;
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding: FilesState.maximized ? 0px : 1px;
+            WindowTitleBar {
+                icon: @image-url("icons/folder.svg");
+                title: "Files";
+                subtitle: FilesState.subtitle;
+                focused: FilesState.focused;
+                maximized: FilesState.maximized;
+                can-attach: true;
+                drag => {
+                    FilesState.drag-window();
+                }
+                minimize => {
+                    FilesState.minimize();
+                }
+                toggle-maximize => {
+                    FilesState.toggle-maximize();
+                }
+                close => {
+                    FilesState.close-window();
+                }
+                attach => {
+                    FilesState.attach();
+                }
             }
+            FilesView {
+                vertical-stretch: 1;
+            }
+        }
+    }
+
+    if !FilesState.maximized: ResizeEdges {
+        start-resize(d) => {
+            FilesState.start-resize(d);
         }
     }
 

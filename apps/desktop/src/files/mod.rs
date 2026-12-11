@@ -1,4 +1,4 @@
-//! Files window: browse the Shared Files library (library uploads and chat attachments), with
+//! Files (a page of the main window, or its own window once detached): browse the Shared Files library (library uploads and chat attachments), with
 //! thumbnails, filters and per-file actions. All library logic lives in the core
 //! (`ClientController::shared_files` and friends); this maps it onto `FilesState`.
 
@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::App;
 use crate::chat::{attachment_kind, format_bytes, format_time};
+use crate::pages::{self, Host};
 use crate::{FileNavItem, FileRow, FileTile, FilesState, FilesWindow};
 use crate::{pixels, thumbs::Thumbs};
 
@@ -29,7 +30,7 @@ const THUMB_W: u32 = 272;
 const THUMB_H: u32 = 208;
 
 pub struct FilesUi {
-    win: FilesWindow,
+    host: Host<FilesWindow>,
     local: RefCell<Local>,
     rows: Rc<VecModel<FileRow>>,
     list: Rc<VecModel<FileTile>>,
@@ -65,24 +66,16 @@ pub fn install(app: &Rc<App>) {
     app.store().on_open_files(move || open(&a));
 }
 
-/// Show the Files window (creating it on first use) and load the list.
+/// Show Files (a page of the main window unless it was detached) and load the list.
 pub fn open(app: &Rc<App>) {
     let existing = app.files.borrow().clone();
     if let Some(ui) = existing {
-        let _ = ui.win.show();
-        ui.win.window().with_winit_window(|w| w.focus_window());
+        ui.show(app);
         ui.reload(app);
         return;
     }
-    let win = match FilesWindow::new() {
-        Ok(w) => w,
-        Err(e) => {
-            app.error(format!("Cannot open the Files window: {e}"));
-            return;
-        }
-    };
     let ui = Rc::new(FilesUi {
-        win,
+        host: Host::new(&app.ui),
         local: RefCell::new(Local {
             columns: 1,
             ..Local::default()
@@ -91,19 +84,68 @@ pub fn open(app: &Rc<App>) {
         list: Rc::new(VecModel::default()),
     });
     {
-        let fs = ui.win.global::<FilesState>();
+        let fs = ui.state();
         fs.set_rows(ModelRc::from(Rc::clone(&ui.rows)));
         fs.set_list(ModelRc::from(Rc::clone(&ui.list)));
         let sorts: Vec<SharedString> = view::SORT_OPTIONS.iter().map(|s| (*s).into()).collect();
         fs.set_sort_options(ModelRc::new(VecModel::from(sorts)));
     }
-    wire(app, &ui);
+    wire(app, &ui, &ui.host.main_state());
     *app.files.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         ui.apply_snapshot(app, &snap);
     }
-    let _ = ui.win.show();
+    ui.show(app);
     ui.reload(app);
+}
+
+/// Leave the Files page. Transfers keep going (their progress shows when Files opens again);
+/// media players stop.
+pub fn back(app: &Rc<App>) {
+    let ui = app.files.borrow().clone();
+    if let Some(ui) = ui {
+        player::close_all(app, &ui);
+    }
+    pages::hide(app, pages::FILES);
+}
+
+/// A file dropped on the main window while the Files page shows: upload it to the library.
+pub fn drop_on_page(app: &Rc<App>, path: PathBuf) {
+    let ui = app.files.borrow().clone();
+    if let Some(ui) = ui {
+        actions::queue_uploads(app, &ui, vec![path]);
+    }
+}
+
+/// Move Files into its own window.
+fn detach(app: &Rc<App>, ui: &Rc<FilesUi>) {
+    let (own, created) = match ui.host.own_or_create(FilesWindow::new) {
+        Ok(own) => own,
+        Err(e) => {
+            ui.state()
+                .set_error(format!("Cannot open the Files window: {e}").into());
+            return;
+        }
+    };
+    if created {
+        wire(app, ui, &own.global::<FilesState>());
+        wire_window(app, ui, own);
+    }
+    pages::copy_files_state(&ui.host.main_state(), &own.global::<FilesState>());
+    ui.host.set_detached(true);
+    pages::hide(app, pages::FILES);
+    pages::focus(own);
+}
+
+/// Put the detached Files window back into the main window.
+fn attach(app: &Rc<App>, ui: &Rc<FilesUi>) {
+    let Some(own) = ui.host.window() else {
+        return;
+    };
+    pages::copy_files_state(&own.global::<FilesState>(), &ui.host.main_state());
+    let _ = own.hide();
+    ui.host.set_detached(false);
+    pages::show(app, pages::FILES);
 }
 
 /// The library changed in the core.
@@ -123,15 +165,19 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 }
 
 pub fn close(app: &App) {
-    if let Some(ui) = app.files.borrow_mut().take() {
+    let ui = app.files.borrow_mut().take();
+    if let Some(ui) = ui {
         actions::cancel_transfer(&ui);
         player::close_all(app, &ui);
-        let _ = ui.win.hide();
+        if let Some(own) = ui.host.window() {
+            let _ = own.hide();
+        }
     }
+    pages::hide(app, pages::FILES);
 }
 
-fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
-    let fs = ui.win.global::<FilesState>();
+/// Connect the callbacks of one window's copy of `FilesState`.
+fn wire(app: &Rc<App>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
     macro_rules! on {
         ($setter:ident, |$ui:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
             let w = Rc::downgrade(ui);
@@ -189,7 +235,7 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
         }
     });
     on!(on_select, |ui, app, id| {
-        ui.win.global::<FilesState>().set_selected_id(id.clone());
+        ui.state().set_selected_id(id.clone());
         ui.render_details();
         ui.want_thumb(&app, &id);
     });
@@ -258,39 +304,48 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
         let _ = &ui;
         close(&app);
     });
-
-    let w = Rc::downgrade(ui);
-    fs.on_drag_window(move || {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_move(&ui.win);
+    on!(on_back, |ui, app| {
+        let _ = &ui;
+        back(&app);
+    });
+    on!(on_detach, |ui, app| detach(&app, &ui));
+    on!(on_attach, |ui, app| attach(&app, &ui));
+    on!(on_drag_window, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_move(own);
         }
     });
-    let w = Rc::downgrade(ui);
-    fs.on_start_resize(move |dir| {
-        if let Some(ui) = w.upgrade() {
-            crate::window::start_resize(&ui.win, dir);
+    on!(on_start_resize, |ui, app, dir| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            crate::window::start_resize(own, dir);
         }
     });
-    let w = Rc::downgrade(ui);
-    fs.on_minimize(move || {
-        if let Some(ui) = w.upgrade() {
-            ui.win.window().set_minimized(true);
+    on!(on_minimize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            own.window().set_minimized(true);
         }
     });
-    let w = Rc::downgrade(ui);
-    fs.on_toggle_maximize(move || {
-        if let Some(ui) = w.upgrade() {
-            let win = ui.win.window();
+    on!(on_toggle_maximize, |ui, app| {
+        let _ = &app;
+        if let Some(own) = ui.host.window() {
+            let win = own.window();
             let next = !win.is_maximized();
             win.set_maximized(next);
-            ui.win.global::<FilesState>().set_maximized(next);
+            ui.state().set_maximized(next);
         }
     });
+}
+
+/// Native window events of the Files window once detached.
+fn wire_window(app: &Rc<App>, ui: &Rc<FilesUi>, own: &FilesWindow) {
     let w = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
-    ui.win.window().on_winit_window_event(move |window, event| {
+    own.window().on_winit_window_event(move |window, event| {
         if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
-            let fs = ui.win.global::<FilesState>();
+            let fs = ui.state();
             match event {
                 WindowEvent::Focused(focused) => fs.set_focused(*focused),
                 WindowEvent::Resized(_) => fs.set_maximized(window.is_maximized()),
@@ -303,7 +358,7 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
         EventResult::Propagate
     });
     let a = Rc::downgrade(app);
-    ui.win.window().on_close_requested(move || {
+    own.window().on_close_requested(move || {
         if let Some(app) = a.upgrade() {
             close(&app);
         }
@@ -313,7 +368,15 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>) {
 
 impl FilesUi {
     fn state(&self) -> FilesState<'_> {
-        self.win.global::<FilesState>()
+        self.host.state::<FilesState>()
+    }
+
+    /// Bring Files up where it lives: its own window, or the main window's page.
+    fn show(&self, app: &Rc<App>) {
+        match self.host.window() {
+            Some(own) => pages::focus(own),
+            None => pages::show(app, pages::FILES),
+        }
     }
 
     fn apply_snapshot(self: &Rc<Self>, app: &Rc<App>, snap: &ClientSnapshot) {

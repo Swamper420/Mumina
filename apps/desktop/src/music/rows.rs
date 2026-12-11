@@ -52,6 +52,67 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// Status bar cache figures and their tooltip: "Cache: 128 songs · 1.2 GiB of 5.0 GiB".
+#[must_use]
+pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String) {
+    let count = if songs == 1 {
+        "1 song".to_string()
+    } else {
+        format!("{songs} songs")
+    };
+    // Older bots report no size.
+    if bytes == 0 && songs > 0 {
+        return (
+            format!("Cache: {count}"),
+            format!("The bot has {count} saved."),
+        );
+    }
+    match limit.filter(|l| *l > 0) {
+        Some(limit) => {
+            let pct = (bytes as f64 / limit as f64 * 100.0).round().min(999.0);
+            (
+                format!(
+                    "Cache: {count} · {} of {}",
+                    self::bytes(bytes),
+                    self::bytes(limit)
+                ),
+                format!(
+                    "The bot has {count} saved, using {} of its {} cache ({pct}% full).\nThe songs played least recently are removed when it is full.",
+                    self::bytes(bytes),
+                    self::bytes(limit)
+                ),
+            )
+        }
+        None => (
+            format!("Cache: {count} · {}", self::bytes(bytes)),
+            format!(
+                "The bot has {count} saved, using {}. Its cache has no size limit.",
+                self::bytes(bytes)
+            ),
+        ),
+    }
+}
+
+/// Library tab footer: "Showing 100 of 128 saved songs · 1.2 GiB".
+#[must_use]
+pub fn library_summary(shown: usize, total: u32, bytes: u64, searching: bool) -> String {
+    let what = if searching {
+        "matching songs"
+    } else {
+        "saved songs"
+    };
+    let count = if shown as u64 >= u64::from(total) {
+        format!("{total} {what}")
+    } else {
+        format!("Showing {shown} of {total} {what}")
+    };
+    if bytes > 0 {
+        format!("{count} · {}", self::bytes(bytes))
+    } else {
+        count
+    }
+}
+
 #[must_use]
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -79,6 +140,7 @@ pub fn song_row(id: i32, track: &MusicTrack, sub: String) -> MusicRow {
         art: track.has_thumbnail,
         cached: track.cached,
         current: false,
+        selected: false,
     }
 }
 
@@ -252,6 +314,21 @@ mod tests {
         assert_eq!(ago(0, 3 * 3_600_000), "3 h ago");
         assert_eq!(ago(0, 86_400_000), "1 day ago");
         assert_eq!(bytes(5 * 1024 * 1024), "5.0 MiB");
+    }
+
+    #[test]
+    fn cache_figures_read_naturally() {
+        let gib = 1024 * 1024 * 1024;
+        let (text, tip) = cache_text(128, gib, Some(4 * gib));
+        assert_eq!(text, "Cache: 128 songs · 1.0 GiB of 4.0 GiB");
+        assert!(tip.contains("25% full"), "{tip}");
+        assert_eq!(cache_text(1, 0, None).0, "Cache: 1 song");
+        assert_eq!(cache_text(0, 0, None).0, "Cache: 0 songs · 0.0 MiB");
+        assert_eq!(
+            library_summary(100, 128, gib, false),
+            "Showing 100 of 128 saved songs · 1.0 GiB"
+        );
+        assert_eq!(library_summary(3, 3, 0, true), "3 matching songs");
     }
 
     #[test]

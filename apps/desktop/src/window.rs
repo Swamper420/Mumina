@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use mumina_client_core::{VoiceActivationMode, normalize_keybind};
 use slint::ComponentHandle;
-use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use slint::winit_030::winit::window::ResizeDirection;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
@@ -64,7 +64,11 @@ pub fn install(app: &Rc<App>) {
         crate::clipboard::on_window_event(&app, window);
         match event {
             WindowEvent::DroppedFile(path) => {
-                crate::attach::attach_path(&app, path.clone());
+                if app.store().get_page() == crate::pages::FILES {
+                    crate::files::drop_on_page(&app, path.clone());
+                } else {
+                    crate::attach::attach_path(&app, path.clone());
+                }
             }
             WindowEvent::Focused(focused) => {
                 app.store().set_focused(*focused);
@@ -75,6 +79,13 @@ pub fn install(app: &Rc<App>) {
             WindowEvent::Resized(_) => {
                 app.store().set_maximized(window.is_maximized());
             }
+            // Leaves a Music / Files / Draw & Guess page (wherever the pointer is: list rows
+            // would swallow it as a Slint pointer event).
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Back,
+                ..
+            } => crate::pages::mouse_back(&app),
             _ => {}
         }
         EventResult::Propagate
@@ -170,7 +181,7 @@ fn release_ptt(app: &Rc<App>) {
     }
 }
 
-fn matches_hotkey(app: &App, name: &str) -> bool {
+pub(crate) fn matches_hotkey(app: &App, name: &str) -> bool {
     let st = app.st.borrow();
     let Some(snap) = st.snap.as_ref() else {
         return false;

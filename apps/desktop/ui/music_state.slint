@@ -20,6 +20,8 @@ export struct MusicRow {
     cached: bool,
     // The current song (queue only).
     current: bool,
+    // Picked with click / Ctrl+click / Shift+click.
+    selected: bool,
 }
 
 /// A saved playlist.
@@ -80,6 +82,9 @@ export global MusicState {
     // 0 off, 1 all, 2 one.
     in property <int> repeat;
     in property <string> bot-notice;
+    // The bot hands out its saved song files, and the current song is one of them.
+    in property <bool> can-download;
+    in property <bool> current-cached;
 
     // Lists. Tabs: 0 queue, 1 history, 2 library, 3 playlists.
     in-out property <int> tab;
@@ -99,13 +104,24 @@ export global MusicState {
     in property <string> playlist-title;
     in property <string> playlist-detail;
     in property <bool> list-loading;
+    // Rows picked in the shown list (the selection never spans tabs).
+    in property <int> selected-count;
 
     // Add box and status.
     in-out property <string> add-text;
     in property <bool> busy;
     in-out property <string> error;
-    in-out property <string> notice;
+    // Short-lived result of the last action, shown in the status bar.
+    in property <string> status-text;
+    // Queue footer, library footer and status bar cache figures.
     in property <string> summary;
+    in property <string> library-summary;
+    in property <string> cache-text;
+    in property <string> cache-tip;
+    // Song downloads to the Downloads folder.
+    in property <bool> downloading;
+    in property <float> download-progress;
+    in property <string> download-text;
 
     // Dialogs. Prompt kinds: 0 closed, 1 new playlist, 2 save queue as playlist, 3 rename.
     in-out property <int> prompt-kind;
@@ -133,8 +149,17 @@ export global MusicState {
     callback add(int);
     callback tab-changed();
     // Row actions: 0 play now, 1 add to queue, 2 play next, 3 remove, 4 move up, 5 move down,
-    // 6 add to playlist.
+    // 6 add to playlist, 7 download. On a row that is part of a multi-selection they apply to
+    // every selected row (except moves).
     callback row-action(int, int, int);
+    // Row picked: list, id, Ctrl held, Shift held.
+    callback row-click(int, int, bool, bool);
+    // Same actions as `row-action`, for the whole selection.
+    callback selection-action(int);
+    callback select-all();
+    callback clear-selection();
+    callback download-current();
+    callback cancel-download();
     callback open-link(string);
     callback copy-link(string);
     callback want-thumb(string);
@@ -147,4 +172,29 @@ export global MusicState {
     callback confirm-accept();
     callback pick-playlist(int);
     callback refresh();
+    // A page of the main window (`back`, `detach`) or its own window (`attach`).
+    callback back();
+    callback detach();
+    callback attach();
+
+    // Esc / mouse back: close the top-most dialog or the selection; false when nothing was open.
+    public function escape() -> bool {
+        if self.prompt-kind != 0 {
+            self.prompt-kind = 0;
+            return true;
+        }
+        if self.confirm-open {
+            self.confirm-open = false;
+            return true;
+        }
+        if self.picker-open {
+            self.picker-open = false;
+            return true;
+        }
+        if self.selected-count > 0 {
+            self.clear-selection();
+            return true;
+        }
+        false
+    }
 }

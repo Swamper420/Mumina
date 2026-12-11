@@ -146,4 +146,24 @@ export global DrawState {
     callback minimize();
     callback toggle-maximize();
     callback start-resize(int);
+    // A page of the main window (`back`, `detach`) or its own window (`attach`).
+    callback back();
+    callback detach();
+    callback attach();
+
+    // Esc / mouse back: close the word-list panel's top-most part; false when nothing was open.
+    public function escape() -> bool {
+        if !(self.phase == 0 && self.word-lists-open) || self.word-lists-busy {
+            return false;
+        }
+        if self.word-list-confirm-remove {
+            self.word-list-confirm-remove = false;
+        } else if self.word-list-editor {
+            self.word-list-editor = false;
+            self.word-lists-error = "";
+        } else {
+            self.word-lists-open = false;
+        }
+        true
+    }
 }

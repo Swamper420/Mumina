@@ -18,7 +18,9 @@ use crate::app::App;
 use crate::thumbs::Thumbs;
 use crate::{MusicBar, pixels};
 
+mod download;
 mod rows;
+mod selection;
 mod window;
 
 /// Cover art size for the big now-playing picture.
@@ -34,6 +36,7 @@ pub struct MusicUi {
     local: RefCell<Local>,
     timer: slint::Timer,
     win: RefCell<Option<Rc<window::MusicWin>>>,
+    downloads: RefCell<download::Downloads>,
 }
 
 #[derive(Default)]
@@ -166,6 +169,12 @@ pub fn on_changed(app: &Rc<App>) {
 pub fn close(app: &App) {
     app.music.timer.stop();
     window::close(app);
+}
+
+/// Leave the player page (Back, Esc, mouse back, or another page opening).
+pub fn back(app: &Rc<App>) {
+    window::close(app);
+    update_timer(app);
 }
 
 fn reload(app: &Rc<App>) {

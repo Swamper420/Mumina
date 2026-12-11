@@ -19,6 +19,7 @@ use crate::music::ytdlp::{BoxFuture, MediaResolver, ResolvedTrack, validate_medi
 use crate::{Bot, BotEvent, ChannelId};
 
 mod panel;
+mod song_file;
 
 const QUEUE_PAGE_SIZE: usize = 15;
 const MAX_CONSECUTIVE_ERRORS: usize = 5;

@@ -19,7 +19,7 @@ use crate::{DrawChatRow, DrawState, DrawWindow};
 mod view;
 mod window;
 mod word_lists;
-pub use window::{on_snapshot, open_game};
+pub use window::{back, on_snapshot, open_game};
 
 /// Batching interval for outgoing drawing ops (about 30 updates per second for viewers).
 const FLUSH_MS: u64 = 30;
@@ -56,7 +56,7 @@ struct Local {
 }
 
 pub struct DrawUi {
-    win: DrawWindow,
+    host: crate::pages::Host<DrawWindow>,
     local: RefCell<Local>,
     word_lists: RefCell<word_lists::WordLists>,
     _ticker: slint::Timer,
@@ -64,7 +64,14 @@ pub struct DrawUi {
 
 impl DrawUi {
     pub fn close(&self) {
-        let _ = self.win.hide();
+        if let Some(own) = self.host.window() {
+            let _ = own.hide();
+        }
+    }
+
+    /// `DrawState` in the window that shows the game.
+    fn state(&self) -> DrawState<'_> {
+        self.host.state::<DrawState>()
     }
 
     pub fn on_event(self: &Rc<Self>, app: &Rc<App>, env: DrawGameEnvelope) {
@@ -189,7 +196,7 @@ impl DrawUi {
     }
 
     fn render_chat(&self) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let rows: Vec<DrawChatRow> = self
             .local
             .borrow()
@@ -233,7 +240,7 @@ impl DrawUi {
     }
 
     fn paint(&self) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let mut l = self.local.borrow_mut();
         l.paint_timer = None;
         let (can_undo, can_redo) = (l.surface.can_undo(), l.surface.can_redo());
@@ -256,7 +263,7 @@ impl DrawUi {
     }
 
     fn tools(&self) -> Tools {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let c = ds.get_color();
         Tools {
             tool: Tool::from_index(ds.get_tool()),
@@ -298,7 +305,7 @@ impl DrawUi {
             }
             Action::Pick(px, py) => {
                 let c = self.local.borrow().surface.color_at(px, py);
-                let ds = self.win.global::<DrawState>();
+                let ds = self.state();
                 ds.set_color(Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8));
                 if ds.get_tool() == 3 {
                     ds.set_tool(0);
@@ -313,7 +320,7 @@ impl DrawUi {
             .shape()
             .map(|d| preview_path(&d, tools.size))
             .unwrap_or_default();
-        self.win.global::<DrawState>().set_preview(preview.into());
+        self.state().set_preview(preview.into());
     }
 
     /// Apply locally (the server does not echo the drawer's ops) and queue for sending.
@@ -371,7 +378,7 @@ impl DrawUi {
             move |app, res| {
                 me.local.borrow_mut().in_flight = false;
                 if let Err(e) = res {
-                    me.win.global::<DrawState>().set_error(e.to_string().into());
+                    me.state().set_error(e.to_string().into());
                 }
                 if !me.local.borrow().queue.is_empty() {
                     me.schedule_flush(app);
@@ -386,7 +393,7 @@ impl DrawUi {
         app.spawn(
             async move { ctrl.draw_game_request(req).await },
             move |_, res| {
-                let ds = me.win.global::<DrawState>();
+                let ds = me.state();
                 match res {
                     Ok(()) => ds.set_error(SharedString::new()),
                     Err(e) => ds.set_error(e.to_string().into()),

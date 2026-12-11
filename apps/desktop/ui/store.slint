@@ -205,6 +205,8 @@ export global Store {
     // (key text, pressed, auto-repeat, a text field has focus)
     callback key-event(string, bool, bool, bool) -> bool;
     callback mouse-button(int, bool);
+    // View shown as a page over the main window: 0 none, 1 music, 2 files, 3 Draw & Guess.
+    in-out property <int> page;
 
     // --- App intents ---
     callback open-connect();

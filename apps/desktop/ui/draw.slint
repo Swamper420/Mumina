@@ -2,7 +2,7 @@
 // deterministic surface port; these files only lay out panels and forward input.
 
 import { Theme } from "theme.slint";
-import { AeroButton, ResizeEdges, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { AeroButton, PageHeader, ResizeEdges, TooltipLayer, WindowTitleBar } from "widgets.slint";
 import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw_state.slint";
 import { PlayerList, GameChat } from "draw_side.slint";
 import { Board, LobbyPanel, ChoosingOverlay, RevealOverlay, GameOverPanel, NoGamePanel } from "draw_stage.slint";
@@ -143,7 +143,7 @@ component TopBar inherits Rectangle {
                     compact: true;
                     danger: true;
                     text: "Leave";
-                    tip: "Leave the game and close this window";
+                    tip: "Leave the game";
                     clicked => {
                         DrawState.leave();
                     }
@@ -153,17 +153,10 @@ component TopBar inherits Rectangle {
     }
 }
 
-export component DrawWindow inherits Window {
-    title: DrawState.subtitle + " - Mumina";
-    icon: @image-url("../icons/128x128.png");
-    no-frame: true;
-    min-width: 860px;
-    min-height: 600px;
-    preferred-width: 1180px;
-    preferred-height: 780px;
-    default-font-family: Theme.font-ui;
-    default-font-size: Theme.font-size;
-    background: Theme.carbon;
+/// The game: a page of the main window (`embedded`, with Back and Detach) or the content of
+/// `DrawWindow`. Back keeps you in the game; Leave leaves it.
+export component DrawView inherits Rectangle {
+    in property <bool> embedded;
 
     // 1-9 for a single digit key, else 0.
     pure function digit(t: string) -> int {
@@ -176,18 +169,19 @@ export component DrawWindow inherits Window {
         init => {
             self.focus();
         }
-        key-pressed(e) => {
-            if DrawState.phase == 0 && DrawState.word-lists-open && e.text == Key.Escape && !DrawState.word-lists-busy {
-                if DrawState.word-list-confirm-remove {
-                    DrawState.word-list-confirm-remove = false;
-                } else if DrawState.word-list-editor {
-                    DrawState.word-list-editor = false;
-                    DrawState.word-lists-error = "";
-                } else {
-                    DrawState.word-lists-open = false;
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if DrawState.escape() {
+                    return accept;
                 }
-                return accept;
+                if root.embedded {
+                    DrawState.back();
+                    return accept;
+                }
             }
+            reject
+        }
+        key-pressed(e) => {
             if DrawState.phase == 1 && DrawState.is-drawer && root.digit(e.text) >= 1 && root.digit(e.text) <= DrawState.choices.length {
                 DrawState.choose-word(root.digit(e.text) - 1);
                 return accept;
@@ -233,84 +227,122 @@ export component DrawWindow inherits Window {
             reject
         }
 
-        Image {
+        VerticalLayout {
+            x: 0;
+            y: 0;
             width: parent.width;
             height: parent.height;
-            source: @image-url("icons/carbon.svg");
-            horizontal-tiling: repeat;
-            vertical-tiling: repeat;
-        }
-
-        Rectangle {
-            border-width: DrawState.maximized ? 0px : 1px;
-            border-color: DrawState.focused ? #3a3a3a : #222222;
-            VerticalLayout {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: parent.height;
-                padding: DrawState.maximized ? 0px : 1px;
-                WindowTitleBar {
-                    icon: @image-url("icons/game.svg");
-                    title: "Draw & Guess";
-                    subtitle: DrawState.subtitle;
-                    focused: DrawState.focused;
-                    maximized: DrawState.maximized;
-                    drag => {
-                        DrawState.drag-window();
-                    }
-                    minimize => {
-                        DrawState.minimize();
-                    }
-                    toggle-maximize => {
-                        DrawState.toggle-maximize();
-                    }
-                    close => {
-                        DrawState.close-window();
-                    }
+            if root.embedded: PageHeader {
+                icon: @image-url("icons/game.svg");
+                title: "Draw & Guess";
+                subtitle: DrawState.subtitle;
+                back => {
+                    DrawState.back();
                 }
-                if DrawState.phase >= 0: TopBar { }
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    if DrawState.phase >= 0: PlayerList {
-                        width: 190px;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        Rectangle {
-                            vertical-stretch: 1;
-                            if DrawState.phase != 0: Board {
-                                pressed => {
-                                    keys.focus();
-                                }
+                detach => {
+                    DrawState.detach();
+                }
+            }
+            if DrawState.phase >= 0: TopBar { }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                if DrawState.phase >= 0: PlayerList {
+                    width: 190px;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        if DrawState.phase != 0: Board {
+                            pressed => {
+                                keys.focus();
                             }
-                            LobbyPanel {
-                                visible: DrawState.phase == 0;
-                            }
-                            if DrawState.phase == 1: ChoosingOverlay { }
-                            if DrawState.phase == 3: RevealOverlay { }
-                            if DrawState.phase == 4: GameOverPanel { }
-                            if DrawState.phase == -1: NoGamePanel { }
                         }
-                        if DrawState.is-drawer && DrawState.phase == 2: DrawToolbar { }
+                        LobbyPanel {
+                            visible: DrawState.phase == 0;
+                        }
+                        if DrawState.phase == 1: ChoosingOverlay { }
+                        if DrawState.phase == 3: RevealOverlay { }
+                        if DrawState.phase == 4: GameOverPanel { }
+                        if DrawState.phase == -1: NoGamePanel { }
                     }
-                    if DrawState.phase >= 0: GameChat {
-                        width: 270px;
-                    }
+                    if DrawState.is-drawer && DrawState.phase == 2: DrawToolbar { }
+                }
+                if DrawState.phase >= 0: GameChat {
+                    width: 270px;
                 }
             }
         }
 
         if DrawState.phase == 0 && DrawState.word-lists-open: WordListsPanel {
-            y: 30px;
+            y: root.embedded ? 30px : 0px;
             width: parent.width;
             height: parent.height - self.y;
         }
+    }
+}
 
-        if !DrawState.maximized: ResizeEdges {
-            start-resize(d) => {
-                DrawState.start-resize(d);
+export component DrawWindow inherits Window {
+    title: DrawState.subtitle + " - Mumina";
+    icon: @image-url("../icons/128x128.png");
+    no-frame: true;
+    min-width: 860px;
+    min-height: 600px;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.carbon;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("icons/carbon.svg");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+
+    Rectangle {
+        border-width: DrawState.maximized ? 0px : 1px;
+        border-color: DrawState.focused ? #3a3a3a : #222222;
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding: DrawState.maximized ? 0px : 1px;
+            WindowTitleBar {
+                icon: @image-url("icons/game.svg");
+                title: "Draw & Guess";
+                subtitle: DrawState.subtitle;
+                focused: DrawState.focused;
+                maximized: DrawState.maximized;
+                can-attach: true;
+                drag => {
+                    DrawState.drag-window();
+                }
+                minimize => {
+                    DrawState.minimize();
+                }
+                toggle-maximize => {
+                    DrawState.toggle-maximize();
+                }
+                close => {
+                    DrawState.close-window();
+                }
+                attach => {
+                    DrawState.attach();
+                }
             }
+            DrawView {
+                vertical-stretch: 1;
+            }
+        }
+    }
+
+    if !DrawState.maximized: ResizeEdges {
+        start-resize(d) => {
+            DrawState.start-resize(d);
         }
     }
 

@@ -12,9 +12,9 @@ import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
 import { StatsPanel } from "stats.slint";
-import { DrawWindow, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw.slint";
-import { FilesWindow, FilesState, FileTile, FileRow, FileNavItem } from "files.slint";
-import { MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
+import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw.slint";
+import { FilesWindow, FilesView, FilesState, FileTile, FileRow, FileNavItem } from "files.slint";
+import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
 
 export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, Tip }
 
@@ -46,7 +46,21 @@ export component AppWindow inherits Window {
     // Ctrl+F search, Escape closes the top-most overlay.
     keys := FocusScope {
         capture-key-pressed(e) => {
-            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected {
+            // A page (music, files, game) over the window: Esc closes its top-most dialog, else
+            // goes back. Context menus still close first.
+            if e.text == Key.Escape && Store.page != 0 && MenuState.kind == 0 && !MediaState.lightbox-open && !MediaState.player-open && !SettingsState.open && !ConnectState.open {
+                if Store.page == 1 && !MusicState.escape() {
+                    MusicState.back();
+                }
+                if Store.page == 2 && !FilesState.escape() {
+                    FilesState.back();
+                }
+                if Store.page == 3 && !DrawState.escape() {
+                    DrawState.back();
+                }
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == 0 {
                 if Store.search-open {
                     chat.focus-search();
                 } else {
@@ -112,13 +126,14 @@ export component AppWindow inherits Window {
                     return accept;
                 }
             }
-            if Store.key-event(e.text, true, e.repeat, chat.typing) {
+            // Pages have their own text fields: printable PTT keys stay off while one is shown.
+            if Store.key-event(e.text, true, e.repeat, chat.typing || Store.page != 0) {
                 return accept;
             }
             reject
         }
         capture-key-released(e) => {
-            if Store.key-event(e.text, false, false, chat.typing) {
+            if Store.key-event(e.text, false, false, chat.typing || Store.page != 0) {
                 return accept;
             }
             reject
@@ -152,7 +167,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 padding: Store.maximized ? 0px : 1px;
-                TitleBar { }
+                titlebar := TitleBar { }
                 if Store.update-installing || (Store.update-available && !Store.update-dismissed): Banner {
                     text: Store.update-installing ? UpdateState.status : Store.update-text;
                     tone: Theme.text-accent;
@@ -230,6 +245,38 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        // Music, Files or Draw & Guess as a page: covers everything below the title bar until
+        // Back (or Detach, which moves it into its own window).
+        if Store.page != 0: Rectangle {
+            x: Store.maximized ? 0px : 1px;
+            y: titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
+            width: root.width - 2 * self.x;
+            height: root.height - self.y - self.x;
+            clip: true;
+            // Nothing under the page reacts to the pointer.
+            TouchArea {
+                scroll-event(e) => {
+                    accept
+                }
+            }
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: @image-url("icons/carbon.svg");
+                horizontal-tiling: repeat;
+                vertical-tiling: repeat;
+            }
+            if Store.page == 1: MusicView {
+                embedded: true;
+            }
+            if Store.page == 2: FilesView {
+                embedded: true;
+            }
+            if Store.page == 3: DrawView {
+                embedded: true;
             }
         }
 

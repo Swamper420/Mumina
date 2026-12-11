@@ -4,6 +4,7 @@
 //! session orchestration live here so they can be integration-tested without a GUI.
 
 pub mod bot_panel;
+pub mod bot_song;
 pub mod chat;
 pub mod clipboard;
 pub mod controller;
@@ -32,6 +33,7 @@ pub use bot_panel::{
     BotPanels, BotPanelsStatus, IncomingPanelRequest, LivePanel, PANEL_REQUEST_TIMEOUT,
     PANEL_SLOW_REQUEST_TIMEOUT,
 };
+pub use bot_song::{SONG_DOWNLOAD_CANCELLED, SavedBotSong, SongFileInfo};
 pub use chat::{
     ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia,
     LocalFileInspection, MediaCompatibility, SavedMediaInfo, check_media_compatibility,

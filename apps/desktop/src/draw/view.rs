@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use mumina_protocol::{
     DRAW_LOW_TIME_MS, DrawGamePhase, DrawGameSettings, DrawGameState, DrawTurnEndReason,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ModelRc, SharedString, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::DrawUi;
@@ -136,7 +136,7 @@ fn ranked_players(s: &DrawGameState, own: Option<u16>, drawer: Option<u16>) -> V
 
 impl DrawUi {
     pub(super) fn render_state(&self) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let mut l = self.local.borrow_mut();
         let Some(s) = l.state.as_ref() else {
             ds.set_phase(-1);
@@ -292,7 +292,7 @@ impl DrawUi {
 
     /// Countdown text and bar.
     pub(super) fn tick(&self) {
-        let ds = self.win.global::<DrawState>();
+        let ds = self.state();
         let l = self.local.borrow();
         let remaining = l.state.as_ref().and_then(|s| match &s.phase {
             DrawGamePhase::Choosing { remaining_ms, .. }

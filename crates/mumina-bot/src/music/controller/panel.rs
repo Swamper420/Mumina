@@ -20,7 +20,7 @@ use tracing::{debug, warn};
 
 use super::{MusicBotCore, MusicBotEngine, Origin, entry_from_cached};
 use crate::commands::SeekTarget;
-use crate::music::cache::CachedTrack;
+use crate::music::cache::{CacheStats, CachedTrack};
 use crate::music::commands::{MusicCommand, RepeatMode};
 use crate::music::library::{MAX_PLAYLIST_ITEMS, SavedSong};
 use crate::music::playlist::{PlaybackStatus, TrackEntry};
@@ -69,7 +69,7 @@ impl PanelPublisher {
 
 async fn run_publisher(core: Arc<MusicBotCore>, bot: Weak<Bot>, poke: Arc<Notify>) {
     let mut last: Option<(MusicPanel, Instant)> = None;
-    let mut library: Option<(u32, Instant)> = None;
+    let mut library: Option<(CacheStats, Instant)> = None;
     let mut retry_at: Option<Instant> = None;
     let mut warned = false;
     loop {
@@ -83,19 +83,15 @@ async fn run_publisher(core: Arc<MusicBotCore>, bot: Weak<Bot>, poke: Arc<Notify
         if retry_at.is_some_and(|t| Instant::now() < t) {
             continue;
         }
-        let library_count = match library {
-            Some((count, at)) if at.elapsed() < LIBRARY_COUNT_EVERY => count,
+        let stats = match library {
+            Some((stats, at)) if at.elapsed() < LIBRARY_COUNT_EVERY => stats,
             _ => {
-                let count = core
-                    .cache
-                    .stats()
-                    .await
-                    .map_or(0, |s| u32::try_from(s.track_count).unwrap_or(u32::MAX));
-                library = Some((count, Instant::now()));
-                count
+                let stats = core.cache.stats().await.unwrap_or_default();
+                library = Some((stats, Instant::now()));
+                stats
             }
         };
-        let panel = build_panel(&core, &bot, library_count).await;
+        let panel = build_panel(&core, &bot, stats).await;
         if !needs_publish(last.as_ref(), &panel) {
             continue;
         }
@@ -134,6 +130,8 @@ fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicPanel) -> bo
         && prev.repeat == panel.repeat
         && prev.queue_total == panel.queue_total
         && prev.library_count == panel.library_count
+        && prev.library_bytes == panel.library_bytes
+        && prev.library_limit_bytes == panel.library_limit_bytes
         && prev.notice == panel.notice
         && prev.queue == panel.queue;
     if !same {
@@ -144,7 +142,7 @@ fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicPanel) -> bo
         > DRIFT_MS
 }
 
-async fn build_panel(core: &MusicBotCore, bot: &Bot, library_count: u32) -> MusicPanel {
+async fn build_panel(core: &MusicBotCore, bot: &Bot, stats: CacheStats) -> MusicPanel {
     let st = core.state.lock().await;
     let position_ms = match st.status {
         PlaybackStatus::Playing | PlaybackStatus::Paused => {
@@ -170,7 +168,10 @@ async fn build_panel(core: &MusicBotCore, bot: &Bot, library_count: u32) -> Musi
             .map(track_view)
             .collect(),
         queue_total: u32::try_from(st.playlist.len()).unwrap_or(u32::MAX),
-        library_count,
+        library_count: u32::try_from(stats.track_count).unwrap_or(u32::MAX),
+        library_bytes: stats.total_bytes,
+        library_limit_bytes: stats.limit_bytes,
+        song_files: true,
         notice: st
             .notice
             .as_ref()
@@ -324,7 +325,7 @@ const fn is_quick(request: &MusicRequest) -> bool {
     )
 }
 
-fn failed(err: impl std::fmt::Display) -> BotPanelResponse {
+pub(super) fn failed(err: impl std::fmt::Display) -> BotPanelResponse {
     BotPanelResponse::Failed {
         message: err.to_string(),
     }
@@ -441,6 +442,11 @@ impl MusicBotEngine {
                 Err(err) => failed(err),
             },
             MusicRequest::Thumbnail { key, max_px } => self.thumbnail(key, max_px).await,
+            MusicRequest::SongFile {
+                key,
+                offset,
+                max_len,
+            } => self.song_file(key, offset, max_len).await,
         }
     }
 
