@@ -30,6 +30,13 @@ export struct TreeRow {
     fingerprint: string,
 }
 
+/// A clip waiting in the watch party queue.
+export struct PartyQueueRow {
+    media-id: string,
+    title: string,
+    added-by: string,
+}
+
 export struct ChatRow {
     id: string,
     author: string,
@@ -379,12 +386,21 @@ export global PartyState {
     in-out property <float> volume: 20;
     in-out property <bool> large;
     in property <string> error;
+    // Clips that play after this one (servers that support queues only).
+    in property <bool> queue-supported;
+    in property <[PartyQueueRow]> queue;
+    // Where the user dragged the panel (window coordinates), once `moved`.
+    in-out property <bool> moved;
+    in-out property <length> pos-x;
+    in-out property <length> pos-y;
     callback join();
     callback leave();
     callback play-pause();
     callback seek(float);
     callback stop();
     callback set-volume(float);
+    callback skip();
+    callback remove-queued(string);
 }
 
 export global UpdateState {

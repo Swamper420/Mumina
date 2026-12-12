@@ -27,7 +27,7 @@ pub use draw_game::{
     DrawGameRequest, DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo,
     DrawTurnEndReason, DrawTurnScore, MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS,
     MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS,
-    MAX_POINTS_PER_OP,
+    MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS,
 };
 pub use draw_word_lists::{
     DrawWordListDraft, DrawWordListRequest, DrawWordListResponse, DrawWordListSummary,
@@ -40,10 +40,16 @@ pub use media::{
     DownloadChunkHeader, MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES,
     normalize_transfer_chunk_bytes,
 };
-pub use watch_party::{WatchPartyAction, WatchPartyState, is_watch_party_mime};
+pub use watch_party::{
+    MAX_WATCH_PARTY_QUEUE, WatchPartyAction, WatchPartyQueueItem, WatchPartyQueueRequest,
+    WatchPartyState, is_watch_party_mime,
+};
 
 /// Current Mumina wire protocol version (v5: Draw & Guess games).
 pub const PROTOCOL_VERSION: u8 = 5;
+
+/// `ClientAuth::features` bit: the client decodes [`DrawOp::Paste`].
+pub const CLIENT_FEATURE_DRAW_PASTE: u32 = 1;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -616,6 +622,10 @@ pub enum ControlMessage {
         /// This client is an automated bot (`mumina-bot`), not a person.
         #[serde(default)]
         is_bot: bool,
+        /// `CLIENT_FEATURE_*` bits: additive messages this client can decode. Servers only send
+        /// such messages to clients that announced them (older servers ignore the field).
+        #[serde(default)]
+        features: u32,
     },
     AuthOk {
         session_id: SessionId,
@@ -715,6 +725,9 @@ pub enum ControlMessage {
     },
     /// End the watch party of the sender's current voice channel for everyone.
     StopWatchParty,
+    /// Edit the clip queue of the sender's channel party. Only send it when the party state
+    /// says `queue_supported` (older servers drop the connection on unknown messages).
+    WatchPartyQueue(WatchPartyQueueRequest),
     /// Server -> all: a party started or changed (position is valid at send time).
     WatchPartyUpdated(WatchPartyState),
     /// Server -> all: the party in `channel_id` ended.
@@ -1167,6 +1180,17 @@ mod tests {
             position_ms: 1_234,
             revision: 7,
             changed_by: 5,
+            queue: vec![WatchPartyQueueItem {
+                media: AttachmentMetaDto {
+                    media_id: "fedcba9876543210fedcba9876543210".to_string(),
+                    filename: "next.webm".to_string(),
+                    mime_type: "video/webm".to_string(),
+                    byte_len: 512,
+                },
+                added_by: 5,
+                added_by_nickname: "Guest".to_string(),
+            }],
+            queue_supported: true,
         };
         let peer = PeerInfo {
             session_id: 4,
@@ -1187,6 +1211,7 @@ mod tests {
                 password: None,
                 signature: vec![9; 64],
                 is_bot: true,
+                features: CLIENT_FEATURE_DRAW_PASTE,
             },
             ControlMessage::AuthOk {
                 session_id: 4,
@@ -1209,6 +1234,15 @@ mod tests {
                 action: WatchPartyAction::Pause,
             },
             ControlMessage::StopWatchParty,
+            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Add {
+                media_id: party.media.media_id.clone(),
+            }),
+            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Remove {
+                media_id: party.media.media_id.clone(),
+            }),
+            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance {
+                from_media_id: party.media.media_id.clone(),
+            }),
             ControlMessage::WatchPartyUpdated(party),
             ControlMessage::WatchPartyEnded { channel_id: 2 },
         ];
@@ -1257,11 +1291,21 @@ mod tests {
                 used: false,
             }],
             custom_words_left: 5,
+            paste_enabled: true,
+            saveable_words: vec!["rocket".to_string()],
         };
         let msgs = [
             ControlMessage::DrawGame(DrawGameRequest::Create { channel_id: 2 }),
             ControlMessage::DrawGame(DrawGameRequest::Draw {
                 ops: vec![
+                    DrawOp::Paste {
+                        x: 1,
+                        y: 2,
+                        width: 30,
+                        height: 40,
+                        to_x: 500,
+                        to_y: 600,
+                    },
                     DrawOp::Stroke {
                         color: 0xFF_0000,
                         points: vec![10, 20, 16, 30, 40, 16],

@@ -13,6 +13,7 @@ use slint::{Color, ComponentHandle, ModelRc, SharedPixelBuffer, SharedString, Ve
 
 use crate::app::App;
 use crate::draw_input::{Action, Input, OpQueue, Tool, Tools, preview_path};
+use crate::draw_select::{PixelRect, SelectTool};
 use crate::draw_surface::{DrawingSurface, H, MAX_DIAMETER_PX, W, sanitize_op};
 use crate::{DrawChatRow, DrawState, DrawWindow};
 
@@ -44,6 +45,9 @@ struct Local {
     phase_total_ms: u32,
     chat: Vec<DrawChatEntry>,
     input: Input,
+    select: SelectTool,
+    /// Source rectangle the floating copy's preview image was cut from.
+    float_image_for: Option<PixelRect>,
     queue: OpQueue,
     in_flight: bool,
     flush_timer: Option<slint::Timer>,
@@ -155,8 +159,10 @@ impl DrawUi {
             l.surface.load(&view.canvas_ops);
             l.chat = view.chat;
             l.input.reset();
+            l.select.reset();
             l.queue.clear();
         }
+        self.render_selection();
         self.apply_state(view.state);
         self.render_chat();
         self.schedule_paint();
@@ -172,6 +178,7 @@ impl DrawUi {
                     l.surface.reset();
                     l.queue.clear();
                     l.input.reset();
+                    l.select.reset();
                 }
                 let phase_changed = l.state.as_ref().is_none_or(|old| {
                     std::mem::discriminant(&old.phase) != std::mem::discriminant(&s.phase)
@@ -192,6 +199,7 @@ impl DrawUi {
             l.state_at = Instant::now();
         }
         self.render_state();
+        self.render_selection();
         self.schedule_paint();
     }
 
@@ -213,7 +221,12 @@ impl DrawUi {
                     DrawChatKind::Error => 6,
                 },
                 nickname: c.nickname.clone().into(),
-                text: c.text.clone().into(),
+                text: if c.kind == DrawChatKind::Guess {
+                    format!("{}  ({})", c.text, view::letter_count(&c.text))
+                } else {
+                    c.text.clone()
+                }
+                .into(),
             })
             .collect();
         ds.set_chat(ModelRc::new(VecModel::from(rows)));
@@ -287,6 +300,40 @@ impl DrawUi {
         }
         let tools = self.tools();
         let (x, y) = (f64::from(x), f64::from(y));
+        if tools.tool == Tool::Select && !alt {
+            let dropped = {
+                let mut l = self.local.borrow_mut();
+                match kind {
+                    0 => l.select.down(x, y),
+                    1 => {
+                        l.select.moved(x, y);
+                        None
+                    }
+                    _ => {
+                        l.select.up(x, y);
+                        None
+                    }
+                }
+            };
+            if let Some(op) = dropped {
+                self.emit(app, op);
+            }
+            self.render_selection();
+            return;
+        }
+        if kind == 0 {
+            // Another tool: drop a floating copy where it is and forget the selection.
+            let dropped = {
+                let mut l = self.local.borrow_mut();
+                let op = l.select.commit();
+                l.select.cancel();
+                op
+            };
+            if let Some(op) = dropped {
+                self.emit(app, op);
+            }
+            self.render_selection();
+        }
         let action = {
             let mut l = self.local.borrow_mut();
             match kind {
@@ -321,6 +368,85 @@ impl DrawUi {
             .map(|d| preview_path(&d, tools.size))
             .unwrap_or_default();
         self.state().set_preview(preview.into());
+    }
+
+    /// Ctrl+C: remember the selected rectangle.
+    fn copy_selection(&self) {
+        self.local.borrow_mut().select.copy();
+        self.render_selection();
+    }
+
+    /// Ctrl+V: float a copy of the remembered rectangle (dropping an earlier copy).
+    fn paste_selection(self: &Rc<Self>, app: &Rc<App>) {
+        if !self.can_draw() {
+            return;
+        }
+        let dropped = self.local.borrow_mut().select.paste();
+        if let Some(op) = dropped {
+            self.emit(app, op);
+        }
+        self.render_selection();
+    }
+
+    /// Enter: drop the floating copy where it is.
+    fn commit_selection(self: &Rc<Self>, app: &Rc<App>) {
+        let dropped = self.local.borrow_mut().select.commit();
+        if let Some(op) = dropped
+            && self.can_draw()
+        {
+            self.emit(app, op);
+        }
+        self.render_selection();
+    }
+
+    /// Esc (and undo/redo/clear): forget the floating copy, else the selection.
+    fn cancel_selection(&self) {
+        self.local.borrow_mut().select.cancel();
+        self.render_selection();
+    }
+
+    /// Mirror the select tool into `DrawState` (the preview image only when its source changes).
+    fn render_selection(&self) {
+        let ds = self.state();
+        let mut l = self.local.borrow_mut();
+        let sel = l.select.selection;
+        ds.set_has_selection(sel.is_some());
+        if let Some(r) = sel {
+            ds.set_sel_x(f32::from(r.x));
+            ds.set_sel_y(f32::from(r.y));
+            ds.set_sel_w(f32::from(r.w));
+            ds.set_sel_h(f32::from(r.h));
+        }
+        ds.set_has_clipboard(l.select.clipboard.is_some());
+        let floating = l.select.floating;
+        ds.set_floating(floating.is_some());
+        let Some(f) = floating else {
+            if l.float_image_for.take().is_some() {
+                ds.set_float_image(slint::Image::default());
+            }
+            return;
+        };
+        #[allow(clippy::cast_possible_truncation)] // Canvas coordinates.
+        {
+            ds.set_float_x(f.x as f32);
+            ds.set_float_y(f.y as f32);
+        }
+        ds.set_float_w(f32::from(f.src.w));
+        ds.set_float_h(f32::from(f.src.h));
+        if l.float_image_for != Some(f.src) {
+            l.float_image_for = Some(f.src);
+            let (px, w, h) = l.surface.crop(
+                usize::from(f.src.x),
+                usize::from(f.src.y),
+                usize::from(f.src.w),
+                usize::from(f.src.h),
+            );
+            drop(l);
+            #[allow(clippy::cast_possible_truncation)] // At most 1200x900.
+            let buf =
+                SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, w as u32, h as u32);
+            ds.set_float_image(slint::Image::from_rgba8(buf));
+        }
     }
 
     /// Apply locally (the server does not echo the drawer's ops) and queue for sending.

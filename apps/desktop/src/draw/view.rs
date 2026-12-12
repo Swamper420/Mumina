@@ -77,6 +77,12 @@ pub fn hint_cells(text: &str) -> (Vec<String>, String) {
     (cells, lens.join(" "))
 }
 
+/// Letter counts per word of a guess, counted like the hint's ("4 4" for "lava lamp"), so
+/// guessers can compare a guess with the word's length.
+pub fn letter_count(guess: &str) -> String {
+    hint_cells(&guess.split_whitespace().collect::<Vec<_>>().join(" ")).1
+}
+
 /// Seconds as `S` below a minute, else `M:SS`.
 pub fn format_seconds(ms: u32) -> String {
     let s = ms.div_ceil(1000);
@@ -265,6 +271,11 @@ impl DrawUi {
         ds.set_word_choices_index(index_of(&WORD_CHOICES, u16::from(s.settings.word_choices)));
         ds.set_hints_index(index_of(&HINTS, u16::from(s.settings.max_hints)));
         ds.set_custom_only(s.settings.custom_words_only);
+        ds.set_paste_enabled(s.paste_enabled);
+        if !s.paste_enabled && ds.get_tool() == 7 {
+            ds.set_tool(0);
+        }
+        ds.set_can_save_words(!s.saveable_words.is_empty());
         self.render_word_list_selection(s.settings.word_list_id);
         let unused = s.my_words.iter().filter(|w| !w.used).count();
         let others = usize::from(s.custom_words_left).saturating_sub(unused);
@@ -337,6 +348,8 @@ mod tests {
         assert_eq!(lens, "4 4");
         let (_, lens) = hint_cells("jack-o'-lantern");
         assert_eq!(lens, "12");
+        assert_eq!(letter_count("  lava\tlamp "), "4 4");
+        assert_eq!(letter_count("rocket"), "6");
     }
 
     #[test]

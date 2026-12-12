@@ -171,6 +171,10 @@ export component DrawView inherits Rectangle {
         }
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
+                if DrawState.floating || DrawState.has-selection {
+                    DrawState.cancel-selection();
+                    return accept;
+                }
                 if DrawState.escape() {
                     return accept;
                 }
@@ -201,6 +205,19 @@ export component DrawView inherits Rectangle {
                 DrawState.redo();
                 return accept;
             }
+            if DrawState.paste-enabled && e.modifiers.control && (e.text == "c" || e.text == "C") {
+                DrawState.copy-selection();
+                return accept;
+            }
+            if DrawState.paste-enabled && e.modifiers.control && (e.text == "v" || e.text == "V") {
+                DrawState.tool = 7;
+                DrawState.paste-selection();
+                return accept;
+            }
+            if e.text == Key.Return && DrawState.floating {
+                DrawState.commit-selection();
+                return accept;
+            }
             if e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
                 return reject;
             }
@@ -212,6 +229,7 @@ export component DrawView inherits Rectangle {
             if k == "l" { DrawState.tool = 4; return accept; }
             if k == "r" { DrawState.tool = 5; return accept; }
             if k == "o" { DrawState.tool = 6; return accept; }
+            if k == "s" && DrawState.paste-enabled { DrawState.tool = 7; return accept; }
             if k == "[" || k == "]" {
                 let step = max(1, round(DrawState.size * 0.15));
                 DrawState.size = clamp(DrawState.size + (k == "]" ? step : -step), 1, 100);

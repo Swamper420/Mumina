@@ -115,6 +115,26 @@ impl DrawUi {
         ds.set_word_lists_error(SharedString::new());
     }
 
+    /// Open the list editor prefilled with this game's saveable custom words.
+    pub(super) fn save_words_as_list(&self) {
+        let words = self
+            .local
+            .borrow()
+            .state
+            .as_ref()
+            .map(|s| s.saveable_words.clone())
+            .unwrap_or_default();
+        if words.is_empty() {
+            return;
+        }
+        self.new_list();
+        let ds = self.state();
+        ds.set_word_list_name("Custom words".into());
+        ds.set_word_list_language("English".into());
+        ds.set_word_list_words(words.join("\n").into());
+        ds.set_word_lists_open(true);
+    }
+
     fn save_list(self: &Rc<Self>, app: &Rc<App>) {
         let ds = self.state();
         let input = ds.get_word_list_words();

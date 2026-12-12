@@ -2,8 +2,8 @@
 // All pictures arrive as RGBA frames decoded in Rust (FFmpeg / JPEG); nothing here animates.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, DialogFrame, FlatIconButton, ModalBackdrop } from "widgets.slint";
-import { MediaState, PartyState } from "store.slint";
+import { AeroButton, AeroSlider, DialogFrame, FlatIconButton, ModalBackdrop, ScrollView } from "widgets.slint";
+import { MediaState, PartyState, PartyQueueRow } from "store.slint";
 
 component TransportBar inherits HorizontalLayout {
     in property <bool> playing;
@@ -87,6 +87,17 @@ export component PartyPanel inherits Rectangle {
         Rectangle {
             height: 26px;
             background: Theme.dialog-title;
+            // Drag the panel around by its title bar (the buttons sit above this area).
+            drag := TouchArea {
+                mouse-cursor: move;
+                moved => {
+                    if self.pressed {
+                        PartyState.pos-x = root.x + (self.mouse-x - self.pressed-x);
+                        PartyState.pos-y = root.y + (self.mouse-y - self.pressed-y);
+                        PartyState.moved = true;
+                    }
+                }
+            }
             HorizontalLayout {
                 padding-left: 8px;
                 spacing: 6px;
@@ -196,6 +207,15 @@ export component PartyPanel inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
+                if PartyState.queue-supported && PartyState.joined: AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/skip-next.svg");
+                    text: PartyState.queue.length > 0 ? "Next" : "Finish";
+                    tip: PartyState.queue.length > 0 ? "Skip to the next clip for everyone" : "End the party for everyone (nothing else is queued)";
+                    clicked => {
+                        PartyState.skip();
+                    }
+                }
                 if PartyState.is-host: AeroButton {
                     compact: true;
                     text: "End party";
@@ -205,6 +225,59 @@ export component PartyPanel inherits Rectangle {
                         PartyState.stop();
                     }
                 }
+            }
+            if PartyState.queue-supported && PartyState.queue.length > 0: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Up next (" + PartyState.queue.length + ")";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    font-weight: 700;
+                }
+                ScrollView {
+                    height: min(4, PartyState.queue.length) * 22px;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        for item[i] in PartyState.queue: Rectangle {
+                            height: 22px;
+                            background: Math.mod(i, 2) == 1 ? #ffffff08 : transparent;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                spacing: 6px;
+                                Text {
+                                    text: (i + 1) + ". " + item.title;
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-small;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.added-by;
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    max-width: 110px;
+                                }
+                                FlatIconButton {
+                                    icon: @image-url("icons/close.svg");
+                                    tip: "Remove from the queue";
+                                    height: 20px;
+                                    clicked => {
+                                        PartyState.remove-queued(item.media-id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if PartyState.queue-supported && PartyState.queue.length == 0: Text {
+                text: "Use \"Watch together\" on another clip to queue it up next.";
+                color: Theme.text-muted;
+                font-size: 10px;
+                overflow: elide;
             }
         }
     }

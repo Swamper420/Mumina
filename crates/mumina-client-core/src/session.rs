@@ -16,11 +16,12 @@ use mumina_net::{
     write_stream_kind, write_video_frame,
 };
 use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
-    DrawGameEvent, DrawGameRequest, DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES,
-    MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse, PROTOCOL_VERSION,
-    PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyState,
+    AttachmentMetaDto, CLIENT_FEATURE_DRAW_PASTE, ChannelId, ChannelInfo, ChatFrame,
+    ChatMessageDto, ControlMessage, DrawGameEvent, DrawGameRequest, DrawGameSummary,
+    MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse,
+    PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
+    WatchPartyState,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
@@ -275,6 +276,7 @@ impl ClientSession {
             password: params.password,
             signature: signature.to_vec(),
             is_bot: params.is_bot,
+            features: CLIENT_FEATURE_DRAW_PASTE,
         };
         write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
 
@@ -785,6 +787,16 @@ impl ClientSession {
     /// End the watch party of our current voice channel for everyone.
     pub async fn stop_watch_party(&self) -> Result<(), ClientError> {
         self.send_control(ControlMessage::StopWatchParty).await
+    }
+
+    /// Edit the clip queue of our current voice channel's party. Callers check that the party
+    /// state says `queue_supported` first.
+    pub async fn watch_party_queue(
+        &self,
+        request: WatchPartyQueueRequest,
+    ) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::WatchPartyQueue(request))
+            .await
     }
 
     /// Open Draw & Guess games, by channel.

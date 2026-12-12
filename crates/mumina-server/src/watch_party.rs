@@ -8,13 +8,18 @@
 //! Rules (small trusted groups):
 //! - anyone in a voice channel may start (or replace), play, pause, seek and stop its party;
 //! - the media must be an `audio/*` or `video/*` attachment stored on this server;
-//! - a party ends when stopped, when its channel is deleted, or when its channel empties.
+//! - anyone in the channel may queue more clips or remove queued ones;
+//! - when a member's player reaches the end of the clip it sends `Advance`: the next queued clip
+//!   starts from the beginning, or the party ends when the queue is empty;
+//! - a party ends when stopped, when its last clip finishes, when its channel is deleted, or
+//!   when its channel empties.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use mumina_protocol::{
-    AttachmentMetaDto, ChannelId, ControlMessage, SessionId, WatchPartyAction, WatchPartyState,
+    AttachmentMetaDto, ChannelId, ControlMessage, MAX_WATCH_PARTY_QUEUE, SessionId,
+    WatchPartyAction, WatchPartyQueueItem, WatchPartyQueueRequest, WatchPartyState,
     is_watch_party_mime,
 };
 use tokio::sync::{RwLock, mpsc};
@@ -36,6 +41,7 @@ pub struct ActiveWatchParty {
     anchor: Instant,
     revision: u32,
     changed_by: SessionId,
+    queue: Vec<WatchPartyQueueItem>,
 }
 
 impl ActiveWatchParty {
@@ -55,7 +61,22 @@ impl ActiveWatchParty {
             position_ms: self.anchor_position_ms,
             revision: self.revision,
             changed_by: self.changed_by,
+            queue: self.queue.clone(),
+            queue_supported: true,
         }
+    }
+
+    /// Play `item` from the start (the next clip of the queue).
+    fn play_next(&mut self, item: WatchPartyQueueItem, revision: u32) {
+        self.media = item.media;
+        self.duration_ms = None;
+        self.host_session_id = item.added_by;
+        self.host_nickname = item.added_by_nickname;
+        self.playing = true;
+        self.anchor_position_ms = 0;
+        self.anchor = Instant::now();
+        self.revision = revision;
+        self.changed_by = item.added_by;
     }
 
     /// State with the position valid right now.
@@ -91,6 +112,15 @@ impl ActiveWatchParty {
         self.revision = revision;
         self.changed_by = by;
     }
+}
+
+/// What an `Advance` did.
+pub enum PartyAdvance {
+    Next(WatchPartyChange),
+    Ended {
+        channel_id: ChannelId,
+        control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    },
 }
 
 /// Outcome of a party change: the state to broadcast and to whom.
@@ -143,6 +173,7 @@ impl ServerState {
             anchor: Instant::now(),
             revision,
             changed_by: session_id,
+            queue: Vec::new(),
         };
         let state = party.snapshot();
         self.watch_parties.insert(channel_id, party);
@@ -173,6 +204,110 @@ impl ServerState {
             state,
             control_targets: self.all_control_txs(),
         })
+    }
+
+    /// Queue `media` in `session_id`'s channel party, starting the party when none runs.
+    pub fn queue_watch_party(
+        &mut self,
+        session_id: SessionId,
+        media: AttachmentMetaDto,
+    ) -> Result<WatchPartyChange, String> {
+        if !is_watch_party_mime(&media.mime_type) {
+            return Err(format!(
+                "'{}' is not a video or audio file ({})",
+                media.filename, media.mime_type
+            ));
+        }
+        let channel_id = self.party_channel_of(session_id)?;
+        if !self.watch_parties.contains_key(&channel_id) {
+            return self.start_watch_party(session_id, media, None);
+        }
+        let added_by_nickname = self
+            .sessions
+            .get(&session_id)
+            .map(|s| s.peer.nickname.clone())
+            .unwrap_or_default();
+        let revision = self.next_party_revision();
+        let party = self
+            .watch_parties
+            .get_mut(&channel_id)
+            .ok_or_else(|| "there is no watch party in this channel".to_string())?;
+        if party.queue.len() >= MAX_WATCH_PARTY_QUEUE {
+            return Err(format!(
+                "the watch party queue is full ({MAX_WATCH_PARTY_QUEUE} clips)"
+            ));
+        }
+        party.queue.push(WatchPartyQueueItem {
+            media,
+            added_by: session_id,
+            added_by_nickname,
+        });
+        party.revision = revision;
+        party.changed_by = session_id;
+        Ok(WatchPartyChange {
+            state: party.snapshot(),
+            control_targets: self.all_control_txs(),
+        })
+    }
+
+    /// Remove the first queued clip `media_id` from `session_id`'s channel party.
+    pub fn unqueue_watch_party(
+        &mut self,
+        session_id: SessionId,
+        media_id: &str,
+    ) -> Result<WatchPartyChange, String> {
+        let channel_id = self.party_channel_of(session_id)?;
+        let revision = self.next_party_revision();
+        let party = self
+            .watch_parties
+            .get_mut(&channel_id)
+            .ok_or_else(|| "there is no watch party in this channel".to_string())?;
+        let index = party
+            .queue
+            .iter()
+            .position(|item| item.media.media_id == media_id)
+            .ok_or_else(|| "that clip is not in the queue".to_string())?;
+        party.queue.remove(index);
+        party.revision = revision;
+        party.changed_by = session_id;
+        Ok(WatchPartyChange {
+            state: party.snapshot(),
+            control_targets: self.all_control_txs(),
+        })
+    }
+
+    /// The clip `from_media_id` of `session_id`'s channel party ended: play the next queued clip
+    /// or end the party. `None` when another clip already plays (a member was first).
+    pub fn advance_watch_party(
+        &mut self,
+        session_id: SessionId,
+        from_media_id: &str,
+    ) -> Result<Option<PartyAdvance>, String> {
+        let channel_id = self.party_channel_of(session_id)?;
+        let Some(party) = self.watch_parties.get(&channel_id) else {
+            return Ok(None);
+        };
+        if party.media.media_id != from_media_id {
+            return Ok(None);
+        }
+        if party.queue.is_empty() {
+            self.watch_parties.remove(&channel_id);
+            return Ok(Some(PartyAdvance::Ended {
+                channel_id,
+                control_targets: self.all_control_txs(),
+            }));
+        }
+        let revision = self.next_party_revision();
+        let party = self
+            .watch_parties
+            .get_mut(&channel_id)
+            .ok_or_else(|| "there is no watch party in this channel".to_string())?;
+        let next = party.queue.remove(0);
+        party.play_next(next, revision);
+        Ok(Some(PartyAdvance::Next(WatchPartyChange {
+            state: party.snapshot(),
+            control_targets: self.all_control_txs(),
+        })))
     }
 
     /// End the party in `session_id`'s channel.
@@ -254,6 +389,44 @@ pub(crate) async fn handle_watch_party_message(
             .await
             .control_watch_party(session_id, *action)
             .map(Some),
+        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Add { media_id }) => {
+            match store.attachment_meta(media_id.clone()).await {
+                Ok(media) => state
+                    .write()
+                    .await
+                    .queue_watch_party(session_id, media)
+                    .map(Some),
+                Err(err) => Err(format!("cannot queue that clip: {err}")),
+            }
+        }
+        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Remove { media_id }) => state
+            .write()
+            .await
+            .unqueue_watch_party(session_id, media_id)
+            .map(Some),
+        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance { from_media_id }) => {
+            let advanced = state
+                .write()
+                .await
+                .advance_watch_party(session_id, from_media_id);
+            match advanced {
+                Ok(Some(PartyAdvance::Next(change))) => Ok(Some(change)),
+                Ok(Some(PartyAdvance::Ended {
+                    channel_id,
+                    control_targets,
+                })) => {
+                    info!(session_id, channel_id, "watch party finished its queue");
+                    broadcast_control(
+                        &control_targets,
+                        ControlMessage::WatchPartyEnded { channel_id },
+                    )
+                    .await;
+                    Ok(None)
+                }
+                Ok(None) => Ok(None),
+                Err(message) => Err(message),
+            }
+        }
         ControlMessage::StopWatchParty => {
             let stopped = state.write().await.stop_watch_party(session_id);
             match stopped {
@@ -318,6 +491,7 @@ mod tests {
             anchor: Instant::now() - Duration::from_millis(1_500),
             revision: 1,
             changed_by: 1,
+            queue: Vec::new(),
         }
     }
 

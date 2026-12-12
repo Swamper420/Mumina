@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mumina_protocol::{ChannelId, WatchPartyAction};
+use mumina_protocol::{ChannelId, WatchPartyAction, WatchPartyQueueRequest};
 use mumina_video::DecodedPixelFormat;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
@@ -13,13 +13,12 @@ use super::{ClientController, ControllerEvent, ControllerState};
 use crate::ClientError;
 use crate::media_player::{MediaPlayerHub, MediaPlayerInfo};
 use crate::session::ClientSession;
-use crate::watch_party::{WATCH_PARTY_SEEK_COOLDOWN, plan_watch_party_sync};
+use crate::watch_party::{
+    WATCH_PARTY_SEEK_COOLDOWN, plan_watch_party_sync, watch_party_clip_finished,
+};
 
 /// How often the local party player is compared against the party clock.
 const SYNC_INTERVAL: Duration = Duration::from_millis(200);
-
-/// Default playback volume for Watch Together players (20%) so videos don't drown out voice chat.
-pub const DEFAULT_WATCH_PARTY_VOLUME: f32 = 0.20;
 
 /// The local player following the party of the current channel.
 pub(super) struct PartyPlayer {
@@ -96,6 +95,82 @@ impl ClientController {
         session.start_watch_party(media_id, None).await
     }
 
+    /// Watch an attachment together: queue it when the channel's party can take a queue, else
+    /// start (or replace) the party with it.
+    pub async fn watch_together(&self, media_id: String) -> Result<(), ClientError> {
+        let (session, channel_id) = self.party_session().await?;
+        let queueable = session
+            .watch_party(channel_id)
+            .await
+            .is_some_and(|p| p.state.queue_supported);
+        if queueable {
+            session
+                .watch_party_queue(WatchPartyQueueRequest::Add { media_id })
+                .await
+        } else {
+            session.start_watch_party(media_id, None).await
+        }
+    }
+
+    /// Drop a queued clip from the current channel's party.
+    pub async fn remove_from_watch_party_queue(&self, media_id: String) -> Result<(), ClientError> {
+        let session = self.queue_session().await?;
+        session
+            .watch_party_queue(WatchPartyQueueRequest::Remove { media_id })
+            .await
+    }
+
+    /// Skip to the next queued clip (ends the party when nothing is queued).
+    pub async fn skip_watch_party_clip(&self) -> Result<(), ClientError> {
+        let session = self.queue_session().await?;
+        let (_, channel_id) = self.party_session().await?;
+        let from_media_id = session
+            .watch_party(channel_id)
+            .await
+            .map(|p| p.state.media.media_id)
+            .ok_or_else(|| {
+                ClientError::InvalidInput("there is no watch party in this channel".into())
+            })?;
+        session
+            .watch_party_queue(WatchPartyQueueRequest::Advance { from_media_id })
+            .await
+    }
+
+    /// The session, when the channel's party takes queue requests.
+    async fn queue_session(&self) -> Result<Arc<ClientSession>, ClientError> {
+        let (session, channel_id) = self.party_session().await?;
+        match session.watch_party(channel_id).await {
+            Some(p) if p.state.queue_supported => Ok(session),
+            Some(_) => Err(ClientError::InvalidInput(
+                "this server is too old for watch party queues".into(),
+            )),
+            None => Err(ClientError::InvalidInput(
+                "there is no watch party in this channel".into(),
+            )),
+        }
+    }
+
+    /// Set (and remember in `settings.toml`) the watch party volume, 0-100%.
+    pub async fn set_watch_party_volume(&self, volume_pct: u8) -> Result<(), ClientError> {
+        let volume_pct = volume_pct.min(100);
+        let mut guard = self.state.write().await;
+        if let Some(player) = &guard.party_player {
+            let _ = self.media_players.control(
+                player.info.player_id,
+                crate::media_player::MediaPlayerCommand::SetVolume {
+                    volume: f32::from(volume_pct) / 100.0,
+                },
+            );
+        }
+        if guard.engine.settings().watch_party_volume_pct == volume_pct {
+            return Ok(());
+        }
+        let mut next = guard.engine.settings().clone();
+        next.watch_party_volume_pct = volume_pct;
+        guard.engine.update_settings(next)?;
+        Ok(())
+    }
+
     /// Play / pause / seek the current channel's watch party for everyone.
     pub async fn watch_party_control(&self, action: WatchPartyAction) -> Result<(), ClientError> {
         let (session, _) = self.party_session().await?;
@@ -132,15 +207,9 @@ impl ClientController {
             }
         }
 
+        let volume = f32::from(self.settings().await.watch_party_volume_pct) / 100.0;
         let info = self
-            .open_media_player_with_volume(
-                &media_id,
-                max_width,
-                max_height,
-                format,
-                false,
-                DEFAULT_WATCH_PARTY_VOLUME,
-            )
+            .open_media_player_with_volume(&media_id, max_width, max_height, format, false, volume)
             .await?;
 
         let sync_task = tokio::spawn(run_party_sync(
@@ -203,6 +272,7 @@ async fn run_party_sync(
     let mut interval = tokio::time::interval(SYNC_INTERVAL);
     let mut last_seek: Option<Instant> = None;
     let mut last_revision: Option<u32> = None;
+    let mut advance_sent = false;
     loop {
         interval.tick().await;
         let Some(party) = session.watch_party(channel_id).await else {
@@ -214,6 +284,19 @@ async fn run_party_sync(
         let Ok(status) = hub.status(player_id) else {
             break;
         };
+        // The clip ran out: ask for the next one (the server ignores all but the first ask).
+        if !advance_sent
+            && party.state.queue_supported
+            && watch_party_clip_finished(party.position_now(), party.state.playing, &status)
+        {
+            advance_sent = true;
+            let request = WatchPartyQueueRequest::Advance {
+                from_media_id: media_id.clone(),
+            };
+            if let Err(e) = session.watch_party_queue(request).await {
+                tracing::debug!("watch party advance failed: {e}");
+            }
+        }
         // A new party action (someone seeked) always takes effect immediately.
         let revision_changed = last_revision != Some(party.state.revision);
         last_revision = Some(party.state.revision);

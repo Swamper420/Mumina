@@ -99,6 +99,11 @@ export component DrawToolbar inherits Rectangle {
                     icon: @image-url("icons/tool-ellipse.svg");
                     tip: "Ellipse (O): hold Shift for a circle";
                 }
+                if DrawState.paste-enabled: ToolButton {
+                    id: 7;
+                    icon: @image-url("icons/tool-select.svg");
+                    tip: "Select (S): drag over an area, Ctrl+C copies it and Ctrl+V pastes a copy. Drag the copy into place, then click outside it or press Enter. Esc cancels.";
+                }
             }
             Group {
                 for s in [3, 6, 12, 22, 36, 60]: VerticalLayout {

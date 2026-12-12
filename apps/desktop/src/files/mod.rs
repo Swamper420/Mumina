@@ -110,6 +110,28 @@ pub fn back(app: &Rc<App>) {
 }
 
 /// A file dropped on the main window while the Files page shows: upload it to the library.
+/// Files dropped over Wayland on surface `surface`: upload them when it is the detached Files
+/// window. Returns whether they were taken.
+#[cfg(target_os = "linux")]
+pub fn drop_on_surface(app: &Rc<App>, surface: usize, paths: &[PathBuf]) -> bool {
+    use slint::winit_030::WinitWindowAccessor as _;
+    let Some(ui) = app.files.borrow().clone() else {
+        return false;
+    };
+    let Some(own) = ui.host.window() else {
+        return false;
+    };
+    let ours = own
+        .window()
+        .with_winit_window(crate::clipboard_wayland::surface_id)
+        .flatten();
+    if ours != Some(surface) {
+        return false;
+    }
+    actions::queue_uploads(app, &ui, paths.to_vec());
+    true
+}
+
 pub fn drop_on_page(app: &Rc<App>, path: PathBuf) {
     let ui = app.files.borrow().clone();
     if let Some(ui) = ui {
@@ -325,15 +347,13 @@ fn wire(app: &Rc<App>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
     on!(on_minimize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            own.window().set_minimized(true);
+            crate::window::minimize(own);
         }
     });
     on!(on_toggle_maximize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            let win = own.window();
-            let next = !win.is_maximized();
-            win.set_maximized(next);
+            let next = crate::window::toggle_maximize(own);
             ui.state().set_maximized(next);
         }
     });

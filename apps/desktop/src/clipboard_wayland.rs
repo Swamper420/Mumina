@@ -1,23 +1,31 @@
-//! Wayland clipboard reader for files and images, over Mumina's own Wayland connection.
+//! Wayland clipboard reader for files and images, and file drops, over Mumina's own Wayland
+//! connection.
 //!
 //! Wayland only hands the clipboard to the focused client, so external tools (`wl-paste`) and
 //! data-control based readers fail on some desktops. Instead a background thread keeps its own
 //! event queue on the window's `wl_display` (the way Slint pastes text), creates a
 //! `wl_data_device` per seat, and remembers the current selection offer and its MIME types. A
 //! paste then asks the offer for the chosen type through a pipe; the copying app writes it.
+//!
+//! winit 0.30 implements no drag-and-drop on Wayland at all (only X11 emits `DroppedFile`), so
+//! the same data devices also accept `text/uri-list` drags over our windows and hand the dropped
+//! paths, tagged with the target surface, to the UI thread.
 
 use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use mumina_client_core::{ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers};
+use mumina_client_core::{
+    ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,
+};
 use slint::winit_030::winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use slint::winit_030::winit::window::Window;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
-use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::WlSeat;
@@ -27,6 +35,28 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// How often the clipboard thread checks whether it should stop.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// The drag MIME type naming files.
+const URI_LIST: &str = "text/uri-list";
+/// Largest `text/uri-list` payload read from a drop.
+const MAX_URI_LIST_BYTES: usize = 1024 * 1024;
+
+/// Files dropped on one of our windows.
+#[derive(Debug)]
+pub struct Dropped {
+    /// The `wl_surface` pointer of the window the files were dropped on (compare with
+    /// [`surface_id`]).
+    pub surface: usize,
+    pub paths: Vec<PathBuf>,
+}
+
+/// The `wl_surface` pointer of a winit window (`None` on X11), to match [`Dropped::surface`].
+pub fn surface_id(window: &Window) -> Option<usize> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Wayland(h) => Some(h.surface.as_ptr() as usize),
+        _ => None,
+    }
+}
 
 /// MIME types announced by one offer (filled by its `offer` events).
 type OfferTypes = Mutex<Vec<String>>;
@@ -51,8 +81,12 @@ pub struct Reader {
 }
 
 impl WaylandClipboard {
-    /// Start watching the clipboard of `window`'s Wayland connection (`None` on X11).
-    pub fn start(window: &Window) -> Option<Self> {
+    /// Start watching the clipboard and drops of `window`'s Wayland connection (`None` on X11).
+    /// Dropped files go to `drops`.
+    pub fn start(
+        window: &Window,
+        drops: tokio::sync::mpsc::UnboundedSender<Dropped>,
+    ) -> Option<Self> {
         let RawDisplayHandle::Wayland(handle) = window.display_handle().ok()?.as_raw() else {
             return None;
         };
@@ -64,7 +98,7 @@ impl WaylandClipboard {
         };
         let conn = Connection::from_backend(backend);
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let (queue, state) = setup(&conn, Arc::clone(&shared))?;
+        let (queue, state) = setup(&conn, Arc::clone(&shared), drops)?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::Builder::new()
             .name("mumina-clipboard".into())
@@ -129,6 +163,49 @@ impl Reader {
     }
 }
 
+fn offers_files(types: &[String]) -> bool {
+    types.iter().any(|t| t.trim() == URI_LIST)
+}
+
+/// Fetch the dropped `text/uri-list` on a short-lived thread (the dispatch thread must keep
+/// running meanwhile), finish the drag, and hand the existing files to the UI.
+fn receive_drop(
+    conn: Connection,
+    offer: WlDataOffer,
+    surface: usize,
+    drops: tokio::sync::mpsc::UnboundedSender<Dropped>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("mumina-drop".into())
+        .spawn(move || {
+            let data = std::io::pipe().ok().and_then(|(reader, writer)| {
+                offer.receive(URI_LIST.to_string(), writer.as_fd());
+                drop(writer);
+                conn.flush().ok()?;
+                read_with_timeout(reader, MAX_URI_LIST_BYTES)
+            });
+            if offer.version() >= 3 {
+                offer.finish();
+            }
+            offer.destroy();
+            let _ = conn.flush();
+            let paths: Vec<PathBuf> = data
+                .map(|bytes| parse_file_uri_list(&String::from_utf8_lossy(&bytes)))
+                .unwrap_or_default()
+                .into_iter()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+                .collect();
+            tracing::debug!("wayland drop of {} file(s)", paths.len());
+            if !paths.is_empty() {
+                let _ = drops.send(Dropped { surface, paths });
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("could not read a dropped file list: {e}");
+    }
+}
+
 /// Read until EOF, `limit` bytes, or [`READ_TIMEOUT`] (a stuck sender must not hang a paste).
 fn read_with_timeout(mut reader: std::io::PipeReader, limit: usize) -> Option<Vec<u8>> {
     let deadline = Instant::now() + READ_TIMEOUT;
@@ -168,12 +245,18 @@ fn poll_readable(fd: std::os::fd::RawFd, timeout: Duration) -> bool {
 }
 
 struct State {
+    conn: Connection,
     shared: Arc<Mutex<Shared>>,
-    /// Drag-and-drop offer over our window (winit handles drops; we only clean it up).
-    dnd: Option<WlDataOffer>,
+    /// Drag offer over one of our surfaces: the offer, whether it carries files, and the surface.
+    dnd: Option<(WlDataOffer, bool, usize)>,
+    drops: tokio::sync::mpsc::UnboundedSender<Dropped>,
 }
 
-fn setup(conn: &Connection, shared: Arc<Mutex<Shared>>) -> Option<(EventQueue<State>, State)> {
+fn setup(
+    conn: &Connection,
+    shared: Arc<Mutex<Shared>>,
+    drops: tokio::sync::mpsc::UnboundedSender<Dropped>,
+) -> Option<(EventQueue<State>, State)> {
     let (globals, queue) = registry_queue_init::<State>(conn).ok()?;
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
@@ -190,7 +273,15 @@ fn setup(conn: &Connection, shared: Arc<Mutex<Shared>>) -> Option<(EventQueue<St
         let seat: WlSeat = globals.registry().bind(name, version.min(5), &qh, ());
         manager.get_data_device(&seat, &qh, ());
     }
-    Some((queue, State { shared, dnd: None }))
+    Some((
+        queue,
+        State {
+            conn: conn.clone(),
+            shared,
+            dnd: None,
+            drops,
+        },
+    ))
 }
 
 /// Dispatch our queue until `stop`, reading the shared connection with libwayland's
@@ -298,14 +389,45 @@ impl Dispatch<WlDataDevice, ()> for State {
                     offer.destroy();
                 }
             }
-            wl_data_device::Event::Enter { id, .. } => {
-                if let Some(old) = std::mem::replace(&mut state.dnd, id) {
+            wl_data_device::Event::Enter {
+                serial,
+                surface,
+                id,
+                ..
+            } => {
+                let next = id.map(|offer| {
+                    let files = offer.data::<OfferTypes>().is_some_and(|t| {
+                        offers_files(&t.lock().unwrap_or_else(PoisonError::into_inner))
+                    });
+                    // Accepting (with a copy action on v3+) is what lets the source drop here.
+                    if offer.version() >= 3 {
+                        let action = if files {
+                            DndAction::Copy
+                        } else {
+                            DndAction::empty()
+                        };
+                        offer.set_actions(action, action);
+                    }
+                    offer.accept(serial, files.then(|| URI_LIST.to_string()));
+                    (offer, files, surface.id().as_ptr() as usize)
+                });
+                if let Some((old, ..)) = std::mem::replace(&mut state.dnd, next) {
+                    old.destroy();
+                }
+                let _ = state.conn.flush();
+            }
+            wl_data_device::Event::Leave => {
+                if let Some((old, ..)) = state.dnd.take() {
                     old.destroy();
                 }
             }
-            wl_data_device::Event::Leave | wl_data_device::Event::Drop => {
-                if let Some(old) = state.dnd.take() {
-                    old.destroy();
+            wl_data_device::Event::Drop => {
+                if let Some((offer, files, surface)) = state.dnd.take() {
+                    if files {
+                        receive_drop(state.conn.clone(), offer, surface, state.drops.clone());
+                    } else {
+                        offer.destroy();
+                    }
                 }
             }
             _ => {}

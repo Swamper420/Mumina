@@ -9,16 +9,17 @@ use mumina_client_core::{
     AttachmentMetaDto, ClientController, ClientSnapshot, DecodedPixelFormat, MediaFramePull,
     MediaPlayerCommand, MediaPlayerStatus, WatchPartyAction,
 };
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tokio::sync::watch;
 
 use crate::app::App;
 use crate::pixels::{Rgba, rgba_from_bytes};
-use crate::{MediaState, PartyState};
+use crate::{MediaState, PartyQueueRow, PartyState};
 
 const PLAYER_W: u16 = 1280;
 const PLAYER_H: u16 = 720;
-const DEFAULT_PARTY_VOLUME: f32 = 20.0;
+/// Wait this long after the volume slider stops before writing `settings.toml`.
+const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// A running frame + status pump for one core player.
 struct Pump {
@@ -44,6 +45,9 @@ pub struct MediaUi {
     /// Media id of the party we last joined automatically (leaving keeps us out of it).
     party_auto_joined: Option<String>,
     party_joining: bool,
+    /// Left the party with its close button: its next queued clips don't auto-join either.
+    party_opted_out: bool,
+    party_volume_save: Option<slint::Timer>,
 }
 
 pub fn install(app: &Rc<App>) {
@@ -112,7 +116,7 @@ pub fn install(app: &Rc<App>) {
         close_player(&a);
         if let Some(media) = media {
             let ctrl = a.ctrl();
-            a.spawn_try(async move { ctrl.start_watch_party(media).await });
+            a.spawn_try(async move { ctrl.watch_together(media).await });
         }
     });
 
@@ -120,6 +124,7 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     p.on_join(move || {
         a.st.borrow_mut().media.party_auto_joined = None;
+        a.st.borrow_mut().media.party_opted_out = false;
         join_party(&a);
     });
     let a = Rc::clone(app);
@@ -154,7 +159,42 @@ pub fn install(app: &Rc<App>) {
         if let Some(id) = id {
             control(&a, id, MediaPlayerCommand::SetVolume { volume: v / 100.0 });
         }
+        save_party_volume_later(&a);
     });
+    let a = Rc::clone(app);
+    p.on_skip(move || {
+        let ctrl = a.ctrl();
+        a.spawn_try(async move { ctrl.skip_watch_party_clip().await });
+    });
+    let a = Rc::clone(app);
+    p.on_remove_queued(move |media_id| {
+        let ctrl = a.ctrl();
+        let media_id = media_id.to_string();
+        a.spawn_try(async move { ctrl.remove_from_watch_party_queue(media_id).await });
+    });
+}
+
+/// Remember the slider's volume once it rests (`settings.toml` is rewritten on every save).
+fn save_party_volume_later(app: &Rc<App>) {
+    let timer = slint::Timer::default();
+    let weak = Rc::downgrade(app);
+    timer.start(slint::TimerMode::SingleShot, VOLUME_SAVE_DELAY, move || {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        app.st.borrow_mut().media.party_volume_save = None;
+        let pct = volume_pct(app.ui.global::<PartyState>().get_volume());
+        let ctrl = app.ctrl();
+        app.spawn_try(async move { ctrl.set_watch_party_volume(pct).await });
+    });
+    app.st.borrow_mut().media.party_volume_save = Some(timer);
+}
+
+fn volume_pct(v: f32) -> u8 {
+    // Slider range 0-100.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pct = v.round().clamp(0.0, 100.0) as u8;
+    pct
 }
 
 fn ms_u64(ms: f32) -> u64 {
@@ -418,6 +458,7 @@ fn join_party(app: &Rc<App>) {
 }
 
 fn leave_party(app: &Rc<App>) {
+    app.st.borrow_mut().media.party_opted_out = true;
     if let Some(p) = app.st.borrow_mut().media.party.take() {
         p.stop();
     }
@@ -462,14 +503,31 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
             p.set_joined(false);
             p.set_has_frame(false);
             p.set_frame(slint::Image::default());
-            p.set_volume(DEFAULT_PARTY_VOLUME);
+            p.set_queue(ModelRc::default());
+            app.st.borrow_mut().media.party_opted_out = false;
             if let Some(pump) = app.st.borrow_mut().media.party.take() {
                 pump.stop();
             }
         }
         return;
     };
+    if !p.get_active() {
+        // A party appeared: start from the remembered volume.
+        p.set_volume(f32::from(snap.settings.watch_party_volume_pct));
+    }
     p.set_active(true);
+    p.set_queue_supported(party.queue_supported);
+    p.set_queue(ModelRc::new(VecModel::from(
+        party
+            .queue
+            .iter()
+            .map(|item| PartyQueueRow {
+                media_id: item.media.media_id.clone().into(),
+                title: item.media.filename.clone().into(),
+                added_by: item.added_by_nickname.clone().into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
     p.set_title(party.media.filename.clone().into());
     p.set_host(party.host_nickname.clone().into());
     p.set_is_host(snap.session_id == Some(party.host_session_id));
@@ -489,7 +547,8 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
         let st = app.st.borrow();
         st.media.party_auto_joined.as_deref() != Some(party.media.media_id.as_str())
     };
-    if auto && !joined {
+    let opted_out = app.st.borrow().media.party_opted_out;
+    if auto && !joined && !opted_out {
         app.st.borrow_mut().media.party_auto_joined = Some(party.media.media_id.clone());
         join_party(app);
     } else if auto {

@@ -66,6 +66,21 @@ fn open_log_file(log_dir: &str) -> Option<Arc<Mutex<File>>> {
 }
 
 /// Install the global subscriber (`RUST_LOG` wins over the saved level).
+/// Write panics (message, location, backtrace) to the log before the default hook runs. Release
+/// Windows builds have no console, so a crash would otherwise leave no trace.
+pub fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(
+            thread = thread.name().unwrap_or("unnamed"),
+            "panic: {info}\n{backtrace}"
+        );
+        default_hook(info);
+    }));
+}
+
 pub fn init(level: &str, log_dir: &str) -> LogReload {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
     let (filter_layer, handle) = reload::Layer::new(filter);

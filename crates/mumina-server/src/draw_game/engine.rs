@@ -9,7 +9,7 @@ use mumina_protocol::{
     DRAW_LOW_TIME_MS, DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGamePhase,
     DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo, DrawTurnEndReason,
     DrawTurnScore, MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH,
-    SessionId,
+    MAX_SAVEABLE_WORDS, SessionId,
 };
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -58,6 +58,8 @@ struct Player {
     score: u32,
     guessed: bool,
     turn_points: u32,
+    /// The client decodes `DrawOp::Paste`.
+    can_paste: bool,
 }
 
 #[derive(Debug)]
@@ -148,6 +150,7 @@ impl DrawGame {
                 score: 0,
                 guessed: false,
                 turn_points: 0,
+                can_paste: false,
             }],
             phase: Phase::Lobby,
             round: 0,
@@ -275,6 +278,7 @@ impl DrawGame {
             score: 0,
             guessed: false,
             turn_points: 0,
+            can_paste: false,
         });
         Ok(vec![
             self.system(joined),
@@ -282,6 +286,18 @@ impl DrawGame {
             GameEffect::Summary,
             GameEffect::Canvas { to: id },
         ])
+    }
+
+    /// Record whether `id`'s client decodes `DrawOp::Paste` (call right after `add_player`).
+    pub fn set_paste_support(&mut self, id: SessionId, supported: bool) {
+        if let Some(p) = self.player_mut(id) {
+            p.can_paste = supported;
+        }
+    }
+
+    /// Every player can decode `DrawOp::Paste`.
+    fn paste_enabled(&self) -> bool {
+        self.players.iter().all(|p| p.can_paste)
     }
 
     /// Remove a player; an emptied game must be closed by the caller.
@@ -473,21 +489,6 @@ impl DrawGame {
 
     fn pick_choices(&mut self, drawer: SessionId, fx: &mut Effects) -> Vec<WordPick> {
         let wanted = usize::from(self.settings.word_choices.max(1));
-        if !self.saved_words.is_empty() {
-            if self.unused_saved.is_empty() {
-                self.unused_saved.extend(0..self.saved_words.len());
-            }
-            self.unused_saved.shuffle(&mut self.rng);
-            return self
-                .unused_saved
-                .iter()
-                .take(wanted)
-                .map(|&i| WordPick {
-                    text: self.saved_words[i].clone(),
-                    custom_id: None,
-                })
-                .collect();
-        }
         let mut pool: Vec<usize> = self
             .custom
             .iter()
@@ -519,8 +520,33 @@ impl DrawGame {
                 vec![drawer],
                 DrawChatKind::System,
                 None,
-                "No custom words from other players are left: here are built-in words.".to_string(),
+                if self.saved_words.is_empty() {
+                    "No custom words from other players are left: here are built-in words."
+                } else {
+                    "No custom words from other players are left: here are words from the list."
+                }
+                .to_string(),
             ));
+        }
+        if !self.saved_words.is_empty() {
+            if self.unused_saved.is_empty() {
+                self.unused_saved.extend(0..self.saved_words.len());
+            }
+            self.unused_saved.shuffle(&mut self.rng);
+            for &i in &self.unused_saved {
+                if picks.len() == wanted {
+                    break;
+                }
+                let key = compact(&self.saved_words[i]);
+                if !seen.contains(&key) {
+                    seen.push(key);
+                    picks.push(WordPick {
+                        text: self.saved_words[i].clone(),
+                        custom_id: None,
+                    });
+                }
+            }
+            return picks;
         }
         let builtin = builtin_words();
         let mut attempts = 0;
@@ -681,9 +707,11 @@ impl DrawGame {
         if !matches!(&self.phase, Phase::Drawing { drawer, .. } if *drawer == by) {
             return Vec::new();
         }
+        let paste_enabled = self.paste_enabled();
         let mut accepted = Vec::new();
         for op in ops.into_iter().take(MAX_DRAW_OPS_PER_BATCH) {
             if let Some(op) = op.sanitized()
+                && (paste_enabled || !matches!(op, DrawOp::Paste { .. }))
                 && self.canvas.apply(op.clone()).is_ok()
             {
                 accepted.push(op);
@@ -999,7 +1027,23 @@ impl DrawGame {
                 .collect(),
             custom_words_left: u16::try_from(self.custom.iter().filter(|w| !w.used).count())
                 .unwrap_or(u16::MAX),
+            paste_enabled: self.paste_enabled(),
+            saveable_words: self.saveable_words(viewer),
         }
+    }
+
+    /// Words `viewer` may keep as a list: drawn ones (revealed) and their own. Only between
+    /// games, so the word being drawn right now never leaks.
+    fn saveable_words(&self, viewer: SessionId) -> Vec<String> {
+        if !matches!(self.phase, Phase::Lobby | Phase::GameOver) {
+            return Vec::new();
+        }
+        self.custom
+            .iter()
+            .filter(|w| w.used || w.by == viewer)
+            .map(|w| w.text.clone())
+            .take(MAX_SAVEABLE_WORDS)
+            .collect()
     }
 
     #[must_use]

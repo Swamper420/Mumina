@@ -5,6 +5,20 @@ import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Muted, ScrollView, TipArea } from "widgets.slint";
 import { DrawState } from "draw_state.slint";
 
+/// Black outer and white inner outline (visible on any drawing) around its parent.
+component SelectionFrame inherits Rectangle {
+    border-width: 1px;
+    border-color: #000000;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, root.width - 2px);
+        height: max(0px, root.height - 2px);
+        border-width: 1px;
+        border-color: #ffffff;
+    }
+}
+
 export component Board inherits Rectangle {
     // Pressing the board hands keyboard shortcuts back to the window.
     callback pressed();
@@ -38,7 +52,35 @@ export component Board inherits Rectangle {
             stroke-width: max(1px, DrawState.size * 1px * root.scale);
             fill: transparent;
         }
-        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3: Rectangle {
+        if DrawState.floating: Rectangle {
+            x: DrawState.float-x * root.scale * 1px;
+            y: DrawState.float-y * root.scale * 1px;
+            width: DrawState.float-w * root.scale * 1px;
+            height: DrawState.float-h * root.scale * 1px;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: DrawState.float-image;
+                image-fit: fill;
+                image-rendering: smooth;
+            }
+            SelectionFrame {
+                width: parent.width;
+                height: parent.height;
+            }
+        }
+        if DrawState.has-selection: Rectangle {
+            x: DrawState.sel-x * root.scale * 1px;
+            y: DrawState.sel-y * root.scale * 1px;
+            width: DrawState.sel-w * root.scale * 1px;
+            height: DrawState.sel-h * root.scale * 1px;
+            background: #3c8cff18;
+            SelectionFrame {
+                width: parent.width;
+                height: parent.height;
+            }
+        }
+        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3 && DrawState.tool != 7: Rectangle {
             property <length> d: max(4px, DrawState.size * 1px * root.scale);
             x: ta.mouse-x - self.d / 2;
             y: ta.mouse-y - self.d / 2;
@@ -49,7 +91,9 @@ export component Board inherits Rectangle {
             border-color: #808080;
         }
         ta := TouchArea {
-            mouse-cursor: !(DrawState.is-drawer && DrawState.phase == 2) ? default : DrawState.tool == 2 || DrawState.tool == 3 ? crosshair : none;
+            mouse-cursor: !(DrawState.is-drawer && DrawState.phase == 2) ? default
+                : DrawState.tool == 7 && DrawState.floating && self.mouse-x >= DrawState.float-x * root.scale * 1px && self.mouse-x < (DrawState.float-x + DrawState.float-w) * root.scale * 1px && self.mouse-y >= DrawState.float-y * root.scale * 1px && self.mouse-y < (DrawState.float-y + DrawState.float-h) * root.scale * 1px ? move
+                : DrawState.tool == 2 || DrawState.tool == 3 || DrawState.tool == 7 ? crosshair : none;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     root.pressed();
@@ -571,8 +615,8 @@ export component LobbyPanel inherits Rectangle {
                         }
                         AeroCheckBox {
                             text: "Custom words only";
-                            tip: "Only offer words players submitted. Falls back to built-in words when none are left.";
-                            enabled: DrawState.is-host && DrawState.word-list-index == 0;
+                            tip: "Only offer words players submitted. Falls back to the word source when none are left.";
+                            enabled: DrawState.is-host;
                             checked <=> DrawState.custom-only;
                             toggled => {
                                 DrawState.configure();
@@ -621,9 +665,7 @@ export component LobbyPanel inherits Rectangle {
                         horizontal-stretch: 1;
                         min-width: 300px;
                         Text {
-                            text: DrawState.word-list-index == 0
-                                ? "Words you add are given to the other players to draw, never to you. Nobody else sees your list. Separate words with commas."
-                                : "Secret words are available with the built-in word source.";
+                            text: "Words you add are given to the other players to draw, never to you, before words from the word source. Nobody else sees your list. Separate words with commas.";
                             color: Theme.text-secondary;
                             wrap: word-wrap;
                         }
@@ -632,7 +674,6 @@ export component LobbyPanel inherits Rectangle {
                             words := AeroLineEdit {
                                 placeholder: "e.g. rubber duck, lava lamp, moon boot";
                                 text <=> DrawState.words-input;
-                                enabled: DrawState.word-list-index == 0;
                                 accepted => {
                                     DrawState.submit-words();
                                 }
@@ -640,7 +681,7 @@ export component LobbyPanel inherits Rectangle {
                             AeroButton {
                                 text: "Add";
                                 primary: true;
-                                enabled: DrawState.word-list-index == 0 && DrawState.words-input != "";
+                                enabled: DrawState.words-input != "";
                                 clicked => {
                                     DrawState.submit-words();
                                 }
@@ -664,6 +705,18 @@ export component LobbyPanel inherits Rectangle {
                             text: DrawState.others-words > 0 ? DrawState.others-words + (DrawState.others-words == 1 ? " word" : " words") + " from other players waiting for you." : "No words from other players yet.";
                             color: Theme.text-muted;
                             font-size: Theme.font-size-small;
+                        }
+                        if DrawState.can-save-words: HorizontalLayout {
+                            alignment: start;
+                            AeroButton {
+                                compact: true;
+                                text: "Save Words as List…";
+                                enabled: DrawState.connected;
+                                tip: "Keep this game's words as a saved word list: your own words and every word already drawn.";
+                                clicked => {
+                                    DrawState.save-words-as-list();
+                                }
+                            }
                         }
                     }
                 }

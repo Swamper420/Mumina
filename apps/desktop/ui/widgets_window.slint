@@ -6,7 +6,7 @@ import { FlatIconButton, AeroButton } from "widgets_base.slint";
 /// Custom title bar: icon, title, subtitle and caption buttons. Dragging it moves the window and
 /// double-clicking toggles maximize; the owner wires the callbacks to the native window.
 export component WindowTitleBar inherits Rectangle {
-    in property <image> icon: @image-url("icons/brand.svg");
+    in property <image> icon: @image-url("../icons/64x64.png");
     in property <string> title: "Mumina";
     in property <string> subtitle;
     in property <bool> focused: true;

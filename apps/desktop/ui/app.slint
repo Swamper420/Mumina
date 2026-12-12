@@ -298,8 +298,11 @@ export component AppWindow inherits Window {
 
         if PartyState.active && !Store.share-fullscreen: PartyPanel {
             width: min(root.width - 28px, PartyState.large ? 640px : 380px);
-            x: max(8px, root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px));
-            y: 74px;
+            // Dragged by its title bar; always kept fully inside the window.
+            x: PartyState.moved
+                ? clamp(PartyState.pos-x, 0px, max(0px, root.width - self.width))
+                : max(8px, root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px));
+            y: PartyState.moved ? clamp(PartyState.pos-y, 0px, max(0px, root.height - self.height)) : 74px;
         }
 
         if MenuState.kind != 0: ContextMenuLayer { }

@@ -20,6 +20,8 @@ pub enum Tool {
     Line,
     Rect,
     Ellipse,
+    /// Rectangle select / copy / paste (`crate::draw_select`).
+    Select,
 }
 
 impl Tool {
@@ -31,6 +33,7 @@ impl Tool {
             4 => Self::Line,
             5 => Self::Rect,
             6 => Self::Ellipse,
+            7 => Self::Select,
             _ => Self::Brush,
         }
     }
@@ -107,6 +110,9 @@ impl Input {
         self.shift = shift;
         if t.tool == Tool::Picker || alt {
             return Action::Pick(x, y);
+        }
+        if t.tool == Tool::Select {
+            return Action::None;
         }
         if t.tool == Tool::Fill {
             if !(0.0..W as f64).contains(&x) || !(0.0..H as f64).contains(&y) {

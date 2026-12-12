@@ -185,6 +185,7 @@ async fn handle_connection(
         password,
         signature,
         is_bot,
+        features,
     } = auth_msg
     else {
         reject_auth(
@@ -232,7 +233,14 @@ async fn handle_connection(
     let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
     let reg = {
         let mut guard = state.write().await;
-        guard.register_session(pubkey, nickname, is_bot, conn.clone(), control_tx.clone())
+        guard.register_session(
+            pubkey,
+            nickname,
+            is_bot,
+            features,
+            conn.clone(),
+            control_tx.clone(),
+        )
     };
 
     let reg = match reg {
@@ -640,6 +648,7 @@ async fn handle_connection(
             }
             ControlMessage::StartWatchParty { .. }
             | ControlMessage::WatchPartyControl { .. }
+            | ControlMessage::WatchPartyQueue(_)
             | ControlMessage::StopWatchParty => {
                 handle_watch_party_message(&msg, session_id, &state, &store, &control_tx).await;
             }

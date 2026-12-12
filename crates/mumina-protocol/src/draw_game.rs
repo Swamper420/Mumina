@@ -36,6 +36,8 @@ pub const MAX_DRAW_GUESS_CHARS: usize = 120;
 pub const MAX_CUSTOM_WORDS_PER_PLAYER: usize = 200;
 /// The drawing countdown's low-time threshold.
 pub const DRAW_LOW_TIME_MS: u32 = 10_000;
+/// Most words in [`DrawGameState::saveable_words`].
+pub const MAX_SAVEABLE_WORDS: usize = 1_000;
 
 /// Host-adjustable game rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,9 +50,11 @@ pub struct DrawGameSettings {
     pub word_choices: u8,
     /// Most letters revealed as hints during a turn.
     pub max_hints: u8,
-    /// Offer only words submitted by players (falls back to built-in words when none are left).
+    /// Offer only words submitted by players (falls back to the saved list, or the built-in
+    /// words, when none are left).
     pub custom_words_only: bool,
-    /// A saved list replaces the built-in and per-game word pools when selected.
+    /// A saved list replaces the built-in words when selected. Words players submit are still
+    /// offered first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word_list_id: Option<u32>,
 }
@@ -77,7 +81,7 @@ impl DrawGameSettings {
             draw_time_secs: self.draw_time_secs.clamp(30, 300),
             word_choices: self.word_choices.clamp(1, 5),
             max_hints: self.max_hints.min(6),
-            custom_words_only: self.custom_words_only && self.word_list_id.is_none(),
+            custom_words_only: self.custom_words_only,
             word_list_id: self.word_list_id,
         }
     }
@@ -106,6 +110,18 @@ pub enum DrawOp {
     Clear,
     Undo,
     Redo,
+    /// Copy the whole-pixel rectangle `(x, y, width, height)` of the current canvas to
+    /// `(to_x, to_y)` (clipped to the canvas). Only sent while [`DrawGameState::paste_enabled`]:
+    /// clients older than [`CLIENT_FEATURE_DRAW_PASTE`](crate::CLIENT_FEATURE_DRAW_PASTE) cannot
+    /// decode it.
+    Paste {
+        x: u16,
+        y: u16,
+        width: u16,
+        height: u16,
+        to_x: u16,
+        to_y: u16,
+    },
 }
 
 /// Clamp a flat point list in place: whole triples, coordinates inside the canvas, diameters in
@@ -144,6 +160,29 @@ impl DrawOp {
                 y: y.min(DRAW_CANVAS_HEIGHT - 1),
                 color: color & 0x00FF_FFFF,
             }),
+            Self::Paste {
+                x,
+                y,
+                width,
+                height,
+                to_x,
+                to_y,
+            } => {
+                let x = x.min(DRAW_CANVAS_WIDTH - 1);
+                let y = y.min(DRAW_CANVAS_HEIGHT - 1);
+                let width = width.min(DRAW_CANVAS_WIDTH - x);
+                let height = height.min(DRAW_CANVAS_HEIGHT - y);
+                let to_x = to_x.min(DRAW_CANVAS_WIDTH - 1);
+                let to_y = to_y.min(DRAW_CANVAS_HEIGHT - 1);
+                (width > 0 && height > 0 && (x, y) != (to_x, to_y)).then_some(Self::Paste {
+                    x,
+                    y,
+                    width,
+                    height,
+                    to_x,
+                    to_y,
+                })
+            }
             other => Some(other),
         }
     }
@@ -206,7 +245,7 @@ impl DrawCanvas {
     /// [`CanvasReject`] when the op must be dropped (by every peer alike).
     pub fn apply(&mut self, op: DrawOp) -> Result<(), CanvasReject> {
         match op {
-            DrawOp::Stroke { .. } | DrawOp::Fill { .. } => {
+            DrawOp::Stroke { .. } | DrawOp::Fill { .. } | DrawOp::Paste { .. } => {
                 let is_stroke = matches!(op, DrawOp::Stroke { .. });
                 let redo_points: usize = self.redo.iter().map(DrawOp::point_count).sum();
                 if self.points - redo_points + op.point_count() > MAX_CANVAS_POINTS {
@@ -353,6 +392,13 @@ pub struct DrawGameState {
     pub my_words: Vec<DrawCustomWord>,
     /// Unused custom words from all players.
     pub custom_words_left: u16,
+    /// Every player can decode [`DrawOp::Paste`], so the drawer may send it.
+    #[serde(default)]
+    pub paste_enabled: bool,
+    /// Words of this game the recipient may save as a word list: the ones already drawn (so
+    /// revealed) and the recipient's own. Never another player's unused secret words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saveable_words: Vec<String>,
 }
 
 /// Public listing of a channel's game (drives chat invite cards).
@@ -588,6 +634,52 @@ mod tests {
     }
 
     #[test]
+    fn paste_is_clamped_undoable_and_point_free() {
+        let op = DrawOp::Paste {
+            x: 1_150,
+            y: 10,
+            width: 500,
+            height: 0,
+            to_x: 0,
+            to_y: 0,
+        };
+        assert_eq!(op.sanitized(), None, "empty rectangle");
+        let op = DrawOp::Paste {
+            x: 1_150,
+            y: 880,
+            width: 500,
+            height: 500,
+            to_x: 5_000,
+            to_y: 3,
+        }
+        .sanitized()
+        .expect("valid paste");
+        assert_eq!(
+            op,
+            DrawOp::Paste {
+                x: 1_150,
+                y: 880,
+                width: 50,
+                height: 20,
+                to_x: 1_199,
+                to_y: 3,
+            }
+        );
+        let mut c = DrawCanvas::new();
+        c.apply(stroke(2)).unwrap();
+        c.apply(op).unwrap();
+        assert_eq!(c.point_count(), 2);
+        assert_eq!(
+            c.apply(DrawOp::Extend { points: vec![1; 3] }),
+            Err(CanvasReject::NoEffect),
+            "a paste closes the open stroke"
+        );
+        c.apply(DrawOp::Undo).unwrap();
+        assert_eq!(c.actions().len(), 1);
+        assert_eq!(rebuilt(&c).actions(), c.actions());
+    }
+
+    #[test]
     fn settings_are_clamped() {
         let s = DrawGameSettings {
             rounds: 0,
@@ -601,6 +693,16 @@ mod tests {
         assert_eq!(
             (s.rounds, s.draw_time_secs, s.word_choices, s.max_hints),
             (1, 30, 5, 6)
+        );
+        let listed = DrawGameSettings {
+            custom_words_only: true,
+            word_list_id: Some(4),
+            ..DrawGameSettings::default()
+        };
+        assert_eq!(
+            listed.sanitized(),
+            listed,
+            "custom words also work with a saved list"
         );
     }
 }

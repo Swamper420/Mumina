@@ -29,8 +29,24 @@ const MAX_CHECKPOINTS: usize = 10;
 
 #[derive(Debug, Clone)]
 enum Action {
-    Stroke { color: u32, points: Vec<u16> },
-    Fill { x: u16, y: u16, color: u32 },
+    Stroke {
+        color: u32,
+        points: Vec<u16>,
+    },
+    Fill {
+        x: u16,
+        y: u16,
+        color: u32,
+    },
+    /// Copy a whole-pixel rectangle `[x, x+w) x [y, y+h)` to `(to_x, to_y)` (clipped).
+    Paste {
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        to_x: u16,
+        to_y: u16,
+    },
     Clear,
 }
 
@@ -168,7 +184,7 @@ impl DrawingSurface {
     /// the op is refused (canvas full / nothing to act on).
     pub fn apply(&mut self, op: DrawOp) -> bool {
         match op {
-            DrawOp::Stroke { .. } | DrawOp::Fill { .. } => {
+            DrawOp::Stroke { .. } | DrawOp::Fill { .. } | DrawOp::Paste { .. } => {
                 let is_stroke = matches!(op, DrawOp::Stroke { .. });
                 let added = match &op {
                     DrawOp::Stroke { points, .. } => points.len() / 3,
@@ -184,6 +200,21 @@ impl DrawingSurface {
                 let action = match op {
                     DrawOp::Stroke { color, points } => Action::Stroke { color, points },
                     DrawOp::Fill { x, y, color } => Action::Fill { x, y, color },
+                    DrawOp::Paste {
+                        x,
+                        y,
+                        width,
+                        height,
+                        to_x,
+                        to_y,
+                    } => Action::Paste {
+                        x,
+                        y,
+                        w: width,
+                        h: height,
+                        to_x,
+                        to_y,
+                    },
                     _ => unreachable!("matched above"),
                 };
                 self.push(action);
@@ -303,8 +334,57 @@ impl DrawingSurface {
                 self.render_stroke_range(idx, 0, n);
             }
             Action::Fill { x, y, color } => self.flood_fill(usize::from(x), usize::from(y), color),
+            Action::Paste {
+                x,
+                y,
+                w,
+                h,
+                to_x,
+                to_y,
+            } => self.paste(
+                usize::from(x),
+                usize::from(y),
+                usize::from(w),
+                usize::from(h),
+                usize::from(to_x),
+                usize::from(to_y),
+            ),
             Action::Clear => self.wipe(),
         }
+    }
+
+    /// Copy the pixels of a rectangle (clipped to the canvas) so its top-left lands on
+    /// `(to_x, to_y)`. Source and destination may overlap: the source is read first.
+    fn paste(&mut self, x: usize, y: usize, w: usize, h: usize, to_x: usize, to_y: usize) {
+        let w = w.min(W.saturating_sub(x)).min(W.saturating_sub(to_x));
+        let h = h.min(H.saturating_sub(y)).min(H.saturating_sub(to_y));
+        if w == 0 || h == 0 {
+            return;
+        }
+        let rows: Vec<u8> = (0..h)
+            .flat_map(|r| {
+                let start = ((y + r) * W + x) * 4;
+                self.px[start..start + w * 4].iter().copied()
+            })
+            .collect();
+        for (r, row) in rows.chunks_exact(w * 4).enumerate() {
+            let start = ((to_y + r) * W + to_x) * 4;
+            self.px[start..start + w * 4].copy_from_slice(row);
+        }
+        self.dirty = true;
+    }
+
+    /// RGBA pixels of a whole-pixel rectangle (clipped), for the paste preview.
+    #[must_use]
+    pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> (Vec<u8>, usize, usize) {
+        let w = w.min(W.saturating_sub(x));
+        let h = h.min(H.saturating_sub(y));
+        let mut out = Vec::with_capacity(w * h * 4);
+        for r in 0..h {
+            let start = ((y + r) * W + x) * 4;
+            out.extend_from_slice(&self.px[start..start + w * 4]);
+        }
+        (out, w, h)
     }
 
     fn wipe(&mut self) {
@@ -664,6 +744,36 @@ mod tests {
         b.load(&canvas.replay_ops());
         assert!(a.pixels() == b.pixels(), "replay must be pixel-identical");
         assert!(a.can_redo() && b.can_redo());
+    }
+
+    #[test]
+    fn paste_copies_pixels_undoes_and_replays() {
+        let mut a = DrawingSurface::new();
+        let mut canvas = DrawCanvas::new();
+        let ops = vec![
+            stroke(0xff0000, &[(20.0, 20.0, 10.0), (60.0, 20.0, 10.0)]),
+            DrawOp::Paste {
+                x: 10,
+                y: 10,
+                width: 60,
+                height: 20,
+                to_x: 1_180,
+                to_y: 500,
+            },
+        ];
+        for op in ops {
+            assert!(a.apply(op.clone()));
+            canvas.apply(op).unwrap();
+        }
+        assert_eq!(a.color_at(40.0, 20.0), 0xff0000);
+        assert_eq!(a.color_at(1_190.0, 510.0), 0xff0000, "clipped copy landed");
+        assert_eq!(a.color_at(1_190.0, 530.0), WHITE);
+        let mut b = DrawingSurface::new();
+        b.load(&canvas.replay_ops());
+        assert!(a.pixels() == b.pixels(), "paste replays pixel-identically");
+        assert!(a.apply(DrawOp::Undo));
+        assert_eq!(a.color_at(1_190.0, 510.0), WHITE);
+        assert_eq!(a.point_count(), 2, "a paste costs no points");
     }
 
     #[test]

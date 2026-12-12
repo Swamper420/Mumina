@@ -70,6 +70,8 @@ fn show_window(app: &Rc<App>) {
             phase_total_ms: 0,
             chat: Vec::new(),
             input: Input::default(),
+            select: crate::draw_select::SelectTool::default(),
+            float_image_for: None,
             queue: OpQueue::default(),
             in_flight: false,
             flush_timer: None,
@@ -225,13 +227,30 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         }
     ));
     on!(on_undo, |ui, app| if ui.can_draw() {
+        ui.cancel_selection();
         ui.emit(&app, DrawOp::Undo);
     });
     on!(on_redo, |ui, app| if ui.can_draw() {
+        ui.cancel_selection();
         ui.emit(&app, DrawOp::Redo);
     });
     on!(on_clear, |ui, app| if ui.can_draw() {
+        ui.cancel_selection();
         ui.emit(&app, DrawOp::Clear);
+    });
+    on!(on_copy_selection, |ui, app| {
+        let _ = &app;
+        ui.copy_selection();
+    });
+    on!(on_paste_selection, |ui, app| ui.paste_selection(&app));
+    on!(on_commit_selection, |ui, app| ui.commit_selection(&app));
+    on!(on_cancel_selection, |ui, app| {
+        let _ = &app;
+        ui.cancel_selection();
+    });
+    on!(on_save_words_as_list, |ui, app| {
+        let _ = &app;
+        ui.save_words_as_list();
     });
     on!(on_back, |ui, app| {
         let _ = &ui;
@@ -254,15 +273,13 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
     on!(on_minimize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            own.window().set_minimized(true);
+            crate::window::minimize(own);
         }
     });
     on!(on_toggle_maximize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            let win = own.window();
-            let next = !win.is_maximized();
-            win.set_maximized(next);
+            let next = crate::window::toggle_maximize(own);
             ui.state().set_maximized(next);
         }
     });

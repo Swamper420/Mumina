@@ -323,15 +323,28 @@ mod windows {
         Some(bytes)
     }
 
+    /// Open the clipboard, retrying briefly: the UI toolkit opens it for the text part of the
+    /// same Ctrl+V, and only one thread may hold it at a time.
+    fn open_clipboard() -> Option<ClipboardGuard> {
+        for attempt in 0..20 {
+            // Justification: OpenClipboard has no preconditions; the guard closes it.
+            #[allow(unsafe_code)]
+            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                return Some(ClipboardGuard);
+            }
+            if attempt < 19 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+        tracing::debug!("clipboard stayed busy; no attachment read");
+        None
+    }
+
     pub(super) fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
-        // Justification: standard Win32 clipboard access guarded by RAII CloseClipboard.
+        let _guard = open_clipboard()?;
+        // Justification: standard Win32 clipboard access while `_guard` keeps it open.
         #[allow(unsafe_code)]
         unsafe {
-            if OpenClipboard(std::ptr::null_mut()) == 0 {
-                return None;
-            }
-            let _guard = ClipboardGuard;
-
             // 1. Explorer copied files (CF_HDROP)
             if IsClipboardFormatAvailable(CF_HDROP) != 0 {
                 let hdrop = GetClipboardData(CF_HDROP);

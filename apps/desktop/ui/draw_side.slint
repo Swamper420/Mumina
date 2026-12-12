@@ -147,6 +147,20 @@ export component GameChat inherits Rectangle {
             list.scroll-to-bottom();
         }
     }
+    // Row heights of the virtualized list are only known once laid out: keep a pinned list at
+    // the bottom whenever its content or viewport size settles.
+    property <length> list-content-height: list.content-height;
+    property <length> list-visible-height: list.visible-height;
+    changed list-content-height => {
+        if root.stick {
+            list.scroll-to-bottom();
+        }
+    }
+    changed list-visible-height => {
+        if root.stick {
+            list.scroll-to-bottom();
+        }
+    }
     changed focus-token => {
         input.focus-input();
     }

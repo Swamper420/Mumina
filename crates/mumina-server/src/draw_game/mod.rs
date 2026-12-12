@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{
-    ChannelId, ControlMessage, DrawChatEntry, DrawChatKind, DrawGameEvent, DrawGameRequest,
-    DrawGameSummary, DrawWordListResponse, PublicKeyBytes, SessionId,
+    CLIENT_FEATURE_DRAW_PASTE, ChannelId, ControlMessage, DrawChatEntry, DrawChatKind,
+    DrawGameEvent, DrawGameRequest, DrawGameSummary, DrawOp, DrawWordListResponse, PublicKeyBytes,
+    SessionId,
 };
 use tokio::sync::{RwLock, mpsc};
 use tokio::task::JoinHandle;
@@ -96,11 +97,12 @@ impl ServerState {
                     );
                 }
                 GameEffect::Draw { to, turn_id, ops } => {
-                    let msg = event(DrawGameEvent::Draw { turn_id, ops });
-                    out.extend(
-                        to.iter()
-                            .filter_map(|&id| Some((self.tx_of(id)?, msg.clone()))),
-                    );
+                    for id in to {
+                        let ops = self.ops_for(id, &ops);
+                        if let (Some(tx), false) = (self.tx_of(id), ops.is_empty()) {
+                            out.push((tx, event(DrawGameEvent::Draw { turn_id, ops })));
+                        }
+                    }
                 }
             }
         }
@@ -112,15 +114,13 @@ impl ServerState {
             }
         }
         if !canvas_for.is_empty() {
-            let msg = event(DrawGameEvent::Canvas {
-                turn_id: game.turn_id(),
-                ops: game.canvas_ops(),
-            });
-            out.extend(
-                canvas_for
-                    .iter()
-                    .filter_map(|&id| Some((self.tx_of(id)?, msg.clone()))),
-            );
+            let (turn_id, ops) = (game.turn_id(), game.canvas_ops());
+            for id in canvas_for {
+                if let Some(tx) = self.tx_of(id) {
+                    let ops = self.ops_for(id, &ops);
+                    out.push((tx, event(DrawGameEvent::Canvas { turn_id, ops })));
+                }
+            }
         }
         if summary {
             let listed = event(DrawGameEvent::Listed(game.summary()));
@@ -152,6 +152,7 @@ impl ServerState {
             .get(&session_id)
             .map(|s| s.peer.nickname.clone())
             .ok_or_else(|| "unknown session".to_string())?;
+        let can_paste = self.can_decode_paste(session_id);
         let effects = match self.draw_games.get_mut(&channel_id) {
             Some(game) => game.add_player(session_id, nickname)?,
             None => {
@@ -166,8 +167,29 @@ impl ServerState {
                 ]
             }
         };
+        if let Some(game) = self.draw_games.get_mut(&channel_id) {
+            game.set_paste_support(session_id, can_paste);
+        }
         self.resolve_effects(channel_id, effects, now, out);
         Ok(())
+    }
+
+    fn can_decode_paste(&self, session_id: SessionId) -> bool {
+        self.sessions
+            .get(&session_id)
+            .is_some_and(|s| s.features & CLIENT_FEATURE_DRAW_PASTE != 0)
+    }
+
+    /// Ops for `to`: clients that cannot decode `DrawOp::Paste` would drop the connection on it,
+    /// so they get the rest (only possible when they joined after a paste).
+    fn ops_for(&self, to: SessionId, ops: &[DrawOp]) -> Vec<DrawOp> {
+        if self.can_decode_paste(to) {
+            return ops.to_vec();
+        }
+        ops.iter()
+            .filter(|op| !matches!(op, DrawOp::Paste { .. }))
+            .cloned()
+            .collect()
     }
 
     fn leave_draw_game_into(

@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mumina_protocol::{AttachmentMetaDto, ChannelId, SessionId, WatchPartyState};
+use mumina_protocol::{
+    AttachmentMetaDto, ChannelId, SessionId, WatchPartyQueueItem, WatchPartyState,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
@@ -61,6 +63,8 @@ impl LiveWatchParty {
             position_ms: self.position_now(),
             revision: self.state.revision,
             changed_by: self.state.changed_by,
+            queue: self.state.queue.clone(),
+            queue_supported: self.state.queue_supported,
         }
     }
 }
@@ -77,6 +81,10 @@ pub struct WatchPartyView {
     pub position_ms: u64,
     pub revision: u32,
     pub changed_by: SessionId,
+    /// Clips that play next, in order.
+    pub queue: Vec<WatchPartyQueueItem>,
+    /// The server takes `WatchPartyQueue` requests (queueing, skipping, auto-advance).
+    pub queue_supported: bool,
 }
 
 /// Running parties by channel, shared between the session reader and its consumers.
@@ -125,6 +133,26 @@ impl WatchPartyRegistry {
             .collect();
         out.sort_by_key(|v| v.channel_id);
         out
+    }
+}
+
+/// Whether the party's current clip has played to its end on this player (time to ask the
+/// server for the next queued clip).
+#[must_use]
+pub fn watch_party_clip_finished(
+    expected_ms: u64,
+    party_playing: bool,
+    status: &MediaPlayerStatus,
+) -> bool {
+    if !party_playing || status.error.is_some() {
+        return false;
+    }
+    match status.duration_ms {
+        Some(d) => d > 0 && expected_ms >= d,
+        None => {
+            status.ended
+                && expected_ms.saturating_add(WATCH_PARTY_DRIFT_TOLERANCE_MS) >= status.position_ms
+        }
     }
 }
 
@@ -201,7 +229,31 @@ mod tests {
             position_ms,
             revision,
             changed_by: 1,
+            queue: Vec::new(),
+            queue_supported: true,
         }
+    }
+
+    #[test]
+    fn clip_finishes_when_the_party_clock_passes_the_end() {
+        assert!(!watch_party_clip_finished(
+            59_000,
+            true,
+            &status(59_000, true, false)
+        ));
+        assert!(watch_party_clip_finished(
+            60_000,
+            true,
+            &status(59_900, true, false)
+        ));
+        assert!(
+            !watch_party_clip_finished(60_000, false, &status(60_000, false, true)),
+            "a paused party never advances"
+        );
+        let mut unknown = status(42_000, false, true);
+        unknown.duration_ms = None;
+        assert!(watch_party_clip_finished(42_100, true, &unknown));
+        assert!(!watch_party_clip_finished(10_000, true, &unknown));
     }
 
     #[test]

@@ -85,6 +85,9 @@ pub struct ServerBookmark {
 /// Highest local playback volume for one peer's voice (matches `mumina_audio::MAX_SENDER_GAIN`).
 pub const MAX_PEER_VOLUME_PCT: u16 = 1000;
 
+/// Starting watch party volume (quiet, so a clip does not drown out voice chat).
+pub const DEFAULT_WATCH_PARTY_VOLUME_PCT: u8 = 20;
+
 /// Persisted per-user audio preferences placed on another peer, keyed by their Ed25519
 /// public key fingerprint so volume/mute choices survive reconnects and restarts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +151,8 @@ pub struct ClientSettings {
     pub auto_check_updates: bool,
     pub desktop_notifications: bool,
     pub sound_cues: bool,
+    /// Watch party playback volume (0-100%), remembered from the party panel's slider.
+    pub watch_party_volume_pct: u8,
     pub bookmarks: Vec<ServerBookmark>,
     /// Per-user local volume and mute overrides keyed by peer Ed25519 fingerprint.
     #[serde(default)]
@@ -249,6 +254,7 @@ impl Default for ClientSettings {
             auto_check_updates: true,
             desktop_notifications: true,
             sound_cues: true,
+            watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
             bookmarks: vec![ServerBookmark {
                 id: "local-dev".to_string(),
                 label: "Local Test Server".to_string(),
@@ -366,6 +372,7 @@ impl ClientSettings {
             self.preferred_sample_rate_hz = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
         }
         self.audio_buffer_ms = self.audio_buffer_ms.clamp(5, 60);
+        self.watch_party_volume_pct = self.watch_party_volume_pct.min(100);
         self.high_pass_filter_hz = self.high_pass_filter_hz.min(300);
 
         if !self.dpdfnet_attenuation_limit_db.is_finite() {

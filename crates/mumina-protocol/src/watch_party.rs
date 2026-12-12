@@ -30,6 +30,36 @@ pub struct WatchPartyState {
     pub revision: u32,
     /// Session whose action produced this revision.
     pub changed_by: SessionId,
+    /// Clips that play after `media`, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<WatchPartyQueueItem>,
+    /// The server understands `ControlMessage::WatchPartyQueue`.
+    #[serde(default)]
+    pub queue_supported: bool,
+}
+
+/// Most clips waiting in one party's queue.
+pub const MAX_WATCH_PARTY_QUEUE: usize = 50;
+
+/// A clip waiting in a party's queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchPartyQueueItem {
+    pub media: AttachmentMetaDto,
+    pub added_by: SessionId,
+    pub added_by_nickname: String,
+}
+
+/// Edit the clip queue of the sender's channel party.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum WatchPartyQueueRequest {
+    /// Queue a chat attachment (starts the party with it when none is running).
+    Add { media_id: String },
+    /// Drop the first queued clip with this media id.
+    Remove { media_id: String },
+    /// The clip `from_media_id` ended (or is skipped): play the next one, or end the party when
+    /// the queue is empty. Ignored when another clip already plays, so every member may send it.
+    Advance { from_media_id: String },
 }
 
 impl WatchPartyState {
@@ -93,6 +123,8 @@ mod tests {
             position_ms: 10_000,
             revision: 1,
             changed_by: 3,
+            queue: Vec::new(),
+            queue_supported: true,
         }
     }
 

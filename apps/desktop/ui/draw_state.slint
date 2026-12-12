@@ -118,6 +118,22 @@ export global DrawState {
     // Share of the canvas point budget used, 0..1.
     in property <float> fullness;
     in property <string> preview;
+    // Select tool (canvas pixels): the dashed selection and the floating pasted copy.
+    in property <bool> paste-enabled;
+    in property <bool> has-selection;
+    in property <float> sel-x;
+    in property <float> sel-y;
+    in property <float> sel-w;
+    in property <float> sel-h;
+    in property <bool> has-clipboard;
+    in property <bool> floating;
+    in property <float> float-x;
+    in property <float> float-y;
+    in property <float> float-w;
+    in property <float> float-h;
+    in property <image> float-image;
+    // Words of this game the player may keep as a saved list.
+    in property <bool> can-save-words;
     in-out property <string> guess;
     in-out property <string> error;
 
@@ -141,6 +157,11 @@ export global DrawState {
     callback undo();
     callback redo();
     callback clear();
+    callback copy-selection();
+    callback paste-selection();
+    callback commit-selection();
+    callback cancel-selection();
+    callback save-words-as-list();
     callback close-window();
     callback drag-window();
     callback minimize();

@@ -17,6 +17,7 @@ mod clipboard_wayland;
 mod connect;
 mod draw;
 mod draw_input;
+mod draw_select;
 mod draw_surface;
 mod files;
 mod fuzzy;
@@ -91,6 +92,7 @@ fn main() {
         )
     });
     let log_reload = logging::init(&level, &log_dir);
+    logging::install_panic_hook();
 
     // Release bundles ship SHA-256-pinned DPDFNet weights under `<resources>/models`; otherwise
     // the controller falls back to a verified download (if enabled).

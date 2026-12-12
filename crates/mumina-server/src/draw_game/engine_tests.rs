@@ -407,3 +407,92 @@ fn last_guesser_leaving_ends_the_turn() {
         }
     ));
 }
+
+#[test]
+fn custom_words_come_first_with_a_saved_list() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    let list = DrawGameSettings {
+        word_list_id: Some(7),
+        word_choices: 3,
+        ..DrawGameSettings::default()
+    };
+    g.configure(ANN, list).unwrap();
+    // Players can still add words while a list is selected; Ann draws first, so Bo's count.
+    g.submit_words(BO, &["rubber duck".to_string()]).unwrap();
+    g.start(
+        ANN,
+        now,
+        vec!["kettle".into(), "lighthouse".into(), "anchor".into()],
+    )
+    .unwrap();
+    let DrawGamePhase::Choosing { choices, .. } = phase(&g, ANN, now) else {
+        panic!("choosing");
+    };
+    assert_eq!(choices.len(), 3);
+    assert_eq!(choices[0], "rubber duck", "custom words are offered first");
+    assert!(
+        choices[1..]
+            .iter()
+            .all(|c| ["kettle", "lighthouse", "anchor"].contains(&c.as_str())),
+        "the rest comes from the saved list, never built-in words: {choices:?}"
+    );
+}
+
+#[test]
+fn paste_needs_every_player_to_support_it() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.set_paste_support(ANN, true);
+    assert!(!g.state_for(ANN, now).paste_enabled, "Bo's client is older");
+    let (drawer, _) = start_and_choose(&mut g, now);
+    let paste = DrawOp::Paste {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        to_x: 100,
+        to_y: 100,
+    };
+    assert!(g.draw(drawer, vec![paste.clone()]).is_empty(), "refused");
+    g.set_paste_support(BO, true);
+    assert!(g.state_for(BO, now).paste_enabled);
+    assert_eq!(g.draw(drawer, vec![paste.clone()]).len(), 1);
+    assert_eq!(g.canvas_ops(), vec![paste]);
+}
+
+#[test]
+fn saveable_words_never_leak_unused_secret_words() {
+    let now = Instant::now();
+    let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
+    g.submit_words(ANN, &["lava lamp".to_string()]).unwrap();
+    g.submit_words(BO, &["moon boot".to_string(), "jetpack".to_string()])
+        .unwrap();
+    assert_eq!(g.state_for(ANN, now).saveable_words, ["lava lamp"]);
+    let mut bo = g.state_for(BO, now).saveable_words;
+    bo.sort();
+    assert_eq!(bo, ["jetpack", "moon boot"]);
+    // Ann draws one of Bo's words: hidden while drawing, then saveable for Ann after the game.
+    let (drawer, word) = start_and_choose(&mut g, now);
+    assert_eq!(drawer, ANN);
+    assert!(
+        g.state_for(ANN, now).saveable_words.is_empty(),
+        "not mid-game"
+    );
+    g.skip_turn(ANN, now).unwrap();
+    let mut after = now;
+    for _ in 0..200 {
+        if matches!(phase(&g, ANN, after), DrawGamePhase::GameOver) {
+            break;
+        }
+        after += Duration::from_secs(5);
+        let _ = g.tick(after);
+        if let DrawGamePhase::Choosing { drawer, .. } = phase(&g, ANN, after) {
+            let _ = g.skip_turn(drawer, after);
+        }
+    }
+    assert!(matches!(phase(&g, ANN, after), DrawGamePhase::GameOver));
+    let saveable = g.state_for(ANN, after).saveable_words;
+    assert!(saveable.contains(&"lava lamp".to_string()));
+    assert!(saveable.contains(&word), "the drawn word was revealed");
+}

@@ -351,7 +351,8 @@ pub fn go_to_message(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
     crate::chat::jump_to_message(app, file.channel_id, message_id);
 }
 
-/// Start a synchronized watch party for everyone in the user's current voice channel.
+/// Start a synchronized watch party for everyone in the user's current voice channel (or queue
+/// the file in the party already running there).
 pub fn play_for_everyone(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
     let Some(file) = ui.file(id) else { return };
     let kind = view::kind_of(&file.mime_type, &file.filename);
@@ -359,6 +360,11 @@ pub fn play_for_everyone(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
         error(ui, "Only video and audio files can be played for everyone.");
         return;
     }
+    let queued = app.snapshot().is_some_and(|s| {
+        s.watch_parties
+            .iter()
+            .any(|p| Some(p.channel_id) == s.current_channel_id && p.queue_supported)
+    });
     let voice_channel = app.snapshot().and_then(|s| {
         let cid = s.current_channel_id?;
         let name = s
@@ -382,8 +388,12 @@ pub fn play_for_everyone(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
     let filename = file.filename.clone();
     let me = Rc::clone(ui);
     app.spawn(
-        async move { ctrl.start_watch_party(media_id).await },
+        async move { ctrl.watch_together(media_id).await },
         move |_, res| match res {
+            Ok(()) if queued => notice(
+                &me,
+                format!("Queued {filename} in the watch party of #{voice_name}."),
+            ),
             Ok(()) => notice(
                 &me,
                 format!("Playing {filename} for everyone in #{voice_name}."),

@@ -100,7 +100,7 @@ pub fn install(app: &Rc<App>) {
     store.on_watch_together(move |row| {
         if let Some(att) = attachment_at(&a, row) {
             let ctrl = a.ctrl();
-            a.spawn_try(async move { ctrl.start_watch_party(att.media_id).await });
+            a.spawn_try(async move { ctrl.watch_together(att.media_id).await });
         }
     });
 

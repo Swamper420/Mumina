@@ -1250,15 +1250,13 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     on!(on_minimize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            own.window().set_minimized(true);
+            crate::window::minimize(own);
         }
     });
     on!(on_toggle_maximize, |ui, app| {
         let _ = &app;
         if let Some(own) = ui.host.window() {
-            let win = own.window();
-            let next = !win.is_maximized();
-            win.set_maximized(next);
+            let next = crate::window::toggle_maximize(own);
             ui.state().set_maximized(next);
         }
     });

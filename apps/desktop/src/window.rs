@@ -24,12 +24,10 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_start_resize(move |dir| start_resize(&a.ui, dir));
     let a = Rc::clone(app);
-    store.on_minimize(move || a.ui.window().set_minimized(true));
+    store.on_minimize(move || minimize(&a.ui));
     let a = Rc::clone(app);
     store.on_toggle_maximize(move || {
-        let w = a.ui.window();
-        let next = !w.is_maximized();
-        w.set_maximized(next);
+        let next = toggle_maximize(&a.ui);
         a.store().set_maximized(next);
     });
     store.on_close_window(|| {
@@ -63,21 +61,20 @@ pub fn install(app: &Rc<App>) {
         };
         crate::clipboard::on_window_event(&app, window);
         match event {
-            WindowEvent::DroppedFile(path) => {
-                if app.store().get_page() == crate::pages::FILES {
-                    crate::files::drop_on_page(&app, path.clone());
-                } else {
-                    crate::attach::attach_path(&app, path.clone());
-                }
-            }
+            WindowEvent::DroppedFile(path) => drop_files(&app, vec![path.clone()]),
             WindowEvent::Focused(focused) => {
                 app.store().set_focused(*focused);
                 if !focused {
                     release_ptt(&app);
                 }
             }
-            WindowEvent::Resized(_) => {
+            WindowEvent::Resized(size) => {
                 app.store().set_maximized(window.is_maximized());
+                #[cfg(target_os = "windows")]
+                if size.width > 0 && size.height > 0 {
+                    sync_fullscreen(&app, window);
+                }
+                let _ = size;
             }
             // Leaves a Music / Files / Draw & Guess page (wherever the pointer is: list rows
             // would swallow it as a Slint pointer event).
@@ -92,12 +89,124 @@ pub fn install(app: &Rc<App>) {
     });
 }
 
+/// Files dropped on the main window: uploads on the Files page, else a chat attachment (the
+/// composer stages one file at a time).
+pub fn drop_files(app: &Rc<App>, paths: Vec<std::path::PathBuf>) {
+    if app.store().get_page() == crate::pages::FILES {
+        for path in paths {
+            crate::files::drop_on_page(app, path);
+        }
+    } else if let Some(path) = paths.into_iter().next() {
+        crate::attach::attach_path(app, path);
+    }
+}
+
+/// Minimize a frameless window. Also asks winit directly: Slint only forwards a change of its
+/// cached flag, which can be stale after the OS restored the window itself.
+pub fn minimize<C: ComponentHandle + 'static>(ui: &C) {
+    ui.window().set_minimized(true);
+    ui.window().with_winit_window(|w| w.set_minimized(true));
+}
+
+/// Toggle maximize from the window's real state (not Slint's cached flag, which can be stale
+/// after a minimize, so the toggle would do nothing). Returns the new state.
+pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
+    let w = ui.window();
+    let actual = w
+        .with_winit_window(|ww| ww.is_maximized())
+        .unwrap_or_else(|| w.is_maximized());
+    let next = !actual;
+    w.set_maximized(next);
+    w.with_winit_window(|ww| ww.set_maximized(next));
+    next
+}
+
+/// After a restore, make the share-fullscreen view and the real fullscreen state agree again
+/// (Windows can bring a minimized window back without the state the app last set).
+#[cfg(target_os = "windows")]
+fn sync_fullscreen(app: &App, window: &slint::winit_030::winit::window::Window) {
+    let store = app.store();
+    let actual = window.fullscreen().is_some();
+    if store.get_share_fullscreen() && !actual {
+        store.set_share_fullscreen(false);
+        app.ui.window().set_fullscreen(false);
+    } else if !store.get_share_fullscreen() && actual {
+        window.set_fullscreen(None);
+        app.ui.window().set_fullscreen(false);
+    }
+}
+
 /// Start an OS move drag of a frameless window (title bar press).
 pub fn start_move<C: ComponentHandle + 'static>(ui: &C) {
+    #[cfg(target_os = "windows")]
+    restore_for_drag(ui);
     ui.window().with_winit_window(|w| {
         let _ = w.drag_window();
     });
     release_grab(ui);
+}
+
+/// Windows cannot drag a maximized or fullscreen frameless window, so it looked stuck: restore
+/// it first and put it under the cursor (keeping the grab point's share of the width), the way
+/// dragging a normal title bar does.
+#[cfg(target_os = "windows")]
+fn restore_for_drag<C: ComponentHandle + 'static>(ui: &C) {
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    // Justification: the cursor position is needed to place the restored window under it, and
+    // winit has no global cursor query.
+    #[allow(unsafe_code)]
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+    }
+
+    let w = ui.window();
+    let Some((maximized, fullscreen, before)) = w.with_winit_window(|ww| {
+        (
+            ww.is_maximized(),
+            ww.fullscreen().is_some(),
+            ww.outer_position().ok().map(|p| (p, ww.outer_size())),
+        )
+    }) else {
+        return;
+    };
+    if !maximized && !fullscreen {
+        return;
+    }
+    let mut cursor = Point { x: 0, y: 0 };
+    // SAFETY: one valid `POINT` out-parameter.
+    #[allow(unsafe_code)]
+    let got_cursor = unsafe { GetCursorPos(&raw mut cursor) } != 0;
+    if fullscreen {
+        w.set_fullscreen(false);
+        w.with_winit_window(|ww| ww.set_fullscreen(None));
+    }
+    if maximized {
+        w.set_maximized(false);
+        w.with_winit_window(|ww| ww.set_maximized(false));
+    }
+    let (Some((pos, size)), true) = (before, got_cursor) else {
+        return;
+    };
+    w.with_winit_window(|ww| {
+        let restored = ww.outer_size();
+        let share = if size.width == 0 {
+            0.5
+        } else {
+            f64::from(cursor.x - pos.x) / f64::from(size.width)
+        };
+        // Window sizes are far below i32::MAX.
+        #[allow(clippy::cast_possible_truncation)]
+        let grab_x = (share.clamp(0.0, 1.0) * f64::from(restored.width)) as i32;
+        let grab_y = (cursor.y - pos.y).clamp(0, 24);
+        ww.set_outer_position(PhysicalPosition::new(cursor.x - grab_x, cursor.y - grab_y));
+    });
 }
 
 /// Start an OS resize drag of a frameless window from edge `dir` (see `ResizeEdges`).
