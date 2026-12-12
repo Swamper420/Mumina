@@ -27,7 +27,7 @@ pub use draw_game::{
     DrawGameRequest, DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo,
     DrawTurnEndReason, DrawTurnScore, MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS,
     MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS,
-    MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS,
+    MAX_LASSO_POINTS, MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS,
 };
 pub use draw_word_lists::{
     DrawWordListDraft, DrawWordListRequest, DrawWordListResponse, DrawWordListSummary,
@@ -50,6 +50,10 @@ pub const PROTOCOL_VERSION: u8 = 5;
 
 /// `ClientAuth::features` bit: the client decodes [`DrawOp::Paste`].
 pub const CLIENT_FEATURE_DRAW_PASTE: u32 = 1;
+
+/// `ClientAuth::features` bit: the client honours the masks of `DrawOp::Paste` (`transparent`
+/// and `lasso`).
+pub const CLIENT_FEATURE_DRAW_PASTE_MASK: u32 = 2;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -1292,6 +1296,7 @@ mod tests {
             }],
             custom_words_left: 5,
             paste_enabled: true,
+            paste_mask_enabled: true,
             saveable_words: vec!["rocket".to_string()],
         };
         let msgs = [
@@ -1305,6 +1310,8 @@ mod tests {
                         height: 40,
                         to_x: 500,
                         to_y: 600,
+                        transparent: true,
+                        lasso: vec![1, 2, 31, 2, 16, 42],
                     },
                     DrawOp::Stroke {
                         color: 0xFF_0000,

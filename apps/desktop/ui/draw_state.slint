@@ -118,9 +118,16 @@ export global DrawState {
     // Share of the canvas point budget used, 0..1.
     in property <float> fullness;
     in property <string> preview;
-    // Select tool (canvas pixels): the dashed selection and the floating pasted copy.
+    // Select and Lasso tools (canvas pixels): the dashed selection and the floating pasted copy.
     in property <bool> paste-enabled;
+    // Every player draws paste masks: transparent pastes and the magic lasso.
+    in property <bool> paste-mask-enabled;
+    // SVG commands of the lasso loop being drawn (1200x900 viewbox), else empty.
+    in property <string> lasso-path;
     in property <bool> has-selection;
+    // A magic lasso selection: `sel-image` highlights the pixels it picked.
+    in property <bool> sel-lasso;
+    in property <image> sel-image;
     in property <float> sel-x;
     in property <float> sel-y;
     in property <float> sel-w;

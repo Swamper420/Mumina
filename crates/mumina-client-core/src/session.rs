@@ -16,12 +16,12 @@ use mumina_net::{
     write_stream_kind, write_video_frame,
 };
 use mumina_protocol::{
-    AttachmentMetaDto, CLIENT_FEATURE_DRAW_PASTE, ChannelId, ChannelInfo, ChatFrame,
-    ChatMessageDto, ControlMessage, DrawGameEvent, DrawGameRequest, DrawGameSummary,
-    MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaDownloadResponse, MediaThumbnailResponse,
-    PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
-    WatchPartyState,
+    AttachmentMetaDto, CLIENT_FEATURE_DRAW_PASTE, CLIENT_FEATURE_DRAW_PASTE_MASK, ChannelId,
+    ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage, DrawGameEvent, DrawGameRequest,
+    DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaDownloadResponse,
+    MediaThumbnailResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind,
+    VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction,
+    WatchPartyQueueRequest, WatchPartyState,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
@@ -276,7 +276,7 @@ impl ClientSession {
             password: params.password,
             signature: signature.to_vec(),
             is_bot: params.is_bot,
-            features: CLIENT_FEATURE_DRAW_PASTE,
+            features: CLIENT_FEATURE_DRAW_PASTE | CLIENT_FEATURE_DRAW_PASTE_MASK,
         };
         write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
 

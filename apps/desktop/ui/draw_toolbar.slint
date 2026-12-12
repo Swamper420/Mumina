@@ -104,6 +104,11 @@ export component DrawToolbar inherits Rectangle {
                     icon: @image-url("icons/tool-select.svg");
                     tip: "Select (S): drag over an area, Ctrl+C copies it and Ctrl+V pastes a copy. Drag the copy into place, then click outside it or press Enter. Esc cancels.";
                 }
+                if DrawState.paste-mask-enabled: ToolButton {
+                    id: 8;
+                    icon: @image-url("icons/tool-lasso.svg");
+                    tip: "Magic lasso (A): draw a loose loop around part of the drawing. The selection snaps to what is drawn inside, without the white background. Ctrl+C copies it and Ctrl+V pastes a copy, as with Select.";
+                }
             }
             Group {
                 for s in [3, 6, 12, 22, 36, 60]: VerticalLayout {

@@ -443,7 +443,7 @@ fn custom_words_come_first_with_a_saved_list() {
 fn paste_needs_every_player_to_support_it() {
     let now = Instant::now();
     let mut g = game_with(&[(ANN, "Ann"), (BO, "Bo")]);
-    g.set_paste_support(ANN, true);
+    g.set_paste_support(ANN, true, true);
     assert!(!g.state_for(ANN, now).paste_enabled, "Bo's client is older");
     let (drawer, _) = start_and_choose(&mut g, now);
     let paste = DrawOp::Paste {
@@ -453,12 +453,47 @@ fn paste_needs_every_player_to_support_it() {
         height: 10,
         to_x: 100,
         to_y: 100,
+        transparent: false,
+        lasso: Vec::new(),
+    };
+    let transparent = DrawOp::Paste {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        to_x: 200,
+        to_y: 200,
+        transparent: true,
+        lasso: Vec::new(),
+    };
+    let lasso = DrawOp::Paste {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        to_x: 300,
+        to_y: 300,
+        transparent: false,
+        lasso: vec![0, 0, 10, 0, 5, 10],
     };
     assert!(g.draw(drawer, vec![paste.clone()]).is_empty(), "refused");
-    g.set_paste_support(BO, true);
-    assert!(g.state_for(BO, now).paste_enabled);
+    g.set_paste_support(BO, true, false);
+    let state = g.state_for(BO, now);
+    assert!(state.paste_enabled);
+    assert!(!state.paste_mask_enabled, "Bo's client pastes opaque only");
+    assert!(
+        g.draw(drawer, vec![transparent.clone()]).is_empty(),
+        "refused"
+    );
     assert_eq!(g.draw(drawer, vec![paste.clone()]).len(), 1);
-    assert_eq!(g.canvas_ops(), vec![paste]);
+    g.set_paste_support(BO, true, true);
+    assert!(g.state_for(BO, now).paste_mask_enabled);
+    assert_eq!(
+        g.draw(drawer, vec![transparent.clone(), lasso.clone()])
+            .len(),
+        1
+    );
+    assert_eq!(g.canvas_ops(), vec![paste, transparent, lasso]);
 }
 
 #[test]

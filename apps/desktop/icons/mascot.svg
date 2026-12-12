@@ -1,0 +1,370 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Mumina — 3D Open-Source Rust VoIP Mascot</title>
+  <desc>3D-shaded SVG mascot for Mumina: a plump, sculptural hot-pink creature with specular highlights, ambient occlusion shadows, a 2x2 twill carbon-fiber VoIP headset, an acid-green glowing mic, and a 3D Rust gear chest emblem featuring the psychedelic trippy-striped M logo.</desc>
+
+  <defs>
+    
+    
+    
+    <radialGradient id="fur-3d-body" cx="34%" cy="28%" r="72%" fx="28%" fy="22%">
+      <stop offset="0%" stop-color="#FF7AC2" />
+      <stop offset="28%" stop-color="#FF1E8E" />
+      <stop offset="68%" stop-color="#E60073" />
+      <stop offset="90%" stop-color="#99004D" />
+      <stop offset="100%" stop-color="#660033" />
+    </radialGradient>
+
+    
+    <linearGradient id="ear-3d-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF66B8" />
+      <stop offset="55%" stop-color="#E60073" />
+      <stop offset="100%" stop-color="#800040" />
+    </linearGradient>
+
+    
+    <linearGradient id="ear-inner-3d" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#CCFF00" />
+      <stop offset="50%" stop-color="#00FF1E" />
+      <stop offset="100%" stop-color="#007A0E" />
+    </linearGradient>
+
+    
+    <radialGradient id="belly-3d-grad" cx="42%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFC2E2" />
+      <stop offset="48%" stop-color="#FF70B8" />
+      <stop offset="85%" stop-color="#E60073" />
+      <stop offset="100%" stop-color="#B30059" />
+    </radialGradient>
+
+    
+    <radialGradient id="arm-left-3d" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FF7AC2" />
+      <stop offset="55%" stop-color="#FF007F" />
+      <stop offset="100%" stop-color="#8A0045" />
+    </radialGradient>
+
+    <radialGradient id="arm-right-3d" cx="65%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FF7AC2" />
+      <stop offset="55%" stop-color="#FF007F" />
+      <stop offset="100%" stop-color="#8A0045" />
+    </radialGradient>
+
+    
+    
+    
+    
+    <pattern id="carbon-headset" width="12" height="12" patternUnits="userSpaceOnUse">
+      <rect width="12" height="12" fill="#17141F" />
+      <rect x="0" y="0" width="6" height="6" fill="#2B2638" />
+      <line x1="0" y1="1.5" x2="6" y2="1.5" stroke="#4B4361" stroke-width="0.8" />
+      <rect x="6" y="6" width="6" height="6" fill="#2B2638" />
+      <line x1="6" y1="7.5" x2="12" y2="7.5" stroke="#4B4361" stroke-width="0.8" />
+      <rect x="6" y="0" width="6" height="6" fill="#1F1B29" />
+      <rect x="0" y="6" width="6" height="6" fill="#1F1B29" />
+    </pattern>
+
+    
+    <linearGradient id="hardware-3d-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45" />
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="75%" stop-color="#09070D" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#050408" stop-opacity="0.72" />
+    </linearGradient>
+
+    
+    <linearGradient id="rust-gear-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5C5270" />
+      <stop offset="38%" stop-color="#2D2738" />
+      <stop offset="78%" stop-color="#18151F" />
+      <stop offset="100%" stop-color="#0E0C12" />
+    </linearGradient>
+
+    
+    <radialGradient id="badge-well-grad" cx="40%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#3D0022" />
+      <stop offset="65%" stop-color="#1F0012" />
+      <stop offset="100%" stop-color="#0F0009" />
+    </radialGradient>
+
+    
+    <radialGradient id="iris-3d" cx="40%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#80F5FF" />
+      <stop offset="50%" stop-color="#00D4FF" />
+      <stop offset="100%" stop-color="#005B7F" />
+    </radialGradient>
+
+    
+    <linearGradient id="acid-3d-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4FF33" />
+      <stop offset="45%" stop-color="#00FF1E" />
+      <stop offset="100%" stop-color="#009912" />
+    </linearGradient>
+
+    
+    
+    
+    <linearGradient id="trippy-spectrum-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00FF1E" />
+      <stop offset="25%" stop-color="#CCFF00" />
+      <stop offset="50%" stop-color="#00FFFF" />
+      <stop offset="75%" stop-color="#00FF33" />
+      <stop offset="100%" stop-color="#E6FF00" />
+    </linearGradient>
+
+    
+    <pattern id="badge-trippy-stripes" width="22" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)">
+      <rect width="22" height="11" fill="#FFFFFF" />
+      <path d="M-11 2.75 C-5.5 -0.7, 0 6.2, 5.5 2.75 C11 -0.7, 16.5 6.2, 22 2.75 C27.5 -0.7, 33 6.2, 38.5 2.75 L38.5 6.9 C33 10.35, 27.5 3.45, 22 6.9 C16.5 10.35, 11 3.45, 5.5 6.9 C0 10.35, -5.5 3.45, -11 6.9 Z" fill="url(#trippy-spectrum-grad)" />
+      <path d="M-11 8.6 C-5.5 5.15, 0 12.05, 5.5 8.6 C11 5.15, 16.5 12.05, 22 8.6 C27.5 5.15, 33 12.05, 38.5 8.6 L38.5 9.8 C33 13.25, 27.5 6.35, 22 9.8 C16.5 13.25, 11 6.35, 5.5 9.8 C0 13.25, -5.5 6.35, -11 9.8 Z" fill="#00FF1E" />
+      <path d="M-11 2.45 C-5.5 -1, 0 5.9, 5.5 2.45 C11 -1, 16.5 5.9, 22 2.45 C27.5 -1, 33 5.9, 38.5 2.45" fill="none" stroke="#651FFF" stroke-width="0.7" stroke-opacity="0.75" />
+    </pattern>
+
+    
+    <linearGradient id="badge-m-cross" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72" />
+      <stop offset="30%" stop-color="#FFFFFF" stop-opacity="0.1" />
+      <stop offset="72%" stop-color="#002605" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#001F04" stop-opacity="0.48" />
+    </linearGradient>
+
+    
+    
+    
+    <filter id="mascot-3d-depth" x="-20%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#1A000E" flood-opacity="0.38" />
+    </filter>
+
+    <filter id="part-cast-shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="6" stdDeviation="4.5" flood-color="#33001A" flood-opacity="0.55" />
+    </filter>
+
+    <filter id="badge-3d-shadow" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#1A000D" flood-opacity="0.7" />
+      <feDropShadow dx="0" dy="10" stdDeviation="7" flood-color="#4D0026" flood-opacity="0.5" />
+    </filter>
+
+    <filter id="acid-neon-bloom" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="4.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <polyline id="emblem-m-stroke" points="-19,17 -19,-17 0,7 19,-17 19,17" />
+  </defs>
+
+  
+  <ellipse cx="256" cy="466" rx="126" ry="18" fill="#1F0010" opacity="0.32" />
+  <ellipse cx="256" cy="466" rx="76" ry="10" fill="#1F0010" opacity="0.45" />
+
+  <g filter="url(#mascot-3d-depth)">
+    
+    
+    
+    <g>
+      <path d="M124 236 C124 112, 388 112, 388 236" fill="none" stroke="#14111A" stroke-width="28" stroke-linecap="round" />
+      <path d="M124 236 C124 112, 388 112, 388 236" fill="none" stroke="#363045" stroke-width="20" stroke-linecap="round" />
+      
+      <path d="M132 224 C136 124, 376 124, 380 224" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="4" stroke-linecap="round" />
+      
+      <path d="M124 236 C124 112, 388 112, 388 236" fill="none" stroke="#00FF1E" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="42 240" stroke-dashoffset="-118" />
+    </g>
+
+    
+    
+    
+    
+    <g>
+      <path d="M148 186 L122 98 L206 146 Z" fill="url(#ear-3d-grad)" stroke="#240013" stroke-width="6" stroke-linejoin="round" />
+      <path d="M156 173 L141 119 L190 149 Z" fill="url(#ear-inner-3d)" />
+      
+      <path d="M156 173 L141 119 L154 166 Z" fill="#003D07" opacity="0.4" />
+    </g>
+
+    
+    <g>
+      <path d="M364 186 L390 98 L306 146 Z" fill="url(#ear-3d-grad)" stroke="#240013" stroke-width="6" stroke-linejoin="round" />
+      <path d="M356 173 L371 119 L322 149 Z" fill="url(#ear-inner-3d)" />
+      <path d="M356 173 L371 119 L358 166 Z" fill="#003D07" opacity="0.4" />
+    </g>
+
+    
+    
+    
+    
+    <g filter="url(#part-cast-shadow)">
+      <path d="M144 328 C98 320, 82 284, 106 264 C124 250, 148 276, 166 302 Z" fill="url(#arm-left-3d)" stroke="#240013" stroke-width="6" stroke-linejoin="round" />
+      <path d="M108 272 C116 262, 130 272, 140 286" fill="none" stroke="#FFB3DA" stroke-opacity="0.55" stroke-width="3.5" stroke-linecap="round" />
+    </g>
+
+    
+    <g filter="url(#part-cast-shadow)">
+      <path d="M368 328 C414 320, 430 284, 406 264 C388 250, 364 276, 346 302 Z" fill="url(#arm-right-3d)" stroke="#240013" stroke-width="6" stroke-linejoin="round" />
+      <path d="M398 270 C390 262, 378 270, 368 284" fill="none" stroke="#FFB3DA" stroke-opacity="0.4" stroke-width="3" stroke-linecap="round" />
+    </g>
+
+    
+    <g>
+      
+      <rect x="174" y="414" width="58" height="40" rx="20" fill="#1F1B29" stroke="#110E17" stroke-width="5" />
+      <rect x="174" y="414" width="58" height="40" rx="20" fill="url(#hardware-3d-sheen)" />
+      <rect x="183" y="441" width="40" height="7" rx="3.5" fill="url(#acid-3d-grad)" />
+      <path d="M186 422 L214 422" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round" />
+
+      
+      <rect x="280" y="414" width="58" height="40" rx="20" fill="#1F1B29" stroke="#110E17" stroke-width="5" />
+      <rect x="280" y="414" width="58" height="40" rx="20" fill="url(#hardware-3d-sheen)" />
+      <rect x="289" y="441" width="40" height="7" rx="3.5" fill="url(#acid-3d-grad)" />
+      <path d="M292 422 L320 422" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round" />
+    </g>
+
+    
+    
+    
+    <g>
+      
+      <path d="M256 124 C340 124, 386 184, 386 278 C386 380, 338 436, 256 436 C174 436, 126 380, 126 278 C126 184, 172 124, 256 124 Z" fill="url(#fur-3d-body)" stroke="#240013" stroke-width="6.5" />
+
+      
+      <path d="M148 220 C154 162, 198 134, 252 134" fill="none" stroke="#FFC2E5" stroke-opacity="0.55" stroke-width="6" stroke-linecap="round" />
+
+      
+      <path d="M232 130 L247 94 L262 123 L280 101 L282 132 Z" fill="url(#ear-3d-grad)" stroke="#240013" stroke-width="5.5" stroke-linejoin="round" />
+      <path d="M242 122 L248 103 L255 120" fill="none" stroke="#FFB3DA" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round" />
+
+      
+      <ellipse cx="256" cy="354" rx="84" ry="67" fill="url(#belly-3d-grad)" />
+      <path d="M184 334 C196 300, 224 290, 256 290 C288 290, 316 300, 328 334" fill="none" stroke="#8A0045" stroke-opacity="0.35" stroke-width="4" stroke-linecap="round" />
+    </g>
+
+    
+    
+    
+    <g transform="translate(256, 355)" filter="url(#badge-3d-shadow)">
+      
+      <g transform="translate(0, 5)">
+        <circle cx="0" cy="0" r="44" fill="#0D0A12" />
+        <g fill="#0D0A12">
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(0)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(30)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(60)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(90)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(120)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(150)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(180)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(210)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(240)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(270)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(300)" />
+          <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(330)" />
+        </g>
+      </g>
+
+      
+      <circle cx="0" cy="0" r="44" fill="url(#rust-gear-metal)" />
+      <g fill="url(#rust-gear-metal)">
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(0)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(30)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(60)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(90)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(120)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(150)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(180)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(210)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(240)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(270)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(300)" />
+        <rect x="-6.5" y="-52" width="13" height="12" rx="2.5" transform="rotate(330)" />
+      </g>
+
+      
+      <circle cx="0" cy="0" r="43" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.5" />
+
+      
+      <circle cx="0" cy="0" r="32" fill="url(#badge-well-grad)" stroke="#09070D" stroke-width="2.5" />
+
+      
+      <g>
+        
+        <g transform="translate(0, 2.5)" fill="none" stroke="#090005" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#emblem-m-stroke" />
+        </g>
+        
+        <g fill="none" stroke="url(#badge-trippy-stripes)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#emblem-m-stroke" />
+        </g>
+        
+        <g fill="none" stroke="url(#badge-m-cross)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#emblem-m-stroke" />
+        </g>
+        
+        <g transform="translate(-1.8, -0.8)" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#emblem-m-stroke" />
+        </g>
+      </g>
+    </g>
+
+    
+    
+    
+    <g>
+      
+      <circle cx="206" cy="217" r="25" fill="#7A003D" opacity="0.45" />
+      
+      <circle cx="206" cy="214" r="24" fill="#181421" />
+      <circle cx="206" cy="214" r="18.5" fill="url(#iris-3d)" />
+      <circle cx="206" cy="214" r="11" fill="#0E0B14" />
+      <ellipse cx="198" cy="205" rx="6.5" ry="5" transform="rotate(-25 198 205)" fill="#FFFFFF" />
+      <circle cx="214" cy="221" r="2.8" fill="#FFFFFF" opacity="0.85" />
+
+      
+      <circle cx="306" cy="217" r="25" fill="#7A003D" opacity="0.45" />
+      
+      <circle cx="306" cy="214" r="24" fill="#181421" />
+      <circle cx="306" cy="214" r="18.5" fill="url(#iris-3d)" />
+      <circle cx="306" cy="214" r="11" fill="#0E0B14" />
+      <ellipse cx="298" cy="205" rx="6.5" ry="5" transform="rotate(-25 298 205)" fill="#FFFFFF" />
+      <circle cx="314" cy="221" r="2.8" fill="#FFFFFF" opacity="0.85" />
+
+      
+      <ellipse cx="256" cy="244" rx="12" ry="8" fill="#660033" opacity="0.45" />
+      <ellipse cx="256" cy="242" rx="11.5" ry="7.5" fill="#1C1726" />
+      <ellipse cx="252" cy="239.5" rx="4.5" ry="2.2" fill="#FFB3DA" />
+
+      
+      <path d="M231 259 Q256 284 281 259" fill="none" stroke="#240013" stroke-width="7" stroke-linecap="round" />
+    </g>
+
+    
+    
+    
+    
+    <g transform="translate(120, 232)" filter="url(#part-cast-shadow)">
+      <rect x="-20" y="-36" width="40" height="72" rx="20" fill="url(#carbon-headset)" stroke="#14111A" stroke-width="6" />
+      <rect x="-20" y="-36" width="40" height="72" rx="20" fill="url(#hardware-3d-sheen)" />
+      <rect x="-6.5" y="-19" width="13" height="38" rx="6.5" fill="url(#acid-3d-grad)" />
+      <rect x="-4" y="-16" width="3" height="32" rx="1.5" fill="#FFFFFF" opacity="0.55" />
+    </g>
+
+    
+    <g transform="translate(392, 232)" filter="url(#part-cast-shadow)">
+      <rect x="-20" y="-36" width="40" height="72" rx="20" fill="url(#carbon-headset)" stroke="#14111A" stroke-width="6" />
+      <rect x="-20" y="-36" width="40" height="72" rx="20" fill="url(#hardware-3d-sheen)" />
+      <rect x="-6.5" y="-19" width="13" height="38" rx="6.5" fill="url(#acid-3d-grad)" />
+      <rect x="-4" y="-16" width="3" height="32" rx="1.5" fill="#FFFFFF" opacity="0.55" />
+    </g>
+
+    
+    <g filter="url(#part-cast-shadow)">
+      <path d="M388 258 Q374 296 316 289" fill="none" stroke="#181421" stroke-width="10" stroke-linecap="round" />
+      <path d="M386 256 Q372 293 316 287" fill="none" stroke="#5C5270" stroke-width="3" stroke-linecap="round" />
+    </g>
+
+    <g filter="url(#acid-neon-bloom)">
+      <rect x="282" y="278" width="36" height="20" rx="10" fill="url(#acid-3d-grad)" stroke="#181421" stroke-width="5" />
+      <rect x="288" y="281.5" width="22" height="4" rx="2" fill="#FFFFFF" opacity="0.7" />
+    </g>
+  </g>
+</svg>

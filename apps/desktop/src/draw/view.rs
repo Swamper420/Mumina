@@ -272,7 +272,9 @@ impl DrawUi {
         ds.set_hints_index(index_of(&HINTS, u16::from(s.settings.max_hints)));
         ds.set_custom_only(s.settings.custom_words_only);
         ds.set_paste_enabled(s.paste_enabled);
-        if !s.paste_enabled && ds.get_tool() == 7 {
+        ds.set_paste_mask_enabled(s.paste_mask_enabled);
+        let tool = ds.get_tool();
+        if (!s.paste_enabled && tool == 7) || (!s.paste_mask_enabled && tool == 8) {
             ds.set_tool(0);
         }
         ds.set_can_save_words(!s.saveable_words.is_empty());

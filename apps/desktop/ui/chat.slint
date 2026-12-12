@@ -7,6 +7,40 @@ import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 
 component WelcomeCard inherits Rectangle {
+    // Grounded rolling mascot along the bottom of the startup screen.
+    // Only mounted when `!Store.connected && Store.page == 0`, so idle CPU/GPU is 0 once connected.
+    Rectangle {
+        x: 0;
+        y: parent.height - self.height - 14px;
+        width: parent.width;
+        height: 96px;
+        clip: true;
+
+        property <angle> phase: (animation-tick() / 1s) * 45deg;
+        property <float> norm-x: (1.0 - cos(root.width > 0px ? self.phase : 0deg)) * 0.5;
+        property <length> travel: max(0px, self.width - 116px);
+        property <length> mascot-x: 20px + self.travel * self.norm-x;
+        property <length> bounce: abs(sin(self.phase * 4)) * 6px;
+
+        Rectangle {
+            x: parent.mascot-x + 14px + (parent.bounce * 0.4);
+            y: parent.height - 12px;
+            width: max(24px, 48px - parent.bounce * 0.8);
+            height: 7px;
+            border-radius: 3.5px;
+            background: #000000.with-alpha(0.38);
+        }
+
+        Image {
+            x: parent.mascot-x;
+            y: parent.height - self.height - 10px - parent.bounce;
+            width: 76px;
+            height: 76px;
+            source: @image-url("icons/mascot.png");
+            transform-rotation: (parent.mascot-x / 1px) * 1.508deg;
+        }
+    }
+
     VerticalLayout {
         alignment: center;
         HorizontalLayout {
@@ -126,9 +160,7 @@ export component ChatPane inherits Rectangle {
     // A chat text field has keyboard focus (printable push-to-talk keys type instead).
     out property <bool> typing: composer.has-focus || root.search-has-focus;
 
-    WelcomeCard {
-        visible: !Store.connected;
-    }
+    if !Store.connected && Store.page == 0: WelcomeCard { }
 
     Rectangle {
       visible: Store.connected;

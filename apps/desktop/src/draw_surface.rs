@@ -11,6 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::draw_mask::{PasteMask, over, unblend};
+
 use mumina_protocol::{
     DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_SUBPIXEL, DrawOp, MAX_BRUSH_DIAMETER_PX,
     MAX_CANVAS_POINTS, MAX_POINTS_PER_OP,
@@ -38,7 +40,8 @@ enum Action {
         y: u16,
         color: u32,
     },
-    /// Copy a whole-pixel rectangle `[x, x+w) x [y, y+h)` to `(to_x, to_y)` (clipped).
+    /// Copy a whole-pixel rectangle `[x, x+w) x [y, y+h)` to `(to_x, to_y)` (clipped),
+    /// narrowed by `mask`.
     Paste {
         x: u16,
         y: u16,
@@ -46,6 +49,7 @@ enum Action {
         h: u16,
         to_x: u16,
         to_y: u16,
+        mask: PasteMask,
     },
     Clear,
 }
@@ -54,6 +58,7 @@ impl Action {
     fn point_count(&self) -> usize {
         match self {
             Self::Stroke { points, .. } => points.len() / 3,
+            Self::Paste { mask, .. } => mask.lasso.len() / 2,
             _ => 0,
         }
     }
@@ -186,10 +191,7 @@ impl DrawingSurface {
         match op {
             DrawOp::Stroke { .. } | DrawOp::Fill { .. } | DrawOp::Paste { .. } => {
                 let is_stroke = matches!(op, DrawOp::Stroke { .. });
-                let added = match &op {
-                    DrawOp::Stroke { points, .. } => points.len() / 3,
-                    _ => 0,
-                };
+                let added = op.point_count();
                 let redo_points = self.redo_points();
                 if self.points - redo_points + added > MAX_CANVAS_POINTS {
                     self.stroke_open = false;
@@ -207,6 +209,8 @@ impl DrawingSurface {
                         height,
                         to_x,
                         to_y,
+                        transparent,
+                        lasso,
                     } => Action::Paste {
                         x,
                         y,
@@ -214,6 +218,7 @@ impl DrawingSurface {
                         h: height,
                         to_x,
                         to_y,
+                        mask: PasteMask { transparent, lasso },
                     },
                     _ => unreachable!("matched above"),
                 };
@@ -327,7 +332,7 @@ impl DrawingSurface {
     }
 
     fn render_action(&mut self, idx: usize) {
-        match self.actions[idx] {
+        match self.actions[idx].clone() {
             Action::Stroke { .. } => {
                 self.reset_cover();
                 let n = self.actions[idx].point_count();
@@ -341,50 +346,124 @@ impl DrawingSurface {
                 h,
                 to_x,
                 to_y,
+                mask,
             } => self.paste(
                 usize::from(x),
                 usize::from(y),
                 usize::from(w),
                 usize::from(h),
-                usize::from(to_x),
-                usize::from(to_y),
+                (usize::from(to_x), usize::from(to_y)),
+                &mask,
             ),
             Action::Clear => self.wipe(),
         }
     }
 
-    /// Copy the pixels of a rectangle (clipped to the canvas) so its top-left lands on
-    /// `(to_x, to_y)`. Source and destination may overlap: the source is read first.
-    fn paste(&mut self, x: usize, y: usize, w: usize, h: usize, to_x: usize, to_y: usize) {
+    /// Copy the pixels of a rectangle (clipped to the canvas) so its top-left lands on `to`,
+    /// narrowed by `mask` (see [`PasteMask::see_through`]), which is judged on the clipped
+    /// source alone so every client computes the same pixels. Source and destination may
+    /// overlap: the source is read first.
+    fn paste(
+        &mut self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        to: (usize, usize),
+        mask: &PasteMask,
+    ) {
+        let (to_x, to_y) = to;
         let w = w.min(W.saturating_sub(x)).min(W.saturating_sub(to_x));
         let h = h.min(H.saturating_sub(y)).min(H.saturating_sub(to_y));
         if w == 0 || h == 0 {
             return;
         }
-        let rows: Vec<u8> = (0..h)
-            .flat_map(|r| {
-                let start = ((y + r) * W + x) * 4;
-                self.px[start..start + w * 4].iter().copied()
-            })
-            .collect();
-        for (r, row) in rows.chunks_exact(w * 4).enumerate() {
-            let start = ((to_y + r) * W + to_x) * 4;
-            self.px[start..start + w * 4].copy_from_slice(row);
+        let rows = self.rows(x, y, w, h);
+        if mask.is_plain() {
+            for (r, row) in rows.chunks_exact(w * 4).enumerate() {
+                let start = ((to_y + r) * W + to_x) * 4;
+                self.px[start..start + w * 4].copy_from_slice(row);
+            }
+        } else {
+            let see = mask.see_through(&rows, x, y, w, h);
+            for r in 0..h {
+                for c in 0..w {
+                    let k = see[r * w + c];
+                    if k == 255 {
+                        continue;
+                    }
+                    let src = (r * w + c) * 4;
+                    let dst = ((to_y + r) * W + to_x + c) * 4;
+                    for ch in 0..3 {
+                        self.px[dst + ch] = over(rows[src + ch], k, self.px[dst + ch]);
+                    }
+                }
+            }
         }
         self.dirty = true;
     }
 
-    /// RGBA pixels of a whole-pixel rectangle (clipped), for the paste preview.
-    #[must_use]
-    pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> (Vec<u8>, usize, usize) {
-        let w = w.min(W.saturating_sub(x));
-        let h = h.min(H.saturating_sub(y));
+    /// RGBA pixels of the (already clipped) rectangle `[x, x+w) x [y, y+h)`.
+    fn rows(&self, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
         let mut out = Vec::with_capacity(w * h * 4);
         for r in 0..h {
             let start = ((y + r) * W + x) * 4;
             out.extend_from_slice(&self.px[start..start + w * 4]);
         }
+        out
+    }
+
+    /// Straight-alpha RGBA pixels of a whole-pixel rectangle (clipped), for the paste preview:
+    /// it looks over any backdrop exactly as a paste with `mask` will draw.
+    #[must_use]
+    pub fn crop(
+        &self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        mask: &PasteMask,
+    ) -> (Vec<u8>, usize, usize) {
+        let w = w.min(W.saturating_sub(x));
+        let h = h.min(H.saturating_sub(y));
+        let mut out = self.rows(x, y, w, h);
+        if !mask.is_plain() {
+            let see = mask.see_through(&out, x, y, w, h);
+            unblend(&mut out, &see);
+        }
         (out, w, h)
+    }
+
+    /// [`PasteMask::see_through`] of a whole-pixel rectangle (clipped) of the canvas.
+    #[must_use]
+    pub fn see_through(&self, x: usize, y: usize, w: usize, h: usize, mask: &PasteMask) -> Vec<u8> {
+        let w = w.min(W.saturating_sub(x));
+        let h = h.min(H.saturating_sub(y));
+        mask.see_through(&self.rows(x, y, w, h), x, y, w, h)
+    }
+
+    /// Magic lasso: the smallest rectangle `(x, y, w, h)` holding everything a transparent
+    /// paste of `lasso` would draw (the drawing inside it, without the white background), or
+    /// `None` when that is nothing.
+    #[must_use]
+    pub fn lasso_bounds(&self, lasso: &[u16]) -> Option<(usize, usize, usize, usize)> {
+        let xs = lasso.iter().step_by(2).map(|&v| usize::from(v));
+        let ys = lasso.iter().skip(1).step_by(2).map(|&v| usize::from(v));
+        let (x0, x1) = (xs.clone().min()?.min(W), xs.max()?.min(W));
+        let (y0, y1) = (ys.clone().min()?.min(H), ys.max()?.min(H));
+        let (w, h) = (x1 - x0, y1 - y0);
+        let mask = PasteMask {
+            transparent: true,
+            lasso: lasso.to_vec(),
+        };
+        let see = self.see_through(x0, y0, w, h, &mask);
+        let mut bounds: Option<(usize, usize, usize, usize)> = None;
+        for (i, _) in see.iter().enumerate().filter(|(_, k)| **k < 255) {
+            let (c, r) = (i % w, i / w);
+            let b = bounds.get_or_insert((c, r, c, r));
+            *b = (b.0.min(c), b.1.min(r), b.2.max(c), b.3.max(r));
+        }
+        bounds.map(|(l, t, r, b)| (x0 + l, y0 + t, r - l + 1, b - t + 1))
     }
 
     fn wipe(&mut self) {
@@ -759,6 +838,8 @@ mod tests {
                 height: 20,
                 to_x: 1_180,
                 to_y: 500,
+                transparent: false,
+                lasso: Vec::new(),
             },
         ];
         for op in ops {
@@ -774,6 +855,124 @@ mod tests {
         assert!(a.apply(DrawOp::Undo));
         assert_eq!(a.color_at(1_190.0, 510.0), WHITE);
         assert_eq!(a.point_count(), 2, "a paste costs no points");
+    }
+
+    #[test]
+    fn transparent_paste_leaves_out_the_white_background() {
+        let mut a = DrawingSurface::new();
+        let mut canvas = DrawCanvas::new();
+        // A black square outline (white inside) at 100..140, and a red patch at 400..520.
+        let outline = stroke(
+            0,
+            &[
+                (100.0, 100.0, 4.0),
+                (140.0, 100.0, 4.0),
+                (140.0, 140.0, 4.0),
+                (100.0, 140.0, 4.0),
+                (100.0, 100.0, 4.0),
+                // Smoothing ends halfway along the last segment: repeat it to close the square.
+                (100.0, 100.0, 4.0),
+            ],
+        );
+        let patch = stroke(0xff0000, &[(410.0, 460.0, 100.0), (510.0, 460.0, 100.0)]);
+        let paste = DrawOp::Paste {
+            x: 90,
+            y: 90,
+            width: 60,
+            height: 60,
+            to_x: 420,
+            to_y: 430,
+            transparent: true,
+            lasso: Vec::new(),
+        };
+        let preview = {
+            let mut s = DrawingSurface::new();
+            s.apply(outline.clone());
+            let mask = PasteMask {
+                transparent: true,
+                lasso: Vec::new(),
+            };
+            s.crop(90, 90, 60, 60, &mask).0
+        };
+        for op in [outline, patch] {
+            assert!(a.apply(op.clone()));
+            canvas.apply(op).unwrap();
+        }
+        let before = a.pixels().to_vec();
+        assert!(a.apply(paste.clone()));
+        canvas.apply(paste).unwrap();
+        assert_eq!(a.color_at(422.0, 432.0), 0xff0000, "background left out");
+        assert_eq!(a.color_at(450.0, 460.0), WHITE, "enclosed white kept");
+        assert_eq!(a.color_at(430.0, 440.0), 0, "outline pasted");
+
+        // Every pixel matches the straight-alpha preview composited over the old canvas.
+        for r in 0..60 {
+            for c in 0..60 {
+                let p = (r * 60 + c) * 4;
+                let alpha = u32::from(preview[p + 3]);
+                let d = ((430 + r) * W + 420 + c) * 4;
+                for ch in 0..3 {
+                    let want = (u32::from(preview[p + ch]) * alpha
+                        + u32::from(before[d + ch]) * (255 - alpha)
+                        + 127)
+                        / 255;
+                    let got = u32::from(a.pixels()[d + ch]);
+                    assert!(want.abs_diff(got) <= 2, "({c}, {r}): {want} vs {got}");
+                }
+            }
+        }
+        let mut b = DrawingSurface::new();
+        b.load(&canvas.replay_ops());
+        assert!(
+            a.pixels() == b.pixels(),
+            "transparent paste replays pixel-identically"
+        );
+    }
+
+    #[test]
+    fn magic_lasso_picks_only_the_drawing_it_loops_around() {
+        let mut a = DrawingSurface::new();
+        // A blue dot and a red dot side by side; the lasso loops loosely around the blue one
+        // and cuts into the red one.
+        a.apply(stroke(0x0000ff, &[(100.0, 100.0, 20.0)]));
+        a.apply(stroke(0xff0000, &[(140.0, 100.0, 20.0)]));
+        let lasso = vec![60, 60, 132, 60, 132, 140, 60, 140];
+        assert_eq!(a.lasso_bounds(&lasso), Some((90, 90, 42, 20)));
+        assert_eq!(
+            a.lasso_bounds(&[300, 300, 340, 300, 320, 340]),
+            None,
+            "nothing drawn"
+        );
+        let paste = DrawOp::Paste {
+            x: 90,
+            y: 90,
+            width: 42,
+            height: 20,
+            to_x: 500,
+            to_y: 500,
+            transparent: true,
+            lasso,
+        };
+        let mut canvas = DrawCanvas::new();
+        for op in [
+            stroke(0x0000ff, &[(100.0, 100.0, 20.0)]),
+            stroke(0xff0000, &[(140.0, 100.0, 20.0)]),
+            stroke(0x00ff00, &[(520.0, 520.0, 100.0)]),
+            paste,
+        ] {
+            canvas.apply(op).unwrap();
+        }
+        let mut b = DrawingSurface::new();
+        b.load(&canvas.replay_ops());
+        assert_eq!(b.color_at(511.0, 511.0), 0x0000ff, "the blue dot landed");
+        assert_eq!(b.color_at(535.0, 502.0), 0x00ff00, "background left out");
+        assert_eq!(
+            b.color_at(541.0, 511.0),
+            0xff0000,
+            "the red dot's cut-in slice"
+        );
+        assert_eq!(b.color_at(545.0, 511.0), 0x00ff00, "outside the lasso");
+        assert_eq!(b.point_count(), 3 + 4, "lasso vertices count as points");
     }
 
     #[test]

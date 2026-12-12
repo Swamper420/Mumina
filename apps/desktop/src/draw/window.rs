@@ -72,6 +72,7 @@ fn show_window(app: &Rc<App>) {
             input: Input::default(),
             select: crate::draw_select::SelectTool::default(),
             float_image_for: None,
+            sel_image_for: None,
             queue: OpQueue::default(),
             in_flight: false,
             flush_timer: None,

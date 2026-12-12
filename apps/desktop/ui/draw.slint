@@ -210,7 +210,9 @@ export component DrawView inherits Rectangle {
                 return accept;
             }
             if DrawState.paste-enabled && e.modifiers.control && (e.text == "v" || e.text == "V") {
-                DrawState.tool = 7;
+                if DrawState.tool != 8 {
+                    DrawState.tool = 7;
+                }
                 DrawState.paste-selection();
                 return accept;
             }
@@ -230,6 +232,7 @@ export component DrawView inherits Rectangle {
             if k == "r" { DrawState.tool = 5; return accept; }
             if k == "o" { DrawState.tool = 6; return accept; }
             if k == "s" && DrawState.paste-enabled { DrawState.tool = 7; return accept; }
+            if k == "a" && DrawState.paste-mask-enabled { DrawState.tool = 8; return accept; }
             if k == "[" || k == "]" {
                 let step = max(1, round(DrawState.size * 0.15));
                 DrawState.size = clamp(DrawState.size + (k == "]" ? step : -step), 1, 100);

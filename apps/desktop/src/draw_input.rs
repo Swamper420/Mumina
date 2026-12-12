@@ -22,6 +22,8 @@ pub enum Tool {
     Ellipse,
     /// Rectangle select / copy / paste (`crate::draw_select`).
     Select,
+    /// Magic lasso select / copy / paste (`crate::draw_select`).
+    Lasso,
 }
 
 impl Tool {
@@ -34,6 +36,7 @@ impl Tool {
             5 => Self::Rect,
             6 => Self::Ellipse,
             7 => Self::Select,
+            8 => Self::Lasso,
             _ => Self::Brush,
         }
     }
@@ -111,7 +114,7 @@ impl Input {
         if t.tool == Tool::Picker || alt {
             return Action::Pick(x, y);
         }
-        if t.tool == Tool::Select {
+        if matches!(t.tool, Tool::Select | Tool::Lasso) {
             return Action::None;
         }
         if t.tool == Tool::Fill {

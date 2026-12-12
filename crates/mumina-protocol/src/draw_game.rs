@@ -28,6 +28,8 @@ pub const MAX_CANVAS_POINTS: usize = 60_000;
 pub const MAX_DRAW_OPS_PER_BATCH: usize = 64;
 /// Most points in one `Stroke`/`Extend` op.
 pub const MAX_POINTS_PER_OP: usize = 1024;
+/// Most vertices in a `Paste` lasso polygon.
+pub const MAX_LASSO_POINTS: usize = 512;
 /// Longest accepted word (characters).
 pub const MAX_DRAW_WORD_CHARS: usize = 32;
 /// Longest accepted guess / game chat line (characters).
@@ -114,6 +116,14 @@ pub enum DrawOp {
     /// `(to_x, to_y)` (clipped to the canvas). Only sent while [`DrawGameState::paste_enabled`]:
     /// clients older than [`CLIENT_FEATURE_DRAW_PASTE`](crate::CLIENT_FEATURE_DRAW_PASTE) cannot
     /// decode it.
+    ///
+    /// Two masks narrow what is copied (see the desktop rasterizer). A non-empty `lasso`, a
+    /// flat `[x, y, ...]` polygon in whole canvas pixels, keeps only pixels whose centre lies
+    /// inside it (even-odd). With `transparent`, the white background is left out too: white
+    /// pixels connected to the edge of the copied area keep the destination, and the
+    /// anti-aliased pixels touching them are blended as if drawn over it. Both are only sent
+    /// while [`DrawGameState::paste_mask_enabled`]; older clients ignore them and paste the
+    /// whole rectangle. Lasso vertices count towards [`MAX_CANVAS_POINTS`].
     Paste {
         x: u16,
         y: u16,
@@ -121,7 +131,17 @@ pub enum DrawOp {
         height: u16,
         to_x: u16,
         to_y: u16,
+        #[serde(default, skip_serializing_if = "is_false")]
+        transparent: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lasso: Vec<u16>,
     },
+}
+
+// serde's `skip_serializing_if` passes a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Clamp a flat point list in place: whole triples, coordinates inside the canvas, diameters in
@@ -167,7 +187,17 @@ impl DrawOp {
                 height,
                 to_x,
                 to_y,
+                transparent,
+                mut lasso,
             } => {
+                lasso.truncate((lasso.len() / 2).min(MAX_LASSO_POINTS) * 2);
+                for xy in lasso.as_chunks_mut::<2>().0 {
+                    xy[0] = xy[0].min(DRAW_CANVAS_WIDTH);
+                    xy[1] = xy[1].min(DRAW_CANVAS_HEIGHT);
+                }
+                if (1..3).contains(&(lasso.len() / 2)) {
+                    return None;
+                }
                 let x = x.min(DRAW_CANVAS_WIDTH - 1);
                 let y = y.min(DRAW_CANVAS_HEIGHT - 1);
                 let width = width.min(DRAW_CANVAS_WIDTH - x);
@@ -181,15 +211,20 @@ impl DrawOp {
                     height,
                     to_x,
                     to_y,
+                    transparent,
+                    lasso,
                 })
             }
             other => Some(other),
         }
     }
 
-    fn point_count(&self) -> usize {
+    /// What the op costs of [`MAX_CANVAS_POINTS`]: stroke points and lasso vertices.
+    #[must_use]
+    pub fn point_count(&self) -> usize {
         match self {
             Self::Stroke { points, .. } | Self::Extend { points } => points.len() / 3,
+            Self::Paste { lasso, .. } => lasso.len() / 2,
             _ => 0,
         }
     }
@@ -395,6 +430,10 @@ pub struct DrawGameState {
     /// Every player can decode [`DrawOp::Paste`], so the drawer may send it.
     #[serde(default)]
     pub paste_enabled: bool,
+    /// Every player also honours the masks of `DrawOp::Paste` (`transparent`, `lasso`), so the
+    /// drawer may set them.
+    #[serde(default)]
+    pub paste_mask_enabled: bool,
     /// Words of this game the recipient may save as a word list: the ones already drawn (so
     /// revealed) and the recipient's own. Never another player's unused secret words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -642,6 +681,8 @@ mod tests {
             height: 0,
             to_x: 0,
             to_y: 0,
+            transparent: false,
+            lasso: Vec::new(),
         };
         assert_eq!(op.sanitized(), None, "empty rectangle");
         let op = DrawOp::Paste {
@@ -651,6 +692,8 @@ mod tests {
             height: 500,
             to_x: 5_000,
             to_y: 3,
+            transparent: true,
+            lasso: vec![1_150, 880, 5_000, 880, 1_190, 9_999, 7, 7, 8],
         }
         .sanitized()
         .expect("valid paste");
@@ -663,12 +706,29 @@ mod tests {
                 height: 20,
                 to_x: 1_199,
                 to_y: 3,
+                transparent: true,
+                lasso: vec![1_150, 880, 1_200, 880, 1_190, 900, 7, 7],
             }
+        );
+        let two_vertices = DrawOp::Paste {
+            x: 1,
+            y: 1,
+            width: 5,
+            height: 5,
+            to_x: 9,
+            to_y: 9,
+            transparent: false,
+            lasso: vec![1, 1, 5, 5],
+        };
+        assert_eq!(
+            two_vertices.sanitized(),
+            None,
+            "a lasso needs three vertices"
         );
         let mut c = DrawCanvas::new();
         c.apply(stroke(2)).unwrap();
         c.apply(op).unwrap();
-        assert_eq!(c.point_count(), 2);
+        assert_eq!(c.point_count(), 6, "lasso vertices count as points");
         assert_eq!(
             c.apply(DrawOp::Extend { points: vec![1; 3] }),
             Err(CanvasReject::NoEffect),
@@ -677,6 +737,51 @@ mod tests {
         c.apply(DrawOp::Undo).unwrap();
         assert_eq!(c.actions().len(), 1);
         assert_eq!(rebuilt(&c).actions(), c.actions());
+    }
+
+    #[test]
+    fn opaque_paste_keeps_the_v6_10_wire_shape() {
+        #[derive(Serialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        enum OldOp {
+            Paste {
+                x: u16,
+                y: u16,
+                width: u16,
+                height: u16,
+                to_x: u16,
+                to_y: u16,
+            },
+        }
+        fn cbor<T: Serialize>(value: &T) -> Vec<u8> {
+            let mut out = Vec::new();
+            ciborium::into_writer(value, &mut out).unwrap();
+            out
+        }
+        let old = cbor(&OldOp::Paste {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            to_x: 5,
+            to_y: 6,
+        });
+        let paste = |transparent| DrawOp::Paste {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            to_x: 5,
+            to_y: 6,
+            transparent,
+            lasso: Vec::new(),
+        };
+        assert_eq!(cbor(&paste(false)), old, "no new field on the wire");
+        let decoded: DrawOp = ciborium::from_reader(old.as_slice()).unwrap();
+        assert_eq!(decoded, paste(false));
+        let bytes = cbor(&paste(true));
+        let decoded: DrawOp = ciborium::from_reader(bytes.as_slice()).unwrap();
+        assert_eq!(decoded, paste(true));
     }
 
     #[test]

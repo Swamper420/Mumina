@@ -17,6 +17,7 @@ mod clipboard_wayland;
 mod connect;
 mod draw;
 mod draw_input;
+mod draw_mask;
 mod draw_select;
 mod draw_surface;
 mod files;

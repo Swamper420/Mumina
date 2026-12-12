@@ -60,6 +60,8 @@ struct Player {
     turn_points: u32,
     /// The client decodes `DrawOp::Paste`.
     can_paste: bool,
+    /// The client honours the masks of `DrawOp::Paste` (`transparent`, `lasso`).
+    can_paste_mask: bool,
 }
 
 #[derive(Debug)]
@@ -151,6 +153,7 @@ impl DrawGame {
                 guessed: false,
                 turn_points: 0,
                 can_paste: false,
+                can_paste_mask: false,
             }],
             phase: Phase::Lobby,
             round: 0,
@@ -279,6 +282,7 @@ impl DrawGame {
             guessed: false,
             turn_points: 0,
             can_paste: false,
+            can_paste_mask: false,
         });
         Ok(vec![
             self.system(joined),
@@ -288,16 +292,23 @@ impl DrawGame {
         ])
     }
 
-    /// Record whether `id`'s client decodes `DrawOp::Paste` (call right after `add_player`).
-    pub fn set_paste_support(&mut self, id: SessionId, supported: bool) {
+    /// Record whether `id`'s client decodes `DrawOp::Paste` and honours its masks (call right
+    /// after `add_player`).
+    pub fn set_paste_support(&mut self, id: SessionId, paste: bool, mask: bool) {
         if let Some(p) = self.player_mut(id) {
-            p.can_paste = supported;
+            p.can_paste = paste;
+            p.can_paste_mask = paste && mask;
         }
     }
 
     /// Every player can decode `DrawOp::Paste`.
     fn paste_enabled(&self) -> bool {
         self.players.iter().all(|p| p.can_paste)
+    }
+
+    /// Every player draws the masks of `DrawOp::Paste` the same way.
+    fn paste_mask_enabled(&self) -> bool {
+        self.players.iter().all(|p| p.can_paste_mask)
     }
 
     /// Remove a player; an emptied game must be closed by the caller.
@@ -708,10 +719,17 @@ impl DrawGame {
             return Vec::new();
         }
         let paste_enabled = self.paste_enabled();
+        let mask_enabled = self.paste_mask_enabled();
+        let allowed = |op: &DrawOp| match op {
+            DrawOp::Paste {
+                transparent, lasso, ..
+            } => paste_enabled && (mask_enabled || (!transparent && lasso.is_empty())),
+            _ => true,
+        };
         let mut accepted = Vec::new();
         for op in ops.into_iter().take(MAX_DRAW_OPS_PER_BATCH) {
             if let Some(op) = op.sanitized()
-                && (paste_enabled || !matches!(op, DrawOp::Paste { .. }))
+                && allowed(&op)
                 && self.canvas.apply(op.clone()).is_ok()
             {
                 accepted.push(op);
@@ -1028,6 +1046,7 @@ impl DrawGame {
             custom_words_left: u16::try_from(self.custom.iter().filter(|w| !w.used).count())
                 .unwrap_or(u16::MAX),
             paste_enabled: self.paste_enabled(),
+            paste_mask_enabled: self.paste_mask_enabled(),
             saveable_words: self.saveable_words(viewer),
         }
     }

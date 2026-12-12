@@ -230,6 +230,7 @@ mod tests {
             my_words: Vec::new(),
             custom_words_left: 0,
             paste_enabled: false,
+            paste_mask_enabled: false,
             saveable_words: Vec::new(),
         }
     }

@@ -74,13 +74,41 @@ export component Board inherits Rectangle {
             y: DrawState.sel-y * root.scale * 1px;
             width: DrawState.sel-w * root.scale * 1px;
             height: DrawState.sel-h * root.scale * 1px;
-            background: #3c8cff18;
+            background: DrawState.sel-lasso ? transparent : #3c8cff18;
+            if DrawState.sel-lasso: Image {
+                width: parent.width;
+                height: parent.height;
+                source: DrawState.sel-image;
+                image-fit: fill;
+                image-rendering: pixelated;
+            }
             SelectionFrame {
                 width: parent.width;
                 height: parent.height;
             }
         }
-        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3 && DrawState.tool != 7: Rectangle {
+        // The lasso loop being drawn: a white halo under a dark line shows on any colour.
+        if DrawState.lasso-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1200;
+            viewbox-height: 900;
+            commands: DrawState.lasso-path;
+            stroke: #ffffff;
+            stroke-width: 3px;
+            fill: #3c8cff18;
+        }
+        if DrawState.lasso-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1200;
+            viewbox-height: 900;
+            commands: DrawState.lasso-path;
+            stroke: #000000;
+            stroke-width: 1px;
+            fill: transparent;
+        }
+        if DrawState.is-drawer && DrawState.phase == 2 && ta.has-hover && DrawState.tool != 2 && DrawState.tool != 3 && DrawState.tool != 7 && DrawState.tool != 8: Rectangle {
             property <length> d: max(4px, DrawState.size * 1px * root.scale);
             x: ta.mouse-x - self.d / 2;
             y: ta.mouse-y - self.d / 2;
@@ -92,8 +120,8 @@ export component Board inherits Rectangle {
         }
         ta := TouchArea {
             mouse-cursor: !(DrawState.is-drawer && DrawState.phase == 2) ? default
-                : DrawState.tool == 7 && DrawState.floating && self.mouse-x >= DrawState.float-x * root.scale * 1px && self.mouse-x < (DrawState.float-x + DrawState.float-w) * root.scale * 1px && self.mouse-y >= DrawState.float-y * root.scale * 1px && self.mouse-y < (DrawState.float-y + DrawState.float-h) * root.scale * 1px ? move
-                : DrawState.tool == 2 || DrawState.tool == 3 || DrawState.tool == 7 ? crosshair : none;
+                : (DrawState.tool == 7 || DrawState.tool == 8) && DrawState.floating && self.mouse-x >= DrawState.float-x * root.scale * 1px && self.mouse-x < (DrawState.float-x + DrawState.float-w) * root.scale * 1px && self.mouse-y >= DrawState.float-y * root.scale * 1px && self.mouse-y < (DrawState.float-y + DrawState.float-h) * root.scale * 1px ? move
+                : DrawState.tool == 2 || DrawState.tool == 3 || DrawState.tool == 7 || DrawState.tool == 8 ? crosshair : none;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     root.pressed();
