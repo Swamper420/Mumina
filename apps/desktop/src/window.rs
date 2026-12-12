@@ -72,7 +72,7 @@ pub fn install(app: &Rc<App>) {
                 app.store().set_maximized(window.is_maximized());
                 #[cfg(target_os = "windows")]
                 if size.width > 0 && size.height > 0 {
-                    sync_fullscreen(&app, window);
+                    sync_fullscreen_later(&app);
                 }
                 let _ = size;
             }
@@ -123,17 +123,28 @@ pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
 
 /// After a restore, make the share-fullscreen view and the real fullscreen state agree again
 /// (Windows can bring a minimized window back without the state the app last set).
+/// Runs on the next event-loop turn: changing fullscreen inside the resize event would resize
+/// the window again while Slint is still dispatching that event.
 #[cfg(target_os = "windows")]
-fn sync_fullscreen(app: &App, window: &slint::winit_030::winit::window::Window) {
-    let store = app.store();
-    let actual = window.fullscreen().is_some();
-    if store.get_share_fullscreen() && !actual {
-        store.set_share_fullscreen(false);
-        app.ui.window().set_fullscreen(false);
-    } else if !store.get_share_fullscreen() && actual {
-        window.set_fullscreen(None);
-        app.ui.window().set_fullscreen(false);
-    }
+fn sync_fullscreen_later(app: &Rc<App>) {
+    let weak = Rc::downgrade(app);
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        let store = app.store();
+        let window = app.ui.window();
+        let Some(actual) = window.with_winit_window(|w| w.fullscreen().is_some()) else {
+            return;
+        };
+        if store.get_share_fullscreen() && !actual {
+            store.set_share_fullscreen(false);
+            window.set_fullscreen(false);
+        } else if !store.get_share_fullscreen() && actual {
+            window.set_fullscreen(false);
+            window.with_winit_window(|w| w.set_fullscreen(None));
+        }
+    });
 }
 
 /// Start an OS move drag of a frameless window (title bar press).
