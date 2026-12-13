@@ -10,6 +10,26 @@ use slint::{Rgba8Pixel, SharedPixelBuffer};
 /// Owned RGBA picture that can cross threads and become a `slint::Image` on the UI thread.
 pub type Rgba = SharedPixelBuffer<Rgba8Pixel>;
 
+/// Full-size lightbox/viewer decode ceiling.
+pub const FULL_IMAGE_W: u32 = 2560;
+pub const FULL_IMAGE_H: u32 = 1600;
+
+/// Download a media blob and decode it into an RGBA pixel buffer fitted to `max_w`x`max_h`.
+pub async fn download_decoded(
+    ctrl: &ClientController,
+    id: &str,
+    max_w: u32,
+    max_h: u32,
+) -> Result<Rgba, String> {
+    let media = ctrl
+        .download_media_bytes(id)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || decode_image(&media.bytes, max_w, max_h))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Copy tightly packed RGBA bytes into a pixel buffer (`None` if the size does not add up).
 #[must_use]
 pub fn rgba_from_bytes(data: &[u8], width: u32, height: u32) -> Option<Rgba> {

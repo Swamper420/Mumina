@@ -2,18 +2,16 @@
 //! `MediaPlayerHub` player (FFmpeg decode, `cpal` audio as the master clock).
 
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_client_core::{
-    AttachmentMetaDto, ClientController, ClientSnapshot, DecodedPixelFormat, MediaFramePull,
-    MediaPlayerCommand, MediaPlayerStatus, WatchPartyAction,
+    AttachmentMetaDto, ClientSnapshot, DecodedPixelFormat, MediaPlayerCommand, MediaPlayerStatus,
+    WatchPartyAction,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use tokio::sync::watch;
 
 use crate::app::App;
-use crate::pixels::{Rgba, rgba_from_bytes};
+use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
 use crate::{MediaState, PartyQueueRow, PartyState};
 
 const PLAYER_W: u16 = 1280;
@@ -21,27 +19,14 @@ const PLAYER_H: u16 = 720;
 /// Wait this long after the volume slider stops before writing `settings.toml`.
 const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 
-/// A running frame + status pump for one core player.
-struct Pump {
-    player_id: u32,
-    task: tokio::task::JoinHandle<()>,
-    _status: slint::Timer,
-}
-
-impl Pump {
-    fn stop(self) {
-        self.task.abort();
-    }
-}
-
 #[derive(Default)]
 pub struct MediaUi {
     pub pending: Option<crate::attach::Pending>,
     pub lightbox_media: Option<String>,
     pub share: crate::share::ShareChoices,
-    player: Option<Pump>,
+    player: Option<MediaPump>,
     player_media: Option<String>,
-    party: Option<Pump>,
+    party: Option<MediaPump>,
     /// Media id of the party we last joined automatically (leaving keeps us out of it).
     party_auto_joined: Option<u32>,
     party_joining: bool,
@@ -85,12 +70,7 @@ pub fn install(app: &Rc<App>) {
         let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);
         let Some(id) = id else { return };
         let m = a.ui.global::<MediaState>();
-        let duration = m.get_player_duration();
-        let next = if duration > 0.0 {
-            (m.get_player_position() + delta_ms).clamp(0.0, duration)
-        } else {
-            (m.get_player_position() + delta_ms).max(0.0)
-        };
+        let next = seek_relative_pos(m.get_player_position(), m.get_player_duration(), delta_ms);
         m.set_player_position(next);
         control(
             &a,
@@ -228,37 +208,9 @@ fn volume_pct(v: f32) -> u8 {
     pct
 }
 
-fn ms_u64(ms: f32) -> u64 {
-    // Saturating float -> int conversion of a slider position.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let v = ms.max(0.0) as u64;
-    v
-}
-
-#[allow(clippy::cast_precision_loss)] // Millisecond positions fit f32 for display.
-fn ms_f32(ms: u64) -> f32 {
-    ms as f32
-}
-
 fn control(app: &App, id: u32, cmd: MediaPlayerCommand) {
     if let Err(e) = app.ctrl.media_player_control(id, cmd) {
         app.error(format!("Player: {e}"));
-    }
-}
-
-pub fn format_clock(ms: u64) -> String {
-    let s = ms / 1000;
-    if s >= 3600 {
-        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
-    } else {
-        format!("{}:{:02}", s / 60, s % 60)
-    }
-}
-
-fn time_text(position: u64, duration: Option<u64>) -> String {
-    match duration {
-        Some(d) => format!("{} / {}", format_clock(position), format_clock(d)),
-        None => format_clock(position),
     }
 }
 
@@ -268,69 +220,23 @@ fn start_pump(
     player_id: u32,
     on_frame: fn(&App, slint::Image),
     on_status: fn(&App, &MediaPlayerStatus),
-) -> Pump {
-    let (tx, mut rx) = watch::channel::<Option<Rgba>>(None);
-    let task = app.rt.spawn(frame_loop(app.ctrl(), player_id, tx));
-    let weak = Rc::downgrade(app);
-    let spawned = slint::spawn_local(async move {
-        while rx.changed().await.is_ok() {
-            let buf = rx.borrow_and_update().clone();
-            let (Some(app), Some(buf)) = (weak.upgrade(), buf) else {
-                continue;
-            };
-            on_frame(&app, slint::Image::from_rgba8(buf));
-        }
-    });
-    if let Err(e) = spawned {
-        tracing::warn!("could not start the player view: {e}");
-    }
-    let timer = slint::Timer::default();
-    let weak = Rc::downgrade(app);
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(250),
-        move || {
-            if let Some(app) = weak.upgrade()
-                && let Ok(status) = app.ctrl.media_player_status(player_id)
-            {
-                on_status(&app, &status);
+) -> MediaPump {
+    let weak_f = Rc::downgrade(app);
+    let weak_s = Rc::downgrade(app);
+    MediaPump::start(
+        app,
+        player_id,
+        move |img| {
+            if let Some(app) = weak_f.upgrade() {
+                on_frame(&app, img);
             }
         },
-    );
-    Pump {
-        player_id,
-        task,
-        _status: timer,
-    }
-}
-
-async fn frame_loop(ctrl: Arc<ClientController>, id: u32, tx: watch::Sender<Option<Rgba>>) {
-    let mut after = 0u64;
-    loop {
-        let c = Arc::clone(&ctrl);
-        let pulled = tokio::task::spawn_blocking(move || {
-            match c.pull_media_frame(id, after, Duration::from_millis(500)) {
-                MediaFramePull::Frame(f) if f.format == DecodedPixelFormat::Rgba => {
-                    let buf = rgba_from_bytes(&f.data, u32::from(f.width), u32::from(f.height));
-                    Some((f.counter, buf))
-                }
-                MediaFramePull::Frame(f) => Some((f.counter, None)),
-                MediaFramePull::Empty => Some((after, None)),
-                MediaFramePull::Gone => None,
+        move |status| {
+            if let Some(app) = weak_s.upgrade() {
+                on_status(&app, status);
             }
-        })
-        .await
-        .ok()
-        .flatten();
-        let Some((counter, buf)) = pulled else { return };
-        after = counter;
-        if buf.is_some() && tx.send(buf).is_err() {
-            return;
-        }
-        if tx.is_closed() {
-            return;
-        }
-    }
+        },
+    )
 }
 
 pub fn open_player(app: &Rc<App>, att: &AttachmentMetaDto) {
@@ -614,7 +520,7 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
 
 #[cfg(test)]
 mod tests {
-    use super::format_clock;
+    use crate::ui_util::format_clock;
 
     #[test]
     fn clock() {

@@ -1,0 +1,218 @@
+// Floating Watch Party panel (synchronized playback for everyone in the voice channel).
+
+import { Theme } from "theme.slint";
+import { AeroButton, Banner, DialogFrame, FlatIconButton, MediaTransportBar, ScrollView, VideoSurface } from "widgets.slint";
+import { PartyState } from "store.slint";
+
+export component PartyPanel inherits DialogFrame {
+    width: PartyState.large ? 640px : 380px;
+    height: body.preferred-height + 30px;
+    title: "Watch party: " + PartyState.title;
+    icon: @image-url("icons/video-file.svg");
+    icon-color: Theme.accent-party;
+    draggable: true;
+    action-icon: PartyState.large ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+    action-tip: PartyState.large ? "Small window" : "Large window";
+    show-close: PartyState.joined;
+    close-tip: "Stop watching locally (the party keeps playing for everyone else)";
+    dragged(dx, dy) => {
+        PartyState.pos-x = root.x + dx;
+        PartyState.pos-y = root.y + dy;
+        PartyState.moved = true;
+    }
+    action-clicked => {
+        PartyState.large = !PartyState.large;
+    }
+    close => {
+        PartyState.leave();
+    }
+    body := VerticalLayout {
+        if PartyState.has-video: VideoSurface {
+            height: PartyState.large ? 360px : 214px;
+            has-frame: PartyState.has-frame;
+            frame: PartyState.frame;
+            placeholder: !PartyState.joined ? "Hosted by " + PartyState.host : "";
+            clickable: PartyState.joined;
+            clicked => {
+                PartyState.play-pause();
+            }
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            if PartyState.error != "": Banner {
+                text: PartyState.error;
+                tone: Theme.text-danger;
+                closable: false;
+            }
+            if !PartyState.joined: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Hosted by " + PartyState.host + " · " + PartyState.time;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                AeroButton {
+                    text: "Watch along";
+                    icon: @image-url("icons/play.svg");
+                    primary: true;
+                    tip: "Join this watch party";
+                    clicked => {
+                        PartyState.join();
+                    }
+                }
+            }
+            if PartyState.joined: MediaTransportBar {
+                show-shortcuts: false;
+                playing: PartyState.playing;
+                position: PartyState.position;
+                duration: PartyState.duration;
+                time-text: PartyState.time;
+                volume: PartyState.volume;
+                play-pause => {
+                    PartyState.play-pause();
+                }
+                seek(v) => {
+                    PartyState.seek(v);
+                }
+                set-volume(v) => {
+                    PartyState.volume = v;
+                    PartyState.set-volume(v);
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: PartyState.joined ? "Hosted by " + PartyState.host + " · everyone in the channel shares these controls" : "";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-caption;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if PartyState.joined: AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/skip-next.svg");
+                    text: PartyState.queue.length > 0 ? "Next" : "Finish";
+                    tip: PartyState.queue.length > 0 ? "Skip to the next clip for everyone" : "End the party for everyone (nothing else is queued)";
+                    clicked => {
+                        PartyState.skip();
+                    }
+                }
+                if PartyState.is-host: AeroButton {
+                    compact: true;
+                    text: "End party";
+                    danger: true;
+                    tip: "Stop the watch party for everyone";
+                    clicked => {
+                        PartyState.stop();
+                    }
+                }
+            }
+            if PartyState.queue.length > 0: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    Text {
+                        text: "Up next (" + PartyState.queue.length + ")";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    AeroButton {
+                        text: "Clear";
+                        compact: true;
+                        tip: "Remove all waiting clips";
+                        clicked => {
+                            PartyState.clear-queue(PartyState.current-entry);
+                        }
+                    }
+                }
+                ScrollView {
+                    height: min(4, PartyState.queue.length) * 22px;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        for item[i] in PartyState.queue: Rectangle {
+                            height: 22px;
+                            background: Math.mod(i, 2) == 1 ? Theme.card-tint : transparent;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                spacing: 6px;
+                                Rectangle {
+                                    width: 16px;
+                                    Text {
+                                        text: "☰";
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-size;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: grab;
+                                        pointer-event(e) => {
+                                            if e.kind == PointerEventKind.up {
+                                                let delta = round((self.mouse-y - self.pressed-y) / 22px);
+                                                if delta != 0 {
+                                                    PartyState.move-queued(item.entry-id, i + delta);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: (i + 1) + ". " + item.title;
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-small;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.added-by;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    max-width: 110px;
+                                }
+                                AeroButton {
+                                    text: "Next";
+                                    tip: "Move this clip to the front of the queue";
+                                    compact: true;
+                                    enabled: i > 0;
+                                    clicked => {
+                                        PartyState.move-queued(item.entry-id, 0);
+                                    }
+                                }
+                                AeroButton {
+                                    text: "Play";
+                                    tip: "Replace the current clip with this one for everyone";
+                                    compact: true;
+                                    clicked => {
+                                        PartyState.play-queued(item.entry-id);
+                                    }
+                                }
+                                FlatIconButton {
+                                    icon: @image-url("icons/close.svg");
+                                    tip: "Remove from the queue";
+                                    height: 20px;
+                                    clicked => {
+                                        PartyState.remove-queued(item.entry-id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if PartyState.queue.length == 0: Text {
+                text: "Use \"Watch together\" on another clip to queue it up next.";
+                color: Theme.text-muted;
+                font-size: Theme.font-size-caption;
+                overflow: elide;
+            }
+        }
+    }
+}

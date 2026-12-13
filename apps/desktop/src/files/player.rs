@@ -3,66 +3,29 @@
 //! server without loading multi-gigabyte files into RAM.
 
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
 
 use mumina_client_core::{
-    ClientController, DecodedPixelFormat, MediaFramePull, MediaPlayerCommand, MediaPlayerStatus,
-    SharedFileView,
+    DecodedPixelFormat, MediaPlayerCommand, MediaPlayerStatus, SharedFileView,
 };
 use slint::SharedString;
-use tokio::sync::watch;
 
 use super::{FilesUi, view};
 use crate::app::App;
-use crate::chat::format_bytes;
-use crate::media::format_clock;
-use crate::pixels::{self, Rgba, rgba_from_bytes};
+use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
+use crate::pixels::{self, FULL_IMAGE_H, FULL_IMAGE_W};
+use crate::ui_util::format_bytes;
 
 const PLAYER_W: u16 = 1280;
 const PLAYER_H: u16 = 720;
-const FULL_IMAGE_W: u32 = 2560;
-const FULL_IMAGE_H: u32 = 1600;
 const MAX_VIEWER_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
-
-/// Running frame + status pump for the Files window's active media player.
-pub struct FilesPump {
-    pub player_id: u32,
-    task: tokio::task::JoinHandle<()>,
-    _status: slint::Timer,
-}
-
-impl FilesPump {
-    fn stop(self) {
-        self.task.abort();
-    }
-}
 
 #[derive(Default)]
 pub struct ViewerState {
-    pub pump: Option<FilesPump>,
+    pub pump: Option<MediaPump>,
     pub player_media: Option<String>,
     pub player_seq: u64,
     pub viewer_media: Option<String>,
     pub viewer_seq: u64,
-}
-
-fn ms_u64(ms: f32) -> u64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let v = ms.max(0.0) as u64;
-    v
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn ms_f32(ms: u64) -> f32 {
-    ms as f32
-}
-
-fn time_text(position: u64, duration: Option<u64>) -> String {
-    match duration {
-        Some(d) => format!("{} / {}", format_clock(position), format_clock(d)),
-        None => format_clock(position),
-    }
 }
 
 fn file_subtitle(ui: &FilesUi, file: &SharedFileView) -> String {
@@ -337,8 +300,7 @@ pub fn seek(app: &App, ui: &FilesUi, ms: f32) {
 
 pub fn seek_relative(app: &App, ui: &FilesUi, delta_ms: f32) {
     let fs = ui.state();
-    let duration = fs.get_player_duration();
-    let next = (fs.get_player_position() + delta_ms).clamp(0.0, duration.max(0.0));
+    let next = seek_relative_pos(fs.get_player_position(), fs.get_player_duration(), delta_ms);
     seek(app, ui, next);
 }
 
@@ -414,45 +376,25 @@ fn control(app: &App, ui: &FilesUi, id: u32, cmd: MediaPlayerCommand) {
     }
 }
 
-fn start_pump(app: &Rc<App>, ui: &Rc<FilesUi>, player_id: u32) -> FilesPump {
-    let (tx, mut rx) = watch::channel::<Option<Rgba>>(None);
-    let task = app.rt.spawn(frame_loop(app.ctrl(), player_id, tx));
-    let weak_ui = Rc::downgrade(ui);
-    let spawned = slint::spawn_local(async move {
-        while rx.changed().await.is_ok() {
-            let buf = rx.borrow_and_update().clone();
-            let (Some(ui), Some(buf)) = (weak_ui.upgrade(), buf) else {
-                continue;
-            };
-            let fs = ui.state();
-            fs.set_player_frame(slint::Image::from_rgba8(buf));
-            fs.set_player_has_frame(true);
-        }
-    });
-    if let Err(e) = spawned {
-        tracing::warn!("could not start Files media player frame loop: {e}");
-    }
-
-    let timer = slint::Timer::default();
-    let weak_app = Rc::downgrade(app);
-    let weak_ui = Rc::downgrade(ui);
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(250),
-        move || {
-            if let (Some(app), Some(ui)) = (weak_app.upgrade(), weak_ui.upgrade())
-                && let Ok(status) = app.ctrl.media_player_status(player_id)
-            {
-                apply_status(&ui, &status);
+fn start_pump(app: &Rc<App>, ui: &Rc<FilesUi>, player_id: u32) -> MediaPump {
+    let weak_f = Rc::downgrade(ui);
+    let weak_s = Rc::downgrade(ui);
+    MediaPump::start(
+        app,
+        player_id,
+        move |img| {
+            if let Some(ui) = weak_f.upgrade() {
+                let fs = ui.state();
+                fs.set_player_frame(img);
+                fs.set_player_has_frame(true);
             }
         },
-    );
-
-    FilesPump {
-        player_id,
-        task,
-        _status: timer,
-    }
+        move |status| {
+            if let Some(ui) = weak_s.upgrade() {
+                apply_status(&ui, status);
+            }
+        },
+    )
 }
 
 fn apply_status(ui: &FilesUi, s: &MediaPlayerStatus) {
@@ -465,34 +407,5 @@ fn apply_status(ui: &FilesUi, s: &MediaPlayerStatus) {
     fs.set_player_time(time_text(s.position_ms, s.duration_ms).into());
     if let Some(e) = s.error.as_ref().or(s.audio_error.as_ref()) {
         fs.set_player_error(e.clone().into());
-    }
-}
-
-async fn frame_loop(ctrl: Arc<ClientController>, id: u32, tx: watch::Sender<Option<Rgba>>) {
-    let mut after = 0u64;
-    loop {
-        let c = Arc::clone(&ctrl);
-        let pulled = tokio::task::spawn_blocking(move || {
-            match c.pull_media_frame(id, after, Duration::from_millis(500)) {
-                MediaFramePull::Frame(f) if f.format == DecodedPixelFormat::Rgba => {
-                    let buf = rgba_from_bytes(&f.data, u32::from(f.width), u32::from(f.height));
-                    Some((f.counter, buf))
-                }
-                MediaFramePull::Frame(f) => Some((f.counter, None)),
-                MediaFramePull::Empty => Some((after, None)),
-                MediaFramePull::Gone => None,
-            }
-        })
-        .await
-        .ok()
-        .flatten();
-        let Some((counter, buf)) = pulled else { return };
-        after = counter;
-        if buf.is_some() && tx.send(buf).is_err() {
-            return;
-        }
-        if tx.is_closed() {
-            return;
-        }
     }
 }

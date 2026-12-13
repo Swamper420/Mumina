@@ -162,6 +162,7 @@ fn detach(app: &Rc<App>, ui: &Rc<FilesUi>) {
         }
     };
     if created {
+        crate::sound::wire(app, &own.global::<crate::UiSound>());
         wire(app, ui, &own.global::<FilesState>());
         wire_window(app, ui, own);
     }

@@ -1,0 +1,22 @@
+[package]
+name = "mumina-desktop-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Only generated bindings live here. Desktop tests exercise them through the binary.
+[lib]
+path = "lib.rs"
+test = false
+doctest = false
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dependencies]
+slint.workspace = true

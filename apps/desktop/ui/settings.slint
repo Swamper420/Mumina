@@ -1,7 +1,7 @@
 // Settings dialog: Basic Mode by default, Advanced Mode reveals every typed `ClientSettings` knob.
 
 import { Theme } from "theme.slint";
-import { AeroButton, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner } from "widgets.slint";
+import { AeroButton, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
 import { SettingsState } from "settings_state.slint";
 import { GeneralTab, AudioTab } from "settings_basic.slint";
 import { AudioIoTab, DpdfnetTab, VadTab, OpusTab } from "settings_advanced.slint";
@@ -19,19 +19,24 @@ component TabButton inherits Rectangle {
     border-radius: 2px;
     Text {
         x: 8px;
+        width: parent.width - 16px;
         text: root.text;
         color: SettingsState.tab == root.id ? Theme.text : Theme.text-secondary;
         font-size: Theme.font-size;
         vertical-alignment: center;
+        overflow: elide;
     }
     ta := TouchArea {
+        mouse-cursor: pointer;
         clicked => {
+            if SettingsState.tab != root.id {
+                UiSound.play(6);
+            }
             SettingsState.tab = root.id;
         }
     }
 }
 
-/// Slider + numeric readout bound to one float field.
 export component SettingsDialog inherits ModalBackdrop {
     dismiss => {
         SettingsState.open = false;
@@ -131,6 +136,7 @@ export component SettingsDialog inherits ModalBackdrop {
                     alignment: end;
                     AeroButton {
                         text: "Cancel";
+                        sound: 7;
                         clicked => {
                             SettingsState.open = false;
                         }

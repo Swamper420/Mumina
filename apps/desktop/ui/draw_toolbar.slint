@@ -1,7 +1,7 @@
 // Draw & Guess drawer toolbar: tools, brush size, stabilizer, palette and history.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, AeroSlider, Gloss, TipArea } from "widgets.slint";
+import { AeroButton, AeroComboBox, AeroSlider, Gloss, TipArea, UiSound } from "widgets.slint";
 import { DrawState } from "draw_state.slint";
 import { DrawColourSwatch } from "draw_colour.slint";
 
@@ -35,7 +35,9 @@ component SizeButton inherits Rectangle {
     }
     ta := TipArea {
         tip: "Brush size " + root.size + " px";
+        mouse-cursor: pointer;
         clicked => {
+            UiSound.play(6);
             DrawState.size = root.size;
         }
     }
@@ -198,6 +200,7 @@ export component DrawToolbar inherits Rectangle {
                         }
                         swatch-ta := TipArea {
                             tip: row == 0 && i < 9 ? "Colour (" + (i + 1) + ")" : "";
+                            mouse-cursor: pointer;
                             clicked => {
                                 DrawState.color = parent.c;
                                 if DrawState.tool == 1 || DrawState.tool == 3 {

@@ -3,7 +3,9 @@
 // Mumina draws every control itself instead of importing Slint's std-widgets, so all controls share
 // one look (AGENTS.md §4.6).
 
-export { Tip, TipArea, TooltipLayer, Label, Muted, Led, Tag, Separator, SectionHeader, Gloss, AeroButton, FlatIconButton, LinkButton } from "widgets_base.slint";
-export { ScrollView, ListView, Meter, ModalBackdrop, DialogFrame, GroupBox, FieldRow, Banner } from "widgets_layout.slint";
-export { AeroCheckBox, AeroLineEdit, AeroTextArea, AeroSlider, AeroComboBox, SegmentedButtons } from "widgets_input.slint";
-export { WindowTitleBar, ResizeEdges, PageHeader } from "widgets_window.slint";
+export { Tip, TipArea, TooltipLayer, UiSound, Label, Muted, Icon, Led, Tag, Separator, SectionHeader, Gloss, AeroButton, FlatIconButton, LinkButton } from "widgets_base.slint";
+export { ScrollView, ListView, Meter, ProgressBar, ToolBar, StatusBar, GlassCard, Splitter, EmptyState, ModalBackdrop, DialogFrame, GroupBox, FieldRow, Banner } from "widgets_layout.slint";
+export { AeroCheckBox, AeroLineEdit, AeroTextArea, AeroSlider, AeroComboBox, SegmentedButtons, NumberRow } from "widgets_input.slint";
+export { WindowTitleBar, ResizeEdges, PageHeader, WindowFrame } from "widgets_window.slint";
+export { PromptDialog, ConfirmDialog, ContextMenuItem, ContextMenuHeader, ContextMenuLayerBase } from "widgets_dialogs.slint";
+export { MediaTransportBar, VideoSurface, ImageViewerOverlay } from "widgets_media.slint";

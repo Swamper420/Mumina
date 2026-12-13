@@ -67,6 +67,8 @@ struct Local {
     /// Turn whose round picture has already been saved.
     screenshot_saved_turn: u32,
     screenshot_path: String,
+    /// `(game_id, turn_id)` whose 5-second countdown cue has already fired.
+    warned_critical_turn: Option<(u32, u32)>,
 }
 
 pub struct DrawUi {

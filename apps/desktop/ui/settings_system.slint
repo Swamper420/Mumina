@@ -1,33 +1,18 @@
 // Advanced Mode system tabs: network, screen share, identity & certificates, diagnostics.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted } from "widgets.slint";
-import { SettingsState, NumberRow } from "settings_state.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
+import { SettingsState } from "settings_state.slint";
 
-component SpeedLimitRow inherits FieldRow {
-    in property <float> value;
-    callback changed(float);
-    AeroSlider {
-        value: root.value;
-        minimum: 0;
-        maximum: 51200;
-        step: 128;
-        tip: root.tip;
-        moved(v) => {
-            root.changed(v);
-        }
-    }
-    Text {
-        width: 86px;
-        text: root.value <= 0 ? "Unlimited"
-            : root.value < 1024 ? round(root.value) + " KiB/s"
-            : (round(root.value * 10 / 1024) / 10) + " MiB/s";
-        color: root.value > 0 ? Theme.text-accent : Theme.text-secondary;
-        font-family: Theme.font-mono;
-        font-size: Theme.font-size-small;
-        vertical-alignment: center;
-        horizontal-alignment: right;
-    }
+component SpeedLimitRow inherits NumberRow {
+    minimum: 0;
+    maximum: 51200;
+    step: 128;
+    readout-width: 86px;
+    readout-color: root.value > 0 ? Theme.text-accent : Theme.text-secondary;
+    display-text: root.value <= 0 ? "Unlimited"
+        : root.value < 1024 ? round(root.value) + " KiB/s"
+        : (round(root.value * 10 / 1024) / 10) + " MiB/s";
 }
 
 export component NetworkTab inherits VerticalLayout {

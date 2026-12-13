@@ -6,9 +6,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use mumina_client_core::{
-    ClientController, ConnectRequest, ConnectResult, DrawGameRequest, DrawGameView,
-};
+use super::connect;
+use mumina_client_core::{ClientController, DrawGameRequest, DrawGameView};
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::generate_self_signed_cert;
 use mumina_protocol::{
@@ -30,22 +29,6 @@ async fn controller(tag: &str, nickname: &str) -> ClientController {
     settings.nickname = nickname.to_string();
     ctrl.update_settings(settings).await.expect("settings");
     ctrl
-}
-
-async fn connect(ctrl: &ClientController, port: u16, password: &str, fingerprint: &str) {
-    let result = ctrl
-        .connect(ConnectRequest {
-            host: "127.0.0.1".to_string(),
-            port,
-            password: Some(password.to_string()),
-            expected_fingerprint: Some(fingerprint.to_string()),
-            save_bookmark: false,
-            bookmark_label: None,
-            remember_password: false,
-        })
-        .await
-        .expect("connect");
-    assert!(matches!(result, ConnectResult::Connected { .. }));
 }
 
 async fn wait_view<F>(ctrl: &ClientController, what: &str, mut pred: F) -> DrawGameView

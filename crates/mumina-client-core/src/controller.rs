@@ -11,7 +11,7 @@ use directories::UserDirs;
 use mumina_audio::{
     AudioDeviceInventory, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DenoiserStatus,
     EncodedVoiceFrame, JitterBufferConfig, JitterPacket, LiveAudioParams, MixerTelemetry,
-    OpusConfig, OpusFrameDuration, SoundCue, list_audio_devices, play_cue_oneshot,
+    OpusConfig, OpusFrameDuration, SoundCue, list_audio_devices,
 };
 use mumina_crypto::{
     IdentityKeypair, format_cert_fingerprint, format_pubkey_fingerprint, parse_cert_fingerprint,
@@ -44,6 +44,7 @@ use crate::settings::{
 use crate::{ClientEngine, ClientError, ConnectionState};
 
 mod bot_panel;
+mod cues;
 mod draw_game;
 mod files;
 mod media_playback;
@@ -53,6 +54,7 @@ mod share_audio;
 mod watch_party;
 
 pub use bot_panel::{BotPanelView, BotPanelsView, panel_request_timeout};
+use cues::CueRouter;
 pub use files::{SharedFileView, SharedFilesView};
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
@@ -413,11 +415,14 @@ struct ControllerState {
     screen_share_notice: Option<String>,
     video_hub: Arc<VideoSinkHub>,
     party_player: Option<PartyPlayer>,
+    known_watch_party_channels: BTreeSet<ChannelId>,
     draw_game: crate::draw_game::LocalDrawGame,
+    known_draw_games: BTreeSet<u32>,
     /// The Files stream, opened when the library is first used.
     shared_files: Option<files::SharedFilesHandle>,
     /// The BotPanel stream, opened when bot panels are first read.
     bot_panels: Option<bot_panel::BotPanelsHandle>,
+    cue_router: Arc<CueRouter>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -452,6 +457,7 @@ impl ControllerState {
         if let Some(handle) = self.loopback_task.take() {
             handle.abort();
         }
+        self.cue_router.set_audio_handle(None);
         if let Some(mut audio) = self.audio.take() {
             audio.stop();
         }
@@ -471,21 +477,7 @@ impl ControllerState {
 
     /// Play a synthesized sound cue when `ClientSettings::sound_cues` is enabled.
     fn play_cue(&self, cue: SoundCue) {
-        let settings = self.engine.settings();
-        if !settings.sound_cues {
-            return;
-        }
-        if let Some(audio) = &self.audio {
-            audio.play_cue(cue);
-            return;
-        }
-        let device_id = settings.output_device_id.clone();
-        let volume_pct = settings.output_volume_pct;
-        let _ = std::thread::Builder::new()
-            .name("mumina-sound-cue".to_string())
-            .spawn(move || {
-                play_cue_oneshot(device_id.as_deref(), volume_pct, cue);
-            });
+        self.cue_router.play(cue);
     }
 
     fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
@@ -623,6 +615,19 @@ impl ControllerState {
     }
 }
 
+fn peer_join_channel_cue(peer: &PeerInfo) -> SoundCue {
+    if peer.is_bot {
+        return SoundCue::BotJoinedChannel;
+    }
+    match peer.nickname.trim().to_ascii_lowercase().as_str() {
+        "kalle" => SoundCue::PeerJoinedKalle,
+        "linuxinvuosi2026" => SoundCue::PeerJoinedLinuxinvuosi2026,
+        "tappi" => SoundCue::PeerJoinedTappi,
+        "tomu" => SoundCue::PeerJoinedTomu,
+        _ => SoundCue::PeerJoined,
+    }
+}
+
 fn to_peer_view(
     peer: PeerInfo,
     local_session_id: Option<SessionId>,
@@ -674,6 +679,8 @@ pub struct ClientController {
     upload_limit_bps: Arc<AtomicU64>,
     /// Live download speed cap in bytes/sec (`0` = unlimited), synced with `ClientSettings`.
     download_limit_bps: Arc<AtomicU64>,
+    /// Lock-free sound cue router shared with `ControllerState` for instant UI feedback.
+    cue_router: Arc<CueRouter>,
 }
 
 impl ClientController {
@@ -709,6 +716,8 @@ impl ClientController {
         video_hub
             .audio
             .set_output_device(settings.output_device_id.clone());
+        mumina_audio::set_custom_sound_dir(Some(engine.config_dir().join("sounds")));
+        let cue_router = Arc::new(CueRouter::new(&settings));
 
         let state = ControllerState {
             engine,
@@ -749,9 +758,12 @@ impl ClientController {
             screen_share_notice: None,
             video_hub: Arc::clone(&video_hub),
             party_player: None,
+            known_watch_party_channels: BTreeSet::new(),
             draw_game: crate::draw_game::LocalDrawGame::default(),
+            known_draw_games: BTreeSet::new(),
             shared_files: None,
             bot_panels: None,
+            cue_router: Arc::clone(&cue_router),
             tasks: Vec::new(),
         };
 
@@ -770,7 +782,20 @@ impl ClientController {
             media_players: Arc::new(MediaPlayerHub::new()),
             upload_limit_bps,
             download_limit_bps,
+            cue_router,
         }
+    }
+
+    /// Play a UI or notification sound cue immediately without blocking the caller.
+    ///
+    /// Safe to invoke directly from the desktop UI thread; respects `ClientSettings::sound_cues`.
+    pub fn play_cue_now(&self, cue: SoundCue) {
+        self.cue_router.play(cue);
+    }
+
+    /// Play a sound cue synchronously until finished (used on app shutdown for `SoundCue::AppClose`).
+    pub fn play_cue_blocking(&self, cue: SoundCue) {
+        self.cue_router.play_blocking(cue);
     }
 
     #[must_use]
@@ -824,7 +849,7 @@ impl ClientController {
         }
 
         // Clean up any existing active session before connecting.
-        let _ = self.disconnect_locked().await;
+        let _ = self.disconnect_locked(false).await;
 
         let addr_display = format!("{host}:{}", req.port);
         // Only the network phase is cancellable: nothing in it touches controller state.
@@ -975,6 +1000,18 @@ impl ClientController {
             guard.bot_sessions.clear();
             let initial_peers = session.peers().await;
             guard.hydrate_peer_preferences(&initial_peers);
+            guard.known_watch_party_channels = session
+                .watch_parties()
+                .await
+                .into_iter()
+                .map(|p| p.channel_id)
+                .collect();
+            guard.known_draw_games = session
+                .draw_games()
+                .await
+                .into_iter()
+                .map(|g| g.game_id)
+                .collect();
             guard.reconnect_target = Some(ReconnectTarget {
                 host,
                 port: req.port,
@@ -990,6 +1027,7 @@ impl ClientController {
                 Arc::clone(&guard.hotkey_pressed),
                 Arc::clone(&guard.manual_ptt),
             );
+            guard.play_cue(SoundCue::Connect);
             guard.build_snapshot().await
         };
 
@@ -1006,7 +1044,14 @@ impl ClientController {
         // Disconnect must work while a connect is still waiting on an unreachable server.
         self.cancel_connect();
         let _conn_guard = self.connect_lock.lock().await;
-        self.disconnect_locked().await
+        self.disconnect_locked(true).await
+    }
+
+    /// Disconnect without playing the disconnect sound cue (used during application shutdown).
+    pub async fn disconnect_silent(&self) -> ClientSnapshot {
+        self.cancel_connect();
+        let _conn_guard = self.connect_lock.lock().await;
+        self.disconnect_locked(false).await
     }
 
     /// Flag (and publish) that the server needs a newer client, when `err` says so.
@@ -1024,7 +1069,7 @@ impl ClientController {
             .send(ControllerEvent::StateChanged(Box::new(snap)));
     }
 
-    async fn disconnect_locked(&self) -> ClientSnapshot {
+    async fn disconnect_locked(&self, play_cue: bool) -> ClientSnapshot {
         let (session_opt, snapshot) = {
             let mut guard = self.state.write().await;
             guard.reconnect_target = None;
@@ -1034,13 +1079,18 @@ impl ClientController {
             guard.clear_session_tasks();
             guard.stop_local_screen_share();
             guard.reset_video_receive();
+            guard.known_watch_party_channels.clear();
             guard.draw_game.reset();
+            guard.known_draw_games.clear();
             guard.shared_files = None;
             guard.bot_panels = None;
             guard.screen_share_error = None;
             guard.screen_share_notice = None;
             guard.stop_audio();
             let sess = guard.session.take();
+            if play_cue && sess.is_some() {
+                guard.play_cue(SoundCue::Disconnect);
+            }
             guard.current_channel_id = None;
             guard.connected_endpoint = None;
             guard.self_muted = false;
@@ -1438,8 +1488,16 @@ impl ClientController {
                         .and_then(|fp| guard.engine.settings().peer_preferences.get(fp).copied())
                 })
                 .unwrap_or_default();
+            let prev_muted = pref.muted;
             pref.volume_pct = clamped_pct;
             pref.muted = local_muted;
+            if prev_muted != local_muted {
+                guard.play_cue(if local_muted {
+                    SoundCue::Mute
+                } else {
+                    SoundCue::Unmute
+                });
+            }
             if pref.is_default() {
                 guard.peer_overrides.remove(&session_id);
             } else {
@@ -1535,6 +1593,7 @@ impl ClientController {
                 u64::from(saved.download_speed_limit_kib_s) * 1024,
                 Ordering::Relaxed,
             );
+            self.cue_router.sync_settings(&saved);
 
             let model_recheck = guard.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);
@@ -1730,6 +1789,7 @@ impl ClientController {
                 audio.set_muted(guard.self_muted);
                 audio.set_deafened(guard.self_deafened);
                 audio.set_loopback_playback(guard.loopback_playback);
+                guard.cue_router.set_audio_handle(audio.cue_handle());
                 guard.audio = Some(audio);
                 guard.audio_error = None;
                 guard.loopback_active = true;
@@ -1779,6 +1839,7 @@ impl ClientController {
             }
             Err(err) => {
                 warn!(error = %err, "failed to start loopback audio engine");
+                guard.cue_router.set_audio_handle(None);
                 guard.audio = None;
                 guard.loopback_active = false;
                 guard.audio_error = Some(err.to_string());
@@ -1803,6 +1864,7 @@ impl ClientController {
                 for &sid in &guard.bot_sessions {
                     audio.set_sender_normalization(sid, false);
                 }
+                guard.cue_router.set_audio_handle(audio.cue_handle());
                 guard.audio = Some(audio);
                 guard.audio_error = None;
 
@@ -1821,6 +1883,7 @@ impl ClientController {
             }
             Err(err) => {
                 warn!(error = %err, "failed to start live audio engine");
+                guard.cue_router.set_audio_handle(None);
                 guard.audio = None;
                 guard.audio_error = Some(err.to_string());
             }
@@ -1835,7 +1898,7 @@ impl ClientController {
     /// Replace the local Ed25519 identity keypair, disconnecting any active session first.
     pub async fn import_identity_key(&self, raw: String) -> Result<ClientSnapshot, ClientError> {
         let _conn_guard = self.connect_lock.lock().await;
-        let _ = self.disconnect_locked().await;
+        let _ = self.disconnect_locked(false).await;
         let snapshot = {
             let mut guard = self.state.write().await;
             guard.engine.import_identity_key(&raw)?;
@@ -1919,6 +1982,7 @@ impl ClientController {
                         let mut guard = state_ctrl.write().await;
                         let peer_sid = peer.session_id;
                         let peer_ch = peer.channel_id;
+                        let channel_join_cue = peer_join_channel_cue(&peer);
                         guard.hydrate_peer_preferences(&[peer]);
                         let prev_channel = guard.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
@@ -1932,12 +1996,12 @@ impl ClientController {
                             guard.stop_audio();
                             guard.audio_error = None;
                         }
-                        if peer_sid != sess_ctrl.session_id()
-                            && !guard.self_deafened
-                            && next_channel.is_some()
-                            && peer_ch == next_channel
-                        {
-                            guard.play_cue(SoundCue::PeerJoined);
+                        if peer_sid != sess_ctrl.session_id() && !guard.self_deafened {
+                            if next_channel.is_some() && peer_ch == next_channel {
+                                guard.play_cue(channel_join_cue);
+                            } else {
+                                guard.play_cue(SoundCue::PeerJoinedServer);
+                            }
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -1967,7 +2031,7 @@ impl ClientController {
                             && let Some(my_ch) = next_channel
                         {
                             if peer.channel_id == Some(my_ch) {
-                                guard.play_cue(SoundCue::PeerJoined);
+                                guard.play_cue(peer_join_channel_cue(&peer));
                             } else if prev_peer_ch == Some(my_ch) {
                                 guard.play_cue(SoundCue::PeerLeft);
                             }
@@ -1996,7 +2060,17 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::ScreenShareStarted(_) | SessionEvent::ScreenShareUpdated(_) => {
+                    SessionEvent::ScreenShareStarted(info) => {
+                        let guard = state_ctrl.read().await;
+                        if !guard.self_deafened && guard.current_channel_id == Some(info.channel_id)
+                        {
+                            guard.play_cue(SoundCue::ScreenShareStart);
+                        }
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::ScreenShareUpdated(_) => {
                         let guard = state_ctrl.read().await;
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -2011,14 +2085,21 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::WatchPartyUpdated(_) => {
-                        let guard = state_ctrl.read().await;
+                    SessionEvent::WatchPartyUpdated(party) => {
+                        let mut guard = state_ctrl.write().await;
+                        if guard.known_watch_party_channels.insert(party.channel_id)
+                            && !guard.self_deafened
+                            && guard.current_channel_id == Some(party.channel_id)
+                        {
+                            guard.play_cue(SoundCue::WatchPartyStart);
+                        }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
                     SessionEvent::WatchPartyEnded { channel_id } => {
                         let mut guard = state_ctrl.write().await;
+                        guard.known_watch_party_channels.remove(&channel_id);
                         if guard
                             .party_player
                             .as_ref()

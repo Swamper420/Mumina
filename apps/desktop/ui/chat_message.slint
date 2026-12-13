@@ -116,19 +116,20 @@ export component MessageRow inherits Rectangle {
                 spacing: 6px;
                 Text {
                     text: root.data.author;
-                    color: root.data.own ? #9fd59f : Theme.text-accent;
+                    color: root.data.own ? Theme.accent-self : Theme.text-accent;
                     font-weight: 700;
                     font-size: Theme.font-size;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 if root.data.bot: Tag {
                     text: "BOT";
-                    tone: #6fc3ff;
+                    tone: Theme.accent-bot;
                 }
                 Text {
                     text: root.data.time;
                     color: Theme.text-muted;
-                    font-size: 10px;
+                    font-size: Theme.font-size-caption;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
@@ -145,8 +146,8 @@ export component MessageRow inherits Rectangle {
                 default-color: Theme.text;
                 default-font-size: Theme.font-size;
                 link-color: Theme.text-accent;
-                selection-background-color: #2f5f8f;
-                selection-foreground-color: #ffffff;
+                selection-background-color: Theme.text-selection-bg;
+                selection-foreground-color: Theme.text-selection-fg;
                 link-clicked(url) => {
                     Store.open-link(url);
                 }
@@ -154,7 +155,7 @@ export component MessageRow inherits Rectangle {
             if !root.data.deleted && root.data.edited: Text {
                 text: "(edited)";
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: Theme.font-size-caption;
             }
             if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
                 alignment: start;
@@ -163,9 +164,9 @@ export component MessageRow inherits Rectangle {
                     min-width: 160px;
                     preferred-width: 340px;
                     border-width: 1px;
-                    border-radius: 3px;
-                    border-color: #ffb35c80;
-                    background: #ffb35c18;
+                    border-radius: Theme.radius-sm;
+                    border-color: Theme.accent-live.with-alpha(0.5);
+                    background: Theme.accent-live.with-alpha(0.09);
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 6px;
@@ -176,7 +177,7 @@ export component MessageRow inherits Rectangle {
                                 source: @image-url("icons/game.svg");
                                 width: 14px;
                                 height: 14px;
-                                colorize: #ffb35c;
+                                colorize: Theme.accent-live;
                             }
                         }
                         Text {
@@ -185,6 +186,7 @@ export component MessageRow inherits Rectangle {
                             font-size: Theme.font-size;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
                         }
                         AeroButton {
                             compact: true;

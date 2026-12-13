@@ -3,10 +3,9 @@
 
 use std::rc::Rc;
 
-use mumina_audio::{AudioDeviceInventory, DenoiserStatus};
 use mumina_client_core::{
-    ClientSettings, ClientSnapshot, HotkeyBackendStatus, ModelAutoInstallState, ServerBookmark,
-    VideoCodecStatus, VoiceTelemetry, normalize_keybind,
+    AudioDeviceInventory, ClientSettings, ClientSnapshot, DenoiserStatus, HotkeyBackendStatus,
+    ModelAutoInstallState, ServerBookmark, VideoCodecStatus, VoiceTelemetry, normalize_keybind,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -214,6 +213,7 @@ fn busy(app: &App, on: bool) {
 fn settings_error(app: &App, msg: String) {
     let ss = app.ui.global::<SettingsState>();
     if ss.get_open() {
+        app.ctrl.play_cue_now(mumina_client_core::SoundCue::Fail);
         ss.set_error(msg.into());
     } else {
         app.error(msg);
@@ -274,7 +274,7 @@ fn set_devices(app: &App, devices: AudioDeviceInventory) {
     let (input_id, output_id) = {
         let st = app.st.borrow();
         let old = &st.settings.devices;
-        let pick = |list: &[mumina_audio::AudioDeviceInfo], i: i32| {
+        let pick = |list: &[mumina_client_core::AudioDeviceInfo], i: i32| {
             usize::try_from(i)
                 .ok()
                 .and_then(|i| i.checked_sub(1))
@@ -286,7 +286,7 @@ fn set_devices(app: &App, devices: AudioDeviceInventory) {
             pick(&old.outputs, draft.output_device),
         )
     };
-    let find = |list: &[mumina_audio::AudioDeviceInfo], id: &Option<String>| {
+    let find = |list: &[mumina_client_core::AudioDeviceInfo], id: &Option<String>| {
         id.as_ref()
             .and_then(|id| list.iter().position(|d| &d.id == id))
             .and_then(|i| i32::try_from(i + 1).ok())
@@ -331,6 +331,8 @@ fn save(app: &Rc<App>) {
                     app.st.borrow_mut().settings.base = Some(snap.settings.clone());
                     calibration::stop(app, 0);
                     app.ui.global::<SettingsState>().set_open(false);
+                    app.ctrl
+                        .play_cue_now(mumina_client_core::SoundCue::SaveSettings);
                     crate::view::apply_snapshot(app, snap);
                 }
                 Err(e) => settings_error(app, format!("Could not save settings: {e}")),
@@ -397,12 +399,7 @@ fn add_bookmark(app: &Rc<App>) {
 
 fn open_folder(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    #[cfg(target_os = "windows")]
-    let cmd = std::process::Command::new("explorer").arg(dir).spawn();
-    #[cfg(not(target_os = "windows"))]
-    let cmd = std::process::Command::new("xdg-open").arg(dir).spawn();
-    cmd.map(|_| ())
-        .map_err(|e| format!("failed to open the log folder: {e}"))
+    crate::ui_util::open_path_in_os(dir).map_err(|e| format!("failed to open the log folder: {e}"))
 }
 
 fn codec_text(s: &VideoCodecStatus) -> String {

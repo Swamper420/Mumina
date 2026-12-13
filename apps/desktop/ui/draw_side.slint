@@ -1,26 +1,8 @@
 // Draw & Guess side panels: the ranked player list and the guesses & chat column.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroLineEdit, ListView, ScrollView, SectionHeader, TipArea } from "widgets.slint";
+import { AeroButton, AeroLineEdit, Banner, ListView, ScrollView, SectionHeader, Tag, TipArea } from "widgets.slint";
 import { DrawState, DrawPlayerRow } from "draw_state.slint";
-
-component PlayerTag inherits Rectangle {
-    in property <string> text;
-    in property <color> tone: Theme.text-secondary;
-    width: tag-text.preferred-width + 8px;
-    height: 13px;
-    border-radius: 2px;
-    border-width: 1px;
-    border-color: root.tone.with-alpha(0.5);
-    tag-text := Text {
-        text: root.text;
-        color: root.tone;
-        font-size: 8.5px;
-        font-weight: 700;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-}
 
 component PlayerCard inherits Rectangle {
     in property <DrawPlayerRow> data;
@@ -59,15 +41,15 @@ component PlayerCard inherits Rectangle {
                 }
                 if root.data.is-self: VerticalLayout {
                     alignment: center;
-                    PlayerTag {
+                    Tag {
                         text: "YOU";
                     }
                 }
                 if root.data.host: VerticalLayout {
                     alignment: center;
-                    PlayerTag {
+                    Tag {
                         text: "HOST";
-                        tone: #f0c862;
+                        tone: Theme.text-warn;
                     }
                 }
                 Rectangle {
@@ -83,7 +65,7 @@ component PlayerCard inherits Rectangle {
                 }
                 if root.data.gain > 0: Text {
                     text: "+" + root.data.gain;
-                    color: #6fe08a;
+                    color: Theme.text-success;
                     font-weight: 700;
                     font-size: Theme.font-size-small;
                 }
@@ -94,26 +76,34 @@ component PlayerCard inherits Rectangle {
         }
         if root.data.drawing: VerticalLayout {
             alignment: center;
-            Image {
-                source: @image-url("icons/brush.svg");
+            Rectangle {
                 width: 14px;
                 height: 14px;
-                colorize: #bfe1ff;
-            }
-            TipArea {
-                tip: "Drawing";
+                Image {
+                    source: @image-url("icons/brush.svg");
+                    width: 14px;
+                    height: 14px;
+                    colorize: #bfe1ff;
+                }
+                TipArea {
+                    tip: "Drawing";
+                }
             }
         }
         if root.data.guessed && !root.data.drawing: VerticalLayout {
             alignment: center;
-            Image {
-                source: @image-url("icons/check.svg");
+            Rectangle {
                 width: 14px;
                 height: 14px;
-                colorize: #6fe08a;
-            }
-            TipArea {
-                tip: "Guessed the word";
+                Image {
+                    source: @image-url("icons/check.svg");
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.text-success;
+                }
+                TipArea {
+                    tip: "Guessed the word";
+                }
             }
         }
     }
@@ -190,10 +180,10 @@ export component GameChat inherits Rectangle {
                     y: 2px;
                     width: parent.width - 12px;
                     text: (line.nickname != "" && line.kind != 3 && line.kind != 5 ? line.nickname + ": " : "") + line.text + (line.kind == 4 ? "  (only players who guessed see this)" : "");
-                    color: line.kind == 3 ? #6fe08a
-                        : line.kind == 2 ? #f0c862
-                        : line.kind == 4 ? #b5e8c0
-                        : line.kind == 5 ? #8fc6f5
+                    color: line.kind == 3 ? Theme.text-success
+                        : line.kind == 2 ? Theme.text-warn
+                        : line.kind == 4 ? Theme.accent-self
+                        : line.kind == 5 ? Theme.text-accent
                         : line.kind == 6 ? Theme.text-danger
                         : Theme.text;
                     font-weight: line.kind == 2 || line.kind == 3 ? 700 : 400;
@@ -203,18 +193,10 @@ export component GameChat inherits Rectangle {
                 }
             }
         }
-        if DrawState.error != "": Rectangle {
-            height: err.preferred-height + 6px;
-            background: #3a141080;
-            err := Text {
-                x: 6px;
-                width: parent.width - 12px;
-                text: DrawState.error;
-                color: Theme.text-danger;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
+        if DrawState.error != "": Banner {
+            text: DrawState.error;
+            tone: Theme.text-danger;
+            closable: false;
         }
         Rectangle {
             height: 34px;
@@ -236,13 +218,14 @@ export component GameChat inherits Rectangle {
                     text: DrawState.count-letters(DrawState.guess);
                     color: Theme.text-muted;
                     font-family: Theme.font-mono;
-                    font-size: 10.5px;
+                    font-size: Theme.font-size-caption;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
                 AeroButton {
                     icon: @image-url("icons/send.svg");
                     tip: "Send";
+                    sound: 0;
                     enabled: DrawState.guess != "";
                     clicked => {
                         DrawState.send-guess();

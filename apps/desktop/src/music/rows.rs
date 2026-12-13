@@ -11,13 +11,7 @@ use crate::{MusicPlaylistRow, MusicRow};
 /// `m:ss`, or `h:mm:ss` past an hour.
 #[must_use]
 pub fn clock(ms: u64) -> String {
-    let total = ms / 1000;
-    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    crate::ui_util::format_clock(ms)
 }
 
 /// Duration column text (`?` when unknown).

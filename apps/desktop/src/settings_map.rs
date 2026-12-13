@@ -1,10 +1,9 @@
 //! Typed `ClientSettings` <-> Slint `SettingsData` mapping. Combo boxes are indices into the
 //! fixed option lists below (or the live device / model lists).
 
-use mumina_audio::AudioDeviceInventory;
 use mumina_client_core::{
-    ClientSettings, CodecPreference, DenoiserBackend, EncoderPreference, LinuxHotkeyMode,
-    OpusFrameDurationMs, VoiceActivationMode,
+    AudioDeviceInventory, ClientSettings, CodecPreference, DenoiserBackend, EncoderPreference,
+    LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
 };
 
 use crate::SettingsData;
@@ -32,7 +31,7 @@ pub const DPDFNET_MODELS: [(&str, &str); 3] = [
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 /// Device combo entries: "System Default" followed by every device.
-pub fn device_labels(devices: &[mumina_audio::AudioDeviceInfo]) -> Vec<String> {
+pub fn device_labels(devices: &[mumina_client_core::AudioDeviceInfo]) -> Vec<String> {
     let mut v = vec!["System Default".to_string()];
     v.extend(devices.iter().map(|d| {
         if d.is_default {
@@ -44,13 +43,13 @@ pub fn device_labels(devices: &[mumina_audio::AudioDeviceInfo]) -> Vec<String> {
     v
 }
 
-fn device_index(devices: &[mumina_audio::AudioDeviceInfo], id: Option<&str>) -> i32 {
+fn device_index(devices: &[mumina_client_core::AudioDeviceInfo], id: Option<&str>) -> i32 {
     id.and_then(|id| devices.iter().position(|d| d.id == id))
         .and_then(|i| i32::try_from(i + 1).ok())
         .unwrap_or(0)
 }
 
-fn device_id(devices: &[mumina_audio::AudioDeviceInfo], index: i32) -> Option<String> {
+fn device_id(devices: &[mumina_client_core::AudioDeviceInfo], index: i32) -> Option<String> {
     let i = usize::try_from(index).ok()?.checked_sub(1)?;
     devices.get(i).map(|d| d.id.clone())
 }

@@ -13,7 +13,7 @@ fn location(server: &str, id: &str) -> Option<PathBuf> {
     let mut hash = DefaultHasher::new();
     (server, id).hash(&mut hash);
     Some(
-        directories::ProjectDirs::from("org", "mumina", "Mumina")?
+        crate::ui_util::app_project_dirs()?
             .cache_dir()
             .join("files")
             .join(format!("{:016x}.jpg", hash.finish())),

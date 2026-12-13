@@ -1,14 +1,40 @@
 // Windows 7 Dark Aero design tokens: colours, fonts and metrics shared by every window.
+//
+// Contract:
+// - UI files should reference `Theme.*` tokens instead of raw hex literals, font sizes, or
+//   ad-hoc control heights (true domain colours like the Draw colour wheel are the only exception).
+// - Prefer shared widgets from `widgets.slint` (`SubWindow`, `DialogFrame`, `PromptDialog`,
+//   `ConfirmDialog`, `ContextMenu`, `ToolBar`, `StatusBar`, `GlassCard`, `Splitter`, `ProgressBar`,
+//   `Banner`, `Icon`, `NumberRow`, `MediaTransportBar`, `ImageViewerOverlay`, `VideoSurface`).
 
 export global Theme {
+    // Typography
     out property <string> font-ui: "Segoe UI";
     out property <string> font-mono: "Consolas";
-    out property <length> font-size: 12px;
+    out property <length> font-size-micro: 9px;
+    out property <length> font-size-caption: 10px;
     out property <length> font-size-small: 11px;
+    out property <length> font-size: 12px;
     out property <length> font-size-title: 13px;
+    out property <length> font-size-heading: 18px;
+
+    // Metrics (radii, spacing, standard control heights)
+    out property <length> radius-xs: 2px;
+    out property <length> radius-sm: 3px;
+    out property <length> radius-md: 4px;
+    out property <length> radius-lg: 5px;
+    out property <length> space-xs: 4px;
+    out property <length> space-sm: 6px;
+    out property <length> space-md: 8px;
+    out property <length> space-lg: 12px;
+    out property <length> control-height: 22px;
+    out property <length> button-height: 24px;
+    out property <length> button-compact-height: 20px;
+    out property <length> toolbar-height: 32px;
+    out property <length> statusbar-height: 24px;
 
     // Carbon / glass surfaces. The glass is translucent on purpose: the carbon weave
-    // (icons/carbon.svg, tiled in app.slint) must stay visible through the panels.
+    // (icons/carbon.svg, tiled in SubWindow/AppWindow) must stay visible through the panels.
     out property <color> carbon: #020202;
     out property <color> glass-sidebar: #04040480;
     out property <color> glass-tree: #03030357;
@@ -16,32 +42,77 @@ export global Theme {
     out property <color> glass-dialog: #070707c7;
     out property <color> glass-card: #101010d6;
     out property <color> surface: #111111;
+    out property <color> surface-media: #000000;
     out property <color> panel: #0e0e0e;
     out property <color> statusbar: #151515;
     out property <color> backdrop: #000000a0;
+    out property <color> backdrop-deep: #000000e0;
+    out property <color> overlay-scrim: #000000b8;
+    out property <color> overlay-header-top: #000000c0;
+    out property <color> overlay-header-bottom: #00000000;
+    out property <color> popup-bg: #161616f8;
+    out property <color> tooltip-bg: #1a1a1af8;
+    out property <color> popup-shadow: #000000d0;
+    out property <color> dialog-shadow: #000000e0;
+    out property <color> tooltip-shadow: #000000c0;
+    out property <color> zebra-row: #ffffff05;
+    out property <color> card-tint: #ffffff08;
+    out property <color> card-tint-hover: #ffffff0c;
+    out property <color> track-subtle: #ffffff14;
+    out property <color> banner-info-bg: #1e3a5a40;
+    out property <color> banner-danger-bg: #5a1e1e40;
 
     // Borders & highlights
     out property <color> border-dark: #050505;
+    out property <color> border-black: #000000;
     out property <color> border-subtle: #282828;
     out property <color> border-control: #424242;
     out property <color> border-accent: #56a4e8;
     out property <color> border-inset: #343434;
+    out property <color> border-pressed: #5299d9;
+    out property <color> border-danger: #d45d55;
+    out property <color> border-danger-hover: #e06d65;
+    out property <color> window-border-focused: #3a3a3a;
+    out property <color> window-border-unfocused: #222222;
     out property <color> inner-highlight: #ffffff1f;
     // Glossy top edge of buttons and the 1px drop shadow under them.
     out property <color> gloss: #ffffff33;
     out property <color> gloss-soft: #ffffff1a;
+    out property <color> gloss-pressed: #000000a6;
     out property <color> btn-shadow: #00000080;
-    out property <color> border-pressed: #5299d9;
+
+    // Scrollbar, slider & splitter chrome
+    out property <color> scrollbar-track: #0a0a0a;
+    out property <color> scrollbar-thumb: #3c3c3c;
+    out property <color> scrollbar-thumb-hover: #555555;
+    out property <color> scrollbar-thumb-pressed: #6a6a6a;
+    out property <color> slider-fill: #3f78ac;
+    out property <color> slider-fill-disabled: #3a3a3a;
+    out property <color> splitter-idle: #080808;
+    out property <color> splitter-hover: #2a4a6a;
 
     // Text
     out property <color> text: #ededed;
+    out property <color> text-bright: #ffffff;
+    out property <color> text-primary-bright: #f5faff;
+    out property <color> text-danger-bright: #fff2f1;
     out property <color> text-secondary: #a8a8a8;
     out property <color> text-muted: #767676;
     out property <color> text-accent: #82c4ff;
     out property <color> text-danger: #ff8a80;
     out property <color> text-warn: #f0c060;
+    out property <color> text-success: #78dd8e;
+
+    // Role / feature accents
+    out property <color> accent-bot: #6fc3ff;
+    out property <color> accent-party: #c58cff;
+    out property <color> accent-live: #ffb35c;
+    out property <color> accent-unread: #2f74c0;
+    out property <color> accent-self: #9fd59f;
 
     // Selection / rows
+    out property <color> text-selection-bg: #2f5f8f;
+    out property <color> text-selection-fg: #ffffff;
     out property <color> row-hover: #ffffff10;
     out property <color> row-selected: #2a4a6a90;
     out property <brush> row-selected-glass: @linear-gradient(180deg, #2a4869 0%, #1d354f 100%);

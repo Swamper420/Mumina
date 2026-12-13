@@ -19,7 +19,7 @@ use mumina_protocol::SessionId;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
-use crate::cues::{CueMixer, SoundCue, synthesize_cue};
+use crate::cues::{CueMixer, SoundCue, load_cue_random_stereo};
 use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::mixer::{MixerTelemetry, VoiceMixer};
@@ -216,6 +216,24 @@ impl SharedAudioState {
     }
 }
 
+/// Cloneable, non-blocking handle to trigger UI cues directly on a live `AudioEngine`'s
+/// playback stream without holding any controller mutex.
+#[derive(Clone)]
+pub struct AudioCueHandle {
+    playback_tx: SyncSender<PlaybackCommand>,
+}
+
+impl AudioCueHandle {
+    /// Queue `cue` on the live playback thread. Returns `false` if the engine has stopped.
+    #[must_use]
+    pub fn play_cue(&self, cue: SoundCue) -> bool {
+        !matches!(
+            self.playback_tx.try_send(PlaybackCommand::PlayCue(cue)),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        )
+    }
+}
+
 /// Active client audio engine managing capture and playback OS threads.
 pub struct AudioEngine {
     shared: Arc<SharedAudioState>,
@@ -360,6 +378,14 @@ impl AudioEngine {
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::PlayCue(cue));
         }
+    }
+
+    /// Return a lightweight handle for non-blocking cue playback into this engine's output stream.
+    #[must_use]
+    pub fn cue_handle(&self) -> Option<AudioCueHandle> {
+        self.playback_tx
+            .clone()
+            .map(|playback_tx| AudioCueHandle { playback_tx })
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -804,7 +830,7 @@ fn write_stereo_frame<T: Copy>(frame: &mut [T], l: f32, r: f32, convert: &impl F
     }
 }
 
-fn build_playback_stream(
+pub(crate) fn build_playback_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
     sample_format: SampleFormat,
@@ -1175,18 +1201,16 @@ pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, 
     };
     let device_rate = stream_cfg.sample_rate.0;
     let gain = (f32::from(output_volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
-    let mono = synthesize_cue(cue);
-    let mut stereo_48k = Vec::with_capacity(mono.len() * 2);
-    for &s in &mono {
-        let v = (s * gain).clamp(-1.0, 1.0);
-        stereo_48k.push(v);
-        stereo_48k.push(v);
+    let stereo_raw = load_cue_random_stereo(cue);
+    let mut stereo_48k = Vec::with_capacity(stereo_raw.len());
+    for &s in &stereo_raw {
+        stereo_48k.push((s * gain).clamp(-1.0, 1.0));
     }
     let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
     let mut resampled = Vec::with_capacity(stereo_48k.len() * 2 + 128);
     resampler.process(&stereo_48k, &mut resampled);
-    // Pad ~60 ms of trailing silence so the hardware buffer finishes draining cleanly.
-    let pad_pairs = ((device_rate as usize) * 60) / 1000;
+    // Pad ~80 ms of trailing silence so the hardware buffer finishes draining cleanly.
+    let pad_pairs = ((device_rate as usize) * 80) / 1000;
     resampled.resize(resampled.len() + pad_pairs * 2, 0.0);
 
     let rb = HeapRb::<f32>::new(resampled.len().max(4096) + 256);
@@ -1197,7 +1221,7 @@ pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, 
         return;
     };
     let duration_ms = ((resampled.len() / 2) as u64 * 1000) / u64::from(device_rate).max(1);
-    thread::sleep(Duration::from_millis(duration_ms.clamp(120, 600)));
+    thread::sleep(Duration::from_millis(duration_ms.clamp(120, 2500)));
 }
 
 fn run_playback_thread(

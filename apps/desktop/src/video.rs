@@ -147,7 +147,7 @@ pub fn set_focus(app: &App, sid: Option<u16>) {
 }
 
 fn start_viewer(app: &Rc<App>, sid: u16) {
-    let (tx, mut rx) = watch::channel::<Option<Rgba>>(None);
+    let (tx, rx) = watch::channel::<Option<Rgba>>(None);
     let task = app.rt.spawn(pull_loop(app.ctrl(), sid, tx));
     app.st
         .borrow_mut()
@@ -155,17 +155,11 @@ fn start_viewer(app: &Rc<App>, sid: u16) {
         .viewers
         .insert(sid, Viewer { task, frame: None });
     let weak = Rc::downgrade(app);
-    let spawned = slint::spawn_local(async move {
-        while rx.changed().await.is_ok() {
-            let buf = rx.borrow_and_update().clone();
-            let Some(app) = weak.upgrade() else { break };
-            let Some(buf) = buf else { continue };
-            show_frame(&app, sid, slint::Image::from_rgba8(buf));
+    crate::media_pump::spawn_rgba_watch(rx, move |img| {
+        if let Some(app) = weak.upgrade() {
+            show_frame(&app, sid, img);
         }
     });
-    if let Err(e) = spawned {
-        tracing::warn!("could not start the video view for {sid}: {e}");
-    }
 }
 
 fn show_frame(app: &App, sid: u16, image: slint::Image) {

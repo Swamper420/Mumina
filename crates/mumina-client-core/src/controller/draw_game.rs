@@ -63,11 +63,24 @@ pub(super) async fn on_draw_game_event(
     event: DrawGameEvent,
 ) {
     let mut guard = state.write().await;
-    if let DrawGameEvent::State(draw) = &event
-        && let Some(cue) = guard.draw_game.cue_for(draw)
-        && !guard.self_deafened
-    {
-        guard.play_cue(cue);
+    match &event {
+        DrawGameEvent::Listed(summary) => {
+            if guard.known_draw_games.insert(summary.game_id) && !guard.self_deafened {
+                guard.play_cue(mumina_audio::SoundCue::DrawGameStarted);
+            }
+        }
+        DrawGameEvent::State(draw) => {
+            guard.known_draw_games.insert(draw.game_id);
+            if let Some(cue) = guard.draw_game.cue_for(draw)
+                && !guard.self_deafened
+            {
+                guard.play_cue(cue);
+            }
+        }
+        DrawGameEvent::Closed { game_id, .. } => {
+            guard.known_draw_games.remove(game_id);
+        }
+        _ => {}
     }
     let change = guard.draw_game.apply(&event, Instant::now());
     let listing = matches!(

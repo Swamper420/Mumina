@@ -6,9 +6,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use mumina_client_core::{
-    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, DEFAULT_WATCH_PARTY_VOLUME_PCT,
-};
+use super::connect;
+use mumina_client_core::{ClientController, ClientSnapshot, DEFAULT_WATCH_PARTY_VOLUME_PCT};
 use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::generate_self_signed_cert;
 use mumina_server::{MuminaServer, ServerConfig};
@@ -16,25 +15,6 @@ use tokio::sync::watch;
 
 fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mumina-party-queue-{tag}-{}", std::process::id()))
-}
-
-async fn connect(ctrl: &ClientController, port: u16, password: &str, fingerprint: &str) {
-    let res = ctrl
-        .connect(ConnectRequest {
-            host: "127.0.0.1".to_string(),
-            port,
-            password: Some(password.to_string()),
-            expected_fingerprint: Some(fingerprint.to_string()),
-            save_bookmark: false,
-            bookmark_label: None,
-            remember_password: false,
-        })
-        .await
-        .expect("connect");
-    assert!(
-        matches!(res, ConnectResult::Connected { .. }),
-        "expected Connected, got {res:?}"
-    );
 }
 
 async fn wait_for(

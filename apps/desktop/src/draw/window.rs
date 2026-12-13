@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 
 use mumina_client_core::{ClientSnapshot, DrawGameRequest};
 use mumina_protocol::DrawOp;
-use slint::winit_030::winit::event::WindowEvent;
-use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{DrawUi, Local, PALETTE, view};
@@ -84,17 +82,19 @@ fn show_window(app: &Rc<App>) {
             last_reveal_drawer: String::new(),
             screenshot_saved_turn: 0,
             screenshot_path: String::new(),
+            warned_critical_turn: None,
         }),
         word_lists: RefCell::default(),
         _ticker: ticker,
     });
     let weak = Rc::downgrade(&ui);
+    let tick_ctrl = app.ctrl();
     ui._ticker.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
             if let Some(ui) = weak.upgrade() {
-                ui.tick();
+                ui.tick(Some(&tick_ctrl));
             }
         },
     );
@@ -136,6 +136,7 @@ fn detach(app: &Rc<App>, ui: &Rc<DrawUi>) {
         }
     };
     if created {
+        crate::sound::wire(app, &own.global::<crate::UiSound>());
         let ds = own.global::<DrawState>();
         wire(app, ui, &ds);
         super::word_lists::wire(app, ui, &ds);
@@ -208,6 +209,8 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         let ds = ui.state();
         let text = ds.get_guess().trim().to_string();
         if !text.is_empty() {
+            app.ctrl
+                .play_cue_now(mumina_client_core::SoundCue::ChatSend);
             ds.set_guess(SharedString::new());
             ui.request(&app, DrawGameRequest::Guess { text });
         }
@@ -324,27 +327,30 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
 
 /// Native window events of the game's own window.
 fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>, own: &DrawWindow) {
-    let w = Rc::downgrade(ui);
-    own.window().on_winit_window_event(move |window, event| {
-        if let Some(ui) = w.upgrade() {
-            let ds = ui.state();
-            match event {
-                WindowEvent::Focused(focused) => ds.set_focused(*focused),
-                WindowEvent::Resized(_) => ds.set_maximized(window.is_maximized()),
-                _ => {}
-            }
-        }
-        EventResult::Propagate
-    });
-    let w = Rc::downgrade(ui);
+    let w1 = Rc::downgrade(ui);
+    let w2 = Rc::downgrade(ui);
+    let w3 = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
-    own.window().on_close_requested(move || {
-        if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
-            // Closing the game window leaves the game; the connection stays up.
-            leave(&app, &ui);
-        }
-        slint::CloseRequestResponse::HideWindow
-    });
+    crate::window::wire_detached_window(
+        own,
+        move |focused| {
+            if let Some(ui) = w1.upgrade() {
+                ui.state().set_focused(focused);
+            }
+        },
+        move |maximized| {
+            if let Some(ui) = w2.upgrade() {
+                ui.state().set_maximized(maximized);
+            }
+        },
+        move || {
+            if let (Some(ui), Some(app)) = (w3.upgrade(), a.upgrade()) {
+                // Closing the game window leaves the game; the connection stays up.
+                leave(&app, &ui);
+            }
+        },
+        |_| {},
+    );
 }
 
 fn leave(app: &Rc<App>, ui: &Rc<DrawUi>) {

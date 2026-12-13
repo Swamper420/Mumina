@@ -121,6 +121,36 @@ pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
     next
 }
 
+/// Wire standard winit window events (focus, maximize sync on resize, optional file drop,
+/// and close request) for a detached sub-window (`DrawWindow`, `FilesWindow`, `MusicWindow`).
+pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop>(
+    win: &W,
+    mut on_focus: FFocus,
+    mut on_maximize: FMax,
+    mut on_close: FClose,
+    mut on_drop: FDrop,
+) where
+    W: ComponentHandle + 'static,
+    FFocus: FnMut(bool) + 'static,
+    FMax: FnMut(bool) + 'static,
+    FClose: FnMut() + 'static,
+    FDrop: FnMut(std::path::PathBuf) + 'static,
+{
+    win.window().on_winit_window_event(move |window, event| {
+        match event {
+            WindowEvent::Focused(focused) => on_focus(*focused),
+            WindowEvent::Resized(_) => on_maximize(window.is_maximized()),
+            WindowEvent::DroppedFile(path) => on_drop(path.clone()),
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+    win.window().on_close_requested(move || {
+        on_close();
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
 /// After a restore, make the share-fullscreen view and the real fullscreen state agree again
 /// (Windows can bring a minimized window back without the state the app last set).
 /// Runs on the next event-loop turn: changing fullscreen inside the resize event would resize

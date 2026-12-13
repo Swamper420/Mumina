@@ -1,0 +1,105 @@
+// Startup welcome card with rolling mascot (only mounted when disconnected on page 0).
+
+import { Theme } from "theme.slint";
+import { AeroButton } from "widgets.slint";
+import { Store } from "store.slint";
+
+export component WelcomeCard inherits Rectangle {
+    // Grounded rolling mascot along the bottom of the startup screen.
+    // Only mounted when `!Store.connected && Store.page == 0`, so idle CPU/GPU is 0 once connected.
+    Rectangle {
+        x: 0;
+        y: parent.height - self.height - 14px;
+        width: parent.width;
+        height: 96px;
+        clip: true;
+
+        property <angle> phase: (animation-tick() / 1s) * 45deg;
+        property <float> norm-x: (1.0 - cos(root.width > 0px ? self.phase : 0deg)) * 0.5;
+        property <length> travel: max(0px, self.width - 116px);
+        property <length> mascot-x: 20px + self.travel * self.norm-x;
+        property <length> bounce: abs(sin(self.phase * 4)) * 6px;
+
+        Rectangle {
+            x: parent.mascot-x + 14px + (parent.bounce * 0.4);
+            y: parent.height - 12px;
+            width: max(24px, 48px - parent.bounce * 0.8);
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.border-black.with-alpha(0.38);
+        }
+
+        Image {
+            x: parent.mascot-x;
+            y: parent.height - self.height - 10px - parent.bounce;
+            width: 76px;
+            height: 76px;
+            source: @image-url("icons/mascot.png");
+            transform-rotation: (parent.mascot-x / 1px) * 1.508deg;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 340px;
+                height: card.preferred-height;
+                background: Theme.glass-card;
+                border-width: 1px;
+                border-radius: Theme.radius-lg;
+                border-color: Theme.border-subtle;
+                card := VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Image {
+                            source: @image-url("../icons/64x64.png");
+                            width: 28px;
+                            height: 28px;
+                        }
+                        Text {
+                            text: "Mumina";
+                            color: Theme.text;
+                            font-size: Theme.font-size-heading;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Rustingly fast voicecoms.";
+                        color: Theme.text-secondary;
+                        horizontal-alignment: center;
+                        font-size: Theme.font-size;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        AeroButton {
+                            text: "Connect...";
+                            icon: @image-url("icons/connect.svg");
+                            primary: true;
+                            enabled: Store.ready;
+                            tip: "Connect to a Mumina server";
+                            clicked => {
+                                Store.open-connect();
+                            }
+                        }
+                        AeroButton {
+                            text: "Audio Settings...";
+                            icon: @image-url("icons/settings.svg");
+                            enabled: Store.ready;
+                            tip: "Configure microphone, speakers and noise cancellation";
+                            clicked => {
+                                Store.open-settings("audio");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+CC0 1.0 Universal (Public Domain Dedication)
+
+All audio files in this directory (`*.opus`) are homemade, license-free sound
+effects recorded for Mumina, trimmed/normalized to 48 kHz stereo Ogg Opus, and
+dedicated to the public domain under CC0 1.0 Universal.
+
+License: CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)

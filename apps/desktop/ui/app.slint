@@ -2,7 +2,7 @@
 // work happens in `mumina-client-core`, driven from `src/` in Rust.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Banner, Meter, TooltipLayer, Tip, ResizeEdges } from "widgets.slint";
+import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
 import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
@@ -16,7 +16,7 @@ import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreR
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
 
-export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip }
+export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip, UiSound }
 
 export component AppWindow inherits Window {
     title: "Mumina";
@@ -158,7 +158,7 @@ export component AppWindow inherits Window {
 
         frame := Rectangle {
             border-width: Store.maximized ? 0px : 1px;
-            border-color: Store.focused ? #3a3a3a : #222222;
+            border-color: Store.focused ? Theme.window-border-focused : Theme.window-border-unfocused;
             VerticalLayout {
                 // Explicit geometry: the window size must not be derived from this layout,
                 // whose panes size themselves from the window.
@@ -206,27 +206,17 @@ export component AppWindow inherits Window {
                     Sidebar {
                         width: clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
                     }
-                    Rectangle {
-                        width: 5px;
-                        background: split.has-hover || split.pressed ? #2a4a6a : #080808;
-                        split := TouchArea {
-                            mouse-cursor: col-resize;
-                            property <length> press-x;
-                            property <length> press-w;
-                            pointer-event(e) => {
-                                if e.kind == PointerEventKind.down {
-                                    self.press-x = self.absolute-position.x + self.mouse-x;
-                                    self.press-w = Store.sidebar-width;
-                                }
-                            }
-                            moved => {
-                                if self.pressed {
-                                    Store.sidebar-width = clamp(self.press-w + (self.absolute-position.x + self.mouse-x - self.press-x), 200px, 520px);
-                                }
-                            }
-                            double-clicked => {
-                                Store.sidebar-width = 256px;
-                            }
+                    Splitter {
+                        property <length> start-w;
+                        tip: "Drag to resize sidebar (double-click to reset)";
+                        started => {
+                            self.start-w = Store.sidebar-width;
+                        }
+                        dragged(dx) => {
+                            Store.sidebar-width = clamp(self.start-w + dx, 200px, 520px);
+                        }
+                        reset => {
+                            Store.sidebar-width = 256px;
                         }
                     }
                     VerticalLayout {

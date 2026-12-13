@@ -199,20 +199,7 @@ pub fn attachment_kind(mime: &str, byte_len: u64) -> i32 {
     }
 }
 
-pub fn format_bytes(n: u64) -> String {
-    const KIB: f64 = 1024.0;
-    #[allow(clippy::cast_precision_loss)] // Display only.
-    let v = n as f64;
-    if v < KIB {
-        format!("{n} B")
-    } else if v < KIB * KIB {
-        format!("{:.1} KiB", v / KIB)
-    } else if v < KIB * KIB * KIB {
-        format!("{:.1} MiB", v / (KIB * KIB))
-    } else {
-        format!("{:.2} GiB", v / (KIB * KIB * KIB))
-    }
-}
+pub use crate::ui_util::format_bytes;
 
 pub fn format_time(unix_ms: i64) -> String {
     let Some(t) = chrono::Local.timestamp_millis_opt(unix_ms).single() else {

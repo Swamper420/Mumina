@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 /// Game chat lines kept for late-opening windows.
 const CHAT_HISTORY: usize = 200;
 
+/// Remaining-time threshold (5 s) for the urgent countdown cue in Draw & Guess.
+pub const DRAW_CRITICAL_TIME_MS: u32 = 5_000;
+
 /// Everything a game window needs to draw itself from scratch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrawGameView {
@@ -53,6 +56,7 @@ pub struct LocalDrawGame {
     chat: VecDeque<DrawChatEntry>,
     seq: u64,
     warned_turn: Option<(u32, u32)>,
+    warned_critical_turn: Option<(u32, u32)>,
 }
 
 /// Re-anchor a server-stamped remaining time to `elapsed_ms` later.
@@ -76,6 +80,13 @@ impl LocalDrawGame {
             return None;
         }
         match (&previous.phase, &next.phase) {
+            (DrawGamePhase::Drawing { .. }, DrawGamePhase::Drawing { remaining_ms, .. })
+                if *remaining_ms <= DRAW_CRITICAL_TIME_MS
+                    && self.warned_critical_turn != Some(turn) =>
+            {
+                self.warned_critical_turn = Some(turn);
+                Some(SoundCue::DrawTimeCritical)
+            }
             (DrawGamePhase::Drawing { .. }, DrawGamePhase::Drawing { remaining_ms, .. })
                 if *remaining_ms <= DRAW_LOW_TIME_MS && self.warned_turn != Some(turn) =>
             {
@@ -259,7 +270,12 @@ mod tests {
         game.apply(&DrawGameEvent::State(warning), now);
         let low = state(7, 2, 9_000);
         assert_eq!(game.cue_for(&low), None);
-        let mut reveal = low;
+        let critical = state(7, 2, 5_000);
+        assert_eq!(game.cue_for(&critical), Some(SoundCue::DrawTimeCritical));
+        game.apply(&DrawGameEvent::State(critical), now);
+        let critical_repeat = state(7, 2, 4_000);
+        assert_eq!(game.cue_for(&critical_repeat), None);
+        let mut reveal = critical_repeat;
         reveal.phase = DrawGamePhase::Reveal {
             drawer: 1,
             word: "cat".into(),

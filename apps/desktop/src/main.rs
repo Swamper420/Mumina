@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-slint::include_modules!();
+use mumina_desktop_ui::*;
 
 mod app;
 mod attach;
@@ -26,6 +26,7 @@ mod intents;
 mod links;
 mod logging;
 mod media;
+mod media_pump;
 mod music;
 mod notify;
 mod pages;
@@ -33,8 +34,10 @@ mod pixels;
 mod settings_map;
 mod settings_ui;
 mod share;
+mod sound;
 mod stats;
 mod thumbs;
+mod ui_util;
 mod updater;
 mod video;
 mod view;
@@ -130,6 +133,7 @@ fn main() {
         tracing::error!("failed to show the main window: {e}");
         std::process::exit(1);
     }
+    controller.play_cue_now(mumina_client_core::SoundCue::AppStartup);
     if let Err(e) = slint::run_event_loop() {
         tracing::error!("UI event loop failed: {e}");
     }
@@ -139,7 +143,9 @@ fn main() {
 
     // Flush a graceful QUIC CONNECTION_CLOSE so the server drops us immediately.
     runtime.block_on(async {
-        let _ = tokio::time::timeout(Duration::from_millis(300), controller.disconnect()).await;
+        let _ =
+            tokio::time::timeout(Duration::from_millis(300), controller.disconnect_silent()).await;
     });
+    controller.play_cue_blocking(mumina_client_core::SoundCue::AppClose);
     runtime.shutdown_timeout(Duration::from_secs(1));
 }

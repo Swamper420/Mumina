@@ -222,16 +222,7 @@ impl FilesUi {
 }
 
 pub(super) fn sync_models(ui: &FilesUi, tiles: Vec<FileTile>, rows: Vec<FileRow>) {
-    for (i, tile) in tiles.iter().enumerate() {
-        if i >= ui.list.row_count() {
-            ui.list.push(tile.clone());
-        } else if ui.list.row_data(i).as_ref() != Some(tile) {
-            ui.list.set_row_data(i, tile.clone());
-        }
-    }
-    while ui.list.row_count() > tiles.len() {
-        ui.list.remove(ui.list.row_count() - 1);
-    }
+    crate::ui_util::sync_model(&ui.list, tiles);
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         if let Some(old) = ui.rows.row_data(i) {

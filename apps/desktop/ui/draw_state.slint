@@ -194,8 +194,17 @@ export global DrawState {
     callback detach();
     callback attach();
 
-    // Esc / mouse back: close the word-list panel's top-most part; false when nothing was open.
+    // Esc / mouse back: cancel an active polygon/selection or close the word-list panel's
+    // top-most part; false when nothing was open.
     public function escape() -> bool {
+        if self.tool == 9 && self.preview != "" {
+            self.polygon-end(false);
+            return true;
+        }
+        if self.floating || self.has-selection {
+            self.cancel-selection();
+            return true;
+        }
         if !(self.phase == 0 && self.word-lists-open) || self.word-lists-busy {
             return false;
         }

@@ -1,0 +1,105 @@
+// Files window dialogs: Transfer Speed Limits (Rename and Confirm use shared widgets).
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroSlider, DialogFrame, ModalBackdrop } from "widgets.slint";
+import { FilesState } from "files_state.slint";
+
+component SpeedLimitSection inherits VerticalLayout {
+    in property <string> label;
+    in-out property <float> limit-kib;
+    callback changed();
+
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.limit-kib <= 0 ? "Unlimited"
+                : root.limit-kib < 1024 ? round(root.limit-kib) + " KiB/s"
+                : (round(root.limit-kib * 10 / 1024) / 10) + " MiB/s";
+            color: root.limit-kib > 0 ? Theme.text-accent : Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+        }
+    }
+    AeroSlider {
+        value: root.limit-kib;
+        minimum: 0;
+        maximum: 51200;
+        step: 128;
+        moved(v) => {
+            root.limit-kib = v;
+            root.changed();
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for preset in [
+            { label: "Unlimited", kib: 0 },
+            { label: "512 KiB/s", kib: 512 },
+            { label: "2 MiB/s", kib: 2048 },
+            { label: "5 MiB/s", kib: 5120 },
+            { label: "10 MiB/s", kib: 10240 },
+            { label: "25 MiB/s", kib: 25600 },
+        ]: AeroButton {
+            compact: true;
+            text: preset.label;
+            active: root.limit-kib == preset.kib;
+            clicked => {
+                root.limit-kib = preset.kib;
+                root.changed();
+            }
+        }
+    }
+}
+
+export component SpeedLimitsDialog inherits ModalBackdrop {
+    dismiss => {
+        FilesState.limits-open = false;
+    }
+    DialogFrame {
+        title: "Transfer Speed Limits";
+        icon: @image-url("icons/telemetry.svg");
+        width: 440px;
+        height: 244px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            FilesState.limits-open = false;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            SpeedLimitSection {
+                label: "Max upload speed";
+                limit-kib <=> FilesState.upload-limit-kib;
+                changed => {
+                    FilesState.apply-speed-limits();
+                }
+            }
+            SpeedLimitSection {
+                label: "Max download speed";
+                limit-kib <=> FilesState.download-limit-kib;
+                changed => {
+                    FilesState.apply-speed-limits();
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    primary: true;
+                    text: "Done";
+                    clicked => {
+                        FilesState.limits-open = false;
+                    }
+                }
+            }
+        }
+    }
+}

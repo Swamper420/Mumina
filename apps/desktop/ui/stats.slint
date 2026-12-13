@@ -2,62 +2,23 @@
 // Rust rebuilds `Store.stats` on every telemetry tick (`src/stats.rs`).
 
 import { Theme } from "theme.slint";
-import { FlatIconButton, ScrollView } from "widgets.slint";
+import { DialogFrame, ScrollView } from "widgets.slint";
 import { Store } from "store.slint";
 
-export component StatsPanel inherits Rectangle {
+export component StatsPanel inherits DialogFrame {
     in property <length> limit-height: 600px;
     width: 300px;
-    height: min(root.limit-height, body.preferred-height + 30px);
-    background: Theme.glass-dialog;
-    border-width: 1px;
-    border-color: #000000;
-    border-radius: 4px;
-    drop-shadow-blur: 14px;
-    drop-shadow-color: #000000e0;
-    // Keep clicks from reaching whatever is below.
-    TouchArea { }
-    VerticalLayout {
-        padding: 1px;
-        Rectangle {
-            height: 26px;
-            background: Theme.dialog-title;
-            border-radius: 3px;
-            HorizontalLayout {
-                padding-left: 8px;
-                spacing: 6px;
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        source: @image-url("icons/telemetry.svg");
-                        width: 13px;
-                        height: 13px;
-                        colorize: Theme.text;
-                    }
-                }
-                Text {
-                    text: "Live Stats";
-                    color: Theme.text;
-                    font-size: Theme.font-size;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                FlatIconButton {
-                    icon: @image-url("icons/close.svg");
-                    close-style: true;
-                    tip: "Hide the live stats";
-                    height: 24px;
-                    clicked => {
-                        Store.toggle-telemetry();
-                    }
-                }
-            }
-        }
-        ScrollView {
-            vertical-stretch: 1;
-            body := VerticalLayout {
-                padding: 8px;
+    height: min(root.limit-height, body.preferred-height + 32px);
+    title: "Live Stats";
+    icon: @image-url("icons/telemetry.svg");
+    close-tip: "Hide the live stats";
+    close => {
+        Store.toggle-telemetry();
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        body := VerticalLayout {
+            padding: 8px;
                 padding-top: 4px;
                 spacing: 0px;
                 if Store.stats.length == 0: Text {
@@ -101,7 +62,6 @@ export component StatsPanel inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                             max-width: 190px;
-                        }
                     }
                 }
             }

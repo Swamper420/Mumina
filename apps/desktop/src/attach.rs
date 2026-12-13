@@ -394,13 +394,7 @@ async fn download_decoded(
     max_w: u32,
     max_h: u32,
 ) -> Result<pixels::Rgba, String> {
-    let media = ctrl
-        .download_media_bytes(media_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || pixels::decode_image(&media.bytes, max_w, max_h))
-        .await
-        .map_err(|e| e.to_string())?
+    pixels::download_decoded(ctrl, media_id, max_w, max_h).await
 }
 
 fn open_attachment(app: &Rc<App>, row: i32) {

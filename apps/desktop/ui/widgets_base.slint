@@ -64,12 +64,12 @@ export component TooltipLayer inherits Rectangle {
         y: clamp(self.flipped-y, 4px, max(4px, root.window-height - self.h - 4px));
         width: self.w;
         height: self.h;
-        background: #1a1a1af8;
+        background: Theme.tooltip-bg;
         border-width: 1px;
         border-color: Theme.border-control;
-        border-radius: 3px;
+        border-radius: Theme.radius-sm;
         drop-shadow-blur: 6px;
-        drop-shadow-color: #000000c0;
+        drop-shadow-color: Theme.tooltip-shadow;
         tip-text := Text {
             x: 7px;
             y: 5px;
@@ -80,6 +80,13 @@ export component TooltipLayer inherits Rectangle {
             wrap: word-wrap;
         }
     }
+}
+
+/// UI sound feedback bus wired in Rust (`apps/desktop/src/sound.rs`) for every window.
+/// Ids: 0 = silent, 1 = click, 2 = primary, 3 = danger,
+/// 4 = toggle-on, 5 = toggle-off, 6 = select, 7 = back.
+export global UiSound {
+    callback play(int);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -99,6 +106,22 @@ export component Muted inherits Text {
     wrap: word-wrap;
 }
 
+/// Vertically centred SVG icon, avoiding repeated `VerticalLayout { alignment: center; Image { ... } }`.
+export component Icon inherits VerticalLayout {
+    in property <image> source;
+    in property <length> size: 13px;
+    in property <color> tone: Theme.text;
+    in property <bool> tinted: true;
+    alignment: center;
+    horizontal-stretch: 0;
+    Image {
+        source: root.source;
+        width: root.size;
+        height: root.size;
+        colorize: root.tinted ? root.tone : transparent;
+    }
+}
+
 // Fixed 9px lamp, vertically centred in whatever row it is laid out in.
 export component Led inherits Rectangle {
     in property <color> tone: Theme.led-offline;
@@ -113,7 +136,7 @@ export component Led inherits Rectangle {
         border-radius: 4.5px;
         background: @radial-gradient(circle, root.tone.brighter(40%) 0%, root.tone 60%, root.tone.darker(40%) 100%);
         border-width: 1px;
-        border-color: #000000a0;
+        border-color: Theme.backdrop;
     }
 }
 
@@ -131,14 +154,17 @@ export component Tag inherits Rectangle {
         y: (parent.height - 15px) / 2;
         width: parent.width;
         height: 15px;
-        border-radius: 2px;
+        border-radius: Theme.radius-xs;
         border-width: 1px;
         border-color: root.tone.with-alpha(0.55);
-        background: ta.has-hover && root.clickable ? root.tone.with-alpha(0.3) : root.tone.with-alpha(0.12);
+        background: !root.clickable ? root.tone.with-alpha(0.12)
+            : ta.pressed ? root.tone.with-alpha(0.42)
+            : ta.has-hover ? root.tone.with-alpha(0.3)
+            : root.tone.with-alpha(0.12);
         tag-text := Text {
             text: root.text;
             color: root.tone;
-            font-size: 9px;
+            font-size: Theme.font-size-micro;
             font-weight: 700;
             font-family: Theme.font-mono;
             vertical-alignment: center;
@@ -149,6 +175,7 @@ export component Tag inherits Rectangle {
             mouse-cursor: root.clickable ? pointer : default;
             clicked => {
                 if root.clickable {
+                    UiSound.play(6);
                     root.clicked();
                 }
             }
@@ -216,25 +243,27 @@ export component AeroButton inherits Rectangle {
     in property <bool> active;
     in property <bool> compact;
     in property <string> tip;
+    // -1 = automatic (danger -> 3, primary -> 2, else 1), 0 = silent, 1..7 = explicit UiSound id.
+    in property <int> sound: -1;
     callback clicked();
 
     property <bool> hot: root.enabled && ta.has-hover;
     property <bool> down: root.enabled && (ta.pressed || root.active);
 
-    min-height: root.compact ? 20px : 24px;
+    min-height: root.compact ? Theme.button-compact-height : Theme.button-height;
     max-height: root.compact ? 24px : 30px;
-    min-width: root.compact ? 20px : 24px;
+    min-width: root.compact ? Theme.button-compact-height : Theme.button-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
-    border-radius: 3px;
+    border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: !root.enabled ? Theme.border-subtle
-        : root.down ? (root.danger ? #d45d55 : Theme.border-pressed)
-        : root.hot ? (root.danger ? #e06d65 : Theme.border-accent)
+        : root.down ? (root.danger ? Theme.border-danger : Theme.border-pressed)
+        : root.hot ? (root.danger ? Theme.border-danger-hover : Theme.border-accent)
         : root.primary ? Theme.border-accent
         : Theme.border-control;
     background: !root.enabled ? Theme.btn-disabled
-        : ta.pressed ? Theme.btn-active
+        : ta.pressed ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
         : root.active ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
         : root.hot ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover)
         : root.primary ? Theme.btn-primary
@@ -245,7 +274,7 @@ export component AeroButton inherits Rectangle {
 
     // Pressed: a dark inner top edge instead of the gloss.
     Gloss {
-        tone: !root.enabled ? Theme.gloss-soft : root.down ? #000000a6 : Theme.gloss;
+        tone: !root.enabled ? Theme.gloss-soft : root.down ? Theme.gloss-pressed : Theme.gloss;
     }
 
     HorizontalLayout {
@@ -259,12 +288,12 @@ export component AeroButton inherits Rectangle {
                 source: root.icon;
                 width: root.compact ? 11px : 13px;
                 height: root.compact ? 11px : 13px;
-                colorize: !root.enabled ? Theme.text-muted : root.active && root.danger ? #fff2f1 : root.hot ? #ffffff : Theme.text;
+                colorize: !root.enabled ? Theme.text-muted : root.active && root.danger ? Theme.text-danger-bright : root.hot ? Theme.text-bright : Theme.text;
             }
         }
         if root.text != "": Text {
             text: root.text;
-            color: !root.enabled ? Theme.text-muted : root.active && root.danger ? #fff2f1 : root.hot ? #ffffff : root.primary ? #f5faff : Theme.text;
+            color: !root.enabled ? Theme.text-muted : root.active && root.danger ? Theme.text-danger-bright : root.hot ? Theme.text-bright : root.primary ? Theme.text-primary-bright : Theme.text;
             font-size: root.compact ? Theme.font-size-small : Theme.font-size;
             font-weight: root.primary ? 600 : 400;
             vertical-alignment: center;
@@ -276,6 +305,11 @@ export component AeroButton inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                if root.sound > 0 {
+                    UiSound.play(root.sound);
+                } else if root.sound < 0 {
+                    UiSound.play(root.danger ? 3 : root.primary ? 2 : 1);
+                }
                 root.clicked();
             }
         }
@@ -287,13 +321,17 @@ export component FlatIconButton inherits Rectangle {
     in property <image> icon;
     in property <string> tip;
     in property <bool> enabled: true;
+    in property <bool> active;
     in property <bool> close-style;
     in property <length> icon-size: 11px;
+    // -1 = automatic (close-style -> 7 back, else 1 click), 0 = silent, 1..7 = explicit UiSound id.
+    in property <int> sound: -1;
     callback clicked();
     width: 30px;
-    height: 22px;
+    height: Theme.control-height;
     background: !root.enabled ? transparent
-        : ta.pressed ? Theme.btn-active
+        : ta.pressed ? (root.close-style ? Theme.btn-danger-active : Theme.btn-active)
+        : root.active ? Theme.btn-active
         : ta.has-hover ? (root.close-style ? Theme.close-hover : Theme.btn-hover)
         : transparent;
     Image {
@@ -307,6 +345,11 @@ export component FlatIconButton inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                if root.sound > 0 {
+                    UiSound.play(root.sound);
+                } else if root.sound < 0 {
+                    UiSound.play(root.close-style ? 7 : 1);
+                }
                 root.clicked();
             }
         }
@@ -317,8 +360,12 @@ export component FlatIconButton inherits Rectangle {
 export component LinkButton inherits Text {
     in property <bool> enabled: true;
     in property <string> tip;
+    in property <int> sound: 6;
     callback clicked();
-    color: !root.enabled ? Theme.text-muted : ta.has-hover ? Theme.text : Theme.text-accent;
+    color: !root.enabled ? Theme.text-muted
+        : ta.pressed ? Theme.text-primary-bright
+        : ta.has-hover ? Theme.text
+        : Theme.text-accent;
     font-size: Theme.font-size-small;
     vertical-alignment: center;
     ta := TipArea {
@@ -326,6 +373,9 @@ export component LinkButton inherits Text {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                if root.sound > 0 {
+                    UiSound.play(root.sound);
+                }
                 root.clicked();
             }
         }

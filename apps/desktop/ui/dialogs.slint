@@ -2,7 +2,7 @@
 // right-click context menus for peers and channels.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
 import { ChannelDialogState, ConnectState, MenuState, Store } from "store.slint";
 
 export component ConnectDialog inherits ModalBackdrop {
@@ -248,6 +248,7 @@ export component ConnectDialog inherits ModalBackdrop {
                 alignment: end;
                 AeroButton {
                     text: ConnectState.busy ? "Stop" : "Cancel";
+                    sound: 7;
                     clicked => {
                         ConnectState.cancel();
                     }
@@ -327,6 +328,7 @@ export component ChannelDialog inherits ModalBackdrop {
                 alignment: end;
                 AeroButton {
                     text: "Cancel";
+                    sound: 7;
                     clicked => {
                         ChannelDialogState.mode = 0;
                     }
@@ -346,188 +348,151 @@ export component ChannelDialog inherits ModalBackdrop {
     }
 }
 
-component MenuItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    in property <bool> danger;
-    callback activated();
-    height: 22px;
-    background: ta.has-hover && root.enabled ? Theme.btn-hover : transparent;
-    Text {
-        x: 10px;
-        text: root.text;
-        color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
-        font-size: Theme.font-size;
-        vertical-alignment: center;
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        clicked => {
-            MenuState.kind = 0;
-            root.activated();
-        }
-    }
-}
-
 /// Context menus are drawn as an overlay (not native popups) so they can host a volume slider.
-export component ContextMenuLayer inherits Rectangle {
-    TouchArea {
-        clicked => {
-            MenuState.kind = 0;
+export component ContextMenuLayer inherits ContextMenuLayerBase {
+    anchor-x: MenuState.x;
+    anchor-y: MenuState.y;
+    menu-width: 220px;
+    dismiss => {
+        MenuState.kind = 0;
+    }
+    ContextMenuHeader {
+        text: MenuState.title;
+    }
+    Separator { }
+    if MenuState.kind == 1 && !MenuState.is-self: VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            Text {
+                text: "Volume";
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: round(MenuState.volume) + "%";
+                color: Theme.text;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-size-small;
+            }
         }
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
-                MenuState.kind = 0;
+        // Positions 0-100 map 1:1 to 0-100 %, 100-200 spread 100 % up to 1000 %.
+        AeroSlider {
+            value: MenuState.volume <= 100 ? MenuState.volume : 100 + (MenuState.volume - 100) / 9;
+            minimum: 0;
+            maximum: 200;
+            step: 1;
+            moved(v) => {
+                MenuState.volume = round(v <= 100 ? v : 100 + (v - 100) * 9);
+                MenuState.set-volume(MenuState.volume, MenuState.local-muted);
+            }
+        }
+        AeroCheckBox {
+            text: "Mute locally";
+            checked: MenuState.local-muted;
+            toggled(v) => {
+                MenuState.local-muted = v;
+                MenuState.set-volume(MenuState.volume, v);
             }
         }
     }
-    menu := Rectangle {
-        width: 220px;
-        height: items.preferred-height + 2px;
-        x: clamp(MenuState.x, 4px, max(4px, root.width - self.width - 4px));
-        y: clamp(MenuState.y, 4px, max(4px, root.height - self.height - 4px));
-        background: #161616f8;
-        border-width: 1px;
-        border-color: Theme.border-control;
-        drop-shadow-blur: 8px;
-        drop-shadow-color: #000000d0;
-        TouchArea { }
-        items := VerticalLayout {
-            padding: 1px;
-            Rectangle {
-                height: 22px;
-                background: Theme.section-header;
-                Text {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    text: MenuState.title;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+    if MenuState.kind == 1 && !MenuState.is-self: ContextMenuItem {
+        text: "Reset volume to 100%";
+        clicked => {
+            MenuState.kind = 0;
+            MenuState.set-volume(100, false);
+        }
+    }
+    if MenuState.kind == 1 && !MenuState.is-self && MenuState.sharing: ContextMenuItem {
+        text: MenuState.watching ? "Stop watching screen" : "Watch screen share";
+        clicked => {
+            MenuState.kind = 0;
+            Store.watch(MenuState.session-id, !MenuState.watching);
+        }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: Store.self-muted ? "Unmute microphone" : "Mute microphone";
+        sound: 0;
+        clicked => {
+            MenuState.kind = 0;
+            Store.toggle-mute();
+        }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: Store.self-deafened ? "Undeafen" : "Deafen";
+        sound: 0;
+        clicked => {
+            MenuState.kind = 0;
+            Store.toggle-deafen();
+        }
+    }
+    if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: ContextMenuItem {
+        text: Store.local-sharing ? "Stop screen share" : "Share screen...";
+        clicked => {
+            MenuState.kind = 0;
+            if Store.local-sharing {
+                Store.stop-share();
+            } else {
+                Store.open-share-dialog();
             }
-            if MenuState.kind == 1 && !MenuState.is-self: VerticalLayout {
-                padding: 6px;
-                spacing: 4px;
-                HorizontalLayout {
-                    Text {
-                        text: "Volume";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-size-small;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: round(MenuState.volume) + "%";
-                        color: Theme.text;
-                        font-family: Theme.font-mono;
-                        font-size: Theme.font-size-small;
-                    }
-                }
-                // Positions 0-100 map 1:1 to 0-100 %, 100-200 spread 100 % up to 1000 %.
-                AeroSlider {
-                    value: MenuState.volume <= 100 ? MenuState.volume : 100 + (MenuState.volume - 100) / 9;
-                    minimum: 0;
-                    maximum: 200;
-                    step: 1;
-                    moved(v) => {
-                        MenuState.volume = round(v <= 100 ? v : 100 + (v - 100) * 9);
-                        MenuState.set-volume(MenuState.volume, MenuState.local-muted);
-                    }
-                }
-                AeroCheckBox {
-                    text: "Mute locally";
-                    checked: MenuState.local-muted;
-                    toggled(v) => {
-                        MenuState.local-muted = v;
-                        MenuState.set-volume(MenuState.volume, v);
-                    }
-                }
+        }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: "Audio settings...";
+        clicked => {
+            MenuState.kind = 0;
+            Store.open-settings("audio");
+        }
+    }
+    if MenuState.kind == 1: ContextMenuItem {
+        text: "Copy fingerprint";
+        clicked => {
+            MenuState.kind = 0;
+            Store.copy-text(MenuState.fingerprint);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: MenuState.channel-joined ? "Leave voice" : "Join voice";
+        sound: 0;
+        clicked => {
+            MenuState.kind = 0;
+            if MenuState.channel-joined {
+                Store.leave-voice();
+            } else {
+                Store.join-channel(MenuState.channel-id);
             }
-            if MenuState.kind == 1 && !MenuState.is-self: MenuItem {
-                text: "Reset volume to 100%";
-                activated => {
-                    MenuState.set-volume(100, false);
-                }
-            }
-            if MenuState.kind == 1 && !MenuState.is-self && MenuState.sharing: MenuItem {
-                text: MenuState.watching ? "Stop watching screen" : "Watch screen share";
-                activated => {
-                    Store.watch(MenuState.session-id, !MenuState.watching);
-                }
-            }
-            if MenuState.kind == 1 && MenuState.is-self: MenuItem {
-                text: Store.self-muted ? "Unmute microphone" : "Mute microphone";
-                activated => {
-                    Store.toggle-mute();
-                }
-            }
-            if MenuState.kind == 1 && MenuState.is-self: MenuItem {
-                text: Store.self-deafened ? "Undeafen" : "Deafen";
-                activated => {
-                    Store.toggle-deafen();
-                }
-            }
-            if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: MenuItem {
-                text: Store.local-sharing ? "Stop screen share" : "Share screen...";
-                activated => {
-                    if Store.local-sharing {
-                        Store.stop-share();
-                    } else {
-                        Store.open-share-dialog();
-                    }
-                }
-            }
-            if MenuState.kind == 1 && MenuState.is-self: MenuItem {
-                text: "Audio settings...";
-                activated => {
-                    Store.open-settings("audio");
-                }
-            }
-            if MenuState.kind == 1: MenuItem {
-                text: "Copy fingerprint";
-                activated => {
-                    Store.copy-text(MenuState.fingerprint);
-                }
-            }
-            if MenuState.kind == 2: MenuItem {
-                text: MenuState.channel-joined ? "Leave voice" : "Join voice";
-                activated => {
-                    if MenuState.channel-joined {
-                        Store.leave-voice();
-                    } else {
-                        Store.join-channel(MenuState.channel-id);
-                    }
-                }
-            }
-            if MenuState.kind == 2: MenuItem {
-                text: "Open chat";
-                activated => {
-                    Store.select-channel(MenuState.channel-id);
-                }
-            }
-            if MenuState.kind == 2: MenuItem {
-                text: "Edit channel...";
-                activated => {
-                    Store.open-channel-dialog(2, MenuState.channel-id);
-                }
-            }
-            if MenuState.kind == 2: MenuItem {
-                text: "Delete channel...";
-                danger: true;
-                enabled: !MenuState.channel-default;
-                activated => {
-                    Store.open-channel-dialog(3, MenuState.channel-id);
-                }
-            }
-            if MenuState.kind >= 2: Separator { }
-            if MenuState.kind >= 2: MenuItem {
-                text: "Create channel...";
-                activated => {
-                    Store.open-channel-dialog(1, -1);
-                }
-            }
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: "Open chat";
+        clicked => {
+            MenuState.kind = 0;
+            Store.select-channel(MenuState.channel-id);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: "Edit channel...";
+        clicked => {
+            MenuState.kind = 0;
+            Store.open-channel-dialog(2, MenuState.channel-id);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: "Delete channel...";
+        danger: true;
+        enabled: !MenuState.channel-default;
+        clicked => {
+            MenuState.kind = 0;
+            Store.open-channel-dialog(3, MenuState.channel-id);
+        }
+    }
+    if MenuState.kind >= 2: Separator { }
+    if MenuState.kind >= 2: ContextMenuItem {
+        text: "Create channel...";
+        clicked => {
+            MenuState.kind = 0;
+            Store.open-channel-dialog(1, -1);
         }
     }
 }

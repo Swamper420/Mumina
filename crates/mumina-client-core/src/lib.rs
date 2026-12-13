@@ -24,7 +24,8 @@ pub mod watch_party;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
-use mumina_audio::{AudioDeviceInventory, DenoiserStatus, list_audio_devices};
+use mumina_audio::list_audio_devices;
+pub use mumina_audio::{AudioDeviceInfo, AudioDeviceInventory, DenoiserStatus, SoundCue};
 use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

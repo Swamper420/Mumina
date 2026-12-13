@@ -1,0 +1,105 @@
+//! Non-blocking sound cue router shared between `ClientController` and the desktop UI thread.
+//!
+//! Routes cues into the active `AudioEngine` playback stream when voice or loopback is running,
+//! and otherwise into a persistent, idle-auto-closing `CuePlayer` so button clicks and lobby
+//! cues play instantaneously with zero Tokio/UI blocking.
+
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Mutex, RwLock};
+
+use mumina_audio::{AudioCueHandle, CuePlayer, SoundCue};
+
+use crate::settings::ClientSettings;
+
+pub(crate) struct CueRouter {
+    enabled: AtomicBool,
+    output_volume_pct: AtomicU16,
+    output_device_id: RwLock<Option<String>>,
+    active_audio: Mutex<Option<AudioCueHandle>>,
+    player: CuePlayer,
+}
+
+impl CueRouter {
+    pub(crate) fn new(settings: &ClientSettings) -> Self {
+        Self {
+            enabled: AtomicBool::new(settings.sound_cues),
+            output_volume_pct: AtomicU16::new(settings.output_volume_pct),
+            output_device_id: RwLock::new(settings.output_device_id.clone()),
+            active_audio: Mutex::new(None),
+            player: CuePlayer::new(),
+        }
+    }
+
+    pub(crate) fn sync_settings(&self, settings: &ClientSettings) {
+        self.enabled.store(settings.sound_cues, Ordering::Relaxed);
+        self.output_volume_pct
+            .store(settings.output_volume_pct, Ordering::Relaxed);
+        if let Ok(mut guard) = self.output_device_id.write() {
+            *guard = settings.output_device_id.clone();
+        }
+    }
+
+    pub(crate) fn set_audio_handle(&self, handle: Option<AudioCueHandle>) {
+        if let Ok(mut guard) = self.active_audio.lock() {
+            *guard = handle;
+        }
+    }
+
+    /// Play `cue` immediately without blocking. Respects `ClientSettings::sound_cues`.
+    pub(crate) fn play(&self, cue: SoundCue) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut guard) = self.active_audio.lock()
+            && let Some(handle) = guard.as_ref()
+        {
+            if handle.play_cue(cue) {
+                return;
+            }
+            // Active engine stopped; drop stale handle and fall through to standalone player.
+            *guard = None;
+        }
+        let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
+        let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
+        self.player.play(device_id, volume_pct, cue);
+    }
+
+    /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).
+    /// Respects `ClientSettings::sound_cues`.
+    pub(crate) fn play_blocking(&self, cue: SoundCue) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
+        let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
+        mumina_audio::play_cue_oneshot(device_id.as_deref(), volume_pct, cue);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn router_syncs_sound_cues_flag_and_ignores_when_disabled() {
+        let mut settings = ClientSettings {
+            sound_cues: false,
+            ..ClientSettings::default()
+        };
+        let router = CueRouter::new(&settings);
+        assert!(!router.is_enabled());
+        // Should be a clean no-op without spawning a thread when disabled.
+        router.play(SoundCue::UiClick);
+
+        settings.sound_cues = true;
+        settings.output_volume_pct = 85;
+        router.sync_settings(&settings);
+        assert!(router.is_enabled());
+        assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
+    }
+}

@@ -2,7 +2,7 @@
 // deterministic surface port; these files only lay out panels and forward input.
 
 import { Theme } from "theme.slint";
-import { AeroButton, PageHeader, ResizeEdges, TooltipLayer, WindowTitleBar } from "widgets.slint";
+import { AeroButton, PageHeader, WindowFrame } from "widgets.slint";
 import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw_state.slint";
 import { PlayerList, GameChat } from "draw_side.slint";
 import { Board, LobbyPanel, ChoosingOverlay, RevealOverlay, GameOverPanel, NoGamePanel } from "draw_stage.slint";
@@ -200,11 +200,6 @@ export component DrawView inherits Rectangle {
         }
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
-                if DrawState.tool == 9 && DrawState.preview != "" {DrawState.polygon-end(false);return accept;}
-                if DrawState.floating || DrawState.has-selection {
-                    DrawState.cancel-selection();
-                    return accept;
-                }
                 if DrawState.escape() {
                     return accept;
                 }
@@ -348,60 +343,35 @@ export component DrawWindow inherits Window {
     default-font-size: Theme.font-size;
     background: Theme.carbon;
 
-    Image {
+    WindowFrame {
         width: parent.width;
         height: parent.height;
-        source: @image-url("icons/carbon.svg");
-        horizontal-tiling: repeat;
-        vertical-tiling: repeat;
-    }
-
-    Rectangle {
-        border-width: DrawState.maximized ? 0px : 1px;
-        border-color: DrawState.focused ? #3a3a3a : #222222;
-        VerticalLayout {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            padding: DrawState.maximized ? 0px : 1px;
-            WindowTitleBar {
-                icon: @image-url("icons/game.svg");
-                title: "Draw & Guess";
-                subtitle: DrawState.subtitle;
-                focused: DrawState.focused;
-                maximized: DrawState.maximized;
-                can-attach: true;
-                drag => {
-                    DrawState.drag-window();
-                }
-                minimize => {
-                    DrawState.minimize();
-                }
-                toggle-maximize => {
-                    DrawState.toggle-maximize();
-                }
-                close => {
-                    DrawState.close-window();
-                }
-                attach => {
-                    DrawState.attach();
-                }
-            }
-            DrawView {
-                vertical-stretch: 1;
-            }
+        icon: @image-url("icons/game.svg");
+        title: "Draw & Guess";
+        subtitle: DrawState.subtitle;
+        focused: DrawState.focused;
+        maximized: DrawState.maximized;
+        can-attach: true;
+        drag => {
+            DrawState.drag-window();
         }
-    }
-
-    if !DrawState.maximized: ResizeEdges {
+        minimize => {
+            DrawState.minimize();
+        }
+        toggle-maximize => {
+            DrawState.toggle-maximize();
+        }
+        close => {
+            DrawState.close-window();
+        }
+        attach => {
+            DrawState.attach();
+        }
         start-resize(d) => {
             DrawState.start-resize(d);
         }
-    }
-
-    TooltipLayer {
-        window-width: root.width;
-        window-height: root.height;
+        DrawView {
+            vertical-stretch: 1;
+        }
     }
 }

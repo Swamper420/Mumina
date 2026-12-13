@@ -12,13 +12,13 @@ const MOVABLE_STATES: [(&str, &str, &str); 3] = [
 const WINDOW_ONLY: [&str; 2] = ["focused", "maximized"];
 
 fn main() {
-    slint_build::compile("ui/app.slint").expect("compile Slint UI");
     generate_state_copies();
 
     // Embed the app icon and version info into the Windows executable (Explorer, taskbar,
     // installer shortcuts). The window icon itself is set in `ui/app.slint`.
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=icons/icon.ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("icons/icon.ico");
         res.set("ProductName", "Mumina");

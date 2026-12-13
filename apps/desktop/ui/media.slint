@@ -1,478 +1,24 @@
-// Floating watch-party panel, image lightbox and the native media player.
-// All pictures arrive as RGBA frames decoded in Rust (FFmpeg / JPEG); nothing here animates.
+// Image Lightbox and Video/Audio Player dialog (Watch Party lives in `party_panel.slint`).
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, DialogFrame, FlatIconButton, ModalBackdrop, ScrollView } from "widgets.slint";
-import { MediaState, PartyState, PartyQueueRow } from "store.slint";
+import { AeroButton, Banner, DialogFrame, ImageViewerOverlay, MediaTransportBar, ModalBackdrop, VideoSurface } from "widgets.slint";
+import { MediaState } from "store.slint";
 
-component TransportBar inherits HorizontalLayout {
-    in property <bool> playing;
-    in property <float> position;
-    in property <float> duration;
-    in property <string> time;
-    in property <float> volume;
-    in property <bool> enabled: true;
-    callback play-pause();
-    callback seek(float);
-    callback volume-changed(float);
-    spacing: 6px;
-    AeroButton {
-        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-        enabled: root.enabled;
-        tip: root.playing ? "Pause (Space)" : "Play (Space)";
-        clicked => {
-            root.play-pause();
-        }
-    }
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        AeroSlider {
-            enabled: root.enabled && root.duration > 0;
-            value: root.position;
-            minimum: 0;
-            maximum: max(1, root.duration);
-            step: 250;
-            tip: "Seek (Left / Right arrows for ±5s)";
-            released(v) => {
-                root.seek(v);
-            }
-        }
-    }
-    Text {
-        text: root.time;
-        color: Theme.text-secondary;
-        font-family: Theme.font-mono;
-        font-size: 10px;
-        vertical-alignment: center;
-    }
-    VerticalLayout {
-        alignment: center;
-        Image {
-            source: @image-url("icons/speaker.svg");
-            width: 13px;
-            height: 13px;
-            colorize: Theme.text-secondary;
-        }
-    }
-    VerticalLayout {
-        width: 70px;
-        alignment: center;
-        AeroSlider {
-            width: 70px;
-            value: root.volume;
-            minimum: 0;
-            maximum: 100;
-            step: 5;
-            tip: "Volume";
-            moved(v) => {
-                root.volume-changed(v);
-            }
-        }
-    }
-}
-
-export component PartyPanel inherits Rectangle {
-    width: PartyState.large ? 640px : 380px;
-    height: body.preferred-height;
-    background: Theme.glass-dialog;
-    border-width: 1px;
-    border-color: #000000;
-    border-radius: 4px;
-    drop-shadow-blur: 14px;
-    drop-shadow-color: #000000e0;
-    TouchArea { }
-    body := VerticalLayout {
-        padding: 1px;
-        Rectangle {
-            height: 26px;
-            background: Theme.dialog-title;
-            // Drag the panel around by its title bar (the buttons sit above this area).
-            drag := TouchArea {
-                mouse-cursor: move;
-                moved => {
-                    if self.pressed {
-                        PartyState.pos-x = root.x + (self.mouse-x - self.pressed-x);
-                        PartyState.pos-y = root.y + (self.mouse-y - self.pressed-y);
-                        PartyState.moved = true;
-                    }
-                }
-            }
-            HorizontalLayout {
-                padding-left: 8px;
-                spacing: 6px;
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        source: @image-url("icons/video-file.svg");
-                        width: 13px;
-                        height: 13px;
-                        colorize: #c58cff;
-                    }
-                }
-                Text {
-                    text: "Watch party: " + PartyState.title;
-                    color: Theme.text;
-                    font-size: Theme.font-size;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                FlatIconButton {
-                    icon: PartyState.large ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
-                    tip: PartyState.large ? "Small window" : "Large window";
-                    height: 24px;
-                    clicked => {
-                        PartyState.large = !PartyState.large;
-                    }
-                }
-                if PartyState.joined: FlatIconButton {
-                    icon: @image-url("icons/close.svg");
-                    tip: "Stop watching locally (the party keeps playing for everyone else)";
-                    height: 24px;
-                    clicked => {
-                        PartyState.leave();
-                    }
-                }
-            }
-        }
-        if PartyState.has-video: Rectangle {
-            height: PartyState.large ? 360px : 214px;
-            background: #000000;
-            if PartyState.has-frame: Image {
-                width: parent.width;
-                height: parent.height;
-                source: PartyState.frame;
-                image-fit: contain;
-            }
-            if !PartyState.joined: Text {
-                text: "Hosted by " + PartyState.host;
-                color: Theme.text-muted;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        VerticalLayout {
-            padding: 6px;
-            spacing: 4px;
-            if PartyState.error != "": Text {
-                text: PartyState.error;
-                color: Theme.text-danger;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
-            }
-            if !PartyState.joined: HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: "Hosted by " + PartyState.host + " · " + PartyState.time;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                AeroButton {
-                    text: "Watch along";
-                    icon: @image-url("icons/play.svg");
-                    primary: true;
-                    clicked => {
-                        PartyState.join();
-                    }
-                }
-            }
-            if PartyState.joined: TransportBar {
-                playing: PartyState.playing;
-                position: PartyState.position;
-                duration: PartyState.duration;
-                time: PartyState.time;
-                volume: PartyState.volume;
-                play-pause => {
-                    PartyState.play-pause();
-                }
-                seek(v) => {
-                    PartyState.seek(v);
-                }
-                volume-changed(v) => {
-                    PartyState.volume = v;
-                    PartyState.set-volume(v);
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: PartyState.joined ? "Hosted by " + PartyState.host + " · everyone in the channel shares these controls" : "";
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                if PartyState.joined: AeroButton {
-                    compact: true;
-                    icon: @image-url("icons/skip-next.svg");
-                    text: PartyState.queue.length > 0 ? "Next" : "Finish";
-                    tip: PartyState.queue.length > 0 ? "Skip to the next clip for everyone" : "End the party for everyone (nothing else is queued)";
-                    clicked => {
-                        PartyState.skip();
-                    }
-                }
-                if PartyState.is-host: AeroButton {
-                    compact: true;
-                    text: "End party";
-                    danger: true;
-                    tip: "Stop the watch party for everyone";
-                    clicked => {
-                        PartyState.stop();
-                    }
-                }
-            }
-            if PartyState.queue.length > 0: VerticalLayout {
-                spacing: 2px;
-                HorizontalLayout {
-                    Text {
-                        text: "Up next (" + PartyState.queue.length + ")";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-size-small;
-                        font-weight: 700;
-                        horizontal-stretch: 1;
-                    }
-                    AeroButton {
-                        text: "Clear";
-                        compact: true;
-                        tip: "Remove all waiting clips";
-                        clicked => { PartyState.clear-queue(PartyState.current-entry); }
-                    }
-                }
-                ScrollView {
-                    height: min(4, PartyState.queue.length) * 22px;
-                    vertical-stretch: 0;
-                    VerticalLayout {
-                        for item[i] in PartyState.queue: Rectangle {
-                            height: 22px;
-                            background: Math.mod(i, 2) == 1 ? #ffffff08 : transparent;
-                            HorizontalLayout {
-                                padding-left: 4px;
-                                spacing: 6px;
-                                Rectangle {
-                                    width: 16px;
-                                    Text {
-                                        text: "☰";
-                                        color: Theme.text-secondary;
-                                        vertical-alignment: center;
-                                    }
-                                    TouchArea {
-                                        mouse-cursor: grab;
-                                        pointer-event(e) => {
-                                            if e.kind == PointerEventKind.up {
-                                                let delta = round((self.mouse-y - self.pressed-y) / 22px);
-                                                if delta != 0 { PartyState.move-queued(item.entry-id, i + delta); }
-                                            }
-                                        }
-                                    }
-                                }
-                                Text {
-                                    text: (i + 1) + ". " + item.title;
-                                    color: Theme.text;
-                                    font-size: Theme.font-size-small;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: item.added-by;
-                                    color: Theme.text-muted;
-                                    font-size: 10px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    max-width: 110px;
-                                }
-                                AeroButton {
-                                    text: "Next";
-                                    tip: "Move this clip to the front of the queue";
-                                    compact: true;
-                                    enabled: i > 0;
-                                    clicked => { PartyState.move-queued(item.entry-id, 0); }
-                                }
-                                AeroButton {
-                                    text: "Play";
-                                    tip: "Replace the current clip with this one for everyone";
-                                    compact: true;
-                                    clicked => { PartyState.play-queued(item.entry-id); }
-                                }
-                                FlatIconButton {
-                                    icon: @image-url("icons/close.svg");
-                                    tip: "Remove from the queue";
-                                    height: 20px;
-                                    clicked => {
-                                        PartyState.remove-queued(item.entry-id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if PartyState.queue.length == 0: Text {
-                text: "Use \"Watch together\" on another clip to queue it up next.";
-                color: Theme.text-muted;
-                font-size: 10px;
-                overflow: elide;
-            }
-        }
-    }
-}
+export { PartyPanel } from "party_panel.slint";
 
 /// Full-window image viewer. Clicking anywhere but the picture closes it; the wheel zooms,
 /// dragging pans a zoomed picture, and a double-click toggles between fit and 100%.
-export component Lightbox inherits ModalBackdrop {
-    dismiss => {
+export component Lightbox inherits ImageViewerOverlay {
+    current-id: MediaState.lightbox-title;
+    name: MediaState.lightbox-title;
+    loading: MediaState.lightbox-loading;
+    error: MediaState.lightbox-error;
+    image: MediaState.lightbox-image;
+    save => {
+        MediaState.save-lightbox();
+    }
+    close => {
         MediaState.close-lightbox();
-    }
-    background: #000000e0;
-
-    property <length> area-x: 20px;
-    property <length> area-y: 48px;
-    property <length> area-w: root.width - 40px;
-    property <length> area-h: root.height - self.area-y - 34px;
-    property <length> img-w: max(1px, MediaState.lightbox-image.width * 1px);
-    property <length> img-h: max(1px, MediaState.lightbox-image.height * 1px);
-    // Fit inside the area without enlarging past the picture's own size.
-    property <float> fit: min(1, min(self.area-w / self.img-w, self.area-h / self.img-h));
-    // Zoom as a multiple of `fit` (1 = fitted), up to 8x the picture's own size.
-    property <float> zoom: 1;
-    property <float> max-zoom: max(1, 8 / self.fit);
-    property <float> scale: self.fit * self.zoom;
-    property <length> shown-w: self.img-w * self.scale;
-    property <length> shown-h: self.img-h * self.scale;
-    property <length> max-pan-x: max(0px, (self.shown-w - self.area-w) / 2);
-    property <length> max-pan-y: max(0px, (self.shown-h - self.area-h) / 2);
-    property <length> pan-x;
-    property <length> pan-y;
-    property <bool> ready: !MediaState.lightbox-loading && MediaState.lightbox-error == "";
-
-    function set-zoom(z: float) {
-        root.zoom = clamp(z, 1, root.max-zoom);
-        root.pan(root.pan-x, root.pan-y);
-    }
-    function pan(x: length, y: length) {
-        root.pan-x = clamp(x, -root.max-pan-x, root.max-pan-x);
-        root.pan-y = clamp(y, -root.max-pan-y, root.max-pan-y);
-    }
-
-    if MediaState.lightbox-loading: Text {
-        text: "Loading...";
-        color: Theme.text-secondary;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if MediaState.lightbox-error != "": Text {
-        text: MediaState.lightbox-error;
-        color: Theme.text-danger;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if root.ready: Image {
-        x: root.area-x + (root.area-w - self.width) / 2 + root.pan-x;
-        y: root.area-y + (root.area-h - self.height) / 2 + root.pan-y;
-        width: root.shown-w;
-        height: root.shown-h;
-        source: MediaState.lightbox-image;
-        image-fit: fill;
-        image-rendering: root.scale >= 2 ? pixelated : smooth;
-        // Only the picture itself is "inside": clicks beside it reach the backdrop and close.
-        TouchArea {
-            property <length> press-x;
-            property <length> press-y;
-            property <length> start-x;
-            property <length> start-y;
-            mouse-cursor: root.zoom > 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                    self.press-x = self.absolute-position.x + self.mouse-x;
-                    self.press-y = self.absolute-position.y + self.mouse-y;
-                    self.start-x = root.pan-x;
-                    self.start-y = root.pan-y;
-                }
-            }
-            moved => {
-                if self.pressed && root.zoom > 1 {
-                    root.pan(self.start-x + self.absolute-position.x + self.mouse-x - self.press-x, self.start-y + self.absolute-position.y + self.mouse-y - self.press-y);
-                }
-            }
-            double-clicked => {
-                if root.zoom > 1 {
-                    root.set-zoom(1);
-                } else {
-                    root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
-                }
-            }
-            scroll-event(e) => {
-                if e.delta-y > 0 {
-                    root.set-zoom(root.zoom * 1.25);
-                } else if e.delta-y < 0 {
-                    root.set-zoom(root.zoom / 1.25);
-                }
-                accept
-            }
-        }
-    }
-    Rectangle {
-        y: 0;
-        height: 44px;
-        background: @linear-gradient(180deg, #000000c0 0%, #00000000 100%);
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 6px;
-            Text {
-                text: MediaState.lightbox-title;
-                color: Theme.text;
-                font-size: Theme.font-size-title;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if root.ready: AeroButton {
-                icon: @image-url("icons/search.svg");
-                text: root.zoom > 1 ? "Fit" : "100%";
-                tip: root.zoom > 1 ? "Fit the picture to the window" : "Show the picture at its own size";
-                clicked => {
-                    if root.zoom > 1 {
-                        root.set-zoom(1);
-                    } else {
-                        root.set-zoom(root.fit < 1 ? 1 / root.fit : 2);
-                    }
-                }
-            }
-            AeroButton {
-                text: "Save";
-                icon: @image-url("icons/download.svg");
-                tip: "Save to your Downloads folder";
-                clicked => {
-                    MediaState.save-lightbox();
-                }
-            }
-            AeroButton {
-                text: "Close";
-                icon: @image-url("icons/close.svg");
-                tip: "Close (Esc, or click outside the picture)";
-                clicked => {
-                    MediaState.close-lightbox();
-                }
-            }
-        }
-    }
-    if root.ready: Text {
-        y: root.height - 26px;
-        height: 18px;
-        width: root.width;
-        text: round(root.scale * 100) + "%  ·  " + MediaState.lightbox-image.width + " x " + MediaState.lightbox-image.height + "  ·  scroll to zoom, double-click for 100%, click outside to close";
-        color: Theme.text-muted;
-        font-size: Theme.font-size-small;
-        horizontal-alignment: center;
-        vertical-alignment: center;
     }
 }
 
@@ -486,46 +32,34 @@ export component PlayerDialog inherits ModalBackdrop {
         title: MediaState.player-title;
         icon: @image-url("icons/video-file.svg");
         width: min(parent.width - 24px, 900px);
-        height: MediaState.player-has-video ? min(parent.height - 24px, 600px) : 130px;
+        height: MediaState.player-has-video ? min(parent.height - 24px, 600px) : 140px;
         close => {
             MediaState.close-player();
         }
         VerticalLayout {
-            padding: 6px;
+            padding: 8px;
             spacing: 6px;
-            if MediaState.player-has-video: Rectangle {
+            if MediaState.player-has-video: VideoSurface {
                 vertical-stretch: 1;
-                background: #000000;
-                if MediaState.player-has-frame: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: MediaState.player-frame;
-                    image-fit: contain;
-                }
-                if MediaState.player-loading: Text {
-                    text: "Opening...";
-                    color: Theme.text-muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea {
-                    clicked => {
-                        MediaState.play-pause();
-                    }
+                has-frame: MediaState.player-has-frame;
+                frame: MediaState.player-frame;
+                loading: MediaState.player-loading;
+                loading-text: "Opening...";
+                clicked => {
+                    MediaState.play-pause();
                 }
             }
-            if MediaState.player-error != "": Text {
+            if MediaState.player-error != "": Banner {
                 text: MediaState.player-error;
-                color: Theme.text-danger;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
+                tone: Theme.text-danger;
+                closable: false;
             }
-            TransportBar {
+            MediaTransportBar {
                 enabled: !MediaState.player-loading;
                 playing: MediaState.player-playing;
                 position: MediaState.player-position;
                 duration: MediaState.player-duration;
-                time: MediaState.player-time;
+                time-text: MediaState.player-time;
                 volume: MediaState.player-volume;
                 play-pause => {
                     MediaState.play-pause();
@@ -533,7 +67,7 @@ export component PlayerDialog inherits ModalBackdrop {
                 seek(v) => {
                     MediaState.seek(v);
                 }
-                volume-changed(v) => {
+                set-volume(v) => {
                     MediaState.player-volume = v;
                     MediaState.set-volume(v);
                 }
@@ -543,6 +77,7 @@ export component PlayerDialog inherits ModalBackdrop {
                 AeroButton {
                     compact: true;
                     text: "Watch together with the channel";
+                    tip: "Start a synchronized watch party for everyone in your voice channel";
                     clicked => {
                         MediaState.party-from-player();
                     }

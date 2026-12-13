@@ -112,6 +112,7 @@ impl App {
     pub fn error(&self, msg: impl Into<String>) {
         let msg = msg.into();
         tracing::debug!("UI error: {msg}");
+        self.ctrl.play_cue_now(mumina_client_core::SoundCue::Fail);
         self.store().set_error_text(msg.into());
     }
 
@@ -165,6 +166,7 @@ impl App {
 pub fn install(app: &Rc<App>) {
     app.store()
         .set_messages(slint::ModelRc::from(Rc::clone(&app.chat_rows)));
+    crate::sound::wire(app, &app.ui.global::<crate::UiSound>());
     crate::window::install(app);
     crate::intents::install(app);
     crate::share::install(app);

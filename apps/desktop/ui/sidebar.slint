@@ -1,7 +1,7 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, Muted, WindowTitleBar } from "widgets.slint";
+import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
@@ -38,6 +38,9 @@ component ChannelRowView inherits Rectangle {
     ta := TipArea {
         tip: (root.data.description != "" ? root.data.description + "\n" : "") + "Click for chat · Double-click to join voice · Right-click for options";
         clicked => {
+            if !root.data.selected {
+                UiSound.play(6);
+            }
             Store.select-channel(root.data.channel-id);
         }
         double-clicked => {
@@ -80,12 +83,12 @@ component ChannelRowView inherits Rectangle {
         }
         if root.data.party != "": Tag {
             text: "PARTY";
-            tone: #c58cff;
+            tone: Theme.accent-party;
             tip: "Watch party: " + root.data.party + "\nJoin the channel to watch along";
         }
         if root.data.game: Tag {
             text: "GAME";
-            tone: #ffb35c;
+            tone: Theme.accent-live;
             tip: "A Draw & Guess game is open in this channel";
         }
         if root.data.unread > 0: VerticalLayout {
@@ -94,11 +97,11 @@ component ChannelRowView inherits Rectangle {
                 width: max(16px, unread-text.preferred-width + 8px);
                 height: 15px;
                 border-radius: 7.5px;
-                background: #2f74c0;
+                background: Theme.accent-unread;
                 unread-text := Text {
                     text: root.data.unread;
-                    color: #ffffff;
-                    font-size: 9px;
+                    color: Theme.text-bright;
+                    font-size: Theme.font-size-micro;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -111,7 +114,6 @@ component ChannelRowView inherits Rectangle {
                 compact: true;
                 text: "Join";
                 tip: "Join voice in #" + root.data.name;
-                height: 18px;
                 clicked => {
                     Store.join-channel(root.data.channel-id);
                 }
@@ -163,7 +165,7 @@ component PeerRowView inherits Rectangle {
         }
         if root.data.is-bot: Tag {
             text: "BOT";
-            tone: #6fc3ff;
+            tone: Theme.accent-bot;
             tip: "Automated bot account";
         }
         if root.data.is-admin: Tag {
@@ -242,6 +244,7 @@ export component Sidebar inherits Rectangle {
                         mouse-cursor: Store.connected ? default : pointer;
                         clicked => {
                             if !Store.connected {
+                                UiSound.play(1);
                                 Store.open-connect();
                             }
                         }
@@ -311,7 +314,9 @@ export component Sidebar inherits Rectangle {
                 }
                 TipArea {
                     tip: "Your microphone is routed locally through DPDFNet for testing. Click to open Audio Settings.";
+                    mouse-cursor: pointer;
                     clicked => {
+                        UiSound.play(1);
                         Store.open-settings("audio");
                     }
                 }
@@ -411,14 +416,16 @@ export component Sidebar inherits Rectangle {
                             text: Store.voice-mode-text;
                             color: Theme.text-secondary;
                             font-family: Theme.font-mono;
-                            font-size: 10px;
+                            font-size: Theme.font-size-caption;
                             vertical-alignment: center;
                             horizontal-alignment: center;
                         }
                         mode-ta := TipArea {
                             tip: Store.voice-mode-tip;
                             enabled: Store.ready;
+                            mouse-cursor: Store.ready ? pointer : default;
                             clicked => {
+                                UiSound.play(1);
                                 Store.open-settings("audio");
                             }
                         }
@@ -450,6 +457,7 @@ export component Sidebar inherits Rectangle {
                         danger: true;
                         active: Store.self-muted;
                         enabled: Store.connected;
+                        sound: 0;
                         tip: !Store.connected ? "Connect to a server to mute or unmute your microphone" : Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
                         clicked => {
                             Store.toggle-mute();
@@ -462,6 +470,7 @@ export component Sidebar inherits Rectangle {
                         danger: true;
                         active: Store.self-deafened;
                         enabled: Store.connected;
+                        sound: 0;
                         tip: !Store.connected ? "Connect to a server to deafen audio" : Store.self-deafened ? "Undeafen and restore incoming voice audio" : "Deafen (silence all incoming voice and mute your microphone)";
                         clicked => {
                             Store.toggle-deafen();
@@ -495,6 +504,7 @@ export component Sidebar inherits Rectangle {
                         horizontal-stretch: 1;
                         text: "Leave Voice";
                         icon: @image-url("icons/phone-off.svg");
+                        sound: 0;
                         tip: "Leave the voice channel (you stay connected for chat)";
                         clicked => {
                             Store.leave-voice();

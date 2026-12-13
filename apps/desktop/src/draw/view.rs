@@ -330,29 +330,37 @@ impl DrawUi {
             ds.set_focus_guess(ds.get_focus_guess().wrapping_add(1));
         }
         drop(l);
-        self.tick();
+        self.tick(None);
     }
 
-    /// Countdown text and bar.
-    pub(super) fn tick(&self) {
+    /// Countdown text and bar (and 5-second urgent countdown sound cue).
+    pub(super) fn tick(&self, ctrl: Option<&mumina_client_core::ClientController>) {
         let ds = self.state();
-        let l = self.local.borrow();
+        let mut l = self.local.borrow_mut();
         let remaining = l.state.as_ref().and_then(|s| match &s.phase {
             DrawGamePhase::Choosing { remaining_ms, .. }
             | DrawGamePhase::Drawing { remaining_ms, .. }
             | DrawGamePhase::Reveal { remaining_ms, .. } => Some(*remaining_ms),
             _ => None,
         });
-        let drawing = l
-            .state
-            .as_ref()
-            .is_some_and(|s| matches!(s.phase, DrawGamePhase::Drawing { .. }));
+        let drawing_turn = l.state.as_ref().and_then(|s| {
+            matches!(s.phase, DrawGamePhase::Drawing { .. }).then_some((s.game_id, s.turn_id))
+        });
+        let drawing = drawing_turn.is_some();
         match remaining {
             Some(ms) => {
                 let elapsed = u32::try_from(l.state_at.elapsed().as_millis()).unwrap_or(u32::MAX);
                 let left = ms.saturating_sub(elapsed);
                 ds.set_timer(format_seconds(left).into());
                 ds.set_timer_low(drawing && left <= DRAW_LOW_TIME_MS);
+                if let (Some(ctrl), Some(turn)) = (ctrl, drawing_turn)
+                    && left > 0
+                    && left <= mumina_client_core::draw_game::DRAW_CRITICAL_TIME_MS
+                    && l.warned_critical_turn != Some(turn)
+                {
+                    l.warned_critical_turn = Some(turn);
+                    ctrl.play_cue_now(mumina_client_core::SoundCue::DrawTimeCritical);
+                }
                 #[allow(clippy::cast_precision_loss)] // Display only.
                 let frac = if l.phase_total_ms > 0 {
                     left as f32 / l.phase_total_ms as f32

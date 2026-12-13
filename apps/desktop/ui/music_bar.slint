@@ -2,17 +2,17 @@
 // the Music window; the small buttons control the bot directly.
 
 import { Theme } from "theme.slint";
-import { FlatIconButton, Gloss, TipArea } from "widgets.slint";
+import { FlatIconButton, Gloss, ProgressBar, TipArea, UiSound } from "widgets.slint";
 import { MusicBar } from "music_state.slint";
 
 /// Cover art, or a music note on a dark tile when there is none.
 export component CoverArt inherits Rectangle {
     in property <image> source;
     in property <bool> has-art;
-    border-radius: 3px;
+    border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: Theme.border-subtle;
-    background: #0c0c0c;
+    background: Theme.panel;
     clip: true;
     if root.has-art: Image {
         width: parent.width;
@@ -42,6 +42,7 @@ export component NowPlayingBar inherits Rectangle {
         mouse-cursor: pointer;
         tip: MusicBar.bot-name + " — click to open the music player (queue, history, saved songs and playlists)";
         clicked => {
+            UiSound.play(1);
             MusicBar.open();
         }
     }
@@ -121,17 +122,13 @@ export component NowPlayingBar inherits Rectangle {
         }
     }
     // Progress line along the bottom edge.
-    Rectangle {
+    ProgressBar {
         x: 1px;
         y: parent.height - 3px;
         width: parent.width - 2px;
         height: 2px;
-        background: #ffffff14;
-        Rectangle {
-            x: 0;
-            width: parent.width * clamp(MusicBar.progress, 0, 1);
-            height: parent.height;
-            background: MusicBar.status == 2 ? Theme.btn-primary : Theme.text-muted;
-        }
+        progress: MusicBar.progress;
+        fill: MusicBar.status == 2 ? Theme.btn-primary : Theme.text-muted;
+        track: Theme.track-subtle;
     }
 }

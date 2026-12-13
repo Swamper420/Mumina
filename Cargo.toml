@@ -11,10 +11,11 @@ members = [
     "crates/mumina-bot",
     "crates/mumina-update",
     "apps/desktop",
+    "apps/desktop/ui",
 ]
 
 [workspace.package]
-version = "6.12.0"
+version = "6.13.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -49,7 +50,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Crypto & TLS
 argon2 = "0.5"
-blake3 = "1"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 hex = "0.4"
@@ -94,3 +94,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Slint regenerates one large Rust module. Cache the compiled library across desktop
+# edits without retaining gigabytes of compiler state for generated code.
+[profile.dev.package.mumina-desktop-ui]
+debug = false
+incremental = false

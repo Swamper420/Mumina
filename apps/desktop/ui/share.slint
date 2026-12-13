@@ -171,9 +171,6 @@ component ShareView inherits Rectangle {
                     moved(v) => {
                         Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
                     }
-                    released(v) => {
-                        Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
-                    }
                 }
                 if !root.tile.local && root.tile.has-audio: Text {
                     width: 38px;

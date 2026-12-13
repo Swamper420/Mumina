@@ -1,0 +1,331 @@
+// Dark Aero widget kit, part 6: shared media transport bar, video surface and image lightbox.
+
+import { Theme } from "theme.slint";
+import { AeroButton, FlatIconButton, Icon } from "widgets_base.slint";
+import { AeroSlider } from "widgets_input.slint";
+import { ModalBackdrop } from "widgets_layout.slint";
+
+/// Shared audio/video transport bar: play/pause, seek slider, clock readout and volume slider.
+export component MediaTransportBar inherits HorizontalLayout {
+    in property <bool> playing;
+    in property <bool> enabled: true;
+    in property <bool> show-shortcuts: true;
+    in-out property <float> position;
+    in property <float> duration;
+    in property <string> time-text;
+    in-out property <float> volume: 100;
+    callback play-pause();
+    callback seek(float);
+    callback set-volume(float);
+
+    spacing: 6px;
+    AeroButton {
+        compact: true;
+        enabled: root.enabled;
+        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        tip: (root.playing ? "Pause" : "Play") + (root.show-shortcuts ? " (Space)" : "");
+        clicked => {
+            root.play-pause();
+        }
+    }
+    AeroSlider {
+        enabled: root.enabled && root.duration > 0;
+        value <=> root.position;
+        minimum: 0;
+        maximum: max(1, root.duration);
+        step: 250;
+        tip: "Seek" + (root.show-shortcuts ? " (Left / Right arrows for ±5s)" : "");
+        released(v) => {
+            root.seek(v);
+        }
+    }
+    Text {
+        text: root.time-text;
+        color: Theme.text-secondary;
+        font-family: Theme.font-mono;
+        font-size: Theme.font-size-caption;
+        vertical-alignment: center;
+    }
+    Icon {
+        source: @image-url("icons/speaker.svg");
+        size: 13px;
+        tone: Theme.text-secondary;
+    }
+    AeroSlider {
+        width: 72px;
+        horizontal-stretch: 0;
+        value <=> root.volume;
+        minimum: 0;
+        maximum: 100;
+        step: 5;
+        tip: "Playback volume";
+        moved(v) => {
+            root.set-volume(v);
+        }
+    }
+}
+
+/// Black video viewport with optional loading indicator and click-to-toggle handler.
+export component VideoSurface inherits Rectangle {
+    in property <bool> has-frame;
+    in property <image> frame;
+    in property <bool> loading;
+    in property <string> loading-text: "Opening...";
+    in property <string> placeholder;
+    in property <bool> clickable: true;
+    callback clicked();
+
+    background: Theme.surface-media;
+    clip: true;
+    if root.has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.frame;
+        image-fit: contain;
+    }
+    if root.loading: Text {
+        text: root.loading-text;
+        color: Theme.text-muted;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !root.loading && !root.has-frame && root.placeholder != "": Text {
+        text: root.placeholder;
+        color: Theme.text-muted;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.clickable: TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// Full-window zoomable/pannable image lightbox with optional prev/next and jump-to-message actions.
+export component ImageViewerOverlay inherits ModalBackdrop {
+    in property <string> current-id;
+    in property <string> name;
+    in property <string> status-text;
+    in property <bool> loading;
+    in property <string> error;
+    in property <image> image;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    in property <bool> can-jump;
+    callback prev();
+    callback next();
+    callback jump();
+    callback save();
+    callback close();
+
+    property <float> zoom: 1.0;
+    property <length> pan-x: 0px;
+    property <length> pan-y: 0px;
+    property <length> area-x: 16px;
+    property <length> area-y: 44px;
+    property <length> area-w: max(1px, root.width - 32px);
+    property <length> area-h: max(1px, root.height - 84px);
+    property <float> fit: root.image.width > 0 && root.image.height > 0
+        ? min(1.0, min(root.area-w / (root.image.width * 1px), root.area-h / (root.image.height * 1px)))
+        : 1.0;
+    property <float> max-zoom: max(8.0, 4.0 / max(0.05, root.fit));
+    property <float> scale: root.fit * root.zoom;
+    property <length> img-w: root.image.width * 1px * root.scale;
+    property <length> img-h: root.image.height * 1px * root.scale;
+
+    changed current-id => {
+        root.reset-view();
+    }
+
+    function reset-view() {
+        root.zoom = 1.0;
+        root.pan-x = 0px;
+        root.pan-y = 0px;
+    }
+
+    function set-zoom(next: float, ax: length, ay: length) {
+        let clamped = clamp(next, 1.0, root.max-zoom);
+        let ratio = clamped / max(0.001, root.zoom);
+        let cx = root.area-x + root.area-w / 2;
+        let cy = root.area-y + root.area-h / 2;
+        let nx = ax - cx - (ax - cx - root.pan-x) * ratio;
+        let ny = ay - cy - (ay - cy - root.pan-y) * ratio;
+        root.zoom = clamped;
+        let mx = max(0px, (root.image.width * 1px * root.fit * clamped - root.area-w) / 2);
+        let my = max(0px, (root.image.height * 1px * root.fit * clamped - root.area-h) / 2);
+        root.pan-x = clamp(nx, -mx, mx);
+        root.pan-y = clamp(ny, -my, my);
+    }
+
+    function pan(nx: length, ny: length) {
+        let mx = max(0px, (root.img-w - root.area-w) / 2);
+        let my = max(0px, (root.img-h - root.area-h) / 2);
+        root.pan-x = clamp(nx, -mx, mx);
+        root.pan-y = clamp(ny, -my, my);
+    }
+
+    background: Theme.backdrop-deep;
+    dismiss => {
+        root.close();
+    }
+
+    // Zoomable, pannable canvas behind the header.
+    TouchArea {
+        property <length> start-pan-x;
+        property <length> start-pan-y;
+        property <bool> moved-far;
+        mouse-cursor: root.zoom > 1.01 ? (self.pressed ? grabbing : grab) : default;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.start-pan-x = root.pan-x;
+                self.start-pan-y = root.pan-y;
+                self.moved-far = false;
+            }
+        }
+        moved => {
+            if self.pressed && root.zoom > 1.01 {
+                let dx = self.mouse-x - self.pressed-x;
+                let dy = self.mouse-y - self.pressed-y;
+                if abs(dx) > 3px || abs(dy) > 3px {
+                    self.moved-far = true;
+                }
+                root.pan(self.start-pan-x + dx, self.start-pan-y + dy);
+            }
+        }
+        clicked => {
+            if !self.moved-far && root.zoom <= 1.01 {
+                root.close();
+            }
+        }
+        double-clicked => {
+            if root.image.width > 0 {
+                if root.zoom > 1.01 {
+                    root.reset-view();
+                } else {
+                    root.set-zoom(max(2.0, 1.0 / max(0.05, root.fit)), self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+        scroll-event(e) => {
+            if root.image.width > 0 && e.delta-y != 0 {
+                let factor = e.delta-y > 0 ? 1.25 : 0.8;
+                root.set-zoom(root.zoom * factor, self.mouse-x, self.mouse-y);
+            }
+            accept
+        }
+    }
+
+    if root.loading: Text {
+        text: "Loading image...";
+        color: Theme.text-muted;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.text-danger;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !root.loading && root.error == "": Image {
+        x: root.area-x + (root.area-w - root.img-w) / 2 + root.pan-x;
+        y: root.area-y + (root.area-h - root.img-h) / 2 + root.pan-y;
+        width: root.img-w;
+        height: root.img-h;
+        source: root.image;
+        image-fit: fill;
+    }
+
+    // Top bar above the image so zoom can't hide the close / save controls.
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 44px;
+        background: @linear-gradient(180deg, Theme.overlay-header-top 0%, Theme.overlay-header-bottom 100%);
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            Text {
+                text: root.name;
+                color: Theme.text;
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.has-prev || root.has-next: AeroButton {
+                compact: true;
+                icon: @image-url("icons/skip-prev.svg");
+                enabled: root.has-prev;
+                tip: "Previous image (Left arrow)";
+                clicked => {
+                    root.prev();
+                }
+            }
+            if root.has-prev || root.has-next: AeroButton {
+                compact: true;
+                icon: @image-url("icons/skip-next.svg");
+                enabled: root.has-next;
+                tip: "Next image (Right arrow)";
+                clicked => {
+                    root.next();
+                }
+            }
+            if root.zoom > 1.01: AeroButton {
+                compact: true;
+                text: round(root.scale * 100) + "% · Reset";
+                tip: "Reset zoom to fit";
+                clicked => {
+                    root.reset-view();
+                }
+            }
+            if root.can-jump: AeroButton {
+                compact: true;
+                text: "Go to message";
+                tip: "Open this file's chat message";
+                clicked => {
+                    root.jump();
+                }
+            }
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/download.svg");
+                text: "Save";
+                tip: "Save this image to your computer";
+                clicked => {
+                    root.save();
+                }
+            }
+            FlatIconButton {
+                icon: @image-url("icons/close.svg");
+                close-style: true;
+                tip: "Close (Esc)";
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+    }
+
+    Text {
+        y: parent.height - 28px;
+        width: parent.width;
+        text: root.status-text != "" ? root.status-text
+            : (root.zoom > 1.01 ? "Drag to pan · Scroll to zoom · Double-click to reset"
+            : "Scroll or double-click to zoom · Click outside or press Esc to close");
+        color: Theme.text-muted;
+        font-size: Theme.font-size-caption;
+        horizontal-alignment: center;
+    }
+}

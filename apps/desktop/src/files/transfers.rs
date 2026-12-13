@@ -262,19 +262,10 @@ pub fn command(app: &Rc<App>, ui: &Rc<FilesUi>, id: i32, action: &str) {
                         } else {
                             &path
                         };
-                        let command = if cfg!(windows) {
-                            "explorer"
-                        } else {
-                            "xdg-open"
-                        };
-                        std::process::Command::new(command)
-                            .arg(target)
-                            .spawn()
-                            .map(|_| ())
+                        crate::ui_util::open_path_in_os(target)
                     })
                     .await
                     .map_err(|e| e.to_string())?
-                    .map_err(|e| e.to_string())
                 });
             }
             _ => {}

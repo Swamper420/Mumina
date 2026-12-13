@@ -69,6 +69,15 @@ fn thumb_id(bot: u16, px: u16, key: &str) -> String {
     format!("{bot}|{px}|{key}")
 }
 
+pub(super) fn parse_thumb_id(id: &str) -> Option<(u16, u16, &str)> {
+    let mut parts = id.splitn(3, '|');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?,
+    ))
+}
+
 pub fn install(app: &Rc<App>) {
     let bar = app.ui.global::<MusicBar>();
     let a = Rc::downgrade(app);
@@ -335,12 +344,7 @@ fn pump_thumbs(app: &Rc<App>) {
         let Some(id) = app.music.local.borrow_mut().thumbs.next() else {
             return;
         };
-        let mut parts = id.splitn(3, '|');
-        let (Some(bot), Some(px), Some(key)) = (
-            parts.next().and_then(|b| b.parse::<u16>().ok()),
-            parts.next().and_then(|p| p.parse::<u16>().ok()),
-            parts.next(),
-        ) else {
+        let Some((bot, px, key)) = parse_thumb_id(&id) else {
             app.music.local.borrow_mut().thumbs.done(&id, None);
             continue;
         };

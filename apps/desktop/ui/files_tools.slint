@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { FilesState } from "files_state.slint";
-import { AeroButton, ListView, TipArea } from "widgets.slint";
+import { AeroButton, ContextMenuItem, ContextMenuLayerBase, ListView, ProgressBar, Separator, Splitter } from "widgets.slint";
 
 export component Transfers inherits Rectangle {
     background: Theme.glass-sidebar;
@@ -26,22 +26,20 @@ export component Transfers inherits Rectangle {
                     font-size: Theme.font-size-small;
                     overflow: elide;
                 }
-                Rectangle {
-                    height: 3px;
-                    background: Theme.panel;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * job.progress;
-                        background: job.failed ? Theme.text-danger : Theme.text-accent;
-                    }
+                ProgressBar {
+                    progress: job.progress;
+                    fill: job.failed ? Theme.text-danger : Theme.text-accent;
+                    track: Theme.panel;
                 }
             }
             if job.active: AeroButton {
                 text: job.paused ? "Resume" : "Pause";
+                tip: job.paused ? "Resume this transfer" : "Pause this transfer";
                 clicked => { FilesState.transfer-command(job.key, "pause"); }
             }
             if job.active || job.waiting: AeroButton {
                 text: "Cancel";
+                tip: "Cancel this transfer";
                 clicked => { FilesState.transfer-command(job.key, "cancel"); }
             }
             if job.failed: AeroButton {
@@ -56,76 +54,61 @@ export component Transfers inherits Rectangle {
             }
             if job.saved: AeroButton {
                 text: "Show in folder";
+                tip: "Open the folder containing this downloaded file";
                 clicked => { FilesState.transfer-command(job.key, "folder"); }
             }
         }
     }
 }
 
-export component FileMenu inherits Rectangle {
-    TouchArea { pointer-event(e) => { if e.kind == PointerEventKind.down { FilesState.menu = false; } } }
-    Rectangle {
-        width: 184px;
-        height: choices.preferred-height;
-        x: clamp(FilesState.menu-x - root.absolute-position.x, 0px, root.width - self.width);
-        y: clamp(FilesState.menu-y - root.absolute-position.y, 0px, root.height - self.height);
-        background: Theme.panel;
-        border-width: 1px;
-        border-color: Theme.border-dark;
-        choices := VerticalLayout {
-            padding: 5px;
-            spacing: 3px;
-            if FilesState.selection-count == 1 && FilesState.sel.kind <= 3: AeroButton {
-                text: "Preview";
-                clicked => { FilesState.menu = false; FilesState.open(FilesState.selected-id); }
-            }
-            AeroButton {
-                text: "Download selected";
-                clicked => { FilesState.menu = false; FilesState.save-selection(); }
-            }
-            if FilesState.selection-count == 1: AeroButton {
-                text: "Copy filename";
-                clicked => { FilesState.menu = false; FilesState.copy-text(FilesState.sel.name); }
-            }
-            if FilesState.selection-count == 1 && FilesState.sel.in-chat: AeroButton {
-                text: "Go to message";
-                clicked => { FilesState.menu = false; FilesState.go-to-message(FilesState.selected-id); }
-            }
-            if FilesState.selection-count == 1 && FilesState.removable: AeroButton {
-                text: "Rename";
-                clicked => { FilesState.menu = false; FilesState.rename-start(); }
-            }
-            if FilesState.removable: AeroButton {
-                text: "Remove from library";
-                clicked => { FilesState.menu = false; FilesState.remove-ask(); }
-            }
-        }
+export component FileMenu inherits ContextMenuLayerBase {
+    anchor-x: FilesState.menu-x - root.absolute-position.x;
+    anchor-y: FilesState.menu-y - root.absolute-position.y;
+    menu-width: 184px;
+    dismiss => {
+        FilesState.menu = false;
+    }
+    if FilesState.selection-count == 1 && FilesState.sel.kind <= 3: ContextMenuItem {
+        text: "Preview";
+        clicked => { FilesState.menu = false; FilesState.open(FilesState.selected-id); }
+    }
+    ContextMenuItem {
+        text: "Download selected";
+        clicked => { FilesState.menu = false; FilesState.save-selection(); }
+    }
+    if FilesState.selection-count == 1: ContextMenuItem {
+        text: "Copy filename";
+        clicked => { FilesState.menu = false; FilesState.copy-text(FilesState.sel.name); }
+    }
+    if FilesState.selection-count == 1 && FilesState.sel.in-chat: ContextMenuItem {
+        text: "Go to message";
+        clicked => { FilesState.menu = false; FilesState.go-to-message(FilesState.selected-id); }
+    }
+    if FilesState.selection-count == 1 && FilesState.removable: Separator { }
+    if FilesState.selection-count == 1 && FilesState.removable: ContextMenuItem {
+        text: "Rename";
+        clicked => { FilesState.menu = false; FilesState.rename-start(); }
+    }
+    if FilesState.removable: ContextMenuItem {
+        text: "Remove from library";
+        danger: true;
+        clicked => { FilesState.menu = false; FilesState.remove-ask(); }
     }
 }
 
-export component Grip inherits TouchArea {
+export component Grip inherits Splitter {
     in-out property <int> value;
     in property <int> low;
     in property <int> high;
     in property <bool> reverse;
-    property <length> origin;
     property <int> start;
-    width: 6px;
-    mouse-cursor: col-resize;
-    pointer-event(e) => {
-        if e.kind == PointerEventKind.down {
-            root.origin = self.absolute-position.x + self.mouse-x;
-            root.start = self.value;
-        }
-        if e.kind == PointerEventKind.up { FilesState.preferences(); }
+    started => {
+        root.start = root.value;
     }
-    moved => {
-        if self.pressed {
-            root.value = clamp(root.start + round((self.absolute-position.x + self.mouse-x - root.origin) / 1px) * (root.reverse ? -1 : 1), root.low, root.high);
-        }
+    dragged(dx) => {
+        root.value = clamp(root.start + round(dx / 1px) * (root.reverse ? -1 : 1), root.low, root.high);
     }
-    Rectangle {
-        width: 1px;
-        background: root.has-hover ? Theme.text-accent : Theme.border-subtle;
+    released => {
+        FilesState.preferences();
     }
 }

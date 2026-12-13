@@ -11,16 +11,16 @@ component ScrollBar inherits Rectangle {
     property <length> track: root.height - 2px;
     property <length> thumb-h: root.maximum <= 0px ? 0px : max(18px, root.track * root.page-size / (root.maximum + root.page-size));
     width: 10px;
-    background: #0a0a0a;
+    background: Theme.scrollbar-track;
     border-width: 1px;
-    border-color: #000000;
+    border-color: Theme.border-black;
     thumb := Rectangle {
         x: 2px;
         width: parent.width - 4px;
         height: root.thumb-h;
         y: 1px + (root.track - root.thumb-h) * (root.maximum <= 0px ? 0 : (-root.value / root.maximum));
-        border-radius: 3px;
-        background: ta.pressed ? #6a6a6a : ta.has-hover ? #555555 : #3c3c3c;
+        border-radius: Theme.radius-sm;
+        background: ta.pressed ? Theme.scrollbar-thumb-pressed : ta.has-hover ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
     }
     ta := TouchArea {
         property <length> press-y;
@@ -160,7 +160,129 @@ export component Meter inherits Rectangle {
         x: (parent.width - 2px) * clamp(root.marker, 0, 1);
         width: 2px;
         height: parent.height;
-        background: #f0ad28;
+        background: Theme.led-warn;
+    }
+}
+
+/// Thin horizontal progress / countdown bar.
+export component ProgressBar inherits Rectangle {
+    in property <float> progress; // 0..1
+    in property <brush> fill: Theme.text-accent;
+    in property <brush> track: Theme.track-subtle;
+    height: 3px;
+    border-radius: self.height / 2;
+    background: root.track;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.progress, 0, 1);
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.fill;
+    }
+}
+
+/// Dark Aero toolbar strip with top inner highlight.
+export component ToolBar inherits Rectangle {
+    in property <length> pad-x: 8px;
+    in property <length> gap: 6px;
+    height: Theme.toolbar-height;
+    background: Theme.toolbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: 1px;
+        background: Theme.inner-highlight;
+    }
+    HorizontalLayout {
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        spacing: root.gap;
+        @children
+    }
+}
+
+/// Dark Aero bottom status bar strip.
+export component StatusBar inherits Rectangle {
+    in property <length> pad-x: 8px;
+    in property <length> gap: 8px;
+    height: Theme.statusbar-height;
+    background: Theme.statusbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    HorizontalLayout {
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        spacing: root.gap;
+        @children
+    }
+}
+
+/// Recessed glass card with Dark Aero 1px subtle border + 1px inner highlight.
+export component GlassCard inherits Rectangle {
+    background: Theme.glass-card;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.inner-highlight;
+    }
+    @children
+}
+
+/// Vertical drag-resize splitter with hover highlight and optional double-click reset.
+export component Splitter inherits Rectangle {
+    in property <string> tip: "Drag to resize";
+    callback started();
+    callback dragged(length);
+    callback reset();
+    callback released();
+    width: 5px;
+    background: ta.pressed || ta.has-hover ? Theme.splitter-hover : Theme.splitter-idle;
+    ta := TipArea {
+        property <length> press-x;
+        tip: root.tip;
+        mouse-cursor: col-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                self.press-x = self.absolute-position.x + self.mouse-x;
+                root.started();
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.released();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dragged(self.absolute-position.x + self.mouse-x - self.press-x);
+            }
+        }
+        double-clicked => {
+            root.reset();
+        }
+    }
+}
+
+/// Centred muted empty-state message inside a list or pane.
+export component EmptyState inherits Rectangle {
+    in property <string> text;
+    Text {
+        width: min(parent.width - 32px, 360px);
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
     }
 }
 
@@ -186,13 +308,21 @@ export component ModalBackdrop inherits Rectangle {
 export component DialogFrame inherits Rectangle {
     in property <string> title;
     in property <image> icon;
+    in property <color> icon-color: Theme.text;
+    in property <bool> show-close: true;
+    in property <string> close-tip: "Close";
+    in property <image> action-icon;
+    in property <string> action-tip;
+    in property <bool> draggable;
+    callback action-clicked();
+    callback dragged(length, length);
     callback close();
     background: Theme.glass-dialog;
     border-width: 1px;
-    border-color: #000000;
-    border-radius: 5px;
+    border-color: Theme.border-black;
+    border-radius: Theme.radius-lg;
     drop-shadow-blur: 18px;
-    drop-shadow-color: #000000e0;
+    drop-shadow-color: Theme.dialog-shadow;
     // Swallow clicks so they don't reach the backdrop.
     TouchArea { }
     Rectangle {
@@ -200,7 +330,7 @@ export component DialogFrame inherits Rectangle {
         y: 1px;
         width: parent.width - 2px;
         height: parent.height - 2px;
-        border-radius: 4px;
+        border-radius: Theme.radius-md;
         border-width: 1px;
         border-color: Theme.inner-highlight;
     }
@@ -209,7 +339,16 @@ export component DialogFrame inherits Rectangle {
         Rectangle {
             height: 28px;
             background: Theme.dialog-title;
-            border-radius: 4px;
+            border-top-left-radius: Theme.radius-md;
+            border-top-right-radius: Theme.radius-md;
+            if root.draggable: TouchArea {
+                mouse-cursor: move;
+                moved => {
+                    if self.pressed {
+                        root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                    }
+                }
+            }
             HorizontalLayout {
                 padding-left: 8px;
                 spacing: 6px;
@@ -219,7 +358,7 @@ export component DialogFrame inherits Rectangle {
                         source: root.icon;
                         width: 13px;
                         height: 13px;
-                        colorize: Theme.text;
+                        colorize: root.icon-color;
                     }
                 }
                 Text {
@@ -231,10 +370,18 @@ export component DialogFrame inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                FlatIconButton {
+                if root.action-icon.width > 0: FlatIconButton {
+                    icon: root.action-icon;
+                    tip: root.action-tip;
+                    height: 26px;
+                    clicked => {
+                        root.action-clicked();
+                    }
+                }
+                if root.show-close: FlatIconButton {
                     icon: @image-url("icons/close.svg");
                     close-style: true;
-                    tip: "Close";
+                    tip: root.close-tip;
                     height: 26px;
                     clicked => {
                         root.close();
@@ -250,8 +397,8 @@ export component GroupBox inherits Rectangle {
     in property <string> title;
     border-width: 1px;
     border-color: Theme.border-subtle;
-    border-radius: 3px;
-    background: #ffffff05;
+    border-radius: Theme.radius-sm;
+    background: Theme.zebra-row;
     VerticalLayout {
         padding: 8px;
         spacing: 6px;
@@ -296,6 +443,7 @@ export component Banner inherits Rectangle {
     in property <bool> closable: true;
     callback close();
     min-height: 24px;
+    border-radius: Theme.radius-xs;
     background: root.tone.with-alpha(0.12);
     border-width: 1px;
     border-color: root.tone.with-alpha(0.5);

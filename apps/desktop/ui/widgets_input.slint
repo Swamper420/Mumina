@@ -1,7 +1,7 @@
 // Dark Aero widget kit, part 3: check boxes, text inputs, sliders and combo boxes.
 
 import { Theme } from "theme.slint";
-import { Gloss, TipArea } from "widgets_base.slint";
+import { Gloss, TipArea, UiSound } from "widgets_base.slint";
 import { ScrollView } from "widgets_layout.slint";
 
 export component AeroCheckBox inherits Rectangle {
@@ -21,9 +21,12 @@ export component AeroCheckBox inherits Rectangle {
                 width: 13px;
                 height: 13px;
                 border-width: 1px;
-                border-radius: 2px;
-                border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
-                background: Theme.input;
+                border-radius: Theme.radius-xs;
+                border-color: !root.enabled ? Theme.border-subtle
+                    : ta.pressed ? Theme.border-pressed
+                    : ta.has-hover ? Theme.border-accent
+                    : Theme.border-control;
+                background: root.enabled ? Theme.input : Theme.panel;
                 if root.checked: Path {
                     width: 9px;
                     height: 9px;
@@ -49,6 +52,7 @@ export component AeroCheckBox inherits Rectangle {
         clicked => {
             if root.enabled {
                 root.checked = !root.checked;
+                UiSound.play(root.checked ? 4 : 5);
                 root.toggled(root.checked);
             }
         }
@@ -121,8 +125,8 @@ export component AeroLineEdit inherits Rectangle {
             color: root.enabled ? Theme.text : Theme.text-muted;
             font-size: Theme.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
-            selection-background-color: #2f5f8f;
-            selection-foreground-color: #ffffff;
+            selection-background-color: Theme.text-selection-bg;
+            selection-foreground-color: Theme.text-selection-fg;
             input-type: root.password ? InputType.password : InputType.text;
             cursor-position-changed(pos) => {
                 if pos.x + self.computed-x < 0px {
@@ -149,10 +153,19 @@ export component AeroTextArea inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <bool> enabled <=> input.enabled;
+    in property <bool> read-only <=> input.read-only;
+    in property <bool> mono;
+    in property <bool> invalid;
+    in property <string> tip;
     in property <length> max-h: 96px;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
+    callback focus-changed(bool);
     callback key-pressed(KeyEvent) -> EventResult;
+
+    changed has-focus => {
+        root.focus-changed(self.has-focus);
+    }
 
     public function focus-input() {
         input.focus();
@@ -164,12 +177,13 @@ export component AeroTextArea inherits Rectangle {
     horizontal-stretch: 1;
     height: min(root.max-h, max(24px, input.preferred-height + 8px));
     border-width: 1px;
-    border-radius: 2px;
-    border-color: input.has-focus ? Theme.border-accent : Theme.border-inset;
+    border-radius: Theme.radius-xs;
+    border-color: root.invalid ? Theme.led-danger : input.has-focus ? Theme.border-accent : Theme.border-inset;
     background: root.enabled ? Theme.input : Theme.panel;
     forward-focus: input;
 
-    TouchArea {
+    TipArea {
+        tip: root.tip;
         mouse-cursor: MouseCursor.text;
         clicked => {
             input.focus();
@@ -196,6 +210,7 @@ export component AeroTextArea inherits Rectangle {
             text: root.text == "" ? root.placeholder : "";
             color: Theme.text-muted;
             font-size: Theme.font-size;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
         }
         input := TextInput {
             property <length> scroll: 0px;
@@ -204,10 +219,11 @@ export component AeroTextArea inherits Rectangle {
             height: max(parent.height, self.preferred-height);
             wrap: word-wrap;
             single-line: false;
-            color: Theme.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
             font-size: Theme.font-size;
-            selection-background-color: #2f5f8f;
-            selection-foreground-color: #ffffff;
+            font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            selection-background-color: Theme.text-selection-bg;
+            selection-foreground-color: Theme.text-selection-fg;
             cursor-position-changed(pos) => {
                 if pos.y + self.scroll < 0px {
                     self.scroll = -pos.y;
@@ -267,7 +283,7 @@ export component AeroSlider inherits Rectangle {
             width: parent.width * root.ratio;
             height: parent.height;
             border-radius: 2px;
-            background: root.enabled ? #3f78ac : #3a3a3a;
+            background: root.enabled ? Theme.slider-fill : Theme.slider-fill-disabled;
         }
     }
     Rectangle {
@@ -275,10 +291,13 @@ export component AeroSlider inherits Rectangle {
         y: 1px;
         width: 10px;
         height: root.height - 2px;
-        border-radius: 2px;
+        border-radius: Theme.radius-xs;
         border-width: 1px;
         border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
-        background: root.enabled ? (ta.pressed ? Theme.btn-active : Theme.btn-primary) : Theme.btn-disabled;
+        background: !root.enabled ? Theme.btn-disabled
+            : ta.pressed ? Theme.btn-active
+            : ta.has-hover ? Theme.btn-hover
+            : Theme.btn-primary;
         Gloss {
             radius: 2px;
         }
@@ -334,18 +353,24 @@ export component AeroComboBox inherits Rectangle {
     callback selected(int);
 
     min-width: 80px;
-    height: 22px;
+    height: Theme.control-height;
     horizontal-stretch: 1;
     border-width: 1px;
-    border-radius: 2px;
-    border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
-    background: root.enabled ? (ta.has-hover ? Theme.btn-hover : Theme.btn) : Theme.btn-disabled;
-    drop-shadow-offset-y: 1px;
+    border-radius: Theme.radius-xs;
+    border-color: !root.enabled ? Theme.border-subtle
+        : ta.pressed ? Theme.border-pressed
+        : ta.has-hover ? Theme.border-accent
+        : Theme.border-control;
+    background: !root.enabled ? Theme.btn-disabled
+        : ta.pressed ? Theme.btn-active
+        : ta.has-hover ? Theme.btn-hover
+        : Theme.btn;
+    drop-shadow-offset-y: root.enabled && !ta.pressed ? 1px : 0px;
     drop-shadow-color: Theme.btn-shadow;
 
     Gloss {
-        radius: 2px;
-        tone: root.enabled ? Theme.gloss : Theme.gloss-soft;
+        radius: Theme.radius-xs;
+        tone: !root.enabled ? Theme.gloss-soft : ta.pressed ? Theme.gloss-pressed : Theme.gloss;
     }
 
     HorizontalLayout {
@@ -366,7 +391,7 @@ export component AeroComboBox inherits Rectangle {
                 source: @image-url("icons/chevron-down.svg");
                 width: 10px;
                 height: 10px;
-                colorize: Theme.text-secondary;
+                colorize: root.enabled ? Theme.text-secondary : Theme.text-muted;
             }
         }
     }
@@ -375,6 +400,7 @@ export component AeroComboBox inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                UiSound.play(1);
                 popup.show();
             }
         }
@@ -385,11 +411,12 @@ export component AeroComboBox inherits Rectangle {
         width: max(root.width, 140px);
         height: min(260px, root.model.length * 20px + 2px);
         Rectangle {
-            background: #161616;
+            background: Theme.popup-bg;
             border-width: 1px;
+            border-radius: Theme.radius-sm;
             border-color: Theme.border-control;
             drop-shadow-blur: 6px;
-            drop-shadow-color: #000000c0;
+            drop-shadow-color: Theme.tooltip-shadow;
             ScrollView {
                 x: 1px;
                 y: 1px;
@@ -409,7 +436,9 @@ export component AeroComboBox inherits Rectangle {
                             overflow: elide;
                         }
                         ita := TouchArea {
+                            mouse-cursor: pointer;
                             clicked => {
+                                UiSound.play(6);
                                 root.current-index = i;
                                 root.selected(i);
                             }
@@ -434,15 +463,17 @@ export component SegmentedButtons inherits Rectangle {
     in property <string> tip;
     callback selected(int);
 
-    height: 22px;
+    height: Theme.control-height;
     min-width: root.options.length * 44px;
     border-width: 1px;
-    border-radius: 3px;
-    border-color: Theme.border-control;
-    background: Theme.btn;
-    drop-shadow-offset-y: 1px;
+    border-radius: Theme.radius-sm;
+    border-color: root.enabled ? Theme.border-control : Theme.border-subtle;
+    background: root.enabled ? Theme.btn : Theme.btn-disabled;
+    drop-shadow-offset-y: root.enabled ? 1px : 0px;
     drop-shadow-color: Theme.btn-shadow;
-    Gloss { }
+    Gloss {
+        tone: root.enabled ? Theme.gloss : Theme.gloss-soft;
+    }
     HorizontalLayout {
         padding: 1px;
         for option[i] in root.options: Rectangle {
@@ -452,7 +483,7 @@ export component SegmentedButtons inherits Rectangle {
                 : sa.pressed || self.on ? Theme.btn-active
                 : sa.has-hover ? Theme.btn-hover
                 : transparent;
-            border-radius: 2px;
+            border-radius: Theme.radius-xs;
             border-width: self.on ? 1px : 0px;
             border-color: Theme.border-accent.with-alpha(0.6);
             if i > 0 && !self.on && i - 1 != root.current-index: Rectangle {
@@ -473,12 +504,70 @@ export component SegmentedButtons inherits Rectangle {
             sa := TipArea {
                 tip: root.tip;
                 enabled: root.enabled;
-                mouse-cursor: pointer;
+                mouse-cursor: root.enabled ? pointer : default;
                 clicked => {
+                    if i != root.current-index {
+                        UiSound.play(6);
+                    }
                     root.current-index = i;
                     root.selected(i);
                 }
             }
         }
+    }
+}
+
+/// Slider + numeric readout row (used by Settings and Speed Limits).
+export component NumberRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> unit;
+    in property <int> decimals: 0;
+    in property <string> display-text;
+    in property <string> tip;
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <bool> enabled: true;
+    in property <length> label-width: 170px;
+    in property <length> readout-width: 76px;
+    in property <color> readout-color: Theme.text;
+    callback changed(float);
+    spacing: 8px;
+    Rectangle {
+        width: root.label-width;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        TipArea {
+            tip: root.tip;
+        }
+    }
+    AeroSlider {
+        value: root.value;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        enabled: root.enabled;
+        tip: root.tip;
+        moved(v) => {
+            root.changed(v);
+        }
+    }
+    Text {
+        width: root.readout-width;
+        text: root.display-text != "" ? root.display-text
+            : (root.decimals == 0 ? round(root.value) : round(root.value * 10) / 10) + (root.unit == "" ? "" : " " + root.unit);
+        color: root.enabled ? root.readout-color : Theme.text-muted;
+        font-family: Theme.font-mono;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: right;
+        vertical-alignment: center;
     }
 }

@@ -1,7 +1,7 @@
 // Dark Aero widget kit, part 4: frameless window chrome shared by the main and game windows.
 
 import { Theme } from "theme.slint";
-import { FlatIconButton, AeroButton } from "widgets_base.slint";
+import { FlatIconButton, AeroButton, TooltipLayer } from "widgets_base.slint";
 
 /// Custom title bar: icon, title, subtitle and caption buttons. Dragging it moves the window and
 /// double-clicking toggles maximize; the owner wires the callbacks to the native window.
@@ -225,6 +225,7 @@ export component PageHeader inherits Rectangle {
             icon: @image-url("icons/arrow-left.svg");
             icon-size: 14px;
             tip: "Back (Esc or the mouse back button)";
+            sound: 7;
             height: 28px;
             width: 40px;
             clicked => {
@@ -266,5 +267,78 @@ export component PageHeader inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+/// Shared frameless Dark Aero window shell: tiled carbon weave, focused/unfocused border,
+/// custom title bar, edge/corner resize handles and window-level tooltip layer.
+export component WindowFrame inherits Rectangle {
+    in property <image> icon: @image-url("../icons/64x64.png");
+    in property <string> title: "Mumina";
+    in property <string> subtitle;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    in property <bool> can-attach;
+    in property <bool> show-titlebar: true;
+    callback drag();
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    callback attach();
+    callback start-resize(int);
+
+    background: Theme.carbon;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("icons/carbon.svg");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-width: root.maximized ? 0px : 1px;
+        border-color: root.focused ? Theme.window-border-focused : Theme.window-border-unfocused;
+        VerticalLayout {
+            padding: root.maximized ? 0px : 1px;
+            if root.show-titlebar: WindowTitleBar {
+                icon: root.icon;
+                title: root.title;
+                subtitle: root.subtitle;
+                focused: root.focused;
+                maximized: root.maximized;
+                can-attach: root.can-attach;
+                drag => {
+                    root.drag();
+                }
+                minimize => {
+                    root.minimize();
+                }
+                toggle-maximize => {
+                    root.toggle-maximize();
+                }
+                close => {
+                    root.close();
+                }
+                attach => {
+                    root.attach();
+                }
+            }
+            @children
+        }
+    }
+    if !root.maximized: ResizeEdges {
+        width: parent.width;
+        height: parent.height;
+        start-resize(d) => {
+            root.start-resize(d);
+        }
+    }
+    TooltipLayer {
+        width: parent.width;
+        height: parent.height;
+        window-width: root.width;
+        window-height: root.height;
     }
 }

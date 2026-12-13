@@ -3,9 +3,6 @@ use super::{
     App, FilesState, FilesUi, FilesWindow, actions, attach, back, close, detach, player,
     preferences, transfers,
 };
-use slint::ComponentHandle;
-use slint::winit_030::winit::event::WindowEvent;
-use slint::winit_030::{EventResult, WinitWindowAccessor};
 use std::rc::Rc;
 
 /// Connect the callbacks of one window's copy of `FilesState`.
@@ -201,27 +198,32 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
 
 /// Native window events of the Files window once detached.
 pub(super) fn wire_window(app: &Rc<App>, ui: &Rc<FilesUi>, own: &FilesWindow) {
-    let w = Rc::downgrade(ui);
-    let a = Rc::downgrade(app);
-    own.window().on_winit_window_event(move |window, event| {
-        if let (Some(ui), Some(app)) = (w.upgrade(), a.upgrade()) {
-            let fs = ui.state();
-            match event {
-                WindowEvent::Focused(focused) => fs.set_focused(*focused),
-                WindowEvent::Resized(_) => fs.set_maximized(window.is_maximized()),
-                WindowEvent::DroppedFile(path) => {
-                    transfers::queue_uploads(&app, &ui, vec![path.clone()]);
-                }
-                _ => {}
+    let w1 = Rc::downgrade(ui);
+    let w2 = Rc::downgrade(ui);
+    let w3 = Rc::downgrade(ui);
+    let a1 = Rc::downgrade(app);
+    let a2 = Rc::downgrade(app);
+    crate::window::wire_detached_window(
+        own,
+        move |focused| {
+            if let Some(ui) = w1.upgrade() {
+                ui.state().set_focused(focused);
             }
-        }
-        EventResult::Propagate
-    });
-    let a = Rc::downgrade(app);
-    own.window().on_close_requested(move || {
-        if let Some(app) = a.upgrade() {
-            close(&app);
-        }
-        slint::CloseRequestResponse::HideWindow
-    });
+        },
+        move |maximized| {
+            if let Some(ui) = w2.upgrade() {
+                ui.state().set_maximized(maximized);
+            }
+        },
+        move || {
+            if let Some(app) = a1.upgrade() {
+                close(&app);
+            }
+        },
+        move |path| {
+            if let (Some(ui), Some(app)) = (w3.upgrade(), a2.upgrade()) {
+                transfers::queue_uploads(&app, &ui, vec![path]);
+            }
+        },
+    );
 }

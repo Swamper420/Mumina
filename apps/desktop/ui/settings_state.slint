@@ -126,31 +126,4 @@ export global SettingsState {
     callback copy-text(string);
 }
 
-export component NumberRow inherits FieldRow {
-    in property <float> value;
-    in property <float> minimum;
-    in property <float> maximum;
-    in property <float> step: 1;
-    in property <string> unit;
-    in property <int> decimals: 0;
-    callback changed(float);
-    AeroSlider {
-        value: root.value;
-        minimum: root.minimum;
-        maximum: root.maximum;
-        step: root.step;
-        tip: root.tip;
-        moved(v) => {
-            root.changed(v);
-        }
-    }
-    Text {
-        width: 76px;
-        text: (root.decimals == 0 ? round(root.value) : round(root.value * 10) / 10) + " " + root.unit;
-        color: Theme.text;
-        font-family: Theme.font-mono;
-        font-size: Theme.font-size-small;
-        vertical-alignment: center;
-        horizontal-alignment: right;
-    }
-}
+export { NumberRow } from "widgets.slint";

@@ -214,9 +214,10 @@ component ListRow inherits Rectangle {
     property <bool> selected: root.data.selected;
     height: 26px;
     background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.row-selected-border;
-    ta := TouchArea {
+    border-width: root.selected || ta.has-hover ? 1px : 0px;
+    border-color: root.selected ? Theme.row-selected-border : Theme.row-hover-border;
+    ta := TipArea {
+        tip: root.data.name + "\n" + root.data.type-label + " · " + root.data.size + " · " + root.data.uploader + "\n#" + root.data.channel + " · " + root.data.date;
         mouse-cursor: pointer;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {

@@ -44,7 +44,7 @@ pub(super) struct Storage {
     tx: Option<watch::Sender<Layout>>,
 }
 pub fn load(app: &Rc<App>, ui: &Rc<FilesUi>) {
-    let Some(dirs) = directories::ProjectDirs::from("org", "mumina", "Mumina") else {
+    let Some(dirs) = crate::ui_util::app_project_dirs() else {
         return;
     };
     let path = dirs.config_dir().join("files-layout.json");

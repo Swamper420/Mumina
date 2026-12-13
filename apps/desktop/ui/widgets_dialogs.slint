@@ -1,0 +1,225 @@
+// Dark Aero widget kit, part 5: shared modal prompts, confirm dialogs and context menus.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Muted, Separator, UiSound } from "widgets_base.slint";
+import { AeroLineEdit } from "widgets_input.slint";
+import { DialogFrame, ModalBackdrop } from "widgets_layout.slint";
+
+/// Single-line text prompt modal (Rename file/folder, New/Save/Rename playlist).
+export component PromptDialog inherits ModalBackdrop {
+    in property <string> title;
+    in property <image> icon;
+    in property <string> placeholder;
+    in property <string> submit-text: "Save";
+    in property <bool> busy;
+    in-out property <string> value;
+    callback submit();
+    callback cancel();
+
+    init => {
+        box.focus-input();
+        box.select-all();
+    }
+    dismiss => {
+        if !root.busy {
+            root.cancel();
+        }
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        width: min(parent.width - 24px, 380px);
+        height: 132px;
+        title: root.title;
+        icon: root.icon;
+        close => {
+            if !root.busy {
+                root.cancel();
+            }
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            box := AeroLineEdit {
+                text <=> root.value;
+                placeholder: root.placeholder;
+                enabled: !root.busy;
+                accepted => {
+                    if !root.busy {
+                        root.submit();
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Cancel";
+                    sound: 7;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                AeroButton {
+                    text: root.submit-text;
+                    primary: true;
+                    enabled: !root.busy && root.value != "";
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Destructive or general confirmation modal.
+export component ConfirmDialog inherits ModalBackdrop {
+    in property <string> title;
+    in property <image> icon: @image-url("icons/warn.svg");
+    in property <string> body;
+    in property <string> confirm-text: "Delete";
+    in property <bool> danger: true;
+    in property <bool> busy;
+    callback confirm();
+    callback cancel();
+
+    dismiss => {
+        if !root.busy {
+            root.cancel();
+        }
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        width: min(parent.width - 24px, 400px);
+        height: min(parent.height - 24px, content.preferred-height + 32px);
+        title: root.title;
+        icon: root.icon;
+        close => {
+            if !root.busy {
+                root.cancel();
+            }
+        }
+        content := VerticalLayout {
+            padding: 12px;
+            spacing: 12px;
+            Text {
+                text: root.body;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Cancel";
+                    sound: 7;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                AeroButton {
+                    text: root.confirm-text;
+                    danger: root.danger;
+                    active: root.danger;
+                    primary: !root.danger;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.confirm();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Clickable row inside a `ContextMenuPanel`.
+export component ContextMenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    // -1 = automatic (danger -> 3, else 1), 0 = silent, 1..7 = explicit UiSound id.
+    in property <int> sound: -1;
+    callback clicked();
+    height: 22px;
+    background: ta.has-hover && root.enabled ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
+    border-radius: Theme.radius-xs;
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.text;
+        color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                if root.sound > 0 {
+                    UiSound.play(root.sound);
+                } else if root.sound < 0 {
+                    UiSound.play(root.danger ? 3 : 1);
+                }
+                root.clicked();
+            }
+        }
+    }
+}
+
+/// Optional header line at the top of a `ContextMenuPanel`.
+export component ContextMenuHeader inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    Muted {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text: root.text;
+        overflow: elide;
+    }
+}
+
+/// Floating Dark Aero context menu backdrop + positioned card.
+export component ContextMenuLayerBase inherits Rectangle {
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    in property <length> menu-width: 190px;
+    callback dismiss();
+
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.dismiss();
+            }
+        }
+    }
+    Rectangle {
+        x: clamp(root.anchor-x, 4px, max(4px, root.width - self.width - 4px));
+        y: clamp(root.anchor-y, 4px, max(4px, root.height - self.height - 4px));
+        width: root.menu-width;
+        height: body.preferred-height;
+        background: Theme.popup-bg;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        border-radius: Theme.radius-sm;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: Theme.popup-shadow;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 3px;
+            spacing: 1px;
+            @children
+        }
+    }
+}

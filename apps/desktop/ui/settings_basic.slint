@@ -28,7 +28,7 @@ export component GeneralTab inherits VerticalLayout {
         }
         AeroCheckBox {
             text: "Sound cues";
-            tip: "Play sounds for voice activity, mute and deafen changes, and Draw & Guess turns.";
+            tip: "Play sounds for buttons, sending chat messages, voice channel events, mute/deafen, and Draw & Guess turns.";
             checked: SettingsState.draft.sound-cues;
             toggled(v) => {
                 SettingsState.draft.sound-cues = v;
@@ -100,6 +100,8 @@ export component GeneralTab inherits VerticalLayout {
                 font-weight: 700;
                 font-size: Theme.font-size;
                 vertical-alignment: center;
+                max-width: 160px;
+                overflow: elide;
             }
             Text {
                 text: bm.address;
@@ -107,6 +109,8 @@ export component GeneralTab inherits VerticalLayout {
                 font-family: Theme.font-mono;
                 font-size: Theme.font-size-small;
                 vertical-alignment: center;
+                max-width: 180px;
+                overflow: elide;
             }
             Text {
                 text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");

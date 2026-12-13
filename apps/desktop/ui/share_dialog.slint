@@ -1,7 +1,7 @@
 // Share Screen dialog: pick a screen/window, a quality preset and whether to send sound.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, Banner, DialogFrame, ModalBackdrop, Muted, SegmentedButtons, Tag, TipArea } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, Banner, DialogFrame, FieldRow, ModalBackdrop, Muted, ScrollView, SegmentedButtons, Separator, Tag, TipArea } from "widgets.slint";
 import { ShareDialogState, ShareSource, Store } from "store.slint";
 
 component SectionLabel inherits Text {
@@ -91,7 +91,9 @@ export component ShareDialog inherits ModalBackdrop {
         width: min(parent.width - 24px, 580px);
         height: min(parent.height - 16px, self.preferred-height);
         close => {
-            ShareDialogState.open = false;
+            if !ShareDialogState.busy {
+                ShareDialogState.open = false;
+            }
         }
         VerticalLayout {
             padding: 12px;
@@ -118,22 +120,25 @@ export component ShareDialog inherits ModalBackdrop {
             }
             if ShareDialogState.loading: Rectangle {
                 height: 54px;
-                border-radius: 4px;
+                border-radius: Theme.radius-md;
                 border-width: 1px;
                 border-color: Theme.border-subtle;
-                background: #ffffff05;
+                background: Theme.zebra-row;
                 Muted {
                     text: "Looking for screens and windows...";
                     horizontal-alignment: center;
                 }
             }
-            if !ShareDialogState.loading && ShareDialogState.sources.length > 0: Rectangle {
+            if !ShareDialogState.loading && ShareDialogState.sources.length > 0: ScrollView {
                 property <int> cols: min(3, ShareDialogState.sources.length);
                 property <int> rows: ceil(ShareDialogState.sources.length / self.cols);
                 property <length> gap: 6px;
                 property <length> card-h: 54px;
-                property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
-                height: self.rows * (self.card-h + self.gap) - self.gap;
+                property <length> grid-h: self.rows * (self.card-h + self.gap) - self.gap;
+                property <length> card-w: (self.visible-width - (self.cols - 1) * self.gap) / self.cols;
+                height: min(self.grid-h, 174px);
+                vertical-stretch: 0;
+                content-height: self.grid-h;
                 for src[i] in ShareDialogState.sources: SourceCard {
                     source: src;
                     selected: i == ShareDialogState.source-index;
@@ -151,24 +156,15 @@ export component ShareDialog inherits ModalBackdrop {
                 wrap: word-wrap;
             }
 
-            Rectangle {
-                height: 1px;
-                background: Theme.border-subtle;
-            }
+            Separator { }
 
             // --- Quality ---
             SectionLabel {
                 text: "Quality";
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    width: 80px;
-                    text: "Resolution";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size;
-                    vertical-alignment: center;
-                }
+            FieldRow {
+                label: "Resolution";
+                label-width: 80px;
                 SegmentedButtons {
                     horizontal-stretch: 1;
                     options: ["720p", "1080p", "1440p", "4K"];
@@ -176,15 +172,9 @@ export component ShareDialog inherits ModalBackdrop {
                     tip: "Largest picture size to send; smaller screens are sent as they are";
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    width: 80px;
-                    text: "Frame rate";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size;
-                    vertical-alignment: center;
-                }
+            FieldRow {
+                label: "Frame rate";
+                label-width: 80px;
                 SegmentedButtons {
                     horizontal-stretch: 1;
                     options: ["15 fps", "30 fps", "60 fps"];
@@ -201,10 +191,7 @@ export component ShareDialog inherits ModalBackdrop {
                 wrap: word-wrap;
             }
 
-            Rectangle {
-                height: 1px;
-                background: Theme.border-subtle;
-            }
+            Separator { }
 
             // --- Sound ---
             SectionLabel {
@@ -216,15 +203,9 @@ export component ShareDialog inherits ModalBackdrop {
                 checked <=> ShareDialogState.share-audio;
                 tip: "Send what you hear (except Mumina itself) to the people watching";
             }
-            if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    width: 80px;
-                    text: "Sound from";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size;
-                    vertical-alignment: center;
-                }
+            if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
+                label: "Sound from";
+                label-width: 80px;
                 AeroComboBox {
                     model: ShareDialogState.audio-apps;
                     current-index <=> ShareDialogState.audio-app-index;
@@ -251,6 +232,7 @@ export component ShareDialog inherits ModalBackdrop {
                     icon: @image-url("icons/settings.svg");
                     text: "More Settings...";
                     tip: "Codec, bitrate, encoder and keyframe settings";
+                    enabled: !ShareDialogState.busy;
                     clicked => {
                         ShareDialogState.open = false;
                         Store.open-settings("share");
@@ -261,8 +243,12 @@ export component ShareDialog inherits ModalBackdrop {
                 }
                 AeroButton {
                     text: "Cancel";
+                    sound: 7;
+                    enabled: !ShareDialogState.busy;
                     clicked => {
-                        ShareDialogState.open = false;
+                        if !ShareDialogState.busy {
+                            ShareDialogState.open = false;
+                        }
                     }
                 }
                 AeroButton {
