@@ -22,6 +22,7 @@ const SYNC_INTERVAL: Duration = Duration::from_millis(200);
 
 /// The local player following the party of the current channel.
 pub(super) struct PartyPlayer {
+    entry_id: u32,
     channel_id: ChannelId,
     media_id: String,
     info: MediaPlayerInfo,
@@ -41,6 +42,7 @@ impl PartyPlayer {
 
     pub(super) fn view(&self) -> WatchPartyPlayerView {
         WatchPartyPlayerView {
+            entry_id: self.entry_id,
             channel_id: self.channel_id,
             media_id: self.media_id.clone(),
             player: self.info.clone(),
@@ -51,6 +53,7 @@ impl PartyPlayer {
 /// The local watch-party player, as shown to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchPartyPlayerView {
+    pub entry_id: u32,
     pub channel_id: ChannelId,
     pub media_id: String,
     pub player: MediaPlayerInfo,
@@ -95,28 +98,22 @@ impl ClientController {
         session.start_watch_party(media_id, None).await
     }
 
-    /// Watch an attachment together: queue it when the channel's party can take a queue, else
-    /// start (or replace) the party with it.
+    /// Watch an attachment together: queue it when a party is running in this channel, else start
+    /// the party with it.
     pub async fn watch_together(&self, media_id: String) -> Result<(), ClientError> {
-        let (session, channel_id) = self.party_session().await?;
-        let queueable = session
-            .watch_party(channel_id)
-            .await
-            .is_some_and(|p| p.state.queue_supported);
-        if queueable {
-            session
-                .watch_party_queue(WatchPartyQueueRequest::Add { media_id })
-                .await
-        } else {
-            session.start_watch_party(media_id, None).await
-        }
-    }
-
-    /// Drop a queued clip from the current channel's party.
-    pub async fn remove_from_watch_party_queue(&self, media_id: String) -> Result<(), ClientError> {
-        let session = self.queue_session().await?;
+        let (session, _) = self.party_session().await?;
         session
-            .watch_party_queue(WatchPartyQueueRequest::Remove { media_id })
+            .watch_party_queue(WatchPartyQueueRequest::Add { media_id })
+            .await
+    }
+    pub async fn edit_party_queue(
+        &self,
+        request: WatchPartyQueueRequest,
+    ) -> Result<(), ClientError> {
+        self.queue_session().await?.watch_party_queue(request).await
+    }
+    pub async fn remove_from_watch_party_queue(&self, entry_id: u32) -> Result<(), ClientError> {
+        self.edit_party_queue(WatchPartyQueueRequest::Remove { entry_id })
             .await
     }
 
@@ -124,29 +121,27 @@ impl ClientController {
     pub async fn skip_watch_party_clip(&self) -> Result<(), ClientError> {
         let session = self.queue_session().await?;
         let (_, channel_id) = self.party_session().await?;
-        let from_media_id = session
+        let entry_id = session
             .watch_party(channel_id)
             .await
-            .map(|p| p.state.media.media_id)
+            .map(|p| p.state.entry_id)
             .ok_or_else(|| {
                 ClientError::InvalidInput("there is no watch party in this channel".into())
             })?;
         session
-            .watch_party_queue(WatchPartyQueueRequest::Advance { from_media_id })
+            .watch_party_queue(WatchPartyQueueRequest::Advance { entry_id })
             .await
     }
 
-    /// The session, when the channel's party takes queue requests.
+    /// The session, when this channel has a running watch party.
     async fn queue_session(&self) -> Result<Arc<ClientSession>, ClientError> {
         let (session, channel_id) = self.party_session().await?;
-        match session.watch_party(channel_id).await {
-            Some(p) if p.state.queue_supported => Ok(session),
-            Some(_) => Err(ClientError::InvalidInput(
-                "this server is too old for watch party queues".into(),
-            )),
-            None => Err(ClientError::InvalidInput(
+        if session.watch_party(channel_id).await.is_some() {
+            Ok(session)
+        } else {
+            Err(ClientError::InvalidInput(
                 "there is no watch party in this channel".into(),
-            )),
+            ))
         }
     }
 
@@ -195,12 +190,13 @@ impl ClientController {
         let party = session.watch_party(channel_id).await.ok_or_else(|| {
             ClientError::InvalidInput("there is no watch party in this channel".into())
         })?;
+        let entry_id = party.state.entry_id;
         let media_id = party.state.media.media_id.clone();
         {
             let guard = self.state.read().await;
             if let Some(open) = &guard.party_player
                 && open.channel_id == channel_id
-                && open.media_id == media_id
+                && open.entry_id == entry_id
                 && self.media_players.status(open.info.player_id).is_ok()
             {
                 return Ok(open.info.clone());
@@ -208,18 +204,49 @@ impl ClientController {
         }
 
         let volume = f32::from(self.settings().await.watch_party_volume_pct) / 100.0;
-        let info = self
-            .open_media_player_with_volume(&media_id, max_width, max_height, format, false, volume)
+        session
+            .watch_party_queue(WatchPartyQueueRequest::Viewer {
+                entry_id,
+                ready: Some(false),
+                duration_ms: None,
+            })
             .await?;
+        let result = self
+            .open_media_player_with_volume(&media_id, max_width, max_height, format, false, volume)
+            .await;
+        let info = match result {
+            Ok(info) => info,
+            Err(e) => {
+                let _ = session
+                    .watch_party_queue(WatchPartyQueueRequest::Viewer {
+                        entry_id,
+                        ready: None,
+                        duration_ms: None,
+                    })
+                    .await;
+                return Err(e);
+            }
+        };
+        if session
+            .watch_party(channel_id)
+            .await
+            .is_none_or(|p| p.state.entry_id != entry_id)
+        {
+            self.media_players.close(info.player_id);
+            return Err(ClientError::InvalidInput(
+                "party changed while opening clip".into(),
+            ));
+        }
 
         let sync_task = tokio::spawn(run_party_sync(
             Arc::clone(&session),
             Arc::clone(&self.media_players),
             channel_id,
-            media_id.clone(),
+            entry_id,
             info.player_id,
         ));
         let player = PartyPlayer {
+            entry_id,
             channel_id,
             media_id,
             info: info.clone(),
@@ -247,6 +274,17 @@ impl ClientController {
 
     /// Stop watching locally (the party continues for everyone else).
     pub async fn leave_watch_party(&self) {
+        if let Ok((session, channel)) = self.party_session().await
+            && let Some(p) = session.watch_party(channel).await
+        {
+            let _ = session
+                .watch_party_queue(WatchPartyQueueRequest::Viewer {
+                    entry_id: p.state.entry_id,
+                    ready: None,
+                    duration_ms: None,
+                })
+                .await;
+        }
         let snap = {
             let mut guard = self.state.write().await;
             if !guard.leave_watch_party() {
@@ -266,33 +304,49 @@ async fn run_party_sync(
     session: Arc<ClientSession>,
     hub: Arc<MediaPlayerHub>,
     channel_id: ChannelId,
-    media_id: String,
+    entry_id: u32,
     player_id: u32,
 ) {
     let mut interval = tokio::time::interval(SYNC_INTERVAL);
     let mut last_seek: Option<Instant> = None;
     let mut last_revision: Option<u32> = None;
     let mut advance_sent = false;
+    let mut report = None;
+    let mut last_position = 0;
+    let mut progress = Instant::now();
     loop {
         interval.tick().await;
         let Some(party) = session.watch_party(channel_id).await else {
             break;
         };
-        if party.state.media.media_id != media_id {
+        if party.state.entry_id != entry_id {
             break;
         }
         let Ok(status) = hub.status(player_id) else {
             break;
         };
+        if status.position_ms != last_position || !party.state.playing {
+            progress = Instant::now();
+            last_position = status.position_ms;
+        }
+        let ready = status.error.is_none() && progress.elapsed() < Duration::from_secs(2);
+        if report != Some((ready, status.duration_ms)) {
+            report = Some((ready, status.duration_ms));
+            let _ = session
+                .watch_party_queue(WatchPartyQueueRequest::Viewer {
+                    entry_id,
+                    ready: Some(ready),
+                    duration_ms: status.duration_ms,
+                })
+                .await;
+        }
         // The clip ran out: ask for the next one (the server ignores all but the first ask).
-        if !advance_sent
-            && party.state.queue_supported
+        if party.state.duration_ms.is_none()
+            && !advance_sent
             && watch_party_clip_finished(party.position_now(), party.state.playing, &status)
         {
             advance_sent = true;
-            let request = WatchPartyQueueRequest::Advance {
-                from_media_id: media_id.clone(),
-            };
+            let request = WatchPartyQueueRequest::Advance { entry_id };
             if let Err(e) = session.watch_party_queue(request).await {
                 tracing::debug!("watch party advance failed: {e}");
             }

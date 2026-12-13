@@ -110,18 +110,33 @@ export component ChatPane inherits Rectangle {
     border-color: Theme.border-dark;
 
     property <bool> stick: true;
+    property <bool> pending-prepend;
+    property <length> prepend-base-height;
+    property <length> prepend-base-y;
     property <int> soft-req: Store.scroll-request;
     property <int> row-req: Store.scroll-to-row;
+    property <bool> loading-watch: Store.loading-history;
+    changed loading-watch => {
+        if !root.loading-watch && root.pending-prepend && list.content-height <= root.prepend-base-height {
+            root.pending-prepend = false;
+        }
+    }
     changed soft-req => {
         if root.stick {
             list.scroll-to-bottom();
         }
     }
-    // New rows, loaded previews and resizes keep a pinned list at the bottom.
+    // New rows, loaded previews and resizes keep a pinned list at the bottom; prepending older
+    // history shifts content-y by the added height so the visible messages stay anchored in place.
     property <length> list-content-height: list.content-height;
     property <length> list-visible-height: list.visible-height;
     changed list-content-height => {
-        if root.stick {
+        if root.pending-prepend && list.content-height > root.prepend-base-height {
+            let added = list.content-height - root.prepend-base-height;
+            let max-y = max(0px, list.content-height - list.visible-height);
+            list.content-y = clamp(root.prepend-base-y - added, -max-y, 0px);
+            root.pending-prepend = false;
+        } else if root.stick {
             list.scroll-to-bottom();
         }
     }
@@ -132,10 +147,12 @@ export component ChatPane inherits Rectangle {
     }
     changed row-req => {
         if root.row-req == -2 {
+            root.pending-prepend = false;
             root.stick = true;
             list.scroll-to-bottom();
         } else if root.row-req >= 0 {
             // Rows have different heights and the list is virtualized: aim proportionally.
+            root.pending-prepend = false;
             root.stick = false;
             let row-y = root.row-req / max(1, Store.messages.length) * list.content-height;
             let target = Store.scroll-row-top ? row-y : row-y - list.visible-height / 2;
@@ -309,9 +326,9 @@ export component ChatPane inherits Rectangle {
                 }
                 AeroButton {
                     compact: true;
-                    text: "Full history";
-                    tip: "Load the whole channel history so search covers everything";
-                    enabled: Store.has-more && !Store.loading-history;
+                    text: "Search all";
+                    tip: "Search all messages on the server";
+                    enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
                     clicked => {
                         Store.load-all();
                     }
@@ -326,6 +343,32 @@ export component ChatPane inherits Rectangle {
                         Store.search-query = "";
                         Store.search-changed();
                     }
+                }
+            }
+        }
+        if Store.context-window || Store.remote-results: HorizontalLayout {
+            height: 26px;
+            spacing: 6px;
+            Text {
+                text: Store.remote-results ? "Search results" : "Earlier messages";
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if Store.context-window: AeroButton {
+                text: "Load newer";
+                compact: true;
+                enabled: !Store.loading-history;
+                clicked => { Store.newer(); }
+            }
+            AeroButton {
+                text: "Latest";
+                compact: true;
+                clicked => {
+                    Store.search-query = "";
+                    Store.search-filter = false;
+                    Store.latest();
+                    Store.search-changed();
                 }
             }
         }
@@ -362,9 +405,18 @@ export component ChatPane inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 scrolled => {
-                    root.stick = self.at-bottom;
-                    // Reaching the top pulls in the next page of older messages.
-                    if self.content-y >= -1px && Store.has-more && !Store.loading-history && Store.messages.length > 0 {
+                    // Scrolling upward immediately unsticks so layout updates never yank back down.
+                    if self.last-scroll-delta > 0px {
+                        root.stick = false;
+                    } else {
+                        root.stick = self.at-bottom;
+                    }
+                    // Approaching the top pulls in the next page of older messages and anchors
+                    // the current viewport against the prepended height.
+                    if !Store.remote-results && !root.stick && self.content-y >= -48px && Store.has-more && !Store.loading-history && Store.messages.length > 0 {
+                        root.pending-prepend = true;
+                        root.prepend-base-height = self.content-height;
+                        root.prepend-base-y = self.content-y;
                         Store.load-older();
                     }
                 }

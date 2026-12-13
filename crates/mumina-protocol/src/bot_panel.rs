@@ -7,9 +7,6 @@
 //! together with the authenticated sender, and routes the bot's answer back to that sender only.
 //!
 //! The server never interprets panels, requests or responses: it is a relay, like it is for voice.
-//!
-//! This is additive and keeps protocol v5: older clients never open `StreamKind::BotPanel`, and an
-//! older server drops the stream, which newer clients report as "unsupported".
 
 use std::time::Duration;
 
@@ -18,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::SessionId;
 
 /// Longest queue a music panel carries (`MusicPanel::queue_total` counts the rest).
-pub const MAX_PANEL_QUEUE: usize = 500;
+pub const MAX_PANEL_QUEUE: usize = 16;
 /// Largest page a bot answers for history / library listings.
 pub const MAX_PANEL_PAGE: u16 = 200;
 /// Longest text field (titles, names) a bot puts in a panel, in characters.
@@ -167,19 +164,17 @@ pub struct MusicPanel {
     pub queue: Vec<MusicTrack>,
     /// Length of the whole queue.
     pub queue_total: u32,
+    /// Stable occurrence IDs in playback order. Track metadata after the preview is read in pages.
+    pub queue_ids: Vec<u64>,
+    pub queue_revision: u64,
+    /// Remaining duration at publication, absent for queues with unknown durations.
+    pub remaining_ms: Option<u64>,
     /// Songs in the bot's local cache.
     pub library_count: u32,
-    /// Bytes the bot's local cache holds (0 from bots that do not report it).
-    #[serde(default)]
+    /// Bytes the bot's local cache holds.
     pub library_bytes: u64,
     /// Size limit of the bot's local cache, when it has one.
-    #[serde(default)]
     pub library_limit_bytes: Option<u64>,
-    /// The bot hands out its saved song files (`MusicRequest::SongFile`). Older bots leave this
-    /// false, and older servers drop it when they relay the panel, so clients only offer
-    /// downloads when the whole path understands them.
-    #[serde(default)]
-    pub song_files: bool,
     /// Latest notable event the bot wants people to see (a failed track ...).
     pub notice: Option<String>,
     /// Chat command prefix (`!`), for help texts.
@@ -228,7 +223,7 @@ pub enum MusicSource {
     /// A song from the play history.
     History { entry_id: i64 },
     /// A song in the current queue (0-based).
-    Queue { index: u32 },
+    Queue { entry_id: u64 },
     /// Every song of a saved playlist.
     Playlist { playlist_id: i64 },
     /// One song of a saved playlist.
@@ -266,18 +261,26 @@ pub enum MusicRequest {
     /// Shuffle the songs after the current one.
     Shuffle,
 
-    /// Jump to a queued song (0-based).
+    QueuePage {
+        revision: u64,
+        offset: u32,
+        limit: u16,
+    },
     PlayQueued {
-        index: u32,
+        entry_id: u64,
     },
     RemoveQueued {
-        index: u32,
+        entry_ids: Vec<u64>,
+        revision: u64,
     },
     MoveQueued {
-        from: u32,
+        entry_id: u64,
         to: u32,
+        revision: u64,
     },
-    ClearQueue,
+    ClearQueue {
+        revision: u64,
+    },
     Enqueue {
         source: MusicSource,
         placement: MusicPlacement,
@@ -326,8 +329,7 @@ pub enum MusicRequest {
         max_px: u16,
     },
     /// Up to `max_len` bytes (at most `MAX_SONG_CHUNK`) of the saved audio file of `key`,
-    /// starting at `offset`, so a listener can keep a copy. Only sent to bots whose panel sets
-    /// `MusicPanel::song_files`.
+    /// starting at `offset`, so a listener can keep a copy.
     SongFile {
         key: String,
         offset: u64,
@@ -374,6 +376,11 @@ pub struct MusicPlaylistItem {
 /// Answers to the music listing requests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MusicResponse {
+    QueuePage {
+        revision: u64,
+        offset: u32,
+        tracks: Vec<MusicTrack>,
+    },
     History {
         entries: Vec<MusicHistoryEntry>,
         total: u32,
@@ -455,10 +462,12 @@ mod tests {
             repeat: MusicRepeat::All,
             queue: vec![track(0), track(1)],
             queue_total: 2,
+            queue_ids: vec![1, 2],
+            queue_revision: 2,
+            remaining_ms: None,
             library_count: 12,
             library_bytes: 48 << 20,
             library_limit_bytes: Some(1 << 30),
-            song_files: true,
             notice: Some("Skipped a track".into()),
             command_prefix: "!".into(),
         });
@@ -586,32 +595,6 @@ mod tests {
             }),
         };
         assert!(encode_cbor_frame(&frame).is_ok());
-    }
-
-    #[test]
-    fn panels_from_older_bots_still_decode() {
-        let panel = MusicPanel {
-            library_count: 3,
-            library_bytes: 9,
-            library_limit_bytes: Some(10),
-            song_files: true,
-            ..MusicPanel::default()
-        };
-        let mut value = ciborium::Value::serialized(&panel).expect("to value");
-        let ciborium::Value::Map(fields) = &mut value else {
-            panic!("a panel is a CBOR map");
-        };
-        fields.retain(|(k, _)| {
-            !matches!(
-                k.as_text(),
-                Some("library_bytes" | "library_limit_bytes" | "song_files")
-            )
-        });
-        let old: MusicPanel = value.deserialized().expect("decode an older panel");
-        assert_eq!(old.library_count, 3);
-        assert_eq!(old.library_bytes, 0);
-        assert_eq!(old.library_limit_bytes, None);
-        assert!(!old.song_files);
     }
 
     #[test]

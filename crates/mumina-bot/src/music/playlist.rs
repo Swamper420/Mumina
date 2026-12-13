@@ -11,6 +11,7 @@ use crate::music::commands::RepeatMode;
 /// One song in the playlist.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackEntry {
+    pub entry_id: u64,
     /// Canonical deduplication key (e.g. `youtube:dQw4w9WgXcQ`), when known.
     pub canonical_key: Option<String>,
     /// Original URL (or `local:<id>` for cache-only entries).
@@ -55,12 +56,27 @@ pub enum PlaybackStatus {
 /// Indexed playlist with a current track cursor and repeat mode.
 #[derive(Debug, Clone, Default)]
 pub struct Playlist {
+    revision: u64,
+    next_id: u64,
     items: Vec<TrackEntry>,
     current: Option<usize>,
     repeat: RepeatMode,
 }
 
 impl Playlist {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn locate(&self, id: u64) -> Option<usize> {
+        self.items.iter().position(|t| t.entry_id == id)
+    }
+    fn assign_ids(&mut self, entries: &mut [TrackEntry]) {
+        self.revision = self.revision.wrapping_add(1);
+        for entry in entries {
+            self.next_id = self.next_id.wrapping_add(1);
+            entry.entry_id = self.next_id;
+        }
+    }
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -101,6 +117,7 @@ impl Playlist {
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut TrackEntry> {
+        self.revision += 1;
         self.items.get_mut(index)
     }
 
@@ -116,6 +133,8 @@ impl Playlist {
     /// Append one track and return its 0-based index.
     pub fn push(&mut self, entry: TrackEntry) -> usize {
         let idx = self.items.len();
+        let mut entry = entry;
+        self.assign_ids(std::slice::from_mut(&mut entry));
         self.items.push(entry);
         idx
     }
@@ -126,6 +145,8 @@ impl Playlist {
             return None;
         }
         let first = self.items.len();
+        let mut entries = entries;
+        self.assign_ids(&mut entries);
         self.items.extend(entries);
         Some(first)
     }
@@ -138,6 +159,8 @@ impl Playlist {
         }
         let at = index.min(self.items.len());
         let n = entries.len();
+        let mut entries = entries;
+        self.assign_ids(&mut entries);
         self.items.splice(at..at, entries);
         if let Some(cur) = self.current
             && cur >= at
@@ -157,6 +180,7 @@ impl Playlist {
         if from == to {
             return true;
         }
+        self.revision += 1;
         let item = self.items.remove(from);
         self.items.insert(to, item);
         if let Some(cur) = self.current {
@@ -308,6 +332,7 @@ impl Playlist {
             return None;
         }
         let idx = num - 1;
+        self.revision += 1;
         let removed = self.items.remove(idx);
         let was_current = match self.current {
             Some(cur) if cur == idx => {
@@ -333,6 +358,7 @@ impl Playlist {
             Some(_) => return 0,
             None => 0,
         };
+        self.revision += 1;
         let slice = &mut self.items[start..];
         let mut rng = rand::thread_rng();
         slice.shuffle(&mut rng);
@@ -340,6 +366,7 @@ impl Playlist {
     }
 
     pub fn clear(&mut self) {
+        self.revision += 1;
         self.items.clear();
         self.current = None;
     }
@@ -491,6 +518,7 @@ mod tests {
 
     fn sample(title: &str) -> TrackEntry {
         TrackEntry {
+            entry_id: 0,
             canonical_key: Some(format!("youtube:{title}")),
             source_url: format!("https://youtu.be/{title}"),
             requested_url: None,
@@ -504,6 +532,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn duplicate_tracks_keep_their_ids_beyond_the_panel_preview() {
+        let mut p = Playlist::default();
+        p.extend(vec![sample("Repeat"); 2000]);
+        let last = p.get(1999).unwrap().entry_id;
+        let before = p.revision();
+        assert!(p.move_item(1999, 0));
+        assert!(p.revision() > before);
+        assert_eq!(p.locate(last), Some(0));
+        p.remove_one_based(1);
+        assert!(p.locate(last).is_none());
+        p.push(sample("Repeat"));
+        assert_ne!(p.get(1999).unwrap().entry_id, last);
+    }
     #[test]
     fn playlist_navigation_and_repeat_modes() {
         let mut pl = Playlist::new();

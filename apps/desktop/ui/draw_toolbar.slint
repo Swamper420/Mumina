@@ -99,18 +99,33 @@ export component DrawToolbar inherits Rectangle {
                     icon: @image-url("icons/tool-ellipse.svg");
                     tip: "Ellipse (O): hold Shift for a circle";
                 }
-                if DrawState.paste-enabled: ToolButton {
+                ToolButton {
+                    id: 9;
+                    icon: @image-url("icons/tool-polygon.svg");
+                    tip: "Polygon (P). Click corners, then click the first corner or press Enter. Esc cancels.";
+                }
+                ToolButton {
                     id: 7;
                     icon: @image-url("icons/tool-select.svg");
                     tip: "Select (S): drag over an area, Ctrl+C copies it and Ctrl+V pastes a copy. Drag the copy into place, then click outside it or press Enter. Esc cancels.";
                 }
-                if DrawState.paste-mask-enabled: ToolButton {
+                ToolButton {
                     id: 8;
                     icon: @image-url("icons/tool-lasso.svg");
                     tip: "Magic lasso (A): draw a loose loop around part of the drawing. The selection snaps to what is drawn inside, without the white background. Ctrl+C copies it and Ctrl+V pastes a copy, as with Select.";
                 }
             }
-            Group {
+            if DrawState.has-selection || DrawState.floating: Group {
+                for label[i] in ["Move", "Rotate", "Flip", "−", "+"]: AeroButton {
+                    text: label;
+                    compact: true;
+                    tip: ["Cut and move (Ctrl+X). Drag and press Enter to apply or Esc to cancel.",
+                          "Rotate clockwise by 90 degrees", "Mirror horizontally",
+                          "Shrink selection", "Enlarge selection"][i];
+                    clicked => { DrawState.transform-selection(i); }
+                }
+            }
+            if !DrawState.has-selection && !DrawState.floating: Group {
                 for s in [3, 6, 12, 22, 36, 60]: VerticalLayout {
                     alignment: center;
                     SizeButton {

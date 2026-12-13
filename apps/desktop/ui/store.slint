@@ -32,7 +32,7 @@ export struct TreeRow {
 
 /// A clip waiting in the watch party queue.
 export struct PartyQueueRow {
-    media-id: string,
+    entry-id: int,
     title: string,
     added-by: string,
 }
@@ -244,6 +244,10 @@ export global Store {
     callback send-message();
     callback load-older();
     callback load-all();
+    callback newer();
+    callback latest();
+    in property <bool> context-window;
+    in property <bool> remote-results;
     callback attach-file();
     callback paste-attachment() -> bool;
     callback clear-attachment();
@@ -386,8 +390,7 @@ export global PartyState {
     in-out property <float> volume: 20;
     in-out property <bool> large;
     in property <string> error;
-    // Clips that play after this one (servers that support queues only).
-    in property <bool> queue-supported;
+    // Clips that play after this one.
     in property <[PartyQueueRow]> queue;
     // Where the user dragged the panel (window coordinates), once `moved`.
     in-out property <bool> moved;
@@ -400,7 +403,11 @@ export global PartyState {
     callback stop();
     callback set-volume(float);
     callback skip();
-    callback remove-queued(string);
+    in property <int> current-entry;
+    callback remove-queued(int);
+    callback move-queued(int, int);
+    callback play-queued(int);
+    callback clear-queue(int);
 }
 
 export global UpdateState {

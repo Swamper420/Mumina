@@ -296,6 +296,7 @@ impl ServerStore {
             )?;
             let old = decode_attachment_meta(&inner.storage_key, &media_id, byte_len, &nonce, &ct)?;
             let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
+                details: old.details,
                 filename: safe_name,
                 mime_type: old.mime_type,
             })

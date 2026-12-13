@@ -33,6 +33,16 @@ export struct DrawWordRow {
     used: bool,
 }
 
+export struct DrawHintWord {
+    chars: [string],
+    count: string,
+}
+
+export struct DrawChoiceRow {
+    word: string,
+    count: string,
+}
+
 export struct DrawGameRow {
     channel-id: int,
     channel: string,
@@ -64,16 +74,20 @@ export global DrawState {
     in property <string> timer;
     in property <bool> timer-low;
     in property <float> timer-fraction;
-    // Word bar: one entry per character ("_" blank, " " word gap), or a muted note instead.
+    // Word bar: per-word cells (for masked hints) or a single text run (for full words),
+    // plus letter counts ("4 5") and total char count for adaptive cell sizing.
     in property <string> word-label;
-    in property <[string]> hint-chars;
+    in property <[DrawHintWord]> hint-words;
+    in property <int> hint-char-count;
     in property <string> shaped-word;
     in property <string> hint-len;
     in property <string> word-note;
-    in property <[string]> choices;
+    in property <[DrawChoiceRow]> choices;
     in property <string> reveal-reason;
     in property <string> reveal-word;
     in property <[DrawScoreRow]> reveal-scores;
+    in property <bool> screenshot-saved;
+    in property <string> screenshot-path;
     in property <[DrawGameRow]> games;
 
     // --- Lobby ---
@@ -119,9 +133,6 @@ export global DrawState {
     in property <float> fullness;
     in property <string> preview;
     // Select and Lasso tools (canvas pixels): the dashed selection and the floating pasted copy.
-    in property <bool> paste-enabled;
-    // Every player draws paste masks: transparent pastes and the magic lasso.
-    in property <bool> paste-mask-enabled;
     // SVG commands of the lasso loop being drawn (1200x900 viewbox), else empty.
     in property <string> lasso-path;
     in property <bool> has-selection;
@@ -154,6 +165,7 @@ export global DrawState {
     callback invite();
     callback join(int);
     callback send-guess();
+    pure callback count-letters(string) -> string;
     callback submit-words();
     callback remove-word(string);
     callback refresh-word-lists();
@@ -164,11 +176,14 @@ export global DrawState {
     callback undo();
     callback redo();
     callback clear();
+    callback polygon-end(bool);
+    callback transform-selection(int);
     callback copy-selection();
     callback paste-selection();
     callback commit-selection();
     callback cancel-selection();
     callback save-words-as-list();
+    callback save-screenshot();
     callback close-window();
     callback drag-window();
     callback minimize();

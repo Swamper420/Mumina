@@ -16,14 +16,8 @@ pub const MAX_TRANSFER_SPEED_LIMIT_KIB_S: u32 = 1_048_576;
 /// transparent here, and a 40 ms frame (~640 bytes) still fits the default 1200-byte datagram.
 pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
 
-/// Current on-disk settings schema version. Bump when a default changes and old files need a
-/// one-time migration in [`ClientSettings::migrate`].
+/// Current on-disk settings schema version.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
-
-/// Settings files written before `schema_version` existed are treated as version 1.
-const fn legacy_schema_version() -> u32 {
-    1
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -128,7 +122,6 @@ impl PeerPreference {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClientSettings {
-    #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
 
     // --- Basic Mode ---
@@ -318,32 +311,6 @@ impl Default for ClientSettings {
 }
 
 impl ClientSettings {
-    /// Upgrade settings written by an older client to the current schema, changing only
-    /// values the user never customised (i.e. values still equal to the old default).
-    pub fn migrate(&mut self) {
-        if self.schema_version < 2 {
-            // v1 defaulted to 48 kbps; v2 defaults to the highest quality voice bitrate.
-            if self.opus_bitrate_kbps == 48 {
-                self.opus_bitrate_kbps = MAX_OPUS_BITRATE_KBPS;
-            }
-        }
-        if self.schema_version < 3 {
-            // v3 switched screen sharing to hardware H.264: 1080p60 replaces the JPEG-era
-            // 720p15 defaults (only when the user never changed them).
-            if self.screen_share_fps == 15 {
-                self.screen_share_fps = 60;
-            }
-            if self.screen_share_max_width == 1280 && self.screen_share_max_height == 720 {
-                self.screen_share_max_width = 1920;
-                self.screen_share_max_height = 1080;
-            }
-        }
-        if self.schema_version < 4 && self.quic_keepalive_secs == 10 {
-            self.quic_keepalive_secs = mumina_net::DEFAULT_KEEPALIVE_SECS;
-        }
-        self.schema_version = SETTINGS_SCHEMA_VERSION;
-    }
-
     /// Playback level normalization parameters for the voice mixer (sanitized).
     #[must_use]
     pub fn normalizer_config(&self) -> mumina_audio::NormalizerConfig {
@@ -459,7 +426,7 @@ impl ClientSettings {
         }
         let raw = fs::read_to_string(path)?;
         let mut settings: Self = toml::from_str(&raw)?;
-        settings.migrate();
+        settings.schema_version = SETTINGS_SCHEMA_VERSION;
         settings.sanitize();
         Ok(settings)
     }
@@ -527,52 +494,6 @@ mod tests {
         assert_eq!(s.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
         assert_eq!(s.schema_version, SETTINGS_SCHEMA_VERSION);
         assert!(s.auto_install_models);
-    }
-
-    #[test]
-    fn legacy_file_with_old_default_bitrate_is_migrated() {
-        let path = settings_path("legacy-default");
-        fs::write(&path, "nickname = \"Old\"\nopus_bitrate_kbps = 48\n").expect("write");
-        let loaded = ClientSettings::load_or_default(&path).expect("load");
-        assert_eq!(loaded.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
-        assert_eq!(loaded.schema_version, SETTINGS_SCHEMA_VERSION);
-    }
-
-    #[test]
-    fn legacy_file_with_custom_bitrate_is_preserved() {
-        let path = settings_path("legacy-custom");
-        fs::write(&path, "opus_bitrate_kbps = 64\n").expect("write");
-        let loaded = ClientSettings::load_or_default(&path).expect("load");
-        assert_eq!(loaded.opus_bitrate_kbps, 64);
-    }
-
-    #[test]
-    fn legacy_jpeg_era_screen_share_defaults_upgrade_to_1080p60() {
-        let path = settings_path("legacy-screen");
-        fs::write(
-            &path,
-            "schema_version = 2\nscreen_share_fps = 15\nscreen_share_max_width = 1280\nscreen_share_max_height = 720\n",
-        )
-        .expect("write");
-        let loaded = ClientSettings::load_or_default(&path).expect("load");
-        assert_eq!(loaded.screen_share_fps, 60);
-        assert_eq!(
-            (
-                loaded.screen_share_max_width,
-                loaded.screen_share_max_height
-            ),
-            (1920, 1080)
-        );
-        assert_eq!(loaded.screen_share_codec, CodecPreference::H264);
-
-        let custom = settings_path("custom-screen");
-        fs::write(&custom, "schema_version = 2\nscreen_share_fps = 24\n").expect("write");
-        assert_eq!(
-            ClientSettings::load_or_default(&custom)
-                .expect("load")
-                .screen_share_fps,
-            24
-        );
     }
 
     #[test]
@@ -669,23 +590,5 @@ mod tests {
                 screen_share_muted: false,
             })
         );
-    }
-
-    #[test]
-    fn legacy_keepalive_migrates_to_fast_dead_peer_detection() {
-        let path = settings_path("legacy-ka");
-        fs::write(&path, "schema_version = 3\nquic_keepalive_secs = 10\n").expect("write");
-        let loaded = ClientSettings::load_or_default(&path).expect("load");
-        assert_eq!(
-            loaded.quic_keepalive_secs,
-            mumina_net::DEFAULT_KEEPALIVE_SECS
-        );
-        assert_eq!(loaded.schema_version, SETTINGS_SCHEMA_VERSION);
-
-        let custom = settings_path("current-ka");
-        let raw = format!("schema_version = {SETTINGS_SCHEMA_VERSION}\nquic_keepalive_secs = 10\n");
-        fs::write(&custom, raw).expect("write");
-        let loaded_custom = ClientSettings::load_or_default(&custom).expect("load");
-        assert_eq!(loaded_custom.quic_keepalive_secs, 10);
     }
 }

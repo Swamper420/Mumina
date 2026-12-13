@@ -37,7 +37,7 @@ const DRIFT_MS: u64 = 1_500;
 const NOTICE_TTL: Duration = Duration::from_secs(60);
 /// How often the library size is counted again.
 const LIBRARY_COUNT_EVERY: Duration = Duration::from_secs(15);
-/// Wait after a failed publish (a server without panels ...).
+/// Wait after a failed publish.
 const PUBLISH_RETRY: Duration = Duration::from_secs(30);
 /// Songs the queue may hold.
 const MAX_QUEUE: usize = 2_000;
@@ -128,6 +128,7 @@ fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicPanel) -> bo
         && prev.current == panel.current
         && prev.volume_pct == panel.volume_pct
         && prev.repeat == panel.repeat
+        && prev.queue_revision == panel.queue_revision
         && prev.queue_total == panel.queue_total
         && prev.library_count == panel.library_count
         && prev.library_bytes == panel.library_bytes
@@ -167,11 +168,19 @@ async fn build_panel(core: &MusicBotCore, bot: &Bot, stats: CacheStats) -> Music
             .take(MAX_PANEL_QUEUE)
             .map(track_view)
             .collect(),
+        queue_revision: st.playlist.revision(),
+        queue_ids: st.playlist.items().iter().map(|t| t.entry_id).collect(),
+        remaining_ms: st
+            .playlist
+            .items()
+            .iter()
+            .skip(st.playlist.current_index().unwrap_or(0))
+            .try_fold(0u64, |sum, t| sum.checked_add(t.duration_ms?))
+            .map(|d| d.saturating_sub(position_ms)),
         queue_total: u32::try_from(st.playlist.len()).unwrap_or(u32::MAX),
         library_count: u32::try_from(stats.track_count).unwrap_or(u32::MAX),
         library_bytes: stats.total_bytes,
         library_limit_bytes: stats.limit_bytes,
-        song_files: true,
         notice: st
             .notice
             .as_ref()
@@ -279,6 +288,7 @@ fn entry_from_saved(
     match cached {
         Some(track) => entry_from_cached(track, requested_by),
         None => TrackEntry {
+            entry_id: 0,
             canonical_key: song.canonical_key,
             source_url: song.source_url,
             requested_url: None,
@@ -321,7 +331,7 @@ const fn is_quick(request: &MusicRequest) -> bool {
             | MusicRequest::PlayQueued { .. }
             | MusicRequest::RemoveQueued { .. }
             | MusicRequest::MoveQueued { .. }
-            | MusicRequest::ClearQueue
+            | MusicRequest::ClearQueue { .. }
     )
 }
 
@@ -387,14 +397,62 @@ impl MusicBotEngine {
                 command(MusicCommand::Repeat(Some(repeat_mode(repeat)))).await
             }
             MusicRequest::Shuffle => command(MusicCommand::Shuffle).await,
-            MusicRequest::PlayQueued { index: i } => {
-                command(MusicCommand::Play(Some(index(i).saturating_add(1)))).await
+            MusicRequest::QueuePage {
+                revision,
+                offset,
+                limit,
+            } => {
+                let st = self.core.state.lock().await;
+                if st.playlist.revision() != revision {
+                    return failed("Queue changed");
+                }
+                let tracks = st
+                    .playlist
+                    .items()
+                    .iter()
+                    .skip(index(offset))
+                    .take(usize::from(limit.clamp(1, MAX_PANEL_PAGE)))
+                    .map(track_view)
+                    .collect();
+                BotPanelResponse::Music(MusicResponse::QueuePage {
+                    revision,
+                    offset,
+                    tracks,
+                })
             }
-            MusicRequest::RemoveQueued { index: i } => {
-                command(MusicCommand::Remove(index(i).saturating_add(1))).await
+            MusicRequest::PlayQueued { entry_id } => {
+                let (ch, idx) = {
+                    let st = self.core.state.lock().await;
+                    (st.reply_channel, st.playlist.locate(entry_id))
+                };
+                if let Some(idx) = idx {
+                    self.start_checked(idx, ch, true, Some(entry_id)).await;
+                    done("Playing queued song")
+                } else {
+                    failed("Song is no longer queued")
+                }
             }
-            MusicRequest::ClearQueue => command(MusicCommand::Clear).await,
-            MusicRequest::MoveQueued { from, to } => self.move_queued(index(from), index(to)).await,
+            MusicRequest::RemoveQueued {
+                entry_ids,
+                revision,
+            } => self.remove_entries(entry_ids, revision).await,
+            MusicRequest::ClearQueue { revision } => {
+                let mut st = self.core.state.lock().await;
+                if st.playlist.revision() != revision {
+                    return failed("Queue changed");
+                }
+                st.active_gen = st.active_gen.wrapping_add(1);
+                st.status = PlaybackStatus::Stopped;
+                st.playlist.clear();
+                st.consecutive_errors = 0;
+                self.bot.stop_speaking();
+                done("Cleared queue")
+            }
+            MusicRequest::MoveQueued {
+                entry_id,
+                to,
+                revision,
+            } => self.move_queued(entry_id, index(to), revision).await,
             MusicRequest::Enqueue { source, placement } => {
                 match self.resolve_source(source, nick).await {
                     Ok(entries) => self.enqueue_entries(entries, placement).await,
@@ -462,9 +520,53 @@ impl MusicBotEngine {
         BotPanelResponse::Done { message }
     }
 
-    async fn move_queued(&self, from: usize, to: usize) -> BotPanelResponse {
+    async fn remove_entries(&self, ids: Vec<u64>, revision: u64) -> BotPanelResponse {
+        let mut st = self.core.state.lock().await;
+        if st.playlist.revision() != revision || ids.is_empty() || ids.len() > MAX_QUEUE {
+            return failed("Queue changed or invalid selection");
+        }
+        let Some(mut positions) = ids
+            .iter()
+            .map(|id| st.playlist.locate(*id))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return failed("Song no longer queued");
+        };
+        positions.sort_unstable();
+        positions.dedup();
+        let mut removed_current = false;
+        for idx in positions.into_iter().rev() {
+            removed_current |= st
+                .playlist
+                .remove_one_based(idx + 1)
+                .is_some_and(|(_, current)| current);
+        }
+        if removed_current {
+            st.active_gen = st.active_gen.wrapping_add(1);
+            self.bot.stop_speaking();
+            let ch = st.reply_channel;
+            if st.status != PlaybackStatus::Stopped
+                && let Some(idx) = st.playlist.current_index()
+                && let Some(next) = st.playlist.current_track()
+            {
+                let id = next.entry_id;
+                drop(st);
+                self.start_checked(idx, ch, true, Some(id)).await;
+            } else {
+                st.status = PlaybackStatus::Stopped;
+            }
+        }
+        done("Removed selected songs")
+    }
+    async fn move_queued(&self, entry_id: u64, to: usize, revision: u64) -> BotPanelResponse {
         let moved = {
             let mut st = self.core.state.lock().await;
+            if st.playlist.revision() != revision {
+                return failed("Queue changed");
+            }
+            let Some(from) = st.playlist.locate(entry_id) else {
+                return failed("Song no longer queued");
+            };
             let title = st.playlist.get(from).map(|t| t.title.clone());
             st.playlist.move_item(from, to).then_some(title).flatten()
         };
@@ -525,11 +627,11 @@ impl MusicBotEngine {
                     .ok_or_else(|| gone("song"))?;
                 vec![entry_from_saved(row.song, row.cached.as_ref(), nick)]
             }
-            MusicSource::Queue { index: i } => {
+            MusicSource::Queue { entry_id } => {
                 let st = self.core.state.lock().await;
                 let mut entry = st
                     .playlist
-                    .get(index(i))
+                    .get(st.playlist.locate(entry_id).ok_or_else(|| gone("song"))?)
                     .cloned()
                     .ok_or_else(|| gone("song"))?;
                 entry.requested_by = nick;

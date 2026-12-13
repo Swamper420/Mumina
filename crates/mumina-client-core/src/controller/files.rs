@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 
 use super::{ClientController, ControllerEvent};
 use crate::ClientError;
-use crate::files::{SharedFiles, SharedFilesStatus, unsupported};
+use crate::files::{SharedFiles, SharedFilesStatus};
 use crate::session::ClientSession;
 
 /// The Files stream of one session, plus the task that reports its changes.
@@ -30,6 +30,7 @@ impl Drop for SharedFilesHandle {
 /// One shared file as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedFileView {
+    pub details: mumina_protocol::MediaDetails,
     pub media_id: String,
     pub filename: String,
     pub mime_type: String,
@@ -65,6 +66,7 @@ fn to_view(file: SharedFileDto, own_pubkey: &PublicKeyBytes, is_admin: bool) -> 
         filename: file.meta.filename,
         mime_type: file.meta.mime_type,
         byte_len: file.meta.byte_len,
+        details: file.meta.details,
         channel_id: file.channel_id,
         uploader_nickname: file.uploader_nickname,
         uploader_is_bot: file.uploader_is_bot,
@@ -118,13 +120,10 @@ impl ClientController {
         observer: &crate::TransferObserver,
     ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        let files = self.ready_files(&session).await?;
         let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
-        let outcome = session
-            .upload_media_file_with_progress(channel_id, path, None, &obs)
-            .await?;
-        files.add_to_library(outcome.meta.media_id.clone()).await?;
-        Ok(outcome)
+        session
+            .upload_file_to(channel_id, path, None, &obs, true)
+            .await
     }
 
     /// Upload in-memory bytes (a pasted image) into the library.
@@ -136,17 +135,16 @@ impl ClientController {
         bytes: Vec<u8>,
     ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        let files = self.ready_files(&session).await?;
-        let meta = session
-            .upload_media_bytes(channel_id, filename, mime_type, bytes)
-            .await?;
-        files.add_to_library(meta.media_id).await
+        session
+            .upload_bytes_to(channel_id, filename, mime_type, bytes, true)
+            .await
+            .map(|_| ())
     }
 
     /// Publish a file we posted in chat to the library.
     pub async fn add_to_library(&self, media_id: String) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        self.ready_files(&session)
+        self.shared_files_handle(&session)
             .await?
             .add_to_library(media_id)
             .await
@@ -158,7 +156,7 @@ impl ClientController {
         filename: String,
     ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        self.ready_files(&session)
+        self.shared_files_handle(&session)
             .await?
             .rename(media_id, filename)
             .await
@@ -167,7 +165,10 @@ impl ClientController {
     /// Take a file out of the library (deleted unless a chat message still carries it).
     pub async fn remove_shared_file(&self, media_id: String) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        self.ready_files(&session).await?.remove(media_id).await
+        self.shared_files_handle(&session)
+            .await?
+            .remove(media_id)
+            .await
     }
 
     /// Post a listed file in its channel's chat, with an optional message.
@@ -178,7 +179,7 @@ impl ClientController {
     ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         let file = self
-            .ready_files(&session)
+            .shared_files_handle(&session)
             .await?
             .file(&media_id)
             .ok_or_else(|| ClientError::MediaError("the file is no longer shared".into()))?;
@@ -187,18 +188,7 @@ impl ClientController {
             .await
     }
 
-    /// The session's Files stream, failing if the server lacks it or the stream broke.
-    async fn ready_files(
-        &self,
-        session: &Arc<ClientSession>,
-    ) -> Result<Arc<SharedFiles>, ClientError> {
-        let files = self.shared_files_handle(session).await?;
-        match files.files().0 {
-            SharedFilesStatus::Unsupported => Err(unsupported()),
-            _ => Ok(files),
-        }
-    }
-
+    /// Reopen a closed stream on the next request.
     async fn shared_files_handle(
         &self,
         session: &Arc<ClientSession>,
@@ -209,10 +199,7 @@ impl ClientController {
                 .session
                 .upgrade()
                 .is_some_and(|s| Arc::ptr_eq(&s, session));
-            // Keep a stream that works, and remember a server without Files support.
-            let usable =
-                handle.files.is_open() || handle.files.files().0 == SharedFilesStatus::Unsupported;
-            if same_session && usable {
+            if same_session && handle.files.is_open() {
                 return Ok(Arc::clone(&handle.files));
             }
         }

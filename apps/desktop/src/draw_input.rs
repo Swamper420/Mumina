@@ -24,6 +24,7 @@ pub enum Tool {
     Select,
     /// Magic lasso select / copy / paste (`crate::draw_select`).
     Lasso,
+    Polygon,
 }
 
 impl Tool {
@@ -37,6 +38,7 @@ impl Tool {
             6 => Self::Ellipse,
             7 => Self::Select,
             8 => Self::Lasso,
+            9 => Self::Polygon,
             _ => Self::Brush,
         }
     }
@@ -87,6 +89,7 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Input {
+    polygon: Vec<(u16, u16)>,
     stroke: Option<LiveStroke>,
     shape: Option<ShapeDrag>,
     shift: bool,
@@ -101,16 +104,68 @@ fn clamp_point(x: f64, y: f64) -> (f64, f64) {
 impl Input {
     /// Drop any gesture in progress (the turn changed).
     pub fn reset(&mut self) {
+        self.polygon.clear();
         self.stroke = None;
         self.shape = None;
     }
 
+    pub fn finish_polygon(&mut self, t: &Tools) -> Action {
+        if self.polygon.len() < 3 {
+            return Action::None;
+        }
+        let mut vertices = std::mem::take(&mut self.polygon);
+        vertices.push(vertices[0]);
+        let size = q(t.size);
+        let points = vertices
+            .into_iter()
+            .flat_map(|(x, y)| [x, y, size, x, y, size])
+            .collect();
+        Action::Emit(DrawOp::Stroke {
+            color: t.color,
+            points,
+        })
+    }
+    pub fn polygon_path(&self) -> String {
+        use std::fmt::Write as _;
+        let mut path = String::new();
+        for (i, &(x, y)) in self.polygon.iter().enumerate() {
+            let _ = write!(
+                path,
+                "{} {} {} ",
+                if i == 0 { "M" } else { "L" },
+                f64::from(x) / SUB,
+                f64::from(y) / SUB
+            );
+        }
+        if self.polygon.len() > 2 {
+            path.push('Z');
+        }
+        path
+    }
     pub fn shape(&self) -> Option<ShapeDrag> {
         self.shape.map(|s| constrain(s, self.shift))
     }
 
     pub fn down(&mut self, t: &Tools, x: f64, y: f64, shift: bool, alt: bool) -> Action {
         self.shift = shift;
+        if t.tool != Tool::Polygon {
+            self.polygon.clear();
+        }
+        if t.tool == Tool::Polygon && !alt {
+            let (x, y) = clamp_point(x, y);
+            let point = (q(x), q(y));
+            if self.polygon.len() >= 3
+                && self.polygon.first().is_some_and(|&(px, py)| {
+                    px.abs_diff(point.0) <= 24 && py.abs_diff(point.1) <= 24
+                })
+            {
+                return self.finish_polygon(t);
+            }
+            if self.polygon.len() < MAX_OP_POINTS / 2 - 1 && self.polygon.last() != Some(&point) {
+                self.polygon.push(point);
+            }
+            return Action::Preview;
+        }
         if t.tool == Tool::Picker || alt {
             return Action::Pick(x, y);
         }
@@ -427,6 +482,20 @@ mod tests {
         assert!(preview_path(&e, 4.0).starts_with("M "));
     }
 
+    #[test]
+    fn polygon_is_one_closed_action() {
+        let mut i = Input::default();
+        let t = tools(Tool::Polygon);
+        for (x, y) in [(0., 0.), (50., 0.), (30., 50.)] {
+            assert_eq!(i.down(&t, x, y, false, false), Action::Preview);
+        }
+        let Action::Emit(DrawOp::Stroke { points, .. }) = i.finish_polygon(&t) else {
+            panic!("stroke")
+        };
+        assert_eq!(points.len(), 24);
+        assert_eq!(points[..6], points[18..]);
+        assert!(i.polygon_path().is_empty());
+    }
     #[test]
     fn queue_merges_extends() {
         let mut queue = OpQueue::default();

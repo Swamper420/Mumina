@@ -10,6 +10,7 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::app::App;
 
+mod history;
 mod rows;
 pub use rows::{attachment_kind, format_bytes, format_time, invite_body, render, strip_invite};
 
@@ -24,6 +25,9 @@ const GROUP_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Default)]
 struct ChannelLog {
+    context: Option<i64>,
+    remote_search: Option<String>,
+    generation: u64,
     messages: Vec<ChatMessageView>,
     has_more: bool,
     loaded: bool,
@@ -102,7 +106,11 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_load_older(move || load_older(&a));
     let a = Rc::clone(app);
-    store.on_load_all(move || load_all(&a));
+    store.on_load_all(move || history::search_all(&a));
+    let a = Rc::clone(app);
+    store.on_newer(move || history::newer(&a));
+    let a = Rc::clone(app);
+    store.on_latest(move || history::latest(&a));
     let a = Rc::clone(app);
     store.on_send_message(move || send_message(&a));
     let a = Rc::clone(app);
@@ -210,6 +218,12 @@ pub fn select_channel(app: &Rc<App>, id: u16) {
         chat.selected = Some(id);
         chat.unread.remove(&id);
         let log = chat.logs.entry(id).or_default();
+        if log.remote_search.is_some() || log.context.is_some() {
+            *log = ChannelLog {
+                generation: log.generation + 1,
+                ..Default::default()
+            };
+        }
         !log.loaded && !log.loading
     };
     let store = app.store();
@@ -228,9 +242,13 @@ pub fn select_channel(app: &Rc<App>, id: u16) {
 }
 
 fn fetch_page(app: &Rc<App>, channel: u16, before: Option<i64>, older: bool) {
+    let generation;
     {
         let mut st = app.st.borrow_mut();
-        st.chat.logs.entry(channel).or_default().loading = true;
+        let log = st.chat.logs.entry(channel).or_default();
+        log.loading = true;
+        log.generation += 1;
+        generation = log.generation;
     }
     app.store().set_loading_history(true);
     let ctrl = app.ctrl();
@@ -240,6 +258,9 @@ fn fetch_page(app: &Rc<App>, channel: u16, before: Option<i64>, older: bool) {
             let added = {
                 let mut st = app.st.borrow_mut();
                 let log = st.chat.logs.entry(channel).or_default();
+                if log.generation != generation {
+                    return;
+                }
                 log.loading = false;
                 match res {
                     Ok(page) => {
@@ -252,14 +273,10 @@ fn fetch_page(app: &Rc<App>, channel: u16, before: Option<i64>, older: bool) {
             };
             app.store().set_loading_history(false);
             match added {
-                Ok(n) => {
+                Ok(_n) => {
                     if app.st.borrow().chat.selected == Some(channel) {
                         render(app);
-                        if older {
-                            // Keep the first previously visible message at the top.
-                            app.store().set_scroll_row_top(true);
-                            request_row(app, i32::try_from(n).unwrap_or(0));
-                        } else {
+                        if !older {
                             request_row(app, -2);
                         }
                     }
@@ -286,64 +303,12 @@ fn load_older(app: &Rc<App>) {
         let Some(log) = st.chat.logs.get(&ch) else {
             return;
         };
-        if log.loading || !log.has_more {
+        if log.remote_search.is_some() || log.loading || !log.has_more {
             return;
         }
         (ch, log.messages.first().map(|m| m.id))
     };
     fetch_page(app, channel, oldest, true);
-}
-
-/// Load the whole history of the selected channel (for search).
-fn load_all(app: &Rc<App>) {
-    let (channel, oldest) = {
-        let mut st = app.st.borrow_mut();
-        let Some(ch) = st.chat.selected else { return };
-        let log = st.chat.logs.entry(ch).or_default();
-        if log.loading || (log.loaded && !log.has_more) {
-            return;
-        }
-        log.loading = true;
-        (ch, log.messages.first().map(|m| m.id))
-    };
-    app.store().set_loading_history(true);
-    let ctrl = app.ctrl();
-    app.spawn(
-        async move {
-            let mut all = Vec::new();
-            let mut before = oldest;
-            loop {
-                let page = ctrl.fetch_chat_history(channel, before, PAGE_ALL).await?;
-                let more = page.has_more && !page.messages.is_empty();
-                before = page.messages.iter().map(|m| m.id).min().or(before);
-                all.extend(page.messages);
-                if !more || all.len() >= LOAD_ALL_CAP {
-                    return Ok::<_, mumina_client_core::ClientError>((all, more));
-                }
-            }
-        },
-        move |app, res| {
-            {
-                let mut st = app.st.borrow_mut();
-                let log = st.chat.logs.entry(channel).or_default();
-                log.loading = false;
-                if let Ok((msgs, more)) = res.as_ref() {
-                    log.loaded = true;
-                    log.has_more = *more;
-                    merge(&mut log.messages, msgs.clone());
-                }
-            }
-            app.store().set_loading_history(false);
-            match res {
-                Ok(_) => {
-                    if app.st.borrow().chat.selected == Some(channel) {
-                        search_changed(app);
-                    }
-                }
-                Err(e) => app.error(format!("Could not load chat history: {e}")),
-            }
-        },
-    );
 }
 
 pub fn on_message(app: &Rc<App>, msg: ChatMessageView) {
@@ -354,6 +319,8 @@ pub fn on_message(app: &Rc<App>, msg: ChatMessageView) {
         let selected = st.chat.selected == Some(channel);
         if let Some(log) = st.chat.logs.get_mut(&channel)
             && log.loaded
+            && log.context.is_none()
+            && log.remote_search.is_none()
         {
             merge(&mut log.messages, vec![msg.clone()]);
         }
@@ -515,6 +482,17 @@ fn cancel_edit(app: &Rc<App>) {
 
 fn search_changed(app: &Rc<App>) {
     let query = app.store().get_search_query().to_string();
+    let reset = {
+        let st = app.st.borrow();
+        st.chat
+            .selected
+            .and_then(|id| st.chat.logs.get(&id))
+            .and_then(|l| l.remote_search.as_ref())
+            .is_some_and(|q| q != &query)
+    };
+    if reset {
+        history::latest(app);
+    }
     let count = {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
@@ -568,14 +546,14 @@ fn jump_to_hit(app: &Rc<App>) {
     }
 }
 
-/// Switch to `channel_id`, load older history pages until `message_id` is in view, scroll to it,
+/// Fetch a window around the target message, scroll to it,
 /// highlight it briefly, and focus the main chat window.
 pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     let window = app.ui.window();
     window.set_minimized(false);
     window.with_winit_window(|w| w.focus_window());
 
-    let (already_loaded, oldest_id, can_load_more) = {
+    let (already_loaded, generation, can_load_more) = {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
         if chat.selected != Some(channel_id) {
@@ -587,13 +565,15 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
         chat.hit_index = 0;
         chat.highlighted = Some(message_id);
         let log = chat.logs.entry(channel_id).or_default();
-        let found = log.messages.iter().any(|m| m.id == message_id);
-        let oldest = log.messages.first().map(|m| m.id);
-        let more = !log.loaded || log.has_more;
+        let found = log.remote_search.is_none() && log.messages.iter().any(|m| m.id == message_id);
+        let more =
+            !log.loaded || log.has_more || log.context.is_some() || log.remote_search.is_some();
+        log.generation += 1;
+        log.loading = false;
         if !found && more {
             log.loading = true;
         }
-        (found, oldest, more)
+        (found, log.generation, more)
     };
 
     let store = app.store();
@@ -624,6 +604,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
         }
     });
 
+    store.set_loading_history(!already_loaded && can_load_more);
     if already_loaded {
         scroll_to_message_id(app, message_id);
         return;
@@ -637,32 +618,29 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     let ctrl = app.ctrl();
     app.spawn(
         async move {
-            let mut fetched = Vec::new();
-            let mut before = oldest_id;
-            loop {
-                let page = ctrl
-                    .fetch_chat_history(channel_id, before, PAGE_ALL)
-                    .await?;
-                let found = page.messages.iter().any(|m| m.id == message_id);
-                let min_id = page.messages.iter().map(|m| m.id).min();
-                let has_more = page.has_more && !page.messages.is_empty();
-                before = min_id.or(before);
-                fetched.extend(page.messages);
-                let passed_target = min_id.is_some_and(|id| id <= message_id);
-                if found || passed_target || !has_more || fetched.len() >= LOAD_ALL_CAP {
-                    return Ok::<_, mumina_client_core::ClientError>((fetched, has_more));
-                }
-            }
+            ctrl.query_chat_history(
+                channel_id,
+                mumina_protocol::HistoryQuery::Around(message_id),
+                PAGE,
+            )
+            .await
         },
         move |app, res| {
             {
                 let mut st = app.st.borrow_mut();
                 let log = st.chat.logs.entry(channel_id).or_default();
+                if log.generation != generation {
+                    return;
+                }
                 log.loading = false;
-                if let Ok((msgs, more)) = res.as_ref() {
+                if let Ok(page) = &res
+                    && page.messages.iter().any(|m| m.id == message_id)
+                {
                     log.loaded = true;
-                    log.has_more = *more;
-                    merge(&mut log.messages, msgs.clone());
+                    log.remote_search = None;
+                    log.has_more = page.has_more;
+                    log.messages.clone_from(&page.messages);
+                    log.context = log.messages.last().map(|m| m.id);
                 }
             }
             app.store().set_loading_history(false);

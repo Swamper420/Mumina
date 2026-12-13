@@ -259,8 +259,19 @@ export component MessageRow inherits Rectangle {
                     }
                 }
             }
-            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Muted {
-                text: "Loading " + root.data.att-name + "...";
+            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Rectangle {
+                width: min(parent.width - 24px, 280px);
+                height: 120px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                background: Theme.glass-card;
+                Muted {
+                    text: "Loading " + root.data.att-name + "...";
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
             if !root.data.deleted && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
                 alignment: start;

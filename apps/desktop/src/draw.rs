@@ -17,6 +17,7 @@ use crate::draw_select::{SelectTool, Selection};
 use crate::draw_surface::{DrawingSurface, H, MAX_DIAMETER_PX, W, sanitize_op};
 use crate::{DrawChatRow, DrawState, DrawWindow};
 
+mod screenshot;
 mod selection;
 mod view;
 mod window;
@@ -60,6 +61,12 @@ struct Local {
     invite_sent_for: Option<u32>,
     /// Turn whose start already focused the guess box.
     focus_turn: u32,
+    /// Word & drawer of the most recent reveal (used by Save Picture).
+    last_reveal_word: String,
+    last_reveal_drawer: String,
+    /// Turn whose round picture has already been saved.
+    screenshot_saved_turn: u32,
+    screenshot_path: String,
 }
 
 pub struct DrawUi {
@@ -182,9 +189,8 @@ impl DrawUi {
                     l.queue.clear();
                     l.input.reset();
                     l.select.reset();
-                }
-                if !s.paste_mask_enabled {
-                    l.select.forbid_mask();
+                    l.screenshot_saved_turn = 0;
+                    l.screenshot_path.clear();
                 }
                 let phase_changed = l.state.as_ref().is_none_or(|old| {
                     std::mem::discriminant(&old.phase) != std::mem::discriminant(&s.phase)
@@ -349,13 +355,16 @@ impl DrawUi {
             }
             Action::Preview | Action::None => {}
         }
-        let preview = self
-            .local
-            .borrow()
-            .input
-            .shape()
-            .map(|d| preview_path(&d, tools.size))
-            .unwrap_or_default();
+        let preview = if tools.tool == Tool::Polygon {
+            self.local.borrow().input.polygon_path()
+        } else {
+            self.local
+                .borrow()
+                .input
+                .shape()
+                .map(|d| preview_path(&d, tools.size))
+                .unwrap_or_default()
+        };
         self.state().set_preview(preview.into());
     }
 
@@ -433,6 +442,58 @@ impl DrawUi {
                 match res {
                     Ok(()) => ds.set_error(SharedString::new()),
                     Err(e) => ds.set_error(e.to_string().into()),
+                }
+            },
+        );
+    }
+
+    /// Save the current canvas with the revealed word banner above it as a PNG for sharing.
+    pub(super) fn save_screenshot(self: &Rc<Self>, app: &Rc<App>) {
+        let (pixels, word, drawer, turn_id) = {
+            let l = self.local.borrow();
+            if l.last_reveal_word.is_empty() {
+                return;
+            }
+            (
+                l.surface.pixels().to_vec(),
+                l.last_reveal_word.clone(),
+                l.last_reveal_drawer.clone(),
+                l.turn_id,
+            )
+        };
+        let me = Rc::clone(self);
+        app.spawn(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    screenshot::save_round_png(&pixels, &word, &drawer)
+                })
+                .await
+                .map_err(|e| format!("screenshot task failed: {e}"))?
+            },
+            move |_, res| match res {
+                Ok(path) => {
+                    let display = path.display().to_string();
+                    {
+                        let mut l = me.local.borrow_mut();
+                        l.screenshot_saved_turn = turn_id;
+                        l.screenshot_path.clone_from(&display);
+                        l.chat.push(DrawChatEntry {
+                            kind: DrawChatKind::System,
+                            session_id: None,
+                            nickname: String::new(),
+                            text: format!("Saved drawing to {display}"),
+                        });
+                        let excess = l.chat.len().saturating_sub(MAX_CHAT);
+                        l.chat.drain(..excess);
+                    }
+                    let ds = me.state();
+                    ds.set_error(SharedString::new());
+                    ds.set_screenshot_saved(true);
+                    ds.set_screenshot_path(display.into());
+                    me.render_chat();
+                }
+                Err(err) => {
+                    me.state().set_error(err.into());
                 }
             },
         );

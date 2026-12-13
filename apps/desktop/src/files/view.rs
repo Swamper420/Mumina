@@ -21,13 +21,19 @@ pub const CATEGORIES: [(i32, &str); 7] = [
     (OTHER, "Other"),
 ];
 
-pub const SORT_OPTIONS: [&str; 6] = [
+pub const SORT_OPTIONS: [&str; 12] = [
     "Newest first",
     "Oldest first",
     "Name A-Z",
     "Name Z-A",
     "Largest first",
     "Smallest first",
+    "Recently modified",
+    "Modified oldest",
+    "Highest resolution",
+    "Lowest resolution",
+    "Longest first",
+    "Shortest first",
 ];
 
 fn extension(name: &str) -> String {
@@ -122,42 +128,101 @@ pub struct Filters {
     pub sort: usize,
     pub show_bots: bool,
     pub library_only: bool,
+    pub mine: bool,
+    pub recent: bool,
+    pub accessed: Option<Vec<String>>,
 }
 
-/// Lower-cased words of a search box.
-fn tokens(query: &str) -> Vec<String> {
+enum Term {
+    Size(char, u64),
+    From(String),
+    Ext(String),
+    Date(bool, chrono::NaiveDate),
+    Word(Vec<char>),
+    Invalid,
+}
+fn tokens(query: &str) -> Vec<Term> {
     query
+        .to_lowercase()
         .split_whitespace()
-        .map(str::to_lowercase)
-        .filter(|t| !t.is_empty())
+        .map(|t| {
+            if let Some(ext) = t.strip_prefix("ext:") {
+                return Term::Ext(ext.trim_start_matches('.').into());
+            }
+            if let Some(name) = t.strip_prefix("from:") {
+                return Term::From(name.into());
+            }
+            if let Some(date) = t
+                .strip_prefix("after:")
+                .or_else(|| t.strip_prefix("before:"))
+            {
+                return chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                    .map_or(Term::Invalid, |d| Term::Date(t.starts_with("after:"), d));
+            }
+            if let Some(size) = t.strip_prefix("size:") {
+                let op = size.chars().next().unwrap_or('=');
+                let number = size.trim_start_matches(['>', '<', '=']);
+                let n = number
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(number.len());
+                let factor = match &number[n..] {
+                    "" | "b" => 1,
+                    "kb" | "kib" => 1024,
+                    "mb" | "mib" => 1024 * 1024,
+                    "gb" | "gib" => 1024 * 1024 * 1024,
+                    _ => return Term::Invalid,
+                };
+                return number[..n]
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|v| v.checked_mul(factor))
+                    .map_or(Term::Invalid, |v| Term::Size(op, v));
+            }
+            Term::Word(t.chars().collect())
+        })
         .collect()
 }
-
-fn matches_query(file: &SharedFileView, channel: &str, tokens: &[String]) -> bool {
-    if tokens.is_empty() {
-        return true;
-    }
-    let kind = kind_of(&file.mime_type, &file.filename);
-    let haystack = format!(
-        "{} {} {} {} #{}",
-        file.filename,
-        type_label(kind, &file.filename),
-        file.mime_type,
-        file.uploader_nickname,
-        channel
-    )
-    .to_lowercase();
-    tokens.iter().all(|t| haystack.contains(t.as_str()))
+fn matches_query(file: &SharedFileView, channel: &str, tokens: &[Term]) -> bool {
+    tokens.iter().all(|term| match term {
+        Term::Invalid => false,
+        Term::Size(op, v) => match op {
+            '>' => file.byte_len > *v,
+            '<' => file.byte_len < *v,
+            _ => file.byte_len == *v,
+        },
+        Term::From(name) => file.uploader_nickname.to_lowercase().contains(name),
+        Term::Ext(ext) => extension(&file.filename) == *ext,
+        Term::Date(after, date) => chrono::DateTime::from_timestamp_millis(file.created_at_unix_ms)
+            .is_some_and(|t| (t.with_timezone(&chrono::Local).date_naive() >= *date) == *after),
+        Term::Word(word) => {
+            let kind = kind_of(&file.mime_type, &file.filename);
+            [
+                &file.filename,
+                &file.uploader_nickname,
+                &file.mime_type,
+                &type_label(kind, &file.filename),
+                &format!("#{channel}"),
+            ]
+            .iter()
+            .any(|text| mumina_protocol::search::match_token(text, word).is_some())
+        }
+    })
 }
 
 /// Filters other than category and folder (they get their own counts).
 fn passes_base(
     file: &SharedFileView,
     f: &Filters,
-    tokens: &[String],
+    tokens: &[Term],
     channel_name: &dyn Fn(u16) -> String,
 ) -> bool {
     (f.show_bots || !file.uploader_is_bot || file.own)
+        && (!f.mine || file.own)
+        && (!f.recent
+            || file.created_at_unix_ms >= chrono::Utc::now().timestamp_millis() - 604_800_000)
+        && f.accessed
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&file.media_id))
         && (!f.library_only || file.in_library)
         && matches_query(file, &channel_name(file.channel_id), tokens)
 }
@@ -203,7 +268,31 @@ pub fn visible<'a>(
         3 => out.sort_by(|a, b| by_name(b, a)),
         4 => out.sort_by(|a, b| b.byte_len.cmp(&a.byte_len).then_with(|| newest(a, b))),
         5 => out.sort_by(|a, b| a.byte_len.cmp(&b.byte_len).then_with(|| newest(a, b))),
+        6..=11 => out.sort_by(|a, b| {
+            let key = |v: &SharedFileView| match f.sort {
+                6 | 7 => v.details.modified_ms.map(i128::from),
+                8 | 9 => v
+                    .details
+                    .dimensions
+                    .map(|(w, h)| i128::from(w) * i128::from(h)),
+                _ => v.details.duration_ms.map(i128::from),
+            };
+            match (key(a), key(b)) {
+                (Some(x), Some(y)) => {
+                    if f.sort.is_multiple_of(2) {
+                        y.cmp(&x)
+                    } else {
+                        x.cmp(&y)
+                    }
+                }
+                (x, y) => y.cmp(&x),
+            }
+            .then_with(|| newest(a, b))
+        }),
         _ => out.sort_by(newest),
+    }
+    if let Some(ids) = &f.accessed {
+        out.sort_by_key(|file| ids.iter().position(|id| *id == file.media_id));
     }
     out
 }
@@ -266,6 +355,7 @@ mod tests {
 
     fn file(name: &str, mime: &str, channel: u16, created: i64, len: u64) -> SharedFileView {
         SharedFileView {
+            details: Default::default(),
             media_id: format!("{name}-{created}"),
             filename: name.into(),
             mime_type: mime.into(),
@@ -317,6 +407,26 @@ mod tests {
         assert_eq!(type_label(DOCUMENT, "x.averylongext"), "Document");
     }
 
+    #[test]
+    fn structured_search_and_unknown_metadata() {
+        let mut clip = file("holiday.mp4", "video/mp4", 1, 100, 2_000_000);
+        clip.details.duration_ms = Some(300);
+        let files = [file("readme", "text/plain", 1, 200, 5), clip];
+        let mut f = Filters {
+            folder: -1,
+            query: "holdiay ext:MP4 from:ali size:>1MB before:2025-01-01".into(),
+            ..Default::default()
+        };
+        assert_eq!(names(&visible(&files, &f, &channel)), ["holiday.mp4"]);
+        f.query = "size:<1KB".into();
+        assert_eq!(names(&visible(&files, &f, &channel)), ["readme"]);
+        f.query.clear();
+        f.sort = 11;
+        assert_eq!(
+            names(&visible(&files, &f, &channel)),
+            ["holiday.mp4", "readme"]
+        );
+    }
     #[test]
     fn filtering_sorting_and_counts() {
         let mut bot = file("cover.jpg", "image/jpeg", 2, 50, 10);

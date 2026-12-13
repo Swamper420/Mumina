@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mumina_audio::EncodedVoiceFrame;
-use mumina_crypto::{IdentityKeypair, MEDIA_CHUNK_PLAINTEXT_LEN};
+use mumina_crypto::IdentityKeypair;
 use mumina_net::{
     ClientTransportOptions, TofuPolicy, bind_client_endpoint_for,
     build_tofu_client_config_with_options, peer_cert_fingerprint, quinn, read_cbor_frame,
@@ -16,14 +16,12 @@ use mumina_net::{
     write_stream_kind, write_video_frame,
 };
 use mumina_protocol::{
-    AttachmentMetaDto, CLIENT_FEATURE_DRAW_PASTE, CLIENT_FEATURE_DRAW_PASTE_MASK, ChannelId,
-    ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage, DrawGameEvent, DrawGameRequest,
-    DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaDownloadResponse,
-    MediaThumbnailResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind,
-    VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction,
-    WatchPartyQueueRequest, WatchPartyState,
+    AttachmentMetaDto, ChannelId, ChannelInfo, ChatFrame, ChatMessageDto, ControlMessage,
+    DrawGameEvent, DrawGameRequest, DrawGameSummary, MAX_MEDIA_THUMBNAIL_BYTES,
+    MediaDownloadRequest, MediaThumbnailResponse, PROTOCOL_VERSION, PeerInfo, ScreenShareInfo,
+    SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrame,
+    VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest, WatchPartyState,
 };
-use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -209,7 +207,7 @@ impl ClientSession {
                 }
                 Some(response) => Ok(response),
                 None => Err(ClientError::DrawWordList(
-                    "This server does not support saved word lists.".into(),
+                    "The word list stream closed before the server replied.".into(),
                 )),
             }
         })
@@ -276,7 +274,6 @@ impl ClientSession {
             password: params.password,
             signature: signature.to_vec(),
             is_bot: params.is_bot,
-            features: CLIENT_FEATURE_DRAW_PASTE | CLIENT_FEATURE_DRAW_PASTE_MASK,
         };
         write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
 
@@ -778,19 +775,34 @@ impl ClientSession {
         .await
     }
 
+    async fn current_entry(&self) -> Result<u32, ClientError> {
+        let channel = self
+            .current_channel()
+            .await
+            .ok_or_else(|| ClientError::InvalidInput("Join a channel first".into()))?;
+        self.watch_party(channel)
+            .await
+            .map(|p| p.state.entry_id)
+            .ok_or_else(|| ClientError::InvalidInput("No active watch party".into()))
+    }
     /// Play / pause / seek the watch party of our current voice channel (for everyone).
     pub async fn control_watch_party(&self, action: WatchPartyAction) -> Result<(), ClientError> {
-        self.send_control(ControlMessage::WatchPartyControl { action })
-            .await
+        self.send_control(ControlMessage::WatchPartyControl {
+            entry_id: self.current_entry().await?,
+            action,
+        })
+        .await
     }
 
     /// End the watch party of our current voice channel for everyone.
     pub async fn stop_watch_party(&self) -> Result<(), ClientError> {
-        self.send_control(ControlMessage::StopWatchParty).await
+        self.send_control(ControlMessage::StopWatchParty {
+            entry_id: self.current_entry().await?,
+        })
+        .await
     }
 
-    /// Edit the clip queue of our current voice channel's party. Callers check that the party
-    /// state says `queue_supported` first.
+    /// Edit the clip queue of our current voice channel's party.
     pub async fn watch_party_queue(
         &self,
         request: WatchPartyQueueRequest,
@@ -995,6 +1007,19 @@ impl ClientSession {
         before_id: Option<i64>,
         limit: u16,
     ) -> Result<ChatHistoryPageRaw, ClientError> {
+        self.query_chat_history(
+            channel_id,
+            mumina_protocol::HistoryQuery::Before(before_id),
+            limit,
+        )
+        .await
+    }
+    pub async fn query_chat_history(
+        &self,
+        channel_id: ChannelId,
+        query: mumina_protocol::HistoryQuery,
+        limit: u16,
+    ) -> Result<ChatHistoryPageRaw, ClientError> {
         let request_id = self.next_chat_req_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending_history.lock().await.insert(request_id, tx);
@@ -1004,7 +1029,7 @@ impl ClientSession {
             .send(ChatFrame::FetchHistory {
                 request_id,
                 channel_id,
-                before_id,
+                query,
                 limit,
             })
             .await
@@ -1033,6 +1058,17 @@ impl ClientSession {
         mime_type: String,
         data: Vec<u8>,
     ) -> Result<AttachmentMetaDto, ClientError> {
+        self.upload_bytes_to(channel_id, filename, mime_type, data, false)
+            .await
+    }
+    pub(crate) async fn upload_bytes_to(
+        &self,
+        channel_id: ChannelId,
+        filename: String,
+        mime_type: String,
+        data: Vec<u8>,
+        library: bool,
+    ) -> Result<AttachmentMetaDto, ClientError> {
         let outcome = crate::media_transfer::upload_bytes_chunked(
             &self.conn,
             self.max_upload_bytes,
@@ -1040,6 +1076,7 @@ impl ClientSession {
             filename,
             mime_type,
             data,
+            library,
         )
         .await?;
         Ok(outcome.meta)
@@ -1069,6 +1106,17 @@ impl ClientSession {
         mime_type: Option<String>,
         observer: &crate::media_transfer::TransferObserver,
     ) -> Result<crate::media_transfer::UploadOutcome, ClientError> {
+        self.upload_file_to(channel_id, path, mime_type, observer, false)
+            .await
+    }
+    pub(crate) async fn upload_file_to(
+        &self,
+        channel_id: ChannelId,
+        path: &Path,
+        mime_type: Option<String>,
+        observer: &crate::TransferObserver,
+        library: bool,
+    ) -> Result<crate::media_transfer::UploadOutcome, ClientError> {
         let filename = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -1083,6 +1131,7 @@ impl ClientSession {
             filename,
             resolved_mime,
             observer,
+            library,
         )
         .await
     }
@@ -1114,7 +1163,8 @@ impl ClientSession {
                     .map_err(|err| {
                         ClientError::MediaError(format!("video thumbnail read failed: {err}"))
                     }),
-                Some(MediaThumbnailResponse::Unavailable) | None => Ok(None),
+                Some(MediaThumbnailResponse::Unavailable) => Ok(None),
+                None => Err(ClientError::ChannelClosed),
             }
         })
         .await
@@ -1125,71 +1175,12 @@ impl ClientSession {
         &self,
         media_id: &str,
     ) -> Result<DownloadedMedia, ClientError> {
-        let (mut send, mut recv) = self
-            .conn
-            .open_bi()
-            .await
-            .map_err(mumina_net::NetError::from)?;
-        write_stream_kind(&mut send, StreamKind::MediaDownload).await?;
-        write_cbor_frame(
-            &mut send,
-            &MediaDownloadRequest {
-                media_id: media_id.to_string(),
-            },
+        crate::media_transfer::download_bytes_chunked(
+            &self.conn,
+            media_id,
+            self.max_upload_bytes.max(64 * 1024 * 1024),
         )
-        .await?;
-        let _ = send.finish();
-
-        let (meta, expected_sha) = match read_cbor_frame::<MediaDownloadResponse>(&mut recv).await?
-        {
-            Some(MediaDownloadResponse::Ok {
-                meta,
-                content_sha256,
-            }) => (meta, content_sha256),
-            Some(MediaDownloadResponse::Err { reason }) => {
-                return Err(ClientError::MediaError(reason));
-            }
-            None => return Err(ClientError::ChannelClosed),
-        };
-
-        if meta.byte_len > self.max_upload_bytes.max(64 * 1024 * 1024) {
-            return Err(ClientError::MediaError(
-                "downloaded media exceeds safety cap".into(),
-            ));
-        }
-
-        let mut bytes = Vec::with_capacity(usize::try_from(meta.byte_len).unwrap_or(0));
-        let mut hasher = Sha256::new();
-        let mut chunk = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
-
-        while (bytes.len() as u64) < meta.byte_len {
-            let remaining = (meta.byte_len - bytes.len() as u64) as usize;
-            let to_read = remaining.min(chunk.len());
-            match recv
-                .read(&mut chunk[..to_read])
-                .await
-                .map_err(|e| ClientError::MediaError(format!("media download read error: {e}")))?
-            {
-                Some(n) => {
-                    hasher.update(&chunk[..n]);
-                    bytes.extend_from_slice(&chunk[..n]);
-                }
-                None => {
-                    return Err(ClientError::MediaError(
-                        "media download stream truncated".into(),
-                    ));
-                }
-            }
-        }
-
-        let actual_sha: [u8; 32] = hasher.finalize().into();
-        if actual_sha != expected_sha {
-            return Err(ClientError::MediaError(
-                "downloaded media SHA-256 verification failed".into(),
-            ));
-        }
-
-        Ok(DownloadedMedia { meta, bytes })
+        .await
     }
 
     pub async fn download_media_to_path(

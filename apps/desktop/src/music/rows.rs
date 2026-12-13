@@ -60,7 +60,7 @@ pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String
     } else {
         format!("{songs} songs")
     };
-    // Older bots report no size.
+    // A cache may contain only empty entries.
     if bytes == 0 && songs > 0 {
         return (
             format!("Cache: {count}"),

@@ -103,9 +103,7 @@ async fn watch_party_queue_end_to_end() {
     // The first "watch together" starts the party; later ones queue behind it.
     alice.watch_together(clips[0].clone()).await.expect("start");
     wait_for(&bob, "the party starts", |s| {
-        s.watch_parties
-            .iter()
-            .any(|p| p.media.media_id == clips[0] && p.queue_supported)
+        s.watch_parties.iter().any(|p| p.media.media_id == clips[0])
     })
     .await;
     bob.watch_together(clips[1].clone())
@@ -129,7 +127,7 @@ async fn watch_party_queue_end_to_end() {
 
     // Anyone can remove a queued clip.
     alice
-        .remove_from_watch_party_queue(clips[1].clone())
+        .remove_from_watch_party_queue(party.queue[0].entry_id)
         .await
         .expect("remove");
     wait_for(&bob, "clip two removed", |s| {
@@ -158,6 +156,45 @@ async fn watch_party_queue_end_to_end() {
         "nothing to skip"
     );
 
+    // Two simultaneous starts of the same file must produce two distinct plays.
+    let (a, b) = tokio::join!(
+        alice.watch_together(clips[0].clone()),
+        bob.watch_together(clips[0].clone())
+    );
+    a.unwrap();
+    b.unwrap();
+    let repeated = wait_for(&alice, "both starts", |s| {
+        s.watch_parties.first().is_some_and(|p| p.queue.len() == 1)
+    })
+    .await;
+    let first = &repeated.watch_parties[0];
+    let next = first.queue[0].entry_id;
+    assert_ne!(first.entry_id, next);
+    use mumina_protocol::WatchPartyQueueRequest as Q;
+    for _ in 0..2 {
+        alice
+            .edit_party_queue(Q::Advance {
+                entry_id: first.entry_id,
+            })
+            .await
+            .unwrap();
+    }
+    wait_for(&alice, "second occurrence", |s| {
+        s.watch_parties.first().is_some_and(|p| p.entry_id == next)
+    })
+    .await;
+    alice
+        .edit_party_queue(Q::Viewer {
+            entry_id: next,
+            ready: Some(true),
+            duration_ms: Some(500),
+        })
+        .await
+        .unwrap();
+    wait_for(&alice, "server advances at duration", |s| {
+        s.watch_parties.is_empty()
+    })
+    .await;
     // The party volume is remembered in the settings.
     assert_eq!(
         bob.settings().await.watch_party_volume_pct,

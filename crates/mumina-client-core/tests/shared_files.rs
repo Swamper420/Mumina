@@ -124,6 +124,7 @@ async fn shared_files_library_end_to_end() {
     let file = find(&view, "track01.flac").expect("song").clone();
     assert_eq!(file.channel_id, 1);
     assert_eq!(file.byte_len, 150 * 1024);
+    assert!(file.details.modified_ms.is_some());
     assert_eq!(file.mime_type, "audio/flac");
     assert_eq!(file.uploader_nickname, "Alice");
     assert!(file.in_library);

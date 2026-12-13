@@ -64,25 +64,14 @@ impl ClientController {
         };
         let hub = Arc::clone(&self.media_players);
 
-        match session.open_remote_media_reader(media_id).await? {
-            RemoteReaderInit::Ready {
-                reader,
-                size,
-                cancel,
-            } => tokio::task::spawn_blocking(move || {
-                hub.open_reader(reader, size, Some(cancel), &options)
-            })
+        let RemoteReaderInit {
+            reader,
+            size,
+            cancel,
+        } = session.open_remote_media_reader(media_id).await?;
+        tokio::task::spawn_blocking(move || hub.open_reader(reader, size, Some(cancel), &options))
             .await
-            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?,
-            RemoteReaderInit::Unsupported => {
-                let downloaded = session.download_media_bytes(media_id).await?;
-                tokio::task::spawn_blocking(move || hub.open(downloaded.bytes, &options))
-                    .await
-                    .map_err(|e| {
-                        ClientError::MediaError(format!("media player task failed: {e}"))
-                    })?
-            }
-        }
+            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?
     }
 
     pub fn media_player_control(

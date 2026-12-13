@@ -15,6 +15,10 @@ use crate::{AttachmentMetaDto, ChannelId, SessionId};
 /// Authoritative playback state of the watch party in one voice channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchPartyState {
+    /// Unique occurrence, retained when the queue is edited.
+    pub entry_id: u32,
+    /// Joined sessions and whether their player is ready.
+    pub viewers: Vec<(SessionId, bool)>,
     pub channel_id: ChannelId,
     /// Session that started the party (may have left since; the party lives on).
     pub host_session_id: SessionId,
@@ -33,9 +37,6 @@ pub struct WatchPartyState {
     /// Clips that play after `media`, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<WatchPartyQueueItem>,
-    /// The server understands `ControlMessage::WatchPartyQueue`.
-    #[serde(default)]
-    pub queue_supported: bool,
 }
 
 /// Most clips waiting in one party's queue.
@@ -44,6 +45,7 @@ pub const MAX_WATCH_PARTY_QUEUE: usize = 50;
 /// A clip waiting in a party's queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchPartyQueueItem {
+    pub entry_id: u32,
     pub media: AttachmentMetaDto,
     pub added_by: SessionId,
     pub added_by_nickname: String,
@@ -54,12 +56,30 @@ pub struct WatchPartyQueueItem {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum WatchPartyQueueRequest {
     /// Queue a chat attachment (starts the party with it when none is running).
-    Add { media_id: String },
-    /// Drop the first queued clip with this media id.
-    Remove { media_id: String },
-    /// The clip `from_media_id` ended (or is skipped): play the next one, or end the party when
-    /// the queue is empty. Ignored when another clip already plays, so every member may send it.
-    Advance { from_media_id: String },
+    Add {
+        media_id: String,
+    },
+    Remove {
+        entry_id: u32,
+    },
+    Move {
+        entry_id: u32,
+        to: u16,
+    },
+    PlayNow {
+        entry_id: u32,
+    },
+    Clear {
+        entry_id: u32,
+    },
+    Viewer {
+        entry_id: u32,
+        ready: Option<bool>,
+        duration_ms: Option<u64>,
+    },
+    Advance {
+        entry_id: u32,
+    },
 }
 
 impl WatchPartyState {
@@ -109,10 +129,13 @@ mod tests {
 
     fn state(playing: bool, duration_ms: Option<u64>) -> WatchPartyState {
         WatchPartyState {
+            entry_id: 1,
+            viewers: vec![],
             channel_id: 2,
             host_session_id: 3,
             host_nickname: "PartyBot".into(),
             media: AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "00".repeat(16),
                 filename: "movie.mp4".into(),
                 mime_type: "video/mp4".into(),
@@ -124,7 +147,6 @@ mod tests {
             revision: 1,
             changed_by: 3,
             queue: Vec::new(),
-            queue_supported: true,
         }
     }
 

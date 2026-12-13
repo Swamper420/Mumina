@@ -43,7 +43,7 @@ pub struct MediaUi {
     player_media: Option<String>,
     party: Option<Pump>,
     /// Media id of the party we last joined automatically (leaving keeps us out of it).
-    party_auto_joined: Option<String>,
+    party_auto_joined: Option<u32>,
     party_joining: bool,
     /// Left the party with its close button: its next queued clips don't auto-join either.
     party_opted_out: bool,
@@ -167,9 +167,40 @@ pub fn install(app: &Rc<App>) {
         a.spawn_try(async move { ctrl.skip_watch_party_clip().await });
     });
     let a = Rc::clone(app);
-    p.on_remove_queued(move |media_id| {
+    p.on_move_queued(move |id, to| {
         let ctrl = a.ctrl();
-        let media_id = media_id.to_string();
+        a.spawn_try(async move {
+            ctrl.edit_party_queue(mumina_protocol::WatchPartyQueueRequest::Move {
+                entry_id: id as u32,
+                to: to.max(0) as u16,
+            })
+            .await
+        });
+    });
+    let a = Rc::clone(app);
+    p.on_play_queued(move |id| {
+        let ctrl = a.ctrl();
+        a.spawn_try(async move {
+            ctrl.edit_party_queue(mumina_protocol::WatchPartyQueueRequest::PlayNow {
+                entry_id: id as u32,
+            })
+            .await
+        });
+    });
+    let a = Rc::clone(app);
+    p.on_clear_queue(move |id| {
+        let ctrl = a.ctrl();
+        a.spawn_try(async move {
+            ctrl.edit_party_queue(mumina_protocol::WatchPartyQueueRequest::Clear {
+                entry_id: id as u32,
+            })
+            .await
+        });
+    });
+    let a = Rc::clone(app);
+    p.on_remove_queued(move |id| {
+        let ctrl = a.ctrl();
+        let media_id = id as u32;
         a.spawn_try(async move { ctrl.remove_from_watch_party_queue(media_id).await });
     });
 }
@@ -451,7 +482,12 @@ fn join_party(app: &Rc<App>) {
                     app.st.borrow_mut().media.party = Some(pump);
                     p.set_joined(true);
                 }
-                Err(e) => p.set_error(format!("Cannot join: {e}").into()),
+                Err(e) => {
+                    p.set_error(format!("Cannot join: {e}").into());
+                    if let Some(snap) = app.snapshot() {
+                        sync_party(app, &snap);
+                    }
+                }
             }
         },
     );
@@ -505,6 +541,7 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
             p.set_frame(slint::Image::default());
             p.set_queue(ModelRc::default());
             app.st.borrow_mut().media.party_opted_out = false;
+            app.st.borrow_mut().media.party_auto_joined = None;
             if let Some(pump) = app.st.borrow_mut().media.party.take() {
                 pump.stop();
             }
@@ -516,20 +553,28 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
         p.set_volume(f32::from(snap.settings.watch_party_volume_pct));
     }
     p.set_active(true);
-    p.set_queue_supported(party.queue_supported);
     p.set_queue(ModelRc::new(VecModel::from(
         party
             .queue
             .iter()
             .map(|item| PartyQueueRow {
-                media_id: item.media.media_id.clone().into(),
+                entry_id: item.entry_id as i32,
                 title: item.media.filename.clone().into(),
                 added_by: item.added_by_nickname.clone().into(),
             })
             .collect::<Vec<_>>(),
     )));
     p.set_title(party.media.filename.clone().into());
-    p.set_host(party.host_nickname.clone().into());
+    p.set_current_entry(party.entry_id as i32);
+    let ready = party.viewers.iter().filter(|(_, r)| *r).count();
+    p.set_host(
+        format!(
+            "{} · {ready} ready · {} buffering",
+            party.host_nickname,
+            party.viewers.len() - ready
+        )
+        .into(),
+    );
     p.set_is_host(snap.session_id == Some(party.host_session_id));
     p.set_playing(party.playing);
     if let Some(d) = party.duration_ms {
@@ -538,21 +583,32 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
     let joined = snap
         .watch_party_player
         .as_ref()
-        .is_some_and(|w| w.channel_id == party.channel_id && w.media_id == party.media.media_id);
+        .is_some_and(|w| w.channel_id == party.channel_id && w.entry_id == party.entry_id);
     if !joined || app.st.borrow().media.party.is_none() {
         p.set_position(ms_f32(party.position_ms));
         p.set_time(time_text(party.position_ms, party.duration_ms).into());
     }
     let auto = {
         let st = app.st.borrow();
-        st.media.party_auto_joined.as_deref() != Some(party.media.media_id.as_str())
+        st.media.party_auto_joined != Some(party.entry_id)
     };
     let opted_out = app.st.borrow().media.party_opted_out;
+    if app.st.borrow().media.party_joining {
+        return;
+    }
+    if auto && !joined {
+        p.set_duration(ms_f32(party.duration_ms.unwrap_or_default()));
+        p.set_has_frame(false);
+        p.set_joined(false);
+        if let Some(old) = app.st.borrow_mut().media.party.take() {
+            old.stop();
+        }
+    }
     if auto && !joined && !opted_out {
-        app.st.borrow_mut().media.party_auto_joined = Some(party.media.media_id.clone());
+        app.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
         join_party(app);
     } else if auto {
-        app.st.borrow_mut().media.party_auto_joined = Some(party.media.media_id.clone());
+        app.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
     }
 }
 

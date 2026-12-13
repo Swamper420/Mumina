@@ -36,6 +36,15 @@ impl Thumbs {
         self.queued.truncate(MAX_QUEUED);
     }
 
+    pub fn retain_requests(&mut self, visible: &HashSet<&str>) {
+        self.queued.retain(|id| visible.contains(id.as_str()));
+        self.in_flight.retain(|id| visible.contains(id.as_str()));
+    }
+
+    pub fn retry(&mut self) {
+        self.failed.clear();
+    }
+
     /// The next download to start, if a slot is free.
     pub fn next(&mut self) -> Option<String> {
         if self.in_flight.len() >= MAX_IN_FLIGHT {

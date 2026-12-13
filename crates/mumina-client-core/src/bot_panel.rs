@@ -33,8 +33,6 @@ pub enum BotPanelsStatus {
     /// The server's first snapshot has not arrived yet.
     Loading,
     Ready,
-    /// The server predates bot panels.
-    Unsupported,
     /// The stream closed.
     Failed(String),
 }
@@ -126,12 +124,7 @@ impl BotPanels {
                 {
                     let mut st = lock(&inner);
                     st.panels.clear();
-                    st.status = if st.status == BotPanelsStatus::Loading {
-                        // An older server drops a stream kind it does not know.
-                        BotPanelsStatus::Unsupported
-                    } else {
-                        BotPanelsStatus::Failed(end)
-                    };
+                    st.status = BotPanelsStatus::Failed(end);
                 }
                 lock(&pending).clear();
                 rev_tx.send_modify(|r| *r += 1);
@@ -154,7 +147,7 @@ impl BotPanels {
         lock(&self.inner).status.clone()
     }
 
-    /// False once the stream failed or the server turned out not to support it.
+    /// False once the stream failed.
     #[must_use]
     pub fn is_open(&self) -> bool {
         matches!(
@@ -261,7 +254,6 @@ impl BotPanels {
 
     fn ensure_usable(&self) -> Result<(), ClientError> {
         match lock(&self.inner).status {
-            BotPanelsStatus::Unsupported => Err(unsupported()),
             BotPanelsStatus::Failed(ref reason) => Err(ClientError::BotPanel(reason.clone())),
             BotPanelsStatus::Loading | BotPanelsStatus::Ready => Ok(()),
         }
@@ -274,12 +266,6 @@ impl Drop for BotPanels {
             task.abort();
         }
     }
-}
-
-/// The error for a server without bot panels.
-#[must_use]
-pub fn unsupported() -> ClientError {
-    ClientError::BotPanel("this server does not support bot panels yet (update the server)".into())
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

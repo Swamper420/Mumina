@@ -992,9 +992,26 @@ impl MusicBotEngine {
 
     /// Start playing `index` (0-based), downloading into the local cache first if needed.
     fn start_index(&self, index: usize, ch: ChannelId, announce: bool) -> BoxFuture<'_, ()> {
+        self.start_checked(index, ch, announce, None)
+    }
+    fn start_checked(
+        &self,
+        index: usize,
+        ch: ChannelId,
+        announce: bool,
+        entry_id: Option<u64>,
+    ) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let (play_gen, entry, protected_keys) = {
                 let mut st = self.core.state.lock().await;
+                let index = if let Some(id) = entry_id {
+                    let Some(idx) = st.playlist.locate(id) else {
+                        return;
+                    };
+                    idx
+                } else {
+                    index
+                };
                 let Some(entry) = st.playlist.get(index).cloned() else {
                     st.status = PlaybackStatus::Stopped;
                     return;
@@ -1291,6 +1308,7 @@ fn is_slow(cmd: &MusicCommand) -> bool {
 
 fn entry_from_cached(cached: &CachedTrack, requested_by: String) -> TrackEntry {
     TrackEntry {
+        entry_id: 0,
         canonical_key: Some(cached.canonical_key.clone()),
         source_url: cached.source_url.clone(),
         requested_url: None,
@@ -1310,6 +1328,7 @@ fn entry_from_resolved(
     requested_by: String,
 ) -> TrackEntry {
     TrackEntry {
+        entry_id: 0,
         canonical_key: Some(resolved.canonical_key),
         source_url: resolved.source_url,
         requested_url,

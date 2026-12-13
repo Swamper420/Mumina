@@ -20,6 +20,9 @@ pub fn render(app: &Rc<App>) {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
         let empty = Vec::new();
+        let active = chat.selected.and_then(|ch| chat.logs.get(&ch));
+        store.set_context_window(active.is_some_and(|l| l.context.is_some()));
+        store.set_remote_results(active.is_some_and(|l| l.remote_search.is_some()));
         let (messages, has_more) = chat
             .selected
             .and_then(|ch| chat.logs.get(&ch))
@@ -66,24 +69,47 @@ fn apply_rows(app: &App, rows: Vec<ChatRow>) {
     let old = model.row_count();
     let common = old.min(rows.len());
     let prefix_same = (0..common).all(|i| model.row_data(i).is_some_and(|r| r.id == rows[i].id));
-    if !prefix_same {
-        model.set_vec(rows);
+    if prefix_same {
+        for (i, row) in rows.iter().enumerate().take(common) {
+            if model.row_data(i).as_ref() != Some(row) {
+                model.set_row_data(i, row.clone());
+            }
+        }
+        if rows.len() > old {
+            for row in rows.into_iter().skip(old) {
+                model.push(row);
+            }
+        } else {
+            for i in (rows.len()..old).rev() {
+                model.remove(i);
+            }
+        }
         return;
     }
-    for (i, row) in rows.iter().enumerate().take(common) {
-        if model.row_data(i).as_ref() != Some(row) {
-            model.set_row_data(i, row.clone());
+
+    // Older history prepended at the front: insert the new prefix instead of tearing down
+    // the whole model so the virtualized ListView preserves instantiated rows and scroll state.
+    if rows.len() > old && old > 0 {
+        let prepend = rows.len() - old;
+        let suffix_same = (0..old).all(|i| {
+            model
+                .row_data(i)
+                .is_some_and(|r| r.id == rows[prepend + i].id)
+        });
+        if suffix_same {
+            for (i, row) in rows.iter().take(prepend).enumerate() {
+                model.insert(i, row.clone());
+            }
+            for (i, row) in rows.iter().enumerate().skip(prepend) {
+                if model.row_data(i).as_ref() != Some(row) {
+                    model.set_row_data(i, row.clone());
+                }
+            }
+            return;
         }
     }
-    if rows.len() > old {
-        for row in rows.into_iter().skip(old) {
-            model.push(row);
-        }
-    } else {
-        for i in (rows.len()..old).rev() {
-            model.remove(i);
-        }
-    }
+
+    model.set_vec(rows);
 }
 
 fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {

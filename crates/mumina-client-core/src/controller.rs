@@ -1179,10 +1179,21 @@ impl ClientController {
         before_id: Option<i64>,
         limit: u16,
     ) -> Result<ChatHistoryPageView, ClientError> {
+        self.query_chat_history(
+            channel_id,
+            mumina_protocol::HistoryQuery::Before(before_id),
+            limit,
+        )
+        .await
+    }
+    pub async fn query_chat_history(
+        &self,
+        channel_id: ChannelId,
+        query: mumina_protocol::HistoryQuery,
+        limit: u16,
+    ) -> Result<ChatHistoryPageView, ClientError> {
         let (session, own_pubkey) = self.active_session_and_pubkey().await?;
-        let page = session
-            .fetch_chat_history(channel_id, before_id, limit)
-            .await?;
+        let page = session.query_chat_history(channel_id, query, limit).await?;
         let messages = page
             .messages
             .into_iter()

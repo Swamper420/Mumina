@@ -1,7 +1,16 @@
 // View model of the Files window (Shared Files library), filled from `src/files/`.
 
 /// One file in the grid or the list.
+export struct FileTransfer {
+    key: int, label: string, detail: string, progress: float,
+    active: bool, waiting: bool, paused: bool, failed: bool, saved: bool, openable: bool,
+}
+
 export struct FileTile {
+    selected: bool,
+    resolution: string,
+    duration: string,
+    modified: string,
     id: string,
     name: string,
     // Grid caption under the name ("2.4 MiB · Alice").
@@ -37,7 +46,7 @@ export global FilesState {
     in-out property <bool> maximized;
     in property <string> subtitle;
 
-    // 0 loading, 1 ready, 2 server without Files, 3 failed, 4 not connected.
+    // 0 loading, 1 ready, 3 failed, 4 not connected.
     in property <int> status;
     in property <string> status-text;
 
@@ -110,10 +119,26 @@ export global FilesState {
 
     // Transfers (chunked uploads & downloads) and status messages.
     in property <string> upload-target;
-    in property <bool> uploading;
-    in property <bool> transfer-active;
-    in property <bool> transfer-paused;
-    in property <float> transfer-progress;
+    in property <[FileTransfer]> transfers;
+    in-out property <bool> transfers-open;
+    in property <int> selection-count;
+    in property <string> selection-summary;
+    in property <bool> removable;
+    in-out property <bool> mine;
+    in-out property <bool> recent;
+    in-out property <bool> accessed;
+    in-out property <int> tile-size: 148;
+    in-out property <int> details-width: 260;
+    in-out property <int> size-width: 70;
+    in-out property <int> author-width: 100;
+    in-out property <int> date-width: 110;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <int> cursor: -1;
+    in-out property <bool> menu;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in-out property <int> focus-request;
     in property <string> transfer-text;
     in-out property <string> error;
     in-out property <string> notice;
@@ -136,6 +161,7 @@ export global FilesState {
     callback select(string);
     callback open(string);
     callback want-thumb(string);
+    callback viewport(int,int);
     callback upload();
     callback save-file(string);
     callback go-to-message(string);
@@ -147,8 +173,14 @@ export global FilesState {
     callback remove-ask();
     callback remove-confirm();
     callback refresh();
-    callback toggle-pause-transfer();
-    callback cancel-transfer();
+    callback transfer-command(int,string);
+    callback choose(string,bool,bool);
+    callback navigate(int,bool);
+    callback select-all();
+    callback save-selection();
+    callback copy-text(string);
+    callback history(int);
+    callback preferences();
     callback apply-speed-limits();
 
     // In-window viewer & player callbacks.
@@ -174,6 +206,7 @@ export global FilesState {
     // Esc / mouse back: close the top-most dialog, viewer or player, then the selection; false
     // when nothing was open.
     public function escape() -> bool {
+        if self.menu { self.menu = false; return true; }
         if self.rename-open {
             self.rename-open = false;
             return true;

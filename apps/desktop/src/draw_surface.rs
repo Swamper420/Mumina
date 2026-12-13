@@ -18,6 +18,8 @@ use mumina_protocol::{
     MAX_CANVAS_POINTS, MAX_POINTS_PER_OP,
 };
 
+mod mapping;
+use mapping::Mapping;
 pub const W: usize = DRAW_CANVAS_WIDTH as usize;
 pub const H: usize = DRAW_CANVAS_HEIGHT as usize;
 pub const SUB: f64 = DRAW_SUBPIXEL as f64;
@@ -50,6 +52,7 @@ enum Action {
         to_x: u16,
         to_y: u16,
         mask: PasteMask,
+        transform: mumina_protocol::PasteTransform,
     },
     Clear,
 }
@@ -98,6 +101,7 @@ pub struct DrawingSurface {
     redo: Vec<Action>,
     stroke_open: bool,
     points: usize,
+    replaying: bool,
     checkpoints: BTreeMap<usize, Vec<u8>>,
     dirty: bool,
 }
@@ -121,6 +125,7 @@ impl DrawingSurface {
             redo: Vec::new(),
             stroke_open: false,
             points: 0,
+            replaying: false,
             checkpoints: BTreeMap::new(),
             dirty: true,
         };
@@ -167,12 +172,35 @@ impl DrawingSurface {
     /// Rebuild from a replay op list (`DrawCanvas::replay_ops`).
     pub fn load(&mut self, ops: &[DrawOp]) {
         self.reset();
+        // Materialize action history first. A late join only needs to rasterize the
+        // visible suffix after the last clear, even with a long redo stack.
+        self.replaying = true;
         for op in ops {
             self.apply(op.clone());
         }
+        self.replaying = false;
+        self.rebuild();
     }
 
-    /// `0xRRGGBB` at a whole pixel.
+    /// Use the same inverse mapping for preview and committed pixels.
+    pub fn transformed_crop(
+        &self,
+        r: crate::draw_select::PixelRect,
+        mask: &PasteMask,
+        t: mumina_protocol::PasteTransform,
+    ) -> (Vec<u8>, usize, usize) {
+        let (px, w, h) = self.crop(r.x.into(), r.y.into(), r.w.into(), r.h.into(), mask);
+        let m = Mapping::new(w, h, t);
+        let mut out = Vec::with_capacity(m.width * m.height * 4);
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let i = m.source(x, y) * 4;
+                out.extend_from_slice(&px[i..i + 4]);
+            }
+        }
+        (out, m.width, m.height)
+    }
+    /// RGB at a whole pixel.
     #[must_use]
     pub fn color_at(&self, x: f64, y: f64) -> u32 {
         let xi = (x.floor() as i64).clamp(0, W as i64 - 1) as usize;
@@ -203,6 +231,7 @@ impl DrawingSurface {
                     DrawOp::Stroke { color, points } => Action::Stroke { color, points },
                     DrawOp::Fill { x, y, color } => Action::Fill { x, y, color },
                     DrawOp::Paste {
+                        transform,
                         x,
                         y,
                         width,
@@ -212,6 +241,7 @@ impl DrawingSurface {
                         transparent,
                         lasso,
                     } => Action::Paste {
+                        transform,
                         x,
                         y,
                         w: width,
@@ -225,6 +255,9 @@ impl DrawingSurface {
                 self.push(action);
                 self.points += added;
                 self.stroke_open = is_stroke;
+                if self.replaying {
+                    return true;
+                }
                 let idx = self.actions.len() - 1;
                 if is_stroke {
                     self.reset_cover();
@@ -255,7 +288,9 @@ impl DrawingSurface {
                     existing.extend_from_slice(&points);
                 }
                 self.points += added;
-                self.render_stroke_range(idx, from, from + added);
+                if !self.replaying {
+                    self.render_stroke_range(idx, from, from + added);
+                }
                 true
             }
             DrawOp::Clear => {
@@ -266,6 +301,9 @@ impl DrawingSurface {
                 self.redo.clear();
                 self.push(Action::Clear);
                 self.stroke_open = false;
+                if self.replaying {
+                    return true;
+                }
                 self.wipe();
                 true
             }
@@ -277,6 +315,9 @@ impl DrawingSurface {
                 self.stroke_open = false;
                 let len = self.actions.len();
                 self.checkpoints.retain(|k, _| *k <= len);
+                if self.replaying {
+                    return true;
+                }
                 self.rebuild();
                 true
             }
@@ -286,6 +327,9 @@ impl DrawingSurface {
                 };
                 self.push(action);
                 self.stroke_open = false;
+                if self.replaying {
+                    return true;
+                }
                 let idx = self.actions.len() - 1;
                 self.render_action(idx);
                 true
@@ -295,7 +339,11 @@ impl DrawingSurface {
 
     fn push(&mut self, action: Action) {
         let n = self.actions.len();
-        if n > 0 && n.is_multiple_of(CHECKPOINT_EVERY) && !self.checkpoints.contains_key(&n) {
+        if !self.replaying
+            && n > 0
+            && n.is_multiple_of(CHECKPOINT_EVERY)
+            && !self.checkpoints.contains_key(&n)
+        {
             self.checkpoints.insert(n, self.px.clone());
             while self.checkpoints.len() > MAX_CHECKPOINTS {
                 let first = *self.checkpoints.keys().next().expect("non-empty");
@@ -340,6 +388,7 @@ impl DrawingSurface {
             }
             Action::Fill { x, y, color } => self.flood_fill(usize::from(x), usize::from(y), color),
             Action::Paste {
+                transform,
                 x,
                 y,
                 w,
@@ -354,6 +403,7 @@ impl DrawingSurface {
                 usize::from(h),
                 (usize::from(to_x), usize::from(to_y)),
                 &mask,
+                transform,
             ),
             Action::Clear => self.wipe(),
         }
@@ -363,6 +413,7 @@ impl DrawingSurface {
     /// narrowed by `mask` (see [`PasteMask::see_through`]), which is judged on the clipped
     /// source alone so every client computes the same pixels. Source and destination may
     /// overlap: the source is read first.
+    #[allow(clippy::too_many_arguments)] // Source rectangle, destination and fixed transform.
     fn paste(
         &mut self,
         x: usize,
@@ -371,32 +422,39 @@ impl DrawingSurface {
         h: usize,
         to: (usize, usize),
         mask: &PasteMask,
+        transform: mumina_protocol::PasteTransform,
     ) {
         let (to_x, to_y) = to;
-        let w = w.min(W.saturating_sub(x)).min(W.saturating_sub(to_x));
-        let h = h.min(H.saturating_sub(y)).min(H.saturating_sub(to_y));
+        let w = w.min(W.saturating_sub(x));
+        let h = h.min(H.saturating_sub(y));
         if w == 0 || h == 0 {
             return;
         }
         let rows = self.rows(x, y, w, h);
-        if mask.is_plain() {
-            for (r, row) in rows.chunks_exact(w * 4).enumerate() {
-                let start = ((to_y + r) * W + to_x) * 4;
-                self.px[start..start + w * 4].copy_from_slice(row);
-            }
+        let see = if mask.is_plain() {
+            vec![0; w * h]
         } else {
-            let see = mask.see_through(&rows, x, y, w, h);
-            for r in 0..h {
-                for c in 0..w {
-                    let k = see[r * w + c];
-                    if k == 255 {
-                        continue;
-                    }
-                    let src = (r * w + c) * 4;
-                    let dst = ((to_y + r) * W + to_x + c) * 4;
-                    for ch in 0..3 {
-                        self.px[dst + ch] = over(rows[src + ch], k, self.px[dst + ch]);
-                    }
+            mask.see_through(&rows, x, y, w, h)
+        };
+        if transform.cut {
+            for (i, k) in see.iter().enumerate() {
+                if *k < 255 {
+                    let dst = ((y + i / w) * W + x + i % w) * 4;
+                    self.px[dst..dst + 3].fill(255);
+                }
+            }
+        }
+        let map = Mapping::new(w, h, transform);
+        for r in 0..map.height.min(H.saturating_sub(to_y)) {
+            for c in 0..map.width.min(W.saturating_sub(to_x)) {
+                let i = map.source(c, r);
+                let k = see[i];
+                if k == 255 {
+                    continue;
+                }
+                let dst = ((to_y + r) * W + to_x + c) * 4;
+                for ch in 0..3 {
+                    self.px[dst + ch] = over(rows[i * 4 + ch], k, self.px[dst + ch]);
                 }
             }
         }
@@ -760,6 +818,37 @@ mod tests {
     }
 
     #[test]
+    fn cut_rotate_and_resize_are_one_replayable_action() {
+        let mut s = DrawingSurface::new();
+        let dot = stroke(0x0000ff, &[(12., 12., 4.)]);
+        let cut = DrawOp::Paste {
+            transform: mumina_protocol::PasteTransform {
+                cut: true,
+                quarter_turns: 1,
+                width: 20,
+                height: 20,
+                flip: false,
+            },
+            x: 10,
+            y: 10,
+            width: 10,
+            height: 10,
+            to_x: 100,
+            to_y: 100,
+            transparent: false,
+            lasso: vec![],
+        };
+        s.apply(dot.clone());
+        s.apply(cut.clone());
+        assert_eq!(s.color_at(12., 12.), WHITE);
+        assert_eq!(s.color_at(114., 104.), 0xff);
+        let mut late = DrawingSurface::new();
+        late.load(&[dot, cut, DrawOp::Undo]);
+        assert_eq!(late.color_at(12., 12.), 0xff);
+        late.apply(DrawOp::Redo);
+        assert_eq!(s.pixels(), late.pixels());
+    }
+    #[test]
     fn strokes_fill_and_undo_follow_protocol_rules() {
         let mut s = DrawingSurface::new();
         let mut reference = DrawCanvas::new();
@@ -832,6 +921,7 @@ mod tests {
         let ops = vec![
             stroke(0xff0000, &[(20.0, 20.0, 10.0), (60.0, 20.0, 10.0)]),
             DrawOp::Paste {
+                transform: Default::default(),
                 x: 10,
                 y: 10,
                 width: 60,
@@ -876,6 +966,7 @@ mod tests {
         );
         let patch = stroke(0xff0000, &[(410.0, 460.0, 100.0), (510.0, 460.0, 100.0)]);
         let paste = DrawOp::Paste {
+            transform: Default::default(),
             x: 90,
             y: 90,
             width: 60,
@@ -944,6 +1035,7 @@ mod tests {
             "nothing drawn"
         );
         let paste = DrawOp::Paste {
+            transform: Default::default(),
             x: 90,
             y: 90,
             width: 42,

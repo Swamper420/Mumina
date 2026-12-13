@@ -28,8 +28,6 @@ pub enum SharedFilesStatus {
     /// The first listing has not arrived yet.
     Loading,
     Ready,
-    /// The server predates the Files library.
-    Unsupported,
     /// Listing failed or the stream closed.
     Failed(String),
 }
@@ -43,7 +41,6 @@ struct Inner {
     listing: Option<(u64, Vec<SharedFileDto>)>,
     /// Change events that arrived during a listing (applied after it, in order).
     buffered: Vec<FilesFrame>,
-    received_any: bool,
 }
 
 impl Inner {
@@ -82,7 +79,6 @@ impl SharedFiles {
             status: SharedFilesStatus::Loading,
             listing: None,
             buffered: Vec::new(),
-            received_any: false,
         }));
         let pending: Arc<Mutex<Pending>> = Arc::new(Mutex::new(HashMap::new()));
         let next_id = Arc::new(AtomicU64::new(1));
@@ -118,12 +114,7 @@ impl SharedFiles {
                 {
                     let mut st = lock(&inner);
                     st.listing = None;
-                    st.status = if st.received_any {
-                        SharedFilesStatus::Failed(end)
-                    } else {
-                        // An older server drops a stream kind it does not know.
-                        SharedFilesStatus::Unsupported
-                    };
+                    st.status = SharedFilesStatus::Failed(end);
                 }
                 for (_, waiter) in lock(&pending).drain() {
                     let _ = waiter.send(Err(ClientError::ChannelClosed));
@@ -169,7 +160,7 @@ impl SharedFiles {
         self.revision.clone()
     }
 
-    /// False once the stream has failed or the server turned out not to support it.
+    /// False once the stream has failed.
     #[must_use]
     pub fn is_open(&self) -> bool {
         matches!(
@@ -212,7 +203,6 @@ impl SharedFiles {
 
     async fn request(&self, make: impl FnOnce(u64) -> FilesFrame) -> Result<(), ClientError> {
         match lock(&self.inner).status {
-            SharedFilesStatus::Unsupported => return Err(unsupported()),
             SharedFilesStatus::Failed(ref reason) => {
                 return Err(ClientError::MediaError(reason.clone()));
             }
@@ -246,14 +236,6 @@ impl Drop for SharedFiles {
     }
 }
 
-/// The error for a server without the Files library.
-#[must_use]
-pub fn unsupported() -> ClientError {
-    ClientError::MediaError(
-        "this server does not have the Files library yet (update the server)".into(),
-    )
-}
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -279,7 +261,6 @@ fn on_frame(
     let mut relist = false;
     {
         let mut st = lock(inner);
-        st.received_any = true;
         match frame {
             FilesFrame::Listing {
                 request_id,
@@ -367,10 +348,8 @@ mod tests {
 
     use super::*;
 
-    /// A server from before the Files library reads the stream kind, does not know it, and
-    /// drops the stream: the client must report "unsupported" instead of waiting forever.
     #[tokio::test]
-    async fn an_older_server_is_reported_as_unsupported() {
+    async fn closed_listing_reports_stream_failure() {
         let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
         let fingerprint = cert.fingerprint_sha256;
         let server_cfg = build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("cfg");
@@ -412,13 +391,15 @@ mod tests {
         })
         .await
         .expect("status settles");
-        assert_eq!(files.files().0, SharedFilesStatus::Unsupported);
+        let SharedFilesStatus::Failed(reason) = files.files().0 else {
+            panic!("expected failure")
+        };
         assert!(!files.is_open());
         let err = files
             .add_to_library("ab".repeat(16))
             .await
-            .expect_err("unsupported");
-        assert!(err.to_string().contains("update the server"), "{err}");
+            .expect_err("closed stream");
+        assert!(err.to_string().contains(&reason), "{err}");
 
         conn.close(0u32.into(), b"done");
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;

@@ -190,6 +190,7 @@ fn read_decrypted_range(
 
 /// One in-progress or paused resumable chunked upload.
 struct StagedUpload {
+    options: mumina_protocol::UploadOptions,
     blob_id: String,
     uploader_pubkey: PublicKeyBytes,
     channel_id: ChannelId,
@@ -451,10 +452,12 @@ pub(super) fn insert_dedup_attachment_in_tx(
     safe_filename: &str,
     safe_mime: &str,
     sha256: &[u8; 32],
+    options: mumina_protocol::UploadOptions,
     blob: &BlobRecord,
 ) -> Result<AttachmentMetaDto, ServerError> {
     let media_id = generate_media_id();
     let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
+        details: options.details,
         filename: safe_filename.to_string(),
         mime_type: safe_mime.to_string(),
     })
@@ -469,8 +472,8 @@ pub(super) fn insert_dedup_attachment_in_tx(
         "INSERT INTO attachments (
              media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
              file_nonce_prefix, dek_nonce, dek_ciphertext,
-             meta_nonce, meta_ciphertext, created_at_ms, blob_id
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             meta_nonce, meta_ciphertext, created_at_ms, blob_id,library
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             &media_id,
             i64::from(channel_id),
@@ -484,10 +487,12 @@ pub(super) fn insert_dedup_attachment_in_tx(
             meta_ciphertext.as_slice(),
             now,
             &blob.blob_id,
+            options.library,
         ],
     )?;
 
     Ok(AttachmentMetaDto {
+        details: options.details,
         media_id,
         filename: safe_filename.to_string(),
         mime_type: safe_mime.to_string(),
@@ -511,6 +516,7 @@ pub(super) fn commit_new_blob_and_attachment(
     expected_sha256: [u8; 32],
     blob_id: String,
     file_nonce_prefix: [u8; 15],
+    options: mumina_protocol::UploadOptions,
     dek: &StorageKey,
 ) -> Result<(AttachmentMetaDto, bool), ServerError> {
     let (dek_nonce, dek_ciphertext) = inner.storage_key.wrap_dek(&blob_id, dek)?;
@@ -533,9 +539,13 @@ pub(super) fn commit_new_blob_and_attachment(
             &safe_filename,
             &safe_mime,
             &expected_sha256,
+            options,
             &existing,
         )?;
         tx.commit()?;
+        if options.library {
+            super::library::notify_file(inner, &conn, &meta.media_id);
+        }
         return Ok((meta, true));
     }
 
@@ -566,6 +576,7 @@ pub(super) fn commit_new_blob_and_attachment(
     )?;
 
     let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
+        details: options.details,
         filename: safe_filename.clone(),
         mime_type: safe_mime.clone(),
     })
@@ -578,8 +589,8 @@ pub(super) fn commit_new_blob_and_attachment(
         "INSERT INTO attachments (
              media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
              file_nonce_prefix, dek_nonce, dek_ciphertext,
-             meta_nonce, meta_ciphertext, created_at_ms, blob_id
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             meta_nonce, meta_ciphertext, created_at_ms, blob_id,library
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             &blob_id,
             i64::from(channel_id),
@@ -593,12 +604,17 @@ pub(super) fn commit_new_blob_and_attachment(
             meta_ciphertext.as_slice(),
             now,
             &blob_id,
+            options.library,
         ],
     )?;
     tx.commit()?;
+    if options.library {
+        super::library::notify_file(inner, &conn, &blob_id);
+    }
 
     Ok((
         AttachmentMetaDto {
+            details: options.details,
             media_id: blob_id,
             filename: safe_filename,
             mime_type: safe_mime,
@@ -787,9 +803,13 @@ impl ServerStore {
                         &safe_filename,
                         &safe_mime,
                         &req.content_sha256,
+                        req.options,
                         &blob,
                     )?;
                     tx.commit()?;
+                    if req.options.library {
+                        super::library::notify_file(&inner, &conn, &meta.media_id);
+                    }
                     return Ok(ChunkedUploadInitResponse::Deduplicated(meta));
                 }
             }
@@ -802,15 +822,34 @@ impl ServerStore {
                 .map_err(|_| ServerError::Store("upload manager mutex poisoned".into()))?;
             UploadManager::evict_stale_locked(&mut uploads);
 
-            if let Some(ref resume_id) = req.resume_upload_id
+            let candidate = req.resume_upload_id.or_else(|| {
+                uploads
+                    .iter()
+                    .find(|(_, s)| {
+                        !s.in_use
+                            && s.uploader_pubkey == uploader_pubkey
+                            && s.channel_id == req.channel_id
+                            && s.filename == safe_filename
+                            && s.mime_type == safe_mime
+                            && s.expected_sha256 == req.content_sha256
+                            && s.expected_byte_len == req.byte_len
+                            && s.options.library == req.options.library
+                    })
+                    .map(|(id, _)| id.clone())
+            });
+            if let Some(ref resume_id) = candidate
                 && let Some(staged) = uploads.get_mut(resume_id)
                 && !staged.in_use
                 && staged.uploader_pubkey == uploader_pubkey
                 && staged.channel_id == req.channel_id
+                && staged.options.library == req.options.library
+                && staged.filename == safe_filename
+                && staged.mime_type == safe_mime
                 && staged.expected_byte_len == req.byte_len
                 && staged.expected_sha256 == req.content_sha256
                 && staged.part_path.exists()
             {
+                staged.options = req.options;
                 staged.in_use = true;
                 staged.last_activity = Instant::now();
                 return Ok(ChunkedUploadInitResponse::Ready {
@@ -856,6 +895,7 @@ impl ServerStore {
             uploads.insert(
                 upload_id.clone(),
                 StagedUpload {
+                    options: req.options,
                     blob_id: upload_id.clone(),
                     uploader_pubkey,
                     channel_id: req.channel_id,
@@ -1021,6 +1061,7 @@ impl ServerStore {
                 staged.expected_sha256,
                 staged.blob_id,
                 staged.file_nonce_prefix,
+                staged.options,
                 &staged.dek,
             ) {
                 Ok((meta, duplicate_won_race)) => {

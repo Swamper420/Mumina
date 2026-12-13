@@ -25,6 +25,7 @@ use crate::config::ServerError;
 
 mod blobs;
 mod draw_word_lists;
+mod history;
 mod library;
 pub(crate) mod thumbnails;
 pub use blobs::OpenedMediaBlob;
@@ -32,6 +33,8 @@ pub use library::LibraryRemoval;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredAttachmentMeta {
+    #[serde(default)]
+    details: mumina_protocol::MediaDetails,
     filename: String,
     mime_type: String,
 }
@@ -607,6 +610,16 @@ impl ServerStore {
         before_id: Option<i64>,
         limit: u16,
     ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
+        self.history_slice(channel_id, before_id, false, limit)
+            .await
+    }
+    async fn history_slice(
+        &self,
+        channel_id: ChannelId,
+        before_id: Option<i64>,
+        forward: bool,
+        limit: u16,
+    ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
         let clamped_limit = usize::from(if limit == 0 { 50 } else { limit.min(100) });
         let fetch_limit = i64::try_from(clamped_limit + 1).unwrap_or(101);
         let inner = Arc::clone(&self.inner);
@@ -618,29 +631,8 @@ impl ServerStore {
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
 
             let mut out = Vec::new();
-            let mut stmt = if before_id.is_some() {
-                conn.prepare(
-                    "SELECT m.id, m.sender_pubkey, m.sender_nickname, m.created_at_ms,
-                            m.edited_at_ms, m.deleted_at_ms, m.body_nonce, m.body_ciphertext,
-                            m.attachment_id, a.byte_len, a.meta_nonce, a.meta_ciphertext
-                     FROM messages m
-                     LEFT JOIN attachments a ON m.attachment_id = a.media_id
-                     WHERE m.channel_id = ?1 AND m.id < ?2
-                     ORDER BY m.id DESC
-                     LIMIT ?3",
-                )?
-            } else {
-                conn.prepare(
-                    "SELECT m.id, m.sender_pubkey, m.sender_nickname, m.created_at_ms,
-                            m.edited_at_ms, m.deleted_at_ms, m.body_nonce, m.body_ciphertext,
-                            m.attachment_id, a.byte_len, a.meta_nonce, a.meta_ciphertext
-                     FROM messages m
-                     LEFT JOIN attachments a ON m.attachment_id = a.media_id
-                     WHERE m.channel_id = ?1
-                     ORDER BY m.id DESC
-                     LIMIT ?2",
-                )?
-            };
+            let ordering=if forward{"m.id > ?2 ORDER BY m.id ASC"}else{"m.id < ?2 ORDER BY m.id DESC"};
+ let mut stmt=conn.prepare(&format!("SELECT m.id,m.sender_pubkey,m.sender_nickname,m.created_at_ms,m.edited_at_ms,m.deleted_at_ms,m.body_nonce,m.body_ciphertext,m.attachment_id,a.byte_len,a.meta_nonce,a.meta_ciphertext FROM messages m LEFT JOIN attachments a ON m.attachment_id=a.media_id WHERE m.channel_id=?1 AND {ordering} LIMIT ?3"))?;
 
             let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<RawMessageRow> {
                 Ok(RawMessageRow {
@@ -659,13 +651,7 @@ impl ServerStore {
                 })
             };
 
-            let rows: Vec<RawMessageRow> = if let Some(bid) = before_id {
-                stmt.query_map(params![i64::from(channel_id), bid, fetch_limit], map_row)?
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                stmt.query_map(params![i64::from(channel_id), fetch_limit], map_row)?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            let rows: Vec<RawMessageRow>=stmt.query_map(params![i64::from(channel_id),before_id.unwrap_or(i64::MAX),fetch_limit],map_row)?.collect::<Result<Vec<_>,_>>()?;
 
             let has_more = rows.len() > clamped_limit;
             for row in rows.into_iter().take(clamped_limit) {
@@ -724,7 +710,7 @@ impl ServerStore {
                 });
             }
 
-            out.reverse();
+            if !forward{out.reverse();}
             Ok((out, has_more))
         })
         .await
@@ -850,6 +836,7 @@ impl ServerStore {
                     &safe_filename,
                     &safe_mime,
                     &expected_sha256,
+                    Default::default(),
                     &blob,
                 )?;
                 tx.commit()?;
@@ -942,6 +929,7 @@ impl ServerStore {
                 expected_sha256,
                 media_id,
                 file_nonce_prefix,
+                Default::default(),
                 &dek,
             ) {
                 Ok((meta, duplicate_won_race)) => {
@@ -1187,6 +1175,7 @@ fn decode_attachment_meta(
     let stored: StoredAttachmentMeta = serde_json::from_slice(&raw)
         .map_err(|e| ServerError::Store(format!("corrupt attachment metadata: {e}")))?;
     Ok(AttachmentMetaDto {
+        details: stored.details,
         media_id: media_id.to_string(),
         filename: stored.filename,
         mime_type: stored.mime_type,
@@ -1359,6 +1348,79 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn resume_and_dedup_publish_only_on_commit() {
+        use mumina_protocol::{
+            ChunkUploadAck, ChunkedUploadInit, ChunkedUploadInitResponse as Init, FilesFrame,
+            MediaDetails, UploadOptions,
+        };
+        let dir = temp_dir("library-resume");
+        let _ = fs::remove_dir_all(&dir);
+        let store = ServerStore::open(&dir, 1 << 20, 1 << 20).unwrap();
+        let user = [37; 32];
+        let bytes = vec![42u8; 65536];
+        let req = ChunkedUploadInit {
+            options: UploadOptions {
+                library: true,
+                details: MediaDetails {
+                    modified_ms: Some(42),
+                    dimensions: Some((512, 256)),
+                    duration_ms: Some(1300),
+                },
+            },
+            channel_id: 1,
+            filename: "example.mp4".into(),
+            mime_type: "video/mp4".into(),
+            byte_len: 131072,
+            content_sha256: Sha256::digest(bytes.repeat(2)).into(),
+            chunk_size: 65536,
+            resume_upload_id: None,
+        };
+        let mut changes = store.subscribe_library();
+        let Init::Ready { upload_id, .. } =
+            store.init_chunked_upload(user, req.clone()).await.unwrap()
+        else {
+            panic!("new")
+        };
+        let hash = Sha256::digest(&bytes).into();
+        store
+            .append_upload_chunk(upload_id.clone(), 0, hash, bytes.clone())
+            .await
+            .unwrap();
+        store.release_chunked_upload(upload_id.clone(), false).await;
+        assert!(changes.try_recv().is_err());
+        let Init::Ready {
+            upload_id: resumed,
+            next_offset,
+            ..
+        } = store.init_chunked_upload(user, req.clone()).await.unwrap()
+        else {
+            panic!("resume")
+        };
+        assert_eq!(resumed, upload_id);
+        assert_eq!(next_offset, 65536);
+        let ChunkUploadAck::Complete(meta) = store
+            .append_upload_chunk(resumed, next_offset, hash, bytes)
+            .await
+            .unwrap()
+        else {
+            panic!("complete")
+        };
+        let Init::Deduplicated(copy) = store.init_chunked_upload(user, req.clone()).await.unwrap()
+        else {
+            panic!("dedup")
+        };
+        assert_ne!(meta.media_id, copy.media_id);
+        for committed in [meta, copy] {
+            let FilesFrame::Upsert(file) = changes.try_recv().unwrap() else {
+                panic!("missing upsert")
+            };
+            assert!(file.in_library);
+            assert_eq!(file.meta, committed);
+            assert_eq!(file.meta.details, req.options.details);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
     #[tokio::test]
     async fn media_streaming_encryption_tamper_detection_and_quota() {
         let dir = temp_dir("media");

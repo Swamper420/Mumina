@@ -3,40 +3,57 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, PageHeader, ResizeEdges, TooltipLayer, WindowTitleBar } from "widgets.slint";
-import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow } from "draw_state.slint";
+import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw_state.slint";
 import { PlayerList, GameChat } from "draw_side.slint";
 import { Board, LobbyPanel, ChoosingOverlay, RevealOverlay, GameOverPanel, NoGamePanel } from "draw_stage.slint";
 import { DrawToolbar } from "draw_toolbar.slint";
 import { WordListsPanel } from "draw_word_lists.slint";
 
-export { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow }
+export { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow }
 
-/// The word bar: letters as boxes (blanks underlined), word gaps wider, letter counts after.
+/// The word bar: each word is a group of clearly separated letter slots with its letter count.
 component HintWord inherits HorizontalLayout {
-    spacing: 6px;
+    property <length> cell-w: DrawState.hint-char-count > 24 ? 12px : DrawState.hint-char-count > 16 ? 15px : 18px;
+    property <length> cell-gap: DrawState.hint-char-count > 24 ? 3px : DrawState.hint-char-count > 16 ? 4px : 5px;
+    property <length> word-gap: DrawState.hint-char-count > 24 ? 12px : DrawState.hint-char-count > 16 ? 16px : 20px;
+    property <length> font-sz: DrawState.hint-char-count > 24 ? 14px : DrawState.hint-char-count > 16 ? 16px : 18px;
+    spacing: root.word-gap;
     alignment: center;
-    for c in DrawState.hint-chars: Rectangle {
-        width: c == " " ? 8px : 16px;
-        height: 26px;
-        Text {
-            text: c == "_" ? "" : c;
-            color: Theme.text;
-            font-size: 20px;
+    for word in DrawState.hint-words: HorizontalLayout {
+        spacing: 3px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: root.cell-gap;
+            alignment: center;
+            for c in word.chars: Rectangle {
+                width: (c == "-" || c == "'") ? max(8px, root.cell-w * 0.55) : root.cell-w;
+                height: 28px;
+                Text {
+                    text: c == "_" ? "" : c;
+                    color: Theme.text;
+                    font-size: root.font-sz;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if c == "_": Rectangle {
+                    x: 1px;
+                    y: parent.height - 4px;
+                    width: parent.width - 2px;
+                    height: 2.5px;
+                    border-radius: 1px;
+                    background: #8ab8e0;
+                }
+            }
+        }
+        if word.count != "": Text {
+            text: word.count;
+            color: #8ab8e0;
+            font-family: Theme.font-mono;
+            font-size: 10.5px;
             font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            vertical-alignment: top;
         }
-        if c == "_": Rectangle {
-            y: parent.height - 3px;
-            height: 3px;
-            background: #8ab8e0;
-        }
-    }
-    if DrawState.hint-len != "": Text {
-        text: DrawState.hint-len;
-        color: Theme.text-muted;
-        font-size: 11px;
-        vertical-alignment: top;
     }
 }
 
@@ -55,7 +72,7 @@ component TopBar inherits Rectangle {
         padding-right: 10px;
         spacing: 10px;
         HorizontalLayout {
-            min-width: 150px;
+            min-width: 110px;
             horizontal-stretch: 1;
             spacing: 8px;
             alignment: start;
@@ -96,33 +113,45 @@ component TopBar inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             alignment: center;
-            horizontal-stretch: 2;
+            horizontal-stretch: 3;
             if DrawState.word-label != "": Text {
                 text: DrawState.word-label;
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
-            if DrawState.hint-chars.length > 0: VerticalLayout {
+            if DrawState.hint-words.length > 0: VerticalLayout {
                 alignment: center;
                 HintWord { }
             }
-            if DrawState.shaped-word != "": Text {
-                text: DrawState.shaped-word;
-                color: Theme.text;
-                font-size: 19px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
+            if DrawState.shaped-word != "": HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: DrawState.shaped-word;
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if DrawState.hint-len != "": Text {
+                    text: DrawState.hint-len;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-mono;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: top;
+                }
             }
-            if DrawState.hint-chars.length == 0 && DrawState.shaped-word == "": Text {
+            if DrawState.hint-words.length == 0 && DrawState.shaped-word == "": Text {
                 text: DrawState.word-note;
                 color: Theme.text-muted;
                 vertical-alignment: center;
             }
         }
         HorizontalLayout {
-            min-width: 150px;
+            min-width: 110px;
             horizontal-stretch: 1;
             spacing: 6px;
             alignment: end;
@@ -171,6 +200,7 @@ export component DrawView inherits Rectangle {
         }
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
+                if DrawState.tool == 9 && DrawState.preview != "" {DrawState.polygon-end(false);return accept;}
                 if DrawState.floating || DrawState.has-selection {
                     DrawState.cancel-selection();
                     return accept;
@@ -205,17 +235,19 @@ export component DrawView inherits Rectangle {
                 DrawState.redo();
                 return accept;
             }
-            if DrawState.paste-enabled && e.modifiers.control && (e.text == "c" || e.text == "C") {
+            if e.modifiers.control && e.text.to-lowercase()=="x" { DrawState.transform-selection(0);return accept; }
+            if e.modifiers.control && (e.text == "c" || e.text == "C") {
                 DrawState.copy-selection();
                 return accept;
             }
-            if DrawState.paste-enabled && e.modifiers.control && (e.text == "v" || e.text == "V") {
+            if e.modifiers.control && (e.text == "v" || e.text == "V") {
                 if DrawState.tool != 8 {
                     DrawState.tool = 7;
                 }
                 DrawState.paste-selection();
                 return accept;
             }
+            if e.text == Key.Return && DrawState.tool == 9 {DrawState.polygon-end(true);return accept;}
             if e.text == Key.Return && DrawState.floating {
                 DrawState.commit-selection();
                 return accept;
@@ -231,8 +263,9 @@ export component DrawView inherits Rectangle {
             if k == "l" { DrawState.tool = 4; return accept; }
             if k == "r" { DrawState.tool = 5; return accept; }
             if k == "o" { DrawState.tool = 6; return accept; }
-            if k == "s" && DrawState.paste-enabled { DrawState.tool = 7; return accept; }
-            if k == "a" && DrawState.paste-mask-enabled { DrawState.tool = 8; return accept; }
+            if k == "s" { DrawState.tool = 7; return accept; }
+            if k == "p" { DrawState.tool = 9; return accept; }
+            if k == "a" { DrawState.tool = 8; return accept; }
             if k == "[" || k == "]" {
                 let step = max(1, round(DrawState.size * 0.15));
                 DrawState.size = clamp(DrawState.size + (k == "]" ? step : -step), 1, 100);

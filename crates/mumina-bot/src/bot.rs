@@ -678,10 +678,7 @@ impl Bot {
         if let Some(panels) = guard.as_ref() {
             match panels.status() {
                 BotPanelsStatus::Loading | BotPanelsStatus::Ready => return Ok(Arc::clone(panels)),
-                // Do not reopen on every publish against a server without panels.
-                BotPanelsStatus::Unsupported => {
-                    return Err(mumina_client_core::bot_panel::unsupported().into());
-                }
+
                 BotPanelsStatus::Failed(_) => {}
             }
         }

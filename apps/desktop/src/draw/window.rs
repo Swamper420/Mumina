@@ -80,6 +80,10 @@ fn show_window(app: &Rc<App>) {
             own: app.session_id(),
             invite_sent_for: None,
             focus_turn: 0,
+            last_reveal_word: String::new(),
+            last_reveal_drawer: String::new(),
+            screenshot_saved_turn: 0,
+            screenshot_path: String::new(),
         }),
         word_lists: RefCell::default(),
         _ticker: ticker,
@@ -208,6 +212,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
             ui.request(&app, DrawGameRequest::Guess { text });
         }
     });
+    ds.on_count_letters(|text| view::letter_count(&text).into());
     on!(on_submit_words, |ui, app| {
         let ds = ui.state();
         let words: Vec<String> = ds
@@ -239,6 +244,36 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         ui.cancel_selection();
         ui.emit(&app, DrawOp::Clear);
     });
+    on!(on_polygon_end, |ui, app, commit| {
+        if ui.can_draw() {
+            let tools = ui.tools();
+            let action = {
+                let mut l = ui.local.borrow_mut();
+                if commit {
+                    l.input.finish_polygon(&tools)
+                } else {
+                    l.input.reset();
+                    crate::draw_input::Action::None
+                }
+            };
+            if let crate::draw_input::Action::Emit(op) = action {
+                ui.emit(&app, op);
+            }
+            let path = ui.local.borrow().input.polygon_path();
+            ui.state().set_preview(path.into());
+        }
+    });
+    on!(on_transform_selection, |ui, app, action| {
+        let _ = app;
+        if ui.can_draw() {
+            {
+                let mut l = ui.local.borrow_mut();
+                l.select.transform(action);
+                l.float_image_for = None;
+            }
+            ui.render_selection();
+        }
+    });
     on!(on_copy_selection, |ui, app| {
         let _ = &app;
         ui.copy_selection();
@@ -253,6 +288,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         let _ = &app;
         ui.save_words_as_list();
     });
+    on!(on_save_screenshot, |ui, app| ui.save_screenshot(&app));
     on!(on_back, |ui, app| {
         let _ = &ui;
         back(&app);

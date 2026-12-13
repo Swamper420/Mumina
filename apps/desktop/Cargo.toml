@@ -17,8 +17,11 @@ path = "src/main.rs"
 slint-build.workspace = true
 
 [dependencies]
+ab_glyph = "0.2"
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+directories.workspace = true
+fontique = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 mumina-audio.workspace = true
 mumina-client-core.workspace = true

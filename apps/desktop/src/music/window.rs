@@ -65,6 +65,10 @@ pub struct MusicWin {
 
 #[derive(Default)]
 struct WinLocal {
+    queue_ids: Vec<u64>,
+    queue_revision: u64,
+    queue_loading: bool,
+    tracks: std::collections::HashMap<u64, mumina_protocol::MusicTrack>,
     /// The bot shown, and the bots in the picker's order.
     bot: Option<u16>,
     bots: Vec<u16>,
@@ -298,7 +302,6 @@ pub fn render(app: &Rc<App>) {
         ms.set_subtitle("".into());
         ms.set_empty_text(empty_text(app, status.as_ref()).into());
         ms.set_cache_text("".into());
-        ms.set_can_download(false);
         ui.queue.set_vec(Vec::new());
         ms.set_tab_labels(tab_labels(None));
         return;
@@ -329,9 +332,7 @@ fn empty_text(app: &App, status: Option<&BotPanelsStatus>) -> &'static str {
     }
     match status {
         None | Some(BotPanelsStatus::Loading) => "Loading…",
-        Some(BotPanelsStatus::Unsupported) => {
-            "This server is too old for bot players. Update mumina-server to use the Music window."
-        }
+
         Some(BotPanelsStatus::Failed(_)) => "Could not reach the server's bot players.",
         Some(BotPanelsStatus::Ready) => {
             "No music bot is online. Start mumina-music-bot on the server to play music here."
@@ -471,7 +472,6 @@ impl MusicWin {
             MusicRepeat::One => 2,
         });
         ms.set_bot_notice(music.notice.clone().unwrap_or_default().into());
-        ms.set_can_download(music.song_files);
         let (cache, cache_tip) = rows::cache_text(
             music.library_count,
             music.library_bytes,
@@ -525,7 +525,77 @@ impl MusicWin {
         ms.set_art(art.unwrap_or_default());
     }
 
-    fn render_queue(&self, app: &Rc<App>, music: &MusicPanel) {
+    fn render_queue(self: &Rc<Self>, app: &Rc<App>, panel: &MusicPanel) {
+        let Some(bot) = self.bot() else { return };
+        let mut music = panel.clone();
+        let revision = panel.queue_revision;
+        let mut l = self.local.borrow_mut();
+        if l.queue_revision != revision {
+            l.queue_revision = revision;
+            l.queue_loading = false;
+            if l.queue_ids == panel.queue_ids {
+                l.tracks.clear();
+            }
+            let live: std::collections::HashSet<_> = panel.queue_ids.iter().copied().collect();
+            l.tracks.retain(|id, _| live.contains(id));
+            l.queue_ids.clone_from(&panel.queue_ids);
+        }
+        l.tracks.extend(
+            panel
+                .queue_ids
+                .iter()
+                .copied()
+                .zip(panel.queue.iter().cloned()),
+        );
+        music.queue = panel
+            .queue_ids
+            .iter()
+            .map_while(|id| l.tracks.get(id).cloned())
+            .collect();
+        let offset = music.queue.len() as u32;
+        let fetch = music.queue.len() < panel.queue_ids.len() && !l.queue_loading;
+        if fetch {
+            l.queue_loading = true;
+        }
+        drop(l);
+        if fetch {
+            let w = Rc::downgrade(self);
+            super::send(
+                app,
+                bot,
+                MusicRequest::QueuePage {
+                    revision,
+                    offset,
+                    limit: mumina_protocol::MAX_PANEL_PAGE,
+                },
+                move |app, res| {
+                    let Some(ui) = w.upgrade() else { return };
+                    let mut l = ui.local.borrow_mut();
+                    if l.bot != Some(bot) || l.queue_revision != revision {
+                        return;
+                    }
+                    l.queue_loading = false;
+                    if let Ok(BotPanelResponse::Music(MusicResponse::QueuePage {
+                        revision: r,
+                        offset: o,
+                        tracks,
+                    })) = res
+                        && r == revision
+                        && o == offset
+                        && !tracks.is_empty()
+                    {
+                        let ids = l.queue_ids[offset as usize..].to_vec();
+                        l.tracks.extend(ids.into_iter().zip(tracks));
+                        drop(l);
+                        render(app);
+                    } else {
+                        drop(l);
+                        ui.show_error("Could not load queue page. Refreshing on the next update.");
+                    }
+                },
+            );
+        }
+        let music = &music;
         let ms = self.state();
         let rows = self.prepare(app, LIST_QUEUE, rows::queue_rows(music));
         sync(&self.queue, rows);
@@ -542,19 +612,9 @@ impl MusicWin {
             n => format!("{n} songs in the queue"),
         };
         if more > 0 {
-            summary.push_str(&format!(" ({more} not shown)"));
+            summary.push_str(&format!(" (loading {more})"));
         }
-        let left: u64 = music
-            .queue
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                music
-                    .current_index
-                    .is_none_or(|c| *i as u64 >= u64::from(c))
-            })
-            .filter_map(|(_, t)| t.duration_ms)
-            .sum();
+        let left = music.remaining_ms.unwrap_or_default();
         if left > 0 {
             summary.push_str(&format!(" · {} left", rows::clock(left)));
         }
@@ -934,7 +994,9 @@ impl MusicWin {
                 MusicRepeat::All => MusicRepeat::One,
                 MusicRepeat::One => MusicRepeat::Off,
             }),
-            6 => MusicRequest::ClearQueue,
+            6 => MusicRequest::ClearQueue {
+                revision: music.queue_revision,
+            },
             _ => return,
         };
         self.act(app, request, |_, _| {});
@@ -1181,6 +1243,8 @@ fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     });
     on!(on_row_action, |ui, app, list, id, action| ui
         .row_action(&app, list, id, action));
+    on!(on_move_queued, |ui, app, from, to| ui
+        .move_queued(&app, from, to));
     on!(on_open_link, |ui, app, url| {
         let _ = &ui;
         crate::links::open(&app, &url);

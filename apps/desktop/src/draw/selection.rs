@@ -55,10 +55,7 @@ impl DrawUi {
         if !self.can_draw() {
             return;
         }
-        let mut l = self.local.borrow_mut();
-        let masks = l.state.as_ref().is_some_and(|s| s.paste_mask_enabled);
-        let dropped = l.select.paste(masks);
-        drop(l);
+        let dropped = self.local.borrow_mut().select.paste();
         if let Some(op) = dropped {
             self.emit(app, op);
         }
@@ -132,17 +129,13 @@ impl DrawUi {
             ds.set_float_x(f.x as f32);
             ds.set_float_y(f.y as f32);
         }
-        ds.set_float_w(f32::from(f.src.rect.w));
-        ds.set_float_h(f32::from(f.src.rect.h));
+        let (w, h) = f.transform.size(f.src.rect.w, f.src.rect.h);
+        ds.set_float_w(f32::from(w));
+        ds.set_float_h(f32::from(h));
         if l.float_image_for.as_ref() != Some(&f.src) {
-            let r = f.src.rect;
-            let (px, w, h) = l.surface.crop(
-                usize::from(r.x),
-                usize::from(r.y),
-                usize::from(r.w),
-                usize::from(r.h),
-                &f.src.mask,
-            );
+            let (px, w, h) = l
+                .surface
+                .transformed_crop(f.src.rect, &f.src.mask, f.transform);
             ds.set_float_image(image(&px, w, h));
             l.float_image_for = Some(f.src);
         }

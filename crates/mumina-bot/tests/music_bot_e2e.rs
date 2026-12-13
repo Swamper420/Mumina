@@ -803,10 +803,6 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     assert!(idle.queue.is_empty());
     assert_eq!(idle.volume_pct, 50);
     assert_eq!(idle.command_prefix, "!");
-    assert!(
-        idle.song_files,
-        "the bot offers its saved songs for download"
-    );
 
     // A link starts playing at once when the bot is idle.
     let reply = done_text(
@@ -879,18 +875,56 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     .await;
     done_text(ask(&panels, bot_id, MusicRequest::SetVolume { pct: 30 }).await);
     done_text(ask(&panels, bot_id, MusicRequest::SetRepeat(MusicRepeat::All)).await);
-    wait_panel(&panels, bot_id, "volume 30 and repeat all", |p| {
+    let before = wait_panel(&panels, bot_id, "volume 30 and repeat all", |p| {
         p.volume_pct == 30 && p.repeat == MusicRepeat::All
     })
     .await;
 
     // Reorder: the current song keeps playing while it moves.
-    done_text(ask(&panels, bot_id, MusicRequest::MoveQueued { from: 1, to: 0 }).await);
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::MoveQueued {
+                entry_id: before.queue_ids[1],
+                revision: before.queue_revision,
+                to: 0,
+            },
+        )
+        .await,
+    );
     let moved = wait_panel(&panels, bot_id, "Synthwave first", |p| {
         titles(p) == ["Synthwave Chill", "Alpha Track"]
     })
     .await;
     assert_eq!(moved.current_index, Some(1));
+    assert_eq!(moved.queue_ids[0], before.queue_ids[1]);
+    let page = ask(
+        &panels,
+        bot_id,
+        MusicRequest::QueuePage {
+            revision: moved.queue_revision,
+            offset: 1,
+            limit: 1,
+        },
+    )
+    .await;
+    assert!(
+        matches!(page,BotPanelResponse::Music(MusicResponse::QueuePage{tracks,..}) if tracks.len()==1 && tracks[0].title=="Alpha Track")
+    );
+    let stale = panels
+        .request(
+            bot_id,
+            BotPanelRequest::Music(MusicRequest::RemoveQueued {
+                entry_ids: vec![before.queue_ids[0]],
+                revision: before.queue_revision,
+            }),
+            Duration::from_secs(5),
+        )
+        .await;
+    assert!(
+        matches!(stale,Err(ClientError::BotPanel(message)) if message.contains("Queue changed"))
+    );
 
     // Save the queue as a playlist.
     let reply = done_text(
@@ -1001,7 +1035,16 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     );
 
     // Clear, then play the saved playlist and a library song "now".
-    done_text(ask(&panels, bot_id, MusicRequest::ClearQueue).await);
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::ClearQueue {
+                revision: moved.queue_revision,
+            },
+        )
+        .await,
+    );
     wait_panel(&panels, bot_id, "an empty queue", |p| {
         p.queue_total == 0 && p.status == MusicStatus::Stopped
     })

@@ -6,8 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use mumina_crypto::{
-    MEDIA_CHUNK_PLAINTEXT_LEN, cert_fingerprint_sha256, format_cert_fingerprint,
-    verify_auth_challenge, verify_password,
+    cert_fingerprint_sha256, format_cert_fingerprint, verify_auth_challenge, verify_password,
 };
 use mumina_net::{
     bind_server_endpoint, build_server_config, quinn, read_cbor_frame, read_stream_kind,
@@ -15,9 +14,8 @@ use mumina_net::{
 };
 use mumina_protocol::{
     ChatFrame, ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
-    ChunkedUploadInit, ChunkedUploadInitResponse, ControlMessage, MediaDownloadRequest,
-    MediaDownloadResponse, MediaUploadRequest, MediaUploadResponse, PROTOCOL_VERSION,
-    PublicKeyBytes, SessionId, StreamKind,
+    ChunkedUploadInit, ChunkedUploadInitResponse, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes,
+    SessionId, StreamKind,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -106,6 +104,7 @@ impl MuminaServer {
         );
 
         let shared_config = Arc::new(self.config);
+        let party_ticker = tokio::spawn(crate::watch_party::tick_parties(Arc::clone(&self.state)));
         let draw_game_ticker = spawn_draw_game_ticker(Arc::clone(&self.state));
         loop {
             if *shutdown_rx.borrow() {
@@ -138,6 +137,7 @@ impl MuminaServer {
             }
         }
 
+        party_ticker.abort();
         draw_game_ticker.abort();
         self.endpoint.close(0u32.into(), b"server shutdown");
         self.endpoint.wait_idle().await;
@@ -185,7 +185,6 @@ async fn handle_connection(
         password,
         signature,
         is_bot,
-        features,
     } = auth_msg
     else {
         reject_auth(
@@ -233,14 +232,7 @@ async fn handle_connection(
     let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
     let reg = {
         let mut guard = state.write().await;
-        guard.register_session(
-            pubkey,
-            nickname,
-            is_bot,
-            features,
-            conn.clone(),
-            control_tx.clone(),
-        )
+        guard.register_session(pubkey, nickname, is_bot, conn.clone(), control_tx.clone())
     };
 
     let reg = match reg {
@@ -314,12 +306,6 @@ async fn handle_connection(
                             sr,
                         )
                         .await;
-                    }
-                    StreamKind::MediaUpload => {
-                        handle_media_upload_stream(send, recv, peer_pubkey, st, sr).await;
-                    }
-                    StreamKind::MediaDownload => {
-                        handle_media_download_stream(send, recv, sr).await;
                     }
                     StreamKind::MediaThumbnail => {
                         handle_thumbnail_stream(send, recv, sr).await;
@@ -649,7 +635,7 @@ async fn handle_connection(
             ControlMessage::StartWatchParty { .. }
             | ControlMessage::WatchPartyControl { .. }
             | ControlMessage::WatchPartyQueue(_)
-            | ControlMessage::StopWatchParty => {
+            | ControlMessage::StopWatchParty { .. } => {
                 handle_watch_party_message(&msg, session_id, &state, &store, &control_tx).await;
             }
             ControlMessage::DrawGame(request) => {
@@ -948,7 +934,7 @@ async fn handle_chat_stream(
             ChatFrame::FetchHistory {
                 request_id,
                 channel_id,
-                before_id,
+                query,
                 limit,
             } => {
                 if !state.read().await.has_channel(channel_id) {
@@ -960,7 +946,7 @@ async fn handle_chat_stream(
                         .await;
                     continue;
                 }
-                match store.fetch_history(channel_id, before_id, limit).await {
+                match store.history_page(channel_id, query, limit).await {
                     Ok((messages, has_more)) => {
                         let _ = chat_tx
                             .send(ChatFrame::HistoryPage {
@@ -993,208 +979,6 @@ async fn handle_chat_stream(
 
     state.write().await.detach_chat_stream(session_id);
     writer_task.abort();
-}
-
-async fn handle_media_upload_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-    pubkey: PublicKeyBytes,
-    state: Arc<RwLock<ServerState>>,
-    store: ServerStore,
-) {
-    let req = match read_cbor_frame::<MediaUploadRequest>(&mut recv).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return,
-        Err(err) => {
-            let _ = write_cbor_frame(
-                &mut send,
-                &MediaUploadResponse::Err {
-                    reason: format!("invalid upload request: {err}"),
-                },
-            )
-            .await;
-            let _ = send.finish();
-            return;
-        }
-    };
-
-    if !state.read().await.has_channel(req.channel_id) {
-        let _ = write_cbor_frame(
-            &mut send,
-            &MediaUploadResponse::Err {
-                reason: format!("unknown channel_id {}", req.channel_id),
-            },
-        )
-        .await;
-        let _ = send.finish();
-        let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
-        return;
-    }
-
-    if let Err(err) = store
-        .check_media_quota_for_sha(req.byte_len, req.content_sha256)
-        .await
-    {
-        let _ = write_cbor_frame(
-            &mut send,
-            &MediaUploadResponse::Err {
-                reason: err.to_string(),
-            },
-        )
-        .await;
-        let _ = send.finish();
-        let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
-        return;
-    }
-
-    let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>(4);
-    let store_clone = store.clone();
-    let filename = req.filename;
-    let mime_type = req.mime_type;
-    let channel_id = req.channel_id;
-    let expected_len = req.byte_len;
-    let expected_sha = req.content_sha256;
-
-    let store_task = tokio::spawn(async move {
-        store_clone
-            .store_media_stream(
-                channel_id,
-                pubkey,
-                filename,
-                mime_type,
-                expected_len,
-                expected_sha,
-                chunk_rx,
-            )
-            .await
-    });
-
-    let mut remaining = expected_len;
-    let mut stream_err: Option<String> = None;
-
-    while remaining > 0 {
-        let to_read = usize::try_from(remaining.min(MEDIA_CHUNK_PLAINTEXT_LEN as u64))
-            .unwrap_or(MEDIA_CHUNK_PLAINTEXT_LEN);
-        match read_exact_chunk(&mut recv, to_read).await {
-            Ok(Some(chunk)) => {
-                remaining -= chunk.len() as u64;
-                if chunk_tx.send(chunk).await.is_err() {
-                    break;
-                }
-            }
-            Ok(None) => {
-                stream_err = Some("upload stream truncated before declared byte_len".into());
-                break;
-            }
-            Err(err) => {
-                stream_err = Some(format!("upload stream read error: {err}"));
-                break;
-            }
-        }
-    }
-
-    if stream_err.is_none() {
-        let mut extra = [0u8; 1];
-        match recv.read(&mut extra).await {
-            Ok(Some(_)) => {
-                stream_err = Some("upload stream contained trailing bytes past byte_len".into());
-            }
-            Ok(None) => {}
-            Err(err) => {
-                stream_err = Some(format!("upload stream trailing read error: {err}"));
-            }
-        }
-    }
-
-    drop(chunk_tx);
-    let store_result = store_task
-        .await
-        .map_err(|e| ServerError::Store(format!("media store task failed: {e}")))
-        .and_then(|res| res);
-
-    let reply = if let Some(reason) = stream_err {
-        MediaUploadResponse::Err { reason }
-    } else {
-        match store_result {
-            Ok(meta) => MediaUploadResponse::Ok(meta),
-            Err(err) => MediaUploadResponse::Err {
-                reason: err.to_string(),
-            },
-        }
-    };
-
-    let _ = write_cbor_frame(&mut send, &reply).await;
-    let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
-}
-
-async fn handle_media_download_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-    store: ServerStore,
-) {
-    let req = match read_cbor_frame::<MediaDownloadRequest>(&mut recv).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return,
-        Err(err) => {
-            let _ = write_cbor_frame(
-                &mut send,
-                &MediaDownloadResponse::Err {
-                    reason: format!("invalid download request: {err}"),
-                },
-            )
-            .await;
-            let _ = send.finish();
-            return;
-        }
-    };
-
-    let (meta, content_sha256, mut chunk_rx) = match store.open_media_download(req.media_id).await {
-        Ok(opened) => opened,
-        Err(err) => {
-            let _ = write_cbor_frame(
-                &mut send,
-                &MediaDownloadResponse::Err {
-                    reason: err.to_string(),
-                },
-            )
-            .await;
-            let _ = send.finish();
-            let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
-            return;
-        }
-    };
-
-    if write_cbor_frame(
-        &mut send,
-        &MediaDownloadResponse::Ok {
-            meta,
-            content_sha256,
-        },
-    )
-    .await
-    .is_err()
-    {
-        return;
-    }
-
-    while let Some(chunk_res) = chunk_rx.recv().await {
-        match chunk_res {
-            Ok(chunk) => {
-                if send.write_all(&chunk).await.is_err() {
-                    return;
-                }
-            }
-            Err(err) => {
-                warn!(error = %err, "aborting media download stream due to decrypt/read error");
-                let _ = send.reset(1u32.into());
-                return;
-            }
-        }
-    }
-
-    let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
 }
 
 async fn handle_media_upload_chunked_stream(
@@ -1266,6 +1050,12 @@ async fn handle_media_upload_chunked_stream(
     loop {
         let header = match read_cbor_frame::<ChunkUploadHeader>(&mut recv).await {
             Ok(Some(h)) => h,
+            Err(mumina_net::NetError::ReadExact(quinn::ReadExactError::ReadError(
+                quinn::ReadError::Reset(code),
+            ))) if code == mumina_protocol::UPLOAD_CANCELLED.into() => {
+                discard_on_exit = true;
+                break;
+            }
             Ok(None) | Err(_) => break,
         };
         if header.len == 0 || header.len > chunk_size {
@@ -1281,6 +1071,12 @@ async fn handle_media_upload_chunked_stream(
         }
         let payload = match read_exact_chunk(&mut recv, header.len as usize).await {
             Ok(Some(buf)) => buf,
+            Err(quinn::ReadError::Reset(code))
+                if code == mumina_protocol::UPLOAD_CANCELLED.into() =>
+            {
+                discard_on_exit = true;
+                break;
+            }
             Ok(None) | Err(_) => break,
         };
         let ack = match store

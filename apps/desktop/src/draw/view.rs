@@ -10,7 +10,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::DrawUi;
-use crate::{DrawPlayerRow, DrawScoreRow, DrawState, DrawWordRow};
+use crate::{DrawChoiceRow, DrawHintWord, DrawPlayerRow, DrawScoreRow, DrawState, DrawWordRow};
 
 /// Lobby setting choices (the server sanitizes whatever is sent).
 const ROUNDS: [u16; 8] = [1, 2, 3, 4, 5, 6, 8, 10];
@@ -57,30 +57,34 @@ fn index_of(values: &[u16], value: u16) -> i32 {
     i32::try_from(best).unwrap_or(0)
 }
 
-/// Split a word or hint into display cells: one per character (`_` = blank, upper-cased), with a
-/// `" "` cell between words, plus the letter counts per word ("5 3").
-pub fn hint_cells(text: &str) -> (Vec<String>, String) {
-    let mut cells = Vec::new();
+/// Split a word or hint into per-word display groups (`(chars, count)`), total character count
+/// (including spaces between words, for adaptive slot sizing), and space-separated letter counts
+/// (`"4 4"`).
+pub fn hint_word_groups(text: &str) -> (Vec<(Vec<String>, String)>, usize, String) {
+    let mut words = Vec::new();
     let mut lens = Vec::new();
+    let mut total_chars = 0usize;
     for (i, word) in text.split(' ').filter(|w| !w.is_empty()).enumerate() {
         if i > 0 {
-            cells.push(" ".to_string());
+            total_chars += 1;
         }
-        cells.extend(word.graphemes(true).map(str::to_uppercase));
-        lens.push(
-            word.graphemes(true)
-                .filter(|cell| !matches!(*cell, "-" | "'"))
-                .count()
-                .to_string(),
-        );
+        let chars: Vec<String> = word.graphemes(true).map(str::to_uppercase).collect();
+        total_chars += chars.len();
+        let count = word
+            .graphemes(true)
+            .filter(|cell| !matches!(*cell, "-" | "'"))
+            .count()
+            .to_string();
+        lens.push(count.clone());
+        words.push((chars, count));
     }
-    (cells, lens.join(" "))
+    (words, total_chars, lens.join(" "))
 }
 
 /// Letter counts per word of a guess, counted like the hint's ("4 4" for "lava lamp"), so
 /// guessers can compare a guess with the word's length.
 pub fn letter_count(guess: &str) -> String {
-    hint_cells(&guess.split_whitespace().collect::<Vec<_>>().join(" ")).1
+    hint_word_groups(&guess.split_whitespace().collect::<Vec<_>>().join(" ")).2
 }
 
 /// Seconds as `S` below a minute, else `M:SS`.
@@ -149,8 +153,10 @@ impl DrawUi {
             ds.set_round_text(SharedString::new());
             ds.set_timer(SharedString::new());
             ds.set_word_label(SharedString::new());
-            ds.set_hint_chars(ModelRc::default());
+            ds.set_hint_words(ModelRc::default());
+            ds.set_hint_char_count(0);
             ds.set_shaped_word(SharedString::new());
+            ds.set_hint_len(SharedString::new());
             ds.set_word_note(SharedString::new());
             ds.set_choices(ModelRc::default());
             ds.set_players(ModelRc::default());
@@ -189,15 +195,18 @@ impl DrawUi {
             .into(),
         );
 
-        // Word bar
-        let (phase, label, word, note) = match &s.phase {
+        // Word bar: masked hints always render as per-word letter slots with individual counts
+        // (so blanks never merge into a single line, even for long or Unicode phrases); revealed
+        // words render as a shaped text run with letter counts beside them.
+        let (phase, label, masked_hint, full_word, note) = match &s.phase {
             DrawGamePhase::Lobby => (
                 0,
                 "",
                 None,
+                None,
                 "Lobby: add words and wait for the host to start",
             ),
-            DrawGamePhase::Choosing { .. } => (1, "", None, "Picking a word..."),
+            DrawGamePhase::Choosing { .. } => (1, "", None, None, "Picking a word..."),
             DrawGamePhase::Drawing { hint, word, .. } => match word {
                 Some(w) => (
                     2,
@@ -206,34 +215,52 @@ impl DrawUi {
                     } else {
                         "You guessed:"
                     },
+                    None,
                     Some(w.as_str()),
                     "",
                 ),
-                None => (2, "", Some(hint.as_str()), ""),
+                None => (2, "", Some(hint.as_str()), None, ""),
             },
-            DrawGamePhase::Reveal { word, .. } => (3, "", Some(word.as_str()), ""),
-            DrawGamePhase::GameOver => (4, "", None, "Game over"),
+            DrawGamePhase::Reveal { word, .. } => (3, "", None, Some(word.as_str()), ""),
+            DrawGamePhase::GameOver => (4, "", None, None, "Game over"),
         };
-        let (mut cells, lens) = word.map(hint_cells).unwrap_or_default();
-        // Let Slint shape complex scripts and apply bidirectional layout as one text run.
-        // Long prompts also need a flexible text width at the minimum window size.
-        let shaped = word.filter(|w| !w.is_ascii() || cells.len() > 19);
-        if shaped.is_some() {
-            cells.clear();
-        }
+        let (hint_words, char_count, lens) = if let Some(hint) = masked_hint {
+            let (groups, total, lens) = hint_word_groups(hint);
+            let rows: Vec<DrawHintWord> = groups
+                .into_iter()
+                .map(|(chars, count)| DrawHintWord {
+                    chars: strings(chars),
+                    count: count.into(),
+                })
+                .collect();
+            (rows, i32::try_from(total).unwrap_or(i32::MAX), lens)
+        } else if let Some(w) = full_word {
+            let (_, _, lens) = hint_word_groups(w);
+            (Vec::new(), 0, lens)
+        } else {
+            (Vec::new(), 0, String::new())
+        };
         ds.set_phase(phase);
         ds.set_word_label(label.into());
-        ds.set_hint_chars(strings(cells));
-        ds.set_shaped_word(shaped.unwrap_or_default().into());
+        ds.set_hint_words(model(hint_words));
+        ds.set_hint_char_count(char_count);
+        ds.set_shaped_word(full_word.unwrap_or_default().into());
         ds.set_hint_len(lens.into());
         ds.set_word_note(note.into());
 
         // Phase panels
-        let choices = match &s.phase {
-            DrawGamePhase::Choosing { choices, .. } if is_drawer => choices.clone(),
+        let choices: Vec<DrawChoiceRow> = match &s.phase {
+            DrawGamePhase::Choosing { choices, .. } if is_drawer => choices
+                .iter()
+                .map(|w| DrawChoiceRow {
+                    word: w.clone().into(),
+                    count: letter_count(w).into(),
+                })
+                .collect(),
             _ => Vec::new(),
         };
-        ds.set_choices(strings(choices));
+        ds.set_choices(model(choices));
+        let mut reveal_meta: Option<(String, String)> = None;
         if let DrawGamePhase::Reveal {
             word,
             reason,
@@ -252,6 +279,7 @@ impl DrawUi {
                 .into(),
             );
             ds.set_reveal_word(word.clone().into());
+            reveal_meta = Some((word.clone(), name(*drawer)));
             ds.set_reveal_scores(model(
                 scores
                     .iter()
@@ -271,12 +299,6 @@ impl DrawUi {
         ds.set_word_choices_index(index_of(&WORD_CHOICES, u16::from(s.settings.word_choices)));
         ds.set_hints_index(index_of(&HINTS, u16::from(s.settings.max_hints)));
         ds.set_custom_only(s.settings.custom_words_only);
-        ds.set_paste_enabled(s.paste_enabled);
-        ds.set_paste_mask_enabled(s.paste_mask_enabled);
-        let tool = ds.get_tool();
-        if (!s.paste_enabled && tool == 7) || (!s.paste_mask_enabled && tool == 8) {
-            ds.set_tool(0);
-        }
         ds.set_can_save_words(!s.saveable_words.is_empty());
         self.render_word_list_selection(s.settings.word_list_id);
         let unused = s.my_words.iter().filter(|w| !w.used).count();
@@ -292,9 +314,17 @@ impl DrawUi {
                 .collect(),
         ));
         ds.set_invite_sent(l.invite_sent_for == Some(s.game_id));
+        ds.set_screenshot_saved(
+            l.screenshot_saved_turn == s.turn_id && !l.screenshot_path.is_empty(),
+        );
+        ds.set_screenshot_path(l.screenshot_path.clone().into());
 
         // Guessers get the keyboard as soon as a drawing starts.
         let turn = s.turn_id;
+        if let Some((word, drawer_name)) = reveal_meta {
+            l.last_reveal_word = word;
+            l.last_reveal_drawer = drawer_name;
+        }
         if phase == 2 && !is_drawer && l.focus_turn != turn {
             l.focus_turn = turn;
             ds.set_focus_guess(ds.get_focus_guess().wrapping_add(1));
@@ -344,12 +374,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hint_cells_split_words_and_count_letters() {
-        let (cells, lens) = hint_cells("l_va lamp");
-        assert_eq!(cells, ["L", "_", "V", "A", " ", "L", "A", "M", "P"]);
+    fn hint_word_groups_split_words_and_count_letters() {
+        let (groups, total, lens) = hint_word_groups("l_va lamp");
+        assert_eq!(
+            groups,
+            vec![
+                (
+                    vec!["L".into(), "_".into(), "V".into(), "A".into()],
+                    "4".into()
+                ),
+                (
+                    vec!["L".into(), "A".into(), "M".into(), "P".into()],
+                    "4".into()
+                ),
+            ]
+        );
+        assert_eq!(total, 9);
         assert_eq!(lens, "4 4");
-        let (_, lens) = hint_cells("jack-o'-lantern");
+        let (groups, _, lens) = hint_word_groups("jack-o'-lantern");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, "12");
         assert_eq!(lens, "12");
+        let (groups, _, lens) = hint_word_groups("j__tel_ ____");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].1, "7");
+        assert_eq!(groups[1].1, "4");
+        assert_eq!(lens, "7 4");
         assert_eq!(letter_count("  lava\tlamp "), "4 4");
         assert_eq!(letter_count("rocket"), "6");
     }

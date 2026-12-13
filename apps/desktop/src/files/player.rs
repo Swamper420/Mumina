@@ -127,7 +127,8 @@ pub fn open_image(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     let (prev, next) = neighbors(ui, &file.media_id, |k| k == view::IMAGE);
 
     let fs = ui.state();
-    fs.set_selected_id(file.media_id.clone().into());
+    ui.choose(app, &file.media_id, false, false);
+    ui.record(&file.media_id);
     fs.set_viewer_id(file.media_id.clone().into());
     fs.set_viewer_title(file.filename.clone().into());
     fs.set_viewer_subtitle(file_subtitle(ui, file).into());
@@ -215,7 +216,8 @@ pub fn open_media(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     });
 
     let fs = ui.state();
-    fs.set_selected_id(file.media_id.clone().into());
+    ui.choose(app, &file.media_id, false, false);
+    ui.record(&file.media_id);
     fs.set_player_id(file.media_id.clone().into());
     fs.set_player_title(file.filename.clone().into());
     fs.set_player_subtitle(file_subtitle(ui, file).into());

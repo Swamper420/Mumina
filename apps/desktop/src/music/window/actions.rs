@@ -24,7 +24,11 @@ impl MusicWin {
     pub(super) fn source_of(&self, list: i32, id: i32) -> Option<MusicSource> {
         Some(match list {
             LIST_QUEUE => MusicSource::Queue {
-                index: u32::try_from(id).ok()?,
+                entry_id: *self
+                    .local
+                    .borrow()
+                    .queue_ids
+                    .get(usize::try_from(id).ok()?)?,
             },
             LIST_HISTORY => MusicSource::History {
                 entry_id: i64::from(id),
@@ -56,15 +60,25 @@ impl MusicWin {
             return;
         };
         let index = u32::try_from(id).unwrap_or(0);
+        let revision = self.local.borrow().queue_revision;
+        let entry_id = match &source {
+            MusicSource::Queue { entry_id } => *entry_id,
+            _ => 0,
+        };
         let request = match (list, action) {
-            (LIST_QUEUE, 0) => MusicRequest::PlayQueued { index },
-            (LIST_QUEUE, 3) => MusicRequest::RemoveQueued { index },
+            (LIST_QUEUE, 0) => MusicRequest::PlayQueued { entry_id },
+            (LIST_QUEUE, 3) => MusicRequest::RemoveQueued {
+                entry_ids: vec![entry_id],
+                revision,
+            },
             (LIST_QUEUE, 4) if index > 0 => MusicRequest::MoveQueued {
-                from: index,
+                entry_id,
+                revision,
                 to: index - 1,
             },
             (LIST_QUEUE, 5) => MusicRequest::MoveQueued {
-                from: index,
+                entry_id,
+                revision,
                 to: index + 1,
             },
             (LIST_ITEMS, 3) => MusicRequest::RemoveFromPlaylist {
@@ -97,6 +111,29 @@ impl MusicWin {
         });
     }
 
+    /// Move a queued song from 0-based `from` to 0-based `to` (drag-and-drop reorder).
+    pub(super) fn move_queued(self: &Rc<Self>, app: &Rc<App>, from: i32, to: i32) {
+        let (Ok(from), Ok(to)) = (u32::try_from(from), u32::try_from(to)) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let Some(MusicSource::Queue { entry_id }) = self.source_of(LIST_QUEUE, from as i32) else {
+            return;
+        };
+        let revision = self.local.borrow().queue_revision;
+        self.act(
+            app,
+            MusicRequest::MoveQueued {
+                entry_id,
+                revision,
+                to,
+            },
+            |_, _| {},
+        );
+    }
+
     /// Run `action` (as in `row-action`) on every picked row, in list order.
     pub(super) fn selection_action(self: &Rc<Self>, app: &Rc<App>, action: i32) {
         let (list, ids) = {
@@ -122,8 +159,11 @@ impl MusicWin {
         let enqueue = |source: MusicSource, placement| MusicRequest::Enqueue { source, placement };
         match (list, action) {
             (LIST_QUEUE, 0) => {
-                let index = u32::try_from(ids[0]).unwrap_or(0);
-                self.act(app, MusicRequest::PlayQueued { index }, |_, _| {});
+                let Some(MusicSource::Queue { entry_id }) = self.source_of(LIST_QUEUE, ids[0])
+                else {
+                    return;
+                };
+                self.act(app, MusicRequest::PlayQueued { entry_id }, |_, _| {});
             }
             (LIST_QUEUE, 1 | 2) => {}
             // The first plays now; the rest go right after it, in order.
@@ -154,20 +194,22 @@ impl MusicWin {
                     .collect();
                 self.run_batch(app, requests, format!("Added {songs} to play next."), None);
             }
-            // Remove from the back so the indices still to send stay valid.
             (LIST_QUEUE, 3) => {
-                let requests = ids
+                let l = self.local.borrow();
+                let revision = l.queue_revision;
+                let entry_ids = ids
                     .iter()
-                    .rev()
-                    .filter_map(|id| u32::try_from(*id).ok())
-                    .map(|index| MusicRequest::RemoveQueued { index })
+                    .filter_map(|id| l.queue_ids.get(*id as usize).copied())
                     .collect();
+                drop(l);
                 self.clear_selection();
-                self.run_batch(
+                self.act(
                     app,
-                    requests,
-                    format!("Removed {songs} from the queue."),
-                    None,
+                    MusicRequest::RemoveQueued {
+                        entry_ids,
+                        revision,
+                    },
+                    |_, _| {},
                 );
             }
             (LIST_ITEMS, 3) => {
@@ -405,13 +447,10 @@ impl MusicWin {
         }
     }
 
-    pub(super) fn song_title(&self, app: &App, source: &MusicSource) -> Option<String> {
+    pub(super) fn song_title(&self, _app: &App, source: &MusicSource) -> Option<String> {
         let l = self.local.borrow();
         match source {
-            MusicSource::Queue { index } => {
-                let panel = self.panel(app)?;
-                panel.queue.get(*index as usize).map(|t| t.title.clone())
-            }
+            MusicSource::Queue { entry_id } => l.tracks.get(entry_id).map(|t| t.title.clone()),
             MusicSource::History { entry_id } => l
                 .history
                 .iter()

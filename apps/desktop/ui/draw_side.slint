@@ -112,6 +112,9 @@ component PlayerCard inherits Rectangle {
                 height: 14px;
                 colorize: #6fe08a;
             }
+            TipArea {
+                tip: "Guessed the word";
+            }
         }
     }
 }
@@ -228,6 +231,14 @@ export component GameChat inherits Rectangle {
                     accepted => {
                         DrawState.send-guess();
                     }
+                }
+                if DrawState.phase == 2 && !DrawState.is-drawer && !DrawState.my-guessed && DrawState.guess != "": Text {
+                    text: DrawState.count-letters(DrawState.guess);
+                    color: Theme.text-muted;
+                    font-family: Theme.font-mono;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
                 }
                 AeroButton {
                     icon: @image-url("icons/send.svg");

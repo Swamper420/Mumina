@@ -359,6 +359,31 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     assert_eq!(page2.messages.len(), 1);
     assert_eq!(page2.messages[0].body, "hello edited chat");
 
+    use mumina_protocol::HistoryQuery;
+    let mid = media_msg_b.id;
+    let around = bob
+        .query_chat_history(1, HistoryQuery::Around(mid), 3)
+        .await
+        .unwrap();
+    assert_eq!(around.messages.len(), 3);
+    assert_eq!(around.messages[1].id, mid);
+    let after = bob
+        .query_chat_history(1, HistoryQuery::After(mid), 1)
+        .await
+        .unwrap();
+    assert_eq!(after.messages[0].id, third_msg.id);
+    let hits = bob
+        .query_chat_history(
+            1,
+            HistoryQuery::Search {
+                query: "edietd hello".into(),
+                before: None,
+            },
+            5,
+        )
+        .await
+        .unwrap();
+    assert_eq!(hits.messages, page2.messages);
     // 8. Server restart persistence check on same data_dir
     alice.disconnect().await;
     bob.disconnect().await;

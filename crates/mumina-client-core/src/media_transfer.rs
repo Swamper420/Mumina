@@ -10,13 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use mumina_crypto::MEDIA_CHUNK_PLAINTEXT_LEN;
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame, write_stream_kind};
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest,
     ChunkedDownloadResponse, ChunkedUploadInit, ChunkedUploadInitResponse,
-    DEFAULT_TRANSFER_CHUNK_BYTES, DownloadChunkHeader, MediaDownloadRequest, MediaDownloadResponse,
-    MediaUploadRequest, MediaUploadResponse, StreamKind,
+    DEFAULT_TRANSFER_CHUNK_BYTES, DownloadChunkHeader, StreamKind,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -24,6 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
 use crate::ClientError;
+use crate::chat::DownloadedMedia;
 
 /// Block size cached by [`RemoteMediaReader`] (512 KiB = 8 x 64 KiB AEAD blocks).
 const STREAM_BLOCK_BYTES: usize = DEFAULT_TRANSFER_CHUNK_BYTES as usize;
@@ -494,8 +493,8 @@ pub(crate) async fn hash_file_with_progress(
 
 /// Upload a local file via `StreamKind::MediaUploadChunked` (with instant SHA-256 deduplication,
 /// per-chunk verification, pause/resume, live speed limiter, progress reporting, cancellation, and
-/// automatic resume). Falls back to legacy `StreamKind::MediaUpload` on older servers.
-#[allow(clippy::too_many_arguments)]
+/// automatic resume).
+#[allow(clippy::too_many_arguments)] // Transfer context and per-attachment metadata.
 pub(crate) async fn upload_file_chunked(
     conn: &quinn::Connection,
     max_upload_bytes: u64,
@@ -504,6 +503,7 @@ pub(crate) async fn upload_file_chunked(
     filename: String,
     mime_type: String,
     observer: &TransferObserver,
+    library: bool,
 ) -> Result<UploadOutcome, ClientError> {
     let meta = tokio::fs::metadata(path).await?;
     let byte_len = meta.len();
@@ -517,6 +517,23 @@ pub(crate) async fn upload_file_chunked(
     }
 
     let content_sha256 = hash_file_with_progress(path, byte_len, observer).await?;
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_millis()).ok());
+    let file = path.to_owned();
+    let mime = mime_type.clone();
+    let mut details = tokio::task::spawn_blocking(move || {
+        std::fs::File::open(file)
+            .ok()
+            .map(|f| probe_details(f, byte_len, &mime))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
+    details.modified_ms = modified_ms;
+    let options = mumina_protocol::UploadOptions { library, details };
     let mut resume_upload_id: Option<String> = None;
 
     for attempt in 0..=MAX_RESUME_ATTEMPTS {
@@ -529,6 +546,7 @@ pub(crate) async fn upload_file_chunked(
         write_cbor_frame(
             &mut send,
             &ChunkedUploadInit {
+                options,
                 channel_id,
                 filename: filename.clone(),
                 mime_type: mime_type.clone(),
@@ -542,24 +560,6 @@ pub(crate) async fn upload_file_chunked(
 
         let init_resp = match read_cbor_frame::<ChunkedUploadInitResponse>(&mut recv).await {
             Ok(Some(resp)) => resp,
-            Ok(None) | Err(_) if attempt == 0 && resume_upload_id.is_none() => {
-                // Older server that dropped the unknown stream kind: fall back cleanly.
-                let meta = upload_file_legacy(
-                    conn,
-                    channel_id,
-                    path,
-                    filename,
-                    mime_type,
-                    byte_len,
-                    content_sha256,
-                    observer,
-                )
-                .await?;
-                return Ok(UploadOutcome {
-                    meta,
-                    deduplicated: false,
-                });
-            }
             Ok(None) => return Err(ClientError::ChannelClosed),
             Err(err) => return Err(ClientError::Net(err)),
         };
@@ -607,7 +607,14 @@ pub(crate) async fn upload_file_chunked(
                     .await
                     .is_err()
                 {
-                    let _ = send.reset(0u32.into());
+                    let _ = send.reset(
+                        if obs_send.is_cancelled() {
+                            mumina_protocol::UPLOAD_CANCELLED
+                        } else {
+                            0
+                        }
+                        .into(),
+                    );
                     return Err(ClientError::MediaError("Upload cancelled".into()));
                 }
                 let want = usize::try_from((byte_len - offset).min(chunk_size as u64))
@@ -643,7 +650,14 @@ pub(crate) async fn upload_file_chunked(
                 )
                 .await
                 {
-                    let _ = send.reset(0u32.into());
+                    let _ = send.reset(
+                        if obs_send.is_cancelled() {
+                            mumina_protocol::UPLOAD_CANCELLED
+                        } else {
+                            0
+                        }
+                        .into(),
+                    );
                     return Err(err);
                 }
                 offset += filled as u64;
@@ -717,8 +731,7 @@ pub(crate) async fn upload_file_chunked(
     ))
 }
 
-/// Upload in-memory bytes using `StreamKind::MediaUploadChunked` (gets instant SHA-256 dedup,
-/// falling back to legacy `StreamKind::MediaUpload` on older servers).
+/// Upload in-memory bytes using `StreamKind::MediaUploadChunked` (with instant SHA-256 dedup).
 pub(crate) async fn upload_bytes_chunked(
     conn: &quinn::Connection,
     max_upload_bytes: u64,
@@ -726,6 +739,7 @@ pub(crate) async fn upload_bytes_chunked(
     filename: String,
     mime_type: String,
     data: Vec<u8>,
+    library: bool,
 ) -> Result<UploadOutcome, ClientError> {
     let byte_len = data.len() as u64;
     if byte_len == 0 {
@@ -736,13 +750,26 @@ pub(crate) async fn upload_bytes_chunked(
             "file size ({byte_len} bytes) exceeds server limit ({max_upload_bytes} bytes)"
         )));
     }
-    let content_sha256: [u8; 32] = Sha256::digest(&data).into();
+    let mime = mime_type.clone();
+    let data = bytes::Bytes::from(data);
+    let shared = data.clone();
+    let (details, content_sha256) = tokio::task::spawn_blocking(move || {
+        let digest = Sha256::digest(&shared).into();
+        (
+            probe_details(std::io::Cursor::new(shared), byte_len, &mime),
+            digest,
+        )
+    })
+    .await
+    .map_err(|e| ClientError::MediaError(e.to_string()))?;
+    let options = mumina_protocol::UploadOptions { library, details };
 
     let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
     write_stream_kind(&mut send, StreamKind::MediaUploadChunked).await?;
     write_cbor_frame(
         &mut send,
         &ChunkedUploadInit {
+            options,
             channel_id,
             filename: filename.clone(),
             mime_type: mime_type.clone(),
@@ -756,18 +783,11 @@ pub(crate) async fn upload_bytes_chunked(
 
     let init_resp = match read_cbor_frame::<ChunkedUploadInitResponse>(&mut recv).await {
         Ok(Some(resp)) => resp,
-        Ok(None) | Err(_) => {
-            let meta =
-                upload_bytes_legacy(conn, channel_id, filename, mime_type, data, content_sha256)
-                    .await?;
-            return Ok(UploadOutcome {
-                meta,
-                deduplicated: false,
-            });
-        }
+        Ok(None) => return Err(ClientError::ChannelClosed),
+        Err(err) => return Err(ClientError::Net(err)),
     };
 
-    let chunk_size = match init_resp {
+    let (chunk_size, start_offset) = match init_resp {
         ChunkedUploadInitResponse::Deduplicated(meta) => {
             return Ok(UploadOutcome {
                 meta,
@@ -777,12 +797,23 @@ pub(crate) async fn upload_bytes_chunked(
         ChunkedUploadInitResponse::Err { reason } => {
             return Err(ClientError::MediaError(reason));
         }
-        ChunkedUploadInitResponse::Ready { chunk_size, .. } => chunk_size as usize,
+        ChunkedUploadInitResponse::Ready {
+            chunk_size,
+            next_offset,
+            ..
+        } => {
+            if chunk_size == 0 || next_offset >= byte_len {
+                return Err(ClientError::MediaError(
+                    "Invalid upload resume position".into(),
+                ));
+            }
+            (chunk_size as usize, next_offset)
+        }
     };
 
     let send_task = tokio::spawn(async move {
-        let mut offset = 0u64;
-        for slice in data.chunks(chunk_size) {
+        let mut offset = start_offset;
+        for slice in data[start_offset as usize..].chunks(chunk_size) {
             let chunk_sha256: [u8; 32] = Sha256::digest(slice).into();
             write_cbor_frame(
                 &mut send,
@@ -835,128 +866,97 @@ pub(crate) async fn upload_bytes_chunked(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn upload_file_legacy(
+/// Download an attachment into memory using `StreamKind::MediaDownloadChunked` (verified
+/// per-chunk and full-file SHA-256).
+pub(crate) async fn download_bytes_chunked(
     conn: &quinn::Connection,
-    channel_id: ChannelId,
-    path: &Path,
-    filename: String,
-    mime_type: String,
-    byte_len: u64,
-    content_sha256: [u8; 32],
-    observer: &TransferObserver,
-) -> Result<AttachmentMetaDto, ClientError> {
+    media_id: &str,
+    max_bytes: u64,
+) -> Result<DownloadedMedia, ClientError> {
     let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
-    write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
+    write_stream_kind(&mut send, StreamKind::MediaDownloadChunked).await?;
     write_cbor_frame(
         &mut send,
-        &MediaUploadRequest {
-            channel_id,
-            filename,
-            mime_type,
-            byte_len,
-            content_sha256,
+        &ChunkedDownloadRequest {
+            media_id: media_id.to_string(),
+            offset: 0,
+            max_len: None,
+            chunk_size: DEFAULT_TRANSFER_CHUNK_BYTES,
         },
     )
     .await?;
+    let _ = send.finish();
 
-    let mut file = tokio::fs::File::open(path).await?;
-    let mut buf = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
-    let mut sent = 0u64;
-    let mut write_err: Option<ClientError> = None;
-    let mut limiter = RateLimiter::new();
-    let mut meter = SpeedMeter::new();
-    observer.report(TransferPhase::Uploading, 0, byte_len, 0);
+    let (meta, expected_sha, length) =
+        match read_cbor_frame::<ChunkedDownloadResponse>(&mut recv).await? {
+            Some(ChunkedDownloadResponse::Ok {
+                meta,
+                content_sha256,
+                offset,
+                length,
+                ..
+            }) => {
+                if offset != 0 {
+                    return Err(ClientError::MediaError(
+                        "server returned non-zero initial download offset".into(),
+                    ));
+                }
+                (meta, content_sha256, length)
+            }
+            Some(ChunkedDownloadResponse::Err { reason }) => {
+                return Err(ClientError::MediaError(reason));
+            }
+            None => return Err(ClientError::ChannelClosed),
+        };
 
-    loop {
-        if observer
-            .wait_if_paused(TransferPhase::Uploading, sent, byte_len, "Upload cancelled")
-            .await
-            .is_err()
+    if meta.byte_len > max_bytes || length != meta.byte_len {
+        return Err(ClientError::MediaError(
+            "downloaded media exceeds safety cap".into(),
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.byte_len).unwrap_or(0));
+    let mut hasher = Sha256::new();
+    while (bytes.len() as u64) < meta.byte_len {
+        let Some(header) = read_cbor_frame::<DownloadChunkHeader>(&mut recv).await? else {
+            return Err(ClientError::MediaError(
+                "media download stream truncated".into(),
+            ));
+        };
+        let written = bytes.len() as u64;
+        if header.offset != written
+            || header.len == 0
+            || written.saturating_add(u64::from(header.len)) > meta.byte_len
         {
-            let _ = send.reset(0u32.into());
-            return Err(ClientError::MediaError("Upload cancelled".into()));
+            return Err(ClientError::MediaError(
+                "invalid chunk header in download stream".into(),
+            ));
         }
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
+        let start = bytes.len();
+        bytes.resize(start + header.len as usize, 0);
+        read_exact_from_recv(&mut recv, &mut bytes[start..]).await?;
+        let actual_chunk_sha: [u8; 32] = Sha256::digest(&bytes[start..]).into();
+        if actual_chunk_sha != header.chunk_sha256 {
+            return Err(ClientError::MediaError(
+                "downloaded chunk SHA-256 verification failed".into(),
+            ));
         }
-        if let Err(err) = write_throttled(
-            &mut send,
-            &buf[..n],
-            observer,
-            &mut limiter,
-            sent,
-            byte_len,
-            &mut meter,
-        )
-        .await
-        {
-            write_err = Some(err);
-            break;
-        }
-        sent += n as u64;
-        if observer.limit_bps() == 0 {
-            let bps = meter.record(n as u64);
-            observer.report(TransferPhase::Uploading, sent, byte_len, bps);
-        }
-    }
-    if write_err.is_none() {
-        let _ = send.finish();
+        hasher.update(&bytes[start..]);
     }
 
-    match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
-        Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
-        Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
-        Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
-        Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
-    }
-}
-
-async fn upload_bytes_legacy(
-    conn: &quinn::Connection,
-    channel_id: ChannelId,
-    filename: String,
-    mime_type: String,
-    data: Vec<u8>,
-    content_sha256: [u8; 32],
-) -> Result<AttachmentMetaDto, ClientError> {
-    let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
-    write_stream_kind(&mut send, StreamKind::MediaUpload).await?;
-    write_cbor_frame(
-        &mut send,
-        &MediaUploadRequest {
-            channel_id,
-            filename,
-            mime_type,
-            byte_len: data.len() as u64,
-            content_sha256,
-        },
-    )
-    .await?;
-
-    let mut write_err: Option<ClientError> = None;
-    for chunk in data.chunks(MEDIA_CHUNK_PLAINTEXT_LEN) {
-        if let Err(err) = send.write_all(chunk).await {
-            write_err = Some(ClientError::Net(err.into()));
-            break;
-        }
-    }
-    if write_err.is_none() {
-        let _ = send.finish();
+    let actual_sha: [u8; 32] = hasher.finalize().into();
+    if actual_sha != expected_sha {
+        return Err(ClientError::MediaError(
+            "downloaded media SHA-256 verification failed".into(),
+        ));
     }
 
-    match read_cbor_frame::<MediaUploadResponse>(&mut recv).await {
-        Ok(Some(MediaUploadResponse::Ok(meta))) => Ok(meta),
-        Ok(Some(MediaUploadResponse::Err { reason })) => Err(ClientError::MediaError(reason)),
-        Ok(None) => Err(write_err.unwrap_or(ClientError::ChannelClosed)),
-        Err(err) => Err(write_err.unwrap_or(ClientError::Net(err))),
-    }
+    Ok(DownloadedMedia { meta, bytes })
 }
 
 /// Download an attachment to `dest_path` using `StreamKind::MediaDownloadChunked` (verified
 /// per-chunk + full-file SHA-256, pause/resume, live speed limiter, progress reporting,
-/// cancellation, and automatic resume). Falls back to legacy `StreamKind::MediaDownload`.
+/// cancellation, and automatic resume).
 pub(crate) async fn download_to_path_chunked(
     conn: &quinn::Connection,
     media_id: &str,
@@ -1014,11 +1014,6 @@ pub(crate) async fn download_to_path_chunked(
 
             let resp = match read_cbor_frame::<ChunkedDownloadResponse>(&mut recv).await {
                 Ok(Some(r)) => r,
-                Ok(None) | Err(_) if attempt == 0 && written == 0 => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&tmp_path).await;
-                    return download_to_path_legacy(conn, media_id, dest_path, observer).await;
-                }
                 Ok(None) => return Err(ClientError::ChannelClosed),
                 Err(err) => return Err(ClientError::Net(err)),
             };
@@ -1140,111 +1135,6 @@ pub(crate) async fn download_to_path_chunked(
     download_res
 }
 
-async fn download_to_path_legacy(
-    conn: &quinn::Connection,
-    media_id: &str,
-    dest_path: &Path,
-    observer: &TransferObserver,
-) -> Result<AttachmentMetaDto, ClientError> {
-    let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
-    write_stream_kind(&mut send, StreamKind::MediaDownload).await?;
-    write_cbor_frame(
-        &mut send,
-        &MediaDownloadRequest {
-            media_id: media_id.to_string(),
-        },
-    )
-    .await?;
-    let _ = send.finish();
-
-    let (meta, expected_sha) = match read_cbor_frame::<MediaDownloadResponse>(&mut recv).await? {
-        Some(MediaDownloadResponse::Ok {
-            meta,
-            content_sha256,
-        }) => (meta, content_sha256),
-        Some(MediaDownloadResponse::Err { reason }) => {
-            return Err(ClientError::MediaError(reason));
-        }
-        None => return Err(ClientError::ChannelClosed),
-    };
-
-    let tmp_name = format!(
-        ".{}.part.{}",
-        dest_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("mumina"),
-        std::process::id()
-    );
-    let tmp_path = dest_path.with_file_name(tmp_name);
-    observer.report(TransferPhase::Downloading, 0, meta.byte_len, 0);
-
-    let stream_res =
-        async {
-            let mut file = tokio::fs::File::create(&tmp_path).await?;
-            let mut hasher = Sha256::new();
-            let mut written: u64 = 0;
-            let mut chunk = vec![0u8; MEDIA_CHUNK_PLAINTEXT_LEN];
-            let mut limiter = RateLimiter::new();
-            let mut meter = SpeedMeter::new();
-
-            while written < meta.byte_len {
-                if observer
-                    .wait_if_paused(
-                        TransferPhase::Downloading,
-                        written,
-                        meta.byte_len,
-                        "Download cancelled",
-                    )
-                    .await?
-                {
-                    limiter.reset();
-                    meter.reset();
-                }
-                let remaining = (meta.byte_len - written) as usize;
-                let limit = observer.limit_bps();
-                let to_read = RateLimiter::slice_len(limit, remaining.min(chunk.len()));
-                match recv.read(&mut chunk[..to_read]).await.map_err(|e| {
-                    ClientError::MediaError(format!("media download read error: {e}"))
-                })? {
-                    Some(n) => {
-                        hasher.update(&chunk[..n]);
-                        file.write_all(&chunk[..n]).await?;
-                        written += n as u64;
-                        let bps = meter.record(n as u64);
-                        observer.report(TransferPhase::Downloading, written, meta.byte_len, bps);
-                        limiter.consume(n, observer).await;
-                    }
-                    None => {
-                        return Err(ClientError::MediaError(
-                            "media download stream truncated".into(),
-                        ));
-                    }
-                }
-            }
-
-            let actual_sha: [u8; 32] = hasher.finalize().into();
-            if actual_sha != expected_sha {
-                return Err(ClientError::MediaError(
-                    "downloaded media SHA-256 verification failed".into(),
-                ));
-            }
-
-            file.flush().await?;
-            file.sync_all().await?;
-            Ok(())
-        }
-        .await;
-
-    if let Err(err) = stream_res {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err);
-    }
-
-    tokio::fs::rename(&tmp_path, dest_path).await?;
-    Ok(meta)
-}
-
 async fn read_exact_from_recv(
     recv: &mut quinn::RecvStream,
     buf: &mut [u8],
@@ -1268,15 +1158,10 @@ async fn read_exact_from_recv(
 }
 
 /// Outcome of probing a remote file for chunked streaming playback.
-pub(crate) enum RemoteReaderInit {
-    /// Server supports `StreamKind::MediaDownloadChunked`; stream directly with bounded RAM.
-    Ready {
-        reader: RemoteMediaReader,
-        size: u64,
-        cancel: Arc<AtomicBool>,
-    },
-    /// Older server does not support chunked range downloads; caller should fall back.
-    Unsupported,
+pub(crate) struct RemoteReaderInit {
+    pub reader: RemoteMediaReader,
+    pub size: u64,
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// Seekable `Read + Seek` stream backed by `StreamKind::MediaDownloadChunked` with an LRU block
@@ -1294,8 +1179,21 @@ pub(crate) struct RemoteMediaReader {
 }
 
 impl RemoteMediaReader {
-    /// Open a streaming reader and fetch the first block to verify server support and file size.
+    /// Open a streaming reader and fetch the first block to verify the first range and file size.
     pub(crate) async fn open(
+        conn: quinn::Connection,
+        media_id: String,
+    ) -> Result<RemoteReaderInit, ClientError> {
+        match Self::probe(conn.clone(), media_id.clone()).await {
+            Err(ClientError::ChannelClosed | ClientError::Net(_))
+                if conn.close_reason().is_none() =>
+            {
+                Self::probe(conn, media_id).await
+            }
+            result => result,
+        }
+    }
+    async fn probe(
         conn: quinn::Connection,
         media_id: String,
     ) -> Result<RemoteReaderInit, ClientError> {
@@ -1313,13 +1211,27 @@ impl RemoteMediaReader {
         )
         .await?;
 
-        let resp = match read_cbor_frame::<ChunkedDownloadResponse>(&mut recv).await {
-            Ok(Some(r)) => r,
-            Ok(None) | Err(_) => return Ok(RemoteReaderInit::Unsupported),
-        };
+        let resp = read_cbor_frame::<ChunkedDownloadResponse>(&mut recv)
+            .await?
+            .ok_or(ClientError::ChannelClosed)?;
 
         let (total_len, length) = match resp {
-            ChunkedDownloadResponse::Ok { meta, length, .. } => (meta.byte_len, length),
+            ChunkedDownloadResponse::Ok {
+                meta,
+                offset,
+                length,
+                ..
+            } => {
+                if offset != 0
+                    || length != meta.byte_len.min(STREAM_BLOCK_BYTES as u64)
+                    || meta.media_id != media_id
+                {
+                    return Err(ClientError::MediaError(
+                        "Invalid initial media range".into(),
+                    ));
+                }
+                (meta.byte_len, length)
+            }
             ChunkedDownloadResponse::Err { reason } => {
                 return Err(ClientError::MediaError(reason));
             }
@@ -1341,7 +1253,7 @@ impl RemoteMediaReader {
             stream: Some((send, recv)),
             cache,
         };
-        Ok(RemoteReaderInit::Ready {
+        Ok(RemoteReaderInit {
             reader,
             size: total_len,
             cancel,
@@ -1569,4 +1481,31 @@ async fn read_range_chunks(
         expected_offset += u64::from(header.len);
     }
     Ok(out)
+}
+
+fn probe_details(
+    reader: impl std::io::Read + std::io::Seek + Send + 'static,
+    len: u64,
+    mime: &str,
+) -> mumina_protocol::MediaDetails {
+    use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig};
+    if !(mime.starts_with("video/") || mime.starts_with("audio/") || mime.starts_with("image/")) {
+        return Default::default();
+    }
+    let cfg = MediaDecoderConfig {
+        max_width: 320,
+        max_height: 180,
+        format: DecodedPixelFormat::I420,
+        audio_rate: Some(48000),
+    };
+    let Ok((_, info)) = MediaDecoder::open_reader(reader, len, &cfg) else {
+        return Default::default();
+    };
+    mumina_protocol::MediaDetails {
+        modified_ms: None,
+        dimensions: info
+            .has_video
+            .then_some((info.source_width, info.source_height)),
+        duration_ms: info.duration_ms.filter(|d| *d > 0),
+    }
 }

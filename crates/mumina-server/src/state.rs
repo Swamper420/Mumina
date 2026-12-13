@@ -28,8 +28,6 @@ pub struct ActiveSession {
     pub conn: quinn::Connection,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
-    /// `CLIENT_FEATURE_*` bits the client announced in `ClientAuth`.
-    pub features: u32,
 }
 
 pub struct SessionRegistration {
@@ -208,7 +206,6 @@ impl ServerState {
         pubkey: PublicKeyBytes,
         nickname: String,
         is_bot: bool,
-        features: u32,
         conn: quinn::Connection,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Result<SessionRegistration, String> {
@@ -255,7 +252,6 @@ impl ServerState {
                 conn,
                 control_tx,
                 chat_tx: None,
-                features,
             },
         );
 

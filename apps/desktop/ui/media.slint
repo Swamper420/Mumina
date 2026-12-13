@@ -207,7 +207,7 @@ export component PartyPanel inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                if PartyState.queue-supported && PartyState.joined: AeroButton {
+                if PartyState.joined: AeroButton {
                     compact: true;
                     icon: @image-url("icons/skip-next.svg");
                     text: PartyState.queue.length > 0 ? "Next" : "Finish";
@@ -226,13 +226,22 @@ export component PartyPanel inherits Rectangle {
                     }
                 }
             }
-            if PartyState.queue-supported && PartyState.queue.length > 0: VerticalLayout {
+            if PartyState.queue.length > 0: VerticalLayout {
                 spacing: 2px;
-                Text {
-                    text: "Up next (" + PartyState.queue.length + ")";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    font-weight: 700;
+                HorizontalLayout {
+                    Text {
+                        text: "Up next (" + PartyState.queue.length + ")";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    AeroButton {
+                        text: "Clear";
+                        compact: true;
+                        tip: "Remove all waiting clips";
+                        clicked => { PartyState.clear-queue(PartyState.current-entry); }
+                    }
                 }
                 ScrollView {
                     height: min(4, PartyState.queue.length) * 22px;
@@ -244,6 +253,23 @@ export component PartyPanel inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 4px;
                                 spacing: 6px;
+                                Rectangle {
+                                    width: 16px;
+                                    Text {
+                                        text: "☰";
+                                        color: Theme.text-secondary;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: grab;
+                                        pointer-event(e) => {
+                                            if e.kind == PointerEventKind.up {
+                                                let delta = round((self.mouse-y - self.pressed-y) / 22px);
+                                                if delta != 0 { PartyState.move-queued(item.entry-id, i + delta); }
+                                            }
+                                        }
+                                    }
+                                }
                                 Text {
                                     text: (i + 1) + ". " + item.title;
                                     color: Theme.text;
@@ -260,12 +286,25 @@ export component PartyPanel inherits Rectangle {
                                     overflow: elide;
                                     max-width: 110px;
                                 }
+                                AeroButton {
+                                    text: "Next";
+                                    tip: "Move this clip to the front of the queue";
+                                    compact: true;
+                                    enabled: i > 0;
+                                    clicked => { PartyState.move-queued(item.entry-id, 0); }
+                                }
+                                AeroButton {
+                                    text: "Play";
+                                    tip: "Replace the current clip with this one for everyone";
+                                    compact: true;
+                                    clicked => { PartyState.play-queued(item.entry-id); }
+                                }
                                 FlatIconButton {
                                     icon: @image-url("icons/close.svg");
                                     tip: "Remove from the queue";
                                     height: 20px;
                                     clicked => {
-                                        PartyState.remove-queued(item.media-id);
+                                        PartyState.remove-queued(item.entry-id);
                                     }
                                 }
                             }
@@ -273,7 +312,7 @@ export component PartyPanel inherits Rectangle {
                     }
                 }
             }
-            if PartyState.queue-supported && PartyState.queue.length == 0: Text {
+            if PartyState.queue.length == 0: Text {
                 text: "Use \"Watch together\" on another clip to queue it up next.";
                 color: Theme.text-muted;
                 font-size: 10px;

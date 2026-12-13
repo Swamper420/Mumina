@@ -31,6 +31,8 @@ use crate::store::ServerStore;
 
 /// Server-side clock of one channel's party.
 pub struct ActiveWatchParty {
+    entry_id: u32,
+    viewers: Vec<(SessionId, bool)>,
     channel_id: ChannelId,
     host_session_id: SessionId,
     host_nickname: String,
@@ -52,6 +54,8 @@ impl ActiveWatchParty {
 
     fn snapshot_raw(&self) -> WatchPartyState {
         WatchPartyState {
+            entry_id: self.entry_id,
+            viewers: self.viewers.clone(),
             channel_id: self.channel_id,
             host_session_id: self.host_session_id,
             host_nickname: self.host_nickname.clone(),
@@ -62,14 +66,15 @@ impl ActiveWatchParty {
             revision: self.revision,
             changed_by: self.changed_by,
             queue: self.queue.clone(),
-            queue_supported: true,
         }
     }
 
     /// Play `item` from the start (the next clip of the queue).
     fn play_next(&mut self, item: WatchPartyQueueItem, revision: u32) {
+        self.entry_id = item.entry_id;
+        self.viewers.clear();
         self.media = item.media;
-        self.duration_ms = None;
+        self.duration_ms = self.media.details.duration_ms.filter(|d| *d > 0);
         self.host_session_id = item.added_by;
         self.host_nickname = item.added_by_nickname;
         self.playing = true;
@@ -116,7 +121,7 @@ impl ActiveWatchParty {
 
 /// What an `Advance` did.
 pub enum PartyAdvance {
-    Next(WatchPartyChange),
+    Next(Box<WatchPartyChange>),
     Ended {
         channel_id: ChannelId,
         control_targets: Vec<mpsc::Sender<ControlMessage>>,
@@ -163,11 +168,13 @@ impl ServerState {
             .unwrap_or_default();
         let revision = self.next_party_revision();
         let party = ActiveWatchParty {
+            entry_id: revision,
+            viewers: vec![],
             channel_id,
             host_session_id: session_id,
             host_nickname,
+            duration_ms: duration_ms.or(media.details.duration_ms).filter(|&d| d > 0),
             media,
-            duration_ms: duration_ms.filter(|&d| d > 0),
             playing: true,
             anchor_position_ms: 0,
             anchor: Instant::now(),
@@ -187,6 +194,7 @@ impl ServerState {
     pub fn control_watch_party(
         &mut self,
         session_id: SessionId,
+        entry_id: u32,
         action: WatchPartyAction,
     ) -> Result<WatchPartyChange, String> {
         let channel_id = self.party_channel_of(session_id)?;
@@ -198,6 +206,9 @@ impl ServerState {
             .watch_parties
             .get_mut(&channel_id)
             .ok_or_else(|| "there is no watch party in this channel".to_string())?;
+        if party.entry_id != entry_id {
+            return Err("Clip changed".into());
+        }
         party.apply(action, session_id, revision);
         let state = party.snapshot();
         Ok(WatchPartyChange {
@@ -238,6 +249,7 @@ impl ServerState {
             ));
         }
         party.queue.push(WatchPartyQueueItem {
+            entry_id: revision,
             media,
             added_by: session_id,
             added_by_nickname,
@@ -250,24 +262,50 @@ impl ServerState {
         })
     }
 
-    /// Remove the first queued clip `media_id` from `session_id`'s channel party.
-    pub fn unqueue_watch_party(
+    fn edit_queue(
         &mut self,
         session_id: SessionId,
-        media_id: &str,
+        request: &WatchPartyQueueRequest,
     ) -> Result<WatchPartyChange, String> {
         let channel_id = self.party_channel_of(session_id)?;
         let revision = self.next_party_revision();
         let party = self
             .watch_parties
             .get_mut(&channel_id)
-            .ok_or_else(|| "there is no watch party in this channel".to_string())?;
-        let index = party
-            .queue
-            .iter()
-            .position(|item| item.media.media_id == media_id)
-            .ok_or_else(|| "that clip is not in the queue".to_string())?;
-        party.queue.remove(index);
+            .ok_or("no active party")?;
+        use WatchPartyQueueRequest as Q;
+        match *request {
+            Q::Viewer {
+                entry_id,
+                ready,
+                duration_ms,
+            } if party.entry_id == entry_id => {
+                party.viewers.retain(|(id, _)| *id != session_id);
+                if let Some(ready) = ready {
+                    party.viewers.push((session_id, ready));
+                    if ready && party.duration_ms.is_none() {
+                        party.duration_ms = duration_ms.filter(|d| *d > 0);
+                    }
+                }
+            }
+            Q::Clear { entry_id } if party.entry_id == entry_id => party.queue.clear(),
+            Q::Remove { entry_id } | Q::Move { entry_id, .. } | Q::PlayNow { entry_id } => {
+                let index = party
+                    .queue
+                    .iter()
+                    .position(|i| i.entry_id == entry_id)
+                    .ok_or("clip is no longer queued")?;
+                let item = party.queue.remove(index);
+                match *request {
+                    Q::Move { to, .. } => party
+                        .queue
+                        .insert(usize::from(to).min(party.queue.len()), item),
+                    Q::PlayNow { .. } => party.play_next(item, revision),
+                    _ => {}
+                }
+            }
+            _ => return Err("clip changed".into()),
+        }
         party.revision = revision;
         party.changed_by = session_id;
         Ok(WatchPartyChange {
@@ -276,18 +314,15 @@ impl ServerState {
         })
     }
 
-    /// The clip `from_media_id` of `session_id`'s channel party ended: play the next queued clip
-    /// or end the party. `None` when another clip already plays (a member was first).
-    pub fn advance_watch_party(
+    fn advance_watch_party(
         &mut self,
-        session_id: SessionId,
-        from_media_id: &str,
+        channel_id: ChannelId,
+        entry_id: u32,
     ) -> Result<Option<PartyAdvance>, String> {
-        let channel_id = self.party_channel_of(session_id)?;
         let Some(party) = self.watch_parties.get(&channel_id) else {
             return Ok(None);
         };
-        if party.media.media_id != from_media_id {
+        if party.entry_id != entry_id {
             return Ok(None);
         }
         if party.queue.is_empty() {
@@ -304,18 +339,26 @@ impl ServerState {
             .ok_or_else(|| "there is no watch party in this channel".to_string())?;
         let next = party.queue.remove(0);
         party.play_next(next, revision);
-        Ok(Some(PartyAdvance::Next(WatchPartyChange {
+        Ok(Some(PartyAdvance::Next(Box::new(WatchPartyChange {
             state: party.snapshot(),
             control_targets: self.all_control_txs(),
-        })))
+        }))))
     }
 
     /// End the party in `session_id`'s channel.
     pub fn stop_watch_party(
         &mut self,
         session_id: SessionId,
+        entry_id: u32,
     ) -> Result<(ChannelId, Vec<mpsc::Sender<ControlMessage>>), String> {
         let channel_id = self.party_channel_of(session_id)?;
+        if self
+            .watch_parties
+            .get(&channel_id)
+            .is_none_or(|p| p.entry_id != entry_id)
+        {
+            return Err("Clip changed".into());
+        }
         self.watch_parties
             .remove(&channel_id)
             .ok_or_else(|| "there is no watch party in this channel".to_string())?;
@@ -343,7 +386,12 @@ impl ServerState {
             .collect();
         let channels = &self.channels;
         let mut ended = Vec::new();
-        self.watch_parties.retain(|&cid, _| {
+        self.watch_parties.retain(|&cid, party| {
+            party.viewers.retain(|(id, _)| {
+                self.sessions
+                    .get(id)
+                    .is_some_and(|s| s.peer.channel_id == Some(cid))
+            });
             let keep = occupied.contains(&cid) && channels.iter().any(|c| c.id == cid);
             if !keep {
                 ended.push(cid);
@@ -355,6 +403,50 @@ impl ServerState {
     }
 }
 
+/// Advance clips with known durations even when nobody has a player open.
+pub(crate) async fn tick_parties(state: Arc<RwLock<ServerState>>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
+    loop {
+        tick.tick().await;
+        let changes = {
+            let mut s = state.write().await;
+            let due: Vec<_> = s
+                .watch_parties
+                .iter()
+                .filter(|(_, p)| {
+                    p.playing
+                        && p.duration_ms
+                            .is_some_and(|d| p.position_ms_at(Instant::now()) >= d)
+                })
+                .map(|(&id, p)| (id, p.entry_id))
+                .collect();
+            due.into_iter()
+                .filter_map(|(id, entry)| s.advance_watch_party(id, entry).ok().flatten())
+                .collect::<Vec<_>>()
+        };
+        for change in changes {
+            match change {
+                PartyAdvance::Next(change) => {
+                    broadcast_control(
+                        &change.control_targets,
+                        ControlMessage::WatchPartyUpdated(change.state),
+                    )
+                    .await
+                }
+                PartyAdvance::Ended {
+                    channel_id,
+                    control_targets,
+                } => {
+                    broadcast_control(
+                        &control_targets,
+                        ControlMessage::WatchPartyEnded { channel_id },
+                    )
+                    .await
+                }
+            }
+        }
+    }
+}
 /// Handle one watch-party control message from `session_id` (other messages are ignored).
 pub(crate) async fn handle_watch_party_message(
     msg: &ControlMessage,
@@ -384,10 +476,10 @@ pub(crate) async fn handle_watch_party_message(
             }
             Err(err) => Err(format!("cannot start watch party: {err}")),
         },
-        ControlMessage::WatchPartyControl { action } => state
+        ControlMessage::WatchPartyControl { entry_id, action } => state
             .write()
             .await
-            .control_watch_party(session_id, *action)
+            .control_watch_party(session_id, *entry_id, *action)
             .map(Some),
         ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Add { media_id }) => {
             match store.attachment_meta(media_id.clone()).await {
@@ -399,18 +491,14 @@ pub(crate) async fn handle_watch_party_message(
                 Err(err) => Err(format!("cannot queue that clip: {err}")),
             }
         }
-        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Remove { media_id }) => state
-            .write()
-            .await
-            .unqueue_watch_party(session_id, media_id)
-            .map(Some),
-        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance { from_media_id }) => {
-            let advanced = state
-                .write()
-                .await
-                .advance_watch_party(session_id, from_media_id);
+        ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance { entry_id }) => {
+            let advanced = {
+                let mut s = state.write().await;
+                s.party_channel_of(session_id)
+                    .and_then(|id| s.advance_watch_party(id, *entry_id))
+            };
             match advanced {
-                Ok(Some(PartyAdvance::Next(change))) => Ok(Some(change)),
+                Ok(Some(PartyAdvance::Next(change))) => Ok(Some(*change)),
                 Ok(Some(PartyAdvance::Ended {
                     channel_id,
                     control_targets,
@@ -427,8 +515,11 @@ pub(crate) async fn handle_watch_party_message(
                 Err(message) => Err(message),
             }
         }
-        ControlMessage::StopWatchParty => {
-            let stopped = state.write().await.stop_watch_party(session_id);
+        ControlMessage::WatchPartyQueue(req) => {
+            state.write().await.edit_queue(session_id, req).map(Some)
+        }
+        ControlMessage::StopWatchParty { entry_id } => {
+            let stopped = state.write().await.stop_watch_party(session_id, *entry_id);
             match stopped {
                 Ok((channel_id, targets)) => {
                     info!(session_id, channel_id, "watch party stopped");
@@ -476,10 +567,13 @@ mod tests {
 
     fn party(duration_ms: Option<u64>) -> ActiveWatchParty {
         ActiveWatchParty {
+            entry_id: 1,
+            viewers: vec![],
             channel_id: 1,
             host_session_id: 1,
             host_nickname: "Host".into(),
             media: AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "ab".repeat(16),
                 filename: "clip.webm".into(),
                 mime_type: "video/webm".into(),

@@ -12,6 +12,7 @@ mod draw_game;
 mod draw_word_lists;
 mod files;
 mod media;
+pub mod search;
 mod watch_party;
 
 pub use bot_panel::{
@@ -27,7 +28,7 @@ pub use draw_game::{
     DrawGameRequest, DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo,
     DrawTurnEndReason, DrawTurnScore, MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS,
     MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS,
-    MAX_LASSO_POINTS, MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS,
+    MAX_LASSO_POINTS, MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS, PasteTransform,
 };
 pub use draw_word_lists::{
     DrawWordListDraft, DrawWordListRequest, DrawWordListResponse, DrawWordListSummary,
@@ -37,23 +38,17 @@ pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_fi
 pub use media::{
     ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
     ChunkedUploadInit, ChunkedUploadInitResponse, DEFAULT_TRANSFER_CHUNK_BYTES,
-    DownloadChunkHeader, MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES,
-    normalize_transfer_chunk_bytes,
+    DownloadChunkHeader, MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES, MediaDetails,
+    UPLOAD_CANCELLED, UploadOptions, normalize_transfer_chunk_bytes,
 };
 pub use watch_party::{
     MAX_WATCH_PARTY_QUEUE, WatchPartyAction, WatchPartyQueueItem, WatchPartyQueueRequest,
     WatchPartyState, is_watch_party_mime,
 };
 
-/// Current Mumina wire protocol version (v5: Draw & Guess games).
-pub const PROTOCOL_VERSION: u8 = 5;
-
-/// `ClientAuth::features` bit: the client decodes [`DrawOp::Paste`].
-pub const CLIENT_FEATURE_DRAW_PASTE: u32 = 1;
-
-/// `ClientAuth::features` bit: the client honours the masks of `DrawOp::Paste` (`transparent`
-/// and `lasso`).
-pub const CLIENT_FEATURE_DRAW_PASTE_MASK: u32 = 2;
+/// Current Mumina wire protocol version (v6: unified chunked media, always-on Draw & Guess
+/// paste/lasso, watch-party queue, and music bot song downloads).
+pub const PROTOCOL_VERSION: u8 = 6;
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
@@ -128,20 +123,18 @@ pub enum ProtocolError {
 pub enum StreamKind {
     Control = 0x01,
     Chat = 0x02,
-    MediaUpload = 0x03,
-    MediaDownload = 0x04,
     /// Bidirectional Shared Files library stream (see `FilesFrame`).
     Files = 0x05,
     /// Fetch one server-generated thumbnail for a stored video attachment.
     MediaThumbnail = 0x06,
-    /// Chunked, resumable, deduplicating media upload (additive in protocol v5).
+    /// Chunked, resumable, deduplicating media upload.
     MediaUploadChunked = 0x07,
-    /// Range / chunked media download (additive in protocol v5).
+    /// Range / chunked media download.
     MediaDownloadChunked = 0x08,
     /// One request and response for the server's Draw & Guess word lists.
     DrawWordLists = 0x09,
     /// Bidirectional bot panel stream: bots publish panels, clients send them requests
-    /// (see `BotPanelFrame`; additive in protocol v5).
+    /// (see `BotPanelFrame`).
     BotPanel = 0x0A,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
@@ -161,8 +154,6 @@ impl TryFrom<u8> for StreamKind {
         match value {
             0x01 => Ok(Self::Control),
             0x02 => Ok(Self::Chat),
-            0x03 => Ok(Self::MediaUpload),
-            0x04 => Ok(Self::MediaDownload),
             0x05 => Ok(Self::Files),
             0x06 => Ok(Self::MediaThumbnail),
             0x07 => Ok(Self::MediaUploadChunked),
@@ -626,10 +617,6 @@ pub enum ControlMessage {
         /// This client is an automated bot (`mumina-bot`), not a person.
         #[serde(default)]
         is_bot: bool,
-        /// `CLIENT_FEATURE_*` bits: additive messages this client can decode. Servers only send
-        /// such messages to clients that announced them (older servers ignore the field).
-        #[serde(default)]
-        features: u32,
     },
     AuthOk {
         session_id: SessionId,
@@ -725,12 +712,14 @@ pub enum ControlMessage {
     },
     /// Play / pause / seek the watch party of the sender's current voice channel.
     WatchPartyControl {
+        entry_id: u32,
         action: WatchPartyAction,
     },
     /// End the watch party of the sender's current voice channel for everyone.
-    StopWatchParty,
-    /// Edit the clip queue of the sender's channel party. Only send it when the party state
-    /// says `queue_supported` (older servers drop the connection on unknown messages).
+    StopWatchParty {
+        entry_id: u32,
+    },
+    /// Edit the clip queue of the sender's channel party.
     WatchPartyQueue(WatchPartyQueueRequest),
     /// Server -> all: a party started or changed (position is valid at send time).
     WatchPartyUpdated(WatchPartyState),
@@ -755,6 +744,14 @@ pub enum ControlMessage {
     },
 }
 
+/// Direction and anchor of a bounded history page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryQuery {
+    Before(Option<i64>),
+    After(i64),
+    Around(i64),
+    Search { query: String, before: Option<i64> },
+}
 /// Chat messages exchanged on `StreamKind::Chat`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatFrame {
@@ -773,7 +770,7 @@ pub enum ChatFrame {
     FetchHistory {
         request_id: u64,
         channel_id: ChannelId,
-        before_id: Option<i64>,
+        query: HistoryQuery,
         limit: u16,
     },
     MessageBroadcast(ChatMessageDto),
@@ -812,45 +809,17 @@ pub struct ChatMessageDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentMetaDto {
+    pub details: MediaDetails,
     pub media_id: String,
     pub filename: String,
     pub mime_type: String,
     pub byte_len: u64,
 }
 
-/// Request header sent at the start of `StreamKind::MediaUpload`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MediaUploadRequest {
-    pub channel_id: ChannelId,
-    pub filename: String,
-    pub mime_type: String,
-    pub byte_len: u64,
-    pub content_sha256: [u8; 32],
-}
-
-/// Response written by the server at the end of `StreamKind::MediaUpload`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MediaUploadResponse {
-    Ok(AttachmentMetaDto),
-    Err { reason: String },
-}
-
-/// Attachment ID requested on `StreamKind::MediaDownload` or `StreamKind::MediaThumbnail`.
+/// Attachment ID requested on `StreamKind::MediaThumbnail`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaDownloadRequest {
     pub media_id: String,
-}
-
-/// Response header written by the server before streaming plaintext bytes on `StreamKind::MediaDownload`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MediaDownloadResponse {
-    Ok {
-        meta: AttachmentMetaDto,
-        content_sha256: [u8; 32],
-    },
-    Err {
-        reason: String,
-    },
 }
 
 /// Maximum size of the JPEG payload on a thumbnail stream.
@@ -934,8 +903,6 @@ mod tests {
         for kind in [
             StreamKind::Control,
             StreamKind::Chat,
-            StreamKind::MediaUpload,
-            StreamKind::MediaDownload,
             StreamKind::Files,
             StreamKind::MediaThumbnail,
             StreamKind::MediaUploadChunked,
@@ -976,6 +943,7 @@ mod tests {
             deleted_at_unix_ms: None,
             body: "hello encrypted world".to_string(),
             attachment: Some(AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "0123456789abcdef0123456789abcdef".to_string(),
                 filename: "screenshot.png".to_string(),
                 mime_type: "image/png".to_string(),
@@ -997,7 +965,7 @@ mod tests {
             ChatFrame::FetchHistory {
                 request_id: 99,
                 channel_id: 1,
-                before_id: Some(50),
+                query: HistoryQuery::Before(Some(50)),
                 limit: 30,
             },
             ChatFrame::MessageBroadcast(dto.clone()),
@@ -1025,24 +993,6 @@ mod tests {
             assert_eq!(decoded, frame);
         }
 
-        let up_req = MediaUploadRequest {
-            channel_id: 1,
-            filename: "photo.jpg".to_string(),
-            mime_type: "image/jpeg".to_string(),
-            byte_len: 1024,
-            content_sha256: [0xAB; 32],
-        };
-        let enc_up_req = encode_cbor_frame(&up_req).expect("encode up_req");
-        let dec_up_req: MediaUploadRequest =
-            decode_cbor_payload(&enc_up_req[4..]).expect("decode up_req");
-        assert_eq!(dec_up_req, up_req);
-
-        let up_resp = MediaUploadResponse::Ok(dto.attachment.clone().unwrap());
-        let enc_up_resp = encode_cbor_frame(&up_resp).expect("encode up_resp");
-        let dec_up_resp: MediaUploadResponse =
-            decode_cbor_payload(&enc_up_resp[4..]).expect("decode up_resp");
-        assert_eq!(dec_up_resp, up_resp);
-
         let dl_req = MediaDownloadRequest {
             media_id: "0123456789abcdef0123456789abcdef".to_string(),
         };
@@ -1050,15 +1000,6 @@ mod tests {
         let dec_dl_req: MediaDownloadRequest =
             decode_cbor_payload(&enc_dl_req[4..]).expect("decode dl_req");
         assert_eq!(dec_dl_req, dl_req);
-
-        let dl_resp = MediaDownloadResponse::Ok {
-            meta: dto.attachment.unwrap(),
-            content_sha256: [0xCD; 32],
-        };
-        let enc_dl_resp = encode_cbor_frame(&dl_resp).expect("encode dl_resp");
-        let dec_dl_resp: MediaDownloadResponse =
-            decode_cbor_payload(&enc_dl_resp[4..]).expect("decode dl_resp");
-        assert_eq!(dec_dl_resp, dl_resp);
     }
 
     #[test]
@@ -1170,10 +1111,13 @@ mod tests {
     #[test]
     fn bot_and_watch_party_control_messages_round_trip() {
         let party = WatchPartyState {
+            entry_id: 1,
+            viewers: vec![],
             channel_id: 2,
             host_session_id: 4,
             host_nickname: "PartyBot".to_string(),
             media: AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "0123456789abcdef0123456789abcdef".to_string(),
                 filename: "movie.mp4".to_string(),
                 mime_type: "video/mp4".to_string(),
@@ -1185,7 +1129,9 @@ mod tests {
             revision: 7,
             changed_by: 5,
             queue: vec![WatchPartyQueueItem {
+                entry_id: 2,
                 media: AttachmentMetaDto {
+                    details: Default::default(),
                     media_id: "fedcba9876543210fedcba9876543210".to_string(),
                     filename: "next.webm".to_string(),
                     mime_type: "video/webm".to_string(),
@@ -1194,7 +1140,6 @@ mod tests {
                 added_by: 5,
                 added_by_nickname: "Guest".to_string(),
             }],
-            queue_supported: true,
         };
         let peer = PeerInfo {
             session_id: 4,
@@ -1215,7 +1160,6 @@ mod tests {
                 password: None,
                 signature: vec![9; 64],
                 is_bot: true,
-                features: CLIENT_FEATURE_DRAW_PASTE,
             },
             ControlMessage::AuthOk {
                 session_id: 4,
@@ -1232,21 +1176,19 @@ mod tests {
                 duration_ms: Some(90_000),
             },
             ControlMessage::WatchPartyControl {
+                entry_id: 1,
                 action: WatchPartyAction::Seek { position_ms: 5_000 },
             },
             ControlMessage::WatchPartyControl {
+                entry_id: 1,
                 action: WatchPartyAction::Pause,
             },
-            ControlMessage::StopWatchParty,
+            ControlMessage::StopWatchParty { entry_id: 1 },
             ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Add {
                 media_id: party.media.media_id.clone(),
             }),
-            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Remove {
-                media_id: party.media.media_id.clone(),
-            }),
-            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance {
-                from_media_id: party.media.media_id.clone(),
-            }),
+            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Remove { entry_id: 2 }),
+            ControlMessage::WatchPartyQueue(WatchPartyQueueRequest::Advance { entry_id: 1 }),
             ControlMessage::WatchPartyUpdated(party),
             ControlMessage::WatchPartyEnded { channel_id: 2 },
         ];
@@ -1295,8 +1237,6 @@ mod tests {
                 used: false,
             }],
             custom_words_left: 5,
-            paste_enabled: true,
-            paste_mask_enabled: true,
             saveable_words: vec!["rocket".to_string()],
         };
         let msgs = [
@@ -1304,6 +1244,7 @@ mod tests {
             ControlMessage::DrawGame(DrawGameRequest::Draw {
                 ops: vec![
                     DrawOp::Paste {
+                        transform: Default::default(),
                         x: 1,
                         y: 2,
                         width: 30,

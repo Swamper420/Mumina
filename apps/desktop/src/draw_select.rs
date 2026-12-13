@@ -78,6 +78,7 @@ impl Selection {
 /// A pasted copy waiting to be dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Floating {
+    pub transform: mumina_protocol::PasteTransform,
     /// The copied area and how it pastes.
     pub src: Selection,
     /// Top-left of the copy, in canvas pixels.
@@ -89,7 +90,8 @@ pub struct Floating {
 
 impl Floating {
     fn contains(&self, x: f64, y: f64) -> bool {
-        let (w, h) = (f64::from(self.src.rect.w), f64::from(self.src.rect.h));
+        let (w, h) = self.transform.size(self.src.rect.w, self.src.rect.h);
+        let (w, h) = (f64::from(w), f64::from(h));
         (self.x..self.x + w).contains(&x) && (self.y..self.y + h).contains(&y)
     }
 
@@ -106,6 +108,7 @@ impl Floating {
         // Clamped to the canvas in `clamp`.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         DrawOp::Paste {
+            transform: self.transform,
             x: r.x,
             y: r.y,
             width: r.w,
@@ -225,17 +228,14 @@ impl SelectTool {
         self.selection.is_some()
     }
 
-    /// Float a copy of the clipboard next to its source; drops an earlier copy first. With
-    /// `masks` (every player supports paste masks) the copy leaves out its white background,
-    /// else it pastes the whole rectangle.
-    pub fn paste(&mut self, masks: bool) -> Option<DrawOp> {
+    /// Float a copy of the clipboard next to its source; drops an earlier copy first. The copy
+    /// leaves out its white background.
+    pub fn paste(&mut self) -> Option<DrawOp> {
         let mut src = self.clipboard.clone()?;
-        src.mask.transparent = masks;
-        if !masks {
-            src.mask.lasso.clear();
-        }
+        src.mask.transparent = true;
         let dropped = self.commit();
         let mut f = Floating {
+            transform: Default::default(),
             x: f64::from(src.rect.x) + PASTE_OFFSET,
             y: f64::from(src.rect.y) + PASTE_OFFSET,
             src,
@@ -247,14 +247,46 @@ impl SelectTool {
         dropped
     }
 
-    /// A player who cannot draw paste masks joined: the floating copy pastes its whole
-    /// rectangle.
-    pub fn forbid_mask(&mut self) {
-        if let Some(f) = self.floating.as_mut() {
-            f.src.mask = PasteMask::default();
+    /// Lift a selection without changing the shared canvas until commit.
+    pub fn transform(&mut self, action: i32) {
+        if self.floating.is_none()
+            && let Some(src) = self.selection.take()
+        {
+            self.floating = Some(Floating {
+                x: f64::from(src.rect.x),
+                y: f64::from(src.rect.y),
+                src,
+                grab: None,
+                transform: mumina_protocol::PasteTransform {
+                    cut: true,
+                    ..Default::default()
+                },
+            });
+        }
+        let Some(f) = &mut self.floating else { return };
+        let t = &mut f.transform;
+        match action {
+            0 => t.cut = true,
+            1 => {
+                t.quarter_turns = (t.quarter_turns + 1) % 4;
+                std::mem::swap(&mut t.width, &mut t.height);
+            }
+            2 => t.flip = !t.flip,
+            3 | 4 => {
+                let (w, h) = t.size(f.src.rect.w, f.src.rect.h);
+                let resize = |n: u16| {
+                    if action == 3 {
+                        n.saturating_sub(n.div_ceil(5)).max(1)
+                    } else {
+                        n + n.div_ceil(4)
+                    }
+                };
+                t.width = resize(w).min(mumina_protocol::DRAW_CANVAS_WIDTH);
+                t.height = resize(h).min(mumina_protocol::DRAW_CANVAS_HEIGHT);
+            }
+            _ => {}
         }
     }
-
     /// Drop the floating copy where it is.
     pub fn commit(&mut self) -> Option<DrawOp> {
         self.floating.take().and_then(|f| f.op())
@@ -370,7 +402,7 @@ mod tests {
         };
         assert_eq!(t.selection.as_ref().map(|s| s.rect), Some(rect));
         assert!(t.copy());
-        assert_eq!(t.paste(true), None);
+        assert_eq!(t.paste(), None);
         let f = t.floating.clone().expect("floating copy");
         assert_eq!((f.x, f.y), (46.0, 36.0));
         // Drag the copy by its middle.
@@ -381,6 +413,7 @@ mod tests {
         assert_eq!(
             t.down(5.0, 5.0, false),
             Some(DrawOp::Paste {
+                transform: Default::default(),
                 x: 30,
                 y: 20,
                 width: 51,
@@ -402,15 +435,14 @@ mod tests {
         t.up(6.0, 6.0, no_magic);
         assert_eq!(t.selection, None);
         assert!(!t.copy());
-        assert_eq!(t.paste(true), None, "nothing copied yet");
+        assert_eq!(t.paste(), None, "nothing copied yet");
 
         t.down(1_150.0, 880.0, false);
         t.up(1_200.0, 900.0, no_magic);
         assert!(t.copy());
-        t.paste(true);
-        t.forbid_mask();
+        t.paste();
         let f = t.floating.clone().expect("floating");
-        assert!(!f.src.mask.transparent, "an older client joined");
+        assert!(f.src.mask.transparent);
         assert_eq!((f.x, f.y), (1_166.0, 896.0));
         t.down(1_170.0, 897.0, false);
         t.moved(5_000.0, 5_000.0);
@@ -454,10 +486,11 @@ mod tests {
             }
         );
         assert!(t.copy());
-        t.paste(true);
+        t.paste();
         assert_eq!(
             t.commit(),
             Some(DrawOp::Paste {
+                transform: Default::default(),
                 x: 30,
                 y: 40,
                 width: 20,
@@ -468,10 +501,6 @@ mod tests {
                 lasso: asked.clone(),
             })
         );
-        // Without paste masks the copy falls back to the whole rectangle.
-        t.paste(false);
-        let f = t.floating.clone().expect("floating");
-        assert_eq!(f.src.mask, PasteMask::default());
 
         // A loop around nothing drawn selects nothing; so does a scribble.
         t.cancel();

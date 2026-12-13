@@ -55,7 +55,7 @@ impl ServerStore {
         let meta = self.attachment_meta(media_id.clone()).await?;
         if meta.byte_len == 0
             || meta.byte_len > MAX_SOURCE_BYTES
-            || !meta.mime_type.to_ascii_lowercase().starts_with("video/")
+            || !(meta.mime_type.starts_with("video/") || meta.mime_type.starts_with("image/"))
         {
             return Ok(None);
         }
@@ -120,7 +120,7 @@ async fn generate(store: &ServerStore, media_id: String) -> Result<Option<Bytes>
             "-protocol_whitelist",
             "file",
             "-format_whitelist",
-            "mov,matroska,avi,flv,mpegts,mpeg,ogg,yuv4mpegpipe",
+            "mov,matroska,avi,flv,mpegts,mpeg,ogg,yuv4mpegpipe,png_pipe,jpeg_pipe,webp_pipe,gif",
             "-i",
             "/proc/self/fd/0",
             "-map",

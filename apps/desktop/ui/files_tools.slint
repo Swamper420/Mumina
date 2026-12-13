@@ -1,0 +1,131 @@
+import { Theme } from "theme.slint";
+import { FilesState } from "files_state.slint";
+import { AeroButton, ListView, TipArea } from "widgets.slint";
+
+export component Transfers inherits Rectangle {
+    background: Theme.glass-sidebar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    height: min(154px, FilesState.transfers.length * 46px + 8px);
+    ListView {
+        for job in FilesState.transfers: HorizontalLayout {
+            height: 46px;
+            padding: 5px;
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: job.label;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    overflow: elide;
+                }
+                Text {
+                    text: job.detail;
+                    color: job.failed ? Theme.text-danger : Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                }
+                Rectangle {
+                    height: 3px;
+                    background: Theme.panel;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * job.progress;
+                        background: job.failed ? Theme.text-danger : Theme.text-accent;
+                    }
+                }
+            }
+            if job.active: AeroButton {
+                text: job.paused ? "Resume" : "Pause";
+                clicked => { FilesState.transfer-command(job.key, "pause"); }
+            }
+            if job.active || job.waiting: AeroButton {
+                text: "Cancel";
+                clicked => { FilesState.transfer-command(job.key, "cancel"); }
+            }
+            if job.failed: AeroButton {
+                text: "Retry";
+                tip: job.detail;
+                clicked => { FilesState.transfer-command(job.key, "retry"); }
+            }
+            if job.openable: AeroButton {
+                text: "Open";
+                tip: job.detail;
+                clicked => { FilesState.transfer-command(job.key, "open"); }
+            }
+            if job.saved: AeroButton {
+                text: "Show in folder";
+                clicked => { FilesState.transfer-command(job.key, "folder"); }
+            }
+        }
+    }
+}
+
+export component FileMenu inherits Rectangle {
+    TouchArea { pointer-event(e) => { if e.kind == PointerEventKind.down { FilesState.menu = false; } } }
+    Rectangle {
+        width: 184px;
+        height: choices.preferred-height;
+        x: clamp(FilesState.menu-x - root.absolute-position.x, 0px, root.width - self.width);
+        y: clamp(FilesState.menu-y - root.absolute-position.y, 0px, root.height - self.height);
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border-dark;
+        choices := VerticalLayout {
+            padding: 5px;
+            spacing: 3px;
+            if FilesState.selection-count == 1 && FilesState.sel.kind <= 3: AeroButton {
+                text: "Preview";
+                clicked => { FilesState.menu = false; FilesState.open(FilesState.selected-id); }
+            }
+            AeroButton {
+                text: "Download selected";
+                clicked => { FilesState.menu = false; FilesState.save-selection(); }
+            }
+            if FilesState.selection-count == 1: AeroButton {
+                text: "Copy filename";
+                clicked => { FilesState.menu = false; FilesState.copy-text(FilesState.sel.name); }
+            }
+            if FilesState.selection-count == 1 && FilesState.sel.in-chat: AeroButton {
+                text: "Go to message";
+                clicked => { FilesState.menu = false; FilesState.go-to-message(FilesState.selected-id); }
+            }
+            if FilesState.selection-count == 1 && FilesState.removable: AeroButton {
+                text: "Rename";
+                clicked => { FilesState.menu = false; FilesState.rename-start(); }
+            }
+            if FilesState.removable: AeroButton {
+                text: "Remove from library";
+                clicked => { FilesState.menu = false; FilesState.remove-ask(); }
+            }
+        }
+    }
+}
+
+export component Grip inherits TouchArea {
+    in-out property <int> value;
+    in property <int> low;
+    in property <int> high;
+    in property <bool> reverse;
+    property <length> origin;
+    property <int> start;
+    width: 6px;
+    mouse-cursor: col-resize;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            root.origin = self.absolute-position.x + self.mouse-x;
+            root.start = self.value;
+        }
+        if e.kind == PointerEventKind.up { FilesState.preferences(); }
+    }
+    moved => {
+        if self.pressed {
+            root.value = clamp(root.start + round((self.absolute-position.x + self.mouse-x - root.origin) / 1px) * (root.reverse ? -1 : 1), root.low, root.high);
+        }
+    }
+    Rectangle {
+        width: 1px;
+        background: root.has-hover ? Theme.text-accent : Theme.border-subtle;
+    }
+}

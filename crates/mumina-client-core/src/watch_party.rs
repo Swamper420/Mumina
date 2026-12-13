@@ -54,6 +54,8 @@ impl LiveWatchParty {
     #[must_use]
     pub fn to_view(&self) -> WatchPartyView {
         WatchPartyView {
+            entry_id: self.state.entry_id,
+            viewers: self.state.viewers.clone(),
             channel_id: self.state.channel_id,
             host_session_id: self.state.host_session_id,
             host_nickname: self.state.host_nickname.clone(),
@@ -64,7 +66,6 @@ impl LiveWatchParty {
             revision: self.state.revision,
             changed_by: self.state.changed_by,
             queue: self.state.queue.clone(),
-            queue_supported: self.state.queue_supported,
         }
     }
 }
@@ -72,6 +73,8 @@ impl LiveWatchParty {
 /// Watch party DTO for the UI (position valid when the snapshot was built).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchPartyView {
+    pub entry_id: u32,
+    pub viewers: Vec<(SessionId, bool)>,
     pub channel_id: ChannelId,
     pub host_session_id: SessionId,
     pub host_nickname: String,
@@ -83,8 +86,6 @@ pub struct WatchPartyView {
     pub changed_by: SessionId,
     /// Clips that play next, in order.
     pub queue: Vec<WatchPartyQueueItem>,
-    /// The server takes `WatchPartyQueue` requests (queueing, skipping, auto-advance).
-    pub queue_supported: bool,
 }
 
 /// Running parties by channel, shared between the session reader and its consumers.
@@ -215,10 +216,13 @@ mod tests {
 
     fn party(revision: u32, playing: bool, position_ms: u64) -> WatchPartyState {
         WatchPartyState {
+            entry_id: 1,
+            viewers: vec![],
             channel_id: 1,
             host_session_id: 1,
             host_nickname: "Host".into(),
             media: AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "cd".repeat(16),
                 filename: "a.mp4".into(),
                 mime_type: "video/mp4".into(),
@@ -230,7 +234,6 @@ mod tests {
             revision,
             changed_by: 1,
             queue: Vec::new(),
-            queue_supported: true,
         }
     }
 

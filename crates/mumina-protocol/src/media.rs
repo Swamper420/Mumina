@@ -1,8 +1,5 @@
 //! Chunked, resumable, deduplicating media uploads (`StreamKind::MediaUploadChunked`) and
 //! ranged / chunked media downloads (`StreamKind::MediaDownloadChunked`).
-//!
-//! Both streams are additive within protocol v5: older servers close unknown streams, allowing
-//! newer clients to fall back to the legacy `MediaUpload` / `MediaDownload` streams.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,9 +28,23 @@ pub const fn normalize_transfer_chunk_bytes(requested: u32) -> u32 {
     (clamped / MIN_TRANSFER_CHUNK_BYTES) * MIN_TRANSFER_CHUNK_BYTES
 }
 
+/// QUIC application reset code for deliberate cancellation (discard staging).
+pub const UPLOAD_CANCELLED: u32 = 0x6a;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaDetails {
+    pub modified_ms: Option<i64>,
+    pub dimensions: Option<(u32, u32)>,
+    pub duration_ms: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadOptions {
+    pub library: bool,
+    pub details: MediaDetails,
+}
 /// First frame sent by the client on `StreamKind::MediaUploadChunked`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkedUploadInit {
+    pub options: UploadOptions,
     pub channel_id: ChannelId,
     pub filename: String,
     pub mime_type: String,
@@ -150,6 +161,7 @@ mod tests {
     #[test]
     fn chunked_media_frames_round_trip() {
         let meta = AttachmentMetaDto {
+            details: Default::default(),
             media_id: "ab".repeat(16),
             filename: "movie.mkv".into(),
             mime_type: "video/x-matroska".into(),
@@ -157,6 +169,7 @@ mod tests {
         };
 
         let init = ChunkedUploadInit {
+            options: Default::default(),
             channel_id: 1,
             filename: meta.filename.clone(),
             mime_type: meta.mime_type.clone(),

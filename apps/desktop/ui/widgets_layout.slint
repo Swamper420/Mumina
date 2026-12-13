@@ -24,24 +24,24 @@ component ScrollBar inherits Rectangle {
     }
     ta := TouchArea {
         property <length> press-y;
-        property <length> press-value;
+        property <float> press-ratio;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.press-y = self.mouse-y;
-                self.press-value = -root.value;
+                self.press-ratio = root.maximum <= 0px ? 0.0 : clamp(-root.value / root.maximum, 0.0, 1.0);
                 if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
                     // Page jump towards the click.
-                    let target = (self.mouse-y - root.thumb-h / 2) / max(1px, root.track - root.thumb-h) * root.maximum;
-                    root.value = -clamp(target, 0px, root.maximum);
-                    self.press-value = -root.value;
+                    let ratio = clamp((self.mouse-y - root.thumb-h / 2) / max(1px, root.track - root.thumb-h), 0.0, 1.0);
+                    root.value = -ratio * root.maximum;
+                    self.press-ratio = ratio;
                     root.scrolled();
                 }
             }
         }
         moved => {
             if self.pressed && root.maximum > 0px {
-                let delta = (self.mouse-y - self.press-y) * root.maximum / max(1px, root.track - root.thumb-h);
-                root.value = -clamp(self.press-value + delta, 0px, root.maximum);
+                let ratio = clamp(self.press-ratio + (self.mouse-y - self.press-y) / max(1px, root.track - root.thumb-h), 0.0, 1.0);
+                root.value = -ratio * root.maximum;
                 root.scrolled();
             }
         }
@@ -56,6 +56,8 @@ export component ScrollView inherits Rectangle {
     in-out property <length> content-x <=> fl.content-x;
     in-out property <length> content-y <=> fl.content-y;
     out property <bool> at-bottom: fl.content-y <= -(fl.content-height - fl.height) + 24px;
+    // Direction of the most recent scroll (>0 up, <0 down, 0 scrollbar drag/flick).
+    out property <length> last-scroll-delta;
     callback scrolled();
 
     public function scroll-to-bottom() {
@@ -65,10 +67,20 @@ export component ScrollView inherits Rectangle {
         fl.content-y = 0px;
     }
 
-    // Set by `ListView`: a virtualized list's content element does not move with `content-y`.
-    in property <bool> virtualized;
     // Logical pixels per wheel line (winit reports 60 px per line).
     in property <float> wheel-speed: 1.5;
+
+    // Keep content-y within bounds whenever content or viewport shrinks (e.g. channel switch,
+    // collapsing an image, or narrowing a search filter).
+    property <length> max-scroll-watch: max(0px, fl.content-height - fl.height);
+    changed max-scroll-watch => {
+        if fl.content-y < -self.max-scroll-watch {
+            fl.content-y = -self.max-scroll-watch;
+        }
+        if fl.content-y > 0px {
+            fl.content-y = 0px;
+        }
+    }
 
     horizontal-stretch: 1;
     vertical-stretch: 1;
@@ -82,14 +94,16 @@ export component ScrollView inherits Rectangle {
         height: parent.height;
         interactive: false;
         flicked => {
+            root.last-scroll-delta = 0px;
             root.scrolled();
         }
-        // Wheel catcher under the content, pinned to the visible area. Slint's Flickable eases
-        // every wheel tick over 180 ms, which makes fast scrolling through long chats feel capped;
-        // this moves the viewport immediately instead. Rows ignore wheel events, so they land here.
+        // Wheel catcher under the content, always pinned to the visible area (`-fl.content-y`
+        // cancels Flickable's viewport offset in both ScrollView and ListView). Slint's Flickable
+        // eases every wheel tick over 180 ms, which makes fast scrolling feel capped; this moves
+        // the viewport immediately instead. Rows ignore wheel events, so they land here.
         TouchArea {
             x: 0;
-            y: root.virtualized ? 0px : -fl.content-y;
+            y: -fl.content-y;
             width: fl.width;
             height: fl.height;
             scroll-event(e) => {
@@ -98,6 +112,7 @@ export component ScrollView inherits Rectangle {
                     return reject;
                 }
                 fl.content-y = clamp(fl.content-y + e.delta-y * root.wheel-speed, -max-y, 0px);
+                root.last-scroll-delta = e.delta-y;
                 root.scrolled();
                 accept
             }
@@ -113,6 +128,7 @@ export component ScrollView inherits Rectangle {
         maximum: fl.content-height - fl.height;
         page-size: fl.height;
         scrolled => {
+            root.last-scroll-delta = 0px;
             root.scrolled();
         }
     }
@@ -121,7 +137,6 @@ export component ScrollView inherits Rectangle {
 /// Virtualized list: Slint instantiates only the visible rows of a `for` placed directly inside
 /// a component named `ListView` that exposes these geometry properties.
 export component ListView inherits ScrollView {
-    virtualized: true;
     @children
 }
 

@@ -1,12 +1,7 @@
 //! Shared Files library: the server-wide list of files people share, carried on
 //! `StreamKind::Files`.
 //!
-//! A *library file* is uploaded with the ordinary `StreamKind::MediaUpload` stream and then
-//! published with `FilesFrame::AddToLibrary`. A *chat file* is an attachment of a live chat
-//! message. Both are listed. Every file belongs to a channel, which acts as its folder.
-//!
-//! This is additive and keeps protocol v5: older clients never open `StreamKind::Files`, and an
-//! older server drops the stream, which newer clients report as "server does not support Files".
+//! Uploads can publish directly. Existing chat attachments can also be added to the library. Both are listed. Every file belongs to a channel, which acts as its folder.
 
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +86,7 @@ mod tests {
     fn sample() -> SharedFileDto {
         SharedFileDto {
             meta: AttachmentMetaDto {
+                details: Default::default(),
                 media_id: "ab".repeat(16),
                 filename: "song.flac".into(),
                 mime_type: "audio/flac".into(),

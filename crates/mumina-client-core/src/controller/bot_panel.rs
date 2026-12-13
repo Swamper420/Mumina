@@ -164,10 +164,7 @@ impl ClientController {
                 .session
                 .upgrade()
                 .is_some_and(|s| Arc::ptr_eq(&s, session));
-            // Keep a working stream, and remember a server without panel support.
-            let usable =
-                handle.panels.is_open() || handle.panels.status() == BotPanelsStatus::Unsupported;
-            if same_session && usable {
+            if same_session && handle.panels.is_open() {
                 return Ok(Arc::clone(&handle.panels));
             }
         }

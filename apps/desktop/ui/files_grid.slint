@@ -1,6 +1,7 @@
 // Files window content: thumbnail grid and detail list. Both are virtualized, and a tile asks
 // for its thumbnail only once it exists, so only visible previews are downloaded.
 
+import { Grip } from "files_tools.slint";
 import { Theme } from "theme.slint";
 import { ListView, TipArea } from "widgets.slint";
 import { FilesState, FileTile } from "files_state.slint";
@@ -43,7 +44,7 @@ component Badges inherits HorizontalLayout {
 
 component Tile inherits Rectangle {
     in property <FileTile> data;
-    property <bool> selected: FilesState.selected-id == root.data.id;
+    property <bool> selected: root.data.selected;
     // Rows are recycled while scrolling: ask again whenever the tile shows another file.
     property <string> file-id: root.data.id;
 
@@ -59,8 +60,8 @@ component Tile inherits Rectangle {
         root.want();
     }
 
-    width: 148px;
-    height: 160px;
+    width: FilesState.tile-size * 1px;
+    height: FilesState.tile-size * 1px + 12px;
     border-radius: 3px;
     border-width: 1px;
     border-color: root.selected ? Theme.row-selected-border : ta.has-hover ? Theme.row-hover-border : transparent;
@@ -69,8 +70,17 @@ component Tile inherits Rectangle {
     ta := TipArea {
         tip: root.data.name + "\n" + root.data.type-label + " · " + root.data.size + " · " + root.data.uploader + "\n#" + root.data.channel + " · " + root.data.date;
         mouse-cursor: pointer;
-        clicked => {
-            FilesState.select(root.data.id);
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                FilesState.focus-request += 1;
+                FilesState.choose(root.data.id, e.modifiers.control, e.modifiers.shift);
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                FilesState.menu-x = self.absolute-position.x + self.mouse-x;
+                FilesState.menu-y = self.absolute-position.y + self.mouse-y;
+                if !root.selected { FilesState.choose(root.data.id, false, false); }
+                FilesState.menu = true;
+            }
         }
         double-clicked => {
             FilesState.open(root.data.id);
@@ -80,7 +90,7 @@ component Tile inherits Rectangle {
             padding: 5px;
             spacing: 4px;
             Rectangle {
-                height: 104px;
+                height: FilesState.tile-size * 1px - 44px;
                 border-radius: 2px;
                 background: #00000070;
                 border-width: 1px;
@@ -114,6 +124,15 @@ component Tile inherits Rectangle {
                         colorize: #ffffff;
                     }
                 }
+                if root.data.duration != "" && (root.data.kind == 2 || root.data.kind == 3): Rectangle {
+                    x: 4px;
+                    y: parent.height - 22px;
+                    width: time.preferred-width + 8px;
+                    height: 18px;
+                    background: #000000cc;
+                    border-radius: 2px;
+                    time := Text { text: root.data.duration; color: #ffffff; font-size: Theme.font-size-small; }
+                }
                 Badges {
                     x: 4px;
                     y: 4px;
@@ -141,16 +160,36 @@ component Tile inherits Rectangle {
 /// Thumbnail grid. Reports how many columns fit, so the rows can be rebuilt in Rust.
 export component FileGrid inherits Rectangle {
     // Tile width + spacing; the list reserves room for its scrollbar.
-    property <int> cols: max(1, floor((root.width - 30px) / 152px));
+    property <int> cols: max(1, floor((root.width - 30px) / (FilesState.tile-size * 1px + 4px)));
     init => {
         FilesState.columns-changed(root.cols);
     }
     changed cols => {
         FilesState.columns-changed(root.cols);
     }
-    ListView {
+    property <int> cursor: FilesState.cursor;
+    changed cursor => {
+        if root.cursor >= 0 {
+            let row-height = FilesState.tile-size * 1px + 20px;
+            let top = floor(root.cursor / root.cols) * row-height;
+            grid.content-y = min(0px, clamp(grid.content-y, -top, grid.visible-height - top - row-height));
+        }
+    }
+    TouchArea {
+        scroll-event(e) => {
+            if !e.modifiers.control || e.delta-y == 0 { return reject; }
+            FilesState.tile-size = clamp(FilesState.tile-size + (e.delta-y > 0 ? 16 : -16), 100, 244);
+            FilesState.preferences();
+            accept
+        }
+    }
+    property <int> first-row: max(0, floor(-grid.content-y / (FilesState.tile-size * 1px + 20px)));
+    property <int> visible-rows: ceil(grid.visible-height / (FilesState.tile-size * 1px + 20px)) + 1;
+    changed first-row => { FilesState.viewport(root.first-row, root.visible-rows); }
+    changed visible-rows => { FilesState.viewport(root.first-row, root.visible-rows); }
+    grid := ListView {
         for row in FilesState.rows: HorizontalLayout {
-            height: 168px;
+            height: FilesState.tile-size * 1px + 20px;
             padding-left: 8px;
             padding-top: 6px;
             spacing: 4px;
@@ -170,16 +209,26 @@ component Cell inherits Text {
 }
 
 component ListRow inherits Rectangle {
+    in property <length> available;
     in property <FileTile> data;
-    property <bool> selected: FilesState.selected-id == root.data.id;
+    property <bool> selected: root.data.selected;
     height: 26px;
     background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
     border-width: root.selected ? 1px : 0px;
     border-color: Theme.row-selected-border;
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => {
-            FilesState.select(root.data.id);
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                FilesState.focus-request += 1;
+                FilesState.choose(root.data.id, e.modifiers.control, e.modifiers.shift);
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                FilesState.menu-x = self.absolute-position.x + self.mouse-x;
+                FilesState.menu-y = self.absolute-position.y + self.mouse-y;
+                if !root.selected { FilesState.choose(root.data.id, false, false); }
+                FilesState.menu = true;
+            }
         }
         double-clicked => {
             FilesState.open(root.data.id);
@@ -203,7 +252,7 @@ component ListRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
-                min-width: 120px;
+                min-width: 54px;
             }
             VerticalLayout {
                 alignment: center;
@@ -212,26 +261,32 @@ component ListRow inherits Rectangle {
                     data: root.data;
                 }
             }
-            Cell {
+            if root.available > 650px: Cell {
                 text: root.data.type-label;
                 width: 80px;
             }
+            Rectangle { width: 6px; }
             Cell {
                 text: root.data.size;
-                width: 70px;
+                width: FilesState.size-width * 1px;
                 horizontal-alignment: right;
             }
-            Cell {
+            if root.available > 540px: Rectangle { width: 6px; }
+            if root.available > 540px: Cell {
                 text: root.data.uploader;
-                width: 110px;
+                width: FilesState.author-width * 1px;
             }
-            Cell {
+            if root.available > 770px: Cell {
                 text: "#" + root.data.channel;
                 width: 100px;
             }
-            Cell {
+            if root.available > 860px: Cell { text: root.data.duration; width: 66px; }
+            if root.available > 980px: Cell { text: root.data.resolution; width: 94px; }
+            if root.available > 1100px: Cell { text: root.data.modified; width: 110px; }
+            if root.available > 385px: Rectangle { width: 6px; }
+            if root.available > 385px: Cell {
                 text: root.data.date;
-                width: 110px;
+                width: FilesState.date-width * 1px;
             }
         }
     }
@@ -266,6 +321,8 @@ component SortHeader inherits Rectangle {
 
 /// Detail list with one row per file.
 export component FileList inherits VerticalLayout {
+    // All rows and the header must hide the same columns, even with a scrollbar.
+    property <length> available: root.width - max(0px, (FilesState.size-width + FilesState.author-width + FilesState.date-width - 280) * 1px);
     Rectangle {
         height: 22px;
         background: Theme.section-header;
@@ -285,42 +342,74 @@ export component FileList inherits VerticalLayout {
                 active-asc: FilesState.sort-index == 2;
                 active-desc: FilesState.sort-index == 3;
                 horizontal-stretch: 1;
-                min-width: 120px;
+                min-width: 54px;
             }
             Rectangle {
                 width: 26px;
             }
-            Cell {
+            if root.available > 650px: Cell {
                 text: "Type";
                 width: 80px;
             }
+            Grip { value <=> FilesState.size-width; low: 58; high: 160; reverse: true; }
             SortHeader {
                 label: "Size";
                 column: 1;
                 align-right: true;
                 active-desc: FilesState.sort-index == 4;
                 active-asc: FilesState.sort-index == 5;
-                width: 70px;
+                width: FilesState.size-width * 1px;
             }
-            Cell {
+            if root.available > 540px: Grip { value <=> FilesState.author-width; low: 60; high: 200; reverse: true; }
+            if root.available > 540px: Cell {
                 text: "Uploaded by";
-                width: 110px;
+                width: FilesState.author-width * 1px;
             }
-            Cell {
+            if root.available > 770px: Cell {
                 text: "Folder";
                 width: 100px;
             }
-            SortHeader {
+            if root.available > 860px: SortHeader {
+                label: "Duration";
+                column: 5;
+                active-desc: FilesState.sort-index == 10;
+                active-asc: FilesState.sort-index == 11;
+                width: 66px;
+            }
+            if root.available > 980px: SortHeader {
+                label: "Resolution";
+                column: 4;
+                active-desc: FilesState.sort-index == 8;
+                active-asc: FilesState.sort-index == 9;
+                width: 94px;
+            }
+            if root.available > 1100px: SortHeader {
+                label: "Modified";
+                column: 3;
+                active-desc: FilesState.sort-index == 6;
+                active-asc: FilesState.sort-index == 7;
+                width: 110px;
+            }
+            if root.available > 385px: Grip { value <=> FilesState.date-width; low: 80; high: 190; reverse: true; }
+            if root.available > 385px: SortHeader {
                 label: "Added";
                 column: 2;
                 active-desc: FilesState.sort-index == 0;
                 active-asc: FilesState.sort-index == 1;
-                width: 110px;
+                width: FilesState.date-width * 1px;
             }
         }
     }
-    ListView {
+    property <int> cursor: FilesState.cursor;
+    changed cursor => {
+        if root.cursor >= 0 {
+            let top = root.cursor * 26px;
+            list.content-y = min(0px, clamp(list.content-y, -top, list.visible-height - top - 26px));
+        }
+    }
+    list := ListView {
         for tile in FilesState.list: ListRow {
+            available: root.available;
             data: tile;
         }
     }

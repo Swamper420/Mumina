@@ -2,7 +2,7 @@
 // choice, turn reveal, game over, no game).
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Muted, ScrollView, TipArea } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Gloss, Muted, ScrollView, TipArea } from "widgets.slint";
 import { DrawState } from "draw_state.slint";
 
 /// Black outer and white inner outline (visible on any drawing) around its parent.
@@ -167,6 +167,7 @@ export component Overlay inherits Rectangle {
         drop-shadow-blur: 24px;
         drop-shadow-offset-y: 6px;
         drop-shadow-color: #000000d0;
+        clip: true;
         Rectangle {
             x: 1px;
             y: 1px;
@@ -218,31 +219,65 @@ component ListRow inherits Rectangle {
 }
 
 export component ChoosingOverlay inherits Overlay {
-    card-width: 520px;
+    card-width: 440px;
     OverlayTitle {
         text: DrawState.is-drawer ? "Choose a word to draw" : DrawState.drawer-name + " is choosing a word...";
     }
-    if DrawState.is-drawer: HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
+    if DrawState.is-drawer: VerticalLayout {
+        spacing: 6px;
         padding-top: 6px;
         for w[i] in DrawState.choices: Rectangle {
-            height: 34px;
-            width: choice-text.preferred-width + 32px;
+            height: 36px;
             border-radius: 3px;
             border-width: 1px;
             border-color: choice-ta.has-hover ? Theme.border-accent : Theme.border-dark;
             background: choice-ta.pressed ? Theme.btn-active : choice-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
-            choice-text := Text {
-                text: w;
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Gloss {
+                tone: choice-ta.pressed ? #00000060 : Theme.gloss;
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: #ffffff28;
+                        background: #00000048;
+                        Text {
+                            text: i + 1;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 11px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: w.word;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if w.count != "": Text {
+                    text: w.count;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
             }
             choice-ta := TipArea {
-                tip: "Press " + (i + 1) + " to pick";
+                tip: w.word + " — press " + (i + 1) + " to pick";
                 mouse-cursor: pointer;
                 clicked => {
                     DrawState.choose-word(i);
@@ -253,27 +288,41 @@ export component ChoosingOverlay inherits Overlay {
     OverlaySub {
         text: DrawState.round-text + (DrawState.timer != "" ? " · " + DrawState.timer + " s" : "") + (DrawState.is-drawer ? " until one is picked for you" : "");
     }
+    if DrawState.timer != "": Rectangle {
+        height: 3px;
+        border-radius: 1.5px;
+        background: #ffffff14;
+        Rectangle {
+            x: 0;
+            height: parent.height;
+            width: parent.width * clamp(DrawState.timer-fraction, 0, 1);
+            border-radius: 1.5px;
+            background: #5ca4dc;
+        }
+    }
 }
 
 export component RevealOverlay inherits Overlay {
+    card-width: 420px;
     light: true;
     OverlaySub {
         text: DrawState.reveal-reason;
     }
-    HorizontalLayout {
-        alignment: center;
-        spacing: 6px;
+    VerticalLayout {
+        spacing: 2px;
         Text {
             text: "The word was";
-            color: Theme.text;
-            font-size: 17px;
-            font-weight: 700;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            horizontal-alignment: center;
         }
         Text {
             text: DrawState.reveal-word;
             color: #8ad1ff;
-            font-size: 17px;
+            font-size: 20px;
             font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
         }
     }
     VerticalLayout {
@@ -293,6 +342,31 @@ export component RevealOverlay inherits Overlay {
                 font-weight: s.points > 0 ? 700 : 400;
                 vertical-alignment: center;
             }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 6px;
+        AeroButton {
+            compact: true;
+            icon: DrawState.screenshot-saved ? @image-url("icons/check.svg") : @image-url("icons/image.svg");
+            text: DrawState.screenshot-saved ? "Saved!" : "Save Picture";
+            tip: DrawState.screenshot-saved ? "Saved to " + DrawState.screenshot-path : "Save the canvas with the word as a PNG for sharing";
+            clicked => {
+                DrawState.save-screenshot();
+            }
+        }
+    }
+    if DrawState.timer != "": Rectangle {
+        height: 3px;
+        border-radius: 1.5px;
+        background: #ffffff14;
+        Rectangle {
+            x: 0;
+            height: parent.height;
+            width: parent.width * clamp(DrawState.timer-fraction, 0, 1);
+            border-radius: 1.5px;
+            background: #5ca4dc;
         }
     }
 }
@@ -373,6 +447,19 @@ export component GameOverPanel inherits Overlay {
     }
     if !DrawState.is-host: OverlaySub {
         text: "Waiting for " + DrawState.host-name + " to start a new game...";
+    }
+    if DrawState.reveal-word != "": HorizontalLayout {
+        alignment: center;
+        padding-top: 2px;
+        AeroButton {
+            compact: true;
+            icon: DrawState.screenshot-saved ? @image-url("icons/check.svg") : @image-url("icons/image.svg");
+            text: DrawState.screenshot-saved ? "Saved!" : "Save Last Picture";
+            tip: DrawState.screenshot-saved ? "Saved to " + DrawState.screenshot-path : "Save the last round's canvas with the word as a PNG for sharing";
+            clicked => {
+                DrawState.save-screenshot();
+            }
+        }
     }
 }
 
