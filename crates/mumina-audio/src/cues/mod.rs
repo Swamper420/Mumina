@@ -1,6 +1,6 @@
 //! Bundled homemade UI, voice, presence, and game sound cues.
 //!
-//! Each [`SoundCue`] embeds one or more 48 kHz stereo Ogg Opus clips (`assets/sounds/*.opus`)
+//! Each [`SoundCue`] embeds one or more 48 kHz stereo Ogg Opus clips (`assets/sounds/`)
 //! decoded once per process into 48 kHz interleaved stereo PCM. For cues with multiple takes
 //! (such as the 10-second timer, 5-second timer, and error cues), [`CueMixer`] alternates/randomizes
 //! takes without repeating back-to-back.
@@ -20,23 +20,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Maximum custom user sound file size (4 MiB) so malformed overrides cannot bloat memory.
 const MAX_CUSTOM_SOUND_BYTES: u64 = 4 * 1024 * 1024;
 
-macro_rules! embed_one {
-    ($stem:literal) => {
-        &[include_bytes!(concat!(
-            "../../assets/sounds/",
-            $stem,
-            ".opus"
-        ))]
-    };
+mod assets;
+
+/// Keep the pack with each queued voice, including tails still playing after a settings change.
+#[derive(Debug, Clone, Copy)]
+pub struct CueRequest {
+    pub cue: SoundCue,
+    pub classic: bool,
 }
 
-macro_rules! embed_two {
-    ($stem:literal) => {
-        &[
-            include_bytes!(concat!("../../assets/sounds/", $stem, "_0.opus")),
-            include_bytes!(concat!("../../assets/sounds/", $stem, "_1.opus")),
-        ]
-    };
+impl From<SoundCue> for CueRequest {
+    fn from(cue: SoundCue) -> Self {
+        Self {
+            cue,
+            classic: false,
+        }
+    }
 }
 
 /// Discrete UI, chat, presence, game, and voice audio feedback cues controlled by
@@ -159,92 +158,6 @@ impl SoundCue {
         Self::DrawGameStarted,
         Self::DrawTimeCritical,
     ];
-
-    /// File stem used for bundled assets and optional user overrides (`<stem>.opus` / `<stem>.wav`).
-    #[must_use]
-    pub const fn file_stem(self) -> &'static str {
-        match self {
-            Self::JoinChannel => "join_channel",
-            Self::LeaveChannel => "leave_channel",
-            Self::PeerJoined => "peer_joined",
-            Self::PeerLeft => "peer_left",
-            Self::Mute => "mute",
-            Self::Unmute => "unmute",
-            Self::Deafen => "deafen",
-            Self::Undeafen => "undeafen",
-            Self::DrawStart => "draw_start",
-            Self::DrawTimeLow => "draw_time_low",
-            Self::DrawEnd => "draw_end",
-            Self::ChatSend => "chat_send",
-            Self::UiClick => "ui_click",
-            Self::UiPrimary => "ui_primary",
-            Self::UiDanger => "ui_danger",
-            Self::UiToggleOn => "ui_toggle_on",
-            Self::UiToggleOff => "ui_toggle_off",
-            Self::UiSelect => "ui_select",
-            Self::UiBack => "ui_back",
-            Self::AppStartup => "app_startup",
-            Self::AppClose => "app_close",
-            Self::Connect => "connect",
-            Self::Disconnect => "disconnect",
-            Self::PeerJoinedServer => "peer_joined_server",
-            Self::BotJoinedChannel => "bot_joined_channel",
-            Self::PeerJoinedKalle => "peer_joined_kalle",
-            Self::PeerJoinedLinuxinvuosi2026 => "peer_joined_linuxinvuosi2026",
-            Self::PeerJoinedTappi => "peer_joined_tappi",
-            Self::PeerJoinedTomu => "peer_joined_tomu",
-            Self::Fail => "fail",
-            Self::SaveSettings => "save_settings",
-            Self::ChatImageSend => "chat_image_send",
-            Self::ScreenShareStart => "screen_share_start",
-            Self::WatchPartyStart => "watch_party_start",
-            Self::DrawGameStarted => "draw_game_started",
-            Self::DrawTimeCritical => "draw_time_critical",
-        }
-    }
-
-    /// Number of bundled acoustic takes available for this cue (1 or 2).
-    #[must_use]
-    pub const fn variant_count(self) -> usize {
-        self.embedded_opus_variants().len()
-    }
-
-    const fn embedded_opus_variants(self) -> &'static [&'static [u8]] {
-        match self {
-            Self::JoinChannel => embed_one!("join_channel"),
-            Self::LeaveChannel | Self::PeerLeft => embed_one!("leave_channel"),
-            Self::PeerJoined => embed_one!("peer_joined"),
-            Self::Mute | Self::Deafen => embed_one!("mute"),
-            Self::Unmute | Self::Undeafen => embed_one!("unmute"),
-            Self::DrawStart => embed_one!("draw_start"),
-            Self::DrawTimeLow => embed_two!("draw_time_low"),
-            Self::DrawEnd => embed_one!("draw_end"),
-            Self::ChatSend
-            | Self::UiClick
-            | Self::UiPrimary
-            | Self::UiToggleOn
-            | Self::UiToggleOff
-            | Self::UiSelect => embed_one!("ui_click"),
-            Self::UiDanger | Self::Fail => embed_two!("fail"),
-            Self::UiBack => embed_one!("ui_back"),
-            Self::AppStartup => embed_one!("app_startup"),
-            Self::AppClose => embed_one!("app_close"),
-            Self::Connect => embed_one!("connect"),
-            Self::Disconnect => embed_one!("disconnect"),
-            Self::PeerJoinedServer => embed_one!("peer_joined_server"),
-            Self::BotJoinedChannel => embed_one!("bot_joined_channel"),
-            Self::PeerJoinedKalle => embed_one!("peer_joined_kalle"),
-            Self::PeerJoinedLinuxinvuosi2026 => embed_one!("peer_joined_linuxinvuosi2026"),
-            Self::PeerJoinedTappi => embed_one!("peer_joined_tappi"),
-            Self::PeerJoinedTomu => embed_one!("peer_joined_tomu"),
-            Self::SaveSettings => embed_one!("save_settings"),
-            Self::ChatImageSend => embed_one!("chat_image_send"),
-            Self::ScreenShareStart => embed_one!("screen_share_start"),
-            Self::WatchPartyStart => embed_one!("watch_party_start"),
-            Self::DrawGameStarted => embed_one!("draw_game_started"),
-            Self::DrawTimeCritical => embed_two!("draw_time_critical"),
-        }
-    }
 }
 
 static CUSTOM_SOUND_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
@@ -293,7 +206,25 @@ fn try_load_custom(cue: SoundCue, variant: usize) -> Option<Vec<f32>> {
     None
 }
 
-type ClipBank = Arc<[Vec<Vec<f32>>; SoundCue::COUNT]>;
+enum Take {
+    Custom(Vec<f32>),
+    Bundled {
+        dial_up: Vec<f32>,
+        classic: Vec<f32>,
+    },
+}
+
+impl Take {
+    fn samples(&self, classic: bool) -> &[f32] {
+        match self {
+            Self::Custom(pcm) => pcm,
+            Self::Bundled { classic: pcm, .. } if classic => pcm,
+            Self::Bundled { dial_up, .. } => dial_up,
+        }
+    }
+}
+
+type ClipBank = Arc<[Vec<Take>; SoundCue::COUNT]>;
 
 fn shared_clip_bank() -> ClipBank {
     static BANK: OnceLock<ClipBank> = OnceLock::new();
@@ -301,7 +232,13 @@ fn shared_clip_bank() -> ClipBank {
         Arc::new(std::array::from_fn(|i| {
             let cue = SoundCue::ALL[i];
             (0..cue.variant_count())
-                .map(|v| load_cue_variant_stereo(cue, v))
+                .map(|v| match try_load_custom(cue, v) {
+                    Some(pcm) => Take::Custom(pcm),
+                    None => Take::Bundled {
+                        dial_up: decode(cue.dial_up_variants()[v]),
+                        classic: decode(cue.classic_variants()[v]),
+                    },
+                })
                 .collect()
         }))
     }))
@@ -357,12 +294,16 @@ fn pick_non_repeating_variant(rng: u64, prev: u8, count: usize) -> usize {
 /// (`[L, R, L, R, ...]`) PCM buffer, checking custom overrides before falling back to embedded Opus.
 #[must_use]
 pub fn load_cue_variant_stereo(cue: SoundCue, variant: usize) -> Vec<f32> {
-    let variants = cue.embedded_opus_variants();
+    let variants = cue.dial_up_variants();
     let v = variant % variants.len();
     if let Some(custom) = try_load_custom(cue, v) {
         return custom;
     }
-    codec::decode_ogg_opus_stereo(variants[v])
+    decode(variants[v])
+}
+
+fn decode(bytes: &[u8]) -> Vec<f32> {
+    codec::decode_ogg_opus_stereo(bytes)
         .expect("bundled Ogg Opus sound cue variant must decode cleanly")
 }
 
@@ -375,7 +316,8 @@ pub fn load_cue_stereo(cue: SoundCue) -> Vec<f32> {
 
 /// Return a randomly selected, non-repeating variant of `cue` as 48 kHz interleaved stereo PCM.
 #[must_use]
-pub fn load_cue_random_stereo(cue: SoundCue) -> Vec<f32> {
+pub fn load_cue_random_stereo(request: impl Into<CueRequest>) -> Vec<f32> {
+    let CueRequest { cue, classic } = request.into();
     static RNG: AtomicU64 = AtomicU64::new(0);
     static LAST: [AtomicU8; SoundCue::COUNT] = [const { AtomicU8::new(u8::MAX) }; SoundCue::COUNT];
 
@@ -393,7 +335,7 @@ pub fn load_cue_random_stereo(cue: SoundCue) -> Vec<f32> {
     #[allow(clippy::cast_possible_truncation)]
     LAST[idx].store(variant as u8, Ordering::Relaxed);
 
-    shared_clip_bank()[idx][variant].clone()
+    shared_clip_bank()[idx][variant].samples(classic).to_vec()
 }
 
 /// Alias for [`load_cue_stereo`] returning 48 kHz interleaved stereo PCM.
@@ -412,7 +354,7 @@ pub fn synthesize_cue(cue: SoundCue) -> Vec<f32> {
 
 #[derive(Debug, Clone, Copy)]
 struct ActiveVoice {
-    cue: SoundCue,
+    request: CueRequest,
     variant: usize,
     frame_pos: usize,
     gain_scale: f32,
@@ -445,7 +387,8 @@ impl CueMixer {
         }
     }
 
-    fn next_voice(&mut self, cue: SoundCue) -> ActiveVoice {
+    fn next_voice(&mut self, request: CueRequest) -> ActiveVoice {
+        let cue = request.cue;
         let idx = cue as usize;
         let count = cue.variant_count();
         let r1 = xorshift64(&mut self.rng_state);
@@ -460,7 +403,7 @@ impl CueMixer {
         let unit = ((r2 >> 40) as f32) / ((1_u32 << 24) as f32);
         let gain_scale = 0.96 + 0.08 * unit;
         ActiveVoice {
-            cue,
+            request,
             variant,
             frame_pos: 0,
             gain_scale,
@@ -469,8 +412,8 @@ impl CueMixer {
 
     /// Queue a cue for immediate stereo playback.
     /// If all 8 voices are busy, evicts the oldest slot.
-    pub fn trigger(&mut self, cue: SoundCue) {
-        let voice = self.next_voice(cue);
+    pub fn trigger(&mut self, cue: impl Into<CueRequest>) {
+        let voice = self.next_voice(cue.into());
         if let Some(slot) = self.active.iter_mut().find(|s| s.is_none()) {
             *slot = Some(voice);
             return;
@@ -497,7 +440,8 @@ impl CueMixer {
             let Some(voice) = slot else {
                 continue;
             };
-            let clip = &self.clips[voice.cue as usize][voice.variant];
+            let clip = self.clips[voice.request.cue as usize][voice.variant]
+                .samples(voice.request.classic);
             let clip_frames = clip.len() / 2;
             let voice_gain = base_gain * voice.gain_scale;
             let (pairs, _) = stereo.as_chunks_mut::<2>();
@@ -524,49 +468,74 @@ mod tests {
     #[test]
     fn all_bundled_opus_cues_decode_cleanly_to_click_free_stereo_pcm() {
         for cue in SoundCue::ALL {
-            for variant in 0..cue.variant_count() {
-                let stereo = load_cue_variant_stereo(cue, variant);
-                assert_eq!(
-                    stereo.len() % 2,
-                    0,
-                    "{cue:?}[{variant}] must have even stereo samples"
-                );
-                let frames = stereo.len() / 2;
-                // Between 200 ms (9600 frames) and 4.0 s (192000 frames) at 48 kHz.
-                assert!(
-                    (9_600..=192_000).contains(&frames),
-                    "{cue:?}[{variant}] unexpected frame length {frames}"
-                );
-
-                let mut peak = 0.0_f32;
-                let mut sum_sq = 0.0_f32;
-                let (pairs, _) = stereo.as_chunks::<2>();
-                for pair in pairs {
-                    assert!(
-                        pair[0].is_finite() && pair[1].is_finite(),
-                        "{cue:?}[{variant}] produced non-finite sample"
+            assert_eq!(cue.dial_up_variants().len(), cue.variant_count());
+            for (clips, minimum) in [
+                (cue.classic_variants(), 9600),
+                (cue.dial_up_variants(), 7200),
+            ] {
+                for (variant, bytes) in clips.iter().enumerate() {
+                    let stereo = decode(bytes);
+                    assert_eq!(
+                        stereo.len() % 2,
+                        0,
+                        "{cue:?}[{variant}] must have even stereo samples"
                     );
-                    peak = peak.max(pair[0].abs()).max(pair[1].abs());
-                    sum_sq += pair[0] * pair[0] + pair[1] * pair[1];
+                    let frames = stereo.len() / 2;
+                    assert!(
+                        (minimum..=192_000).contains(&frames),
+                        "{cue:?}[{variant}] unexpected frame length {frames}"
+                    );
+
+                    let mut peak = 0.0_f32;
+                    let mut sum_sq = 0.0_f32;
+                    let (pairs, _) = stereo.as_chunks::<2>();
+                    for pair in pairs {
+                        assert!(
+                            pair[0].is_finite() && pair[1].is_finite(),
+                            "{cue:?}[{variant}] produced non-finite sample"
+                        );
+                        peak = peak.max(pair[0].abs()).max(pair[1].abs());
+                        sum_sq += pair[0] * pair[0] + pair[1] * pair[1];
+                    }
+                    assert!(
+                        peak > 0.15 && peak <= 0.70,
+                        "{cue:?}[{variant}] peak {peak} out of normalized range"
+                    );
+                    assert!(
+                        sum_sq > 0.5,
+                        "{cue:?}[{variant}] decoded audio is too quiet"
+                    );
+                    // Click-free endpoints.
+                    assert!(
+                        stereo[0].abs() < 0.01 && stereo[1].abs() < 0.01,
+                        "{cue:?}[{variant}] start sample click"
+                    );
+                    assert!(
+                        stereo[stereo.len() - 2].abs() < 0.01
+                            && stereo[stereo.len() - 1].abs() < 0.01,
+                        "{cue:?}[{variant}] end sample click"
+                    );
                 }
-                assert!(
-                    peak > 0.15 && peak <= 0.70,
-                    "{cue:?}[{variant}] peak {peak} out of normalized range"
-                );
-                assert!(
-                    sum_sq > 0.5,
-                    "{cue:?}[{variant}] decoded audio is too quiet"
-                );
-                // Click-free endpoints.
-                assert!(
-                    stereo[0].abs() < 0.01 && stereo[1].abs() < 0.01,
-                    "{cue:?}[{variant}] start sample click"
-                );
-                assert!(
-                    stereo[stereo.len() - 2].abs() < 0.01 && stereo[stereo.len() - 1].abs() < 0.01,
-                    "{cue:?}[{variant}] end sample click"
-                );
             }
+        }
+    }
+
+    #[test]
+    fn changing_pack_keeps_active_voices_on_their_original_clips() {
+        let mut mixer = CueMixer::new();
+        let cue = SoundCue::UiClick;
+        mixer.trigger(cue);
+        mixer.trigger(CueRequest { cue, classic: true });
+        let first = mixer.active[0].unwrap();
+        let second = mixer.active[1].unwrap();
+        let mut buf = [0.0; 4800];
+        mixer.mix_into_stereo(&mut buf, 0.5);
+        let clips = &mixer.clips[cue as usize][0];
+        for (i, sample) in buf.iter().enumerate() {
+            let expected = 0.5
+                * (clips.samples(false)[i] * first.gain_scale
+                    + clips.samples(true)[i] * second.gain_scale);
+            assert!((sample - expected).abs() < 1e-6);
         }
     }
 
@@ -613,7 +582,7 @@ mod tests {
         let mut seen = vec![false; count];
         let mut prev: Option<usize> = None;
         for _ in 0..24 {
-            let voice = mixer.next_voice(cue);
+            let voice = mixer.next_voice(cue.into());
             assert!(voice.variant < count);
             assert!(
                 (0.95..=1.05).contains(&voice.gain_scale),

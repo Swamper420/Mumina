@@ -144,6 +144,7 @@ pub struct ClientSettings {
     pub auto_check_updates: bool,
     pub desktop_notifications: bool,
     pub sound_cues: bool,
+    pub classic_sounds: bool,
     /// Watch party playback volume (0-100%), remembered from the party panel's slider.
     pub watch_party_volume_pct: u8,
     pub bookmarks: Vec<ServerBookmark>,
@@ -247,6 +248,7 @@ impl Default for ClientSettings {
             auto_check_updates: true,
             desktop_notifications: true,
             sound_cues: true,
+            classic_sounds: false,
             watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
             bookmarks: vec![ServerBookmark {
                 id: "local-dev".to_string(),
@@ -486,6 +488,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         dir.join("settings.toml")
+    }
+
+    #[test]
+    fn sound_pack_defaults_to_dial_up_and_persists_independently_of_mute() {
+        let mut settings: ClientSettings = toml::from_str("sound_cues = false").unwrap();
+        assert!(!settings.classic_sounds);
+        settings.classic_sounds = true;
+        let saved = toml::to_string(&settings).unwrap();
+        let restored: ClientSettings = toml::from_str(&saved).unwrap();
+        assert!(restored.classic_sounds);
+        assert!(!restored.sound_cues);
     }
 
     #[test]

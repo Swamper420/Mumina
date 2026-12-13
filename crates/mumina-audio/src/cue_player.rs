@@ -16,7 +16,7 @@ use ringbuf::HeapRb;
 use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
-use crate::cues::{CueMixer, SoundCue};
+use crate::cues::{CueMixer, CueRequest};
 use crate::engine::{build_playback_stream, pick_output_config, select_output_device};
 use crate::resampler::StereoResampler;
 
@@ -29,7 +29,7 @@ const MIX_FRAME_SAMPLES: usize = (INTERNAL_SAMPLE_RATE_HZ as usize * MIX_FRAME_M
 
 enum CueCommand {
     Play {
-        cue: SoundCue,
+        cue: CueRequest,
         output_device_id: Option<String>,
         output_volume_pct: u16,
     },
@@ -61,7 +61,12 @@ impl CuePlayer {
     }
 
     /// Queue `cue` for immediate non-blocking playback on `output_device_id` at `output_volume_pct`.
-    pub fn play(&self, output_device_id: Option<String>, output_volume_pct: u16, cue: SoundCue) {
+    pub fn play(
+        &self,
+        output_device_id: Option<String>,
+        output_volume_pct: u16,
+        cue: impl Into<CueRequest>,
+    ) {
         let Ok(mut guard) = self.worker.lock() else {
             return;
         };
@@ -80,7 +85,7 @@ impl CuePlayer {
         }
         if let Some(worker) = guard.as_ref() {
             let _ = worker.tx.try_send(CueCommand::Play {
-                cue,
+                cue: cue.into(),
                 output_device_id,
                 output_volume_pct,
             });

@@ -35,6 +35,14 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         AeroCheckBox {
+            text: "Use classic Mumina sounds";
+            tip: "Restore the original recordings. Leave unchecked for the new Dial-Up sounds. Custom files override either set.";
+            checked: SettingsState.draft.classic-sounds;
+            toggled(v) => {
+                SettingsState.draft.classic-sounds = v;
+            }
+        }
+        AeroCheckBox {
             text: "Advanced Mode (show DSP, DPDFNet, Opus, jitter, network, identity and diagnostics tabs)";
             checked: SettingsState.draft.advanced-mode;
             toggled(v) => {

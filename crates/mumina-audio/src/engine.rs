@@ -19,7 +19,7 @@ use mumina_protocol::SessionId;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
-use crate::cues::{CueMixer, SoundCue, load_cue_random_stereo};
+use crate::cues::{CueMixer, CueRequest, load_cue_random_stereo};
 use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::mixer::{MixerTelemetry, VoiceMixer};
@@ -144,7 +144,7 @@ enum PlaybackCommand {
     },
     SetSoftLimiter(bool),
     SetNormalizer(NormalizerConfig),
-    PlayCue(SoundCue),
+    PlayCue(CueRequest),
     Clear,
 }
 
@@ -226,9 +226,10 @@ pub struct AudioCueHandle {
 impl AudioCueHandle {
     /// Queue `cue` on the live playback thread. Returns `false` if the engine has stopped.
     #[must_use]
-    pub fn play_cue(&self, cue: SoundCue) -> bool {
+    pub fn play_cue(&self, cue: impl Into<CueRequest>) -> bool {
         !matches!(
-            self.playback_tx.try_send(PlaybackCommand::PlayCue(cue)),
+            self.playback_tx
+                .try_send(PlaybackCommand::PlayCue(cue.into())),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))
         )
     }
@@ -374,9 +375,9 @@ impl AudioEngine {
     }
 
     /// Mix a synthesized UI sound cue into the active playback stream.
-    pub fn play_cue(&self, cue: SoundCue) {
+    pub fn play_cue(&self, cue: impl Into<CueRequest>) {
         if let Some(tx) = &self.playback_tx {
-            let _ = tx.try_send(PlaybackCommand::PlayCue(cue));
+            let _ = tx.try_send(PlaybackCommand::PlayCue(cue.into()));
         }
     }
 
@@ -1177,7 +1178,11 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: Playbac
 /// running (for example when leaving voice or toggling mute in the lobby).
 ///
 /// Safe to call on a background OS thread; silently no-ops if no audio output device is available.
-pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, cue: SoundCue) {
+pub fn play_cue_oneshot(
+    output_device_id: Option<&str>,
+    output_volume_pct: u16,
+    cue: impl Into<CueRequest>,
+) {
     static ACTIVE_ONESHOTS: AtomicU8 = AtomicU8::new(0);
     // Avoid spawning a pile of overlapping temporary streams on rapid button mashing.
     if ACTIVE_ONESHOTS.fetch_add(1, Ordering::AcqRel) >= 2 {

@@ -371,7 +371,7 @@ Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serial
   - Voice normalization toggle (`voice_normalization_enabled`, on by default): evens out how loud each peer sounds
   - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)
   - Noise Suppression: On / Off (DPDFNet) + "Automatically download the noise-cancellation model" (`auto_install_models`)
-  - Desktop notifications & sound cues (join/leave/PTT beep)
+  - Desktop notifications and local sound cues. `sound_cues` enables playback. `classic_sounds` selects the original recordings instead of the default Dial-Up set. Per-cue WAV/Opus files in the config directory’s `sounds/` folder override either set.
   - Watch party volume (`watch_party_volume_pct`, 0–100, default 20): set from the party panel's slider and remembered across parties and restarts
   - Prominent **"Advanced Mode"** checkbox in settings footer/header
 - **Advanced Mode (Unlocked):**

@@ -111,6 +111,7 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         auto_check_updates: s.auto_check_updates,
         desktop_notifications: s.desktop_notifications,
         sound_cues: s.sound_cues,
+        classic_sounds: s.classic_sounds,
         sample_rate: i32::from(s.preferred_sample_rate_hz == 44_100),
         audio_buffer_ms: f32::from(s.audio_buffer_ms),
         wasapi_exclusive: s.wasapi_exclusive_mode,
@@ -207,6 +208,7 @@ pub fn from_data(
     s.auto_check_updates = d.auto_check_updates;
     s.desktop_notifications = d.desktop_notifications;
     s.sound_cues = d.sound_cues;
+    s.classic_sounds = d.classic_sounds;
     s.preferred_sample_rate_hz = if d.sample_rate == 1 { 44_100 } else { 48_000 };
     s.audio_buffer_ms = clamp_u16(d.audio_buffer_ms);
     s.wasapi_exclusive_mode = d.wasapi_exclusive;
@@ -316,11 +318,19 @@ mod tests {
         let base = ClientSettings::default();
         let devices = AudioDeviceInventory::default();
         let mut data = to_data(&base, &devices);
+        data.classic_sounds = true;
         data.voice_mode = 1;
         data.share_resolution = 1;
         data.log_level = 4;
         data.opus_bitrate = 96.4;
         let s = from_data(&data, &base, &devices);
+        assert!(s.classic_sounds);
+        let mut reopened = to_data(&s, &devices);
+        assert!(reopened.classic_sounds);
+        reopened.classic_sounds = false;
+        let restored = from_data(&reopened, &s, &devices);
+        assert!(!restored.classic_sounds);
+        assert!(restored.sound_cues);
         assert_eq!(s.voice_mode, VoiceActivationMode::VoiceActivity);
         assert_eq!(
             (s.screen_share_max_width, s.screen_share_max_height),

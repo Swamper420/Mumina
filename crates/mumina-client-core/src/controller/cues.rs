@@ -7,12 +7,14 @@
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Mutex, RwLock};
 
+use mumina_audio::cues::CueRequest;
 use mumina_audio::{AudioCueHandle, CuePlayer, SoundCue};
 
 use crate::settings::ClientSettings;
 
 pub(crate) struct CueRouter {
     enabled: AtomicBool,
+    classic: AtomicBool,
     output_volume_pct: AtomicU16,
     output_device_id: RwLock<Option<String>>,
     active_audio: Mutex<Option<AudioCueHandle>>,
@@ -23,6 +25,7 @@ impl CueRouter {
     pub(crate) fn new(settings: &ClientSettings) -> Self {
         Self {
             enabled: AtomicBool::new(settings.sound_cues),
+            classic: AtomicBool::new(settings.classic_sounds),
             output_volume_pct: AtomicU16::new(settings.output_volume_pct),
             output_device_id: RwLock::new(settings.output_device_id.clone()),
             active_audio: Mutex::new(None),
@@ -31,6 +34,8 @@ impl CueRouter {
     }
 
     pub(crate) fn sync_settings(&self, settings: &ClientSettings) {
+        self.classic
+            .store(settings.classic_sounds, Ordering::Relaxed);
         self.enabled.store(settings.sound_cues, Ordering::Relaxed);
         self.output_volume_pct
             .store(settings.output_volume_pct, Ordering::Relaxed);
@@ -45,11 +50,16 @@ impl CueRouter {
         }
     }
 
+    fn request(&self, cue: SoundCue) -> Option<CueRequest> {
+        self.enabled.load(Ordering::Relaxed).then(|| CueRequest {
+            cue,
+            classic: self.classic.load(Ordering::Relaxed),
+        })
+    }
+
     /// Play `cue` immediately without blocking. Respects `ClientSettings::sound_cues`.
     pub(crate) fn play(&self, cue: SoundCue) {
-        if !self.enabled.load(Ordering::Relaxed) {
-            return;
-        }
+        let Some(cue) = self.request(cue) else { return };
         if let Ok(mut guard) = self.active_audio.lock()
             && let Some(handle) = guard.as_ref()
         {
@@ -67,9 +77,7 @@ impl CueRouter {
     /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).
     /// Respects `ClientSettings::sound_cues`.
     pub(crate) fn play_blocking(&self, cue: SoundCue) {
-        if !self.enabled.load(Ordering::Relaxed) {
-            return;
-        }
+        let Some(cue) = self.request(cue) else { return };
         let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
         let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
         mumina_audio::play_cue_oneshot(device_id.as_deref(), volume_pct, cue);
@@ -97,9 +105,11 @@ mod tests {
         router.play(SoundCue::UiClick);
 
         settings.sound_cues = true;
+        settings.classic_sounds = true;
         settings.output_volume_pct = 85;
         router.sync_settings(&settings);
         assert!(router.is_enabled());
+        assert!(router.request(SoundCue::AppClose).unwrap().classic);
         assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
     }
 }
