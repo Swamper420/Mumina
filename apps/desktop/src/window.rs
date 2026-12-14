@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mumina_client_core::{VoiceActivationMode, normalize_keybind};
 use slint::ComponentHandle;
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
-use slint::winit_030::winit::window::ResizeDirection;
+use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::app::App;
@@ -20,13 +20,21 @@ pub struct KeyState {
 pub fn install(app: &Rc<App>) {
     let store = app.store();
     let a = Rc::clone(app);
-    store.on_drag_window(move || start_move(&a.ui));
+    store.on_drag_window(move || {
+        if a.store().get_share_fullscreen() {
+            a.store().set_share_fullscreen(false);
+        }
+        start_move(&a.ui);
+    });
     let a = Rc::clone(app);
     store.on_start_resize(move |dir| start_resize(&a.ui, dir));
     let a = Rc::clone(app);
     store.on_minimize(move || minimize(&a.ui));
     let a = Rc::clone(app);
     store.on_toggle_maximize(move || {
+        if a.store().get_share_fullscreen() {
+            a.store().set_share_fullscreen(false);
+        }
         let next = toggle_maximize(&a.ui);
         a.store().set_maximized(next);
     });
@@ -101,6 +109,21 @@ pub fn drop_files(app: &Rc<App>, paths: Vec<std::path::PathBuf>) {
     }
 }
 
+/// Set native fullscreen directly on both Slint and winit (Slint's cached flag can drift on
+/// Windows after minimize/restore, causing `set_fullscreen(false)` to be skipped).
+pub fn set_fullscreen<C: ComponentHandle + 'static>(ui: &C, on: bool) {
+    let w = ui.window();
+    w.set_fullscreen(on);
+    w.with_winit_window(|ww| {
+        let target = if on {
+            Some(Fullscreen::Borderless(None))
+        } else {
+            None
+        };
+        ww.set_fullscreen(target);
+    });
+}
+
 /// Minimize a frameless window. Also asks winit directly: Slint only forwards a change of its
 /// cached flag, which can be stale after the OS restored the window itself.
 pub fn minimize<C: ComponentHandle + 'static>(ui: &C) {
@@ -109,15 +132,33 @@ pub fn minimize<C: ComponentHandle + 'static>(ui: &C) {
 }
 
 /// Toggle maximize from the window's real state (not Slint's cached flag, which can be stale
-/// after a minimize, so the toggle would do nothing). Returns the new state.
+/// after a minimize, so the toggle would do nothing). Exits fullscreen first if active.
+/// Returns the new maximized state.
 pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
     let w = ui.window();
-    let actual = w
-        .with_winit_window(|ww| ww.is_maximized())
-        .unwrap_or_else(|| w.is_maximized());
-    let next = !actual;
+    let (actual_max, actual_fs) = w
+        .with_winit_window(|ww| (ww.is_maximized(), ww.fullscreen().is_some()))
+        .unwrap_or_else(|| (w.is_maximized(), w.is_fullscreen()));
+    if actual_fs {
+        w.set_fullscreen(false);
+        w.set_maximized(false);
+        w.with_winit_window(|ww| {
+            ww.set_fullscreen(None);
+            ww.set_maximized(false);
+            #[cfg(target_os = "windows")]
+            win32::ensure_unzoomed(ww);
+        });
+        return false;
+    }
+    let next = !actual_max;
     w.set_maximized(next);
-    w.with_winit_window(|ww| ww.set_maximized(next));
+    w.with_winit_window(|ww| {
+        ww.set_maximized(next);
+        #[cfg(target_os = "windows")]
+        if !next {
+            win32::ensure_unzoomed(ww);
+        }
+    });
     next
 }
 
@@ -164,13 +205,16 @@ fn sync_fullscreen_later(app: &Rc<App>) {
         };
         let store = app.store();
         let window = app.ui.window();
-        let Some(actual) = window.with_winit_window(|w| w.fullscreen().is_some()) else {
+        let Some((actual_fs, actual_max)) =
+            window.with_winit_window(|w| (w.fullscreen().is_some(), w.is_maximized()))
+        else {
             return;
         };
-        if store.get_share_fullscreen() && !actual {
+        store.set_maximized(actual_max);
+        if store.get_share_fullscreen() && !actual_fs {
             store.set_share_fullscreen(false);
             window.set_fullscreen(false);
-        } else if !store.get_share_fullscreen() && actual {
+        } else if !store.get_share_fullscreen() && actual_fs {
             window.set_fullscreen(false);
             window.with_winit_window(|w| w.set_fullscreen(None));
         }
@@ -182,9 +226,100 @@ pub fn start_move<C: ComponentHandle + 'static>(ui: &C) {
     #[cfg(target_os = "windows")]
     restore_for_drag(ui);
     ui.window().with_winit_window(|w| {
-        let _ = w.drag_window();
+        #[cfg(target_os = "windows")]
+        if win32::start_move(w) {
+            return;
+        }
+        if let Err(err) = w.drag_window() {
+            tracing::warn!(
+                error = %err,
+                maximized = w.is_maximized(),
+                fullscreen = w.fullscreen().is_some(),
+                "winit drag_window failed"
+            );
+        }
     });
     release_grab(ui);
+}
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use core::ffi::c_void;
+
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use slint::winit_030::winit::window::Window;
+
+    #[repr(C)]
+    pub struct Point {
+        pub x: i32,
+        pub y: i32,
+    }
+
+    const SW_RESTORE: i32 = 9;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    /// `SC_MOVE` (`0xF010`) | `HTCAPTION` (`0x0002`): mouse-initiated native window move.
+    const SC_MOVE_CAPTION: usize = 0xF012;
+
+    // Justification: Win32 cursor query, zoomed-state restore, and `WM_SYSCOMMAND` move have no
+    // cross-platform winit equivalents (`winit`'s `drag_window` uses `WM_NCLBUTTONDOWN`, which
+    // Windows can ignore on frameless windows after fullscreen/maximize transitions).
+    #[allow(unsafe_code)]
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        pub fn GetCursorPos(point: *mut Point) -> i32;
+        fn IsZoomed(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        fn ReleaseCapture() -> i32;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+
+    pub fn hwnd(w: &Window) -> Option<*mut c_void> {
+        match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get() as *mut c_void),
+            _ => None,
+        }
+    }
+
+    pub fn is_zoomed(w: &Window) -> bool {
+        // SAFETY: `hwnd` comes from the live winit window on the UI thread.
+        #[allow(unsafe_code)]
+        hwnd(w).is_some_and(|h| unsafe { IsZoomed(h) } != 0)
+    }
+
+    pub fn ensure_unzoomed(w: &Window) {
+        // SAFETY: `hwnd` comes from the live winit window on the UI thread; `SW_RESTORE`
+        // guarantees Win32 clears `WS_MAXIMIZE` even if winit's cached state drifted.
+        #[allow(unsafe_code)]
+        if let Some(h) = hwnd(w)
+            && unsafe { IsZoomed(h) } != 0
+        {
+            unsafe { ShowWindow(h, SW_RESTORE) };
+        }
+    }
+
+    /// Initiate a native Win32 move via `WM_SYSCOMMAND` (`SC_MOVE | HTCAPTION`). Unlike
+    /// `WM_NCLBUTTONDOWN(HTCAPTION)`, this keeps working on frameless (`no-frame`) windows even
+    /// after fullscreen or maximize transitions alter Win32 frame styles.
+    pub fn start_move(w: &Window) -> bool {
+        let Some(h) = hwnd(w) else {
+            return false;
+        };
+        // SAFETY: `h` is the live window handle on the UI thread; releasing mouse capture and
+        // posting `WM_SYSCOMMAND(SC_MOVE | HTCAPTION)` is a standard Win32 drag trigger.
+        #[allow(unsafe_code)]
+        let ok = unsafe {
+            ReleaseCapture();
+            PostMessageW(h, WM_SYSCOMMAND, SC_MOVE_CAPTION, 0) != 0
+        };
+        if !ok {
+            tracing::warn!(
+                maximized = w.is_maximized(),
+                fullscreen = w.fullscreen().is_some(),
+                "Win32 PostMessageW(WM_SYSCOMMAND, SC_MOVE) failed; falling back to winit drag_window"
+            );
+        }
+        ok
+    }
 }
 
 /// Windows cannot drag a maximized or fullscreen frameless window, so it looked stuck: restore
@@ -194,43 +329,34 @@ pub fn start_move<C: ComponentHandle + 'static>(ui: &C) {
 fn restore_for_drag<C: ComponentHandle + 'static>(ui: &C) {
     use slint::winit_030::winit::dpi::PhysicalPosition;
 
-    #[repr(C)]
-    struct Point {
-        x: i32,
-        y: i32,
-    }
-    // Justification: the cursor position is needed to place the restored window under it, and
-    // winit has no global cursor query.
-    #[allow(unsafe_code)]
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetCursorPos(point: *mut Point) -> i32;
-    }
-
     let w = ui.window();
-    let Some((maximized, fullscreen, before)) = w.with_winit_window(|ww| {
+    let Some((maximized, fullscreen, zoomed, before)) = w.with_winit_window(|ww| {
         (
             ww.is_maximized(),
             ww.fullscreen().is_some(),
+            win32::is_zoomed(ww),
             ww.outer_position().ok().map(|p| (p, ww.outer_size())),
         )
     }) else {
         return;
     };
-    if !maximized && !fullscreen {
+    if !maximized && !fullscreen && !zoomed {
         return;
     }
-    let mut cursor = Point { x: 0, y: 0 };
+    let mut cursor = win32::Point { x: 0, y: 0 };
     // SAFETY: one valid `POINT` out-parameter.
     #[allow(unsafe_code)]
-    let got_cursor = unsafe { GetCursorPos(&raw mut cursor) } != 0;
+    let got_cursor = unsafe { win32::GetCursorPos(&raw mut cursor) } != 0;
     if fullscreen {
         w.set_fullscreen(false);
         w.with_winit_window(|ww| ww.set_fullscreen(None));
     }
-    if maximized {
+    if maximized || zoomed {
         w.set_maximized(false);
-        w.with_winit_window(|ww| ww.set_maximized(false));
+        w.with_winit_window(|ww| {
+            ww.set_maximized(false);
+            win32::ensure_unzoomed(ww);
+        });
     }
     let (Some((pos, size)), true) = (before, got_cursor) else {
         return;

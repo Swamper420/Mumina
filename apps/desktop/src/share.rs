@@ -84,7 +84,7 @@ pub fn set_fullscreen(app: &App, on: bool) {
         return;
     }
     store.set_share_fullscreen(on);
-    app.ui.window().set_fullscreen(on);
+    crate::window::set_fullscreen(&app.ui, on);
 }
 
 fn open_dialog(app: &Rc<App>) {
