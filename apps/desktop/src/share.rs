@@ -245,7 +245,10 @@ fn start(app: &Rc<App>) {
         async move {
             let mut s = ctrl.settings().await;
             if apply_quality(&mut s, resolution, fps) {
-                ctrl.update_settings(s).await?;
+                ctrl.edit_settings(|latest| {
+                    apply_quality(latest, resolution, fps);
+                })
+                .await?;
             }
             ctrl.start_screen_share(source, audio).await
         },

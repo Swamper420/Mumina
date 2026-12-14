@@ -30,6 +30,10 @@ export component AppWindow inherits Window {
     default-font-size: Theme.font-size;
     background: Theme.carbon;
 
+    public function before-chat-prepend(id: string, count: int) {
+        chat.before-prepend(id, count);
+    }
+
     public function focus-composer() {
         chat.focus-composer();
     }
@@ -100,7 +104,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if SettingsState.open && !SettingsState.capturing-hotkey {
-                    SettingsState.open = false;
+                    SettingsState.close-settings();
                     return accept;
                 }
                 if ShareDialogState.open {

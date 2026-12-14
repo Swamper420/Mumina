@@ -211,9 +211,10 @@ export component ImageViewerOverlay inherits ModalBackdrop {
             }
         }
         scroll-event(e) => {
-            if root.image.width > 0 && e.delta-y != 0 {
-                let factor = e.delta-y > 0 ? 1.25 : 0.8;
-                root.set-zoom(root.zoom * factor, self.mouse-x, self.mouse-y);
+            if root.image.width > 0 && e.delta-y != 0px {
+                // One 60px wheel line zooms by 1.25x; fine touchpad deltas scale smoothly.
+                let notches = clamp(e.delta-y / 60px, -4, 4);
+                root.set-zoom(root.zoom * Math.pow(1.25, notches), self.mouse-x, self.mouse-y);
             }
             accept
         }

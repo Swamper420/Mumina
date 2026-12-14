@@ -64,10 +64,6 @@ impl ClientController {
         muted: bool,
     ) -> ClientSnapshot {
         let clamped_pct = volume_pct.min(200);
-        self.video_hub
-            .audio
-            .set_level(presenter, clamped_pct, muted);
-
         let peer_fp = {
             let session = self.state.read().await.session.clone();
             if let Some(sess) = session {
@@ -83,6 +79,9 @@ impl ClientController {
 
         let snapshot = {
             let mut guard = self.state.write().await;
+            self.video_hub
+                .audio
+                .set_level(presenter, clamped_pct, muted);
             let mut pref = guard
                 .peer_overrides
                 .get(&presenter)
@@ -163,14 +162,15 @@ impl ClientController {
 
     /// Remember the dialog's sound choice so the next share starts the same way.
     pub(super) async fn remember_share_audio_choice(&self, req: &ShareAudioRequest) {
-        let current = self.settings().await;
-        let mut next = current.clone();
-        next.screen_share_audio = req.enabled;
-        if let Some(app) = req.app_id.as_deref().filter(|a| !a.trim().is_empty()) {
-            next.screen_share_audio_app = app.to_string();
-        }
-        if next != current
-            && let Err(err) = self.update_settings(next).await
+        let app = req.app_id.as_deref().filter(|a| !a.trim().is_empty());
+        if let Err(err) = self
+            .edit_settings(|settings| {
+                settings.screen_share_audio = req.enabled;
+                if let Some(app) = app {
+                    settings.screen_share_audio_app = app.to_string();
+                }
+            })
+            .await
         {
             warn!(error = %err, "could not save the screen-share sound choice");
         }

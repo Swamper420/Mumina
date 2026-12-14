@@ -105,9 +105,15 @@ impl ShareAudioRx {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Output device for players started from now on (`None` = system default).
+    /// Reopen active outputs on their next packet. Keep presenter levels
+    /// and deafen state, and leave the video subscription untouched.
     pub fn set_output_device(&self, device: Option<String>) {
-        self.lock().output_device = device;
+        let mut inner = self.lock();
+        if inner.output_device != device {
+            inner.output_device = device;
+            inner.players.clear();
+            inner.gains.clear();
+        }
     }
 
     /// Deafen silences shared sound too.
@@ -325,6 +331,18 @@ mod tests {
         assert_eq!(rx.level(7), (100, false));
         rx.set_level(7, 500, true);
         assert_eq!(rx.level(7), (200, true));
+        rx.set_output_device(None);
+        assert!(Arc::ptr_eq(&stats, &rx.stats(7).unwrap()));
+        rx.set_output_device(Some("another output".into()));
+        assert!(rx.stats(7).is_none());
+        let n = enc.encode(&pcm, &mut buf).unwrap();
+        rx.push(7, Bytes::copy_from_slice(&buf[..n]));
+        assert!(!Arc::ptr_eq(&stats, &rx.stats(7).unwrap()));
+        assert_eq!(rx.level(7), (200, true));
+        assert_eq!(
+            rx.lock().gains[&7].load(Ordering::Relaxed),
+            0.0f32.to_bits()
+        );
         rx.stop(7);
         assert!(rx.stats(7).is_none());
     }

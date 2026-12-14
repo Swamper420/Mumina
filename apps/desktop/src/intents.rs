@@ -13,9 +13,8 @@ pub fn install(app: &Rc<App>) {
     store.on_toggle_telemetry(move || {
         let ctrl = a.ctrl();
         a.spawn_snapshot(async move {
-            let mut s = ctrl.settings().await;
-            s.show_telemetry_overlay = !s.show_telemetry_overlay;
-            ctrl.update_settings(s).await
+            ctrl.edit_settings(|s| s.show_telemetry_overlay = !s.show_telemetry_overlay)
+                .await
         });
     });
     let a = Rc::clone(app);

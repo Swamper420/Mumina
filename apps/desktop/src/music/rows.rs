@@ -139,6 +139,22 @@ pub fn song_row(id: i32, track: &MusicTrack, sub: String) -> MusicRow {
 }
 
 #[must_use]
+pub fn search_rows(tracks: &[MusicTrack]) -> Vec<MusicRow> {
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(i, track)| {
+            let sub = if track.cached {
+                "Saved in bot cache".to_string()
+            } else {
+                String::new()
+            };
+            song_row(i32::try_from(i).unwrap_or(i32::MAX), track, sub)
+        })
+        .collect()
+}
+
+#[must_use]
 pub fn queue_rows(panel: &MusicPanel) -> Vec<MusicRow> {
     let current = panel.current_index.and_then(|i| usize::try_from(i).ok());
     panel

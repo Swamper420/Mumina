@@ -65,6 +65,12 @@ pub fn panel_request_timeout(request: &BotPanelRequest) -> Duration {
         BotPanelRequest::Music(
             MusicRequest::Enqueue { source, .. } | MusicRequest::AddToPlaylist { source, .. },
         ) if slow_source(source) => PANEL_SLOW_REQUEST_TIMEOUT,
+        BotPanelRequest::Music(
+            MusicRequest::Search { .. }
+            | MusicRequest::SearchChannels { .. }
+            | MusicRequest::ChannelReleases { .. }
+            | MusicRequest::CreatePlaylistFromLink { .. },
+        ) => PANEL_SLOW_REQUEST_TIMEOUT,
         BotPanelRequest::Music(_) => PANEL_REQUEST_TIMEOUT,
     }
 }
@@ -203,6 +209,35 @@ mod tests {
             placement: MusicPlacement::Now,
         });
         assert_eq!(panel_request_timeout(&slow), PANEL_SLOW_REQUEST_TIMEOUT);
+        assert_eq!(
+            panel_request_timeout(&BotPanelRequest::Music(MusicRequest::Search {
+                query: "lofi".into(),
+                limit: 5,
+            })),
+            PANEL_SLOW_REQUEST_TIMEOUT
+        );
+        assert_eq!(
+            panel_request_timeout(&BotPanelRequest::Music(MusicRequest::SearchChannels {
+                query: "daft punk".into(),
+                limit: 5,
+            })),
+            PANEL_SLOW_REQUEST_TIMEOUT
+        );
+        assert_eq!(
+            panel_request_timeout(&BotPanelRequest::Music(MusicRequest::ChannelReleases {
+                channel_url: "https://www.youtube.com/@DaftPunk".into(),
+            })),
+            PANEL_SLOW_REQUEST_TIMEOUT
+        );
+        assert_eq!(
+            panel_request_timeout(&BotPanelRequest::Music(
+                MusicRequest::CreatePlaylistFromLink {
+                    name: "Discovery".into(),
+                    url: "https://www.youtube.com/playlist?list=PL1".into(),
+                }
+            )),
+            PANEL_SLOW_REQUEST_TIMEOUT
+        );
         assert_eq!(panel_request_timeout(&quick), PANEL_REQUEST_TIMEOUT);
         assert_eq!(
             panel_request_timeout(&BotPanelRequest::Music(MusicRequest::Pause)),

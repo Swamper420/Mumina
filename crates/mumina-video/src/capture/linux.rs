@@ -189,7 +189,28 @@ struct WaylandPortalCapturer {
     width: u32,
     height: u32,
     source_label: String,
-    frame_buf: Vec<u8>,
+}
+
+fn configure_portal_output(cmd: &mut Command, out_w: u16, out_h: u16, fps: u8) {
+    // A fixed framerate would duplicate sparse compositor updates. Keep the
+    // one-second PipeWire keepalive and only limit the maximum delivery rate.
+    let caps = format!("video/x-raw,format=RGB,width={out_w},height={out_h}");
+    cmd.args([
+        "!",
+        "videoconvert",
+        "!",
+        "videoscale",
+        "add-borders=true",
+        "!",
+        "videorate",
+        "drop-only=true",
+        &format!("max-rate={fps}"),
+        "!",
+        &caps,
+        "!",
+        "fdsink",
+        "fd=1",
+    ]);
 }
 
 impl WaylandPortalCapturer {
@@ -313,7 +334,6 @@ impl WaylandPortalCapturer {
             fd
         };
 
-        let caps = format!("video/x-raw,format=RGB,width={out_w},height={out_h},framerate={fps}/1");
         let mut cmd = Command::new("gst-launch-1.0");
         cmd.args([
             "-q",
@@ -324,22 +344,11 @@ impl WaylandPortalCapturer {
             // Compositors only emit frames on damage; resend the last one every second so a
             // static screen still reaches viewers who start watching later.
             "keepalive-time=1000",
-            "!",
-            "videoconvert",
-            "!",
-            "videoscale",
-            "add-borders=true",
-            "!",
-            "videorate",
-            "!",
-            &caps,
-            "!",
-            "fdsink",
-            "fd=1",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        ]);
+        configure_portal_output(&mut cmd, out_w, out_h, fps);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         scrub_appimage_env(&mut cmd);
 
         let spawn_res = cmd.spawn();
@@ -366,7 +375,6 @@ impl WaylandPortalCapturer {
             out_w, out_h, fps, "started Wayland portal PipeWire capture"
         );
 
-        let frame_bytes = usize::from(out_w) * usize::from(out_h) * 3;
         Ok(Self {
             conn,
             session_handle,
@@ -376,7 +384,6 @@ impl WaylandPortalCapturer {
             width: u32::from(out_w),
             height: u32::from(out_h),
             source_label: format!("Wayland Screen ({out_w}x{out_h})"),
-            frame_buf: vec![0u8; frame_bytes],
         })
     }
 }
@@ -393,8 +400,19 @@ impl ScreenCapturer for WaylandPortalCapturer {
         }
     }
 
-    fn next_frame(&mut self, _timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
-        if let Err(err) = self.stdout.read_exact(&mut self.frame_buf) {
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        self.next_frame_reusing(timeout, &mut Vec::new())
+    }
+
+    fn next_frame_reusing(
+        &mut self,
+        _timeout: Duration,
+        storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
+        // GStreamer pads packed RGB rows to four bytes.
+        let stride = (self.width as usize * 3).next_multiple_of(4);
+        storage.resize(stride * self.height as usize, 0);
+        if let Err(err) = self.stdout.read_exact(storage) {
             // Give gst-launch a moment to exit and flush its diagnostics.
             std::thread::sleep(Duration::from_millis(100));
             let status = self
@@ -423,9 +441,9 @@ impl ScreenCapturer for WaylandPortalCapturer {
         Ok(Some(CapturedFrame {
             width: self.width,
             height: self.height,
-            stride: (self.width as usize) * 3,
+            stride,
             format: PixelFormat::Rgb24,
-            data: self.frame_buf.clone(),
+            data: std::mem::take(storage),
         }))
     }
 }
@@ -798,7 +816,6 @@ struct X11ScreenCapturer {
     region: X11Region,
     frame_interval: Duration,
     last_capture: Option<Instant>,
-    rgb_buf: Vec<u8>,
 }
 
 // Justification: X11ScreenCapturer owns its private X11 Display connection exclusively and is
@@ -843,7 +860,6 @@ impl X11ScreenCapturer {
         };
 
         let fps = u64::from(fps.clamp(1, 60));
-        let rgb_buf = vec![0u8; (region.width as usize) * (region.height as usize) * 3];
         Ok(Self {
             xlib,
             display,
@@ -851,7 +867,6 @@ impl X11ScreenCapturer {
             region,
             frame_interval: Duration::from_millis((1000 / fps).max(1)),
             last_capture: None,
-            rgb_buf,
         })
     }
 }
@@ -869,6 +884,14 @@ impl ScreenCapturer for X11ScreenCapturer {
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        self.next_frame_reusing(timeout, &mut Vec::new())
+    }
+
+    fn next_frame_reusing(
+        &mut self,
+        timeout: Duration,
+        storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
         if let Some(last) = self.last_capture {
             let elapsed = last.elapsed();
             if elapsed < self.frame_interval {
@@ -883,6 +906,7 @@ impl ScreenCapturer for X11ScreenCapturer {
 
         let w = self.region.width as usize;
         let h = self.region.height as usize;
+        storage.resize(w * h * 3, 0);
 
         #[allow(unsafe_code)]
         unsafe {
@@ -925,7 +949,7 @@ impl ScreenCapturer for X11ScreenCapturer {
                 // Fast BGRX/BGRA little-endian path.
                 for y in 0..h {
                     let row = std::slice::from_raw_parts(data_ptr.add(y * bytes_per_line), w * 4);
-                    let dst = &mut self.rgb_buf[y * w * 3..(y + 1) * w * 3];
+                    let dst = &mut storage[y * w * 3..(y + 1) * w * 3];
                     for (px, out) in row
                         .as_chunks::<4>()
                         .0
@@ -942,9 +966,9 @@ impl ScreenCapturer for X11ScreenCapturer {
                     for x in 0..w {
                         let px = (self.xlib.XGetPixel)(img, x as i32, y as i32);
                         let d = (y * w + x) * 3;
-                        self.rgb_buf[d] = ((px & r_mask) >> r_shift) as u8;
-                        self.rgb_buf[d + 1] = ((px & g_mask) >> g_shift) as u8;
-                        self.rgb_buf[d + 2] = ((px & b_mask) >> b_shift) as u8;
+                        storage[d] = ((px & r_mask) >> r_shift) as u8;
+                        storage[d + 1] = ((px & g_mask) >> g_shift) as u8;
+                        storage[d + 2] = ((px & b_mask) >> b_shift) as u8;
                     }
                 }
             }
@@ -958,7 +982,7 @@ impl ScreenCapturer for X11ScreenCapturer {
             height: self.region.height,
             stride: w * 3,
             format: PixelFormat::Rgb24,
-            data: self.rgb_buf.clone(),
+            data: std::mem::take(storage),
         }))
     }
 }
@@ -1167,7 +1191,6 @@ mod tests {
         cap.region.y = 1 << 20;
         cap.region.width = 16;
         cap.region.height = 16;
-        cap.rgb_buf = vec![0; 16 * 16 * 3];
         let err = cap.next_frame(Duration::from_millis(50));
         assert!(matches!(err, Err(VideoError::CaptureFailed(_))), "{err:?}");
         // The connection stays usable after a trapped error.
@@ -1175,6 +1198,31 @@ mod tests {
             cap.next_frame(Duration::from_millis(50)),
             Err(VideoError::CaptureFailed(_))
         ));
+    }
+
+    #[test]
+    #[ignore = "requires gst-launch-1.0 and videotestsrc"]
+    fn portal_rate_limit_preserves_sparse_frames_and_caps_fast_sources() {
+        for (rate, count, expected) in [(1, 61, 61), (60, 120, 120), (120, 240, 120)] {
+            let mut cmd = Command::new("gst-launch-1.0");
+            cmd.args([
+                "-q",
+                "videotestsrc",
+                "pattern=black",
+                &format!("num-buffers={count}"),
+                "!",
+                &format!("video/x-raw,width=66,height=32,framerate={rate}/1"),
+            ]);
+            configure_portal_output(&mut cmd, 66, 32, 60);
+            let output = cmd.output().expect("launch pipeline");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            // 66 RGB pixels occupy 198 bytes plus two bytes of row padding.
+            assert_eq!(output.stdout.len(), expected * 200 * 32, "input fps {rate}");
+        }
     }
 
     /// Interactive end-to-end check of the Wayland portal path (opens the compositor's picker):

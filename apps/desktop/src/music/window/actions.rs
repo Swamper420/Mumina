@@ -10,8 +10,8 @@ use slint::{Model, VecModel};
 use super::super::download::{self, Job};
 use super::super::selection::RowRef;
 use super::{
-    LIST_HISTORY, LIST_ITEMS, LIST_LIBRARY, LIST_QUEUE, MusicWin, TAB_HISTORY, TAB_LIBRARY,
-    TAB_PLAYLISTS, TAB_QUEUE,
+    LIST_HISTORY, LIST_ITEMS, LIST_LIBRARY, LIST_QUEUE, LIST_SEARCH, MusicWin, TAB_HISTORY,
+    TAB_LIBRARY, TAB_PLAYLISTS, TAB_QUEUE,
 };
 use crate::MusicRow;
 use crate::app::App;
@@ -39,6 +39,15 @@ impl MusicWin {
             LIST_ITEMS => MusicSource::PlaylistItem {
                 playlist_id: i64::from(self.state().get_playlist_id()),
                 item_id: i64::from(id),
+            },
+            LIST_SEARCH => MusicSource::Link {
+                url: self
+                    .local
+                    .borrow()
+                    .search_results
+                    .get(usize::try_from(id).ok()?)?
+                    .url
+                    .clone()?,
             },
             _ => return None,
         })
@@ -353,6 +362,7 @@ impl MusicWin {
             LIST_HISTORY => Some(&self.history),
             LIST_LIBRARY => Some(&self.library),
             LIST_ITEMS => Some(&self.items),
+            LIST_SEARCH => Some(&self.search_results),
             _ => None,
         }
     }
@@ -386,7 +396,13 @@ impl MusicWin {
     pub(super) fn mark_selection(&self) {
         let count = {
             let l = &self.local.borrow().selection;
-            for list in [LIST_QUEUE, LIST_HISTORY, LIST_LIBRARY, LIST_ITEMS] {
+            for list in [
+                LIST_QUEUE,
+                LIST_HISTORY,
+                LIST_LIBRARY,
+                LIST_ITEMS,
+                LIST_SEARCH,
+            ] {
                 let Some(model) = self.model(list) else {
                     continue;
                 };
@@ -416,12 +432,16 @@ impl MusicWin {
     }
 
     pub(super) fn select_all(&self) {
-        let list = match self.state().get_tab() {
-            TAB_QUEUE => LIST_QUEUE,
-            TAB_HISTORY => LIST_HISTORY,
-            TAB_LIBRARY => LIST_LIBRARY,
-            TAB_PLAYLISTS => LIST_ITEMS,
-            _ => return,
+        let list = if self.state().get_search_open() {
+            LIST_SEARCH
+        } else {
+            match self.state().get_tab() {
+                TAB_QUEUE => LIST_QUEUE,
+                TAB_HISTORY => LIST_HISTORY,
+                TAB_LIBRARY => LIST_LIBRARY,
+                TAB_PLAYLISTS => LIST_ITEMS,
+                _ => return,
+            }
         };
         let refs = self.row_refs(list);
         self.local.borrow_mut().selection.select_all(list, &refs);
@@ -466,6 +486,11 @@ impl MusicWin {
                 .iter()
                 .find(|i| i.id == *item_id)
                 .map(|i| i.track.title.clone()),
+            MusicSource::Link { url } => l
+                .search_results
+                .iter()
+                .find(|t| t.url.as_deref() == Some(url.as_str()))
+                .map(|t| t.title.clone()),
             _ => None,
         }
     }

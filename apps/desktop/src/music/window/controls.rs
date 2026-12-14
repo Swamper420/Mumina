@@ -27,25 +27,88 @@ impl MusicWin {
         self.act(app, request, |_, _| {});
     }
 
+    pub(super) fn add_edited(&self) {
+        let ms = self.state();
+        let text = ms.get_add_text();
+        ms.set_add_is_link(looks_like_link(text.trim()));
+    }
+
     pub(super) fn add(self: &Rc<Self>, app: &Rc<App>, placement: i32) {
         let ms = self.state();
         let text = ms.get_add_text().trim().to_string();
         if text.is_empty() {
             return;
         }
-        let source = if looks_like_link(&text) {
-            MusicSource::Link { url: text }
+        if looks_like_link(&text) {
+            self.act(
+                app,
+                MusicRequest::Enqueue {
+                    source: MusicSource::Link { url: text },
+                    placement: placement_of(placement),
+                },
+                |ui, _| {
+                    let ms = ui.state();
+                    ms.set_add_text("".into());
+                    ms.set_add_is_link(false);
+                },
+            );
         } else {
-            MusicSource::Search { query: text }
+            self.search_youtube(app, text);
+        }
+    }
+
+    pub(super) fn search_youtube(self: &Rc<Self>, app: &Rc<App>, query: String) {
+        let Some(bot) = self.bot() else {
+            return;
         };
-        self.act(
+        let generation = self.next_gen(GEN_SEARCH);
+        self.clear_selection();
+        self.local.borrow_mut().search_results.clear();
+        self.search_results.set_vec(Vec::new());
+        let ms = self.state();
+        ms.set_error("".into());
+        ms.set_search_query(query.clone().into());
+        ms.set_search_open(true);
+        ms.set_search_loading(true);
+        let w = Rc::downgrade(self);
+        super::super::send(
             app,
-            MusicRequest::Enqueue {
-                source,
-                placement: placement_of(placement),
+            bot,
+            MusicRequest::Search {
+                query,
+                limit: YOUTUBE_SEARCH_LIMIT,
             },
-            |ui, _| ui.state().set_add_text("".into()),
+            move |app, res| {
+                let Some(ui) = w.upgrade() else {
+                    return;
+                };
+                if ui.current_gen(GEN_SEARCH) != generation {
+                    return;
+                }
+                ui.state().set_search_loading(false);
+                match res {
+                    Ok(BotPanelResponse::Music(MusicResponse::SearchResults { query, tracks })) => {
+                        ui.state().set_search_query(query.into());
+                        let rows = rows::search_rows(&tracks);
+                        ui.local.borrow_mut().search_results = tracks;
+                        sync(&ui.search_results, ui.prepare(app, LIST_SEARCH, rows));
+                    }
+                    Ok(BotPanelResponse::Failed { message }) => ui.show_error(&message),
+                    Ok(_) => ui.show_error("The bot gave an unexpected answer."),
+                    Err(e) => ui.show_error(&e),
+                }
+            },
         );
+    }
+
+    pub(super) fn close_search(&self) {
+        let _ = self.next_gen(GEN_SEARCH);
+        if self.local.borrow().selection.list() == Some(LIST_SEARCH) {
+            self.clear_selection();
+        }
+        let ms = self.state();
+        ms.set_search_open(false);
+        ms.set_search_loading(false);
     }
 
     pub(super) fn playlist_action(self: &Rc<Self>, app: &Rc<App>, action: i32) {

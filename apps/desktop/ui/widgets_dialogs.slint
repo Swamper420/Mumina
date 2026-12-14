@@ -203,6 +203,7 @@ export component ContextMenuLayerBase inherits Rectangle {
                 root.dismiss();
             }
         }
+        scroll-event(e) => { accept }
     }
     Rectangle {
         x: clamp(root.anchor-x, 4px, max(4px, root.width - self.width - 4px));
@@ -215,7 +216,9 @@ export component ContextMenuLayerBase inherits Rectangle {
         border-radius: Theme.radius-sm;
         drop-shadow-blur: 8px;
         drop-shadow-color: Theme.popup-shadow;
-        TouchArea { }
+        TouchArea {
+            scroll-event(e) => { accept }
+        }
         body := VerticalLayout {
             padding: 3px;
             spacing: 1px;

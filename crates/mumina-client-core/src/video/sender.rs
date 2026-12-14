@@ -26,51 +26,64 @@ const ENCODE_FAILURES_BEFORE_FALLBACK: u32 = 5;
 /// Minimum spacing between forced IDRs (coalesces bursts of watcher requests).
 const MIN_FORCED_IDR_SPACING: Duration = Duration::from_millis(250);
 
-/// Newest-frame-wins handoff between the capture and encode threads.
+/// At most three pixel buffers circulate: capture, pending and last encoded.
+/// The encoder keeps its last frame until replacement so static shares can send IDRs.
+#[derive(Default)]
+struct SlotState {
+    pending: Option<CapturedFrame>,
+    spare: Vec<u8>,
+    closed: bool,
+}
+
+#[derive(Default)]
 struct FrameSlot {
-    frame: Mutex<(Option<CapturedFrame>, bool)>,
+    state: Mutex<SlotState>,
     ready: Condvar,
 }
 
 impl FrameSlot {
-    fn new() -> Self {
-        Self {
-            frame: Mutex::new((None, false)),
-            ready: Condvar::new(),
-        }
-    }
-
-    fn put(&self, frame: CapturedFrame) {
-        if let Ok(mut guard) = self.frame.lock() {
-            guard.0 = Some(frame);
-            self.ready.notify_one();
-        }
+    /// Return the superseded capture or the buffer released by the encoder.
+    fn put(&self, frame: CapturedFrame) -> Vec<u8> {
+        let Ok(mut state) = self.state.lock() else {
+            return Vec::new();
+        };
+        let replaced = state.pending.replace(frame);
+        self.ready.notify_one();
+        replaced.map_or_else(|| std::mem::take(&mut state.spare), |old| old.data)
     }
 
     fn close(&self) {
-        if let Ok(mut guard) = self.frame.lock() {
-            guard.1 = true;
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
             self.ready.notify_all();
         }
     }
 
-    /// Wait up to `timeout` for a frame. `Err(())` once the capture side has closed.
-    fn take(&self, timeout: Duration) -> Result<Option<CapturedFrame>, ()> {
-        let Ok(guard) = self.frame.lock() else {
-            return Err(());
-        };
-        let (mut guard, _) = self
+    /// Leave the frame in the slot during pacing so capture can recycle it immediately.
+    fn wait(&self, timeout: Duration) -> Result<bool, ()> {
+        let guard = self.state.lock().map_err(|_| ())?;
+        let (state, _) = self
             .ready
-            .wait_timeout_while(guard, timeout, |(f, closed)| f.is_none() && !*closed)
+            .wait_timeout_while(guard, timeout, |state| {
+                state.pending.is_none() && !state.closed
+            })
             .map_err(|_| ())?;
-        if let Some(f) = guard.0.take() {
-            return Ok(Some(f));
+        if state.closed && state.pending.is_none() {
+            return Err(());
         }
-        if guard.1 { Err(()) } else { Ok(None) }
+        Ok(state.pending.is_some())
     }
 
-    fn take_now(&self) -> Option<CapturedFrame> {
-        self.frame.lock().ok().and_then(|mut g| g.0.take())
+    fn take_latest(&self, last: &mut Option<CapturedFrame>) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let Some(next) = state.pending.take() else {
+            return;
+        };
+        if let Some(previous) = last.replace(next) {
+            state.spare = previous.data;
+        }
     }
 }
 
@@ -296,7 +309,7 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
         encoder_info: Mutex::new(info),
     });
 
-    let slot = Arc::new(FrameSlot::new());
+    let slot = Arc::new(FrameSlot::default());
     let (frame_tx, frame_rx) = mpsc::channel::<VideoFrame>(WRITER_QUEUE_FRAMES);
     // One timestamp clock for pictures and sound.
     let started = Instant::now();
@@ -327,9 +340,10 @@ pub fn spawn_share_pipeline(params: SharePipelineParams) -> Result<SharePipeline
     thread::Builder::new()
         .name("mumina-screen-cap".to_string())
         .spawn(move || {
+            let mut storage = Vec::new();
             while !cap_control.stop.load(Ordering::Acquire) {
-                match capturer.next_frame(Duration::from_millis(250)) {
-                    Ok(Some(frame)) => cap_slot.put(frame),
+                match capturer.next_frame_reusing(Duration::from_millis(250), &mut storage) {
+                    Ok(Some(frame)) => storage = cap_slot.put(frame),
                     Ok(None) => {}
                     Err(err) => {
                         if !cap_control.stop.load(Ordering::Acquire) {
@@ -403,7 +417,7 @@ fn encode_loop(
     let mut congestion_skip = false;
 
     while !control.stop.load(Ordering::Acquire) {
-        let fresh = match slot.take(Duration::from_millis(100)) {
+        let fresh = match slot.wait(Duration::from_millis(100)) {
             Ok(f) => f,
             Err(()) => break, // capture ended
         };
@@ -415,21 +429,16 @@ fn encode_loop(
             force = false; // coalesce; the flag stays set for a later frame
         }
 
-        let frame = match fresh {
-            Some(f) => {
-                // Pace to the target frame rate, always encoding the newest capture.
-                let now = Instant::now();
-                if now < next_due && !force {
-                    thread::sleep(next_due - now);
-                }
-                last_frame = Some(slot.take_now().unwrap_or(f));
-                last_frame.as_ref()
+        if fresh {
+            let now = Instant::now();
+            if now < next_due && !force {
+                thread::sleep(next_due - now);
             }
-            // Static screen (no new captures): re-encode the last frame only for keyframes.
-            None if force => last_frame.as_ref(),
-            None => None,
-        };
-        let Some(frame) = frame else {
+            slot.take_latest(&mut last_frame);
+        } else if !force {
+            continue;
+        }
+        let Some(frame) = last_frame.as_ref() else {
             continue;
         };
         let now = Instant::now();
@@ -638,7 +647,7 @@ mod tests {
 
     #[test]
     fn frame_slot_keeps_only_newest_and_reports_close() {
-        let slot = FrameSlot::new();
+        let slot = FrameSlot::default();
         let mk = |w| CapturedFrame {
             width: w,
             height: 2,
@@ -646,16 +655,26 @@ mod tests {
             format: mumina_video::PixelFormat::Rgb24,
             data: vec![0; (w * 6) as usize],
         };
-        slot.put(mk(2));
-        slot.put(mk(4));
-        assert_eq!(
-            slot.take(Duration::from_millis(1))
-                .expect("open")
-                .map(|f| f.width),
-            Some(4)
-        );
-        assert!(matches!(slot.take(Duration::from_millis(1)), Ok(None)));
+        let mut last = None;
+        let first = mk(2);
+        let first_ptr = first.data.as_ptr();
+        assert!(slot.put(first).is_empty());
+        assert_eq!(slot.wait(Duration::ZERO), Ok(true));
+        let second = mk(4);
+        let second_ptr = second.data.as_ptr();
+        let superseded = slot.put(second);
+        assert_eq!(superseded.as_ptr(), first_ptr);
+        slot.take_latest(&mut last);
+        assert_eq!(slot.wait(Duration::ZERO), Ok(false));
+        assert_eq!(last.as_ref().expect("static frame").width, 4);
+        assert!(slot.put(mk(6)).is_empty());
+        slot.take_latest(&mut last);
+        let released = slot.put(mk(8));
+        assert_eq!(released.as_ptr(), second_ptr);
         slot.close();
-        assert!(slot.take(Duration::from_millis(1)).is_err());
+        assert_eq!(slot.wait(Duration::ZERO), Ok(true));
+        slot.take_latest(&mut last);
+        assert_eq!(last.expect("last pending frame").width, 8);
+        assert!(slot.wait(Duration::ZERO).is_err());
     }
 }

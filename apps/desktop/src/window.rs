@@ -30,12 +30,12 @@ pub fn install(app: &Rc<App>) {
         let next = toggle_maximize(&a.ui);
         a.store().set_maximized(next);
     });
-    store.on_close_window(|| {
-        let _ = slint::quit_event_loop();
-    });
-    app.ui.window().on_close_requested(|| {
-        let _ = slint::quit_event_loop();
-        slint::CloseRequestResponse::HideWindow
+    let a = Rc::clone(app);
+    store.on_close_window(move || crate::settings_ui::quit(&a));
+    let a = Rc::clone(app);
+    app.ui.window().on_close_requested(move || {
+        crate::settings_ui::quit(&a);
+        slint::CloseRequestResponse::KeepWindowShown
     });
     let a = Rc::clone(app);
     store.on_key_event(move |text, pressed, repeat, typing| {
@@ -318,16 +318,13 @@ fn ptt(app: &Rc<App>, name: &str, pressed: bool) {
         return;
     }
     app.st.borrow_mut().keys.ptt_down = true;
-    let ctrl = app.ctrl();
-    app.rt.spawn(async move { ctrl.set_manual_ptt(true).await });
+    app.ctrl.set_manual_ptt_now(true);
 }
 
-fn release_ptt(app: &Rc<App>) {
+pub(crate) fn release_ptt(app: &Rc<App>) {
     let was = std::mem::take(&mut app.st.borrow_mut().keys.ptt_down);
     if was {
-        let ctrl = app.ctrl();
-        app.rt
-            .spawn(async move { ctrl.set_manual_ptt(false).await });
+        app.ctrl.set_manual_ptt_now(false);
     }
 }
 

@@ -7,7 +7,9 @@ component ScrollBar inherits Rectangle {
     in-out property <length> value; // <= 0
     in property <length> maximum; // content - page
     in property <length> page-size;
-    callback scrolled();
+    // Delta of the content-y change (>0 up, <0 down).
+    callback scrolled(length);
+    callback wheel(PointerScrollEvent) -> EventResult;
     property <length> track: root.height - 2px;
     property <length> thumb-h: root.maximum <= 0px ? 0px : max(18px, root.track * root.page-size / (root.maximum + root.page-size));
     width: 10px;
@@ -23,6 +25,7 @@ component ScrollBar inherits Rectangle {
         background: ta.pressed ? Theme.scrollbar-thumb-pressed : ta.has-hover ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
     }
     ta := TouchArea {
+        scroll-event(e) => { root.wheel(e) }
         property <length> press-y;
         property <float> press-ratio;
         pointer-event(e) => {
@@ -31,18 +34,26 @@ component ScrollBar inherits Rectangle {
                 self.press-ratio = root.maximum <= 0px ? 0.0 : clamp(-root.value / root.maximum, 0.0, 1.0);
                 if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
                     // Page jump towards the click.
-                    let ratio = clamp((self.mouse-y - root.thumb-h / 2) / max(1px, root.track - root.thumb-h), 0.0, 1.0);
-                    root.value = -ratio * root.maximum;
+                    let ratio = clamp((self.mouse-y - 1px - root.thumb-h / 2) / max(1px, root.track - root.thumb-h), 0.0, 1.0);
+                    let next = -ratio * root.maximum;
+                    let delta = next - root.value;
+                    root.value = next;
                     self.press-ratio = ratio;
-                    root.scrolled();
+                    if delta != 0px {
+                        root.scrolled(delta);
+                    }
                 }
             }
         }
         moved => {
             if self.pressed && root.maximum > 0px {
                 let ratio = clamp(self.press-ratio + (self.mouse-y - self.press-y) / max(1px, root.track - root.thumb-h), 0.0, 1.0);
-                root.value = -ratio * root.maximum;
-                root.scrolled();
+                let next = -ratio * root.maximum;
+                let delta = next - root.value;
+                if delta != 0px {
+                    root.value = next;
+                    root.scrolled(delta);
+                }
             }
         }
     }
@@ -67,8 +78,29 @@ export component ScrollView inherits Rectangle {
         fl.content-y = 0px;
     }
 
-    // Logical pixels per wheel line (winit reports 60 px per line).
-    in property <float> wheel-speed: 1.5;
+    in property <bool> virtualized: false;
+    callback ctrl-wheel(length);
+
+    function wheel(e: PointerScrollEvent) -> EventResult {
+        if e.delta-y == 0px { return reject; }
+        // Flickable still consumes wheel events with interactive disabled. Handle
+        // modified input here so it can't start a second, animated scroll.
+        if e.modifiers.control {
+            root.ctrl-wheel(e.delta-y);
+            return accept;
+        }
+        if root.max-scroll-watch <= 0px { return reject; }
+
+        // Winit maps a wheel line to 60 logical pixels. Keep fine touchpad
+        // motion precise and ramp up to two pixels per pixel for full ticks.
+        let speed = 1 + clamp((abs(e.delta-y) - 12px) / 48px, 0, 1);
+        let next = clamp(fl.content-y + e.delta-y * speed, -root.max-scroll-watch, 0px);
+        if next == fl.content-y { return reject; }
+        root.last-scroll-delta = e.delta-y;
+        fl.content-y = next;
+        root.scrolled();
+        return accept;
+    }
 
     // Keep content-y within bounds whenever content or viewport shrinks (e.g. channel switch,
     // collapsing an image, or narrowing a search filter).
@@ -97,25 +129,14 @@ export component ScrollView inherits Rectangle {
             root.last-scroll-delta = 0px;
             root.scrolled();
         }
-        // Wheel catcher under the content, always pinned to the visible area (`-fl.content-y`
-        // cancels Flickable's viewport offset in both ScrollView and ListView). Slint's Flickable
-        // eases every wheel tick over 180 ms, which makes fast scrolling feel capped; this moves
-        // the viewport immediately instead. Rows ignore wheel events, so they land here.
+        // Slint positions virtualized rows relative to the viewport. Only
+        // ordinary Flickables translate their entire content vertically.
         TouchArea {
-            x: 0;
-            y: -fl.content-y;
+            x: -fl.content-x;
+            y: root.virtualized ? 0px : -fl.content-y;
             width: fl.width;
             height: fl.height;
-            scroll-event(e) => {
-                let max-y = fl.content-height - fl.height;
-                if e.delta-y == 0 || max-y <= 0 || e.modifiers.control {
-                    return reject;
-                }
-                fl.content-y = clamp(fl.content-y + e.delta-y * root.wheel-speed, -max-y, 0px);
-                root.last-scroll-delta = e.delta-y;
-                root.scrolled();
-                accept
-            }
+            scroll-event(e) => { root.wheel(e) }
         }
         @children
     }
@@ -127,8 +148,9 @@ export component ScrollView inherits Rectangle {
         value <=> fl.content-y;
         maximum: fl.content-height - fl.height;
         page-size: fl.height;
-        scrolled => {
-            root.last-scroll-delta = 0px;
+        wheel(e) => { root.wheel(e) }
+        scrolled(delta) => {
+            root.last-scroll-delta = delta;
             root.scrolled();
         }
     }
@@ -137,6 +159,9 @@ export component ScrollView inherits Rectangle {
 /// Virtualized list: Slint instantiates only the visible rows of a `for` placed directly inside
 /// a component named `ListView` that exposes these geometry properties.
 export component ListView inherits ScrollView {
+    virtualized: true;
+    // Slint supplies this implementation from the virtualized repeater.
+    public function ensure-row-visible(row: int, behavior: ScrollBehavior) {}
     @children
 }
 
@@ -323,8 +348,10 @@ export component DialogFrame inherits Rectangle {
     border-radius: Theme.radius-lg;
     drop-shadow-blur: 18px;
     drop-shadow-color: Theme.dialog-shadow;
-    // Swallow clicks so they don't reach the backdrop.
-    TouchArea { }
+    // Swallow clicks and wheel events so they don't reach the backdrop or underlying panes.
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
     Rectangle {
         x: 1px;
         y: 1px;

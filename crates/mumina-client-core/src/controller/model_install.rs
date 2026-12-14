@@ -66,14 +66,39 @@ async fn set_install_state(
 ) {
     let snap = {
         let mut guard = state.write().await;
-        guard.model_auto_install = next;
+        let current = guard.engine.settings();
+        guard.model_auto_install = match &next {
+            ModelAutoInstallState::Failed { model_id, .. }
+                if !wants_dpdfnet(current) || *model_id != current.dpdfnet_model =>
+            {
+                ModelAutoInstallState::Idle
+            }
+            _ => next,
+        };
         guard.build_snapshot().await
     };
     let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
 }
 
 async fn run_model_auto_install(state: SharedState, events_tx: broadcast::Sender<ControllerEvent>) {
-    let (manager, settings, bundled_dir) = {
+    // A settings change during an install cannot start a second installer.
+    // Once the first finishes, pick up the newest selection even on failure.
+    loop {
+        let settings = state.read().await.engine.settings().clone();
+        install_selected(&state, &events_tx, &settings).await;
+        let guard = state.read().await;
+        if !model_settings_changed(&settings, guard.engine.settings()) {
+            break;
+        }
+    }
+}
+
+async fn install_selected(
+    state: &SharedState,
+    events_tx: &broadcast::Sender<ControllerEvent>,
+    settings: &ClientSettings,
+) {
+    let (manager, bundled_dir) = {
         let guard = state.read().await;
         if !guard.model_auto_install_enabled
             || matches!(
@@ -85,11 +110,10 @@ async fn run_model_auto_install(state: SharedState, events_tx: broadcast::Sender
         }
         (
             guard.engine.model_manager(),
-            guard.engine.settings().clone(),
             guard.bundled_models_dir.clone(),
         )
     };
-    if !wants_dpdfnet(&settings) {
+    if !wants_dpdfnet(settings) {
         return;
     }
     let model_id = settings.dpdfnet_model.clone();
@@ -121,10 +145,13 @@ async fn run_model_auto_install(state: SharedState, events_tx: broadcast::Sender
 
     {
         let mut guard = state.write().await;
-        if matches!(
-            guard.model_auto_install,
-            ModelAutoInstallState::Installing { .. }
-        ) {
+        if model_settings_changed(settings, guard.engine.settings())
+            || settings.auto_install_models != guard.engine.settings().auto_install_models
+            || matches!(
+                guard.model_auto_install,
+                ModelAutoInstallState::Installing { .. }
+            )
+        {
             return; // another run won the race
         }
         guard.model_auto_install = ModelAutoInstallState::Installing {
@@ -155,10 +182,15 @@ async fn run_model_auto_install(state: SharedState, events_tx: broadcast::Sender
             warn!(model = %model_id, error = %err, "bundled DPDFNet model rejected");
         }
     }
-    if result.is_err() && settings.auto_install_models {
+    let still_selected = {
+        let guard = state.read().await;
+        let current = guard.engine.settings();
+        current.auto_install_models && wants_dpdfnet(current) && current.dpdfnet_model == model_id
+    };
+    if result.is_err() && settings.auto_install_models && still_selected {
         set_install_state(
-            &state,
-            &events_tx,
+            state,
+            events_tx,
             ModelAutoInstallState::Installing {
                 model_id: model_id.clone(),
                 source: ModelInstallSource::Download,
@@ -172,13 +204,13 @@ async fn run_model_auto_install(state: SharedState, events_tx: broadcast::Sender
     match result {
         Ok(()) => {
             info!(model = %model_id, ?source, "DPDFNet model installed automatically");
-            after_model_installed(&state, &events_tx, &model_id).await;
+            after_model_installed(state, events_tx, &model_id).await;
         }
         Err(err) => {
             warn!(model = %model_id, error = %err, "automatic DPDFNet model install failed");
             set_install_state(
-                &state,
-                &events_tx,
+                state,
+                events_tx,
                 ModelAutoInstallState::Failed {
                     model_id,
                     reason: err.to_string(),
@@ -220,12 +252,7 @@ async fn after_model_installed(
             if guard.current_channel_id.is_some()
                 && let Some(session) = guard.session.clone()
             {
-                let keep_loopback = guard.loopback_active;
-                guard.stop_audio();
                 ClientController::start_audio_locked(&mut guard, session);
-                if keep_loopback {
-                    guard.resume_loopback();
-                }
             } else if guard.loopback_active {
                 guard.stop_audio();
                 ClientController::start_loopback_with(state, events_tx, &mut guard);

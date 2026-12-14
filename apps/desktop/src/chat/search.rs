@@ -67,7 +67,6 @@ fn jump_to_hit(app: &Rc<App>) {
     app.store()
         .set_search_index(i32::try_from(index).unwrap_or(0));
     if let Some(row) = row {
-        app.store().set_scroll_row_top(false);
         request_row(app, i32::try_from(row).unwrap_or(0));
     }
 }
@@ -194,7 +193,6 @@ fn scroll_to_message_id(app: &Rc<App>, message_id: i64) -> bool {
         .iter()
         .position(|id| *id == message_id);
     if let Some(row) = row {
-        app.store().set_scroll_row_top(false);
         request_row(app, i32::try_from(row).unwrap_or(0));
         true
     } else {

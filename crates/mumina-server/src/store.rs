@@ -1262,6 +1262,27 @@ fn unix_now_ms() -> i64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn blob_cleanup_respects_shared_and_legacy_references() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        let tx = conn.transaction().expect("transaction");
+        tx.execute_batch(
+            "CREATE TABLE attachments (media_id TEXT PRIMARY KEY, blob_id TEXT);
+             CREATE INDEX idx_attachments_blob_id ON attachments (blob_id);
+             CREATE TABLE media_blobs (blob_id TEXT PRIMARY KEY);
+             INSERT INTO attachments VALUES ('legacy', NULL), ('alias', 'shared'), ('other', 'shared');
+             INSERT INTO media_blobs VALUES ('legacy'), ('shared'), ('alias');",
+        ).expect("fixture");
+        assert!(!blobs::cleanup_blob_if_unreferenced(&tx, "legacy").expect("legacy"));
+        assert!(blobs::cleanup_blob_if_unreferenced(&tx, "alias").expect("alias"));
+        tx.execute("DELETE FROM attachments WHERE media_id = 'alias'", [])
+            .expect("unlink");
+        assert!(!blobs::cleanup_blob_if_unreferenced(&tx, "shared").expect("shared"));
+        tx.execute("DELETE FROM attachments WHERE media_id = 'other'", [])
+            .expect("unlink last");
+        assert!(blobs::cleanup_blob_if_unreferenced(&tx, "shared").expect("unused"));
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("mumina-store-{tag}-{}", std::process::id()))
     }

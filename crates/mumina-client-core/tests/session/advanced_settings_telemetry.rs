@@ -263,6 +263,8 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let joined = ctrl.join_channel(Some(1)).await.expect("join ch 1");
     assert_eq!(joined.current_channel_id, Some(1));
 
+    ctrl.set_deafen(true).await.expect("deafen before outage");
+
     // Shut down server1 to simulate outage.
     let _ = shutdown1_tx.send(true);
     handle1
@@ -297,6 +299,13 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
             let snap = ctrl.snapshot().await;
             if matches!(snap.connection, ConnectionState::Connected { .. })
                 && snap.current_channel_id == Some(1)
+                && snap.self_muted
+                && snap.self_deafened
+                && snap.peers.iter().any(|peer| {
+                    Some(peer.session_id) == snap.session_id
+                        && peer.self_muted
+                        && peer.self_deafened
+                })
             {
                 break;
             }

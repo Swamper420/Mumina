@@ -1,152 +1,197 @@
 // Music window left-hand Now Playing pane (cover art, metadata, transport and volume).
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, FlatIconButton, Gloss, LinkButton, Muted, ScrollView, TipArea, UiSound } from "widgets.slint";
+import { AeroSlider, FlatIconButton, Gloss, ScrollView, TipArea, UiSound } from "widgets.slint";
 import { MusicState } from "music_state.slint";
 import { CoverArt } from "music_bar.slint";
 
-component Transport inherits FlatIconButton {
-    width: 32px;
-    height: 32px;
-    icon-size: 14px;
+component DeckButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 14px;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <string> tip;
+    callback clicked();
+    callback right-clicked();
+
+    property <bool> hot: root.enabled && ta.has-hover;
+
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: !root.enabled ? transparent
+        : ta.pressed ? Theme.border-pressed
+        : root.active ? Theme.border-accent.with-alpha(0.75)
+        : root.hot ? Theme.border-control
+        : transparent;
+    background: !root.enabled ? transparent
+        : ta.pressed ? Theme.btn-active
+        : root.active ? (root.hot ? #2e5982 : #1e3c59a8)
+        : root.hot ? #ffffff14
+        : transparent;
+
+    Image {
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: !root.enabled ? Theme.text-muted.with-alpha(0.45)
+            : root.active ? Theme.text-accent
+            : root.hot ? Theme.text-bright
+            : Theme.text;
+    }
+
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(e) => {
+            if !root.enabled {
+                return;
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                UiSound.play(1);
+                root.right-clicked();
+            }
+        }
+        clicked => {
+            if root.enabled {
+                UiSound.play(1);
+                root.clicked();
+            }
+        }
+    }
 }
 
 export component NowPlayingPane inherits Rectangle {
     property <int> last-volume: 50;
+    property <string> track-pos: MusicState.queue-current >= 0 && MusicState.queue.length > 0
+        ? (MusicState.queue-current + 1) + " / " + MusicState.queue.length
+        : "";
+    property <string> meta-line: MusicState.requested-by != "" && root.track-pos != ""
+        ? MusicState.requested-by + "  ·  " + root.track-pos
+        : MusicState.requested-by != "" ? MusicState.requested-by
+        : root.track-pos != "" ? "Track " + root.track-pos
+        : "";
+
     background: Theme.glass-sidebar;
-    border-width: 1px;
-    border-color: Theme.border-dark;
+
+    // Subtle vertical hairline separator on the right edge.
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border-dark;
+    }
+
     ScrollView {
+        x: 0;
+        y: 0;
+        width: parent.width - 1px;
+        height: parent.height;
+
         VerticalLayout {
-            padding: 12px;
-            spacing: 10px;
+            padding: 16px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 14px;
             alignment: start;
-            // Jewel-case cover art with subtle elevation and inner gloss.
-            Rectangle {
-                height: self.width;
-                border-radius: 5px;
-                background: #0c0c0c;
-                drop-shadow-blur: 16px;
-                drop-shadow-offset-y: 4px;
-                drop-shadow-color: #000000b8;
-                CoverArt {
-                    width: parent.width;
-                    height: parent.height;
-                    border-radius: 5px;
-                    source: MusicState.art;
-                    has-art: MusicState.has-art;
-                }
-                Rectangle {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    border-radius: 4px;
-                    border-width: 1px;
-                    border-color: Theme.inner-highlight;
-                }
-            }
-            // Status pill + track position.
+
+            // Jewel-case cover art showcase.
             HorizontalLayout {
-                spacing: 6px;
+                alignment: center;
                 Rectangle {
-                    width: status-row.preferred-width + 12px;
-                    height: 18px;
-                    border-radius: 9px;
-                    border-width: 1px;
-                    border-color: MusicState.status == 2 ? #2f7a3c : MusicState.status == 3 ? #997422 : MusicState.status == 1 ? #3b6f9c : Theme.border-subtle;
-                    background: MusicState.status == 2 ? #1b422280 : MusicState.status == 3 ? #4a371080 : MusicState.status == 1 ? #19355080 : #ffffff0c;
-                    status-row := HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 5px;
-                        alignment: center;
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 6px;
-                                height: 6px;
-                                border-radius: 3px;
-                                background: MusicState.status == 2 ? Theme.led-online
-                                    : MusicState.status == 3 ? Theme.led-warn
-                                    : MusicState.status == 1 ? Theme.border-accent
-                                    : Theme.text-muted;
-                            }
-                        }
-                        Text {
-                            text: MusicState.status == 2 ? "PLAYING"
-                                : MusicState.status == 3 ? "PAUSED"
-                                : MusicState.status == 1 ? "LOADING"
-                                : "STOPPED";
-                            color: MusicState.status == 2 ? #8ee6a0
-                                : MusicState.status == 3 ? #f0c862
-                                : MusicState.status == 1 ? #9ad0ff
-                                : Theme.text-muted;
-                            font-size: 9.5px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
+                    width: min(226px, root.width - 36px);
+                    height: self.width;
+                    border-radius: 6px;
+                    background: #08090b;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #000000cc;
+
+                    CoverArt {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 6px;
+                        border-color: Theme.border-dark;
+                        source: MusicState.art;
+                        has-art: MusicState.has-art;
+                        glossy: true;
+                    }
+
+                    // Crisp 1px inner specular highlight rim.
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: Theme.inner-highlight;
                     }
                 }
-                if MusicState.queue-current >= 0 && MusicState.queue.length > 0: Text {
-                    text: "Track " + (MusicState.queue-current + 1) + " of " + MusicState.queue.length;
-                    color: Theme.text-muted;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                    horizontal-stretch: 1;
-                }
             }
-            // Track info.
+
+            // Track title, artist, and subtle metadata.
             VerticalLayout {
-                spacing: 3px;
+                spacing: 4px;
                 Text {
-                    text: MusicState.has-current ? MusicState.title : "Nothing playing";
-                    color: Theme.text;
-                    font-size: Theme.font-size-title;
+                    text: MusicState.has-current ? MusicState.title : "No track playing";
+                    color: MusicState.has-current ? Theme.text-bright : Theme.text-secondary;
+                    font-size: 14px;
                     font-weight: 700;
+                    horizontal-alignment: center;
                     wrap: word-wrap;
                 }
-                if MusicState.artist != "": Text {
-                    text: MusicState.artist;
-                    color: Theme.text-secondary;
+                if MusicState.status == 1 || MusicState.artist != "": Text {
+                    text: MusicState.status == 1 && MusicState.artist == "" ? "Loading…" : MusicState.artist;
+                    color: MusicState.status == 1 && MusicState.artist == "" ? Theme.text-accent : Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    horizontal-alignment: center;
                     wrap: word-wrap;
                 }
-                if MusicState.requested-by != "": Muted {
-                    text: "Queued by " + MusicState.requested-by;
-                }
-                if MusicState.url != "": LinkButton {
-                    text: MusicState.url;
-                    tip: "Open in your browser · right-click to copy";
-                    overflow: elide;
-                    clicked => {
-                        MusicState.open-link(MusicState.url);
-                    }
+                if root.meta-line != "": Text {
+                    text: root.meta-line;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
-            // Recessed Dark Aero controls card: seek bar, transport, shuffle/repeat/volume.
+
+            // Recessed Dark Aero transport & volume deck.
             Rectangle {
-                background: Theme.glass-card;
+                background: @linear-gradient(180deg, #16181ce2 0%, #0d0e11ea 100%);
                 border-width: 1px;
-                border-color: Theme.border-subtle;
-                border-radius: 4px;
+                border-color: Theme.border-dark;
+                border-radius: 6px;
+
                 Rectangle {
                     x: 1px;
                     y: 1px;
                     width: parent.width - 2px;
                     height: parent.height - 2px;
-                    border-radius: 3px;
+                    border-radius: 5px;
                     border-width: 1px;
                     border-color: Theme.inner-highlight;
                 }
+
+                Gloss {
+                    radius: 5px;
+                    tone: Theme.gloss-soft;
+                }
+
                 VerticalLayout {
-                    padding: 10px;
-                    spacing: 8px;
-                    // Seek bar.
+                    padding: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 10px;
+
+                    // Seek slider + monospace timestamps.
                     VerticalLayout {
-                        spacing: 2px;
+                        spacing: 3px;
                         seek := AeroSlider {
+                            require-ctrl-wheel: true;
                             minimum: 0;
                             maximum: max(1, MusicState.duration-ms);
                             value <=> MusicState.position-ms;
@@ -161,28 +206,51 @@ export component NowPlayingPane inherits Rectangle {
                             }
                         }
                         HorizontalLayout {
+                            height: 13px;
                             Text {
-                                text: MusicState.position-text;
-                                color: Theme.text-muted;
+                                text: MusicState.position-text != "" ? MusicState.position-text : "0:00";
+                                color: MusicState.has-current ? Theme.text-secondary : Theme.text-muted;
                                 font-family: Theme.font-mono;
-                                font-size: Theme.font-size-small;
+                                font-size: Theme.font-size-caption;
                                 horizontal-stretch: 1;
+                                vertical-alignment: center;
                             }
                             Text {
-                                text: MusicState.duration-text;
+                                text: MusicState.duration-text != "" ? MusicState.duration-text : "–:––";
                                 color: Theme.text-muted;
                                 font-family: Theme.font-mono;
-                                font-size: Theme.font-size-small;
+                                font-size: Theme.font-size-caption;
+                                vertical-alignment: center;
                             }
                         }
                     }
-                    // Transport buttons centred on one line with a glossy Aero primary Play/Pause orb.
+
+                    // Symmetrical transport row: Shuffle · Prev · Play/Pause Orb · Next · Repeat.
                     HorizontalLayout {
                         alignment: center;
-                        spacing: 6px;
+                        spacing: 8px;
+
                         VerticalLayout {
                             alignment: center;
-                            Transport {
+                            DeckButton {
+                                width: 28px;
+                                height: 28px;
+                                icon-size: 13px;
+                                icon: @image-url("icons/shuffle.svg");
+                                enabled: MusicState.has-bot && MusicState.queue.length > 1;
+                                tip: "Shuffle upcoming songs";
+                                clicked => {
+                                    MusicState.transport(4);
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            DeckButton {
+                                width: 32px;
+                                height: 32px;
+                                icon-size: 14px;
                                 icon: @image-url("icons/skip-prev.svg");
                                 enabled: MusicState.has-bot;
                                 tip: "Previous song";
@@ -191,29 +259,62 @@ export component NowPlayingPane inherits Rectangle {
                                 }
                             }
                         }
+
+                        // Glossy Dark Aero primary Play/Pause orb.
                         VerticalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 42px;
-                                height: 42px;
-                                border-radius: 21px;
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 22px;
                                 border-width: 1px;
-                                border-color: !MusicState.has-bot ? Theme.border-subtle : play-ta.has-hover ? Theme.border-accent : Theme.border-dark;
-                                background: !MusicState.has-bot ? Theme.btn-disabled : play-ta.pressed ? Theme.btn-active : play-ta.has-hover ? Theme.btn-hover : Theme.btn-primary;
-                                Gloss {
-                                    radius: 20px;
-                                    tone: play-ta.pressed ? #00000060 : Theme.gloss;
+                                border-color: !MusicState.has-bot ? Theme.border-subtle
+                                    : play-ta.pressed ? Theme.border-pressed
+                                    : play-ta.has-hover ? Theme.border-accent
+                                    : #2d557a;
+                                background: !MusicState.has-bot ? Theme.btn-disabled
+                                    : play-ta.pressed ? Theme.btn-active
+                                    : play-ta.has-hover ? Theme.btn-hover
+                                    : Theme.btn-primary;
+                                drop-shadow-blur: MusicState.has-bot ? 10px : 0px;
+                                drop-shadow-offset-y: 2px;
+                                drop-shadow-color: play-ta.has-hover ? #3b82c488 : #15345280;
+
+                                // Top-half curved glass sheen.
+                                Rectangle {
+                                    x: 3px;
+                                    y: 2px;
+                                    width: parent.width - 6px;
+                                    height: (parent.height - 4px) * 0.48;
+                                    border-radius: 18px;
+                                    background: @linear-gradient(180deg, play-ta.pressed ? #00000030 : #ffffff42 0%, transparent 100%);
                                 }
+
+                                // Inner glass ring.
+                                Rectangle {
+                                    x: 1px;
+                                    y: 1px;
+                                    width: parent.width - 2px;
+                                    height: parent.height - 2px;
+                                    border-radius: 21px;
+                                    border-width: 1px;
+                                    border-color: play-ta.pressed ? #00000040 : #ffffff28;
+                                }
+
                                 Image {
+                                    // Optically center the play triangle 1px to the right.
+                                    x: (parent.width - self.width) / 2 + (MusicState.status == 2 ? 0px : 1px);
+                                    y: (parent.height - self.height) / 2;
                                     width: 18px;
                                     height: 18px;
                                     source: MusicState.status == 2 ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
                                     colorize: MusicState.has-bot ? #ffffff : Theme.text-muted;
                                 }
+
                                 play-ta := TipArea {
                                     enabled: MusicState.has-bot;
-                                    mouse-cursor: pointer;
-                                    tip: MusicState.status == 2 ? "Pause (Space)" : MusicState.status == 3 ? "Resume (Space)" : "Play the queue (Space)";
+                                    mouse-cursor: MusicState.has-bot ? pointer : default;
+                                    tip: MusicState.status == 2 ? "Pause (Space)" : MusicState.status == 3 ? "Resume (Space)" : "Play queue (Space)";
                                     clicked => {
                                         UiSound.play(2);
                                         MusicState.transport(0);
@@ -221,20 +322,13 @@ export component NowPlayingPane inherits Rectangle {
                                 }
                             }
                         }
+
                         VerticalLayout {
                             alignment: center;
-                            Transport {
-                                icon: @image-url("icons/stop.svg");
-                                enabled: MusicState.has-bot && MusicState.status != 0;
-                                tip: "Stop";
-                                clicked => {
-                                    MusicState.transport(1);
-                                }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Transport {
+                            DeckButton {
+                                width: 32px;
+                                height: 32px;
+                                icon-size: 14px;
                                 icon: @image-url("icons/skip-next.svg");
                                 enabled: MusicState.has-bot;
                                 tip: "Next song";
@@ -243,28 +337,102 @@ export component NowPlayingPane inherits Rectangle {
                                 }
                             }
                         }
+
+                        VerticalLayout {
+                            alignment: center;
+                            DeckButton {
+                                width: 28px;
+                                height: 28px;
+                                icon-size: 13px;
+                                icon: MusicState.repeat == 2 ? @image-url("icons/repeat-one.svg") : @image-url("icons/repeat.svg");
+                                active: MusicState.repeat != 0;
+                                enabled: MusicState.has-bot;
+                                tip: MusicState.repeat == 0 ? "Repeat: off (click to repeat queue)"
+                                    : MusicState.repeat == 1 ? "Repeat: queue (click to repeat track)"
+                                    : "Repeat: this track (click to turn off)";
+                                clicked => {
+                                    MusicState.transport(5);
+                                }
+                            }
+                        }
                     }
-                    // Mode buttons + clickable mute/volume row.
+
+                    // Hairline divider between transport and volume.
+                    Rectangle {
+                        height: 1px;
+                        background: #ffffff10;
+                    }
+
+                    // Dedicated full-width volume row.
                     HorizontalLayout {
-                        spacing: 5px;
-                        AeroButton {
-                            icon: @image-url("icons/shuffle.svg");
-                            enabled: MusicState.has-bot && MusicState.queue.length > 1;
-                            tip: "Shuffle the songs after the current one";
-                            clicked => {
-                                MusicState.transport(4);
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            FlatIconButton {
+                                width: 24px;
+                                height: 24px;
+                                icon-size: 14px;
+                                icon: MusicState.volume == 0 ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
+                                enabled: MusicState.has-bot;
+                                tip: MusicState.volume == 0 ? "Unmute bot" : "Mute bot";
+                                clicked => {
+                                    if MusicState.volume > 0 {
+                                        root.last-volume = max(10, round(MusicState.volume));
+                                        MusicState.volume = 0;
+                                        MusicState.set-volume(0);
+                                    } else {
+                                        MusicState.volume = root.last-volume;
+                                        MusicState.set-volume(root.last-volume);
+                                    }
+                                }
                             }
                         }
-                        AeroButton {
-                            icon: MusicState.repeat == 2 ? @image-url("icons/repeat-one.svg") : @image-url("icons/repeat.svg");
-                            active: MusicState.repeat != 0;
-                            enabled: MusicState.has-bot;
-                            tip: MusicState.repeat == 0 ? "Repeat: off (click to repeat the queue)" : MusicState.repeat == 1 ? "Repeat: whole queue (click to repeat one song)" : "Repeat: this song (click to turn off)";
-                            clicked => {
-                                MusicState.transport(5);
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            AeroSlider {
+                                require-ctrl-wheel: true;
+                                minimum: 0;
+                                maximum: 100;
+                                step: 1;
+                                value <=> MusicState.volume;
+                                enabled: MusicState.has-bot;
+                                tip: "Bot volume for everyone (" + round(MusicState.volume) + "%)";
+                                released(v) => {
+                                    MusicState.set-volume(round(v));
+                                }
                             }
                         }
-                        AeroButton {
+                        Text {
+                            width: 30px;
+                            text: round(MusicState.volume) + "%";
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-size-caption;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                    }
+
+                    // Secondary actions strip (Stop · Download · Source Link).
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        DeckButton {
+                            width: 28px;
+                            height: 26px;
+                            icon-size: 12px;
+                            icon: @image-url("icons/stop.svg");
+                            enabled: MusicState.has-bot && MusicState.status != 0;
+                            tip: "Stop playback";
+                            clicked => {
+                                MusicState.transport(1);
+                            }
+                        }
+                        DeckButton {
+                            width: 28px;
+                            height: 26px;
+                            icon-size: 13px;
                             icon: @image-url("icons/download.svg");
                             enabled: MusicState.has-current && MusicState.current-cached;
                             tip: MusicState.current-cached ? "Download this song to your Downloads folder" : "Not saved on the bot yet";
@@ -272,55 +440,41 @@ export component NowPlayingPane inherits Rectangle {
                                 MusicState.download-current();
                             }
                         }
-                        FlatIconButton {
-                            width: 24px;
-                            height: 24px;
-                            icon-size: 14px;
-                            icon: MusicState.volume == 0 ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
-                            enabled: MusicState.has-bot;
-                            tip: MusicState.volume == 0 ? "Unmute bot" : "Mute bot";
+                        DeckButton {
+                            width: 28px;
+                            height: 26px;
+                            icon-size: 13px;
+                            icon: @image-url("icons/link.svg");
+                            enabled: MusicState.url != "";
+                            tip: MusicState.url != "" ? MusicState.url + "\nClick to open · right-click to copy" : "No source link";
                             clicked => {
-                                if MusicState.volume > 0 {
-                                    root.last-volume = max(10, round(MusicState.volume));
-                                    MusicState.volume = 0;
-                                    MusicState.set-volume(0);
-                                } else {
-                                    MusicState.volume = root.last-volume;
-                                    MusicState.set-volume(root.last-volume);
-                                }
+                                MusicState.open-link(MusicState.url);
                             }
-                        }
-                        AeroSlider {
-                            horizontal-stretch: 1;
-                            minimum: 0;
-                            maximum: 100;
-                            step: 1;
-                            value <=> MusicState.volume;
-                            enabled: MusicState.has-bot;
-                            tip: "Bot volume for everyone (" + round(MusicState.volume) + "%)";
-                            released(v) => {
-                                MusicState.set-volume(round(v));
+                            right-clicked => {
+                                MusicState.copy-link(MusicState.url);
                             }
-                        }
-                        Text {
-                            width: 32px;
-                            text: round(MusicState.volume) + "%";
-                            color: Theme.text-secondary;
-                            font-family: Theme.font-mono;
-                            font-size: Theme.font-size-small;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
                         }
                     }
                 }
             }
-            if MusicState.bot-notice != "": Text {
-                text: MusicState.bot-notice;
-                color: Theme.text-warn;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
+
+            if MusicState.bot-notice != "": Rectangle {
+                background: #4a371040;
+                border-width: 1px;
+                border-color: Theme.text-warn.with-alpha(0.35);
+                border-radius: Theme.radius-md;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    Text {
+                        text: MusicState.bot-notice;
+                        color: Theme.text-warn;
+                        font-size: Theme.font-size-small;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
             }
         }
     }
 }
-

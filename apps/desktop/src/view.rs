@@ -32,6 +32,14 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
         )
     };
     let connected = is_connected(&snap);
+    if app.st.borrow().snap.as_ref().is_some_and(|prev| {
+        prev.current_channel_id != snap.current_channel_id
+            || prev.settings.ptt_hotkey != snap.settings.ptt_hotkey
+            || prev.settings.linux_hotkey_mode != snap.settings.linux_hotkey_mode
+            || prev.settings.voice_mode != snap.settings.voice_mode
+    }) {
+        crate::window::release_ptt(app);
+    }
     let prev_level = app
         .st
         .borrow()

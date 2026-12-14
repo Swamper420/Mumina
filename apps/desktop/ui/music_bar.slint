@@ -5,14 +5,15 @@ import { Theme } from "theme.slint";
 import { FlatIconButton, Gloss, ProgressBar, TipArea, UiSound } from "widgets.slint";
 import { MusicBar } from "music_state.slint";
 
-/// Cover art, or a music note on a dark tile when there is none.
+/// Cover art, or a subtle dark vinyl/music emblem when there is none.
 export component CoverArt inherits Rectangle {
     in property <image> source;
     in property <bool> has-art;
+    in property <bool> glossy: false;
     border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: Theme.border-subtle;
-    background: Theme.panel;
+    background: @radial-gradient(circle, #1e232a 0%, #0d0f12 100%);
     clip: true;
     if root.has-art: Image {
         width: parent.width;
@@ -21,17 +22,34 @@ export component CoverArt inherits Rectangle {
         image-fit: cover;
         image-rendering: smooth;
     }
-    if !root.has-art: Image {
-        width: min(parent.width, parent.height) * 0.42;
+    if !root.has-art: Rectangle {
+        width: min(parent.width, parent.height) * 0.56;
         height: self.width;
-        source: @image-url("icons/music.svg");
-        colorize: Theme.text-muted;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff14;
+        background: #ffffff06;
+        Image {
+            width: parent.width * 0.52;
+            height: self.width;
+            source: @image-url("icons/music.svg");
+            colorize: #ffffff44;
+        }
+    }
+    // Subtle Win7 Aero jewel-case glass sheen on top half.
+    if root.glossy: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height * 0.44;
+        background: @linear-gradient(180deg, #ffffff18 0%, #ffffff05 100%);
     }
 }
 
 export component NowPlayingBar inherits Rectangle {
-    height: 56px;
-    background: ta.has-hover ? Theme.row-hover-accent : Theme.panel;
+    property <bool> active: MusicBar.status == 2 || MusicBar.status == 3;
+    height: 60px;
+    background: ta.has-hover ? Theme.row-hover-accent : @linear-gradient(180deg, #16181c 0%, #0d0e11 100%);
     border-width: 1px;
     border-color: ta.has-hover ? Theme.row-hover-border : Theme.border-dark;
     Gloss {
@@ -40,57 +58,69 @@ export component NowPlayingBar inherits Rectangle {
     }
     ta := TipArea {
         mouse-cursor: pointer;
-        tip: MusicBar.bot-name + " — click to open the music player (queue, history, saved songs and playlists)";
+        tip: MusicBar.bot-name + " — click to open the music player";
         clicked => {
             UiSound.play(1);
             MusicBar.open();
         }
     }
     HorizontalLayout {
-        padding: 6px;
-        padding-bottom: 8px;
-        spacing: 7px;
-        CoverArt {
-            width: 40px;
-            height: 40px;
-            source: MusicBar.art;
-            has-art: MusicBar.has-art;
+        padding-left: 8px;
+        padding-right: 6px;
+        padding-top: 7px;
+        padding-bottom: 9px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            CoverArt {
+                width: 42px;
+                height: 42px;
+                border-radius: Theme.radius-md;
+                border-color: Theme.border-dark;
+                source: MusicBar.art;
+                has-art: MusicBar.has-art;
+                glossy: true;
+            }
         }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 1px;
+            spacing: 2px;
             Text {
-                text: MusicBar.status == 0 && MusicBar.title == "" ? MusicBar.bot-name : MusicBar.title;
-                color: Theme.text;
+                text: MusicBar.title != "" ? MusicBar.title : MusicBar.bot-name;
+                color: MusicBar.title != "" ? Theme.text-bright : Theme.text;
                 font-size: Theme.font-size;
                 font-weight: 600;
                 overflow: elide;
             }
-            Text {
-                text: MusicBar.status == 1 ? "Loading…"
-                    : MusicBar.status == 0 && MusicBar.title == "" ? (MusicBar.queue-count > 0 ? "Stopped · " + MusicBar.queue-count + " queued" : "Nothing playing · click to add music")
-                    : MusicBar.artist != "" ? MusicBar.artist : MusicBar.bot-name;
-                color: Theme.text-secondary;
-                font-size: Theme.font-size-small;
-                overflow: elide;
-            }
-            Text {
-                text: MusicBar.time-text;
-                color: Theme.text-muted;
-                font-family: Theme.font-mono;
-                font-size: 10px;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: MusicBar.status == 1 ? "Loading…"
+                        : MusicBar.title == "" ? (MusicBar.queue-count > 0 ? MusicBar.queue-count + " in queue" : "Click to add music")
+                        : MusicBar.artist != "" ? MusicBar.artist : MusicBar.bot-name;
+                    color: MusicBar.status == 1 ? Theme.text-accent : Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if MusicBar.time-text != "": Text {
+                    text: MusicBar.time-text;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-caption;
+                    vertical-alignment: center;
+                }
             }
         }
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
                 spacing: 1px;
-                // Same height for all three so their icons sit on one line.
                 FlatIconButton {
                     width: 22px;
-                    height: 24px;
+                    height: 26px;
                     icon: @image-url("icons/skip-prev.svg");
                     icon-size: 11px;
                     tip: "Previous song";
@@ -99,8 +129,8 @@ export component NowPlayingBar inherits Rectangle {
                     }
                 }
                 FlatIconButton {
-                    width: 24px;
-                    height: 24px;
+                    width: 26px;
+                    height: 26px;
                     icon: MusicBar.status == 2 ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
                     icon-size: 13px;
                     tip: MusicBar.status == 2 ? "Pause" : "Play";
@@ -110,7 +140,7 @@ export component NowPlayingBar inherits Rectangle {
                 }
                 FlatIconButton {
                     width: 22px;
-                    height: 24px;
+                    height: 26px;
                     icon: @image-url("icons/skip-next.svg");
                     icon-size: 11px;
                     tip: "Next song";
@@ -128,7 +158,7 @@ export component NowPlayingBar inherits Rectangle {
         width: parent.width - 2px;
         height: 2px;
         progress: MusicBar.progress;
-        fill: MusicBar.status == 2 ? Theme.btn-primary : Theme.text-muted;
+        fill: MusicBar.status == 2 ? Theme.border-accent : Theme.text-muted;
         track: Theme.track-subtle;
     }
 }

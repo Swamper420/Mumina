@@ -238,6 +238,16 @@ impl MediaPlayerHub {
         players.get(&player_id).map(|e| Arc::clone(&e.shared))
     }
 
+    pub(crate) fn change_output(&self, device: Option<&str>, buffer_ms: u16) {
+        if let Ok(players) = self.players.lock() {
+            for entry in players.values() {
+                entry
+                    .shared
+                    .change_output(device.map(str::to_owned), buffer_ms);
+            }
+        }
+    }
+
     pub fn control(
         &self,
         player_id: u32,

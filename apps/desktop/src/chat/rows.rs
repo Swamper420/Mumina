@@ -97,6 +97,10 @@ fn apply_rows(app: &App, rows: Vec<ChatRow>) {
                 .is_some_and(|r| r.id == rows[prepend + i].id)
         });
         if suffix_same {
+            app.ui.invoke_before_chat_prepend(
+                rows[0].id.clone(),
+                i32::try_from(prepend).unwrap_or(i32::MAX),
+            );
             for (i, row) in rows.iter().take(prepend).enumerate() {
                 model.insert(i, row.clone());
             }

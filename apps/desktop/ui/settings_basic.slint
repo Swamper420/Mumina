@@ -1,9 +1,9 @@
 // Basic Mode settings tabs: General and Audio (with the mic self-test).
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, FieldRow, GroupBox, Label, Meter, Muted, Banner } from "widgets.slint";
+import { AeroButton, AeroLineEdit, FieldRow, GroupBox, Label, Meter, Muted, Banner } from "widgets.slint";
 import { UpdateState } from "store.slint";
-import { SettingsState, NumberRow } from "settings_state.slint";
+import { SettingsState, SettingsCheckBox, SettingsComboBox, SettingsLineEdit, NumberRow } from "settings_state.slint";
 
 export component GeneralTab inherits VerticalLayout {
     spacing: 8px;
@@ -11,22 +11,22 @@ export component GeneralTab inherits VerticalLayout {
         title: "Profile & Notifications";
         FieldRow {
             label: "Nickname";
-            tip: "Name other people see in channels and chat";
-            AeroLineEdit {
-                text: SettingsState.draft.nickname;
+            tip: "Default name for your next connection";
+            SettingsLineEdit {
+                value: SettingsState.draft.nickname;
                 edited(t) => {
                     SettingsState.draft.nickname = t;
                 }
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Desktop notifications for chat messages (unfocused or other channels)";
             checked: SettingsState.draft.desktop-notifications;
             toggled(v) => {
                 SettingsState.draft.desktop-notifications = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Sound cues";
             tip: "Play sounds for buttons, sending chat messages, voice channel events, mute/deafen, and Draw & Guess turns.";
             checked: SettingsState.draft.sound-cues;
@@ -34,7 +34,7 @@ export component GeneralTab inherits VerticalLayout {
                 SettingsState.draft.sound-cues = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Use classic Mumina sounds";
             tip: "Restore the original recordings. Leave unchecked for the new Dial-Up sounds. Custom files override either set.";
             checked: SettingsState.draft.classic-sounds;
@@ -42,7 +42,7 @@ export component GeneralTab inherits VerticalLayout {
                 SettingsState.draft.classic-sounds = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Advanced Mode (show DSP, DPDFNet, Opus, jitter, network, identity and diagnostics tabs)";
             checked: SettingsState.draft.advanced-mode;
             toggled(v) => {
@@ -52,7 +52,7 @@ export component GeneralTab inherits VerticalLayout {
     }
     GroupBox {
         title: "Updates";
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Check for signed updates on startup";
             checked: SettingsState.draft.auto-check-updates;
             toggled(v) => {
@@ -237,7 +237,7 @@ export component AudioTab inherits VerticalLayout {
         title: "Devices & Volume";
         FieldRow {
             label: "Input device";
-            AeroComboBox {
+            SettingsComboBox {
                 model: SettingsState.input-devices;
                 current-index: SettingsState.draft.input-device;
                 selected(i) => {
@@ -254,7 +254,7 @@ export component AudioTab inherits VerticalLayout {
         }
         FieldRow {
             label: "Output device";
-            AeroComboBox {
+            SettingsComboBox {
                 model: SettingsState.output-devices;
                 current-index: SettingsState.draft.output-device;
                 selected(i) => {
@@ -282,7 +282,7 @@ export component AudioTab inherits VerticalLayout {
                 SettingsState.draft.output-volume = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Voice normalization (even out quiet and loud microphones)";
             checked: SettingsState.draft.voice-normalization;
             toggled(v) => {
@@ -299,7 +299,7 @@ export component AudioTab inherits VerticalLayout {
         title: "Transmission";
         FieldRow {
             label: "Voice mode";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["Push-to-Talk (PTT)", "Voice Activity (VAD)"];
                 current-index: SettingsState.draft.voice-mode;
                 selected(i) => {
@@ -310,9 +310,9 @@ export component AudioTab inherits VerticalLayout {
         if SettingsState.draft.voice-mode == 0: FieldRow {
             label: "Push-to-talk key";
             tip: "Click Set Key, then press a key or mouse side button (Mouse4/Mouse5)";
-            AeroLineEdit {
+            SettingsLineEdit {
                 mono: true;
-                text: SettingsState.draft.ptt-hotkey;
+                value: SettingsState.draft.ptt-hotkey;
                 edited(t) => {
                     SettingsState.draft.ptt-hotkey = t;
                 }
@@ -360,14 +360,14 @@ export component AudioTab inherits VerticalLayout {
     }
     GroupBox {
         title: "Noise Cancellation";
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "DPDFNet neural noise suppression";
             checked: SettingsState.draft.noise-suppression;
             toggled(v) => {
                 SettingsState.draft.noise-suppression = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Automatically install verified model weights";
             checked: SettingsState.draft.auto-install-models;
             toggled(v) => {

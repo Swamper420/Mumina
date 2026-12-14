@@ -9,7 +9,7 @@ use mumina_client_core::BotPanelsStatus;
 use mumina_protocol::{
     BotPanelResponse, MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort, MusicPanel,
     MusicPlacement, MusicPlaylistItem, MusicPlaylistSummary, MusicRepeat, MusicRequest,
-    MusicResponse, MusicSource, MusicStatus,
+    MusicResponse, MusicSource, MusicStatus, MusicTrack,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -18,13 +18,16 @@ use super::selection::Selection;
 use super::{ART_PX, ROW_PX, rows, thumb};
 
 mod actions;
+mod artist;
 mod controls;
 mod loaders;
 mod render;
 mod wiring;
 use crate::app::App;
 use crate::pages::{self, Host};
-use crate::{MusicPlaylistRow, MusicRow, MusicState, MusicWindow};
+use crate::{
+    MusicChannelRow, MusicPlaylistRow, MusicReleaseRow, MusicRow, MusicState, MusicWindow,
+};
 
 /// Songs per history or library page.
 const PAGE: u16 = 100;
@@ -34,6 +37,9 @@ const SEEK_HOLD: Duration = Duration::from_millis(1500);
 const SEARCH_DELAY: Duration = Duration::from_millis(250);
 /// How long an action's result stays in the status bar.
 const STATUS_TTL: Duration = Duration::from_secs(6);
+
+/// How many YouTube matches to show when searching from the add bar.
+const YOUTUBE_SEARCH_LIMIT: u8 = 5;
 
 const TAB_QUEUE: i32 = 0;
 const TAB_HISTORY: i32 = 1;
@@ -45,6 +51,7 @@ const LIST_QUEUE: i32 = 0;
 const LIST_HISTORY: i32 = 1;
 const LIST_LIBRARY: i32 = 2;
 const LIST_ITEMS: i32 = 3;
+const LIST_SEARCH: i32 = 4;
 
 const SORTS: [(&str, MusicLibrarySort); 4] = [
     ("Recently played", MusicLibrarySort::Recent),
@@ -60,7 +67,10 @@ pub struct MusicWin {
     history: Rc<VecModel<MusicRow>>,
     library: Rc<VecModel<MusicRow>>,
     items: Rc<VecModel<MusicRow>>,
+    search_results: Rc<VecModel<MusicRow>>,
     playlists: Rc<VecModel<MusicPlaylistRow>>,
+    artist_channels: Rc<VecModel<MusicChannelRow>>,
+    artist_releases: Rc<VecModel<MusicReleaseRow>>,
     search_timer: slint::Timer,
     status_timer: slint::Timer,
 }
@@ -81,10 +91,12 @@ struct WinLocal {
     library_bytes: u64,
     playlists: Vec<MusicPlaylistSummary>,
     items: Vec<MusicPlaylistItem>,
+    search_results: Vec<MusicTrack>,
+    artist: artist::ArtistImportState,
     /// Lists read for the shown bot (history, library, playlists).
     loaded: [bool; 3],
     /// Bumped per list so answers for an older request are dropped.
-    generation: [u64; 4],
+    generation: [u64; 6],
     /// What the lists were last refreshed for: current song and library size.
     seen_current: Option<String>,
     seen_library: u32,
@@ -103,6 +115,8 @@ const GEN_HISTORY: usize = 0;
 const GEN_LIBRARY: usize = 1;
 const GEN_PLAYLISTS: usize = 2;
 const GEN_ITEMS: usize = 3;
+const GEN_SEARCH: usize = 4;
+const GEN_ARTIST: usize = 5;
 
 /// Show the music player (a page of the main window unless it was detached), on `bot` if given.
 pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
@@ -117,7 +131,10 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             history: Rc::new(VecModel::default()),
             library: Rc::new(VecModel::default()),
             items: Rc::new(VecModel::default()),
+            search_results: Rc::new(VecModel::default()),
             playlists: Rc::new(VecModel::default()),
+            artist_channels: Rc::new(VecModel::default()),
+            artist_releases: Rc::new(VecModel::default()),
             search_timer: slint::Timer::default(),
             status_timer: slint::Timer::default(),
         });
@@ -127,7 +144,10 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             ms.set_history(ModelRc::from(Rc::clone(&ui.history)));
             ms.set_library(ModelRc::from(Rc::clone(&ui.library)));
             ms.set_playlist_items(ModelRc::from(Rc::clone(&ui.items)));
+            ms.set_search_results(ModelRc::from(Rc::clone(&ui.search_results)));
             ms.set_playlists(ModelRc::from(Rc::clone(&ui.playlists)));
+            ms.set_artist_channels(ModelRc::from(Rc::clone(&ui.artist_channels)));
+            ms.set_artist_releases(ModelRc::from(Rc::clone(&ui.artist_releases)));
             let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
             ms.set_sort_options(ModelRc::new(VecModel::from(sorts)));
         }
@@ -404,7 +424,13 @@ pub fn on_thumb(app: &Rc<App>, id: &str) {
         }
         return;
     }
-    for model in [&ui.queue, &ui.history, &ui.library, &ui.items] {
+    for model in [
+        &ui.queue,
+        &ui.history,
+        &ui.library,
+        &ui.items,
+        &ui.search_results,
+    ] {
         for i in 0..model.row_count() {
             if let Some(mut row) = model.row_data(i)
                 && row.key == key
@@ -446,7 +472,16 @@ impl MusicWin {
         self.history.set_vec(Vec::new());
         self.library.set_vec(Vec::new());
         self.items.set_vec(Vec::new());
+        self.search_results.set_vec(Vec::new());
         self.playlists.set_vec(Vec::new());
+        self.artist_channels.set_vec(Vec::new());
+        self.artist_releases.set_vec(Vec::new());
+        ms.set_search_open(false);
+        ms.set_search_loading(false);
+        ms.set_search_query("".into());
+        ms.set_artist_open(false);
+        ms.set_artist_loading(false);
+        ms.set_artist_importing(false);
         ms.set_playlist_id(-1);
         ms.set_playlist_title("".into());
         ms.set_playlist_detail("".into());

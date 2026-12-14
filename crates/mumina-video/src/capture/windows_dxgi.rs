@@ -92,6 +92,14 @@ impl ScreenCapturer for DxgiScreenCapturer {
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        self.next_frame_reusing(timeout, &mut Vec::new())
+    }
+
+    fn next_frame_reusing(
+        &mut self,
+        timeout: Duration,
+        storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
         // Pace to the configured frame rate; DXGI accumulates updates, so waiting here means the
         // next acquire returns the newest image rather than a stale one.
         let mut budget = timeout;
@@ -126,22 +134,17 @@ impl ScreenCapturer for DxgiScreenCapturer {
 
         let (w, h) = self.size();
         let len = (w as usize) * (h as usize) * 4;
-        let mut data: Vec<u8> = Vec::with_capacity(len);
-        // Justification: `mdx_read` writes exactly `len` bytes into the reserved capacity on
-        // success (rc == 1), after which the length is set; on failure the Vec stays empty.
+        storage.resize(len, 0);
+        // Justification: mdx_read checks the byte count against the acquired frame.
         #[allow(unsafe_code)]
         let rc = unsafe {
-            let rc = mdx_read(
+            mdx_read(
                 self.handle,
-                data.as_mut_ptr(),
+                storage.as_mut_ptr(),
                 len as c_longlong,
                 err.as_mut_ptr(),
                 256,
-            );
-            if rc == 1 {
-                data.set_len(len);
-            }
-            rc
+            )
         };
         if rc != 1 {
             return Err(VideoError::CaptureFailed(format!(
@@ -155,7 +158,7 @@ impl ScreenCapturer for DxgiScreenCapturer {
             height: h,
             stride: (w as usize) * 4,
             format: PixelFormat::Bgra,
-            data,
+            data: std::mem::take(storage),
         }))
     }
 }

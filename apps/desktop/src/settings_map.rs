@@ -54,6 +54,21 @@ fn device_id(devices: &[mumina_client_core::AudioDeviceInfo], index: i32) -> Opt
     devices.get(i).map(|d| d.id.clone())
 }
 
+pub fn remap_devices(
+    data: &mut SettingsData,
+    old: &AudioDeviceInventory,
+    new: &AudioDeviceInventory,
+) {
+    data.input_device = device_index(
+        &new.inputs,
+        device_id(&old.inputs, data.input_device).as_deref(),
+    );
+    data.output_device = device_index(
+        &new.outputs,
+        device_id(&old.outputs, data.output_device).as_deref(),
+    );
+}
+
 fn resolution_index(w: u16, h: u16) -> i32 {
     RESOLUTIONS
         .iter()
@@ -297,6 +312,88 @@ pub fn from_data(
     s
 }
 
+/// Only commit actual edits. In particular, a device missing from the
+/// inventory displays as default and must survive unrelated edits.
+pub fn apply_edits(
+    current: &mut ClientSettings,
+    before: &SettingsData,
+    after: &SettingsData,
+    devices: &AudioDeviceInventory,
+) {
+    let old = from_data(before, current, devices);
+    let new = from_data(after, current, devices);
+    macro_rules! copy_changes {
+        ($($field:ident),* $(,)?) => {
+            $(if old.$field != new.$field { current.$field = new.$field; })*
+        };
+    }
+    copy_changes!(
+        nickname,
+        advanced_mode,
+        input_device_id,
+        output_device_id,
+        input_volume_pct,
+        output_volume_pct,
+        voice_normalization_enabled,
+        voice_mode,
+        ptt_hotkey,
+        vad_sensitivity_db,
+        noise_suppression_enabled,
+        auto_install_models,
+        auto_check_updates,
+        desktop_notifications,
+        sound_cues,
+        classic_sounds,
+        preferred_sample_rate_hz,
+        audio_buffer_ms,
+        wasapi_exclusive_mode,
+        high_pass_filter_hz,
+        soft_limiter_enabled,
+        voice_normalization_target_dbfs,
+        voice_normalization_max_boost_db,
+        denoiser_backend,
+        dpdfnet_model,
+        dpdfnet_attenuation_limit_db,
+        dpdfnet_wet_mix_pct,
+        vad_open_threshold_db,
+        vad_close_threshold_db,
+        vad_hold_ms,
+        vad_release_ms,
+        ptt_release_delay_ms,
+        linux_hotkey_mode,
+        opus_frame_duration,
+        opus_bitrate_kbps,
+        opus_vbr,
+        opus_inband_fec,
+        opus_expected_packet_loss_pct,
+        opus_dtx,
+        jitter_min_ms,
+        jitter_target_ms,
+        jitter_max_ms,
+        quic_keepalive_secs,
+        max_datagram_bytes,
+        reconnect_max_backoff_secs,
+        show_telemetry_overlay,
+        upload_speed_limit_kib_s,
+        download_speed_limit_kib_s,
+        screen_share_max_width,
+        screen_share_max_height,
+        screen_share_fps,
+        screen_share_jpeg_quality,
+        screen_share_tile_delta,
+        screen_share_codec,
+        screen_share_encoder,
+        screen_share_forced_encoder,
+        screen_share_bitrate_kbps,
+        screen_share_adaptive_bitrate,
+        screen_share_keyframe_interval_secs,
+        screen_share_low_latency,
+        screen_share_audio,
+        video_hardware_decode,
+        log_level
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +408,25 @@ mod tests {
             serde_json::to_value(&back).unwrap(),
             serde_json::to_value(&base).unwrap()
         );
+    }
+
+    #[test]
+    fn filter_edit_preserves_concurrent_changes_and_unavailable_devices() {
+        let devices = AudioDeviceInventory::default();
+        let mut current = ClientSettings {
+            input_device_id: Some("unplugged".into()),
+            ..ClientSettings::default()
+        };
+        let before = to_data(&current, &devices);
+        let mut after = before.clone();
+        after.denoiser_backend = 1;
+        current.output_volume_pct = 37;
+        current.upload_speed_limit_kib_s = 123;
+        current.bookmarks.clear();
+        let mut expected = current.clone();
+        expected.denoiser_backend = DenoiserBackend::Bypass;
+        apply_edits(&mut current, &before, &after, &devices);
+        assert_eq!(current, expected);
     }
 
     #[test]

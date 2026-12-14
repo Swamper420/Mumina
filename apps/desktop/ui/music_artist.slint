@@ -1,0 +1,316 @@
+// "Import artist releases" dialog for the Music window: search for an artist's YouTube channel,
+// inspect their Releases tab, check which albums/EPs/singles to import, and save them as playlists
+// (one per release, or combined into a single playlist).
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollView } from "widgets.slint";
+import { MusicState } from "music_state.slint";
+
+export component ArtistImportDialog inherits ModalBackdrop {
+    dismiss => {
+        if !MusicState.artist-importing {
+            MusicState.artist-close();
+        }
+    }
+    DialogFrame {
+        title: MusicState.artist-step == 0 ? "Import artist releases" : "Releases — " + MusicState.artist-channel-name;
+        icon: @image-url("icons/music.svg");
+        width: min(parent.width - 40px, 540px);
+        height: min(parent.height - 40px, 490px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => {
+            MusicState.artist-close();
+        }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            if MusicState.artist-error != "": Banner {
+                text: MusicState.artist-error;
+                tone: Theme.text-danger;
+            }
+
+            // Step 0: search artist channels (or paste a channel URL).
+            if MusicState.artist-step == 0: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        AeroLineEdit {
+                            height: 24px;
+                            placeholder: "Artist name or YouTube channel URL…";
+                            text <=> MusicState.artist-query;
+                            enabled: !MusicState.artist-loading;
+                            accepted => {
+                                MusicState.artist-search();
+                            }
+                        }
+                    }
+                    AeroButton {
+                        text: "Search";
+                        icon: @image-url("icons/search.svg");
+                        primary: true;
+                        enabled: MusicState.artist-query != "" && !MusicState.artist-loading;
+                        clicked => {
+                            MusicState.artist-search();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.input;
+                    border-width: 1px;
+                    border-color: Theme.border-inset;
+                    if MusicState.artist-loading: Muted {
+                        text: "Searching YouTube channels…";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-channels.length == 0: Muted {
+                        x: 20px;
+                        width: parent.width - 40px;
+                        text: MusicState.artist-searched ? "No matching YouTube channels found. Try another name or paste the channel URL directly." : "Enter an artist name to find their official YouTube channel, or paste a channel URL.";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-channels.length > 0: ScrollView {
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 2px;
+                            alignment: start;
+                            for ch in MusicState.artist-channels: Rectangle {
+                                height: 46px;
+                                border-radius: Theme.radius-xs;
+                                background: ch-ta.has-hover ? Theme.row-hover-accent : transparent;
+                                border-width: ch-ta.has-hover ? 1px : 0px;
+                                border-color: Theme.row-hover-border;
+                                ch-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        MusicState.artist-pick-channel(ch.index);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    Icon {
+                                        source: @image-url("icons/music.svg");
+                                        size: 14px;
+                                        tone: Theme.text-accent;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: ch.name;
+                                            color: Theme.text-bright;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: ch.detail != "" ? ch.detail : ch.url;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-size-small;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Muted {
+                        text: "Pick a channel to list its albums, EPs and singles.";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    AeroButton {
+                        text: "Cancel";
+                        clicked => {
+                            MusicState.artist-close();
+                        }
+                    }
+                }
+            }
+
+            // Step 1: pick releases to import.
+            if MusicState.artist-step == 1: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    AeroButton {
+                        text: "Back";
+                        enabled: !MusicState.artist-importing;
+                        clicked => {
+                            MusicState.artist-back();
+                        }
+                    }
+                    Muted {
+                        text: MusicState.artist-loading ? "Loading releases…" : MusicState.artist-releases.length == 0 ? "No releases" : MusicState.artist-selected-count + " of " + MusicState.artist-releases.length + " selected";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-releases.length > 0 && !MusicState.artist-importing: LinkButton {
+                        text: "Select all";
+                        clicked => {
+                            MusicState.artist-select-all(true);
+                        }
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-releases.length > 0 && !MusicState.artist-importing: LinkButton {
+                        text: "None";
+                        clicked => {
+                            MusicState.artist-select-all(false);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.input;
+                    border-width: 1px;
+                    border-color: Theme.border-inset;
+                    if MusicState.artist-loading: Muted {
+                        text: "Loading releases from " + MusicState.artist-channel-name + "…";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-releases.length == 0: Muted {
+                        x: 20px;
+                        width: parent.width - 40px;
+                        text: "No releases found on this channel's YouTube Releases tab.";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if !MusicState.artist-loading && MusicState.artist-releases.length > 0: ScrollView {
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 2px;
+                            alignment: start;
+                            for rel in MusicState.artist-releases: Rectangle {
+                                height: 32px;
+                                border-radius: Theme.radius-xs;
+                                background: rel-ta.has-hover && !MusicState.artist-importing ? Theme.row-hover-accent : transparent;
+                                rel-ta := TouchArea {
+                                    enabled: !MusicState.artist-importing;
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        MusicState.artist-toggle-release(rel.index);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    AeroCheckBox {
+                                        horizontal-stretch: 1;
+                                        controlled: true;
+                                        checked: rel.checked;
+                                        enabled: !MusicState.artist-importing;
+                                        text: rel.title;
+                                        toggled => {
+                                            MusicState.artist-toggle-release(rel.index);
+                                        }
+                                    }
+                                    if rel.detail != "": Text {
+                                        text: rel.detail;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-size-small;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !MusicState.artist-loading && MusicState.artist-releases.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    AeroCheckBox {
+                        text: "Combine into one playlist";
+                        checked <=> MusicState.artist-combine;
+                        enabled: !MusicState.artist-importing;
+                        tip: "Unchecked: creates one playlist per release (\"Artist - Release\"). Checked: puts all selected releases into one playlist.";
+                    }
+                    if MusicState.artist-combine: VerticalLayout {
+                        width: 220px;
+                        alignment: center;
+                        AeroLineEdit {
+                            height: 24px;
+                            placeholder: "Combined playlist name";
+                            text <=> MusicState.artist-combine-name;
+                            enabled: !MusicState.artist-importing;
+                        }
+                    }
+                }
+
+                if MusicState.artist-importing: VerticalLayout {
+                    spacing: 5px;
+                    ProgressBar {
+                        height: 8px;
+                        progress: MusicState.artist-import-progress;
+                        fill: Theme.border-accent;
+                        track: Theme.input;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: MusicState.artist-import-text;
+                            color: Theme.text-accent;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        AeroButton {
+                            text: "Cancel";
+                            clicked => {
+                                MusicState.artist-cancel-import();
+                            }
+                        }
+                    }
+                }
+
+                if !MusicState.artist-importing: HorizontalLayout {
+                    spacing: 6px;
+                    Muted {
+                        text: "Saves links to playlists; audio caches on play.";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    AeroButton {
+                        text: "Cancel";
+                        clicked => {
+                            MusicState.artist-close();
+                        }
+                    }
+                    AeroButton {
+                        text: MusicState.artist-selected-count == 1 ? "Import 1 release" : "Import " + MusicState.artist-selected-count + " releases";
+                        icon: @image-url("icons/list.svg");
+                        primary: true;
+                        enabled: !MusicState.artist-loading && MusicState.artist-selected-count > 0 && (!MusicState.artist-combine || MusicState.artist-combine-name != "");
+                        clicked => {
+                            MusicState.artist-import();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

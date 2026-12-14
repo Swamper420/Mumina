@@ -21,7 +21,7 @@ pub const MAX_HISTORY_ROWS: i64 = 5_000;
 /// Songs per saved playlist.
 pub const MAX_PLAYLIST_ITEMS: usize = 1_000;
 /// Saved playlists per bot.
-pub const MAX_PLAYLISTS: i64 = 200;
+pub const MAX_PLAYLISTS: i64 = 500;
 
 pub(super) fn create_library_tables(conn: &Connection) -> Result<(), BotError> {
     conn.execute_batch(

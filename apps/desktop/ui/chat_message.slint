@@ -97,7 +97,15 @@ export component MessageRow inherits Rectangle {
             Store.want-video-thumb(root.video-preview-id);
         }
     }
-    init => { root.want-video-thumb(); }
+    property <string> first-row-id: root.index == 0 ? root.data.id : "";
+    callback first-row-visible(string);
+    init => {
+        if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
+        root.want-video-thumb();
+    }
+    changed first-row-id => {
+        if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
+    }
     changed video-preview-id => { root.want-video-thumb(); }
     background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover ? Theme.row-hover : transparent;
     min-height: content.min-height;

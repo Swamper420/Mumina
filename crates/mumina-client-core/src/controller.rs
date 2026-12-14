@@ -35,7 +35,7 @@ use crate::diagnostics::{
 };
 use crate::hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend};
 use crate::media_player::MediaPlayerHub;
-use crate::models::{ModelInstallStatus, ModelManager};
+use crate::models::ModelInstallStatus;
 use crate::session::{ClientSession, ConnectParams, SessionEvent};
 use crate::settings::{
     ClientSettings, DenoiserBackend, MAX_PEER_VOLUME_PCT, OpusFrameDurationMs, PeerPreference,
@@ -380,7 +380,6 @@ struct ControllerState {
     session: Option<Arc<ClientSession>>,
     audio: Option<AudioEngine>,
     hotkey: Box<dyn HotkeyBackend>,
-    hotkey_pressed: Arc<AtomicBool>,
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
     peer_overrides: HashMap<SessionId, PeerPreference>,
@@ -452,8 +451,18 @@ impl ControllerState {
         }
     }
 
+    /// A stopped sender may still be draining queued frames. Leave its route
+    /// disabled and give the replacement its own route to the joined channel.
+    fn start_voice_route(&mut self) -> Arc<AtomicU16> {
+        self.active_channel_atomic = Arc::new(AtomicU16::new(self.current_channel_id.unwrap_or(0)));
+        Arc::clone(&self.active_channel_atomic)
+    }
+
     fn stop_audio(&mut self) {
         self.active_channel_atomic.store(0, Ordering::Release);
+        if self.current_channel_id.is_none() || self.reconnect_target.is_none() {
+            self.manual_ptt.store(false, Ordering::Release);
+        }
         if let Some(handle) = self.loopback_task.take() {
             handle.abort();
         }
@@ -466,11 +475,11 @@ impl ControllerState {
         self.speaking_senders.clear();
     }
 
-    /// Re-enable loopback on a freshly (re)started engine, preserving the playback mode.
+    /// Enable monitoring without routing even the first silent-test frame to speakers.
     fn resume_loopback(&mut self) {
         if let Some(audio) = &self.audio {
-            audio.set_loopback_enabled(true);
             audio.set_loopback_playback(self.loopback_playback);
+            audio.set_loopback_enabled(true);
             self.loopback_active = true;
         }
     }
@@ -669,6 +678,7 @@ fn to_peer_view(
 /// Thread-safe, GUI-independent client controller for Desktop Voice MVP and headless tests.
 pub struct ClientController {
     state: Arc<RwLock<ControllerState>>,
+    manual_ptt: Arc<AtomicBool>,
     connect_lock: Mutex<()>,
     /// Wakes an in-flight `connect` so it gives up (Cancel button, Disconnect, newer request).
     connect_cancel: Notify,
@@ -700,12 +710,11 @@ impl ClientController {
 
     fn from_engine(engine: ClientEngine, downloads_dir: PathBuf) -> Self {
         let settings = engine.settings().clone();
-        let hotkey_pressed = Arc::new(AtomicBool::new(false));
         let manual_ptt = Arc::new(AtomicBool::new(false));
         let hotkey = create_hotkey_backend(
             settings.linux_hotkey_mode,
             &settings.ptt_hotkey,
-            Arc::clone(&hotkey_pressed),
+            Arc::new(AtomicBool::new(false)),
         );
         let devices = list_audio_devices();
         let models = engine.model_manager().list_models();
@@ -725,8 +734,7 @@ impl ClientController {
             session: None,
             audio: None,
             hotkey,
-            hotkey_pressed,
-            manual_ptt,
+            manual_ptt: Arc::clone(&manual_ptt),
             active_channel_atomic: Arc::new(AtomicU16::new(0)),
             peer_overrides: HashMap::new(),
             peer_channels: HashMap::new(),
@@ -775,6 +783,7 @@ impl ClientController {
         ));
         Self {
             state: Arc::new(RwLock::new(state)),
+            manual_ptt,
             connect_lock: Mutex::new(()),
             connect_cancel: Notify::new(),
             events_tx,
@@ -1024,8 +1033,6 @@ impl ClientController {
                 self.events_tx.clone(),
                 Arc::clone(&self.video_hub),
                 Arc::clone(&session),
-                Arc::clone(&guard.hotkey_pressed),
-                Arc::clone(&guard.manual_ptt),
             );
             guard.play_cue(SoundCue::Connect);
             guard.build_snapshot().await
@@ -1146,14 +1153,16 @@ impl ClientController {
             }
             match channel_id {
                 Some(cid) => {
-                    if prev_channel.is_none() && guard.loopback_active {
+                    // A standalone mic test has no voice sender, even if a
+                    // roster event already updated current_channel_id.
+                    if guard.loopback_task.is_some() {
                         guard.stop_audio();
                     }
-                    guard.active_channel_atomic.store(cid, Ordering::Release);
-                    if guard.audio.is_none() {
-                        Self::start_audio_locked(&mut guard, Arc::clone(&session));
-                    } else if let Some(audio) = &guard.audio {
+                    if let Some(audio) = &guard.audio {
+                        guard.active_channel_atomic.store(cid, Ordering::Release);
                         audio.clear_mixer();
+                    } else {
+                        Self::start_audio_locked(&mut guard, Arc::clone(&session));
                     }
                     if prev_channel != Some(cid) {
                         guard.play_cue(SoundCue::JoinChannel);
@@ -1526,22 +1535,19 @@ impl ClientController {
         Ok(snapshot)
     }
 
+    /// Record focused-window key edges in delivery order, even while a settings
+    /// write holds the controller lock. The session tick also reads this flag.
+    pub fn set_manual_ptt_now(&self, pressed: bool) {
+        self.manual_ptt.store(pressed, Ordering::Release);
+        if let Ok(guard) = self.state.try_read()
+            && let Some(audio) = &guard.audio
+        {
+            audio.set_ptt_pressed(pressed || guard.hotkey.is_pressed());
+        }
+    }
+
     pub async fn set_manual_ptt(&self, pressed: bool) {
-        let (manual, hotkey_flag, has_audio, audio_ptr_pressed) = {
-            let guard = self.state.read().await;
-            guard.manual_ptt.store(pressed, Ordering::Relaxed);
-            let combined = pressed || guard.hotkey_pressed.load(Ordering::Relaxed);
-            if let Some(audio) = &guard.audio {
-                audio.set_ptt_pressed(combined);
-            }
-            (
-                Arc::clone(&guard.manual_ptt),
-                Arc::clone(&guard.hotkey_pressed),
-                guard.audio.is_some(),
-                combined,
-            )
-        };
-        let _ = (manual, hotkey_flag, has_audio, audio_ptr_pressed);
+        self.set_manual_ptt_now(pressed);
     }
 
     /// Update only the file transfer speed limits (in KiB/s, `0` = unlimited), persisting to
@@ -1551,32 +1557,60 @@ impl ClientController {
         upload_kib_s: u32,
         download_kib_s: u32,
     ) -> Result<ClientSnapshot, ClientError> {
-        let mut next = self.settings().await;
-        next.upload_speed_limit_kib_s = upload_kib_s;
-        next.download_speed_limit_kib_s = download_kib_s;
-        self.update_settings(next).await
+        self.edit_settings(|next| {
+            next.upload_speed_limit_kib_s = upload_kib_s;
+            next.download_speed_limit_kib_s = download_kib_s;
+        })
+        .await
     }
 
     pub async fn update_settings(
         &self,
         next: ClientSettings,
     ) -> Result<ClientSnapshot, ClientError> {
-        let (snapshot, model_recheck) = {
-            let mut guard = self.state.write().await;
-            let prev = guard.engine.settings().clone();
-            let saved = guard.engine.update_settings(next)?;
+        self.edit_settings(move |settings| *settings = next).await
+    }
 
-            if prev.linux_hotkey_mode != saved.linux_hotkey_mode {
-                guard.hotkey = create_hotkey_backend(
-                    saved.linux_hotkey_mode,
-                    &saved.ptt_hotkey,
-                    Arc::clone(&guard.hotkey_pressed),
-                );
-            } else if prev.ptt_hotkey != saved.ptt_hotkey
-                && let Err(msg) = guard.hotkey.set_keybind(&saved.ptt_hotkey)
-            {
-                warn!("PTT keybind update rejected: {msg}");
+    /// Edit the latest settings under the controller lock so concurrent, unrelated
+    /// changes (e.g. bookmarks and volume) cannot overwrite each other.
+    pub async fn edit_settings(
+        &self,
+        edit: impl FnOnce(&mut ClientSettings),
+    ) -> Result<ClientSnapshot, ClientError> {
+        let (snapshot, model_recheck) = {
+            let mut guard = Arc::clone(&self.state).write_owned().await;
+            let prev = guard.engine.settings().clone();
+            let mut next = prev.clone();
+            edit(&mut next);
+            let rebind = prev.linux_hotkey_mode != next.linux_hotkey_mode
+                || prev.ptt_hotkey != next.ptt_hotkey;
+            if rebind && crate::normalize_keybind(&next.ptt_hotkey).is_none() {
+                return Err(ClientError::InvalidInput(
+                    "Unsupported push-to-talk key".into(),
+                ));
             }
+            let reset_ptt = rebind || prev.voice_mode != next.voice_mode;
+            let (mut guard, saved) = tokio::task::spawn_blocking(move || {
+                let saved = guard.engine.update_settings(next)?;
+                if reset_ptt {
+                    guard.manual_ptt.store(false, Ordering::Release);
+                    if let Some(audio) = &guard.audio {
+                        audio.reset_ptt();
+                    }
+                }
+                if rebind {
+                    // The retired input worker may still report a key edge
+                    // while stopping. Never share its flag with a new binding.
+                    guard.hotkey = create_hotkey_backend(
+                        saved.linux_hotkey_mode,
+                        &saved.ptt_hotkey,
+                        Arc::new(AtomicBool::new(false)),
+                    );
+                }
+                Ok::<_, ClientError>((guard, saved))
+            })
+            .await
+            .map_err(std::io::Error::other)??;
 
             guard
                 .video_hub
@@ -1585,6 +1619,12 @@ impl ClientController {
                 .video_hub
                 .audio
                 .set_output_device(saved.output_device_id.clone());
+            if prev.output_device_id != saved.output_device_id
+                || prev.audio_buffer_ms != saved.audio_buffer_ms
+            {
+                self.media_players
+                    .change_output(saved.output_device_id.as_deref(), saved.audio_buffer_ms);
+            }
             self.upload_limit_bps.store(
                 u64::from(saved.upload_speed_limit_kib_s) * 1024,
                 Ordering::Relaxed,
@@ -1628,12 +1668,7 @@ impl ClientController {
                 && let Some(session) = guard.session.clone()
             {
                 if needs_audio_restart || guard.audio.is_none() {
-                    let keep_loopback = guard.loopback_active;
-                    guard.stop_audio();
                     Self::start_audio_locked(&mut guard, session);
-                    if keep_loopback {
-                        guard.resume_loopback();
-                    }
                 } else if let Some(audio) = &guard.audio {
                     audio.apply_live_params(live_params_from_settings(&saved));
                 }
@@ -1698,12 +1733,7 @@ impl ClientController {
                 if guard.current_channel_id.is_some()
                     && let Some(session) = guard.session.clone()
                 {
-                    let keep_loopback = guard.loopback_active;
-                    guard.stop_audio();
                     Self::start_audio_locked(&mut guard, session);
-                    if keep_loopback {
-                        guard.resume_loopback();
-                    }
                 } else if guard.loopback_active {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
@@ -1739,14 +1769,21 @@ impl ClientController {
                     && let Some(audio) = &guard.audio
                 {
                     audio.set_loopback_playback(playback);
-                } else if guard.current_channel_id.is_some() && guard.audio.is_some() {
-                    guard.resume_loopback();
+                } else if guard.current_channel_id.is_some()
+                    && let Some(session) = guard.session.clone()
+                {
+                    if guard.audio.is_some() {
+                        guard.resume_loopback();
+                    } else {
+                        guard.loopback_active = true;
+                        Self::start_audio_locked(&mut guard, session);
+                    }
                 } else {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
-                    if !guard.loopback_active {
-                        start_err = guard.audio_error.clone();
-                    }
+                }
+                if !guard.loopback_active {
+                    start_err = guard.audio_error.clone();
                 }
             } else if guard.current_channel_id.is_some() {
                 if let Some(audio) = &guard.audio {
@@ -1781,14 +1818,10 @@ impl ClientController {
         events_tx: &broadcast::Sender<ControllerEvent>,
         guard: &mut ControllerState,
     ) {
-        let settings = guard.engine.settings();
-        let manager = guard.engine.model_manager();
-        let cfg = audio_config_from_settings(settings, &manager);
+        let mut cfg = audio_config(guard);
+        cfg.mic_test_playback = Some(guard.loopback_playback);
         match AudioEngine::start_loopback(cfg) {
             Ok(audio) => {
-                audio.set_muted(guard.self_muted);
-                audio.set_deafened(guard.self_deafened);
-                audio.set_loopback_playback(guard.loopback_playback);
                 guard.cue_router.set_audio_handle(audio.cue_handle());
                 guard.audio = Some(audio);
                 guard.audio_error = None;
@@ -1848,15 +1881,14 @@ impl ClientController {
     }
 
     fn start_audio_locked(guard: &mut ControllerState, session: Arc<ClientSession>) {
-        let settings = guard.engine.settings();
-        let manager = guard.engine.model_manager();
-        let cfg = audio_config_from_settings(settings, &manager);
+        let cfg = audio_config(guard);
+        let testing = cfg.mic_test_playback.is_some();
+        guard.stop_audio();
         let (encoded_tx, encoded_rx) = std::sync::mpsc::sync_channel::<EncodedVoiceFrame>(128);
 
         match AudioEngine::start(cfg, encoded_tx) {
             Ok(audio) => {
-                audio.set_muted(guard.self_muted);
-                audio.set_deafened(guard.self_deafened);
+                guard.loopback_active = testing;
                 for (&sid, ov) in &guard.peer_overrides {
                     audio.set_sender_gain(sid, f32::from(ov.volume_pct) / 100.0);
                     audio.set_sender_muted(sid, ov.muted);
@@ -1868,7 +1900,7 @@ impl ClientController {
                 guard.audio = Some(audio);
                 guard.audio_error = None;
 
-                let active_channel = Arc::clone(&guard.active_channel_atomic);
+                let active_channel = guard.start_voice_route();
                 let tx_session = session;
                 let _ = std::thread::Builder::new()
                     .name("mumina-voice-tx".to_string())
@@ -1965,8 +1997,6 @@ impl ClientController {
         events_tx: broadcast::Sender<ControllerEvent>,
         video_hub: Arc<VideoSinkHub>,
         session: Arc<ClientSession>,
-        hotkey_pressed: Arc<AtomicBool>,
-        manual_ptt: Arc<AtomicBool>,
     ) -> Vec<JoinHandle<()>> {
         video_hub.set_session(Some(Arc::clone(&session)));
 
@@ -2203,6 +2233,7 @@ impl ClientController {
                             guard.stop_local_screen_share();
                             guard.reset_video_receive();
                             guard.draw_game.reset();
+                            guard.manual_ptt.store(false, Ordering::Release);
                             guard.stop_audio();
                             guard.session = None;
                             guard.current_channel_id = None;
@@ -2286,8 +2317,6 @@ impl ClientController {
         let hub_tick = Arc::clone(&video_hub);
         let tick_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(15));
-            let mut prev_local_speaking = false;
-            let mut prev_speaking_senders: Vec<SessionId> = Vec::new();
             let mut tick_count: u32 = 0;
             let mut prev_bw_at = Instant::now();
             let mut prev_tx_bytes: u64 = 0;
@@ -2323,11 +2352,15 @@ impl ClientController {
                     changed,
                 ) = {
                     let guard = state_tick.read().await;
-                    if guard.session.is_none() {
+                    if !guard
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(s, &sess_tick))
+                    {
                         break;
                     }
-                    let pressed = hotkey_pressed.load(Ordering::Relaxed)
-                        || manual_ptt.load(Ordering::Relaxed);
+                    let pressed =
+                        guard.hotkey.is_pressed() || guard.manual_ptt.load(Ordering::Acquire);
                     let effective_rtt = guard.rtt_ms.or(Some(net_stats.quic_rtt_ms));
                     let video_encode_ms = guard.local_share.as_ref().map_or((0.0, 0, 0), |l| {
                         (l.last_encode_ms(), l.target_kbps(), l.frames_dropped())
@@ -2345,7 +2378,7 @@ impl ClientController {
                         let inf_ms = audio.denoiser_inference_ms();
                         let ss = audio.speaking_senders();
                         let mixer = audio.mixer_telemetry();
-                        let edge = ls != prev_local_speaking || ss != prev_speaking_senders;
+                        let edge = ls != guard.local_speaking || ss != guard.speaking_senders;
                         (
                             ls,
                             lvl,
@@ -2362,7 +2395,7 @@ impl ClientController {
                             edge,
                         )
                     } else {
-                        let edge = prev_local_speaking || !prev_speaking_senders.is_empty();
+                        let edge = guard.local_speaking || !guard.speaking_senders.is_empty();
                         (
                             false,
                             -100.0,
@@ -2412,8 +2445,6 @@ impl ClientController {
                 }
 
                 if changed {
-                    prev_local_speaking = local_speaking;
-                    prev_speaking_senders.clone_from(&speaking_senders);
                     let mut guard = state_tick.write().await;
                     guard.local_speaking = local_speaking;
                     guard.speaking_senders.clone_from(&speaking_senders);
@@ -2677,6 +2708,18 @@ async fn run_reconnect_loop(
                         session.close();
                         return;
                     }
+                    // A fresh server session defaults to unmuted and hearing.
+                    // Restore presence before starting any replacement audio.
+                    if (guard.self_muted || guard.self_deafened)
+                        && session
+                            .set_voice_state(guard.self_muted, guard.self_deafened)
+                            .await
+                            .is_err()
+                    {
+                        session.close();
+                        continue;
+                    }
+                    guard.clear_session_tasks();
                     guard.engine.set_connection(ConnectionState::Connected {
                         server: addr_display.clone(),
                         rtt_ms: 0,
@@ -2693,8 +2736,7 @@ async fn run_reconnect_loop(
                     let initial_peers = session.peers().await;
                     guard.hydrate_peer_preferences(&initial_peers);
                     guard.reconnect_task = None;
-                    if let Some(cid) = rejoined_channel {
-                        guard.active_channel_atomic.store(cid, Ordering::Release);
+                    if rejoined_channel.is_some() {
                         ClientController::start_audio_locked(&mut guard, Arc::clone(&session));
                     }
                     guard.tasks = ClientController::spawn_session_tasks(
@@ -2702,8 +2744,6 @@ async fn run_reconnect_loop(
                         events_tx.clone(),
                         Arc::clone(&video_hub),
                         Arc::clone(&session),
-                        Arc::clone(&guard.hotkey_pressed),
-                        Arc::clone(&guard.manual_ptt),
                     );
                     guard.build_snapshot().await
                 };
@@ -2735,10 +2775,9 @@ async fn run_reconnect_loop(
     }
 }
 
-fn audio_config_from_settings(
-    settings: &ClientSettings,
-    model_manager: &ModelManager,
-) -> AudioEngineConfig {
+fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
+    let settings = guard.engine.settings();
+    let model_manager = guard.engine.model_manager();
     let frame_duration = match settings.opus_frame_duration {
         OpusFrameDurationMs::Ms10 => OpusFrameDuration::Ms10,
         OpusFrameDurationMs::Ms20 => OpusFrameDuration::Ms20,
@@ -2749,6 +2788,9 @@ fn audio_config_from_settings(
     let denoiser_enabled =
         settings.noise_suppression_enabled && settings.denoiser_backend == DenoiserBackend::DpdfNet;
     AudioEngineConfig {
+        initially_muted: guard.self_muted,
+        initially_deafened: guard.self_deafened,
+        mic_test_playback: guard.loopback_active.then_some(guard.loopback_playback),
         input_device_id: settings.input_device_id.clone(),
         output_device_id: settings.output_device_id.clone(),
         preferred_sample_rate_hz: settings.preferred_sample_rate_hz,
@@ -2811,6 +2853,52 @@ fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn audio_restart_restores_voice_route_without_reviving_old_sender() {
+        let dir = std::env::temp_dir().join(format!("mumina-route-{}", std::process::id()));
+        let ctrl = ClientController::open_in_dir(&dir).unwrap();
+        let mut state = ctrl.state.write().await;
+        state.current_channel_id = Some(7);
+        let old = state.start_voice_route();
+        state.stop_audio();
+        let new = state.start_voice_route();
+        assert_eq!(old.load(Ordering::Acquire), 0);
+        assert_eq!(new.load(Ordering::Acquire), 7);
+        state.current_channel_id = None;
+        state.stop_audio();
+        assert_eq!(new.load(Ordering::Acquire), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_ptt_edges_and_rebinding_cannot_latch_the_microphone() {
+        let dir = std::env::temp_dir().join(format!("mumina-ptt-{}", std::process::id()));
+        let ctrl = ClientController::open_in_dir(&dir).unwrap();
+        {
+            let _busy = ctrl.state.write().await;
+            ctrl.set_manual_ptt_now(true);
+            ctrl.set_manual_ptt_now(false);
+        }
+        assert!(!ctrl.manual_ptt.load(Ordering::Acquire));
+        ctrl.set_manual_ptt_now(true);
+        ctrl.edit_settings(|s| s.output_volume_pct = 51)
+            .await
+            .unwrap();
+        assert!(ctrl.manual_ptt.load(Ordering::Acquire));
+        ctrl.edit_settings(|s| s.ptt_hotkey = "KeyV".into())
+            .await
+            .unwrap();
+        assert!(!ctrl.manual_ptt.load(Ordering::Acquire));
+        assert!(ctrl.edit_settings(|s| s.ptt_hotkey.clear()).await.is_err());
+        assert_eq!(ctrl.settings().await.ptt_hotkey, "KeyV");
+        ctrl.set_manual_ptt_now(true);
+        ctrl.edit_settings(|s| s.voice_mode = VoiceActivationMode::VoiceActivity)
+            .await
+            .unwrap();
+        assert!(!ctrl.manual_ptt.load(Ordering::Acquire));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn parse_invite_uri_variants() {

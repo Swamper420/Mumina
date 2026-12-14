@@ -2,8 +2,19 @@
 // mapped onto `ClientSettings` in src/settings_map.rs) and the `SettingsState` global.
 
 import { Theme } from "theme.slint";
-import { AeroSlider, FieldRow } from "widgets.slint";
+import { AeroCheckBox, AeroComboBox, AeroLineEdit } from "widgets.slint";
 import { BookmarkRow, ModelRow } from "store.slint";
+
+// Keep the draft authoritative after edits, validation and failed writes.
+export component SettingsCheckBox inherits AeroCheckBox { controlled: true; }
+export component SettingsComboBox inherits AeroComboBox { controlled: true; }
+export component SettingsLineEdit inherits AeroLineEdit {
+    in property <string> value;
+    text: root.value;
+    changed value => {
+        if root.text != root.value { root.text = root.value; }
+    }
+}
 
 export struct SettingsData {
     nickname: string,
@@ -107,7 +118,12 @@ export global SettingsState {
     in-out property <string> new-bm-port: "7474";
     in-out property <bool> capturing-hotkey;
 
-    callback save();
+    in property <bool> saving;
+    callback edited();
+    callback close-settings();
+    changed draft => {
+        if self.open { self.edited(); }
+    }
     callback refresh-devices();
     callback toggle-loopback(bool);
     callback download-model(string);

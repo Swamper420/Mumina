@@ -1,14 +1,14 @@
-// Music window shared list row, multi-select bar, empty text and list footer.
+// Music window shared list row, multi-select bar, empty state and list footer.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Muted, TipArea } from "widgets.slint";
+import { AeroButton, FlatIconButton, Gloss, Muted, TipArea } from "widgets.slint";
 import { MusicState, MusicRow } from "music_state.slint";
 import { CoverArt } from "music_bar.slint";
 
 component RowButton inherits FlatIconButton {
-    width: 40px;
-    height: 40px;
-    icon-size: 16px;
+    width: 28px;
+    height: 28px;
+    icon-size: 13px;
 }
 
 /// One song. `list`: 0 queue, 1 history, 2 library, 3 playlist items.
@@ -30,26 +30,36 @@ export component SongRow inherits Rectangle {
     // Hover buttons act on the whole selection when this row is part of it.
     property <bool> multi: root.data.selected && MusicState.selected-count > 1;
     property <string> scope: root.multi ? " (" + MusicState.selected-count + " selected songs)" : "";
-    height: 44px;
+    height: 46px;
     opacity: root.is-drag-source ? 0.45 : 1.0;
     background: root.data.selected ? Theme.row-selected-glass
-        : root.data.current ? @linear-gradient(180deg, #1b344d 0%, #132538 100%)
+        : root.data.current ? @linear-gradient(180deg, #1d3955c8 0%, #132538b8 100%)
         : ta.has-hover && !root.is-dragging ? Theme.row-hover-accent
-        : root.row-index >= 0 && Math.mod(root.row-index, 2) == 1 ? #ffffff05
+        : root.row-index >= 0 && Math.mod(root.row-index, 2) == 1 ? #ffffff04
         : transparent;
     border-width: root.data.selected || (ta.has-hover && !root.is-dragging) || root.is-drag-source ? 1px : 0px;
-    border-color: root.is-drag-source ? Theme.border-accent : root.data.selected ? Theme.row-selected-border : Theme.row-hover-border;
+    border-color: root.is-drag-source ? Theme.border-accent
+        : root.data.selected ? Theme.row-selected-border
+        : Theme.row-hover-border;
     init => {
         if root.data.art && !root.data.has-thumb {
             MusicState.want-thumb(root.data.key);
         }
     }
-    // The current song: an accent bar on the left edge.
+    // The current song: crisp accent bar on the left edge + subtle top sheen.
     if root.data.current: Rectangle {
         x: 0;
+        y: 0;
         width: 3px;
         height: parent.height;
         background: Theme.border-accent;
+    }
+    if root.data.current: Rectangle {
+        x: 3px;
+        y: 0;
+        width: parent.width - 3px;
+        height: 1px;
+        background: Theme.border-accent.with-alpha(0.28);
     }
     ta := TouchArea {
         mouse-cursor: root.is-drag-source ? grabbing : root.draggable && self.has-hover ? grab : default;
@@ -83,8 +93,8 @@ export component SongRow inherits Rectangle {
             }
         }
         HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 4px;
+            padding-left: 8px;
+            padding-right: 10px;
             spacing: 8px;
             if root.draggable: VerticalLayout {
                 width: 10px;
@@ -97,24 +107,38 @@ export component SongRow inherits Rectangle {
                         width: 2px;
                         height: 2px;
                         border-radius: 1px;
-                        background: ta.has-hover || root.is-drag-source ? Theme.text-secondary : #ffffff30;
+                        background: ta.has-hover || root.is-drag-source ? Theme.text-secondary : #ffffff24;
                     }
                 }
             }
-            if root.number >= 0: Text {
-                width: 24px;
-                text: root.data.current && MusicState.status == 2 ? "▶" : root.number;
-                color: root.data.current ? Theme.text-accent : Theme.text-muted;
-                font-family: Theme.font-mono;
-                font-size: Theme.font-size-small;
-                horizontal-alignment: right;
-                vertical-alignment: center;
+            if root.number >= 0: Rectangle {
+                width: 22px;
+                if root.data.current && (MusicState.status == 2 || MusicState.status == 3): Image {
+                    width: 11px;
+                    height: 11px;
+                    x: parent.width - self.width - 2px;
+                    y: (parent.height - self.height) / 2;
+                    source: MusicState.status == 2 ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                    colorize: Theme.text-accent;
+                }
+                if !(root.data.current && (MusicState.status == 2 || MusicState.status == 3)): Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.number;
+                    color: root.data.current ? Theme.text-accent : Theme.text-muted;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
             }
             VerticalLayout {
                 alignment: center;
                 CoverArt {
                     width: 34px;
                     height: 34px;
+                    border-radius: Theme.radius-sm;
+                    border-color: Theme.border-dark;
                     source: root.data.thumb;
                     has-art: root.data.has-thumb;
                 }
@@ -122,12 +146,12 @@ export component SongRow inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                spacing: 1px;
+                spacing: 2px;
                 Text {
                     text: root.data.title;
                     color: root.data.current ? Theme.text-accent : Theme.text;
                     font-size: Theme.font-size;
-                    font-weight: root.data.current ? 700 : 400;
+                    font-weight: root.data.current ? 700 : 500;
                     overflow: elide;
                 }
                 Text {
@@ -140,7 +164,7 @@ export component SongRow inherits Rectangle {
             if ta.has-hover && !root.is-dragging: VerticalLayout {
                 alignment: center;
                 HorizontalLayout {
-                    spacing: 1px;
+                    spacing: 2px;
                     if root.list == 0: RowButton {
                         icon: @image-url("icons/play.svg");
                         tip: "Play this song now";
@@ -216,27 +240,29 @@ export component SongRow inherits Rectangle {
             }
             if !(ta.has-hover && !root.is-dragging): Text {
                 text: root.data.duration;
-                color: Theme.text-muted;
+                color: root.data.current ? Theme.text-accent : Theme.text-muted;
                 font-family: Theme.font-mono;
                 font-size: Theme.font-size-small;
                 vertical-alignment: center;
             }
-            if !(ta.has-hover && !root.is-dragging): VerticalLayout {
-                alignment: center;
+            if !(ta.has-hover && !root.is-dragging): Rectangle {
                 width: 14px;
                 if root.data.cached: Image {
                     width: 11px;
                     height: 11px;
                     source: @image-url("icons/download.svg");
-                    colorize: Theme.led-online.with-alpha(0.7);
+                    colorize: Theme.led-online.with-alpha(0.65);
+                }
+                if root.data.cached: TipArea {
+                    tip: "Saved in bot cache";
                 }
             }
         }
     }
     if root.drop-before: Rectangle {
-        x: 6px;
+        x: 8px;
         y: 0px;
-        width: parent.width - 12px;
+        width: parent.width - 16px;
         height: 2px;
         background: #6ec6ff;
         Rectangle {
@@ -249,9 +275,9 @@ export component SongRow inherits Rectangle {
         }
     }
     if root.drop-after: Rectangle {
-        x: 6px;
+        x: 8px;
         y: parent.height - 2px;
-        width: parent.width - 12px;
+        width: parent.width - 16px;
         height: 2px;
         background: #6ec6ff;
         Rectangle {
@@ -268,17 +294,21 @@ export component SongRow inherits Rectangle {
 /// Actions for the picked rows of a list, above its footer.
 export component SelectionBar inherits Rectangle {
     in property <int> list;
-    height: 34px;
+    height: 36px;
     background: Theme.row-selected-glass;
-    border-width: 1px;
-    border-color: Theme.row-selected-border;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.row-selected-border;
+    }
     HorizontalLayout {
-        padding: 4px;
-        padding-left: 8px;
+        padding: 5px;
+        padding-left: 10px;
+        padding-right: 8px;
         spacing: 5px;
         Text {
             text: MusicState.selected-count + " songs selected";
-            color: #ffffff;
+            color: Theme.text-bright;
             font-weight: 600;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -343,22 +373,64 @@ export component SelectionBar inherits Rectangle {
     }
 }
 
-export component EmptyText inherits Muted {
-    horizontal-alignment: center;
-    vertical-alignment: center;
-    wrap: word-wrap;
-}
-
-export component ListFooter inherits Rectangle {
-    height: 32px;
-    background: Theme.toolbar;
-    border-width: 1px;
-    border-color: Theme.border-dark;
-    HorizontalLayout {
-        padding: 4px;
-        padding-left: 8px;
-        spacing: 5px;
-        @children
+export component EmptyText inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <image> icon: @image-url("icons/music.svg");
+    VerticalLayout {
+        alignment: center;
+        padding: 24px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: #ffffff08;
+                border-width: 1px;
+                border-color: #ffffff14;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: root.icon;
+                    colorize: Theme.text-muted;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Muted {
+            text: root.hint;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
     }
 }
 
+export component ListFooter inherits Rectangle {
+    height: 34px;
+    background: Theme.toolbar;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border-dark;
+    }
+    Gloss {
+        radius: 0px;
+        tone: Theme.inner-highlight;
+    }
+    HorizontalLayout {
+        padding: 5px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        @children
+    }
+}

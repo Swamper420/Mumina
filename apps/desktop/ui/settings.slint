@@ -39,7 +39,7 @@ component TabButton inherits Rectangle {
 
 export component SettingsDialog inherits ModalBackdrop {
     dismiss => {
-        SettingsState.open = false;
+        SettingsState.close-settings();
     }
     DialogFrame {
         x: (root.width - self.width) / 2;
@@ -49,7 +49,7 @@ export component SettingsDialog inherits ModalBackdrop {
         width: min(parent.width - 24px, 820px);
         height: min(parent.height - 24px, 620px);
         close => {
-            SettingsState.open = false;
+            SettingsState.close-settings();
         }
         HorizontalLayout {
             padding: 8px;
@@ -109,6 +109,8 @@ export component SettingsDialog inherits ModalBackdrop {
             VerticalLayout {
                 spacing: 6px;
                 ScrollView {
+                    property <string> current-tab: SettingsState.tab;
+                    changed current-tab => { self.scroll-to-top(); }
                     VerticalLayout {
                         padding-right: 6px;
                         alignment: start;
@@ -133,21 +135,17 @@ export component SettingsDialog inherits ModalBackdrop {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    alignment: end;
-                    AeroButton {
-                        text: "Cancel";
-                        sound: 7;
-                        clicked => {
-                            SettingsState.open = false;
-                        }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size;
+                        text: SettingsState.saving ? "Saving…" : "Changes are saved automatically.";
                     }
                     AeroButton {
-                        text: SettingsState.busy ? "Saving..." : "Save";
+                        text: "Done";
                         primary: true;
-                        enabled: !SettingsState.busy;
-                        clicked => {
-                            SettingsState.save();
-                        }
+                        clicked => { SettingsState.close-settings(); }
                     }
                 }
             }

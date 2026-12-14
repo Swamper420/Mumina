@@ -1,8 +1,8 @@
 // Advanced Mode system tabs: network, screen share, identity & certificates, diagnostics.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
-import { SettingsState } from "settings_state.slint";
+import { AeroButton, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
+import { SettingsState, SettingsCheckBox, SettingsComboBox, SettingsLineEdit } from "settings_state.slint";
 
 component SpeedLimitRow inherits NumberRow {
     minimum: 0;
@@ -41,6 +41,7 @@ export component NetworkTab inherits VerticalLayout {
     }
     GroupBox {
         title: "QUIC Transport";
+        Muted { text: "Keepalive and datagram size take effect on the next connection."; }
         NumberRow {
             label: "Keepalive interval";
             value: SettingsState.draft.keepalive;
@@ -72,7 +73,7 @@ export component NetworkTab inherits VerticalLayout {
                 SettingsState.draft.reconnect-backoff = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Show the Live Stats panel (RTT, jitter, loss, bitrate, DPDFNet timing, screen-share streams)";
             checked: SettingsState.draft.telemetry-overlay;
             toggled(v) => {
@@ -88,7 +89,7 @@ export component ShareTab inherits VerticalLayout {
         title: "Capture & Encoding";
         FieldRow {
             label: "Max resolution";
-            AeroComboBox {
+            SettingsComboBox {
                 model: SettingsState.resolutions;
                 current-index: SettingsState.draft.share-resolution;
                 selected(i) => {
@@ -108,7 +109,7 @@ export component ShareTab inherits VerticalLayout {
         }
         FieldRow {
             label: "Codec";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["H.264 (gameplay, motion)", "JPEG tiles (static desktops, no FFmpeg)"];
                 current-index: SettingsState.draft.share-codec;
                 selected(i) => {
@@ -118,7 +119,7 @@ export component ShareTab inherits VerticalLayout {
         }
         if SettingsState.draft.share-codec == 0: FieldRow {
             label: "Encoder";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["Auto (GPU first, CPU fallback)", "GPU only", "CPU only"];
                 current-index: SettingsState.draft.share-encoder;
                 selected(i) => {
@@ -129,10 +130,10 @@ export component ShareTab inherits VerticalLayout {
         if SettingsState.draft.share-codec == 0 && SettingsState.draft.advanced-mode: FieldRow {
             label: "Force FFmpeg encoder";
             tip: "Exact FFmpeg encoder name (e.g. h264_nvenc); empty = automatic";
-            AeroLineEdit {
+            SettingsLineEdit {
                 mono: true;
                 placeholder: "automatic";
-                text: SettingsState.draft.share-forced-encoder;
+                value: SettingsState.draft.share-forced-encoder;
                 edited(t) => {
                     SettingsState.draft.share-forced-encoder = t;
                 }
@@ -149,7 +150,7 @@ export component ShareTab inherits VerticalLayout {
                 SettingsState.draft.share-bitrate = v;
             }
         }
-        if SettingsState.draft.share-codec == 0: AeroCheckBox {
+        if SettingsState.draft.share-codec == 0: SettingsCheckBox {
             text: "Adaptive bitrate (back off when the uplink is congested)";
             checked: SettingsState.draft.share-abr;
             toggled(v) => {
@@ -166,7 +167,7 @@ export component ShareTab inherits VerticalLayout {
                 SettingsState.draft.share-keyframe = v;
             }
         }
-        if SettingsState.draft.share-codec == 0: AeroCheckBox {
+        if SettingsState.draft.share-codec == 0: SettingsCheckBox {
             text: "Low-latency encoder tuning";
             checked: SettingsState.draft.share-low-latency;
             toggled(v) => {
@@ -184,14 +185,14 @@ export component ShareTab inherits VerticalLayout {
                 SettingsState.draft.share-jpeg-quality = v;
             }
         }
-        if SettingsState.draft.share-codec == 1: AeroCheckBox {
+        if SettingsState.draft.share-codec == 1: SettingsCheckBox {
             text: "Send only changed 64×64 tiles";
             checked: SettingsState.draft.share-tile-delta;
             toggled(v) => {
                 SettingsState.draft.share-tile-delta = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Share sound by default";
             checked: SettingsState.draft.share-audio;
             toggled(v) => {
@@ -201,7 +202,7 @@ export component ShareTab inherits VerticalLayout {
     }
     GroupBox {
         title: "Watching";
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Hardware video decoding (VA-API / D3D11VA / CUDA via FFmpeg)";
             checked: SettingsState.draft.hw-decode;
             toggled(v) => {
@@ -315,7 +316,7 @@ export component DiagnosticsTab inherits VerticalLayout {
         title: "Logging";
         FieldRow {
             label: "Log level";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["error", "warn", "info", "debug", "trace"];
                 current-index: SettingsState.draft.log-level;
                 selected(i) => {

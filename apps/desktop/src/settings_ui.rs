@@ -4,21 +4,23 @@
 use std::rc::Rc;
 
 use mumina_client_core::{
-    AudioDeviceInventory, ClientSettings, ClientSnapshot, DenoiserStatus, HotkeyBackendStatus,
+    AudioDeviceInventory, ClientSnapshot, DenoiserStatus, HotkeyBackendStatus,
     ModelAutoInstallState, ServerBookmark, VideoCodecStatus, VoiceTelemetry, normalize_keybind,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::App;
-use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, from_data, to_data};
+use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, to_data};
 use crate::view::meter_level;
 use crate::{ModelRow, SettingsState};
 
+mod autosave;
+pub(crate) use autosave::quit;
 mod calibration;
 
 #[derive(Default)]
 pub struct SettingsUi {
-    base: Option<ClientSettings>,
+    save: autosave::AutoSave,
     devices: AudioDeviceInventory,
     calib: calibration::Calibration,
 }
@@ -28,7 +30,9 @@ pub fn install(app: &Rc<App>) {
     app.store().on_open_settings(move |tab| open(&a, &tab));
     let ss = app.ui.global::<SettingsState>();
     let a = Rc::clone(app);
-    ss.on_save(move || save(&a));
+    ss.on_edited(move || autosave::schedule(&a));
+    let a = Rc::clone(app);
+    ss.on_close_settings(move || autosave::close(&a));
     let a = Rc::clone(app);
     ss.on_refresh_devices(move || {
         let ctrl = a.ctrl();
@@ -247,12 +251,10 @@ fn open(app: &Rc<App>, tab: &str) {
         |app, (settings, devices, log_dir)| {
             let ss = app.ui.global::<SettingsState>();
             ss.set_log_dir(log_dir.into());
-            ss.set_draft(to_data(&settings, &devices));
-            {
-                let mut st = app.st.borrow_mut();
-                st.settings.base = Some(settings);
-            }
+            let draft = to_data(&settings, &devices);
             set_devices(app, devices);
+            app.st.borrow_mut().settings.save = autosave::AutoSave::new(draft.clone());
+            ss.set_draft(draft);
             ss.set_open(true);
         },
     );
@@ -270,33 +272,12 @@ fn open(app: &Rc<App>, tab: &str) {
 fn set_devices(app: &App, devices: AudioDeviceInventory) {
     let ss = app.ui.global::<SettingsState>();
     // Keep the selected devices across a refresh by id.
-    let draft = ss.get_draft();
-    let (input_id, output_id) = {
-        let st = app.st.borrow();
-        let old = &st.settings.devices;
-        let pick = |list: &[mumina_client_core::AudioDeviceInfo], i: i32| {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| i.checked_sub(1))
-                .and_then(|i| list.get(i))
-                .map(|d| d.id.clone())
-        };
-        (
-            pick(&old.inputs, draft.input_device),
-            pick(&old.outputs, draft.output_device),
-        )
-    };
-    let find = |list: &[mumina_client_core::AudioDeviceInfo], id: &Option<String>| {
-        id.as_ref()
-            .and_then(|id| list.iter().position(|d| &d.id == id))
-            .and_then(|i| i32::try_from(i + 1).ok())
-    };
-    let mut d = draft;
-    if let Some(i) = find(&devices.inputs, &input_id) {
-        d.input_device = i;
-    }
-    if let Some(i) = find(&devices.outputs, &output_id) {
-        d.output_device = i;
+    let mut d = ss.get_draft();
+    {
+        let mut st = app.st.borrow_mut();
+        let settings = &mut st.settings;
+        crate::settings_map::remap_devices(&mut d, &settings.devices, &devices);
+        crate::settings_map::remap_devices(&mut settings.save.applied, &settings.devices, &devices);
     }
     ss.set_input_devices(strings(device_labels(&devices.inputs)));
     ss.set_output_devices(strings(device_labels(&devices.outputs)));
@@ -309,54 +290,12 @@ fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(v))
 }
 
-fn save(app: &Rc<App>) {
-    let ss = app.ui.global::<SettingsState>();
-    let next = {
-        let st = app.st.borrow();
-        let Some(base) = st.settings.base.as_ref() else {
-            return;
-        };
-        from_data(&ss.get_draft(), base, &st.settings.devices)
-    };
-    busy(app, true);
-    ss.set_error(SharedString::new());
-    let ctrl = app.ctrl();
-    app.spawn(
-        async move { ctrl.update_settings(next).await },
-        |app, res| {
-            busy(app, false);
-            match res {
-                Ok(snap) => {
-                    crate::logging::reload(&app.log_reload, &snap.settings.log_level);
-                    app.st.borrow_mut().settings.base = Some(snap.settings.clone());
-                    calibration::stop(app, 0);
-                    app.ui.global::<SettingsState>().set_open(false);
-                    app.ctrl
-                        .play_cue_now(mumina_client_core::SoundCue::SaveSettings);
-                    crate::view::apply_snapshot(app, snap);
-                }
-                Err(e) => settings_error(app, format!("Could not save settings: {e}")),
-            }
-        },
-    );
-}
-
-/// Change saved bookmarks immediately (outside the draft) and keep the draft base in step.
 fn edit_bookmarks(app: &Rc<App>, edit: impl FnOnce(&mut Vec<ServerBookmark>) + Send + 'static) {
     let ctrl = app.ctrl();
     app.spawn(
-        async move {
-            let mut s = ctrl.settings().await;
-            edit(&mut s.bookmarks);
-            ctrl.update_settings(s).await
-        },
+        async move { ctrl.edit_settings(move |s| edit(&mut s.bookmarks)).await },
         |app, res| match res {
-            Ok(snap) => {
-                if let Some(base) = app.st.borrow_mut().settings.base.as_mut() {
-                    base.bookmarks = snap.settings.bookmarks.clone();
-                }
-                crate::view::apply_snapshot(app, snap);
-            }
+            Ok(snap) => crate::view::apply_snapshot(app, snap),
             Err(e) => settings_error(app, e.to_string()),
         },
     );

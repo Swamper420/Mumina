@@ -5,6 +5,8 @@ import { Gloss, TipArea, UiSound } from "widgets_base.slint";
 import { ScrollView } from "widgets_layout.slint";
 
 export component AeroCheckBox inherits Rectangle {
+    // Let a parent own the binding when it handles edits and can reject them.
+    in property <bool> controlled: false;
     in property <string> text;
     in-out property <bool> checked;
     in property <bool> enabled: true;
@@ -51,9 +53,10 @@ export component AeroCheckBox inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
-                root.checked = !root.checked;
-                UiSound.play(root.checked ? 4 : 5);
-                root.toggled(root.checked);
+                let next = !root.checked;
+                if !root.controlled { root.checked = next; }
+                UiSound.play(next ? 4 : 5);
+                root.toggled(next);
             }
         }
     }
@@ -193,7 +196,9 @@ export component AeroTextArea inherits Rectangle {
             if e.delta-y == 0 || max-scroll <= 0px {
                 return reject;
             }
-            input.scroll = clamp(input.scroll + e.delta-y * 0.6, -max-scroll, 0px);
+            let next = clamp(input.y + e.delta-y, -max-scroll, 0px);
+            if next == input.y { return reject; }
+            input.scroll = next;
             accept
         }
     }
@@ -242,6 +247,10 @@ export component AeroTextArea inherits Rectangle {
 }
 
 export component AeroSlider inherits Rectangle {
+    // Sliders inside scrolling panels require Ctrl so scrolling past stays safe.
+    in property <bool> require-ctrl-wheel: false;
+    // Let a parent own the binding when it handles edits and can reject them.
+    in property <bool> controlled: false;
     in-out property <float> value;
     in property <float> minimum: 0;
     in property <float> maximum: 100;
@@ -260,7 +269,7 @@ export component AeroSlider inherits Rectangle {
         let raw = root.minimum + r * root.span;
         let snapped = clamp(round(raw / root.step) * root.step, root.minimum, root.maximum);
         if snapped != root.value {
-            root.value = snapped;
+            if !root.controlled { root.value = snapped; }
             root.moved(snapped);
         }
     }
@@ -321,19 +330,35 @@ export component AeroSlider inherits Rectangle {
                 root.set-from(self.mouse-x);
             }
         }
+        property <length> wheel-accum: 0px;
         scroll-event(e) => {
-            if !root.enabled {
+            if !root.enabled || (root.require-ctrl-wheel && !e.modifiers.control) {
                 return reject;
             }
-            let dir = e.delta-y > 0 ? 1 : (e.delta-y < 0 ? -1 : 0);
-            if dir == 0 {
+            if e.delta-y == 0px {
                 return reject;
             }
-            let next = clamp(root.value + dir * root.step, root.minimum, root.maximum);
-            if next != root.value {
-                root.value = next;
-                root.moved(next);
-                root.released(next);
+            if abs(e.delta-y) >= 40px {
+                self.wheel-accum = 0px;
+            } else {
+                if (self.wheel-accum > 0px && e.delta-y < 0px) || (self.wheel-accum < 0px && e.delta-y > 0px) {
+                    self.wheel-accum = 0px;
+                }
+                self.wheel-accum += e.delta-y;
+            }
+            let ticks = abs(e.delta-y) >= 40px
+                ? (e.delta-y > 0px ? max(1, round(e.delta-y / 60px)) : min(-1, round(e.delta-y / 60px)))
+                : (self.wheel-accum >= 0px ? floor(self.wheel-accum / 40px) : ceil(self.wheel-accum / 40px));
+            if abs(e.delta-y) < 40px && ticks != 0 {
+                self.wheel-accum -= ticks * 40px;
+            }
+            if ticks != 0 {
+                let next = clamp(root.value + ticks * root.step, root.minimum, root.maximum);
+                if next != root.value {
+                    if !root.controlled { root.value = next; }
+                    root.moved(next);
+                    root.released(next);
+                }
             }
             accept
         }
@@ -345,6 +370,8 @@ export component AeroSlider inherits Rectangle {
 // ---------------------------------------------------------------------------------------------
 
 export component AeroComboBox inherits Rectangle {
+    // Let a parent own the binding when it handles edits and can reject them.
+    in property <bool> controlled: false;
     in property <[string]> model;
     in-out property <int> current-index: 0;
     out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
@@ -439,7 +466,7 @@ export component AeroComboBox inherits Rectangle {
                             mouse-cursor: pointer;
                             clicked => {
                                 UiSound.play(6);
-                                root.current-index = i;
+                                if !root.controlled { root.current-index = i; }
                                 root.selected(i);
                             }
                         }
@@ -550,6 +577,8 @@ export component NumberRow inherits HorizontalLayout {
         }
     }
     AeroSlider {
+        controlled: true;
+        require-ctrl-wheel: true;
         value: root.value;
         minimum: root.minimum;
         maximum: root.maximum;

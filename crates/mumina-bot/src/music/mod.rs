@@ -9,6 +9,7 @@ pub mod library;
 pub mod playlist;
 pub mod thumb;
 pub mod ytdlp;
+pub mod ytdlp_channels;
 
 pub use cache::{CacheStats, CachedTrack, MusicCache, NewCachedTrack};
 pub use commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode, parse_music_command};
@@ -20,3 +21,4 @@ pub use thumb::{MAX_THUMBNAIL_PX, decode_and_scale_to_jpeg, normalize_thumbnail_
 pub use ytdlp::{
     DownloadedMedia, MediaResolver, ResolvedPlaylist, ResolvedTrack, YtDlpConfig, YtDlpResolver,
 };
+pub use ytdlp_channels::{ResolvedChannel, ResolvedChannelReleases, ResolvedRelease};

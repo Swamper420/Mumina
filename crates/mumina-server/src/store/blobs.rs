@@ -631,7 +631,8 @@ pub(super) fn cleanup_blob_if_unreferenced(
     blob_id: &str,
 ) -> Result<bool, ServerError> {
     let still_used: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE COALESCE(blob_id, media_id) = ?1)",
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_id = ?1
+            OR (blob_id IS NULL AND media_id = ?1))",
         params![blob_id],
         |r| r.get(0),
     )?;

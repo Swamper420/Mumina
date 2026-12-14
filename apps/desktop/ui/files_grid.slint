@@ -170,24 +170,38 @@ export component FileGrid inherits Rectangle {
     property <int> cursor: FilesState.cursor;
     changed cursor => {
         if root.cursor >= 0 {
-            let row-height = FilesState.tile-size * 1px + 20px;
-            let top = floor(root.cursor / root.cols) * row-height;
-            grid.content-y = min(0px, clamp(grid.content-y, -top, grid.visible-height - top - row-height));
-        }
-    }
-    TouchArea {
-        scroll-event(e) => {
-            if !e.modifiers.control || e.delta-y == 0 { return reject; }
-            FilesState.tile-size = clamp(FilesState.tile-size + (e.delta-y > 0 ? 16 : -16), 100, 244);
-            FilesState.preferences();
-            accept
+            grid.ensure-row-visible(floor(root.cursor / root.cols), ScrollBehavior.instant);
         }
     }
     property <int> first-row: max(0, floor(-grid.content-y / (FilesState.tile-size * 1px + 20px)));
     property <int> visible-rows: ceil(grid.visible-height / (FilesState.tile-size * 1px + 20px)) + 1;
     changed first-row => { FilesState.viewport(root.first-row, root.visible-rows); }
     changed visible-rows => { FilesState.viewport(root.first-row, root.visible-rows); }
+    property <length> zoom-accum: 0px;
     grid := ListView {
+        ctrl-wheel(delta) => {
+            if abs(delta) >= 40px {
+                root.zoom-accum = 0px;
+            } else {
+                if (root.zoom-accum > 0px && delta < 0px) || (root.zoom-accum < 0px && delta > 0px) {
+                    root.zoom-accum = 0px;
+                }
+                root.zoom-accum += delta;
+            }
+            let ticks = abs(delta) >= 40px
+                ? (delta > 0px ? max(1, round(delta / 60px)) : min(-1, round(delta / 60px)))
+                : (root.zoom-accum >= 0px ? floor(root.zoom-accum / 40px) : ceil(root.zoom-accum / 40px));
+            if abs(delta) < 40px && ticks != 0 {
+                root.zoom-accum -= ticks * 40px;
+            }
+            if ticks != 0 {
+                let next = clamp(FilesState.tile-size + ticks * 16, 100, 244);
+                if next != FilesState.tile-size {
+                    FilesState.tile-size = next;
+                    FilesState.preferences();
+                }
+            }
+        }
         for row in FilesState.rows: HorizontalLayout {
             height: FilesState.tile-size * 1px + 20px;
             padding-left: 8px;
@@ -404,8 +418,7 @@ export component FileList inherits VerticalLayout {
     property <int> cursor: FilesState.cursor;
     changed cursor => {
         if root.cursor >= 0 {
-            let top = root.cursor * 26px;
-            list.content-y = min(0px, clamp(list.content-y, -top, list.visible-height - top - 26px));
+            list.ensure-row-visible(root.cursor, ScrollBehavior.instant);
         }
     }
     list := ListView {

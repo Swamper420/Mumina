@@ -233,6 +233,9 @@ fn audio_clock_drives_real_mp4_playback() {
         if let Some(f) = pull_frame(&hub, info.player_id, after, 200) {
             after = f.counter;
             frames += 1;
+            if frames == 8 {
+                hub.change_output(None, options.audio_buffer_ms + 5);
+            }
         }
         if hub.status(info.player_id).expect("status").ended {
             break;
@@ -240,6 +243,9 @@ fn audio_clock_drives_real_mp4_playback() {
     }
     let status = hub.status(info.player_id).expect("status");
     assert!(status.ended, "playback finished: {status:?}");
+    assert_eq!(status.audio_error, None);
+    assert_eq!(status.error, None);
+    assert_eq!(status.volume, 0.0);
     assert!(frames >= 30, "showed {frames} of ~37 frames");
     assert!(started.elapsed() >= Duration::from_millis(1_200));
 }

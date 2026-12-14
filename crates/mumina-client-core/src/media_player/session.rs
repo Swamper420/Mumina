@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mumina_audio::{MediaAudioOutput, MediaAudioShared};
+use mumina_audio::{MediaAudioOutput, MediaAudioShared, StereoResampler};
 use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, MediaItem};
 
 use super::{
@@ -179,6 +179,8 @@ pub(super) struct PlayerShared {
     format: DecodedPixelFormat,
     cancel: Option<Arc<AtomicBool>>,
     state: Mutex<PlayerState>,
+    // Independent of the decoder lock, which may be busy seeking a remote file.
+    pending_output: Mutex<Option<(Option<String>, u16)>>,
     cond: Condvar,
 }
 
@@ -199,6 +201,14 @@ impl PlayerShared {
             cancel.store(true, Ordering::Relaxed);
         }
         self.lock().closed = true;
+        self.cond.notify_all();
+    }
+
+    pub(super) fn change_output(&self, device: Option<String>, buffer_ms: u16) {
+        *self
+            .pending_output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((device, buffer_ms));
         self.cond.notify_all();
     }
 
@@ -345,6 +355,7 @@ where
         player_id,
         format: config.format,
         cancel,
+        pending_output: Mutex::default(),
         state: Mutex::new(PlayerState {
             frames: VecDeque::with_capacity(MAX_QUEUED_FRAMES),
             next_counter: 1,
@@ -378,6 +389,7 @@ where
 
 struct AudioSink {
     output: MediaAudioOutput,
+    resampler: StereoResampler,
     pending: Vec<f32>,
     pending_pts_ms: i64,
 }
@@ -385,7 +397,7 @@ struct AudioSink {
 struct Decoding {
     decoder: MediaDecoder,
     audio: Option<AudioSink>,
-    has_audio_track: bool,
+    decoded_rate: Option<u32>,
     device_id: Option<String>,
     buffer_ms: u16,
     /// Output earlier than these (after a seek) is decoded but discarded.
@@ -416,7 +428,13 @@ fn run<F>(
     } else {
         (None, None)
     };
-    config.audio_rate = audio_out.as_ref().map(MediaAudioOutput::sample_rate);
+    // The decoder rate is fixed for the lifetime of the media. A replacement
+    // output can have a different rate, or become available after an error.
+    config.audio_rate = options.audio.then(|| {
+        audio_out
+            .as_ref()
+            .map_or(48_000, MediaAudioOutput::sample_rate)
+    });
     let (decoder, media) = match open_decoder(&config) {
         Ok(v) => v,
         Err(e) => {
@@ -460,11 +478,12 @@ fn run<F>(
     let mut dec = Decoding {
         decoder,
         audio: audio_out.map(|output| AudioSink {
+            resampler: StereoResampler::new(audio_rate, output.sample_rate()),
             output,
             pending: Vec::new(),
             pending_pts_ms: 0,
         }),
-        has_audio_track: media.has_audio,
+        decoded_rate: config.audio_rate.filter(|_| media.has_audio),
         device_id: options.output_device_id.clone(),
         buffer_ms: options.audio_buffer_ms,
         drop_video_before_ms: None,
@@ -481,6 +500,30 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
         if st.closed || st.last_touch.elapsed() > ABANDON_AFTER {
             st.closed = true;
             return;
+        }
+        let output = shared
+            .pending_output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((device, buffer_ms)) = output
+            && dec.decoded_rate.is_some()
+            && (device != dec.device_id || buffer_ms != dec.buffer_ms)
+        {
+            dec.device_id = device;
+            dec.buffer_ms = buffer_ms;
+            st.audio_error = None;
+            if !st.ended
+                && !st
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, MediaPlayerCommand::Seek { .. }))
+            {
+                // Refill from the actual playhead, not the decoder's read-ahead
+                // position. Keep pause, volume and the existing player ID.
+                let position = st.clock.position_ms().max(0);
+                seek(&mut st, dec, position);
+            }
         }
         while let Some(cmd) = st.commands.pop_front() {
             apply_command(&mut st, dec, cmd);
@@ -575,12 +618,15 @@ fn seek(st: &mut PlayerState, dec: &mut Decoding, ms: i64) {
     dec.drop_audio_before_ms = Some(ms);
     dec.audio_gave_up = false;
     // The output ring cannot be flushed from the producer side: reopen the stream instead.
-    if dec.has_audio_track && st.audio_error.is_none() {
+    if let Some(rate) = dec.decoded_rate {
         dec.audio = None;
         match open_audio(dec.device_id.as_deref(), dec.buffer_ms) {
             Ok(output) => {
                 output.shared().set_volume(st.volume);
+                st.audio_error = None;
+                st.clock.audio_rate = output.sample_rate();
                 dec.audio = Some(AudioSink {
+                    resampler: StereoResampler::new(rate, output.sample_rate()),
                     output,
                     pending: Vec::new(),
                     pending_pts_ms: 0,
@@ -644,7 +690,7 @@ fn decode_one(shared: &PlayerShared, dec: &mut Decoding) -> bool {
             let Some(sink) = &mut dec.audio else {
                 return false;
             };
-            let rate = i64::from(sink.output.sample_rate().max(1));
+            let rate = i64::from(dec.decoded_rate.unwrap_or(48_000));
             let mut start = 0usize;
             let mut pts = pts_ms;
             if let Some(t) = dec.drop_audio_before_ms {
@@ -660,7 +706,7 @@ fn decode_one(shared: &PlayerShared, dec: &mut Decoding) -> bool {
             }
             dec.drop_audio_before_ms = None;
             dec.audio_gave_up = false;
-            sink.pending.extend_from_slice(&samples[start..]);
+            sink.resampler.process(&samples[start..], &mut sink.pending);
             sink.pending_pts_ms = pts;
             let playing = st.playing;
             flush_pending_audio(&mut st, sink, playing);

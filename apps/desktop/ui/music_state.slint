@@ -31,6 +31,22 @@ export struct MusicPlaylistRow {
     detail: string,
 }
 
+/// One YouTube artist channel in the "Import artist" dialog.
+export struct MusicChannelRow {
+    index: int,
+    name: string,
+    detail: string,
+    url: string,
+}
+
+/// One release (album, EP, or single) in the "Import artist" dialog.
+export struct MusicReleaseRow {
+    index: int,
+    title: string,
+    detail: string,
+    checked: bool,
+}
+
 /// The sidebar's now-playing bar (main window).
 export global MusicBar {
     in property <bool> visible;
@@ -105,8 +121,13 @@ export global MusicState {
     // Rows picked in the shown list (the selection never spans tabs).
     in property <int> selected-count;
 
-    // Add box and status.
+    // Add box, YouTube search results and status.
     in-out property <string> add-text;
+    in property <bool> add-is-link;
+    in-out property <bool> search-open;
+    in property <bool> search-loading;
+    in property <string> search-query;
+    in property <[MusicRow]> search-results;
     in property <bool> busy;
     in-out property <string> error;
     // Short-lived result of the last action, shown in the status bar.
@@ -129,6 +150,22 @@ export global MusicState {
     // "Add to playlist" picker for one song.
     in-out property <bool> picker-open;
     in property <string> picker-song;
+    // "Import artist" dialog. Step: 0 search/pick channel, 1 pick releases.
+    in-out property <bool> artist-open;
+    in property <int> artist-step;
+    in-out property <string> artist-query;
+    in property <bool> artist-loading;
+    in property <bool> artist-searched;
+    in property <string> artist-error;
+    in property <[MusicChannelRow]> artist-channels;
+    in property <string> artist-channel-name;
+    in property <[MusicReleaseRow]> artist-releases;
+    in property <int> artist-selected-count;
+    in-out property <bool> artist-combine;
+    in-out property <string> artist-combine-name;
+    in property <bool> artist-importing;
+    in property <float> artist-import-progress;
+    in property <string> artist-import-text;
 
     // Window chrome callbacks.
     callback drag-window();
@@ -143,8 +180,10 @@ export global MusicState {
     callback seek(float);
     callback seek-preview(float);
     callback set-volume(int);
-    // Placement: 0 end of queue, 1 next, 2 now.
+    // Placement: 0 end of queue, 1 next, 2 now (links enqueue; keywords search YouTube).
     callback add(int);
+    callback add-edited();
+    callback close-search();
     callback tab-changed();
     // Row actions: 0 play now, 1 add to queue, 2 play next, 3 remove, 4 move up, 5 move down,
     // 6 add to playlist, 7 download. On a row that is part of a multi-selection they apply to
@@ -171,6 +210,15 @@ export global MusicState {
     callback prompt-accept();
     callback confirm-accept();
     callback pick-playlist(int);
+    callback artist-open-dialog();
+    callback artist-close();
+    callback artist-search();
+    callback artist-pick-channel(int);
+    callback artist-back();
+    callback artist-toggle-release(int);
+    callback artist-select-all(bool);
+    callback artist-import();
+    callback artist-cancel-import();
     callback refresh();
     // A page of the main window (`back`, `detach`) or its own window (`attach`).
     callback back();
@@ -191,8 +239,16 @@ export global MusicState {
             self.picker-open = false;
             return true;
         }
+        if self.artist-open {
+            self.artist-close();
+            return true;
+        }
         if self.selected-count > 0 {
             self.clear-selection();
+            return true;
+        }
+        if self.search-open {
+            self.close-search();
             return true;
         }
         false

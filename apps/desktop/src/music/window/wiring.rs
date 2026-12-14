@@ -37,7 +37,16 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
         ui.act(&app, MusicRequest::SetVolume { pct }, |_, _| {});
     });
     on!(on_add, |ui, app, placement| ui.add(&app, placement));
+    on!(on_add_edited, |ui, app| {
+        let _ = &app;
+        ui.add_edited();
+    });
+    on!(on_close_search, |ui, app| {
+        let _ = &app;
+        ui.close_search();
+    });
     on!(on_tab_changed, |ui, app| {
+        ui.close_search();
         ui.clear_selection();
         ui.load_tab_if_needed(&app);
     });
@@ -99,6 +108,29 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     on!(on_prompt_accept, |ui, app| ui.prompt_accept(&app));
     on!(on_confirm_accept, |ui, app| ui.confirm_accept(&app));
     on!(on_pick_playlist, |ui, app, id| ui.pick_playlist(&app, id));
+    on!(on_artist_open_dialog, |ui, app| {
+        let _ = &app;
+        ui.artist_open_dialog();
+    });
+    on!(on_artist_close, |ui, app| ui.artist_close(&app));
+    on!(on_artist_search, |ui, app| ui.artist_search(&app));
+    on!(on_artist_pick_channel, |ui, app, index| ui
+        .artist_pick_channel(&app, index));
+    on!(on_artist_back, |ui, app| {
+        let _ = &app;
+        ui.artist_back();
+    });
+    on!(on_artist_toggle_release, |ui, app, index| {
+        let _ = &app;
+        ui.artist_toggle_release(index);
+    });
+    on!(on_artist_select_all, |ui, app, checked| {
+        let _ = &app;
+        ui.artist_select_all(checked);
+    });
+    on!(on_artist_import, |ui, app| ui.artist_import(&app));
+    on!(on_artist_cancel_import, |ui, app| ui
+        .artist_cancel_import(&app));
     on!(on_refresh, |ui, app| {
         {
             let mut l = ui.local.borrow_mut();

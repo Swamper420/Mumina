@@ -138,12 +138,29 @@ export component Board inherits Rectangle {
                 }
             }
             // Ctrl+wheel resizes the brush.
+            property <length> wheel-accum: 0px;
             scroll-event(e) => {
                 if !e.modifiers.control || !(DrawState.is-drawer && DrawState.phase == 2) {
                     return reject;
                 }
-                let step = max(1, round(DrawState.size * 0.12));
-                DrawState.size = clamp(DrawState.size + (e.delta-y > 0 ? step : -step), 1, 100);
+                if abs(e.delta-y) >= 40px {
+                    self.wheel-accum = 0px;
+                } else {
+                    if (self.wheel-accum > 0px && e.delta-y < 0px) || (self.wheel-accum < 0px && e.delta-y > 0px) {
+                        self.wheel-accum = 0px;
+                    }
+                    self.wheel-accum += e.delta-y;
+                }
+                let ticks = abs(e.delta-y) >= 40px
+                    ? (e.delta-y > 0px ? max(1, round(e.delta-y / 60px)) : min(-1, round(e.delta-y / 60px)))
+                    : (self.wheel-accum >= 0px ? floor(self.wheel-accum / 40px) : ceil(self.wheel-accum / 40px));
+                if abs(e.delta-y) < 40px && ticks != 0 {
+                    self.wheel-accum -= ticks * 40px;
+                }
+                if ticks != 0 {
+                    let step = max(1, round(DrawState.size * 0.12));
+                    DrawState.size = clamp(DrawState.size + ticks * step, 1, 100);
+                }
                 accept
             }
         }
@@ -155,7 +172,9 @@ export component Overlay inherits Rectangle {
     in property <length> card-width: 380px;
     in property <bool> light;
     background: root.light ? #00000060 : #0000009e;
-    TouchArea { }
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
     Rectangle {
         width: min(parent.width - 40px, root.card-width);
         height: card.preferred-height;

@@ -24,6 +24,12 @@ pub const MAX_PANEL_TEXT: usize = 300;
 pub const MAX_PLAYLIST_NAME: usize = 80;
 /// Largest piece of a song file a bot sends in one `MusicResponse::SongFile`.
 pub const MAX_SONG_CHUNK: u32 = 512 * 1024;
+/// Most YouTube search results a bot returns in one `MusicResponse::SearchResults`.
+pub const MAX_SEARCH_RESULTS: u8 = 10;
+/// Most YouTube artist channels a bot returns in one `MusicResponse::Channels`.
+pub const MAX_CHANNEL_RESULTS: u8 = 10;
+/// Most releases a bot returns from one artist channel in `MusicResponse::ChannelReleases`.
+pub const MAX_ARTIST_RELEASES: usize = 100;
 
 /// What a bot shows. Clients ignore panel kinds they do not know how to draw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +341,26 @@ pub enum MusicRequest {
         offset: u64,
         max_len: u32,
     },
+    /// Search YouTube and return up to `limit` (clamped to `1..=MAX_SEARCH_RESULTS`) matches so
+    /// the listener can pick one to queue.
+    Search {
+        query: String,
+        limit: u8,
+    },
+    /// Search YouTube channels by artist name (up to `MAX_CHANNEL_RESULTS`).
+    SearchChannels {
+        query: String,
+        limit: u8,
+    },
+    /// List releases (albums, EPs, singles) on a YouTube artist channel.
+    ChannelReleases {
+        channel_url: String,
+    },
+    /// Create a new saved playlist named `name` and populate it from a playlist `url`.
+    CreatePlaylistFromLink {
+        name: String,
+        url: String,
+    },
 }
 
 /// A song in the play history.
@@ -373,6 +399,24 @@ pub struct MusicPlaylistItem {
     pub track: MusicTrack,
 }
 
+/// One YouTube channel returned by `MusicRequest::SearchChannels`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicChannel {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub subscribers: Option<u64>,
+    pub description: Option<String>,
+}
+
+/// One release (album, EP, or single playlist) on an artist channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicRelease {
+    pub title: String,
+    pub url: String,
+    pub track_count: Option<u32>,
+}
+
 /// Answers to the music listing requests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MusicResponse {
@@ -409,6 +453,21 @@ pub enum MusicResponse {
         offset: u64,
         #[serde(with = "crate::cbor_bytes")]
         bytes: Vec<u8>,
+    },
+    /// YouTube search matches for `query`.
+    SearchResults {
+        query: String,
+        tracks: Vec<MusicTrack>,
+    },
+    /// YouTube channels matching `query`.
+    Channels {
+        query: String,
+        channels: Vec<MusicChannel>,
+    },
+    /// Releases (albums, EPs, singles) found on a YouTube artist channel.
+    ChannelReleases {
+        channel_name: String,
+        releases: Vec<MusicRelease>,
     },
 }
 
@@ -537,6 +596,71 @@ mod tests {
                 response: BotPanelResponse::Failed {
                     message: "nope".into(),
                 },
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 7,
+                request_id: 9,
+                request: BotPanelRequest::Music(MusicRequest::Search {
+                    query: "never gonna give you up".into(),
+                    limit: 5,
+                }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 7,
+                request_id: 9,
+                response: BotPanelResponse::Music(MusicResponse::SearchResults {
+                    query: "never gonna give you up".into(),
+                    tracks: vec![track(0), track(1)],
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 7,
+                request_id: 10,
+                request: BotPanelRequest::Music(MusicRequest::SearchChannels {
+                    query: "daft punk".into(),
+                    limit: 5,
+                }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 7,
+                request_id: 10,
+                response: BotPanelResponse::Music(MusicResponse::Channels {
+                    query: "daft punk".into(),
+                    channels: vec![MusicChannel {
+                        id: "UC_kRDKYrUlrbtrSiyu5Tflg".into(),
+                        name: "Daft Punk".into(),
+                        url: "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg".into(),
+                        subscribers: Some(4_200_000),
+                        description: Some("Official channel".into()),
+                    }],
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 7,
+                request_id: 11,
+                request: BotPanelRequest::Music(MusicRequest::ChannelReleases {
+                    channel_url: "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg".into(),
+                }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 7,
+                request_id: 11,
+                response: BotPanelResponse::Music(MusicResponse::ChannelReleases {
+                    channel_name: "Daft Punk".into(),
+                    releases: vec![MusicRelease {
+                        title: "Discovery".into(),
+                        url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
+                        track_count: Some(14),
+                    }],
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 7,
+                request_id: 12,
+                request: BotPanelRequest::Music(MusicRequest::CreatePlaylistFromLink {
+                    name: "Daft Punk - Discovery".into(),
+                    url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
+                }),
             },
             BotPanelFrame::Error {
                 request_id: None,

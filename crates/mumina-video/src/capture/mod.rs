@@ -20,6 +20,16 @@ pub trait ScreenCapturer: Send {
     /// Capture the next raw frame, waiting up to `timeout` if the backend is push-based.
     /// Returning `Ok(None)` indicates no new frame arrived before `timeout`.
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError>;
+
+    /// Backends that overwrite every pixel can take ownership of the supplied storage
+    /// on success. A timeout leaves it available for the next poll.
+    fn next_frame_reusing(
+        &mut self,
+        timeout: Duration,
+        _storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
+        self.next_frame(timeout)
+    }
 }
 
 /// Enumerate available screen capture sources on the current operating system.

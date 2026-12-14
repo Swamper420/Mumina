@@ -13,15 +13,24 @@ export component ChatPane inherits Rectangle {
     border-color: Theme.border-dark;
 
     property <bool> stick: true;
-    property <bool> pending-prepend;
-    property <length> prepend-base-height;
-    property <length> prepend-base-y;
     property <int> soft-req: Store.scroll-request;
     property <int> row-req: Store.scroll-to-row;
-    property <bool> loading-watch: Store.loading-history;
-    changed loading-watch => {
-        if !root.loading-watch && root.pending-prepend && list.content-height <= root.prepend-base-height {
-            root.pending-prepend = false;
+
+    // A ListView keeps its first visible row when rows are inserted above it.
+    // Inserting *at* visible row zero is different: the new first row takes
+    // its place. Only compensate for that case, using the new row scale.
+    property <string> rendered-first-id;
+    property <string> prepend-id;
+    property <int> prepend-count;
+    public function before-prepend(id: string, count: int) {
+        root.prepend-id = root.stick ? "" : id;
+        root.prepend-count = count;
+    }
+    changed rendered-first-id => {
+        if root.prepend-id != "" && root.rendered-first-id == root.prepend-id {
+            let shift = list.content-height * (root.prepend-count / max(1, Store.messages.length));
+            list.content-y = max(min(0px, list.visible-height - list.content-height), list.content-y - shift);
+            root.prepend-id = "";
         }
     }
     changed soft-req => {
@@ -29,37 +38,29 @@ export component ChatPane inherits Rectangle {
             list.scroll-to-bottom();
         }
     }
-    // New rows, loaded previews and resizes keep a pinned list at the bottom; prepending older
-    // history shifts content-y by the added height so the visible messages stay anchored in place.
+    // Estimates change while scrolling variable-height rows, even without new messages.
     property <length> list-content-height: list.content-height;
     property <length> list-visible-height: list.visible-height;
     changed list-content-height => {
-        if root.pending-prepend && list.content-height > root.prepend-base-height {
-            let added = list.content-height - root.prepend-base-height;
-            let max-y = max(0px, list.content-height - list.visible-height);
-            list.content-y = clamp(root.prepend-base-y - added, -max-y, 0px);
-            root.pending-prepend = false;
-        } else if root.stick {
+        if root.stick {
             list.scroll-to-bottom();
         }
     }
     changed list-visible-height => {
+        root.prepend-id = "";
         if root.stick {
             list.scroll-to-bottom();
         }
     }
     changed row-req => {
         if root.row-req == -2 {
-            root.pending-prepend = false;
+            root.prepend-id = "";
             root.stick = true;
             list.scroll-to-bottom();
         } else if root.row-req >= 0 {
-            // Rows have different heights and the list is virtualized: aim proportionally.
-            root.pending-prepend = false;
+            root.prepend-id = "";
             root.stick = false;
-            let row-y = root.row-req / max(1, Store.messages.length) * list.content-height;
-            let target = Store.scroll-row-top ? row-y : row-y - list.visible-height / 2;
-            list.content-y = -clamp(target, 0px, max(0px, list.content-height - list.visible-height));
+            list.ensure-row-visible(root.row-req, ScrollBehavior.instant);
         }
     }
 
@@ -332,18 +333,18 @@ export component ChatPane inherits Rectangle {
                     } else {
                         root.stick = self.at-bottom;
                     }
-                    // Approaching the top pulls in the next page of older messages and anchors
-                    // the current viewport against the prepended height.
-                    if !Store.remote-results && !root.stick && self.content-y >= -48px && Store.has-more && !Store.loading-history && Store.messages.length > 0 {
-                        root.pending-prepend = true;
-                        root.prepend-base-height = self.content-height;
-                        root.prepend-base-y = self.content-y;
+                    root.prepend-id = "";
+                    // Fetch a viewport ahead while moving up.
+                    if !Store.remote-results && !root.stick && self.last-scroll-delta >= 0px
+                        && self.content-y >= -self.visible-height && Store.has-more
+                        && !Store.loading-history && Store.messages.length > 0 {
                         Store.load-older();
                     }
                 }
                 for row[i] in Store.messages: MessageRow {
                     data: row;
                     index: i;
+                    first-row-visible(id) => { root.rendered-first-id = id; }
                 }
             }
             if Store.messages.length == 0 && Store.selected-channel >= 0: Muted {
@@ -409,6 +410,7 @@ export component ChatPane inherits Rectangle {
                 jump-ta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
+                        root.prepend-id = "";
                         root.stick = true;
                         list.scroll-to-bottom();
                     }

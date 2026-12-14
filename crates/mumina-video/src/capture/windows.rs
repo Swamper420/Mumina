@@ -309,7 +309,15 @@ impl ScreenCapturer for FallbackCapturer {
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
-        match self.active.next_frame(timeout) {
+        self.next_frame_reusing(timeout, &mut Vec::new())
+    }
+
+    fn next_frame_reusing(
+        &mut self,
+        timeout: Duration,
+        storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
+        match self.active.next_frame_reusing(timeout, storage) {
             Err(err) if !self.on_gdi => {
                 tracing::warn!(%err, "DXGI capture failed; falling back to GDI");
                 self.active = Box::new(Win32ScreenCapturer::new(self.monitor.clone(), self.fps)?);
@@ -329,7 +337,6 @@ struct Win32ScreenCapturer {
     mem_dc: *mut c_void,
     bitmap: *mut c_void,
     prev_obj: *mut c_void,
-    buf: Vec<u8>,
 }
 
 // Justification: Win32ScreenCapturer owns its private GDI DC/bitmap exclusively and is only
@@ -368,7 +375,6 @@ impl Win32ScreenCapturer {
             (screen_dc, mem_dc, bitmap, prev_obj)
         };
 
-        let buf = vec![0u8; (monitor.width as usize) * (monitor.height as usize) * 4];
         Ok(Self {
             monitor,
             frame_interval: Duration::from_micros(1_000_000 / fps),
@@ -377,7 +383,6 @@ impl Win32ScreenCapturer {
             mem_dc,
             bitmap,
             prev_obj,
-            buf,
         })
     }
 }
@@ -395,6 +400,14 @@ impl ScreenCapturer for Win32ScreenCapturer {
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, VideoError> {
+        self.next_frame_reusing(timeout, &mut Vec::new())
+    }
+
+    fn next_frame_reusing(
+        &mut self,
+        timeout: Duration,
+        storage: &mut Vec<u8>,
+    ) -> Result<Option<CapturedFrame>, VideoError> {
         if let Some(last) = self.last_capture {
             let elapsed = last.elapsed();
             if elapsed < self.frame_interval {
@@ -407,6 +420,10 @@ impl ScreenCapturer for Win32ScreenCapturer {
             }
         }
 
+        storage.resize(
+            self.monitor.width as usize * self.monitor.height as usize * 4,
+            0,
+        );
         let w = self.monitor.width as i32;
         let h = self.monitor.height as i32;
 
@@ -444,10 +461,10 @@ impl ScreenCapturer for Win32ScreenCapturer {
                 self.bitmap,
                 0,
                 self.monitor.height,
-                self.buf.as_mut_ptr().cast::<c_void>(),
+                storage.as_mut_ptr().cast::<c_void>(),
                 &mut bmi,
                 DIB_RGB_COLORS,
-            ) != 0
+            ) == self.monitor.height as i32
         };
 
         if !ok {
@@ -460,7 +477,7 @@ impl ScreenCapturer for Win32ScreenCapturer {
             height: self.monitor.height,
             stride: (self.monitor.width as usize) * 4,
             format: PixelFormat::Bgra,
-            data: self.buf.clone(),
+            data: std::mem::take(storage),
         }))
     }
 }

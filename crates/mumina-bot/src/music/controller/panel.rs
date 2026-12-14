@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use mumina_client_core::IncomingPanelRequest;
 use mumina_protocol::{
-    BotPanel, BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MAX_PANEL_QUEUE,
-    MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort, MusicPanel, MusicPlacement,
-    MusicPlaylistItem, MusicPlaylistSummary, MusicRepeat, MusicRequest, MusicResponse, MusicSource,
+    BotPanel, BotPanelRequest, BotPanelResponse, MAX_ARTIST_RELEASES, MAX_CHANNEL_RESULTS,
+    MAX_PANEL_PAGE, MAX_PANEL_QUEUE, MAX_SEARCH_RESULTS, MusicChannel, MusicHistoryEntry,
+    MusicLibraryEntry, MusicLibrarySort, MusicPanel, MusicPlacement, MusicPlaylistItem,
+    MusicPlaylistSummary, MusicRelease, MusicRepeat, MusicRequest, MusicResponse, MusicSource,
     MusicStatus, MusicTrack, clip_chars, clip_panel_text,
 };
 use tokio::sync::Notify;
@@ -505,6 +506,16 @@ impl MusicBotEngine {
                 offset,
                 max_len,
             } => self.song_file(key, offset, max_len).await,
+            MusicRequest::Search { query, limit } => self.search_youtube(query, limit).await,
+            MusicRequest::SearchChannels { query, limit } => {
+                self.search_channels(query, limit).await
+            }
+            MusicRequest::ChannelReleases { channel_url } => {
+                self.channel_releases(channel_url).await
+            }
+            MusicRequest::CreatePlaylistFromLink { name, url } => {
+                self.create_playlist_from_link(name, url, nick).await
+            }
         }
     }
 
@@ -915,6 +926,144 @@ impl MusicBotEngine {
         match jpeg {
             Some(jpeg) => BotPanelResponse::Music(MusicResponse::Thumbnail { key, jpeg }),
             None => failed("could not read the cover art"),
+        }
+    }
+
+    /// Search YouTube for up to `limit` tracks so the listener can pick the right one.
+    async fn search_youtube(&self, query: String, limit: u8) -> BotPanelResponse {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return failed("type something to search for");
+        }
+        let limit = usize::from(limit.clamp(1, MAX_SEARCH_RESULTS));
+        let resolved = match self.core.resolver.search_youtube_many(trimmed, limit).await {
+            Ok(tracks) => tracks,
+            Err(err) => return failed(format!("YouTube search failed: {err}")),
+        };
+        let keys: Vec<String> = resolved.iter().map(|t| t.canonical_key.clone()).collect();
+        let cached_map = self
+            .core
+            .cache
+            .lookup_many_keys(keys)
+            .await
+            .unwrap_or_default();
+        let tracks = resolved
+            .into_iter()
+            .map(|r| {
+                if let Some(cached) = cached_map.get(&r.canonical_key) {
+                    cached_track_view(cached)
+                } else {
+                    MusicTrack {
+                        key: r.canonical_key,
+                        title: clip_panel_text(&r.title),
+                        artist: artist(r.uploader.as_deref()),
+                        duration_ms: r.duration_ms,
+                        url: web_link(&r.source_url),
+                        requested_by: String::new(),
+                        cached: false,
+                        has_thumbnail: false,
+                    }
+                }
+            })
+            .collect();
+        BotPanelResponse::Music(MusicResponse::SearchResults {
+            query: clip_panel_text(trimmed),
+            tracks,
+        })
+    }
+
+    /// Search YouTube channels matching an artist name.
+    async fn search_channels(&self, query: String, limit: u8) -> BotPanelResponse {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return failed("type an artist name to search for");
+        }
+        let limit = usize::from(limit.clamp(1, MAX_CHANNEL_RESULTS));
+        let resolved = match self.core.resolver.search_channels(trimmed, limit).await {
+            Ok(channels) => channels,
+            Err(err) => return failed(format!("YouTube channel search failed: {err}")),
+        };
+        let channels = resolved
+            .into_iter()
+            .map(|c| MusicChannel {
+                id: clip_panel_text(&c.id),
+                name: clip_panel_text(&c.name),
+                url: c.url,
+                subscribers: c.subscribers,
+                description: c.description.map(|d| clip_panel_text(&d)),
+            })
+            .collect();
+        BotPanelResponse::Music(MusicResponse::Channels {
+            query: clip_panel_text(trimmed),
+            channels,
+        })
+    }
+
+    /// List releases (albums, EPs, singles) on a YouTube artist channel.
+    async fn channel_releases(&self, channel_url: String) -> BotPanelResponse {
+        let resolved = match self
+            .core
+            .resolver
+            .resolve_channel_releases(&channel_url, MAX_ARTIST_RELEASES)
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => return failed(format!("Could not load channel releases: {err}")),
+        };
+        let releases = resolved
+            .releases
+            .into_iter()
+            .map(|r| MusicRelease {
+                title: clip_panel_text(&r.title),
+                url: r.url,
+                track_count: r.track_count,
+            })
+            .collect();
+        BotPanelResponse::Music(MusicResponse::ChannelReleases {
+            channel_name: clip_panel_text(&resolved.channel_name),
+            releases,
+        })
+    }
+
+    /// Resolve a release/playlist link and save it as a new playlist in one atomic step.
+    async fn create_playlist_from_link(
+        &self,
+        name: String,
+        url: String,
+        nick: &str,
+    ) -> BotPanelResponse {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return failed("playlist name cannot be empty");
+        }
+        let entries = match self.resolve_source(MusicSource::Link { url }, nick).await {
+            Ok(e) => e,
+            Err(err) => return failed(err),
+        };
+        if entries.is_empty() {
+            return failed("that release has no playable tracks");
+        }
+        let songs: Vec<SavedSong> = entries.iter().map(SavedSong::from_entry).collect();
+        let playlist_id = match self
+            .core
+            .cache
+            .create_playlist(trimmed_name.to_string(), nick.to_string())
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => return failed(err),
+        };
+        match self
+            .core
+            .cache
+            .add_playlist_items(playlist_id, songs, nick.to_string())
+            .await
+        {
+            Ok(n) => done(format!(
+                "Saved {n} song{} as \"{trimmed_name}\".",
+                plural(n)
+            )),
+            Err(err) => failed(err),
         }
     }
 }

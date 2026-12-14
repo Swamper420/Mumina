@@ -1,8 +1,8 @@
 // Advanced Mode audio tabs: audio I/O buffers, DPDFNet, VAD & PTT, Opus.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, FieldRow, GroupBox, Meter, Muted } from "widgets.slint";
-import { SettingsState, NumberRow } from "settings_state.slint";
+import { AeroButton, FieldRow, GroupBox, Meter, Muted } from "widgets.slint";
+import { SettingsState, SettingsCheckBox, SettingsComboBox, NumberRow } from "settings_state.slint";
 import { MicTest } from "settings_basic.slint";
 
 export component AudioIoTab inherits VerticalLayout {
@@ -11,7 +11,7 @@ export component AudioIoTab inherits VerticalLayout {
         title: "Audio I/O";
         FieldRow {
             label: "Preferred sample rate";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["48000 Hz (Native Opus / DPDFNet)", "44100 Hz (Resampled)"];
                 current-index: SettingsState.draft.sample-rate;
                 selected(i) => {
@@ -40,14 +40,14 @@ export component AudioIoTab inherits VerticalLayout {
                 SettingsState.draft.high-pass-hz = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "WASAPI exclusive mode (Windows)";
             checked: SettingsState.draft.wasapi-exclusive;
             toggled(v) => {
                 SettingsState.draft.wasapi-exclusive = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Soft limiter on the output mix";
             checked: SettingsState.draft.soft-limiter;
             toggled(v) => {
@@ -83,7 +83,7 @@ export component DpdfnetTab inherits VerticalLayout {
         title: "DPDFNet Noise Cancellation";
         FieldRow {
             label: "Denoiser backend";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["DPDFNet (fast-dpdfnet / ONNX)", "Bypass (Raw Microphone)"];
                 current-index: SettingsState.draft.denoiser-backend;
                 selected(i) => {
@@ -93,7 +93,7 @@ export component DpdfnetTab inherits VerticalLayout {
         }
         FieldRow {
             label: "Model";
-            AeroComboBox {
+            SettingsComboBox {
                 model: SettingsState.dpdfnet-models;
                 current-index: SettingsState.draft.dpdfnet-model;
                 selected(i) => {
@@ -121,7 +121,7 @@ export component DpdfnetTab inherits VerticalLayout {
                 SettingsState.draft.wet-mix = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Automatically install verified model weights";
             checked: SettingsState.draft.auto-install-models;
             toggled(v) => {
@@ -273,7 +273,7 @@ export component VadTab inherits VerticalLayout {
         }
         FieldRow {
             label: "Linux hotkey backend";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["Auto-detect (Wayland Portal / X11)", "xdg-desktop-portal GlobalShortcuts", "X11 (XInput2)", "evdev (requires input group)"];
                 current-index: SettingsState.draft.linux-hotkey-mode;
                 selected(i) => {
@@ -294,7 +294,7 @@ export component OpusTab inherits VerticalLayout {
         title: "Opus Encoder";
         FieldRow {
             label: "Frame duration";
-            AeroComboBox {
+            SettingsComboBox {
                 model: ["10 ms (Lowest latency)", "20 ms (Default balanced)", "40 ms (Lossy links)"];
                 current-index: SettingsState.draft.opus-frame;
                 selected(i) => {
@@ -313,14 +313,14 @@ export component OpusTab inherits VerticalLayout {
                 SettingsState.draft.opus-bitrate = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Variable bitrate (VBR)";
             checked: SettingsState.draft.opus-vbr;
             toggled(v) => {
                 SettingsState.draft.opus-vbr = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "In-band forward error correction (FEC)";
             checked: SettingsState.draft.opus-fec;
             toggled(v) => {
@@ -337,7 +337,7 @@ export component OpusTab inherits VerticalLayout {
                 SettingsState.draft.opus-loss = v;
             }
         }
-        AeroCheckBox {
+        SettingsCheckBox {
             text: "Discontinuous transmission (DTX)";
             checked: SettingsState.draft.opus-dtx;
             toggled(v) => {

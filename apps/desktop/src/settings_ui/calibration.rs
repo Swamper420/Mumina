@@ -43,8 +43,7 @@ pub(super) fn install(app: &Rc<App>) {
             d.vad_sensitivity = open;
             ss.set_draft(d);
             ss.set_calib_text(
-                format!("Applied: open {open:.1} dBFS, close {close:.1} dBFS. Save to keep.")
-                    .into(),
+                format!("Applied: open {open:.1} dBFS, close {close:.1} dBFS.").into(),
             );
         }
     });

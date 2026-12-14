@@ -111,3 +111,49 @@ async fn real_bundled_weights_install_when_available() {
     assert!(entry.installed && entry.verified);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn changing_models_during_install_checks_the_latest_selection() {
+    use mumina_client_core::ControllerEvent;
+
+    let dir = temp_dir("switch");
+    let bundle = dir.join("bundle");
+    std::fs::create_dir_all(&bundle).unwrap();
+    // Both checks must reject the local files, with the final status belonging
+    // to the second selection. No network or real weights are required.
+    let second = "dpdfnet8_48khz_hr";
+    for model in ["dpdfnet2_48khz_hr", second] {
+        std::fs::write(bundle.join(format!("{model}.onnx")), b"invalid").unwrap();
+    }
+    let ctrl = controller_without_downloads(&dir).await;
+    let mut events = ctrl.subscribe_events();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let switch = async {
+            loop {
+                if let ControllerEvent::StateChanged(snap) = events.recv().await.unwrap()
+                    && matches!(
+                        snap.model_auto_install,
+                        ModelAutoInstallState::Installing { .. }
+                    )
+                {
+                    break;
+                }
+            }
+            ctrl.edit_settings(|s| s.dpdfnet_model = second.into())
+                .await
+                .unwrap();
+            loop {
+                if let ControllerEvent::StateChanged(snap) = events.recv().await.unwrap()
+                    && let ModelAutoInstallState::Failed { model_id, .. } = &snap.model_auto_install
+                    && model_id == second
+                {
+                    break;
+                }
+            }
+        };
+        tokio::join!(biased; switch, ctrl.enable_model_auto_install(Some(bundle)));
+    })
+    .await
+    .expect("latest model checked");
+    std::fs::remove_dir_all(dir).unwrap();
+}

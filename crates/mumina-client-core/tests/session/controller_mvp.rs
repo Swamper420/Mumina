@@ -255,6 +255,58 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
     .await
     .expect("both peers visible in channel 1");
 
+    // With a virtual capture device, verify actual forwarded Opus after each
+    // restart. Never transmit a developer's physical microphone by default.
+    if std::env::var_os("MUMINA_TEST_VIRTUAL_AUDIO").is_some() {
+        async fn expect_voice(receiver: &ClientController, expected: bool) {
+            // Discard both the current and previous 250 ms telemetry windows.
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            let mut events = receiver.subscribe_events();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let ControllerEvent::VoiceTelemetry(t) = events.recv().await.unwrap() {
+                        assert_eq!(t.rx_kbps > 0.0, expected, "received {} kbps", t.rx_kbps);
+                        break;
+                    }
+                }
+            })
+            .await
+            .expect("receiver telemetry");
+        }
+
+        alice.set_manual_ptt(true).await;
+        for enabled in [false, true] {
+            let snap = alice
+                .edit_settings(|s| {
+                    s.opus_dtx = false;
+                    s.noise_suppression_enabled = enabled;
+                })
+                .await
+                .unwrap();
+            assert_eq!(snap.audio_error, None);
+            assert_eq!(snap.current_channel_id, Some(1));
+            expect_voice(&bob, true).await;
+        }
+        // Rebinding while held must silence the old key. The new key must
+        // still work after an audio restart during a silent microphone test.
+        alice
+            .edit_settings(|s| s.ptt_hotkey = "KeyV".into())
+            .await
+            .unwrap();
+        expect_voice(&bob, false).await;
+        alice.set_mic_test(true, false).await.unwrap();
+        alice.set_manual_ptt(true).await;
+        let testing = alice
+            .edit_settings(|s| s.opus_bitrate_kbps = 64)
+            .await
+            .unwrap();
+        assert!(testing.loopback_active && !testing.loopback_playback);
+        expect_voice(&bob, false).await;
+        alice.set_mic_test(false, false).await.unwrap();
+        expect_voice(&bob, true).await;
+        alice.set_manual_ptt(false).await;
+    }
+
     // Test mute/deafen state propagation + per-peer local volume override + manual PTT.
     let muted_snap = bob.set_mute(true).await.expect("bob mute");
     assert!(muted_snap.self_muted);

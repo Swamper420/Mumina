@@ -21,7 +21,10 @@ use mumina_bot::audio_file::encode_wav_stereo_pcm16;
 use mumina_bot::music::ytdlp::{
     BoxFuture, DownloadedMedia, MediaResolver, ResolvedPlaylist, ResolvedTrack,
 };
-use mumina_bot::music::{AsyncMusicCache, MusicBotCore, MusicEngineConfig};
+use mumina_bot::music::{
+    AsyncMusicCache, MusicBotCore, MusicEngineConfig, ResolvedChannel, ResolvedChannelReleases,
+    ResolvedRelease,
+};
 use mumina_bot::{Bot, BotConfig, BotEvent, ChatMessageDto, SessionId};
 use mumina_client_core::{
     BotPanels, ClientEngine, ClientError, ClientSession, ConnectParams, SessionEvent,
@@ -350,6 +353,25 @@ impl MediaResolver for MockResolver {
         })
     }
 
+    fn search_youtube_many<'a>(
+        &'a self,
+        _keywords: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(async move {
+            self.search_calls.fetch_add(1, Ordering::SeqCst);
+            let all = vec![
+                self.tracks["https://www.youtube.com/watch?v=bbbbbbbbbbb"]
+                    .0
+                    .clone(),
+                self.tracks["https://www.youtube.com/watch?v=aaaaaaaaaaa"]
+                    .0
+                    .clone(),
+            ];
+            Ok(all.into_iter().take(limit).collect())
+        })
+    }
+
     fn resolve_playlist<'a>(
         &'a self,
         _url: &'a str,
@@ -370,6 +392,41 @@ impl MediaResolver for MockResolver {
             Ok(ResolvedPlaylist {
                 title: Some("Roadtrip Mix".into()),
                 entries,
+            })
+        })
+    }
+
+    fn search_channels<'a>(
+        &'a self,
+        _query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedChannel>, String>> {
+        Box::pin(async move {
+            let channels = vec![ResolvedChannel {
+                id: "UC_mock_artist".into(),
+                name: "Mock Artist".into(),
+                url: "https://www.youtube.com/@MockArtist".into(),
+                subscribers: Some(125_000),
+                description: Some("Official artist channel".into()),
+            }];
+            Ok(channels.into_iter().take(limit).collect())
+        })
+    }
+
+    fn resolve_channel_releases<'a>(
+        &'a self,
+        _channel_url: &'a str,
+        max_releases: usize,
+    ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
+        Box::pin(async move {
+            let releases = vec![ResolvedRelease {
+                title: "Roadtrip Mix".into(),
+                url: "https://www.youtube.com/playlist?list=PLroadtrip".into(),
+                track_count: Some(3),
+            }];
+            Ok(ResolvedChannelReleases {
+                channel_name: "Mock Artist".into(),
+                releases: releases.into_iter().take(max_releases).collect(),
             })
         })
     }
@@ -926,6 +983,28 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
         matches!(stale,Err(ClientError::BotPanel(message)) if message.contains("Queue changed"))
     );
 
+    // YouTube search returns multiple results and marks cached tracks.
+    let found = match ask(
+        &panels,
+        bot_id,
+        MusicRequest::Search {
+            query: "synthwave".into(),
+            limit: 5,
+        },
+    )
+    .await
+    {
+        BotPanelResponse::Music(MusicResponse::SearchResults { query, tracks }) => {
+            assert_eq!(query, "synthwave");
+            tracks
+        }
+        other => panic!("expected search results, got {other:?}"),
+    };
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].title, "Synthwave Chill");
+    assert_eq!(found[1].title, "Alpha Track");
+    assert!(found[1].cached);
+
     // Save the queue as a playlist.
     let reply = done_text(
         ask(
@@ -961,6 +1040,55 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
         matches!(&duplicate, Err(ClientError::BotPanel(msg)) if msg.contains("already exists")),
         "{duplicate:?}"
     );
+
+    // Artist channel search, release listing, and one-step playlist creation from a release link.
+    let channels = match ask(
+        &panels,
+        bot_id,
+        MusicRequest::SearchChannels {
+            query: "Mock Artist".into(),
+            limit: 5,
+        },
+    )
+    .await
+    {
+        BotPanelResponse::Music(MusicResponse::Channels { channels, .. }) => channels,
+        other => panic!("expected channels, got {other:?}"),
+    };
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0].name, "Mock Artist");
+
+    let (ch_name, releases) = match ask(
+        &panels,
+        bot_id,
+        MusicRequest::ChannelReleases {
+            channel_url: channels[0].url.clone(),
+        },
+    )
+    .await
+    {
+        BotPanelResponse::Music(MusicResponse::ChannelReleases {
+            channel_name,
+            releases,
+        }) => (channel_name, releases),
+        other => panic!("expected releases, got {other:?}"),
+    };
+    assert_eq!(ch_name, "Mock Artist");
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].title, "Roadtrip Mix");
+
+    let imported = done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::CreatePlaylistFromLink {
+                name: "Mock Artist - Roadtrip Mix".into(),
+                url: releases[0].url.clone(),
+            },
+        )
+        .await,
+    );
+    assert_eq!(imported, "Saved 3 songs as \"Mock Artist - Roadtrip Mix\".");
 
     // History and library list what played and what is saved.
     match ask(

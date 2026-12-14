@@ -170,7 +170,7 @@ export component GameChat inherits Rectangle {
         }
         list := ListView {
             scrolled => {
-                root.stick = self.at-bottom;
+                root.stick = self.last-scroll-delta <= 0px && self.at-bottom;
             }
             for line[i] in DrawState.chat: Rectangle {
                 height: line-text.preferred-height + 4px;

@@ -15,6 +15,10 @@ use tokio::process::Command;
 
 use crate::music::cache::make_canonical_key;
 use crate::music::thumb::find_downloaded_thumbnail;
+use crate::music::ytdlp_channels::{
+    ResolvedChannel, ResolvedChannelReleases, parse_channel_releases_json,
+    parse_channel_search_json, youtube_channel_releases_url, youtube_channel_search_url,
+};
 
 /// Result of downloading a track's audio (and optional thumbnail when `yt-dlp` provides one).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,15 @@ pub trait MediaResolver: Send + Sync {
         keywords: &'a str,
     ) -> BoxFuture<'a, Result<ResolvedTrack, String>>;
 
+    /// Search YouTube and return up to `limit` matches so a user can pick one.
+    fn search_youtube_many<'a>(
+        &'a self,
+        keywords: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(async move { Ok(vec![self.search_youtube(keywords).await?]) })
+    }
+
     fn resolve_playlist<'a>(
         &'a self,
         url: &'a str,
@@ -64,6 +77,24 @@ pub trait MediaResolver: Send + Sync {
         tmp_dir: &'a Path,
         stem: &'a str,
     ) -> BoxFuture<'a, Result<DownloadedMedia, String>>;
+
+    /// Search YouTube channels by artist name.
+    fn search_channels<'a>(
+        &'a self,
+        _query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedChannel>, String>> {
+        Box::pin(async { Err("channel search is not supported by this resolver".into()) })
+    }
+
+    /// List releases (albums, EPs, singles) on a YouTube artist channel's `/releases` tab.
+    fn resolve_channel_releases<'a>(
+        &'a self,
+        _channel_url: &'a str,
+        _max_releases: usize,
+    ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
+        Box::pin(async { Err("channel releases are not supported by this resolver".into()) })
+    }
 
     /// Best-effort standalone thumbnail fetch (used to backfill thumbnails for tracks cached
     /// before thumbnails were enabled).
@@ -223,6 +254,81 @@ impl MediaResolver for YtDlpResolver {
         })
     }
 
+    fn search_youtube_many<'a>(
+        &'a self,
+        keywords: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(async move {
+            let query = keywords.trim();
+            if query.is_empty() {
+                return Err("search keywords cannot be empty".into());
+            }
+            let count = limit.clamp(1, 10);
+            let target = format!("ytsearch{count}:{query}");
+            let mut args = self.base_args();
+            args.extend([
+                "--flat-playlist".to_string(),
+                "--dump-single-json".to_string(),
+                "--skip-download".to_string(),
+                "--".to_string(),
+                target,
+            ]);
+            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
+            parse_search_results_json(&stdout)
+        })
+    }
+
+    fn search_channels<'a>(
+        &'a self,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedChannel>, String>> {
+        Box::pin(async move {
+            let trimmed = query.trim();
+            if trimmed.is_empty() {
+                return Err("artist name cannot be empty".into());
+            }
+            let count = limit.clamp(1, 10);
+            let url = youtube_channel_search_url(trimmed);
+            let mut args = self.base_args();
+            args.extend([
+                "--flat-playlist".to_string(),
+                "--dump-single-json".to_string(),
+                "--skip-download".to_string(),
+                "--playlist-end".to_string(),
+                count.to_string(),
+                "--".to_string(),
+                url,
+            ]);
+            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
+            parse_channel_search_json(&stdout)
+        })
+    }
+
+    fn resolve_channel_releases<'a>(
+        &'a self,
+        channel_url: &'a str,
+        max_releases: usize,
+    ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
+        Box::pin(async move {
+            let releases_url = youtube_channel_releases_url(channel_url)?;
+            let count = max_releases.clamp(1, 100);
+            let mut args = self.base_args();
+            args.extend([
+                "--flat-playlist".to_string(),
+                "--dump-single-json".to_string(),
+                "--skip-download".to_string(),
+                "--playlist-end".to_string(),
+                count.to_string(),
+                "--".to_string(),
+                releases_url,
+            ]);
+            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
+            parse_channel_releases_json(&stdout)
+        })
+    }
+
     fn resolve_playlist<'a>(
         &'a self,
         url: &'a str,
@@ -353,6 +459,28 @@ pub fn parse_single_track_json(raw: &str, fallback_url: &str) -> Result<Resolved
         &val
     };
     json_entry_to_track(target, fallback_url)
+}
+
+/// Parse yt-dlp `--flat-playlist --dump-single-json` output for a `ytsearchN:` query.
+pub fn parse_search_results_json(raw: &str) -> Result<Vec<ResolvedTrack>, String> {
+    let val: Value =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("invalid yt-dlp JSON: {e}"))?;
+    if let Some(entries_arr) = val.get("entries").and_then(Value::as_array) {
+        let mut entries = Vec::with_capacity(entries_arr.len());
+        for entry in entries_arr {
+            if entry.is_null() {
+                continue;
+            }
+            if let Ok(track) = json_entry_to_track(entry, "") {
+                entries.push(track);
+            }
+        }
+        Ok(entries)
+    } else if val.is_null() {
+        Ok(Vec::new())
+    } else {
+        Ok(vec![json_entry_to_track(&val, "")?])
+    }
 }
 
 /// Parse yt-dlp `--flat-playlist --dump-single-json` output into a playlist of tracks.
@@ -496,5 +624,28 @@ mod tests {
         assert_eq!(pl.entries[0].canonical_key, "youtube:aaaaaaaaaaa");
         assert_eq!(pl.entries[1].canonical_key, "soundcloud:12345");
         assert_eq!(pl.entries[1].duration_ms, Some(95_500));
+
+        let multi_search_json = r#"{
+            "_type": "playlist",
+            "entries": [
+                {"id": "aaaaaaaaaaa", "ie_key": "Youtube", "title": "First Hit", "channel": "Artist A", "duration": 180},
+                null,
+                {"id": "deleted0000", "ie_key": "Youtube", "title": "[Private video]"},
+                {"id": "bbbbbbbbbbb", "ie_key": "Youtube", "title": "Second Hit", "uploader": "Artist B", "duration": 245.2}
+            ]
+        }"#;
+        let hits = parse_search_results_json(multi_search_json).expect("parse multi search");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].canonical_key, "youtube:aaaaaaaaaaa");
+        assert_eq!(hits[0].uploader.as_deref(), Some("Artist A"));
+        assert_eq!(
+            hits[0].source_url,
+            "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+        );
+        assert_eq!(hits[1].canonical_key, "youtube:bbbbbbbbbbb");
+        assert_eq!(hits[1].duration_ms, Some(245_200));
+
+        let empty_search = r#"{"_type": "playlist", "entries": []}"#;
+        assert!(parse_search_results_json(empty_search).unwrap().is_empty());
     }
 }

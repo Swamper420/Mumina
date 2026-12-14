@@ -59,6 +59,13 @@ impl Default for DenoiserEngineConfig {
 /// Configuration used to start `AudioEngine` capture & playback threads.
 #[derive(Debug, Clone)]
 pub struct AudioEngineConfig {
+    // Capture starts before the playback device finishes opening. Apply
+    // privacy controls before either worker can process its first frame.
+    pub initially_muted: bool,
+    pub initially_deafened: bool,
+    /// None for normal capture, Some(false) for silent monitoring,
+    /// Some(true) for audible loopback. Neither test sends voice.
+    pub mic_test_playback: Option<bool>,
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
     pub preferred_sample_rate_hz: u32,
@@ -83,6 +90,9 @@ pub struct AudioEngineConfig {
 impl Default for AudioEngineConfig {
     fn default() -> Self {
         Self {
+            initially_muted: false,
+            initially_deafened: false,
+            mic_test_playback: None,
             input_device_id: None,
             output_device_id: None,
             preferred_sample_rate_hz: INTERNAL_SAMPLE_RATE_HZ,
@@ -154,6 +164,7 @@ struct SharedAudioState {
     deafened: AtomicBool,
     ptt_mode: AtomicBool,
     ptt_pressed: AtomicBool,
+    reset_ptt_hold: AtomicBool,
     ptt_release_delay_ms: AtomicU32,
     input_gain_pct: AtomicU16,
     output_volume_pct: AtomicU16,
@@ -181,13 +192,14 @@ struct SharedAudioState {
 }
 
 impl SharedAudioState {
-    fn from_config(cfg: &AudioEngineConfig, loopback_enabled: bool) -> Self {
+    fn from_config(cfg: &AudioEngineConfig) -> Self {
         Self {
             stop: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-            deafened: AtomicBool::new(false),
+            muted: AtomicBool::new(cfg.initially_muted),
+            deafened: AtomicBool::new(cfg.initially_deafened),
             ptt_mode: AtomicBool::new(cfg.ptt_mode),
             ptt_pressed: AtomicBool::new(false),
+            reset_ptt_hold: AtomicBool::new(false),
             ptt_release_delay_ms: AtomicU32::new(cfg.ptt_release_delay_ms),
             input_gain_pct: AtomicU16::new(cfg.input_gain_pct.min(200)),
             output_volume_pct: AtomicU16::new(cfg.output_volume_pct.min(200)),
@@ -202,8 +214,8 @@ impl SharedAudioState {
             ),
             denoiser_wet_mix_pct: AtomicU8::new(cfg.denoiser.wet_mix_pct.min(100)),
             denoiser_dirty: AtomicBool::new(false),
-            loopback_enabled: AtomicBool::new(loopback_enabled),
-            loopback_playback: AtomicBool::new(true),
+            loopback_enabled: AtomicBool::new(cfg.mic_test_playback.is_some()),
+            loopback_playback: AtomicBool::new(cfg.mic_test_playback.unwrap_or(true)),
             local_speaking: AtomicBool::new(false),
             input_level_db_x10: AtomicI32::new(-1000),
             input_peak_db_x10: AtomicI32::new(-1000),
@@ -249,20 +261,20 @@ impl AudioEngine {
         config: AudioEngineConfig,
         encoded_tx: SyncSender<EncodedVoiceFrame>,
     ) -> Result<Self, AudioError> {
-        Self::start_inner(config, Some(encoded_tx), false)
+        Self::start_inner(config, Some(encoded_tx))
     }
 
     /// Start `AudioEngine` in local microphone loopback self-test mode (no network TX).
-    pub fn start_loopback(config: AudioEngineConfig) -> Result<Self, AudioError> {
-        Self::start_inner(config, None, true)
+    pub fn start_loopback(mut config: AudioEngineConfig) -> Result<Self, AudioError> {
+        config.mic_test_playback.get_or_insert(true);
+        Self::start_inner(config, None)
     }
 
     fn start_inner(
         config: AudioEngineConfig,
         encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
-        loopback_enabled: bool,
     ) -> Result<Self, AudioError> {
-        let shared = Arc::new(SharedAudioState::from_config(&config, loopback_enabled));
+        let shared = Arc::new(SharedAudioState::from_config(&config));
         let (cap_ready_tx, cap_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let (play_ready_tx, play_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let (playback_tx, playback_rx) = mpsc::sync_channel::<PlaybackCommand>(512);
@@ -399,6 +411,12 @@ impl AudioEngine {
 
     pub fn set_ptt_pressed(&self, pressed: bool) {
         self.shared.ptt_pressed.store(pressed, Ordering::Relaxed);
+    }
+
+    /// A binding or transmission-mode change cancels any pending release delay.
+    pub fn reset_ptt(&self) {
+        self.set_ptt_pressed(false);
+        self.shared.reset_ptt_hold.store(true, Ordering::Release);
     }
 
     pub fn set_loopback_enabled(&self, enabled: bool) {
@@ -1065,7 +1083,10 @@ fn run_capture_thread(
             let muted =
                 shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed);
             let ptt_mode = shared.ptt_mode.load(Ordering::Relaxed);
-            let loopback = shared.loopback_enabled.load(Ordering::Relaxed);
+            let loopback = shared.loopback_enabled.load(Ordering::Acquire);
+            if shared.reset_ptt_hold.swap(false, Ordering::AcqRel) || loopback || !ptt_mode {
+                ptt_hold_remaining_ms = 0;
+            }
 
             let ptt_gate = if muted {
                 ptt_hold_remaining_ms = 0;
@@ -1371,6 +1392,21 @@ fn run_playback_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_controls_are_in_place_before_capture_starts() {
+        let cfg = AudioEngineConfig {
+            initially_muted: true,
+            initially_deafened: true,
+            mic_test_playback: Some(false),
+            ..Default::default()
+        };
+        let shared = SharedAudioState::from_config(&cfg);
+        assert!(shared.muted.load(Ordering::Relaxed));
+        assert!(shared.deafened.load(Ordering::Relaxed));
+        assert!(shared.loopback_enabled.load(Ordering::Relaxed));
+        assert!(!shared.loopback_playback.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn alsa_buffer_size_avoids_tiny_periods() {
