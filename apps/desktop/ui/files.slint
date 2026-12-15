@@ -466,6 +466,8 @@ export component FilesView inherits Rectangle {
                     }
                     if FilesState.status == 1 && FilesState.shown == 0: Muted {
                         text: FilesState.empty-text;
+                        width: parent.width - 24px;
+                        wrap: word-wrap;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }

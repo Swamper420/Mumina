@@ -2,15 +2,13 @@
 // edit/delete, and the composer with attachments.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, Led, ListView, Muted, LinkButton } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
 import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
-import { TalkButton } from "talk_button.slint";
 
 export component ChatPane inherits Rectangle {
-    // Narrow phone layout: header merges into the unified mobile top bar, and a compact voice
-    // control strip stays docked above the composer while in a voice channel.
+    // The mobile shell supplies the header and persistent voice controls.
     in property <bool> narrow;
     background: Theme.glass-chat;
     border-width: 1px;
@@ -85,7 +83,7 @@ export component ChatPane inherits Rectangle {
     // A chat text field has keyboard focus (printable push-to-talk keys type instead).
     out property <bool> typing: composer.has-focus || root.search-has-focus;
 
-    if !Store.connected && Store.page == 0: WelcomeCard { }
+    if !root.narrow && !Store.connected && Store.page == 0: WelcomeCard { }
 
     Rectangle {
       visible: Store.connected;
@@ -116,33 +114,6 @@ export component ChatPane inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
-                }
-                if Theme.touch && Store.selected-channel >= 0 && Store.selected-channel != Store.current-channel: VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: @image-url("icons/channel-voice.svg");
-                        text: "Join";
-                        primary: true;
-                        tip: "Join this channel's voice";
-                        clicked => {
-                            Store.join-channel(Store.selected-channel);
-                        }
-                    }
-                }
-                if Theme.touch && Store.current-channel >= 0: VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
-                        danger: true;
-                        active: Store.self-muted;
-                        sound: 0;
-                        tip: Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
-                        clicked => {
-                            Store.toggle-mute();
-                        }
-                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -547,71 +518,6 @@ export component ChatPane inherits Rectangle {
                 }
             }
         }
-        // Compact Voice Strip on narrow phones while in a voice channel.
-        if root.narrow && Store.current-channel >= 0: Rectangle {
-            height: 36px;
-            background: Theme.section-header;
-            border-width: 1px;
-            border-color: Theme.border-dark;
-            Gloss {
-                radius: 0px;
-                tone: Theme.inner-highlight;
-            }
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 6px;
-                Led {
-                    tone: Store.local-speaking ? Theme.led-online : Theme.led-warn;
-                }
-                Text {
-                    text: "#" + Store.current-channel-name;
-                    color: Theme.text;
-                    font-size: Theme.font-size-small;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
-                        danger: true;
-                        active: Store.self-muted;
-                        sound: 0;
-                        clicked => {
-                            Store.toggle-mute();
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
-                        danger: true;
-                        active: Store.self-deafened;
-                        sound: 0;
-                        clicked => {
-                            Store.toggle-deafen();
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: @image-url("icons/phone-off.svg");
-                        sound: 0;
-                        clicked => {
-                            Store.leave-voice();
-                        }
-                    }
-                }
-            }
-        }
         // Composer
         Rectangle {
             background: Theme.toolbar;
@@ -643,7 +549,6 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                 }
-                if Theme.touch && Store.push-to-talk && Store.current-channel >= 0: TalkButton { }
                 if Store.attachment-name != "" || Store.uploading: Rectangle {
                     height: Theme.touch ? 34px : 24px;
                     border-radius: 3px;

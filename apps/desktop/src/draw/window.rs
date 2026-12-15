@@ -49,7 +49,8 @@ pub fn open_game(app: &Rc<App>, channel: u16) {
     );
 }
 
-fn show_window(app: &Rc<App>) {
+/// Open the game browser or resume play without creating or joining a game.
+pub(crate) fn show_window(app: &Rc<App>) {
     let existing = app.draw.borrow().clone();
     if let Some(ui) = existing {
         show(app, &ui);

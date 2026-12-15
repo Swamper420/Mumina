@@ -39,6 +39,31 @@ import java.util.List;
  * receives results through the {@code native*} methods it registers at startup.
  */
 public class MuminaActivity extends NativeActivity {
+    private final CameraPreview preview = new CameraPreview(this);
+
+    @Override protected void onResume() {
+        super.onResume();
+        preview.foreground(true);
+    }
+
+    @Override protected void onPause() {
+        preview.foreground(false);
+        super.onPause();
+    }
+
+    public String cameraNames() { return preview.names(); }
+
+    public String startCamera(String id) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.CAMERA}, 4103));
+            return "Allow camera access, then tap Start Camera again. You can also allow it in Android Settings.";
+        }
+        return preview.start(id, getWindowManager().getDefaultDisplay().getRotation() * 90);
+    }
+
+    public byte[] cameraFrame(int timeout) throws InterruptedException { return preview.poll(timeout); }
+    public void stopCamera() { preview.stop(); }
+
     private static final int REQUEST_PICK = 4101;
     private static final int REQUEST_PERMISSIONS = 4102;
     private static final String MESSAGES_CHANNEL = "messages";

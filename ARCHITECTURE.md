@@ -17,7 +17,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 - Federation, multi-tenant cloud hosting, or public server directories.
 - Account registration flows, email verification, OAuth/OIDC, or complex RBAC hierarchies.
 - Full Signal/MLS end-to-end encryption (ratchets, multi-device key sync, safety numbers). Transport TLS 1.3 + server-side encryption at rest ("slight encryption") is the intentional security boundary.
-- Mobile (iOS/Android) or browser web clients.
+- iOS or browser web clients.
 - Full WebRTC stack.
 
 ---
@@ -268,6 +268,7 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 - **Capture (`mumina-video::capture`):**
   - Linux: Wayland portal + PipeWire/GStreamer, or X11. X11 sources are listed only in X11 sessions: under Wayland `DISPLAY` is rootless XWayland, whose root window cannot be read (`XGetImage` → `BadMatch`). Xlib calls run inside a scoped `XErrorTrap`, so X protocol errors become `VideoError`s instead of reaching Xlib's default handler, which calls `exit()`.
   - Windows: DXGI Desktop Duplication, falling back to GDI at runtime.
+  - Cameras use the same single presenter track and watch controls. Linux uses GStreamer V4L2, Windows uses Media Foundation, and Android passes NV21 previews through a JNI bridge for rotation and conversion in `mumina-video`. Camera shares leave voice controls and saved screen audio preferences unchanged.
   - Capture runs on a dedicated OS thread feeding a newest-wins frame slot.
 - **Encode (`mumina-video::screen_encoder`, dedicated OS thread):**
   - `ScreenEncoder::open` never fails. It tries hardware H.264 (NVENC/AMF/QSV/VA-API/MF), then software (x264/OpenH264), then JPEG tiles, and records the outcome in `EncoderInfo` (shown in the UI).

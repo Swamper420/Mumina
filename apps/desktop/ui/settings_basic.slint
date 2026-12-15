@@ -20,7 +20,7 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         SettingsCheckBox {
-            text: "Desktop notifications for chat messages (unfocused or other channels)";
+            text: Theme.touch ? "Chat notifications" : "Desktop notifications for chat messages (unfocused or other channels)";
             checked: SettingsState.draft.desktop-notifications;
             toggled(v) => {
                 SettingsState.draft.desktop-notifications = v;

@@ -51,13 +51,14 @@ Ship the same Slint client as an Android app.
   scales typography and controls modestly (~30–36 px targets), pads the window by the safe-area and
   on-screen keyboard insets, stacks `FieldRow` and `NumberRow` vertically, turns a half-second press
   on any `TipArea` into a right-click (context menus) while single-tapping peers opens peer options
-  directly, adds a *Hold to talk* button for push-to-talk, tap-to-toggle screen-share controls, and
-  an inline action row beneath tapped chat messages. Below 720 logical px wide the main window uses
-  a single unified top bar, shows `WelcomeCard` with one-tap saved servers when disconnected, and
-  shows one pane at a time (`Store.mobile-pane`: channels & voice, or chat with a persistent compact
-  voice control strip); the top bar's back arrow and the Back key go back, and Back with nothing
-  left to close sends the app to the background without disconnecting. Music, Files and Draw & Guess
-  open as full safe-area in-window pages (they cannot be detached: one activity, one window).
+  directly, and provides tap-to-toggle screen-share controls and actions on tapped messages.
+  The disconnected home offers one-tap saved servers. Once connected, the bottom bar scrolls
+  horizontally between Channels, Chat, Draw, Files, Music (when available) and Settings.
+  Channels and Chat share a header and use one pane at a time. Music, Files and Draw & Guess
+  stay in the same activity. Voice controls remain above the bar across views, with *Hold to talk*
+  in push-to-talk mode. An explicit touch can transmit while Settings is open. Keyboard hotkeys
+  retain the dialog guard. Back closes the current overlay or page before returning from Chat
+  to Channels and finally sending the app to the background without disconnecting.
 - **TLS roots.** `reqwest` would use `rustls-platform-verifier`, which needs Java glue on
   Android. The updater and model downloads instead trust the system CA store
   (`/apex/com.android.conscrypt/cacerts`, else `/system/etc/security/cacerts`).
@@ -77,7 +78,12 @@ Ship the same Slint client as an Android app.
 - One codebase and one set of `.slint` files serve Linux, Windows and Android. Layout changes
   for touch are gated on `Theme.touch` so the desktop look is unchanged.
 - Sharing the phone's own screen or audio is not supported yet (no MediaProjection capture);
-  phones watch and hear shares. Global push-to-talk hotkeys do not exist on Android; the
+  phones watch and hear shares. They can publish a camera feed on the same video track.
+  The picker lists Camera2 devices offering YUV preview and physical lenses exposed by
+  logical cameras. Each selection uses its device ID and optional physical ID. Camera2
+  delivers frames to an ImageReader, which packs NV21 for the video capture worker.
+  Camera permission is requested on demand. The activity releases the camera on pause
+  and returning to the app requires an explicit restart. Global push-to-talk hotkeys do not exist on Android; the
   on-screen button covers push-to-talk.
 - The APK is signed with a release keystore held outside Git. Release CI always builds the APK
   (so Android build breakage shows up), but publishes it, Minisign-signed for the in-app updater,

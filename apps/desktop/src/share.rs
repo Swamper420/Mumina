@@ -4,7 +4,8 @@
 use std::rc::Rc;
 
 use mumina_client_core::{
-    ClientSettings, CodecPreference, ScreenSource, ScreenSourceKind, ShareAudioRequest,
+    ClientSettings, CodecPreference, ScreenSource, ScreenSourceKind, ShareAudioMode,
+    ShareAudioRequest,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -20,7 +21,7 @@ const FRAME_RATES: [u8; 3] = [15, 30, 60];
 #[derive(Default)]
 pub struct ShareChoices {
     sources: Vec<ScreenSource>,
-    /// App ids behind the "Sound from" combo (index 0 = everything except Mumina).
+    /// App ids behind the "Sound from" combo (index 0 = no app selected).
     apps: Vec<Option<String>>,
 }
 
@@ -134,6 +135,7 @@ fn index(i: usize) -> i32 {
 
 fn source_row(s: &ScreenSource) -> ShareSource {
     let detail = match s.kind {
+        ScreenSourceKind::Camera => "Camera".into(),
         ScreenSourceKind::Portal => "Pick a screen or window".to_string(),
         _ if s.width > 0 && s.height > 0 => format!("{} x {}", s.width, s.height),
         _ => String::new(),
@@ -145,6 +147,7 @@ fn source_row(s: &ScreenSource) -> ShareSource {
             ScreenSourceKind::Monitor => 0,
             ScreenSourceKind::Portal => 1,
             ScreenSourceKind::Synthetic => 2,
+            ScreenSourceKind::Camera => 3,
         },
         primary: s.is_primary,
     }
@@ -152,6 +155,7 @@ fn source_row(s: &ScreenSource) -> ShareSource {
 
 fn load_sources(app: &Rc<App>) {
     let sd = app.ui.global::<ShareDialogState>();
+    sd.set_error(SharedString::new());
     sd.set_loading(true);
     let ctrl = app.ctrl();
     app.spawn(
@@ -169,11 +173,12 @@ fn load_sources(app: &Rc<App>) {
             sd.set_sources(ModelRc::new(VecModel::from(rows)));
             sd.set_source_index(index(primary));
             if sources.is_empty() {
-                sd.set_error("No screens or windows are available to share.".into());
+                sd.set_error("No video sources found. Check camera access and refresh.".into());
             }
 
             let mut app_ids = vec![None];
-            let mut app_labels = vec![SharedString::from("Everything except Mumina")];
+            sd.set_requires_app(audio.support.mode == ShareAudioMode::Application);
+            let mut app_labels = vec![SharedString::from("Choose an app…")];
             for a in &audio.apps {
                 app_ids.push(Some(a.id.clone()));
                 app_labels.push(a.name.clone().into());
@@ -225,17 +230,26 @@ fn start(app: &Rc<App>) {
             usize::try_from(sd.get_source_index())
                 .ok()
                 .and_then(|i| choices.sources.get(i))
-                .map(|s| s.id.clone()),
+                .cloned(),
             usize::try_from(sd.get_audio_app_index())
                 .ok()
                 .and_then(|i| choices.apps.get(i).cloned())
                 .flatten(),
         )
     };
+    let Some(source) = source else { return };
+    if sd.get_loading() || sd.get_busy() {
+        return;
+    }
+    let camera = source.kind == ScreenSourceKind::Camera;
     let audio = ShareAudioRequest {
-        enabled: sd.get_share_audio() && sd.get_audio_supported(),
+        enabled: !camera && sd.get_share_audio() && sd.get_audio_supported(),
         app_id,
     };
+    if audio.enabled && sd.get_requires_app() && audio.app_id.is_none() {
+        sd.set_error("Choose the app playing sound or turn off Share sound.".into());
+        return;
+    }
     let resolution = usize::try_from(sd.get_resolution_index()).ok();
     let fps = usize::try_from(sd.get_fps_index()).ok();
     sd.set_busy(true);
@@ -244,13 +258,13 @@ fn start(app: &Rc<App>) {
     app.spawn(
         async move {
             let mut s = ctrl.settings().await;
-            if apply_quality(&mut s, resolution, fps) {
+            if !camera && apply_quality(&mut s, resolution, fps) {
                 ctrl.edit_settings(|latest| {
                     apply_quality(latest, resolution, fps);
                 })
                 .await?;
             }
-            ctrl.start_screen_share(source, audio).await
+            ctrl.start_screen_share(Some(source.id), audio).await
         },
         |app, res| {
             let sd = app.ui.global::<ShareDialogState>();

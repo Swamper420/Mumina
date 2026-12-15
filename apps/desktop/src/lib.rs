@@ -158,9 +158,8 @@ fn run_client() {
     {
         ui.global::<Theme>().set_touch(true);
     }
-    // mumina-video has no Android capture backend (MediaProjection) yet.
-    ui.global::<Store>()
-        .set_can_share(!cfg!(target_os = "android"));
+    ui.global::<ShareDialogState>()
+        .set_camera_only(cfg!(target_os = "android"));
     let app = app::App::new(
         ui.clone_strong(),
         runtime.handle().clone(),

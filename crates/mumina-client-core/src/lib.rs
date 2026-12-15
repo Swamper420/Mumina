@@ -62,10 +62,13 @@ pub use media_transfer::{
     TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadOutcome,
 };
 pub use models::{ModelInstallStatus, ModelManager};
+pub use mumina_audio::ShareAudioMode;
 pub use mumina_protocol::{
     AttachmentMetaDto, DrawGameEvent, DrawGameRequest, DrawGameSummary, ScreenShareInfo,
     SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
+#[cfg(target_os = "android")]
+pub use mumina_video::phone_camera;
 pub use mumina_video::{
     CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,
     ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer, media_playback_status,

@@ -101,7 +101,7 @@ export component LobbyPanel inherits Rectangle {
     ScrollView {
         HorizontalLayout {
             alignment: center;
-            padding: 14px;
+            padding: Theme.touch ? 6px : 14px;
             VerticalLayout {
                 max-width: 900px;
                 spacing: 12px;
@@ -118,7 +118,7 @@ export component LobbyPanel inherits Rectangle {
                             font-weight: 700;
                         }
                         Text {
-                            text: "Guess quickly to earn more points. When you draw, your score depends on how many players solve the word and how quickly they do.";
+                            text: Theme.touch ? "Draw the word or guess it first." : "Guess quickly to earn more points. When you draw, your score depends on how many players solve the word and how quickly they do.";
                             color: Theme.text-secondary;
                             wrap: word-wrap;
                         }
@@ -140,9 +140,9 @@ export component LobbyPanel inherits Rectangle {
                     Card {
                         title: "Game settings";
                         note: DrawState.is-host ? "" : "(set by " + DrawState.host-name + ")";
-                        preferred-width: 300px;
+                        preferred-width: Theme.touch && root.width < 640px ? root.width - 12px : 300px;
                         horizontal-stretch: 1;
-                        min-width: 300px;
+                        min-width: Theme.touch ? 276px : 300px;
                         HorizontalLayout {
                             spacing: 12px;
                             Setting {
@@ -268,9 +268,9 @@ export component LobbyPanel inherits Rectangle {
                     }
                     Card {
                         title: "Your secret words";
-                        preferred-width: 300px;
+                        preferred-width: Theme.touch && root.width < 640px ? root.width - 12px : 300px;
                         horizontal-stretch: 1;
-                        min-width: 300px;
+                        min-width: Theme.touch ? 276px : 300px;
                         Text {
                             text: "Words you add are given to the other players to draw, never to you, before words from the word source. Nobody else sees your list. Separate words with commas.";
                             color: Theme.text-secondary;

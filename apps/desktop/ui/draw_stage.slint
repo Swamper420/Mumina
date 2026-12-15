@@ -1,6 +1,7 @@
 // Draw & Guess stage: the drawing board and the panels shown over or instead of it (lobby, word
 // choice, turn reveal, game over, no game).
 
+import { Store } from "store.slint";
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Gloss, Muted, ScrollView, TipArea, UiSound } from "widgets.slint";
 import { DrawState } from "draw_state.slint";
@@ -487,7 +488,7 @@ export component GameOverPanel inherits Overlay {
 export component NoGamePanel inherits Overlay {
     card-width: 480px;
     OverlayTitle {
-        text: DrawState.connected ? "You are not in a game" : "Not connected to a server";
+        text: !DrawState.connected ? "Not connected to a server" : Theme.touch ? "Draw & Guess" : "You are not in a game";
     }
     if DrawState.connected && DrawState.games.length > 0: VerticalLayout {
         for g in DrawState.games: ListRow {
@@ -518,16 +519,30 @@ export component NoGamePanel inherits Overlay {
             }
         }
     }
-    if DrawState.connected && DrawState.games.length == 0: OverlaySub {
+    if Theme.touch && DrawState.connected && !Store.game-here && Store.selected-channel >= 0: VerticalLayout {
+        spacing: 8px;
+        OverlaySub {
+            text: "Start a game in #" + Store.selected-channel-name + " and invite the channel.";
+        }
+        AeroButton {
+            text: "Create game";
+            primary: true;
+            clicked => { Store.create-game(); }
+        }
+    }
+    if Theme.touch && DrawState.connected && Store.selected-channel < 0: OverlaySub {
+        text: "Select a channel to start a game.";
+    }
+    if !Theme.touch && DrawState.connected && DrawState.games.length == 0: OverlaySub {
         text: "Start a game with the Draw & Guess button in a channel's chat.";
     }
     HorizontalLayout {
         alignment: center;
         padding-top: 6px;
         AeroButton {
-            text: "Close Window";
+            text: Theme.touch ? "Back" : "Close Window";
             clicked => {
-                DrawState.close-window();
+                if Theme.touch { DrawState.back(); } else { DrawState.close-window(); }
             }
         }
     }

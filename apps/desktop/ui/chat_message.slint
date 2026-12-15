@@ -7,6 +7,8 @@ import { ChatRow, Store } from "store.slint";
 component AttachmentCard inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
+    // Conditional layouts have no intrinsic size in the virtualized message list.
+    height: Theme.touch ? 94px : 44px;
     min-width: 160px;
     preferred-width: 380px;
     border-width: 1px;
@@ -152,7 +154,7 @@ component AttachmentCard inherits Rectangle {
             AeroButton {
                 compact: true;
                 icon: @image-url("icons/download.svg");
-                text: "Save";
+                text: root.width < 330px ? "" : "Save";
                 clicked => {
                     Store.save-attachment(root.index);
                 }
@@ -164,6 +166,7 @@ component AttachmentCard inherits Rectangle {
 export component MessageRow inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
+    property <bool> video-ready: root.data.att-kind == 2 && root.data.thumb-state == 2;
     // Virtualized rows only request video previews when they are instantiated or reused.
     property <string> video-preview-id: root.data.att-kind == 2 && root.data.thumb-state == 0 ? root.data.att-media-id : "";
     function want-video-thumb() {
@@ -292,12 +295,13 @@ export component MessageRow inherits Rectangle {
                     }
                 }
             }
-            if root.data.thumb-state == 2 && (root.data.att-kind == 2 || !root.data.collapsed): HorizontalLayout {
+            if !root.data.deleted && root.data.thumb-state == 2 && (root.video-ready || !root.data.collapsed): HorizontalLayout {
                 alignment: start;
                 Rectangle {
                     property <float> scale: clamp((root.width - 24px) / max(1px, root.data.thumb-width * 1px), 0, 1);
-                    width: root.data.thumb-width * 1px * self.scale;
-                    height: root.data.thumb-height * 1px * self.scale;
+                    width: root.video-ready ? min(root.width - 24px, max(300px, root.data.thumb-width * 1px)) : root.data.thumb-width * 1px * self.scale;
+                    height: max(root.video-ready ? 128px : 0px, root.data.thumb-height * 1px * self.scale);
+                    background: root.video-ready ? Theme.surface-media : transparent;
                     border-width: 1px;
                     border-color: Theme.border-subtle;
                     Image {
@@ -306,25 +310,59 @@ export component MessageRow inherits Rectangle {
                         height: parent.height;
                         image-fit: contain;
                     }
-                    if root.data.att-kind == 2: Rectangle {
-                        width: min(42px, parent.width, parent.height);
-                        height: self.width;
-                        border-radius: self.width / 2;
-                        border-width: 1px;
-                        border-color: #ffffff90;
-                        background: img-ta.has-hover ? #18283be8 : #000000b8;
-                        Image {
-                            width: parent.width / 2;
-                            height: self.width;
-                            source: @image-url("icons/play.svg");
-                            colorize: #ffffff;
-                        }
-                    }
                     img-ta := TipArea {
                         tip: root.data.att-name + (root.data.att-kind == 2 ? " · click to play" : " · click to open");
                         mouse-cursor: pointer;
                         clicked => {
                             Store.open-attachment(root.index);
+                        }
+                        // Keep the entire preview playable, with separate actions on the image.
+                        if root.video-ready: Rectangle {
+                            y: 0px;
+                            height: 48px;
+                            background: @linear-gradient(180deg, Theme.backdrop-deep, Theme.overlay-header-bottom);
+                            VerticalLayout {
+                                padding-top: 5px;
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: start;
+                                Text {
+                                    text: root.data.att-name;
+                                    font-size: Theme.font-size;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
+                                    font-size: Theme.font-size-caption;
+                                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        if root.video-ready: HorizontalLayout {
+                            y: parent.height - self.height;
+                            height: Theme.button-height + 14px;
+                            padding: 6px;
+                            spacing: 6px;
+                            AeroButton {
+                                icon: @image-url("icons/play.svg");
+                                text: "Play";
+                                primary: true;
+                                clicked => { Store.open-attachment(root.index); }
+                            }
+                            if Store.can-watch-together: AeroButton {
+                                text: "Watch together";
+                                clicked => { Store.watch-together(root.index); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            AeroButton {
+                                icon: @image-url("icons/download.svg");
+                                tip: "Save to Downloads";
+                                accessible-role: button;
+                                accessible-label: "Save video";
+                                clicked => { Store.save-attachment(root.index); }
+                            }
                         }
                         // Child of img-ta so it stays hovered while the pointer is on these buttons.
                         if (img-ta.has-hover || root.touch-selected) && root.data.att-kind == 1: HorizontalLayout {
@@ -367,7 +405,7 @@ export component MessageRow inherits Rectangle {
                     overflow: elide;
                 }
             }
-            if !root.data.deleted && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
+            if !root.data.deleted && !root.video-ready && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
                 alignment: start;
                 AttachmentCard {
                     horizontal-stretch: Theme.touch ? 1 : 0;

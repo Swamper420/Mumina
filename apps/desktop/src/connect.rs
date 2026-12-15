@@ -173,6 +173,24 @@ fn connect(app: &Rc<App>, from_bookmark: bool) {
     }
 }
 
+// Only format the display copy. Approval keeps the original fingerprint byte for byte.
+fn display_fingerprint(value: &str, touch: bool) -> SharedString {
+    if !touch {
+        return value.into();
+    }
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return value.into();
+    };
+    let mut display = String::from("sha256:");
+    for (i, ch) in hex.chars().enumerate() {
+        if i % 8 == 0 {
+            display.push(' ');
+        }
+        display.push(ch);
+    }
+    display.into()
+}
+
 fn run(
     app: &Rc<App>,
     host: String,
@@ -208,6 +226,7 @@ fn run(
     app.spawn(async move { ctrl.connect(req).await }, |app, res| {
         let cs = app.ui.global::<ConnectState>();
         cs.set_busy(false);
+        let touch = app.ui.global::<crate::Theme>().get_touch();
         let cancelled = std::mem::take(&mut app.st.borrow_mut().connect.cancelled);
         match res {
             Ok(ConnectResult::Connected { snapshot }) => {
@@ -224,7 +243,7 @@ fn run(
                 cs.set_open(true);
                 cs.set_tofu_kind(1);
                 cs.set_tofu_address(format_address(&host, port).into());
-                cs.set_tofu_fingerprint(fingerprint.clone().into());
+                cs.set_tofu_fingerprint(display_fingerprint(&fingerprint, touch));
                 cs.set_tofu_previous(SharedString::new());
                 app.st.borrow_mut().connect.approval = Some(Approval {
                     host,
@@ -241,8 +260,8 @@ fn run(
                 cs.set_open(true);
                 cs.set_tofu_kind(2);
                 cs.set_tofu_address(format_address(&host, port).into());
-                cs.set_tofu_fingerprint(actual_fingerprint.clone().into());
-                cs.set_tofu_previous(expected_fingerprint.into());
+                cs.set_tofu_fingerprint(display_fingerprint(&actual_fingerprint, touch));
+                cs.set_tofu_previous(display_fingerprint(&expected_fingerprint, touch));
                 app.st.borrow_mut().connect.approval = Some(Approval {
                     host,
                     port,
@@ -289,6 +308,15 @@ pub fn bookmark_row(bm: &ServerBookmark) -> BookmarkRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprint_wrapping_preserves_all_digits() {
+        let value = format!("sha256:{}", "0123456789abcdef".repeat(4));
+        assert_eq!(display_fingerprint(&value, false).as_str(), value);
+        let mobile = display_fingerprint(&value, true);
+        assert!(mobile.split_whitespace().all(|word| word.len() <= 8));
+        assert_eq!(mobile.replace(' ', ""), value);
+    }
 
     #[test]
     fn addresses() {

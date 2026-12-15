@@ -100,7 +100,7 @@ component ShareView inherits Rectangle {
                 }
             }
             if !root.compact: Text {
-                text: root.tile.local ? "Starting your preview..." : "Connecting to " + root.tile.name + "'s screen...";
+                text: root.tile.local ? "Starting your preview..." : "Connecting to " + root.tile.name + "'s video...";
                 color: Theme.text-muted;
                 font-size: Theme.font-size;
                 horizontal-alignment: center;
@@ -254,7 +254,7 @@ component StageToolbar inherits Rectangle {
             }
         }
         Text {
-            text: "Screen Sharing";
+            text: Theme.touch ? "" : "Live Video";
             color: Theme.text;
             font-size: Theme.font-size;
             font-weight: 700;
@@ -281,7 +281,7 @@ component StageToolbar inherits Rectangle {
             AeroButton {
                 compact: true;
                 icon: @image-url("icons/eye.svg");
-                text: "Preview";
+                text: Theme.touch ? "" : "Preview";
                 active: Store.local-preview;
                 tip: Store.local-preview ? "Hide what you are sending" : "Show what you are sending";
                 clicked => {
@@ -294,10 +294,10 @@ component StageToolbar inherits Rectangle {
             AeroButton {
                 compact: true;
                 icon: @image-url("icons/screen.svg");
-                text: "Stop Sharing";
+                text: Theme.touch ? "" : "Stop Sharing";
                 danger: true;
                 active: true;
-                tip: "Stop sharing your screen";
+                tip: "Stop sharing video";
                 clicked => {
                     Store.stop-share();
                 }
@@ -319,7 +319,7 @@ component StageToolbar inherits Rectangle {
             AeroButton {
                 compact: true;
                 icon: Store.stage-expanded ? @image-url("icons/chat.svg") : @image-url("icons/maximize.svg");
-                text: Store.stage-expanded ? (Theme.touch ? "Chat" : "Show Chat") : "Expand";
+                text: Theme.touch ? "" : Store.stage-expanded ? "Show Chat" : "Expand";
                 tip: Store.stage-expanded ? "Show the chat below the video" : "Give the video the whole workspace";
                 clicked => {
                     Store.stage-expanded = !Store.stage-expanded;
@@ -374,7 +374,7 @@ component StageEmpty inherits Rectangle {
         Text {
             text: Store.local-sharing
                 ? (Store.local-share-watchers == 1 ? "1 person is watching." : Store.local-share-watchers + " people are watching.")
-                : "Click LIVE next to someone's name to watch their screen.";
+                : "Click LIVE next to someone's name to watch their video.";
             color: Theme.text-secondary;
             font-size: Theme.font-size;
             horizontal-alignment: center;
@@ -392,7 +392,7 @@ component StageEmpty inherits Rectangle {
             }
             AeroButton {
                 icon: @image-url("icons/screen.svg");
-                text: "Stop Sharing";
+                text: Theme.touch ? "" : "Stop Sharing";
                 danger: true;
                 active: true;
                 clicked => {

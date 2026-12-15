@@ -10,6 +10,8 @@ pub mod h264;
 pub mod hw;
 pub mod jpeg;
 pub mod media;
+#[cfg(any(test, target_os = "android"))]
+pub mod phone_camera;
 pub mod screen_encoder;
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +60,7 @@ pub enum ScreenSourceKind {
     Monitor,
     Portal,
     Synthetic,
+    Camera,
 }
 
 /// Capturable screen/display descriptor exposed to the desktop UI picker.

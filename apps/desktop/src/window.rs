@@ -71,7 +71,7 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_talk(move |pressed| {
         if pressed {
-            if ptt_allowed(&a) && !a.st.borrow().keys.ptt_down {
+            if in_ptt_channel(&a) && !a.st.borrow().keys.ptt_down {
                 a.st.borrow_mut().keys.ptt_down = true;
                 a.ctrl.set_manual_ptt_now(true);
             }
@@ -526,16 +526,17 @@ pub(crate) fn matches_hotkey(app: &App, name: &str) -> bool {
     normalize_keybind(&snap.settings.ptt_hotkey).as_deref() == Some(name)
 }
 
+// An explicit press on the touch dock also works while a dialog is open.
+fn in_ptt_channel(app: &App) -> bool {
+    app.st.borrow().snap.as_ref().is_some_and(|s| {
+        crate::view::is_connected(s)
+            && s.current_channel_id.is_some()
+            && s.settings.voice_mode == VoiceActivationMode::PushToTalk
+    })
+}
+
 fn ptt_allowed(app: &App) -> bool {
-    let connected_in_voice = {
-        let st = app.st.borrow();
-        st.snap.as_ref().is_some_and(|s| {
-            crate::view::is_connected(s)
-                && s.current_channel_id.is_some()
-                && s.settings.voice_mode == VoiceActivationMode::PushToTalk
-        })
-    };
-    connected_in_voice
+    in_ptt_channel(app)
         && !app.ui.global::<ConnectState>().get_open()
         && !app.ui.global::<SettingsState>().get_open()
         && !app.ui.global::<ShareDialogState>().get_open()

@@ -76,17 +76,22 @@ fn main() {
 /// DXGI Desktop Duplication capture (Windows SDK headers only; no third-party dependency).
 fn build_dxgi_capture() {
     println!("cargo:rerun-if-changed=csrc/mumina_dxgi.cpp");
+    println!("cargo:rerun-if-changed=csrc/mumina_camera.cpp");
     if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
         return;
     }
     let mut build = cc::Build::new();
     build.cpp(true).file("csrc/mumina_dxgi.cpp").warnings(false);
+    build.file("csrc/mumina_camera.cpp");
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
         build.flag("/std:c++17").flag("/EHsc");
     } else {
         build.flag("-std=c++17");
     }
     build.compile("mumina_dxgi");
+    for lib in ["mf", "mfplat", "mfreadwrite", "mfuuid", "ole32", "uuid"] {
+        println!("cargo:rustc-link-lib={lib}");
+    }
     println!("cargo:rustc-link-lib=d3d11");
     println!("cargo:rustc-link-lib=dxgi");
     println!("cargo:rustc-cfg=mumina_dxgi");

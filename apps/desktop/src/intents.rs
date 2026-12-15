@@ -52,6 +52,8 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_open_channel_dialog(move |mode, ch| open_channel_dialog(&a, mode, ch));
     let a = Rc::clone(app);
+    store.on_browse_games(move || crate::draw::show_window(&a));
+    let a = Rc::clone(app);
     store.on_open_game(move |ch| {
         if let Ok(ch) = u16::try_from(ch) {
             crate::draw::open_game(&a, ch);

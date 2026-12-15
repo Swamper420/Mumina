@@ -7,7 +7,7 @@ import { ConnectState, Store } from "store.slint";
 export component WelcomeCard inherits Rectangle {
     // Grounded rolling mascot along the bottom of the startup screen.
     // Only mounted when `!Store.connected && Store.page == 0`, so idle CPU/GPU is 0 once connected.
-    Rectangle {
+    if !Theme.touch: Rectangle {
         x: 0;
         y: parent.height - self.height - 14px;
         width: parent.width;
@@ -45,12 +45,12 @@ export component WelcomeCard inherits Rectangle {
         width: parent.width;
         height: parent.height;
         alignment: center;
-        padding-bottom: Theme.touch ? 48px : 0px;
+        padding-bottom: 0px;
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: min(parent.width - 24px, Theme.touch ? 380px : 340px);
-                height: min(root.height - (Theme.touch ? 112px : 32px), card.preferred-height);
+                width: min(root.width - 24px, Theme.touch ? 380px : 340px);
+                height: min(root.height - 32px, card.preferred-height);
                 background: Theme.glass-card;
                 border-width: 1px;
                 border-radius: Theme.radius-lg;
@@ -63,8 +63,8 @@ export component WelcomeCard inherits Rectangle {
                         spacing: 8px;
                         Image {
                             source: @image-url("../icons/64x64.png");
-                            width: 28px;
-                            height: 28px;
+                            width: Theme.touch ? 40px : 28px;
+                            height: self.width;
                         }
                         Text {
                             text: "Mumina";
@@ -75,7 +75,7 @@ export component WelcomeCard inherits Rectangle {
                         }
                     }
                     Text {
-                        text: Store.reconnecting ? Store.status-text : "Rustingly fast voicecoms.";
+                        text: Store.reconnecting ? Store.status-text : Theme.touch ? "Choose a server to join voice and chat." : "Rustingly fast voicecoms.";
                         color: Store.reconnecting ? Theme.text-warn : Theme.text-secondary;
                         horizontal-alignment: center;
                         font-size: Theme.font-size;
@@ -91,7 +91,7 @@ export component WelcomeCard inherits Rectangle {
                             font-weight: 700;
                         }
                         Rectangle {
-                            height: min(172px, ConnectState.bookmarks.length * 42px + 4px);
+                            height: min(172px, max(42px, root.height - 252px), ConnectState.bookmarks.length * 52px + 4px);
                             border-width: 1px;
                             border-radius: Theme.radius-sm;
                             border-color: Theme.border-inset;
@@ -105,7 +105,7 @@ export component WelcomeCard inherits Rectangle {
                                     padding: 2px;
                                     spacing: 2px;
                                     for bm[i] in ConnectState.bookmarks: Rectangle {
-                                        height: 40px;
+                                        height: 50px;
                                         border-radius: Theme.radius-sm;
                                         border-width: 1px;
                                         border-color: qta.pressed ? Theme.border-pressed : Theme.border-subtle;
@@ -167,11 +167,12 @@ export component WelcomeCard inherits Rectangle {
                         }
                     }
                     HorizontalLayout {
-                        alignment: center;
+                        alignment: Theme.touch ? stretch : center;
                         spacing: 6px;
                         AeroButton {
                             horizontal-stretch: Theme.touch ? 1 : 0;
-                            text: Theme.touch && ConnectState.bookmarks.length > 0 ? "Other Server..." : "Connect...";
+                            height: Theme.touch ? 44px : Theme.button-height;
+                            text: Theme.touch ? (ConnectState.bookmarks.length > 0 ? "Other server" : "Connect") : "Connect...";
                             icon: @image-url("icons/connect.svg");
                             primary: true;
                             enabled: Store.ready;
@@ -182,7 +183,8 @@ export component WelcomeCard inherits Rectangle {
                         }
                         AeroButton {
                             horizontal-stretch: Theme.touch ? 1 : 0;
-                            text: Theme.touch ? "Settings..." : "Audio Settings...";
+                            height: Theme.touch ? 44px : Theme.button-height;
+                            text: Theme.touch ? "Settings" : "Audio Settings...";
                             icon: @image-url("icons/settings.svg");
                             enabled: Store.ready;
                             tip: "Configure microphone, speakers and noise cancellation";

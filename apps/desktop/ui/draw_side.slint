@@ -199,7 +199,7 @@ export component GameChat inherits Rectangle {
             closable: false;
         }
         Rectangle {
-            height: 34px;
+            height: Theme.touch ? 48px : 34px;
             background: Theme.toolbar;
             border-width: 1px;
             border-color: Theme.border-dark;

@@ -4,6 +4,12 @@ Mumina is a self-hosted voice and persistent chat app for small groups of up to 
 
 For installation and upgrades, see [Deployment](docs/DEPLOYMENT.md). For bot setup and the SDK, see [Bots](docs/BOTS.md). The [architecture guide](ARCHITECTURE.md) covers crate boundaries, protocol and storage.
 
+## Share video in a voice channel
+
+On desktop, click **Share Video** and choose a screen, window or camera. On Android, tap the camera in the voice controls, select a camera and tap **Start Camera**. Scroll the list for additional lenses or tap **Refresh** after connecting a USB camera. The list includes video cameras and individual lenses exposed by Android’s [Camera2 API](https://developer.android.com/media/camera/camera2/multi-camera). The first time, allow camera access and tap **Start Camera** again. Leaving the app stops camera capture. Each presenter can share one source at a time. Your usual microphone controls apply to camera calls.
+
+Linux webcams use GStreamer with V4L2 support (on Ubuntu, install `gstreamer1.0-tools`, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`). To share screen audio on Linux, play sound in the desired app, click **Refresh** and select that app under **Sound from**. Turn off **Share sound** for video only.
+
 ## Build from source
 
 Use stable Rust with Cargo, rustfmt and Clippy. On Ubuntu, install the Linux build and test dependencies used by [CI](.github/workflows/release.yml).
@@ -39,6 +45,8 @@ Client integration tests share three executables to reduce linking. Filter by mo
 Cargo caches the generated Slint library across edits to desktop handlers. Use `cargo build -p mumina-desktop --timings` to see which crates rebuilt. Switching profiles, targets or dependency features can produce separate artifacts.
 
 ## Verify the workspace
+
+Before running multiple checks at once, check available RAM and swap with `free -h` on Linux. Slint compilation, linking and Android emulators can exhaust memory when run together. If memory is tight, close the emulator, run `export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` and run the commands below one at a time.
 
 ```sh
 cargo fmt --all -- --check

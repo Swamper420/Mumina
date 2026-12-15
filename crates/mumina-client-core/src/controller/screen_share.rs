@@ -216,6 +216,10 @@ impl ClientController {
         .await
         .map_err(|e| ClientError::InvalidInput(format!("screen capture init panicked: {e}")))??;
 
+        // Cameras use the existing voice channel. Never start loopback or change screen defaults.
+        if capturer.source_info().kind == mumina_video::ScreenSourceKind::Camera {
+            return self.start_share(capturer, None, None, None).await;
+        }
         self.remember_share_audio_choice(&audio).await;
         let (sound, sound_notice) = self.open_share_audio_for(&audio).await;
         self.start_share(capturer, sound, None, sound_notice).await

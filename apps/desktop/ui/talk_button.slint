@@ -5,7 +5,10 @@ import { Gloss } from "widgets.slint";
 import { Store } from "store.slint";
 
 export component TalkButton inherits Rectangle {
+    property <bool> muted: Store.self-muted || Store.self-deafened;
     height: 44px;
+    accessible-role: button;
+    accessible-label: "Hold to talk in " + Store.current-channel-name;
     border-radius: 6px;
     border-width: 1px;
     border-color: ta.pressed ? Theme.led-online : Theme.border-control;
@@ -16,26 +19,38 @@ export component TalkButton inherits Rectangle {
         radius: 6px;
     }
     HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
         alignment: center;
         spacing: 8px;
         VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("icons/mic.svg");
+                source: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
                 width: 16px;
                 height: 16px;
                 colorize: ta.pressed ? Theme.led-online : Theme.text;
             }
         }
-        Text {
-            text: ta.pressed ? "Talking…" : "Hold to talk";
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            vertical-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.muted ? "Muted" : ta.pressed ? "Talking…" : "Hold to talk";
+                color: root.muted ? Theme.text-danger : Theme.text;
+                font-size: Theme.font-size;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: "#" + Store.current-channel-name;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-caption;
+                overflow: elide;
+            }
         }
     }
     ta := TouchArea {
+        enabled: !root.muted;
         changed pressed => {
             Store.talk(self.pressed);
         }

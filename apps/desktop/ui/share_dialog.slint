@@ -28,7 +28,7 @@ component SourceCard inherits Rectangle {
             border-width: 1px;
             border-color: #ffffff14;
             Image {
-                source: root.source.kind == 1 ? @image-url("icons/window.svg")
+                source: root.source.kind == 3 ? @image-url("icons/camera.svg") : root.source.kind == 1 ? @image-url("icons/window.svg")
                     : root.source.kind == 2 ? @image-url("icons/grid.svg")
                     : @image-url("icons/screen.svg");
                 width: 22px;
@@ -70,7 +70,7 @@ component SourceCard inherits Rectangle {
         }
         double-clicked => {
             root.picked();
-            if !ShareDialogState.busy {
+            if !ShareDialogState.busy && !ShareDialogState.needs-choice && root.source.kind != 3 {
                 ShareDialogState.start();
             }
         }
@@ -86,8 +86,8 @@ export component ShareDialog inherits ModalBackdrop {
     DialogFrame {
         x: (root.width - self.width) / 2;
         y: max(8px, (root.height - self.height) / 2);
-        title: "Share Your Screen";
-        icon: @image-url("icons/screen.svg");
+        title: ShareDialogState.camera-only ? "Share Camera" : "Share Screen or Camera";
+        icon: ShareDialogState.camera ? @image-url("icons/camera.svg") : @image-url("icons/screen.svg");
         width: min(parent.width - 24px, 580px);
         height: min(parent.height - 16px, self.preferred-height);
         close => {
@@ -111,8 +111,8 @@ export component ShareDialog inherits ModalBackdrop {
                     compact: true;
                     icon: @image-url("icons/refresh.svg");
                     text: "Refresh";
-                    tip: "Look for screens and windows again";
-                    enabled: !ShareDialogState.loading;
+                    tip: "Refresh video sources and apps playing audio";
+                    enabled: !ShareDialogState.loading && !ShareDialogState.busy;
                     clicked => {
                         ShareDialogState.refresh();
                     }
@@ -125,12 +125,12 @@ export component ShareDialog inherits ModalBackdrop {
                 border-color: Theme.border-subtle;
                 background: Theme.zebra-row;
                 Muted {
-                    text: "Looking for screens and windows...";
+                    text: "Looking for video sources…";
                     horizontal-alignment: center;
                 }
             }
             if !ShareDialogState.loading && ShareDialogState.sources.length > 0: ScrollView {
-                property <int> cols: min(3, ShareDialogState.sources.length);
+                property <int> cols: max(1, min(Theme.touch ? 1 : 3, ShareDialogState.sources.length));
                 property <int> rows: ceil(ShareDialogState.sources.length / self.cols);
                 property <length> gap: 6px;
                 property <length> card-h: 54px;
@@ -158,63 +158,77 @@ export component ShareDialog inherits ModalBackdrop {
 
             Separator { }
 
-            // --- Quality ---
-            SectionLabel {
-                text: "Quality";
-            }
-            FieldRow {
-                label: "Resolution";
-                label-width: 80px;
-                SegmentedButtons {
-                    horizontal-stretch: 1;
-                    options: ["720p", "1080p", "1440p", "4K"];
-                    current-index <=> ShareDialogState.resolution-index;
-                    tip: "Largest picture size to send; smaller screens are sent as they are";
-                }
-            }
-            FieldRow {
-                label: "Frame rate";
-                label-width: 80px;
-                SegmentedButtons {
-                    horizontal-stretch: 1;
-                    options: ["15 fps", "30 fps", "60 fps"];
-                    current-index <=> ShareDialogState.fps-index;
-                    tip: "60 fps for games and video, 15 fps for slides and documents";
-                }
-            }
-            if ShareDialogState.custom-quality != "" && (ShareDialogState.resolution-index < 0 || ShareDialogState.fps-index < 0): Muted {
-                text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
+            if ShareDialogState.camera: Muted {
+                text: ShareDialogState.camera-only ? "Your camera will be live in this channel until you stop or leave the app. Your microphone controls stay the same." : "Your camera will be live in this channel. Use your usual microphone controls for voice.";
                 wrap: word-wrap;
             }
-            Muted {
-                text: ShareDialogState.codec-text;
-                wrap: word-wrap;
-            }
+            if !ShareDialogState.camera: VerticalLayout {
+                spacing: 8px;
+                // --- Quality ---
+                SectionLabel {
+                    text: "Quality";
+                }
+                FieldRow {
+                    label: "Resolution";
+                    label-width: 80px;
+                    SegmentedButtons {
+                        horizontal-stretch: 1;
+                        options: ["720p", "1080p", "1440p", "4K"];
+                        current-index <=> ShareDialogState.resolution-index;
+                        tip: "Largest picture size to send; smaller screens are sent as they are";
+                    }
+                }
+                FieldRow {
+                    label: "Frame rate";
+                    label-width: 80px;
+                    SegmentedButtons {
+                        horizontal-stretch: 1;
+                        options: ["15 fps", "30 fps", "60 fps"];
+                        current-index <=> ShareDialogState.fps-index;
+                        tip: "60 fps for games and video, 15 fps for slides and documents";
+                    }
+                }
+                if ShareDialogState.custom-quality != "" && (ShareDialogState.resolution-index < 0 || ShareDialogState.fps-index < 0): Muted {
+                    text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
+                    wrap: word-wrap;
+                }
+                Muted {
+                    text: ShareDialogState.codec-text;
+                    wrap: word-wrap;
+                }
 
-            Separator { }
+                Separator { }
 
-            // --- Sound ---
-            SectionLabel {
-                text: "Sound";
-            }
-            AeroCheckBox {
-                text: "Share sound";
-                enabled: ShareDialogState.audio-supported;
-                checked <=> ShareDialogState.share-audio;
-                tip: "Send what you hear (except Mumina itself) to the people watching";
-            }
-            if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
-                label: "Sound from";
-                label-width: 80px;
-                AeroComboBox {
-                    model: ShareDialogState.audio-apps;
-                    current-index <=> ShareDialogState.audio-app-index;
-                    tip: "Send the sound of one app only, or everything except Mumina";
+                // --- Sound ---
+                SectionLabel {
+                    text: "Sound";
                 }
-            }
-            if ShareDialogState.audio-note != "": Muted {
-                text: ShareDialogState.audio-note;
-                wrap: word-wrap;
+                AeroCheckBox {
+                    text: "Share sound";
+                    enabled: ShareDialogState.audio-supported;
+                    checked <=> ShareDialogState.share-audio;
+                    tip: ShareDialogState.requires-app ? "Choose one app to share its sound" : "Share all sound except Mumina";
+                }
+                if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
+                    label: "Sound from";
+                    label-width: 80px;
+                    AeroComboBox {
+                        model: ShareDialogState.audio-apps;
+                        current-index <=> ShareDialogState.audio-app-index;
+                        tip: "Only the selected app’s sound will be shared";
+                    }
+                }
+                if ShareDialogState.audio-note != "": Muted {
+                    text: ShareDialogState.audio-note;
+                    wrap: word-wrap;
+                }
+
+                if ShareDialogState.requires-app && ShareDialogState.audio-supported && ShareDialogState.share-audio: Muted {
+                    text: ShareDialogState.audio-apps.length <= 1
+                        ? "No apps playing audio. Play sound in the app and click Refresh, or turn off Share sound."
+                        : "Choose the app playing the sound you want to share. If it’s missing, play audio in it and click Refresh.";
+                    wrap: word-wrap;
+                }
             }
 
             if ShareDialogState.error != "": Banner {
@@ -228,7 +242,7 @@ export component ShareDialog inherits ModalBackdrop {
             HorizontalLayout {
                 spacing: 6px;
                 padding-top: 4px;
-                AeroButton {
+                if !Theme.touch: AeroButton {
                     icon: @image-url("icons/settings.svg");
                     text: "More Settings...";
                     tip: "Codec, bitrate, encoder and keyframe settings";
@@ -252,10 +266,10 @@ export component ShareDialog inherits ModalBackdrop {
                     }
                 }
                 AeroButton {
-                    text: ShareDialogState.busy ? "Starting..." : "Start Sharing";
-                    icon: @image-url("icons/screen.svg");
+                    text: ShareDialogState.busy ? "Starting..." : ShareDialogState.camera ? "Start Camera" : "Start Sharing";
+                    icon: ShareDialogState.camera ? @image-url("icons/camera.svg") : @image-url("icons/screen.svg");
                     primary: true;
-                    enabled: !ShareDialogState.busy && !ShareDialogState.loading && ShareDialogState.sources.length > 0;
+                    enabled: !ShareDialogState.busy && !ShareDialogState.loading && ShareDialogState.sources.length > 0 && !ShareDialogState.needs-choice;
                     clicked => {
                         ShareDialogState.start();
                     }

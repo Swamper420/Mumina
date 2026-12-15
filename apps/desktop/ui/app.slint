@@ -2,7 +2,7 @@
 // work happens in `mumina-client-core`, driven from `src/` in Rust.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Banner, FlatIconButton, Led, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
+import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
 import { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
@@ -19,196 +19,29 @@ import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBa
 
 export { Theme, Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip, UiSound }
 
-/// Single unified top bar for narrow touch screens (replaces stacked titlebar + pane headers).
-component MobileTopBar inherits Rectangle {
-    height: 44px;
-    background: Theme.titlebar;
-    border-width: 1px;
-    border-color: Theme.border-dark;
-    HorizontalLayout {
-        padding-left: Store.connected && Store.mobile-pane == 1 ? 0px : 10px;
-        padding-right: 4px;
-        spacing: 4px;
-        // Disconnected: brand + status LED + Settings.
-        if !Store.connected: VerticalLayout {
-            alignment: center;
-            Image {
-                source: @image-url("../icons/64x64.png");
-                width: 18px;
-                height: 18px;
-            }
-        }
-        if !Store.connected: Text {
-            text: "Mumina";
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        if !Store.connected && Store.reconnecting: Led {
-            tone: Theme.led-warn;
-        }
-        if !Store.connected: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/settings.svg");
-                enabled: Store.ready;
-                clicked => {
-                    Store.open-settings("general");
-                }
-            }
-        }
-
-        // Connected, Pane 0 (Channels): server status + Music / Stats / Settings / Disconnect.
-        if Store.connected && Store.mobile-pane == 0: Led {
-            tone: Theme.led-online;
-        }
-        if Store.connected && Store.mobile-pane == 0: Text {
-            text: Store.status-text;
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        if Store.connected && Store.mobile-pane == 0 && MusicBar.visible: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/music.svg");
-                clicked => {
-                    MusicBar.open();
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 0: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/telemetry.svg");
-                active: Store.show-telemetry;
-                enabled: Store.ready;
-                clicked => {
-                    Store.toggle-telemetry();
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 0: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/settings.svg");
-                enabled: Store.ready;
-                clicked => {
-                    Store.open-settings("general");
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 0: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/disconnect.svg");
-                clicked => {
-                    Store.disconnect();
-                }
-            }
-        }
-
-        // Connected, Pane 1 (Chat): Back + #channel + Join + Music / Files / Game / Search.
-        if Store.connected && Store.mobile-pane == 1: FlatIconButton {
-            icon: @image-url("icons/arrow-left.svg");
-            icon-size: 16px;
-            sound: 7;
-            width: 44px;
-            height: 42px;
-            clicked => {
-                Store.mobile-pane = 0;
-            }
-        }
-        if Store.connected && Store.mobile-pane == 1: Text {
-            text: Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "Chat";
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        if Store.connected && Store.mobile-pane == 1 && Store.selected-channel >= 0 && Store.selected-channel != Store.current-channel: VerticalLayout {
-            alignment: center;
-            AeroButton {
-                compact: true;
-                icon: @image-url("icons/channel-voice.svg");
-                text: "Join";
-                primary: true;
-                clicked => {
-                    Store.join-channel(Store.selected-channel);
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 1 && MusicBar.visible: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/music.svg");
-                clicked => {
-                    MusicBar.open();
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 1: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/folder.svg");
-                clicked => {
-                    Store.open-files();
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 1 && Store.selected-channel >= 0: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/game.svg");
-                active: Store.in-game || Store.game-here;
-                clicked => {
-                    if Store.game-here || Store.in-game {
-                        Store.open-game(Store.selected-channel);
-                    } else {
-                        Store.create-game();
-                    }
-                }
-            }
-        }
-        if Store.connected && Store.mobile-pane == 1: VerticalLayout {
-            alignment: center;
-            FlatIconButton {
-                icon: @image-url("icons/search.svg");
-                active: Store.search-open;
-                clicked => {
-                    Store.search-open = !Store.search-open;
-                    if !Store.search-open {
-                        Store.search-query = "";
-                        Store.search-changed();
-                    }
-                }
-            }
-        }
-    }
-}
+import { MobileDock, MobileTopBar } from "mobile.slint";
 
 export component AppWindow inherits Window {
     title: "Mumina";
     icon: @image-url("../icons/128x128.png");
     no-frame: true;
-    min-width: 760px;
-    min-height: 500px;
-    preferred-width: 1000px;
-    preferred-height: 660px;
+    min-width: Theme.touch ? 300px : 760px;
+    min-height: Theme.touch ? 240px : 500px;
+    preferred-width: Theme.touch ? 390px : 1000px;
+    preferred-height: Theme.touch ? 800px : 660px;
     default-font-family: Theme.font-ui;
     default-font-size: Theme.font-size;
     background: Theme.carbon;
 
     // Touch layouts (Android): stay clear of the status/navigation bars and the on-screen
     // keyboard; phones show one pane at a time (`Store.mobile-pane`).
-    property <bool> narrow: Theme.touch && root.width < 720px;
+    property <bool> party-visible;
+    property <bool> party-active: PartyState.active;
+    changed party-active => { root.party-visible = root.party-active; }
+    property <bool> party-joined: PartyState.joined;
+    changed party-joined => { if root.party-joined { root.party-visible = true; } }
+    property <bool> docked: Theme.touch && Store.connected;
+    property <length> dock-height: root.docked ? dock.height : 0px;
     property <length> inset-top: Theme.touch ? root.safe-area-insets.top : 0px;
     property <length> inset-left: Theme.touch ? root.safe-area-insets.left : 0px;
     property <length> inset-right: Theme.touch ? root.safe-area-insets.right : 0px;
@@ -220,7 +53,7 @@ export component AppWindow inherits Window {
     }
 
     public function focus-composer() {
-        chat.focus-composer();
+        if Theme.touch && Store.editing-index < 0 { keys.focus(); } else { chat.focus-composer(); }
     }
 
     // A page (music, files, game) over the window: Esc closes its top-most dialog, else goes
@@ -275,13 +108,17 @@ export component AppWindow inherits Window {
             ConnectState.cancel();
             return true;
         }
-        if Store.search-open {
+        if Theme.touch && root.party-visible && PartyState.active {
+            root.party-visible = false;
+            return true;
+        }
+        if (!Theme.touch || Store.mobile-pane == 1) && Store.search-open {
             Store.search-open = false;
             Store.search-query = "";
             Store.search-changed();
             return true;
         }
-        if Store.editing-index >= 0 {
+        if (!Theme.touch || Store.mobile-pane == 1) && Store.editing-index >= 0 {
             Store.cancel-edit();
             return true;
         }
@@ -295,7 +132,7 @@ export component AppWindow inherits Window {
         if root.page-escape() || root.close-overlay() {
             return;
         }
-        if root.narrow && Store.mobile-pane == 1 {
+        if Theme.touch && Store.mobile-pane == 1 {
             Store.mobile-pane = 0;
         } else {
             Store.minimize();
@@ -392,14 +229,15 @@ export component AppWindow inherits Window {
                 padding-top: root.edge + root.inset-top;
                 padding-left: root.edge + root.inset-left;
                 padding-right: root.edge + root.inset-right;
-                padding-bottom: root.edge + root.inset-bottom;
+                padding-bottom: root.edge + root.inset-bottom + root.dock-height;
                 titlebar := Rectangle {
-                    height: root.narrow ? 44px : (Theme.touch ? 40px : 30px);
-                    if !root.narrow: TitleBar {
+                    height: Theme.touch ? (Store.connected ? 44px : 0px) : 30px;
+                    if !Theme.touch: TitleBar {
                         width: parent.width;
                         height: parent.height;
                     }
-                    if root.narrow: MobileTopBar {
+                    if root.docked: MobileTopBar {
+                        party-visible <=> root.party-visible;
                         width: parent.width;
                         height: parent.height;
                     }
@@ -441,15 +279,15 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     vertical-stretch: 1;
                     // Narrow phone disconnected home: show WelcomeCard + 1-tap saved servers instead of empty sidebar.
-                    if root.narrow && !Store.connected: WelcomeCard {
-                        horizontal-stretch: 1;
+                    if Theme.touch && !Store.connected: WelcomeCard {
+                        width: root.width - root.inset-left - root.inset-right;
                     }
                     Sidebar {
-                        narrow: root.narrow;
-                        visible: !root.narrow || (Store.connected && Store.mobile-pane == 0);
-                        width: root.narrow ? (Store.connected && Store.mobile-pane == 0 ? root.width - root.inset-left - root.inset-right : 0px) : clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
+                        narrow: Theme.touch;
+                        visible: !Theme.touch || (Store.connected && Store.mobile-pane == 0);
+                        width: Theme.touch ? (Store.connected && Store.mobile-pane == 0 ? root.width - root.inset-left - root.inset-right : 0px) : clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
                     }
-                    if !root.narrow: Splitter {
+                    if !Theme.touch: Splitter {
                         property <length> start-w;
                         tip: "Drag to resize sidebar (double-click to reset)";
                         started => {
@@ -465,17 +303,17 @@ export component AppWindow inherits Window {
                     // Hidden (not removed, so `chat` stays addressable) on a phone's channel pane or disconnected home.
                     Rectangle {
                         horizontal-stretch: 1;
-                        visible: !root.narrow || (Store.connected && Store.mobile-pane == 1);
+                        visible: !Theme.touch || (Store.connected && Store.mobile-pane == 1);
                         max-width: self.visible ? 100000px : 0px;
                     VerticalLayout {
                         if Store.connected && (Store.shares.length > 0 || Store.local-sharing) && !Store.share-fullscreen: ShareStage {
                             vertical-stretch: Store.stage-expanded ? 1 : 0;
-                            min-height: Store.stage-expanded ? 0px : max(root.narrow ? 190px : 220px, root.height * (root.narrow ? 0.34 : 0.45));
-                            max-height: Store.stage-expanded ? 100000px : max(root.narrow ? 190px : 220px, root.height * (root.narrow ? 0.34 : 0.45));
+                            min-height: Store.stage-expanded ? 0px : max(Theme.touch ? 190px : 220px, root.height * (Theme.touch ? 0.34 : 0.45));
+                            max-height: Store.stage-expanded ? 100000px : max(Theme.touch ? 190px : 220px, root.height * (Theme.touch ? 0.34 : 0.45));
                         }
                         // Hidden (not removed, so `chat` stays addressable) while the stage is expanded.
                         chat := ChatPane {
-                            narrow: root.narrow;
+                            narrow: Theme.touch;
                             vertical-stretch: 1;
                             visible: !(Store.stage-expanded && !Store.share-fullscreen && Store.connected && (Store.shares.length > 0 || Store.local-sharing));
                             min-height: 0px;
@@ -491,9 +329,9 @@ export component AppWindow inherits Window {
         // or the full safe area on phones (each page draws its own PageHeader with Back).
         if Store.page != 0: Rectangle {
             x: root.edge + root.inset-left;
-            y: root.narrow ? root.edge + root.inset-top : titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
+            y: Theme.touch ? root.edge + root.inset-top : titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
             width: root.width - self.x - root.edge - root.inset-right;
-            height: root.height - self.y - root.edge - root.inset-bottom;
+            height: root.height - self.y - root.edge - root.inset-bottom - root.dock-height;
             clip: true;
             // Nothing under the page reacts to the pointer.
             TouchArea {
@@ -519,46 +357,62 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Fullscreen screen share covers the whole window, chrome included.
+        // Keep touch voice controls reachable during fullscreen viewing.
         if Store.share-fullscreen: ShareStage {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
+            x: root.inset-left;
+            y: root.inset-top;
+            width: root.width - root.inset-left - root.inset-right;
+            height: root.height - root.inset-top - root.dock-height - root.inset-bottom;
             fullscreen: true;
         }
 
         stats := StatsPanel {
             visible: Store.show-telemetry;
             width: min(300px, root.width - root.inset-left - root.inset-right - 16px);
-            x: root.width - self.width - root.inset-right - (root.narrow ? 8px : 14px);
-            y: Store.share-fullscreen ? 14px : root.inset-top + (root.narrow ? 48px : 40px);
-            limit-height: root.height - self.y - root.inset-bottom - 14px;
+            x: root.width - self.width - root.inset-right - (Theme.touch ? 8px : 14px);
+            y: Store.share-fullscreen ? 14px : root.inset-top + (Theme.touch ? 48px : 40px);
+            limit-height: root.height - self.y - root.inset-bottom - root.dock-height - 14px;
         }
 
-        if PartyState.active && !Store.share-fullscreen: PartyPanel {
-            narrow: root.narrow;
-            width: root.narrow
+        if PartyState.active && !Store.share-fullscreen && (!Theme.touch || (root.party-visible && Store.page == 0)): PartyPanel {
+            narrow: Theme.touch;
+            width: Theme.touch
                 ? root.width - root.inset-left - root.inset-right - 12px
                 : min(root.width - 28px, PartyState.large ? 640px : 380px);
             // Dragged by its title bar on desktop; docked neatly on narrow phones.
-            x: root.narrow
+            x: Theme.touch
                 ? root.inset-left + 6px
                 : PartyState.moved
                     ? clamp(PartyState.pos-x, 0px, max(0px, root.width - self.width))
                     : max(8px, root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px));
-            y: root.narrow
+            y: Theme.touch
                 ? root.inset-top + 48px
                 : PartyState.moved ? clamp(PartyState.pos-y, root.inset-top, max(root.inset-top, root.height - self.height)) : root.inset-top + 74px;
         }
 
+        dock := MobileDock {
+            visible: root.docked;
+            x: root.inset-left;
+            width: root.width - root.inset-left - root.inset-right;
+            y: root.height - root.inset-bottom - self.height;
+            navigating => {
+                keys.focus();
+                root.party-visible = false;
+                if Store.share-fullscreen { Store.set-share-fullscreen(false); }
+                if Store.show-telemetry { Store.toggle-telemetry(); }
+                if MediaState.player-open { MediaState.close-player(); }
+                if MediaState.lightbox-open { MediaState.close-lightbox(); }
+                if ChannelDialogState.mode != 0 { ChannelDialogState.mode = 0; }
+                if ShareDialogState.open { ShareDialogState.open = false; }
+            }
+        }
         if MenuState.kind != 0: ContextMenuLayer { }
         // Dialogs centre in the area clear of the system bars and the on-screen keyboard.
         Rectangle {
             x: root.inset-left;
             y: root.inset-top;
             width: root.width - root.inset-left - root.inset-right;
-            height: root.height - root.inset-top - root.inset-bottom;
+            height: root.height - root.inset-top - root.inset-bottom - root.dock-height;
             if ConnectState.open: ConnectDialog { }
             if ChannelDialogState.mode != 0: ChannelDialog { }
             if ShareDialogState.open: ShareDialog { }

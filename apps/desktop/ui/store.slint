@@ -93,7 +93,7 @@ export struct StatRow {
 export struct ShareSource {
     name: string,
     detail: string,
-    // 0 monitor, 1 system picker (Wayland portal), 2 test pattern
+    // 0 monitor, 1 system picker (Wayland portal), 2 test pattern, 3 camera
     kind: int,
     primary: bool,
 }
@@ -231,8 +231,6 @@ export global Store {
     callback leave-voice();
     callback toggle-mute();
     callback toggle-deafen();
-    /// False where this build has no screen capture backend (Android).
-    in property <bool> can-share: true;
     callback open-share-dialog();
     callback stop-share();
     callback toggle-local-preview();
@@ -269,6 +267,7 @@ export global Store {
     callback watch-together(int);
     callback search-changed();
     callback search-step(int);
+    callback browse-games();
     callback open-game(int);
     callback create-game();
     // Open the Files window (Shared Files library).
@@ -344,6 +343,10 @@ export global ShareDialogState {
     in property <bool> busy;
     in-out property <string> error;
     in-out property <bool> share-audio: true;
+    in property <bool> camera-only;
+    in property <bool> camera: camera-only || (source-index >= 0 && source-index < sources.length && sources[source-index].kind == 3);
+    in property <bool> requires-app;
+    in property <bool> needs-choice: !camera && share-audio && audio-supported && requires-app && audio-app-index <= 0;
     in property <bool> audio-supported;
     in property <string> audio-note;
     in property <[string]> audio-apps;

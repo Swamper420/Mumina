@@ -61,7 +61,15 @@ fn chat_scroll_and_prepend() {
             .iter()
             .skip(200)
             .take(180)
-            .flat_map(|line| &line[270..460])
+            // Touch chat spans the window. Desktop chat starts after the sidebar.
+            .flat_map(|line| {
+                let start = if ui.global::<Theme>().get_touch() {
+                    12
+                } else {
+                    270
+                };
+                &line[start..start + 190]
+            })
             .copied()
             .collect::<Vec<_>>()
     };
@@ -215,4 +223,185 @@ fn chat_scroll_and_prepend() {
         touch_after_drag != touch_latest,
         "touch drag did not scroll the chat ListView"
     );
+}
+
+#[test]
+fn mobile_navigation_and_video_actions() {
+    use mumina_desktop_ui::{DrawState, SettingsState};
+    use std::cell::RefCell;
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.global::<Theme>().set_touch(true);
+    let store = ui.global::<Store>();
+    store.set_connected(true);
+    store.set_ready(true);
+    store.set_selected_channel(1);
+    store.set_selected_channel_name("Friends".into());
+    store.set_current_channel(1);
+    store.set_current_channel_name("Friends".into());
+    store.set_push_to_talk(true);
+    store.set_can_watch_together(true);
+    store.set_composer("Unsent draft".into());
+    let row = ChatRow {
+        att_kind: 2,
+        att_name: "Weekend.mp4".into(),
+        att_size: "3.4 MB".into(),
+        thumb_state: 2,
+        thumb_width: 320,
+        thumb_height: 180,
+        ..message(1)
+    };
+    store.set_messages(Rc::new(VecModel::from(vec![row, message(2)])).into());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    store.on_talk(move |down| log.borrow_mut().push(if down { "talk" } else { "release" }));
+    let log = events.clone();
+    store.on_open_attachment(move |_| log.borrow_mut().push("play"));
+    let log = events.clone();
+    store.on_watch_together(move |_| log.borrow_mut().push("party"));
+    let weak = ui.as_weak();
+    store.on_browse_games(move || weak.unwrap().global::<Store>().set_page(3));
+    let weak = ui.as_weak();
+    ui.global::<DrawState>()
+        .on_back(move || weak.unwrap().global::<Store>().set_page(0));
+    let weak = ui.as_weak();
+    store.on_open_files(move || weak.unwrap().global::<Store>().set_page(2));
+    let weak = ui.as_weak();
+    ui.global::<FilesState>()
+        .on_back(move || weak.unwrap().global::<Store>().set_page(0));
+    let weak = ui.as_weak();
+    store.on_open_settings(move |_| weak.unwrap().global::<SettingsState>().set_open(true));
+
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(390, 800));
+    let render = || {
+        for _ in 0..2 {
+            platform::update_timers_and_animations();
+            window.take_snapshot().unwrap();
+        }
+    };
+    let tap = |x, y| {
+        render();
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        platform::update_timers_and_animations();
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        platform::update_timers_and_animations();
+    };
+    // The desktop buttons sit inside the 320 × 180 preview too.
+    store.set_mobile_pane(1);
+    ui.global::<Theme>().set_touch(false);
+    window.set_size(PhysicalSize::new(920, 600));
+    tap(312., 245.);
+    tap(402., 245.);
+    assert_eq!(*events.borrow(), ["play", "party"]);
+    events.borrow_mut().clear();
+
+    ui.global::<Theme>().set_touch(true);
+    window.set_size(PhysicalSize::new(390, 800));
+    store.set_mobile_pane(0);
+    tap(117., 772.);
+    assert_eq!(store.get_mobile_pane(), 1);
+    tap(60., 224.);
+    tap(155., 224.);
+    tap(70., 719.);
+    tap(195., 772.);
+    assert_eq!(store.get_page(), 3);
+    ui.invoke_handle_back();
+    assert_eq!(store.get_page(), 0);
+    tap(273., 772.);
+    assert_eq!(store.get_page(), 2);
+    tap(70., 719.);
+    tap(117., 772.);
+    assert_eq!(store.get_page(), 0);
+    assert_eq!(store.get_composer(), "Unsent draft");
+    // A short screen with more destinations than fit. Swipe to reveal Settings.
+    window.set_size(PhysicalSize::new(320, 568));
+    render();
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: LogicalPosition::new(280., 540.),
+        button,
+    });
+    for step in 1u16..=8 {
+        window.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(280. - f32::from(step) * 12., 540.),
+        });
+        platform::update_timers_and_animations();
+    }
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: LogicalPosition::new(184., 540.),
+        button,
+    });
+    tap(285., 540.);
+    assert!(ui.global::<SettingsState>().get_open());
+    tap(70., 487.);
+    assert_eq!(
+        *events.borrow(),
+        [
+            "play", "party", "talk", "release", "talk", "release", "talk", "release"
+        ]
+    );
+}
+
+#[test]
+fn camera_and_application_sound_selection() {
+    use mumina_desktop_ui::{ShareDialogState, ShareSource};
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    let store = ui.global::<Store>();
+    store.set_connected(true);
+    store.set_ready(true);
+    store.set_current_channel(1);
+    let dialog = ui.global::<ShareDialogState>();
+    dialog.set_sources(
+        Rc::new(VecModel::from(vec![
+            ShareSource {
+                name: "Screen or window".into(),
+                kind: 1,
+                ..Default::default()
+            },
+            ShareSource {
+                name: "Front camera".into(),
+                kind: 3,
+                ..Default::default()
+            },
+        ]))
+        .into(),
+    );
+    dialog.set_open(true);
+    dialog.set_audio_supported(true);
+    dialog.set_requires_app(true);
+    dialog.set_audio_apps(
+        Rc::new(VecModel::from(vec![
+            "Choose an app…".into(),
+            "Browser".into(),
+        ]))
+        .into(),
+    );
+    dialog.set_source_index(0);
+    assert!(dialog.get_needs_choice());
+    dialog.set_audio_app_index(1);
+    assert!(!dialog.get_needs_choice());
+    dialog.set_audio_app_index(0);
+    dialog.set_share_audio(false);
+    assert!(!dialog.get_needs_choice());
+    dialog.set_share_audio(true);
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(920, 600));
+    platform::update_timers_and_animations();
+    window.take_snapshot().unwrap();
+    dialog.set_source_index(1);
+    assert!(dialog.get_camera());
+    assert!(!dialog.get_needs_choice());
+    ui.global::<Theme>().set_touch(true);
+    dialog.set_camera_only(true);
+    window.set_size(PhysicalSize::new(360, 640));
+    platform::update_timers_and_animations();
+    window.take_snapshot().unwrap();
+    ui.invoke_handle_back();
+    assert!(!dialog.get_open());
 }

@@ -28,7 +28,7 @@ export component ConnectDialog inherits ModalBackdrop {
             if ConnectState.bookmarks.length > 0: VerticalLayout {
                 spacing: 4px;
                 Text {
-                    text: Theme.touch ? "Saved servers (tap a server to edit, or tap Connect)" : "Saved servers (double-click to connect)";
+                    text: Theme.touch ? "Saved servers" : "Saved servers (double-click to connect)";
                     color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
                 }
@@ -257,7 +257,7 @@ export component ConnectDialog inherits ModalBackdrop {
                             }
                         }
                         AeroButton {
-                            text: "Replace Pin & Connect";
+                            text: Theme.touch ? "Replace & connect" : "Replace Pin & Connect";
                             danger: true;
                             active: true;
                             enabled: !ConnectState.busy;
@@ -467,8 +467,8 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.toggle-deafen();
         }
     }
-    if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0 && (Store.can-share || Store.local-sharing): ContextMenuItem {
-        text: Store.local-sharing ? "Stop screen share" : "Share screen...";
+    if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: ContextMenuItem {
+        text: Store.local-sharing ? "Stop sharing video" : "Share video...";
         clicked => {
             MenuState.kind = 0;
             if Store.local-sharing {

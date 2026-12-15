@@ -88,7 +88,7 @@ pub fn list_linux_sources() -> Vec<ScreenSource> {
 
 /// Strip environment variables that an AppImage runtime pointed into its own mount (`$APPDIR`)
 /// so system helpers such as `gst-launch-1.0` load the system's libraries and plugins.
-fn scrub_appimage_env(cmd: &mut Command) {
+pub(super) fn scrub_appimage_env(cmd: &mut Command) {
     let Some(appdir) = env::var_os("APPDIR") else {
         return;
     };
@@ -191,7 +191,7 @@ struct WaylandPortalCapturer {
     source_label: String,
 }
 
-fn configure_portal_output(cmd: &mut Command, out_w: u16, out_h: u16, fps: u8) {
+pub(super) fn configure_portal_output(cmd: &mut Command, out_w: u16, out_h: u16, fps: u8) {
     // A fixed framerate would duplicate sparse compositor updates. Keep the
     // one-second PipeWire keepalive and only limit the maximum delivery rate.
     let caps = format!("video/x-raw,format=RGB,width={out_w},height={out_h}");

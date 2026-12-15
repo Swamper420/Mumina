@@ -22,6 +22,7 @@ mod selection;
 mod view;
 mod window;
 mod word_lists;
+pub(crate) use window::show_window;
 pub use window::{back, on_snapshot, open_game};
 
 /// Batching interval for outgoing drawing ops (about 30 updates per second for viewers).

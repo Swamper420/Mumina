@@ -8,8 +8,12 @@ use crate::{
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_camera;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_camera;
 #[cfg(all(target_os = "windows", mumina_dxgi))]
 mod windows_dxgi;
 
@@ -37,13 +41,21 @@ pub trait ScreenCapturer: Send {
 pub fn list_screen_sources() -> Vec<ScreenSource> {
     #[cfg(target_os = "linux")]
     {
-        linux::list_linux_sources()
+        let mut sources = linux::list_linux_sources();
+        sources.extend(linux_camera::list());
+        sources
     }
     #[cfg(target_os = "windows")]
     {
-        windows::list_windows_sources()
+        let mut sources = windows::list_windows_sources();
+        sources.extend(windows_camera::list());
+        sources
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        crate::phone_camera::list()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         Vec::new()
     }
@@ -54,6 +66,16 @@ pub fn open_screen_capturer(
     source_id: Option<&str>,
     config: &CaptureConfig,
 ) -> Result<Box<dyn ScreenCapturer>, VideoError> {
+    if let Some(id) = source_id.and_then(|id| id.strip_prefix("camera:")) {
+        #[cfg(target_os = "linux")]
+        return linux_camera::open(id, config);
+        #[cfg(target_os = "windows")]
+        return windows_camera::open(id);
+        #[cfg(target_os = "android")]
+        return crate::phone_camera::open(id);
+        #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
+        return Err(VideoError::SourceNotFound(id.into()));
+    }
     if source_id == Some("synthetic:test") {
         let w = u32::from(config.max_width.clamp(160, 1920));
         let h = u32::from(config.max_height.clamp(120, 1080));

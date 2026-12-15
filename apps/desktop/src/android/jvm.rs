@@ -18,7 +18,9 @@ pub fn set_activity(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void) 
 }
 
 /// Run `f` with a JNI environment attached to this thread and the activity object.
-fn with_activity<R>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> JniResult<R>) -> JniResult<R> {
+pub(super) fn with_activity<R>(
+    f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> JniResult<R>,
+) -> JniResult<R> {
     let Some(&(vm, activity)) = HANDLES.get() else {
         return Err(jni::errors::Error::NullPtr("activity not set"));
     };
@@ -86,7 +88,7 @@ pub fn call_with_bool_string(name: &str, flag: bool, value: &str) -> JniResult<(
     })
 }
 
-fn call_string(name: &str, arg: Option<&str>) -> JniResult<Option<String>> {
+pub(super) fn call_string(name: &str, arg: Option<&str>) -> JniResult<Option<String>> {
     with_activity(|env, activity| {
         let value = match arg {
             Some(arg) => {

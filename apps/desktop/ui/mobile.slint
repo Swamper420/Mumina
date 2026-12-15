@@ -1,0 +1,268 @@
+// The same navigation and voice controls stay mounted across all touch pages.
+import { Theme } from "theme.slint";
+import { Store, PartyState } from "store.slint";
+import { SettingsState } from "settings_state.slint";
+import { MusicBar, MusicState } from "music_state.slint";
+import { FilesState } from "files_state.slint";
+import { DrawState } from "draw_state.slint";
+import { AeroButton, FlatIconButton, Led, UiSound } from "widgets.slint";
+import { TalkButton } from "talk_button.slint";
+
+component Action inherits FlatIconButton {
+    width: 44px;
+    height: 44px;
+    icon-size: 18px;
+}
+
+export component MobileTopBar inherits Rectangle {
+    in-out property <bool> party-visible;
+    property <bool> chat: Store.mobile-pane == 1;
+    background: Theme.titlebar;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 4px;
+        if !root.chat: Led { tone: Theme.led-online; }
+        Text {
+            text: !root.chat ? Store.status-text : Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "Chat";
+            color: Theme.text;
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if PartyState.active: Action {
+            icon: @image-url("icons/video-file.svg");
+            accessible-role: button;
+            accessible-label: "Watch party";
+            active: root.party-visible;
+            clicked => { root.party-visible = !root.party-visible; }
+        }
+        if !root.chat: Action {
+            icon: @image-url("icons/telemetry.svg");
+            active: Store.show-telemetry;
+            clicked => { Store.toggle-telemetry(); }
+        }
+        if !root.chat: Action {
+            icon: @image-url("icons/disconnect.svg");
+            clicked => { Store.disconnect(); }
+        }
+        if root.chat && Store.selected-channel >= 0 && Store.selected-channel != Store.current-channel: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                icon: @image-url("icons/channel-voice.svg");
+                text: "Join voice";
+                primary: true;
+                clicked => { Store.join-channel(Store.selected-channel); }
+            }
+        }
+        if root.chat: Action {
+            icon: @image-url("icons/search.svg");
+            active: Store.search-open;
+            clicked => {
+                Store.search-open = !Store.search-open;
+                if !Store.search-open {
+                    Store.search-query = "";
+                    Store.search-changed();
+                }
+            }
+        }
+    }
+}
+
+component Destination inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> available: true;
+    in property <bool> live;
+    callback selected();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.available { root.selected(); } }
+    background: tap.pressed ? Theme.btn-active : root.active ? Theme.row-selected-glass : transparent;
+    if root.active: Rectangle {
+        y: 0px;
+        height: 3px;
+        background: Theme.text-accent;
+    }
+    Image {
+        y: 8px;
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: !root.available ? Theme.text-muted : root.active ? Theme.text-accent : Theme.text-secondary;
+    }
+    if root.live: Rectangle {
+        x: parent.width / 2 + 10px;
+        y: 6px;
+        width: 7px;
+        height: 7px;
+        border-radius: 4px;
+        background: Theme.accent-live;
+    }
+    Text {
+        y: 30px;
+        height: 20px;
+        text: root.label;
+        font-size: Theme.font-size-small;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: !root.available ? Theme.text-muted : root.active ? Theme.text-accent : Theme.text;
+    }
+    tap := TouchArea {
+        enabled: root.available;
+        clicked => { UiSound.play(6); root.selected(); }
+    }
+}
+
+export component MobileDock inherits Rectangle {
+    callback navigating();
+    property <bool> voice: Store.current-channel >= 0;
+    property <int> count: MusicBar.visible ? 6 : 5;
+    property <int> active: SettingsState.open ? root.count - 1
+        : Store.page == 3 ? 2 : Store.page == 2 ? 3 : Store.page == 1 ? 4 : Store.mobile-pane;
+    height: root.voice ? 108px : 54px;
+    background: Theme.toolbar;
+
+    function prepare() {
+        root.navigating();
+        if SettingsState.open { SettingsState.close-settings(); }
+        Store.touch-row = "";
+    }
+    function pane(index: int) {
+        root.prepare();
+        if Store.page == 1 { MusicState.back(); }
+        if Store.page == 2 { FilesState.back(); }
+        if Store.page == 3 { DrawState.back(); }
+        Store.mobile-pane = index;
+    }
+
+    // Follow Back, channel taps and game invites, without fighting manual scrolling.
+    function reveal() {
+        let w = strip.content-width / root.count;
+        strip.content-x = clamp(strip.content-x, min(0px, strip.width - (root.active + 1) * w), -root.active * w);
+    }
+    changed active => { root.reveal(); }
+    changed width => { root.reveal(); }
+    changed count => { root.reveal(); }
+
+    if root.voice: HorizontalLayout {
+        y: 0px;
+        height: 54px;
+        padding: 5px;
+        spacing: 4px;
+        if Store.push-to-talk: TalkButton { horizontal-stretch: 1; }
+        if !Store.push-to-talk: HorizontalLayout {
+            padding-left: 6px;
+            spacing: 8px;
+            horizontal-stretch: 1;
+            Led { tone: Store.local-speaking ? Theme.led-online : Theme.led-offline; }
+            Text {
+                text: "#" + Store.current-channel-name;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        Action {
+            icon: Store.local-sharing ? @image-url("icons/stop.svg") : @image-url("icons/camera.svg");
+            accessible-role: button;
+            accessible-label: Store.local-sharing ? "Stop sharing video" : "Share camera";
+            active: Store.local-sharing;
+            clicked => {
+                if Store.local-sharing { Store.stop-share(); }
+                else { root.prepare(); Store.open-share-dialog(); }
+            }
+        }
+        Action {
+            icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+            accessible-role: button;
+            accessible-label: Store.self-muted ? "Unmute" : "Mute";
+            active: Store.self-muted;
+            sound: 0;
+            clicked => { Store.toggle-mute(); }
+        }
+        Action {
+            icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
+            accessible-role: button;
+            accessible-label: Store.self-deafened ? "Undeafen" : "Deafen";
+            active: Store.self-deafened;
+            sound: 0;
+            clicked => { Store.toggle-deafen(); }
+        }
+        Action {
+            icon: @image-url("icons/phone-off.svg");
+            accessible-role: button;
+            accessible-label: "Leave voice";
+            sound: 0;
+            clicked => { Store.leave-voice(); }
+        }
+    }
+    strip := Flickable {
+        y: parent.height - self.height;
+        height: 54px;
+        width: parent.width;
+        content-height: self.height;
+        content-width: max(self.width, root.count * 74px);
+        interactive: self.content-width > self.width;
+        HorizontalLayout {
+            width: strip.content-width;
+            height: strip.height;
+            Destination {
+                label: "Channels";
+                icon: @image-url("icons/channel-voice.svg");
+                active: root.active == 0;
+                selected => { root.pane(0); }
+            }
+            Destination {
+                label: "Chat";
+                icon: @image-url("icons/chat.svg");
+                active: root.active == 1;
+                available: Store.selected-channel >= 0;
+                selected => { root.pane(1); }
+            }
+            Destination {
+                label: "Draw";
+                icon: @image-url("icons/game.svg");
+                active: root.active == 2;
+                live: Store.game-here || Store.in-game;
+                selected => {
+                    root.prepare();
+                    if Store.page != 3 { Store.browse-games(); }
+                }
+            }
+            Destination {
+                label: "Files";
+                icon: @image-url("icons/folder.svg");
+                active: root.active == 3;
+                selected => {
+                    root.prepare();
+                    if Store.page != 2 { Store.open-files(); }
+                }
+            }
+            if MusicBar.visible: Destination {
+                label: "Music";
+                icon: @image-url("icons/music.svg");
+                active: root.active == 4 && !SettingsState.open;
+                selected => {
+                    root.prepare();
+                    if Store.page != 1 { MusicBar.open(); }
+                }
+            }
+            Destination {
+                label: "Settings";
+                icon: @image-url("icons/settings.svg");
+                active: SettingsState.open;
+                selected => {
+                    root.navigating();
+                    if !SettingsState.open { Store.open-settings("general"); }
+                }
+            }
+        }
+    }
+}
