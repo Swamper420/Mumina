@@ -452,7 +452,7 @@ jobs:
       # DPDFNet noise cancellation: ONNX Runtime ships as an extra native library in the APK.
       - name: Fetch ONNX Runtime ${{ env.ORT_VERSION }} for Android (Maven Central, SHA-256 pinned)
         run: |
-          curl -sSfL -o ort.aar \
+          curl -sSfL --retry 5 --retry-delay 15 -o ort.aar \
             "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${ORT_VERSION}/onnxruntime-android-${ORT_VERSION}.aar"
           echo "${ORT_ANDROID_AAR_SHA256}  ort.aar" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/android-libs/arm64-v8a"
@@ -468,7 +468,7 @@ jobs:
           print(m["filename"], m["download_url"], m["sha256"])
           ')
           mkdir -p "$RUNNER_TEMP/android-assets/models"
-          curl -sSfL -o "$RUNNER_TEMP/android-assets/models/${MODEL_FILE}" "$MODEL_URL"
+          curl -sSfL --retry 5 --retry-delay 15 -o "$RUNNER_TEMP/android-assets/models/${MODEL_FILE}" "$MODEL_URL"
           echo "${MODEL_SHA}  $RUNNER_TEMP/android-assets/models/${MODEL_FILE}" | sha256sum -c -
           echo "MUMINA_ANDROID_ASSETS=$RUNNER_TEMP/android-assets" >> "$GITHUB_ENV"
 
