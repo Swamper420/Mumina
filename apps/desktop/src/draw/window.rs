@@ -127,6 +127,10 @@ pub fn back(app: &Rc<App>) {
 
 /// Move the game into its own window.
 fn detach(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    // Android has a single window: views stay pages.
+    if cfg!(target_os = "android") {
+        return;
+    }
     let (own, created) = match ui.host.own_or_create(DrawWindow::new) {
         Ok(own) => own,
         Err(e) => {

@@ -5,6 +5,7 @@ import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeade
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
+import { TalkButton } from "talk_button.slint";
 
 export component TitleBar inherits WindowTitleBar {
     subtitle: Store.window-subtitle;
@@ -38,10 +39,15 @@ component ChannelRowView inherits Rectangle {
     ta := TipArea {
         tip: (root.data.description != "" ? root.data.description + "\n" : "") + "Click for chat · Double-click to join voice · Right-click for options";
         clicked => {
+            if self.long-pressed {
+                return;
+            }
             if !root.data.selected {
                 UiSound.play(6);
             }
             Store.select-channel(root.data.channel-id);
+            // Phones: opening a channel shows its chat.
+            Store.mobile-pane = 1;
         }
         double-clicked => {
             Store.join-channel(root.data.channel-id);
@@ -155,6 +161,10 @@ component PeerRowView inherits Rectangle {
             clickable: true;
             tip: root.data.watching ? "Click to stop watching " + root.data.name + "'s screen share" : "Click to watch " + root.data.name + "'s screen share";
             clicked => {
+                // Phones: the screen shows in the chat pane.
+                if !root.data.watching {
+                    Store.mobile-pane = 1;
+                }
                 Store.watch(root.data.session-id, !root.data.watching);
             }
         }
@@ -349,7 +359,7 @@ export component Sidebar inherits Rectangle {
                 x: 10px;
                 y: 10px;
                 width: parent.width - 20px;
-                text: "Not connected. Click Connect... above to join a Mumina server.";
+                text: Theme.touch ? "Not connected. Tap Connect... above to join a Mumina server." : "Not connected. Click Connect... above to join a Mumina server.";
             }
             if Store.connected: ScrollView {
                 VerticalLayout {
@@ -477,6 +487,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
+                if Theme.touch && Store.push-to-talk && Store.connected && Store.current-channel >= 0: TalkButton { }
                 if Store.connected && Store.current-channel >= 0: HorizontalLayout {
                     spacing: 4px;
                     if Store.local-sharing: AeroButton {
@@ -490,7 +501,7 @@ export component Sidebar inherits Rectangle {
                             Store.stop-share();
                         }
                     }
-                    if !Store.local-sharing: AeroButton {
+                    if !Store.local-sharing && Store.can-share: AeroButton {
                         horizontal-stretch: 1;
                         text: "Share Screen...";
                         icon: @image-url("icons/screen.svg");

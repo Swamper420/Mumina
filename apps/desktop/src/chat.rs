@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mumina_client_core::{ChatMessageDeletedEvent, ChatMessageView, ClientSnapshot};
-use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, SharedString};
 
 use crate::app::App;

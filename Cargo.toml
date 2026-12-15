@@ -12,10 +12,11 @@ members = [
     "crates/mumina-update",
     "apps/desktop",
     "apps/desktop/ui",
+    "apps/android",
 ]
 
 [workspace.package]
-version = "6.15.1"
+version = "6.16.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -84,7 +85,8 @@ directories = "5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Desktop UI (Slint)
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
+# Backends are chosen per target by `apps/desktop` (winit on desktop, android-activity on Android).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 
 # Keep `target/debug` compact and linking fast: workspace crates keep file+line backtraces,

@@ -323,6 +323,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
         y: parent.height - 28px;
         width: parent.width;
         text: root.status-text != "" ? root.status-text
+            : Theme.touch ? (root.zoom > 1.01 ? "Drag to pan · Double-tap to reset" : "Double-tap to zoom · Tap outside or press Back to close")
             : (root.zoom > 1.01 ? "Drag to pan · Scroll to zoom · Double-click to reset"
             : "Scroll or double-click to zoom · Click outside or press Esc to close");
         color: Theme.text-muted;

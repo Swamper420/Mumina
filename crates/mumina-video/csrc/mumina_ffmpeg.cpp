@@ -187,6 +187,11 @@ static const char PATH_SEP = '/';
 static void lib_file_name(char *out, size_t cap, const char *base, int major) {
 #ifdef _WIN32
     std::snprintf(out, cap, "%s-%d.dll", base, major);
+#elif defined(__ANDROID__)
+    // APKs only carry unversioned `lib*.so` (FFmpeg's android target builds them that way);
+    // the runtime major-version check after loading still guards against a mismatched build.
+    (void)major;
+    std::snprintf(out, cap, "lib%s.so", base);
 #else
     std::snprintf(out, cap, "lib%s.so.%d", base, major);
 #endif

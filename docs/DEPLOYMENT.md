@@ -238,6 +238,38 @@ runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one i
 `.github/workflows/release.yml` does all of this on tags, signs the AppImage and installer, and
 publishes `latest.json` for the in-app updater (**Settings → General**).
 
+### 7.0 Android (`.apk`)
+
+The Android app (`apps/android`, arm64 phones with Android 8 or newer) is the same Slint client
+in a `NativeActivity`. It is built without Gradle; see `docs/adr/0013-android-client.md`.
+
+Requirements: the Rust target (`rustup target add aarch64-linux-android`), a JDK (17 or newer),
+and from the Android SDK (`ANDROID_HOME`): `platforms;android-35`, `build-tools;35.0.0` and
+**NDK r30** (`ndk;30.0.16248370`; older NDKs lack a libc++ symbol Slint's prebuilt Skia needs),
+plus `cmake` for the bundled static Opus.
+
+```bash
+# Optional extras, each in a folder per ABI:
+apps/android/build-ffmpeg.sh arm64-v8a ffmpeg-android   # LGPL FFmpeg 9.1: H.264 shares, playback
+export MUMINA_ANDROID_FFMPEG=$PWD/ffmpeg-android
+export MUMINA_ANDROID_LIBS=/path/to/libs          # <abi>/libonnxruntime.so (onnxruntime-android AAR)
+export MUMINA_ANDROID_ASSETS=/path/to/assets      # models/dpdfnet2_48khz_hr.onnx
+# Release signing (without these a debug key in ~/.android is used):
+export ANDROID_KEYSTORE=~/.android/mumina-release.jks ANDROID_KEYSTORE_PASS=...
+apps/android/build-apk.sh --abi arm64-v8a --out dist
+```
+
+Install with `adb install -r dist/Mumina_<version>_android.apk`, or open the file on the phone.
+Every release must be signed with **the same keystore**: Android installs an update only when the
+signing key matches, so a lost keystore means users have to uninstall first. Keep a backup of it
+outside the repository. Release CI publishes an APK only when the keystore is in its secrets
+(`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`); it then also signs it for the in-app
+updater. Without them, attach a locally built and signed APK to the GitHub release.
+
+On the phone, Mumina asks for the microphone and notification permissions. While connected it
+shows an ongoing notification: that foreground service keeps voice working with the screen off.
+Swiping Mumina away from the recent apps disconnects it.
+
 ### 7.1 H.264 Screen Sharing (FFmpeg)
 
 Gameplay screen sharing uses hardware H.264 through FFmpeg. FFmpeg is **loaded at runtime, never

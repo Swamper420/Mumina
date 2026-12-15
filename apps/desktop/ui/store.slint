@@ -144,6 +144,8 @@ export global Store {
     in property <float> input-level;
     in property <string> input-tip;
     in property <string> voice-mode-text;
+    // Voice is push-to-talk: touch layouts show an on-screen talk button (`talk`).
+    in property <bool> push-to-talk;
     in property <string> voice-mode-tip;
     in property <string> audio-error;
     in property <bool> loopback-active;
@@ -212,6 +214,10 @@ export global Store {
     callback mouse-button(int, bool);
     // View shown as a page over the main window: 0 none, 1 music, 2 files, 3 Draw & Guess.
     in-out property <int> page;
+    // Narrow touch layout (phones) shows one pane at a time: 0 = channels & voice, 1 = chat.
+    in-out property <int> mobile-pane;
+    // Touch layouts: the tapped chat message, whose actions stay shown (no hover on touch).
+    in-out property <string> touch-row;
 
     // --- App intents ---
     callback open-connect();
@@ -220,9 +226,13 @@ export global Store {
     callback toggle-telemetry();
     callback select-channel(int);
     callback join-channel(int);
+    // On-screen push-to-talk button pressed (true) or released (false).
+    callback talk(bool);
     callback leave-voice();
     callback toggle-mute();
     callback toggle-deafen();
+    /// False where this build has no screen capture backend (Android).
+    in property <bool> can-share: true;
     callback open-share-dialog();
     callback stop-share();
     callback toggle-local-preview();

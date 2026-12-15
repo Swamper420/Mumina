@@ -75,7 +75,7 @@ export component SearchPane inherits VerticalLayout {
     }
     ListFooter {
         Muted {
-            text: "Double-click to play · Hover to queue, play next or add to a playlist · Esc to close";
+            text: Theme.touch ? "Double-tap to play · Tap a song for queue and playlist buttons" : "Double-click to play · Hover to queue, play next or add to a playlist · Esc to close";
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -200,7 +200,7 @@ export component HistoryPane inherits VerticalLayout {
     }
     ListFooter {
         Muted {
-            text: "Newest first · Double-click to play · Ctrl+click to select multiple";
+            text: Theme.touch ? "Newest first · Double-tap to play" : "Newest first · Double-click to play · Ctrl+click to select multiple";
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;

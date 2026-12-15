@@ -181,6 +181,10 @@ pub fn close(app: &App) {
 
 /// Move the player into its own window.
 fn detach(app: &Rc<App>, ui: &Rc<MusicWin>) {
+    // Android has a single window: views stay pages.
+    if cfg!(target_os = "android") {
+        return;
+    }
     let (own, created) = match ui.host.own_or_create(MusicWindow::new) {
         Ok(own) => own,
         Err(e) => {

@@ -107,13 +107,19 @@ export component MessageRow inherits Rectangle {
         if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
     }
     changed video-preview-id => { root.want-video-thumb(); }
-    background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover ? Theme.row-hover : transparent;
+    background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover || root.touch-selected ? Theme.row-hover : transparent;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     // The content and the hover actions are children of this TouchArea: a parent TouchArea
     // stays hovered while the pointer is over a child, so moving onto the Copy/Edit/Delete
     // buttons (or the selectable text) no longer hides them before they can be clicked.
+    property <bool> touch-selected: Theme.touch && Store.touch-row == root.data.id;
     ta := TouchArea {
+        clicked => {
+            if Theme.touch {
+                Store.touch-row = root.touch-selected ? "" : root.data.id;
+            }
+        }
         content := VerticalLayout {
             padding-left: 12px;
             padding-right: 12px;
@@ -243,7 +249,7 @@ export component MessageRow inherits Rectangle {
                             Store.open-attachment(root.index);
                         }
                         // Child of img-ta so it stays hovered while the pointer is on these buttons.
-                        if img-ta.has-hover && root.data.att-kind == 1: HorizontalLayout {
+                        if (img-ta.has-hover || root.touch-selected) && root.data.att-kind == 1: HorizontalLayout {
                             x: parent.width - self.preferred-width - 4px;
                             y: 4px;
                             width: self.preferred-width;
@@ -291,7 +297,7 @@ export component MessageRow inherits Rectangle {
                 }
             }
         }
-        if ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+        if (ta.has-hover || root.touch-selected) && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
             x: parent.width - self.preferred-width - 8px;
             y: 2px;
             width: self.preferred-width;

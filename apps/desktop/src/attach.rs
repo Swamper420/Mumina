@@ -161,23 +161,11 @@ fn set_pending(app: &Rc<App>, pending: Option<Pending>) {
 }
 
 fn pick_file(app: &Rc<App>) {
-    app.spawn(
-        async move {
-            tokio::task::spawn_blocking(|| {
-                rfd::FileDialog::new()
-                    .set_title("Attach a file")
-                    .pick_file()
-            })
-            .await
-            .ok()
-            .flatten()
-        },
-        |app, path| {
-            if let Some(path) = path {
-                attach_path(app, path);
-            }
-        },
-    );
+    app.spawn(crate::dialogs::pick_file("Attach a file"), |app, path| {
+        if let Some(path) = path {
+            attach_path(app, path);
+        }
+    });
 }
 
 /// Stage a local file (from the picker, a drop, or the clipboard).

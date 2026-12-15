@@ -5,6 +5,7 @@
 //! them (native X11 or Win32). The same Wayland connection receives file drops, which winit
 //! only delivers on X11 and Windows (as `WindowEvent::DroppedFile`).
 
+#[cfg(not(target_os = "android"))]
 use std::rc::Rc;
 
 use mumina_client_core::ClipboardAttachment;
@@ -20,6 +21,7 @@ pub struct ClipboardUi {
 }
 
 /// Start the Wayland clipboard reader on the first event of the main window.
+#[cfg(not(target_os = "android"))]
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub fn on_window_event(app: &Rc<App>, window: &slint::Window) {
     #[cfg(target_os = "linux")]

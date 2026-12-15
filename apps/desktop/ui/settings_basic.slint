@@ -307,7 +307,8 @@ export component AudioTab inherits VerticalLayout {
                 }
             }
         }
-        if SettingsState.draft.voice-mode == 0: FieldRow {
+        // Phones talk with the on-screen button.
+        if SettingsState.draft.voice-mode == 0 && !Theme.touch: FieldRow {
             label: "Push-to-talk key";
             tip: "Click Set Key, then press a key or mouse side button (Mouse4/Mouse5)";
             SettingsLineEdit {

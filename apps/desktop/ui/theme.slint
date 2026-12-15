@@ -8,6 +8,10 @@
 //   `Banner`, `Icon`, `NumberRow`, `MediaTransportBar`, `ImageViewerOverlay`, `VideoSurface`).
 
 export global Theme {
+    // Touch-first platform (Android): bigger hit targets, no hover tooltips, long-press menus,
+    // no window chrome. Set from Rust at startup.
+    in property <bool> touch: false;
+
     // Typography
     out property <string> font-ui: "Segoe UI";
     out property <string> font-mono: "Consolas";

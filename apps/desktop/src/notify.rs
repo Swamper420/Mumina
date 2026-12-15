@@ -9,8 +9,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mumina_client_core::ChatMessageView;
+#[cfg(not(target_os = "android"))]
 use slint::ComponentHandle;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::WinitWindowAccessor;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::window::UserAttentionType;
 
 use crate::app::App;
@@ -62,6 +65,7 @@ pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: b
         st.notify.last_sent.insert(msg.channel_id, now);
     }
 
+    #[cfg(not(target_os = "android"))]
     if !focused {
         app.ui.window().with_winit_window(|w| {
             w.request_user_attention(Some(UserAttentionType::Informational));
@@ -172,7 +176,12 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
         .status();
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(target_os = "android")]
+fn send_os_notification(summary: &str, body: &str) {
+    crate::android::notify(summary, body);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 fn send_os_notification(_summary: &str, _body: &str) {}
 
 #[cfg(test)]

@@ -9,6 +9,11 @@ description = "Native Slint desktop client for Mumina (thin view layer over mumi
 [lints]
 workspace = true
 
+# The whole client lives in the library so `apps/android` (the Android `cdylib`) can reuse it.
+[lib]
+name = "mumina_desktop"
+path = "src/lib.rs"
+
 [[bin]]
 name = "mumina-desktop"
 path = "src/main.rs"
@@ -24,15 +29,23 @@ mumina-client-core.workspace = true
 mumina-desktop-ui = { path = "ui" }
 mumina-protocol.workspace = true
 mumina-update = { path = "../../crates/mumina-update" }
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-slint.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-segmentation = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+slint = { workspace = true, features = ["backend-winit", "unstable-winit-030"] }
+
+# Android: Slint's native-activity backend; JNI for runtime permissions, the system file
+# picker, sharing/opening URLs and the soft keyboard (see src/android/).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+slint = { workspace = true, features = ["backend-android-activity-06"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native desktop notifications over org.freedesktop.Notifications (already in tree via mumina-video).

@@ -153,6 +153,10 @@ pub fn drop_on_page(app: &Rc<App>, path: PathBuf) {
 
 /// Move Files into its own window.
 fn detach(app: &Rc<App>, ui: &Rc<FilesUi>) {
+    // Android has a single window: views stay pages.
+    if cfg!(target_os = "android") {
+        return;
+    }
     let (own, created) = match ui.host.own_or_create(FilesWindow::new) {
         Ok(own) => own,
         Err(e) => {

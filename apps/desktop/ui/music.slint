@@ -31,7 +31,7 @@ component AddBar inherits Rectangle {
         if MusicState.bots.length > 1: VerticalLayout {
             alignment: center;
             AeroComboBox {
-                width: 150px;
+                width: Theme.touch ? 110px : 150px;
                 horizontal-stretch: 0;
                 model: MusicState.bots;
                 current-index <=> MusicState.bot-index;
@@ -91,7 +91,7 @@ component AddBar inherits Rectangle {
         if MusicState.add-is-link: VerticalLayout {
             alignment: center;
             AeroButton {
-                text: "Play next";
+                text: Theme.touch ? "" : "Play next";
                 icon: @image-url("icons/play-next.svg");
                 enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.busy;
                 tip: "Play right after the current song";
@@ -103,7 +103,7 @@ component AddBar inherits Rectangle {
         if MusicState.add-is-link: VerticalLayout {
             alignment: center;
             AeroButton {
-                text: "Play now";
+                text: Theme.touch ? "" : "Play now";
                 icon: @image-url("icons/play.svg");
                 enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.busy;
                 tip: "Play it immediately (the current song moves back in the queue)";
@@ -214,6 +214,9 @@ component PlaylistPicker inherits ModalBackdrop {
 /// content of `MusicWindow`.
 export component MusicView inherits Rectangle {
     in property <bool> embedded;
+    // Phone layout: one pane at a time.
+    property <bool> narrow: Theme.touch && root.width < 720px;
+    property <bool> now-open: true;
 
     keys := FocusScope {
         init => {
@@ -289,7 +292,7 @@ export component MusicView inherits Rectangle {
             }
             if MusicState.has-bot: HorizontalLayout {
                 vertical-stretch: 1;
-                NowPlayingPane {
+                if !root.narrow: NowPlayingPane {
                     width: 296px;
                 }
                 VerticalLayout {
@@ -310,12 +313,26 @@ export component MusicView inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 8px;
+                            // Phones: "now playing" is a page of its own instead of a side pane.
+                            if root.narrow: VerticalLayout {
+                                alignment: center;
+                                AeroButton {
+                                    icon: @image-url("icons/music.svg");
+                                    active: root.now-open;
+                                    tip: "Now playing";
+                                    clicked => {
+                                        root.now-open = true;
+                                    }
+                                }
+                            }
                             VerticalLayout {
                                 alignment: center;
                                 SegmentedButtons {
                                     options: MusicState.tab-labels;
                                     current-index <=> MusicState.tab;
+                                    show-current: !(root.narrow && root.now-open);
                                     selected => {
+                                        root.now-open = false;
                                         MusicState.tab-changed();
                                     }
                                 }
@@ -328,11 +345,12 @@ export component MusicView inherits Rectangle {
                     Rectangle {
                         vertical-stretch: 1;
                         background: Theme.glass-chat;
+                        if root.narrow && root.now-open && !MusicState.search-open: NowPlayingPane { }
                         if MusicState.search-open: SearchPane { }
-                        if !MusicState.search-open && MusicState.tab == 0: QueuePane { }
-                        if !MusicState.search-open && MusicState.tab == 1: HistoryPane { }
-                        if !MusicState.search-open && MusicState.tab == 2: LibraryPane { }
-                        if !MusicState.search-open && MusicState.tab == 3: PlaylistsPane { }
+                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 0: QueuePane { }
+                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 1: HistoryPane { }
+                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 2: LibraryPane { }
+                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 3: PlaylistsPane { }
                     }
                 }
             }
@@ -371,7 +389,7 @@ export component MusicView inherits Rectangle {
                         tip: MusicState.cache-tip;
                     }
                 }
-                Text {
+                if !Theme.touch: Text {
                     text: "Space play/pause · Ctrl+L add";
                     color: Theme.text-muted;
                     font-size: Theme.font-size-small;

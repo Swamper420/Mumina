@@ -1,0 +1,43 @@
+// Touch push-to-talk: an on-screen button held down to transmit (Android has no global hotkey).
+
+import { Theme } from "theme.slint";
+import { Gloss } from "widgets.slint";
+import { Store } from "store.slint";
+
+export component TalkButton inherits Rectangle {
+    height: 44px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: ta.pressed ? Theme.led-online : Theme.border-control;
+    background: ta.pressed ? Theme.led-online.with-alpha(0.3) : Theme.btn;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.btn-shadow;
+    Gloss {
+        radius: 6px;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/mic.svg");
+                width: 16px;
+                height: 16px;
+                colorize: ta.pressed ? Theme.led-online : Theme.text;
+            }
+        }
+        Text {
+            text: ta.pressed ? "Talking…" : "Hold to talk";
+            color: Theme.text;
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        changed pressed => {
+            Store.talk(self.pressed);
+        }
+    }
+}

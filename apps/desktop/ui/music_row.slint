@@ -27,10 +27,14 @@ export component SongRow inherits Rectangle {
     callback drag-commit();
     callback drag-cancel();
     property <length> press-y;
+    // Touch: drag-reorder would fight list scrolling (the queue has Move up/down buttons),
+    // and the row buttons show for the tapped (selected) row instead of on hover.
+    property <bool> drag-ok: root.draggable && !Theme.touch;
+    property <bool> show-actions: !root.is-dragging && (Theme.touch ? root.data.selected : ta.has-hover);
     // Hover buttons act on the whole selection when this row is part of it.
     property <bool> multi: root.data.selected && MusicState.selected-count > 1;
     property <string> scope: root.multi ? " (" + MusicState.selected-count + " selected songs)" : "";
-    height: 46px;
+    height: Theme.touch ? 52px : 46px;
     opacity: root.is-drag-source ? 0.45 : 1.0;
     background: root.data.selected ? Theme.row-selected-glass
         : root.data.current ? @linear-gradient(180deg, #1d3955c8 0%, #132538b8 100%)
@@ -71,15 +75,15 @@ export component SongRow inherits Rectangle {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 MusicState.row-click(root.list, root.data.id, e.modifiers.control, e.modifiers.shift);
-                if root.draggable && !e.modifiers.control && !e.modifiers.shift {
+                if root.drag-ok && !e.modifiers.control && !e.modifiers.shift {
                     root.press-y = self.mouse-y;
                     root.drag-begin(root.row-index);
                 }
             }
-            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.draggable {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.drag-ok {
                 root.drag-commit();
             }
-            if e.kind == PointerEventKind.cancel && root.draggable {
+            if e.kind == PointerEventKind.cancel && root.drag-ok {
                 root.drag-cancel();
             }
             // Right-click a song with a link to copy it.
@@ -88,7 +92,7 @@ export component SongRow inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed && root.draggable {
+            if self.pressed && root.drag-ok {
                 root.drag-update(self.mouse-y - root.press-y);
             }
         }
@@ -96,7 +100,7 @@ export component SongRow inherits Rectangle {
             padding-left: 8px;
             padding-right: 10px;
             spacing: 8px;
-            if root.draggable: VerticalLayout {
+            if root.drag-ok: VerticalLayout {
                 width: 10px;
                 alignment: center;
                 spacing: 2px;
@@ -161,7 +165,7 @@ export component SongRow inherits Rectangle {
                     overflow: elide;
                 }
             }
-            if ta.has-hover && !root.is-dragging: VerticalLayout {
+            if root.show-actions: VerticalLayout {
                 alignment: center;
                 HorizontalLayout {
                     spacing: 2px;
@@ -238,14 +242,14 @@ export component SongRow inherits Rectangle {
                     }
                 }
             }
-            if !(ta.has-hover && !root.is-dragging): Text {
+            if !root.show-actions: Text {
                 text: root.data.duration;
                 color: root.data.current ? Theme.text-accent : Theme.text-muted;
                 font-family: Theme.font-mono;
                 font-size: Theme.font-size-small;
                 vertical-alignment: center;
             }
-            if !(ta.has-hover && !root.is-dragging): Rectangle {
+            if !root.show-actions: Rectangle {
                 width: 14px;
                 if root.data.cached: Image {
                     width: 11px;

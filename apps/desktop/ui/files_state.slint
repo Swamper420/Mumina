@@ -201,12 +201,15 @@ export global FilesState {
     // A page of the main window (`back`, `detach`) or its own window (`attach`).
     callback back();
     callback detach();
+    // Phone layout: the Show/Folders/Filters pane is open in place of the file list.
+    in-out property <bool> nav-open;
     callback attach();
 
     // Esc / mouse back: close the top-most dialog, viewer or player, then the selection; false
     // when nothing was open.
     public function escape() -> bool {
         if self.menu { self.menu = false; return true; }
+        if self.nav-open { self.nav-open = false; return true; }
         if self.rename-open {
             self.rename-open = false;
             return true;

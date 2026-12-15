@@ -1,12 +1,19 @@
 //! Frameless window chrome (drag, resize, minimize/maximize/close), file drops, and the
 //! window-focus push-to-talk fallback that runs alongside the global hotkey backends.
+//!
+//! On Android there is one full-screen activity window and no winit: move/resize/maximize are
+//! no-ops, minimize sends the task to the background, and focus follows the activity lifecycle
+//! (`crate::android`).
 
 use std::rc::Rc;
 
 use mumina_client_core::{VoiceActivationMode, normalize_keybind};
 use slint::ComponentHandle;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::app::App;
@@ -61,7 +68,25 @@ pub fn install(app: &Rc<App>) {
         }
         ptt(&a, name, pressed);
     });
+    let a = Rc::clone(app);
+    store.on_talk(move |pressed| {
+        if pressed {
+            if ptt_allowed(&a) && !a.st.borrow().keys.ptt_down {
+                a.st.borrow_mut().keys.ptt_down = true;
+                a.ctrl.set_manual_ptt_now(true);
+            }
+        } else {
+            release_ptt(&a);
+        }
+    });
+    install_native_events(app);
+}
 
+#[cfg(target_os = "android")]
+fn install_native_events(_app: &Rc<App>) {}
+
+#[cfg(not(target_os = "android"))]
+fn install_native_events(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
     app.ui.window().on_winit_window_event(move |window, event| {
         let Some(app) = weak.upgrade() else {
@@ -114,6 +139,9 @@ pub fn drop_files(app: &Rc<App>, paths: Vec<std::path::PathBuf>) {
 pub fn set_fullscreen<C: ComponentHandle + 'static>(ui: &C, on: bool) {
     let w = ui.window();
     w.set_fullscreen(on);
+    #[cfg(target_os = "android")]
+    crate::android::set_immersive(on);
+    #[cfg(not(target_os = "android"))]
     w.with_winit_window(|ww| {
         let target = if on {
             Some(Fullscreen::Borderless(None))
@@ -127,13 +155,35 @@ pub fn set_fullscreen<C: ComponentHandle + 'static>(ui: &C, on: bool) {
 /// Minimize a frameless window. Also asks winit directly: Slint only forwards a change of its
 /// cached flag, which can be stale after the OS restored the window itself.
 pub fn minimize<C: ComponentHandle + 'static>(ui: &C) {
-    ui.window().set_minimized(true);
-    ui.window().with_winit_window(|w| w.set_minimized(true));
+    #[cfg(target_os = "android")]
+    {
+        let _ = ui;
+        crate::android::move_to_background();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        ui.window().set_minimized(true);
+        ui.window().with_winit_window(|w| w.set_minimized(true));
+    }
+}
+
+/// Raise and focus a window (Android: the activity window is the only one, always in front).
+pub fn focus_native(window: &slint::Window) {
+    #[cfg(not(target_os = "android"))]
+    window.with_winit_window(|w| w.focus_window());
+    #[cfg(target_os = "android")]
+    let _ = window;
 }
 
 /// Toggle maximize from the window's real state (not Slint's cached flag, which can be stale
 /// after a minimize, so the toggle would do nothing). Exits fullscreen first if active.
 /// Returns the new maximized state.
+#[cfg(target_os = "android")]
+pub fn toggle_maximize<C: ComponentHandle + 'static>(_ui: &C) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
     let w = ui.window();
     let (actual_max, actual_fs) = w
@@ -177,6 +227,9 @@ pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop>(
     FClose: FnMut() + 'static,
     FDrop: FnMut(std::path::PathBuf) + 'static,
 {
+    #[cfg(target_os = "android")]
+    let _ = (&mut on_focus, &mut on_maximize, &mut on_drop);
+    #[cfg(not(target_os = "android"))]
     win.window().on_winit_window_event(move |window, event| {
         match event {
             WindowEvent::Focused(focused) => on_focus(*focused),
@@ -222,6 +275,11 @@ fn sync_fullscreen_later(app: &Rc<App>) {
 }
 
 /// Start an OS move drag of a frameless window (title bar press).
+#[cfg(target_os = "android")]
+pub fn start_move<C: ComponentHandle + 'static>(_ui: &C) {}
+
+/// Start an OS move drag of a frameless window (title bar press).
+#[cfg(not(target_os = "android"))]
 pub fn start_move<C: ComponentHandle + 'static>(ui: &C) {
     #[cfg(target_os = "windows")]
     restore_for_drag(ui);
@@ -377,6 +435,11 @@ fn restore_for_drag<C: ComponentHandle + 'static>(ui: &C) {
 }
 
 /// Start an OS resize drag of a frameless window from edge `dir` (see `ResizeEdges`).
+#[cfg(target_os = "android")]
+pub fn start_resize<C: ComponentHandle + 'static>(_ui: &C, _dir: i32) {}
+
+/// Start an OS resize drag of a frameless window from edge `dir` (see `ResizeEdges`).
+#[cfg(not(target_os = "android"))]
 pub fn start_resize<C: ComponentHandle + 'static>(ui: &C, dir: i32) {
     let direction = match dir {
         0 => ResizeDirection::North,
@@ -398,6 +461,7 @@ pub fn start_resize<C: ComponentHandle + 'static>(ui: &C, dir: i32) {
 /// Slint keeps its mouse grab on the title bar / resize edge `TouchArea` and the next left press
 /// anywhere starts another drag. Hand Slint the release it missed (outside the window, so no
 /// `clicked` fires) on the next event-loop turn, after the press dispatch has finished.
+#[cfg(not(target_os = "android"))]
 fn release_grab<C: ComponentHandle + 'static>(ui: &C) {
     let weak = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {

@@ -2,7 +2,7 @@
 // deterministic surface port; these files only lay out panels and forward input.
 
 import { Theme } from "theme.slint";
-import { AeroButton, PageHeader, WindowFrame } from "widgets.slint";
+import { AeroButton, PageHeader, SegmentedButtons, WindowFrame } from "widgets.slint";
 import { DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw_state.slint";
 import { PlayerList, GameChat } from "draw_side.slint";
 import { Board, LobbyPanel, ChoosingOverlay, RevealOverlay, GameOverPanel, NoGamePanel } from "draw_stage.slint";
@@ -72,7 +72,7 @@ component TopBar inherits Rectangle {
         padding-right: 10px;
         spacing: 10px;
         HorizontalLayout {
-            min-width: 110px;
+            min-width: Theme.touch ? 60px : 110px;
             horizontal-stretch: 1;
             spacing: 8px;
             alignment: start;
@@ -151,7 +151,7 @@ component TopBar inherits Rectangle {
             }
         }
         HorizontalLayout {
-            min-width: 110px;
+            min-width: Theme.touch ? 60px : 110px;
             horizontal-stretch: 1;
             spacing: 6px;
             alignment: end;
@@ -186,6 +186,9 @@ component TopBar inherits Rectangle {
 /// `DrawWindow`. Back keeps you in the game; Leave leaves it.
 export component DrawView inherits Rectangle {
     in property <bool> embedded;
+    // Phone layout: players and chat share one panel under the board.
+    property <bool> narrow: Theme.touch && root.width < 720px;
+    property <int> side-tab: 0;
 
     // 1-9 for a single digit key, else 0.
     pure function digit(t: string) -> int {
@@ -295,7 +298,7 @@ export component DrawView inherits Rectangle {
             if DrawState.phase >= 0: TopBar { }
             HorizontalLayout {
                 vertical-stretch: 1;
-                if DrawState.phase >= 0: PlayerList {
+                if DrawState.phase >= 0 && !root.narrow: PlayerList {
                     width: 190px;
                 }
                 VerticalLayout {
@@ -315,9 +318,33 @@ export component DrawView inherits Rectangle {
                         if DrawState.phase == 4: GameOverPanel { }
                         if DrawState.phase == -1: NoGamePanel { }
                     }
-                    if DrawState.is-drawer && DrawState.phase == 2: DrawToolbar { }
+                    if DrawState.is-drawer && DrawState.phase == 2: DrawToolbar {
+                        narrow: root.narrow;
+                        vertical-stretch: 0;
+                    }
+                    if DrawState.phase >= 0 && root.narrow: VerticalLayout {
+                        height: max(170px, root.height * 0.3);
+                        Rectangle {
+                            height: 32px;
+                            background: Theme.toolbar;
+                            HorizontalLayout {
+                                padding: 4px;
+                                alignment: start;
+                                SegmentedButtons {
+                                    options: ["Chat", "Players"];
+                                    current-index <=> root.side-tab;
+                                }
+                            }
+                        }
+                        if root.side-tab == 0: GameChat {
+                            vertical-stretch: 1;
+                        }
+                        if root.side-tab == 1: PlayerList {
+                            vertical-stretch: 1;
+                        }
+                    }
                 }
-                if DrawState.phase >= 0: GameChat {
+                if DrawState.phase >= 0 && !root.narrow: GameChat {
                     width: 270px;
                 }
             }

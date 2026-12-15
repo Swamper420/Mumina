@@ -6,6 +6,7 @@ import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconB
 import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
+import { TalkButton } from "talk_button.slint";
 
 export component ChatPane inherits Rectangle {
     background: Theme.glass-chat;
@@ -113,12 +114,37 @@ export component ChatPane inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
+                if Theme.touch && Store.selected-channel >= 0 && Store.selected-channel != Store.current-channel: AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 22px;
+                    icon: @image-url("icons/channel-voice.svg");
+                    text: "Join";
+                    primary: true;
+                    tip: "Join this channel's voice";
+                    clicked => {
+                        Store.join-channel(Store.selected-channel);
+                    }
+                }
+                if Theme.touch && Store.current-channel >= 0: AeroButton {
+                    compact: true;
+                    y: 4px;
+                    height: 22px;
+                    icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+                    danger: true;
+                    active: Store.self-muted;
+                    sound: 0;
+                    tip: Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
+                    clicked => {
+                        Store.toggle-mute();
+                    }
+                }
                 AeroButton {
                     compact: true;
                     y: 4px;
                     height: 22px;
                     icon: @image-url("icons/folder.svg");
-                    text: "Files";
+                    text: Theme.touch ? "" : "Files";
                     tip: "Browse every image, video, song and file shared on this server";
                     clicked => {
                         Store.open-files();
@@ -129,7 +155,7 @@ export component ChatPane inherits Rectangle {
                     y: 4px;
                     height: 22px;
                     icon: @image-url("icons/game.svg");
-                    text: Store.game-label;
+                    text: Theme.touch ? "" : Store.game-label;
                     tip: Store.in-game ? "Open the Draw & Guess window" : Store.game-here ? "Join the Draw & Guess game in this channel" : "Start a Draw & Guess game in this channel";
                     clicked => {
                         if Store.game-here || Store.in-game {
@@ -144,7 +170,7 @@ export component ChatPane inherits Rectangle {
                     y: 4px;
                     height: 22px;
                     icon: @image-url("icons/search.svg");
-                    text: "Search";
+                    text: Theme.touch ? "" : "Search";
                     active: Store.search-open;
                     tip: "Search this channel's messages (Ctrl+F)";
                     clicked => {
@@ -441,6 +467,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                 }
+                if Theme.touch && Store.push-to-talk && Store.current-channel >= 0: TalkButton { }
                 if Store.attachment-name != "" || Store.uploading: Rectangle {
                     height: 24px;
                     border-radius: 3px;
@@ -492,7 +519,7 @@ export component ChatPane inherits Rectangle {
                     spacing: 4px;
                     AeroButton {
                         icon: @image-url("icons/attach.svg");
-                        text: "Attach...";
+                        text: Theme.touch ? "" : "Attach...";
                         enabled: Store.selected-channel >= 0 && !Store.uploading && Store.editing-index < 0;
                         tip: "Attach a file, image or video (you can also paste with Ctrl+V or drop files on the window)";
                         clicked => {
@@ -500,7 +527,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     composer := AeroTextArea {
-                        placeholder: Store.selected-channel >= 0 ? "Message #" + Store.selected-channel-name + " (Enter to send, Shift+Enter for a new line)" : "Select a channel";
+                        placeholder: Store.selected-channel < 0 ? "Select a channel" : Theme.touch ? "Message #" + Store.selected-channel-name : "Message #" + Store.selected-channel-name + " (Enter to send, Shift+Enter for a new line)";
                         text <=> Store.composer;
                         enabled: Store.selected-channel >= 0;
                         key-pressed(e) => {
@@ -526,7 +553,7 @@ export component ChatPane inherits Rectangle {
                     }
                     AeroButton {
                         icon: @image-url("icons/send.svg");
-                        text: Store.editing-index >= 0 ? "Save" : "Send";
+                        text: Theme.touch ? "" : Store.editing-index >= 0 ? "Save" : "Send";
                         tip: Store.editing-index >= 0 ? "Save edited message (Enter)" : "Send message (Enter)";
                         primary: true;
                         sound: 0;

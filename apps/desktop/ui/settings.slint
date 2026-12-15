@@ -1,7 +1,7 @@
 // Settings dialog: Basic Mode by default, Advanced Mode reveals every typed `ClientSettings` knob.
 
 import { Theme } from "theme.slint";
-import { AeroButton, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
+import { AeroButton, AeroComboBox, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
 import { SettingsState } from "settings_state.slint";
 import { GeneralTab, AudioTab } from "settings_basic.slint";
 import { AudioIoTab, DpdfnetTab, VadTab, OpusTab } from "settings_advanced.slint";
@@ -41,20 +41,33 @@ export component SettingsDialog inherits ModalBackdrop {
     dismiss => {
         SettingsState.close-settings();
     }
-    DialogFrame {
+    frame := DialogFrame {
         x: (root.width - self.width) / 2;
-        y: max(8px, (root.height - self.height) / 2);
+        y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
         title: "Settings";
         icon: @image-url("icons/settings.svg");
-        width: min(parent.width - 24px, 820px);
-        height: min(parent.height - 24px, 620px);
+        // Phones: (almost) the whole screen, with a narrower tab column.
+        property <bool> narrow: parent.width < 640px;
+        width: min(parent.width - (self.narrow ? 8px : 24px), 820px);
+        height: min(parent.height - (self.narrow ? 8px : 24px), 620px);
         close => {
             SettingsState.close-settings();
         }
+        // Phones: a tab picker above the content instead of the tab column.
+        property <[string]> tab-ids: SettingsState.draft.advanced-mode
+            ? ["general", "audio", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics"]
+            : ["general", "audio", "share"];
+        property <[string]> tab-names: SettingsState.draft.advanced-mode
+            ? ["General", "Audio", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics"]
+            : ["General", "Audio", "Screen Share"];
+        property <int> tab-index: SettingsState.tab == "general" ? 0 : SettingsState.tab == "audio" ? 1 : SettingsState.tab == "share" ? 2
+            : SettingsState.tab == "audio_io" ? 3 : SettingsState.tab == "dpdfnet" ? 4 : SettingsState.tab == "vad" ? 5
+            : SettingsState.tab == "opus" ? 6 : SettingsState.tab == "network" ? 7 : SettingsState.tab == "identity" ? 8
+            : SettingsState.tab == "diagnostics" ? 9 : 0;
         HorizontalLayout {
-            padding: 8px;
-            spacing: 8px;
-            VerticalLayout {
+            padding: frame.narrow ? 4px : 8px;
+            spacing: frame.narrow ? 4px : 8px;
+            if !frame.narrow: VerticalLayout {
                 width: 150px;
                 spacing: 2px;
                 TabButton {
@@ -102,12 +115,23 @@ export component SettingsDialog inherits ModalBackdrop {
                     vertical-stretch: 1;
                 }
             }
-            Rectangle {
+            if !frame.narrow: Rectangle {
                 width: 1px;
                 background: Theme.border-subtle;
             }
             VerticalLayout {
                 spacing: 6px;
+                if frame.narrow: AeroComboBox {
+                    controlled: true;
+                    model: frame.tab-names;
+                    current-index: frame.tab-index;
+                    selected(i) => {
+                        if i >= 0 && i < frame.tab-ids.length {
+                            UiSound.play(6);
+                            SettingsState.tab = frame.tab-ids[i];
+                        }
+                    }
+                }
                 ScrollView {
                     property <string> current-tab: SettingsState.tab;
                     changed current-tab => { self.scroll-to-top(); }

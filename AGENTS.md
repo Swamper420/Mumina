@@ -68,6 +68,8 @@ apps/
     src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
     ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs, Draw & Guess window.
     packaging/          AppImage (linux/) and per-user NSIS installer (windows/) used by release CI.
+    src/android/        Android-only glue for the same client (JNI to MuminaActivity, storage paths, picker, Back, voice service).
+  android/              `mumina-android` cdylib (`android_main`), Java NativeActivity + services, manifest, Gradle-free `build-apk.sh` and LGPL `build-ffmpeg.sh`.
 ```
 
 ### Enforced Boundary Rules
@@ -112,8 +114,9 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - Never log plaintext passwords, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
 - Enforce server-side upload size limits (`max_upload_bytes`), storage quotas, and safe filename sanitization.
 
-### 4.5 Cross-Platform Client Discipline (Linux + Windows)
-- `mumina-server` targets Linux; all client crates (`mumina-audio`, `mumina-client-core`, `apps/desktop`) MUST compile cleanly on both **Linux** and **Windows**.
+### 4.5 Cross-Platform Client Discipline (Linux + Windows + Android)
+- `mumina-server` targets Linux; all client crates (`mumina-audio`, `mumina-client-core`, `apps/desktop`) MUST compile cleanly on both **Linux** and **Windows**, and for **Android** (`aarch64-linux-android`, built by `apps/android/build-apk.sh`).
+- **Android:** winit-only code stays behind `#[cfg(not(target_os = "android"))]`; Android equivalents go in `apps/desktop/src/android/`. Touch layouts are gated on `Theme.touch` (preview on the desktop with `MUMINA_TOUCH_UI=1`) so the desktop look never changes. Back is handled by `AppWindow.handle-back()` (called from Java, whatever has focus). See `docs/adr/0013-android-client.md`.
 - Isolate OS-specific code (global PTT hotkeys, WASAPI/PipeWire device quirks, config paths) behind traits with clean `#[cfg(target_os = "windows")]` and `#[cfg(target_os = "linux")]` modules.
 - **Linux Wayland PTT:** Do not assume X11-only global hooks work everywhere. Support `xdg-desktop-portal` `GlobalShortcuts` (`ashpd`) on Wayland alongside X11 and optional `evdev` fallback.
 - Never hardcode `/` path separators or home paths—use `std::path::PathBuf` and `directories::ProjectDirs`.
@@ -144,14 +147,15 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
    ```bash
    cargo test --workspace
    ```
-3. **Desktop UI:** the `.slint` files are compiled by `apps/desktop/ui/build.rs`, so steps 1–2 already check them. For UI changes, also run the client (`cargo run -p mumina-desktop`) and look at the result, because layout bugs don't fail the build.
-4. **Graphify Sync (when code structure or docs changed):**
+3. **Android (when touching `apps/android`, `apps/desktop/src/android/` or `cfg(target_os = "android")` code):** `apps/android/build-apk.sh --clippy --abi arm64-v8a` (needs the Android SDK + NDK r30, see `docs/DEPLOYMENT.md` §7.0); for UI changes also build an APK and look at it on a phone or emulator. `MUMINA_TOUCH_UI=1 cargo run -p mumina-desktop` previews the touch layout on the desktop.
+4. **Desktop UI:** the `.slint` files are compiled by `apps/desktop/ui/build.rs`, so steps 1–2 already check them. For UI changes, also run the client (`cargo run -p mumina-desktop`) and look at the result, because layout bugs don't fail the build.
+5. **Graphify Sync (when code structure or docs changed):**
    ```bash
    graphify update .
    # Or, if Cargo.toml crate dependencies changed:
    graphify extract . --code-only --cargo
    ```
-5. **Documentation Sync:** If you changed crate boundaries, wire protocol messages, SQLite schema, or settings schema, update `ARCHITECTURE.md` (and add a short ADR under `docs/adr/` for major architectural pivots) in the same commit.
+6. **Documentation Sync:** If you changed crate boundaries, wire protocol messages, SQLite schema, or settings schema, update `ARCHITECTURE.md` (and add a short ADR under `docs/adr/` for major architectural pivots) in the same commit.
 
 ### Commit & Change Hygiene
 - Keep changes tightly scoped to one task or sub-milestone.
@@ -185,7 +189,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Multi-presenter watching.
   - Pull-based `mumvid://` playback via WebCodecs or native-decode + WebGL2.
   - Releases bundle a SHA-256-pinned LGPL FFmpeg 9.1. See `docs/adr/0002-hardware-h264-video.md`.
-- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0`, the `v0.6.0-alpha.1`–`v0.6.6-alpha.1` pre-releases, `v0.6.7` (first stable release of the native Slint client; GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet, LGPL FFmpeg, default DPDFNet weights, and signed `latest.json` auto-updater manifests), `v6.7.1`, `v6.7.2`, `v6.8.0`, `v6.9.0`, `v6.10.0`, `v6.11.0`, `v6.12.0`, `v6.13.0`, `v6.14.0`, `v6.15.0` and **`v6.15.1`**.
+- **Released:** `v0.1.0-alpha.1`–`v0.1.0-alpha.11` pre-releases, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0`, the `v0.6.0-alpha.1`–`v0.6.6-alpha.1` pre-releases, `v0.6.7` (first stable release of the native Slint client; GitHub Releases via `.github/workflows/release.yml` on `v*` tags; tags containing `-` are published as GitHub pre-releases, which the desktop updater and `mumina-update` never install because they read `releases/latest`; Linux server bundles ship for both `x86_64` and `aarch64`, plus `x86_64` and `aarch64` bot bundles containing `mumina-bot`, `mumina-music-bot` and `mumina-bot-bridge`; desktop bundles ship a SHA-256-pinned ONNX Runtime from NuGet, LGPL FFmpeg, default DPDFNet weights, and signed `latest.json` auto-updater manifests), `v6.7.1`, `v6.7.2`, `v6.8.0`, `v6.9.0`, `v6.10.0`, `v6.11.0`, `v6.12.0`, `v6.13.0`, `v6.14.0`, `v6.15.0`, `v6.15.1` and **`v6.16.0`**.
 - **v0.1.0-alpha.5 fixes:**
   - Chat list scrolling.
   - Opt-in saved server passwords.
@@ -327,5 +331,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Settings autosave (`apps/desktop/src/settings_ui/autosave.rs`), output-device hot-reopen for share audio & media players, denoiser restart/privacy fixes, Wayland/DXGI static-frame capture fixes, and chat history scroll/wheel fixes. See `docs/release-notes/v6.15.0.md`.
 - **`v6.15.1` — Windows fullscreen/maximize window dragging fix (protocol v6 compatible):**
   - Fixed Windows frameless window dragging getting stuck after fullscreen or maximize/restore transitions (`apps/desktop/src/window.rs`, `apps/desktop/src/share.rs`): initiate moves via Win32 `WM_SYSCOMMAND` (`SC_MOVE | HTCAPTION`), verify `IsZoomed` / `SW_RESTORE` on restore-for-drag and unmaximize, clear fullscreen before toggling maximize, forward `share::set_fullscreen` directly to `winit`, and log `drag_window()` errors. See `docs/release-notes/v6.15.1.md`.
+- **`v6.16.0` — Android app (protocol v6 compatible, client-only):**
+  - The Slint client runs on Android phones (arm64, Android 8+): `mumina-desktop` is now a library (`run`, `run_android`) with a thin `main.rs`, and `apps/android` is a `cdylib` exporting `android_main`. Slint backends are chosen per target (winit on desktops, `android-activity` with Skia on Android).
+  - Android glue in `apps/desktop/src/android/` (JNI to `MuminaActivity`): app-private `HOME`/`XDG_*`, public `Download/Mumina` and `Pictures/Mumina`, the system file picker, links/files through `MuminaFileProvider`, notifications, `mumina://` links and *Share to Mumina*, APK self-update via the system installer, immersive fullscreen shares, Back routed to `AppWindow.handle-back()`, and `MuminaVoiceService` (foreground `microphone|mediaPlayback`, wake + Wi-Fi locks) while connected. Swiping the app away disconnects and ends the process.
+  - Touch UI (`Theme.touch`): no window chrome or hover tooltips, safe-area and keyboard insets, long press = right-click, *Hold to talk*, single-pane phone layouts for the main window, Settings (tab picker), Music, Files and Draw & Guess, finger-sized combo box rows. Phones cannot share their own screen yet (`Store.can-share`).
+  - `apps/android/build-apk.sh` (no Gradle; NDK r30+, static Opus, 16 KiB-aligned libraries) and `build-ffmpeg.sh` (LGPL FFmpeg 9.1, unversioned sonames); ONNX Runtime from the pinned AAR. reqwest uses the Android system CA store. Release CI builds the APK and publishes it only with the Android keystore secrets. See `docs/adr/0013-android-client.md` and `docs/release-notes/v6.16.0.md`.
 - **Current Milestone:** All core roadmap Milestones (0–6) are implemented and verified! Ready for real-world multi-machine & Windows screen-sharing testing and polish.
 - Always update this section when a Milestone is completed so the next agent knows the exact state of the project immediately.

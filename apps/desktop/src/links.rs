@@ -156,6 +156,12 @@ pub fn open(app: &Rc<App>, href: &str) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    crate::android::open_url(url)
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_in_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let mut cmd = {

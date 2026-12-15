@@ -49,6 +49,8 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
     if prev_level.is_some_and(|l| l != snap.settings.log_level) {
         crate::logging::reload(&app.log_reload, &snap.settings.log_level);
     }
+    #[cfg(target_os = "android")]
+    crate::android::on_snapshot(&snap);
     app.st.borrow_mut().snap = Some(snap.clone());
 
     let store = app.store();
@@ -88,6 +90,7 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
     let (mode, mode_tip) = voice_mode_text(&snap);
     store.set_voice_mode_text(mode.into());
     store.set_voice_mode_tip(mode_tip.into());
+    store.set_push_to_talk(snap.settings.voice_mode == VoiceActivationMode::PushToTalk);
     store.set_hotkey_warning(hotkey_warning(&snap).into());
 
     let current = snap.current_channel_id;
@@ -175,6 +178,11 @@ fn status_text(snap: &ClientSnapshot, reconnecting: bool) -> (String, String) {
 
 fn voice_mode_text(snap: &ClientSnapshot) -> (String, String) {
     match snap.settings.voice_mode {
+        // Android: the on-screen "Hold to talk" button (a keyboard key works too).
+        VoiceActivationMode::PushToTalk if cfg!(target_os = "android") => (
+            "PTT".into(),
+            "Push-to-talk: hold the Hold to talk button to transmit. Tap to change.".into(),
+        ),
         VoiceActivationMode::PushToTalk => (
             format!("PTT {}", snap.settings.ptt_hotkey),
             format!(
@@ -193,7 +201,8 @@ fn voice_mode_text(snap: &ClientSnapshot) -> (String, String) {
 }
 
 fn hotkey_warning(snap: &ClientSnapshot) -> String {
-    if snap.settings.voice_mode != VoiceActivationMode::PushToTalk {
+    // Android has no global hotkeys by design: the on-screen talk button replaces them.
+    if snap.settings.voice_mode != VoiceActivationMode::PushToTalk || cfg!(target_os = "android") {
         return String::new();
     }
     match &snap.hotkey_status {

@@ -32,8 +32,13 @@ export global Tip {
 /// A TouchArea that shows `tip` after a short hover.
 export component TipArea inherits TouchArea {
     in property <string> tip;
+    // Touch screens: holding still for half a second acts as a right-click (context menus).
+    // Sites whose `clicked` must not also fire after a long press check this flag.
+    out property <bool> long-pressed;
+    property <length> press-x;
+    property <length> press-y;
     changed has-hover => {
-        if self.has-hover && root.tip != "" {
+        if self.has-hover && root.tip != "" && !Theme.touch {
             Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y);
         } else {
             Tip.hide();
@@ -42,6 +47,17 @@ export component TipArea inherits TouchArea {
     changed pressed => {
         if self.pressed {
             Tip.hide();
+            root.long-pressed = false;
+            root.press-x = self.mouse-x;
+            root.press-y = self.mouse-y;
+        }
+    }
+    Timer {
+        interval: 500ms;
+        running: Theme.touch && root.pressed && !root.long-pressed && abs(root.mouse-x - root.press-x) < 12px && abs(root.mouse-y - root.press-y) < 12px;
+        triggered => {
+            root.long-pressed = true;
+            root.pointer-event({ button: PointerEventButton.right, kind: PointerEventKind.up });
         }
     }
 }

@@ -13,17 +13,20 @@ export component WindowTitleBar inherits Rectangle {
     in property <bool> maximized;
     // A view detached from the main window shows a button that docks it back.
     in property <bool> can-attach;
+    // Touch layouts: a back arrow before the icon (single-pane navigation).
+    in property <bool> show-back;
+    callback back();
     callback drag();
     callback minimize();
     callback toggle-maximize();
     callback close();
     callback attach();
 
-    height: 30px;
+    height: Theme.touch ? 40px : 30px;
     background: root.focused ? Theme.titlebar : Theme.titlebar-unfocused;
     border-width: 1px;
     border-color: Theme.border-dark;
-    TouchArea {
+    if !Theme.touch: TouchArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 root.drag();
@@ -34,8 +37,19 @@ export component WindowTitleBar inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 8px;
+        padding-left: root.show-back ? 0px : 8px;
+        padding-right: Theme.touch ? 8px : 0px;
         spacing: 6px;
+        if root.show-back: FlatIconButton {
+            icon: @image-url("icons/arrow-left.svg");
+            icon-size: 16px;
+            tip: "Back";
+            sound: 7;
+            width: 44px;
+            clicked => {
+                root.back();
+            }
+        }
         VerticalLayout {
             alignment: center;
             Image {
@@ -69,7 +83,7 @@ export component WindowTitleBar inherits Rectangle {
                 root.attach();
             }
         }
-        FlatIconButton {
+        if !Theme.touch: FlatIconButton {
             icon: @image-url("icons/minimize.svg");
             tip: "Minimize";
             height: 28px;
@@ -78,7 +92,7 @@ export component WindowTitleBar inherits Rectangle {
                 root.minimize();
             }
         }
-        FlatIconButton {
+        if !Theme.touch: FlatIconButton {
             icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
             tip: root.maximized ? "Restore Down" : "Maximize";
             height: 28px;
@@ -87,7 +101,7 @@ export component WindowTitleBar inherits Rectangle {
                 root.toggle-maximize();
             }
         }
-        FlatIconButton {
+        if !Theme.touch: FlatIconButton {
             icon: @image-url("icons/close.svg");
             tip: "Close";
             close-style: true;
@@ -255,7 +269,8 @@ export component PageHeader inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        VerticalLayout {
+        // Touch (Android): the app has a single window.
+        if !Theme.touch: VerticalLayout {
             alignment: center;
             AeroButton {
                 compact: true;

@@ -98,7 +98,7 @@ export component NowPlayingBar inherits Rectangle {
                 Text {
                     horizontal-stretch: 1;
                     text: MusicBar.status == 1 ? "Loading…"
-                        : MusicBar.title == "" ? (MusicBar.queue-count > 0 ? MusicBar.queue-count + " in queue" : "Click to add music")
+                        : MusicBar.title == "" ? (MusicBar.queue-count > 0 ? MusicBar.queue-count + " in queue" : (Theme.touch ? "Tap to add music" : "Click to add music"))
                         : MusicBar.artist != "" ? MusicBar.artist : MusicBar.bot-name;
                     color: MusicBar.status == 1 ? Theme.text-accent : Theme.text-secondary;
                     font-size: Theme.font-size-small;

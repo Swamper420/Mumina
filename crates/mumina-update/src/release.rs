@@ -74,10 +74,13 @@ impl Http {
         // Justification: `ring` matches the rest of the workspace (no NASM/Perl toolchain).
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(60))
-            .user_agent(concat!("mumina-update/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("mumina-update/", env!("CARGO_PKG_VERSION")));
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_certs_only(android_system_roots());
+        let client = builder
             .build()
             .map_err(|e| UpdateError::Http(format!("HTTP client init failed: {e}")))?;
         Ok(Self { client })
@@ -241,4 +244,31 @@ mod tests {
             "http://mirror/rel/latest/download/latest.json"
         );
     }
+}
+
+/// Android has no `rustls-platform-verifier` set-up without its Java component: trust the
+/// system CA store (the same certificates the platform verifier would use) read from disk.
+#[cfg(target_os = "android")]
+fn android_system_roots() -> Vec<reqwest::Certificate> {
+    let mut roots = Vec::new();
+    // Android 14+ keeps the updatable store in the Conscrypt APEX; older releases in /system.
+    for dir in [
+        "/apex/com.android.conscrypt/cacerts",
+        "/system/etc/security/cacerts",
+    ] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Ok(pem) = std::fs::read(entry.path())
+                && let Ok(cert) = reqwest::Certificate::from_pem(&pem)
+            {
+                roots.push(cert);
+            }
+        }
+        if !roots.is_empty() {
+            break;
+        }
+    }
+    roots
 }

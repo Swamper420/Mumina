@@ -1,0 +1,23 @@
+[package]
+name = "mumina-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Android entry point (libmumina_android.so) for the Mumina Slint client"
+publish = false
+
+[lints]
+workspace = true
+
+# Loaded by `MuminaActivity` (a NativeActivity); see apps/android/build-apk.sh.
+[lib]
+name = "mumina_android"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+mumina-desktop = { path = "../desktop" }
+slint = { workspace = true, features = ["backend-android-activity-06"] }

@@ -16,7 +16,7 @@ import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreR
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
 
-export { Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip, UiSound }
+export { Theme, Store, ConnectState, ChannelDialogState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip, UiSound }
 
 export component AppWindow inherits Window {
     title: "Mumina";
@@ -30,12 +30,100 @@ export component AppWindow inherits Window {
     default-font-size: Theme.font-size;
     background: Theme.carbon;
 
+    // Touch layouts (Android): stay clear of the status/navigation bars and the on-screen
+    // keyboard; phones show one pane at a time (`Store.mobile-pane`).
+    property <bool> narrow: Theme.touch && root.width < 720px;
+    property <length> inset-top: Theme.touch ? root.safe-area-insets.top : 0px;
+    property <length> inset-left: Theme.touch ? root.safe-area-insets.left : 0px;
+    property <length> inset-right: Theme.touch ? root.safe-area-insets.right : 0px;
+    property <length> inset-bottom: !Theme.touch ? 0px : root.virtual-keyboard-size.height > 0px ? max(root.safe-area-insets.bottom, root.height - root.virtual-keyboard-position.y) : root.safe-area-insets.bottom;
+    property <length> edge: Store.maximized || Theme.touch ? 0px : 1px;
+
     public function before-chat-prepend(id: string, count: int) {
         chat.before-prepend(id, count);
     }
 
     public function focus-composer() {
         chat.focus-composer();
+    }
+
+    // A page (music, files, game) over the window: Esc closes its top-most dialog, else goes
+    // back. Context menus and window dialogs close first.
+    function page-escape() -> bool {
+        if Store.page == 0 || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open {
+            return false;
+        }
+        if Store.page == 1 && !MusicState.escape() {
+            MusicState.back();
+        }
+        if Store.page == 2 && !FilesState.escape() {
+            FilesState.back();
+        }
+        if Store.page == 3 && !DrawState.escape() {
+            DrawState.back();
+        }
+        true
+    }
+
+    // Esc: close the top-most menu, viewer or dialog of the main window; false when none is open.
+    function close-overlay() -> bool {
+        if MenuState.kind != 0 {
+            MenuState.kind = 0;
+            return true;
+        }
+        if MediaState.lightbox-open {
+            MediaState.close-lightbox();
+            return true;
+        }
+        if Store.share-fullscreen {
+            Store.set-share-fullscreen(false);
+            return true;
+        }
+        if MediaState.player-open {
+            MediaState.close-player();
+            return true;
+        }
+        if SettingsState.open && !SettingsState.capturing-hotkey {
+            SettingsState.close-settings();
+            return true;
+        }
+        if ShareDialogState.open {
+            ShareDialogState.open = false;
+            return true;
+        }
+        if ChannelDialogState.mode != 0 {
+            ChannelDialogState.mode = 0;
+            return true;
+        }
+        if ConnectState.open {
+            ConnectState.cancel();
+            return true;
+        }
+        if Store.search-open {
+            Store.search-open = false;
+            Store.search-query = "";
+            Store.search-changed();
+            return true;
+        }
+        if Store.editing-index >= 0 {
+            Store.cancel-edit();
+            return true;
+        }
+        false
+    }
+
+    // Android Back (called from Rust, so it works whatever has focus): like Esc, and with
+    // nothing left to close, chat -> channels, else background the app (it stays connected,
+    // like a phone call).
+    public function handle-back() {
+        if root.page-escape() || root.close-overlay() {
+            return;
+        }
+        if root.narrow && Store.mobile-pane == 1 {
+            Store.mobile-pane = 0;
+        } else {
+            Store.minimize();
+        }
     }
 
     // Copy text to the system clipboard through a hidden text field.
@@ -52,16 +140,11 @@ export component AppWindow inherits Window {
         capture-key-pressed(e) => {
             // A page (music, files, game) over the window: Esc closes its top-most dialog, else
             // goes back. Context menus still close first.
-            if e.text == Key.Escape && Store.page != 0 && MenuState.kind == 0 && !MediaState.lightbox-open && !MediaState.player-open && !SettingsState.open && !ConnectState.open {
-                if Store.page == 1 && !MusicState.escape() {
-                    MusicState.back();
-                }
-                if Store.page == 2 && !FilesState.escape() {
-                    FilesState.back();
-                }
-                if Store.page == 3 && !DrawState.escape() {
-                    DrawState.back();
-                }
+            if e.text == Key.Back {
+                root.handle-back();
+                return accept;
+            }
+            if e.text == Key.Escape && root.page-escape() {
                 return accept;
             }
             if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == 0 {
@@ -86,49 +169,8 @@ export component AppWindow inherits Window {
                     return accept;
                 }
             }
-            if e.text == Key.Escape {
-                if MenuState.kind != 0 {
-                    MenuState.kind = 0;
-                    return accept;
-                }
-                if MediaState.lightbox-open {
-                    MediaState.close-lightbox();
-                    return accept;
-                }
-                if Store.share-fullscreen {
-                    Store.set-share-fullscreen(false);
-                    return accept;
-                }
-                if MediaState.player-open {
-                    MediaState.close-player();
-                    return accept;
-                }
-                if SettingsState.open && !SettingsState.capturing-hotkey {
-                    SettingsState.close-settings();
-                    return accept;
-                }
-                if ShareDialogState.open {
-                    ShareDialogState.open = false;
-                    return accept;
-                }
-                if ChannelDialogState.mode != 0 {
-                    ChannelDialogState.mode = 0;
-                    return accept;
-                }
-                if ConnectState.open {
-                    ConnectState.cancel();
-                    return accept;
-                }
-                if Store.search-open {
-                    Store.search-open = false;
-                    Store.search-query = "";
-                    Store.search-changed();
-                    return accept;
-                }
-                if Store.editing-index >= 0 {
-                    Store.cancel-edit();
-                    return accept;
-                }
+            if e.text == Key.Escape && root.close-overlay() {
+                return accept;
             }
             // Pages have their own text fields: printable PTT keys stay off while one is shown.
             if Store.key-event(e.text, true, e.repeat, chat.typing || Store.page != 0) {
@@ -161,7 +203,7 @@ export component AppWindow inherits Window {
         }
 
         frame := Rectangle {
-            border-width: Store.maximized ? 0px : 1px;
+            border-width: root.edge;
             border-color: Store.focused ? Theme.window-border-focused : Theme.window-border-unfocused;
             VerticalLayout {
                 // Explicit geometry: the window size must not be derived from this layout,
@@ -170,8 +212,17 @@ export component AppWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 height: parent.height;
-                padding: Store.maximized ? 0px : 1px;
-                titlebar := TitleBar { }
+                padding: root.edge;
+                padding-top: root.edge + root.inset-top;
+                padding-left: root.edge + root.inset-left;
+                padding-right: root.edge + root.inset-right;
+                padding-bottom: root.edge + root.inset-bottom;
+                titlebar := TitleBar {
+                    show-back: root.narrow && Store.mobile-pane == 1 && Store.page == 0;
+                    back => {
+                        Store.mobile-pane = 0;
+                    }
+                }
                 if Store.update-installing || (Store.update-available && !Store.update-dismissed): Banner {
                     text: Store.update-installing ? UpdateState.status : Store.update-text;
                     tone: Theme.text-accent;
@@ -208,9 +259,10 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     vertical-stretch: 1;
                     Sidebar {
-                        width: clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
+                        visible: !root.narrow || Store.mobile-pane == 0;
+                        width: root.narrow ? (Store.mobile-pane == 0 ? root.width - root.inset-left - root.inset-right : 0px) : clamp(Store.sidebar-width, 200px, max(200px, root.width * 0.5));
                     }
-                    Splitter {
+                    if !root.narrow: Splitter {
                         property <length> start-w;
                         tip: "Drag to resize sidebar (double-click to reset)";
                         started => {
@@ -223,8 +275,12 @@ export component AppWindow inherits Window {
                             Store.sidebar-width = 256px;
                         }
                     }
-                    VerticalLayout {
+                    // Hidden (not removed, so `chat` stays addressable) on a phone's channel pane.
+                    Rectangle {
                         horizontal-stretch: 1;
+                        visible: !root.narrow || Store.mobile-pane == 1;
+                        max-width: self.visible ? 100000px : 0px;
+                    VerticalLayout {
                         if Store.connected && (Store.shares.length > 0 || Store.local-sharing) && !Store.share-fullscreen: ShareStage {
                             vertical-stretch: Store.stage-expanded ? 1 : 0;
                             min-height: Store.stage-expanded ? 0px : max(220px, root.height * 0.45);
@@ -238,6 +294,7 @@ export component AppWindow inherits Window {
                             max-height: self.visible ? 100000px : 0px;
                         }
                     }
+                    }
                 }
             }
         }
@@ -245,10 +302,10 @@ export component AppWindow inherits Window {
         // Music, Files or Draw & Guess as a page: covers everything below the title bar until
         // Back (or Detach, which moves it into its own window).
         if Store.page != 0: Rectangle {
-            x: Store.maximized ? 0px : 1px;
+            x: root.edge + root.inset-left;
             y: titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
-            width: root.width - 2 * self.x;
-            height: root.height - self.y - self.x;
+            width: root.width - self.x - root.edge - root.inset-right;
+            height: root.height - self.y - root.edge - root.inset-bottom;
             clip: true;
             // Nothing under the page reacts to the pointer.
             TouchArea {
@@ -286,7 +343,7 @@ export component AppWindow inherits Window {
         stats := StatsPanel {
             visible: Store.show-telemetry;
             x: root.width - self.width - 14px;
-            y: Store.share-fullscreen ? 14px : 40px;
+            y: Store.share-fullscreen ? 14px : root.inset-top + 40px;
             limit-height: root.height - self.y - 14px;
         }
 
@@ -296,19 +353,26 @@ export component AppWindow inherits Window {
             x: PartyState.moved
                 ? clamp(PartyState.pos-x, 0px, max(0px, root.width - self.width))
                 : max(8px, root.width - self.width - (Store.show-telemetry ? stats.width + 24px : 14px));
-            y: PartyState.moved ? clamp(PartyState.pos-y, 0px, max(0px, root.height - self.height)) : 74px;
+            y: PartyState.moved ? clamp(PartyState.pos-y, root.inset-top, max(root.inset-top, root.height - self.height)) : root.inset-top + 74px;
         }
 
         if MenuState.kind != 0: ContextMenuLayer { }
-        if ConnectState.open: ConnectDialog { }
-        if ChannelDialogState.mode != 0: ChannelDialog { }
-        if ShareDialogState.open: ShareDialog { }
-        if SettingsState.open: SettingsDialog { }
-        if MediaState.player-open: PlayerDialog { }
-        if MediaState.lightbox-open: Lightbox { }
+        // Dialogs centre in the area clear of the system bars and the on-screen keyboard.
+        Rectangle {
+            x: root.inset-left;
+            y: root.inset-top;
+            width: root.width - root.inset-left - root.inset-right;
+            height: root.height - root.inset-top - root.inset-bottom;
+            if ConnectState.open: ConnectDialog { }
+            if ChannelDialogState.mode != 0: ChannelDialog { }
+            if ShareDialogState.open: ShareDialog { }
+            if SettingsState.open: SettingsDialog { }
+            if MediaState.player-open: PlayerDialog { }
+            if MediaState.lightbox-open: Lightbox { }
+        }
 
         // Frameless window resize handles (hidden while maximized).
-        if !Store.maximized && !Store.share-fullscreen: ResizeEdges {
+        if !Store.maximized && !Store.share-fullscreen && !Theme.touch: ResizeEdges {
             start-resize(d) => {
                 Store.start-resize(d);
             }

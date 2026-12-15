@@ -27,7 +27,7 @@ export component ConnectDialog inherits ModalBackdrop {
             if ConnectState.bookmarks.length > 0: VerticalLayout {
                 spacing: 4px;
                 Text {
-                    text: "Saved servers (double-click to connect)";
+                    text: Theme.touch ? "Saved servers (double-tap to connect)" : "Saved servers (double-click to connect)";
                     color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
                 }
@@ -408,6 +408,9 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         text: MenuState.watching ? "Stop watching screen" : "Watch screen share";
         clicked => {
             MenuState.kind = 0;
+            if !MenuState.watching {
+                Store.mobile-pane = 1;
+            }
             Store.watch(MenuState.session-id, !MenuState.watching);
         }
     }
@@ -427,7 +430,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.toggle-deafen();
         }
     }
-    if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: ContextMenuItem {
+    if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0 && (Store.can-share || Store.local-sharing): ContextMenuItem {
         text: Store.local-sharing ? "Stop screen share" : "Share screen...";
         clicked => {
             MenuState.kind = 0;

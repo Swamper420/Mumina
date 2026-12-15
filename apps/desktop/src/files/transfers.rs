@@ -174,17 +174,7 @@ pub fn pick_uploads(app: &Rc<App>, ui: &Rc<FilesUi>) {
     let generation = ui.local.borrow().generation;
     let me = ui.clone();
     app.spawn(
-        async move {
-            tokio::task::spawn_blocking(|| {
-                rfd::FileDialog::new()
-                    .set_title("Upload files to the library")
-                    .pick_files()
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-        },
+        crate::dialogs::pick_files("Upload files to the library"),
         move |app, paths| {
             if generation == me.local.borrow().generation {
                 enqueue(app, &me, target, paths);

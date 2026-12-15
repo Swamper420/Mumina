@@ -1,6 +1,6 @@
 # Mumina
 
-Mumina is a self-hosted voice and persistent chat app for small groups of up to ten people. A Linux server handles voice, chat, shared files and screen sharing over one QUIC port. The native Slint desktop client runs on Linux and Windows.
+Mumina is a self-hosted voice and persistent chat app for small groups of up to ten people. A Linux server handles voice, chat, shared files and screen sharing over one QUIC port. The native Slint client runs on Linux and Windows desktops and on Android phones (see [ADR 0013](docs/adr/0013-android-client.md) and [DEPLOYMENT.md §7.0](docs/DEPLOYMENT.md) for building the APK).
 
 For installation and upgrades, see [Deployment](docs/DEPLOYMENT.md). For bot setup and the SDK, see [Bots](docs/BOTS.md). The [architecture guide](ARCHITECTURE.md) covers crate boundaries, protocol and storage.
 

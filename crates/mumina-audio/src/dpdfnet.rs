@@ -41,6 +41,9 @@ pub fn ensure_ort_initialized() -> Result<(), AudioError> {
                 candidates.push(p);
             }
         }
+        // On Android `current_exe()` is the zygote's `app_process`; the APK's native-library
+        // directory is on the linker search path instead, so the bare soname below resolves.
+        #[cfg(not(target_os = "android"))]
         if let Ok(exe) = std::env::current_exe()
             && let Some(dir) = exe.parent()
         {
@@ -78,6 +81,10 @@ pub fn ensure_ort_initialized() -> Result<(), AudioError> {
         #[cfg(target_os = "windows")]
         {
             candidates.push(PathBuf::from("onnxruntime.dll"));
+        }
+        #[cfg(target_os = "android")]
+        {
+            candidates.push(PathBuf::from("libonnxruntime.so"));
         }
         #[cfg(target_os = "macos")]
         {

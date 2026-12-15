@@ -20,6 +20,11 @@ env:
   APPIMAGE_RUNTIME_SHA256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
   ORT_VERSION: "1.29.0"
   ORT_NUPKG_SHA256: "4557021fec4da3924e2e12ff44b1cc50b176de0d2c5c7daa89ab11c208b3a454"
+  # Android: same ONNX Runtime from Maven Central (the AAR's arm64 libonnxruntime.so), plus the
+  # pinned SDK pieces apps/android/build-apk.sh needs.
+  ORT_ANDROID_AAR_SHA256: "e97540ca78fe36f6fe2013f82843414fb843b6c7681fb04644cba5e1406662dd"
+  ANDROID_NDK_VERSION: "30.0.16248370"
+  ANDROID_BUILD_TOOLS: "35.0.0"
   # H.264 screen sharing loads FFmpeg at runtime (never linked). Release bundles ship this
   # SHA-256-pinned LGPL shared build (NVENC/AMF/QSV/VA-API/D3D11VA + OpenH264, no GPL code).
   # To update: pick a newer BtbN autobuild tag with the same FFmpeg major and copy the digests
@@ -417,10 +422,123 @@ jobs:
             dist/*.exe
             dist/*.exe.sig
 
+  package-android:
+    name: Package Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Install Android SDK pieces (NDK, build-tools, platform)
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;${ANDROID_NDK_VERSION}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" "platforms;android-35" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      # DPDFNet noise cancellation: ONNX Runtime ships as an extra native library in the APK.
+      - name: Fetch ONNX Runtime ${{ env.ORT_VERSION }} for Android (Maven Central, SHA-256 pinned)
+        run: |
+          curl -sSfL -o ort.aar \
+            "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${ORT_VERSION}/onnxruntime-android-${ORT_VERSION}.aar"
+          echo "${ORT_ANDROID_AAR_SHA256}  ort.aar" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/android-libs/arm64-v8a"
+          unzip -q -j -o ort.aar 'jni/arm64-v8a/libonnxruntime.so' -d "$RUNNER_TEMP/android-libs/arm64-v8a"
+          rm ort.aar
+          echo "MUMINA_ANDROID_LIBS=$RUNNER_TEMP/android-libs" >> "$GITHUB_ENV"
+
+      - name: Fetch default DPDFNet model (manifest SHA-256 pinned)
+        run: |
+          read -r MODEL_FILE MODEL_URL MODEL_SHA < <(python3 -c '
+          import json
+          m = next(e for e in json.load(open("models/manifest.json"))["models"] if e["id"] == "dpdfnet2_48khz_hr")
+          print(m["filename"], m["download_url"], m["sha256"])
+          ')
+          mkdir -p "$RUNNER_TEMP/android-assets/models"
+          curl -sSfL -o "$RUNNER_TEMP/android-assets/models/${MODEL_FILE}" "$MODEL_URL"
+          echo "${MODEL_SHA}  $RUNNER_TEMP/android-assets/models/${MODEL_FILE}" | sha256sum -c -
+          echo "MUMINA_ANDROID_ASSETS=$RUNNER_TEMP/android-assets" >> "$GITHUB_ENV"
+
+      # LGPL FFmpeg 9.1 from the signed source tarball (SHA-256 pinned in the script): H.264
+      # screen shares and chat/watch party playback. Cached by the script's contents.
+      - uses: actions/cache@v6
+        with:
+          path: android-ffmpeg/arm64-v8a
+          key: android-ffmpeg-arm64-v8a-${{ hashFiles('apps/android/build-ffmpeg.sh') }}
+
+      - name: Build FFmpeg for Android
+        run: |
+          FFMPEG_JOBS=4 apps/android/build-ffmpeg.sh arm64-v8a android-ffmpeg
+          echo "MUMINA_ANDROID_FFMPEG=$PWD/android-ffmpeg" >> "$GITHUB_ENV"
+
+      # Releases are signed with the Mumina Android key (secrets ANDROID_KEYSTORE_BASE64 /
+      # ANDROID_KEYSTORE_PASSWORD). Without it the APK is built with a throwaway debug key, only
+      # to check the Android build, and is not published: a release APK signed with another key
+      # could not update the installed app.
+      - name: Build & sign the APK
+        id: apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MUMINA_UPDATE_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY || vars.TAURI_SIGNING_PUBLIC_KEY }}
+          RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$RELEASE" = true ]; then
+              echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: the APK is only built, not published. Attach an APK signed with the Mumina Android key to the release by hand."
+            fi
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          CARGO_BUILD_JOBS=4 apps/android/build-apk.sh --abi arm64-v8a --out dist
+          rm -rf dist/work dist/opus
+
+      # Same Minisign signature as the desktop bundles: the in-app updater verifies it.
+      - name: Sign APK for the in-app updater
+        if: steps.apk.outputs.publish == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY not set; the APK stays without an updater signature."
+            exit 0
+          fi
+          for f in dist/*.apk; do
+            npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} signer sign "$f"
+            test -s "$f.sig"
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: steps.apk.outputs.publish == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        with:
+          name: mumina-android
+          if-no-files-found: error
+          path: |
+            dist/*.apk
+            dist/*.apk.sig
+
   publish-release:
     name: Publish GitHub Release
     # Packaging runs alongside verification; only publishing waits for both.
-    needs: [verify, verify-windows, package-server-linux, package-bot-linux, package-desktop]
+    needs: [verify, verify-windows, package-server-linux, package-bot-linux, package-desktop, package-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -441,7 +559,8 @@ jobs:
         run: |
           mkdir -p release
           find artifacts -type f \( -name '*.tar.gz' -o -name '*.AppImage' -o -name '*.AppImage.sig' \
-            -o -name '*.exe' -o -name '*.exe.sig' \) -exec cp {} release/ \;
+            -o -name '*.exe' -o -name '*.exe.sig' -o -name '*.apk' -o -name '*.apk.sig' \) \
+            -exec cp {} release/ \;
           # Sign the server & bot bundles with the desktop updater key for mumina-update.
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             (cd release && for f in mumina-*.tar.gz; do
@@ -451,7 +570,8 @@ jobs:
           else
             echo "TAURI_SIGNING_PRIVATE_KEY not set; server/bot bundles stay unsigned (mumina-update will refuse them)."
           fi
-          (cd release && sha256sum *.tar.gz *.AppImage *.exe > SHA256SUMS.txt)
+          # nullglob: the APK is missing when the Android signing key is not configured.
+          (cd release && shopt -s nullglob && sha256sum *.tar.gz *.AppImage *.exe *.apk > SHA256SUMS.txt)
           node -e '
             const fs = require("fs");
             const path = require("path");
@@ -471,6 +591,7 @@ jobs:
             };
             addPlatform("linux-x86_64", ".AppImage");
             addPlatform("windows-x86_64", ".exe");
+            addPlatform("android-aarch64", ".apk");
             if (Object.keys(platforms).length === 0) {
               console.log("No .sig updater artifacts found (TAURI_SIGNING_PRIVATE_KEY not set); skipping latest.json.");
               process.exit(0);

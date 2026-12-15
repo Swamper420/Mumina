@@ -95,6 +95,8 @@ fn platform_key() -> Option<&'static str> {
         Some("linux-aarch64")
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some("windows-x86_64")
+    } else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+        Some("android-aarch64")
     } else {
         None
     }
@@ -252,18 +254,26 @@ fn install_update(app: &Rc<App>) {
         async move {
             let file = download_verified(&asset, &target, &progress_tx).await?;
             progress_tx.send_replace(InstallProgress::Installing);
-            // Verified: only now leave voice cleanly.
-            let _ = tokio::time::timeout(Duration::from_millis(300), ctrl.disconnect()).await;
+            // Verified: only now leave voice cleanly. Android keeps running until the user
+            // confirms the system installer, which then restarts the app itself.
+            if !matches!(target, Target::Apk(_)) {
+                let _ = tokio::time::timeout(Duration::from_millis(300), ctrl.disconnect()).await;
+            }
+            let android = matches!(target, Target::Apk(_));
             tokio::task::spawn_blocking(move || apply(&file, &target))
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())??;
+            Ok::<bool, String>(android)
         },
         move |app, res| {
             if let Ok(task) = progress_task {
                 task.abort();
             }
             match res {
-                Ok(()) => {
+                Ok(true) => {
+                    set_installing(app, false, "Confirm the update in the Android installer")
+                }
+                Ok(false) => {
                     let _ = slint::quit_event_loop();
                 }
                 Err(e) => {
@@ -282,9 +292,16 @@ enum Target {
     AppImage(PathBuf),
     /// Run the NSIS installer from a temporary folder.
     Installer(PathBuf),
+    /// Hand the APK (in the app cache) to the Android package installer.
+    Apk(PathBuf),
 }
 
 fn install_target() -> Result<Target, String> {
+    if cfg!(target_os = "android") {
+        let dir = std::env::temp_dir().join("mumina-update");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        return Ok(Target::Apk(dir));
+    }
     if cfg!(target_os = "windows") {
         let dir = std::env::temp_dir().join("mumina-update");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -319,7 +336,7 @@ async fn download_verified(
             let dir = current.parent().unwrap_or_else(|| Path::new("."));
             dir.join(format!(".{name}.download"))
         }
-        Target::Installer(dir) => dir.join(&name),
+        Target::Installer(dir) | Target::Apk(dir) => dir.join(&name),
     };
     let http = Http::new().map_err(|e| e.to_string())?;
     http.download_with_progress(&asset.url, &dest, |written, total| {
@@ -363,6 +380,11 @@ fn apply(file: &Path, target: &Target) -> Result<(), String> {
                 .args(["/S", "/UPDATE"])
                 .spawn()
                 .map_err(|e| format!("cannot start the installer: {e}"))?;
+        }
+        Target::Apk(_) => {
+            #[cfg(target_os = "android")]
+            crate::android::install_apk(file)
+                .map_err(|e| format!("cannot open the installer: {e}"))?;
         }
     }
     Ok(())

@@ -1,6 +1,6 @@
 # Mumina Architecture
 
-Mumina is a private, self-hosted VoIP and persistent messaging application built for small trusted groups (target scale: **up to 10 concurrent users**, hard-capped conservatively in config). It prioritizes **low voice latency**, **effortless Linux self-hosting**, **lightweight native desktop clients (Linux & Windows)**, **modern client-side neural noise cancellation (DPDFNet)**, and a **responsive Windows 7 Aero interface** with an exhaustive Advanced Settings mode.
+Mumina is a private, self-hosted VoIP and persistent messaging application built for small trusted groups (target scale: **up to 10 concurrent users**, hard-capped conservatively in config). It prioritizes **low voice latency**, **effortless Linux self-hosting**, **lightweight native clients (Linux & Windows desktops, Android phones)**, **modern client-side neural noise cancellation (DPDFNet)**, and a **responsive Windows 7 Aero interface** with an exhaustive Advanced Settings mode.
 
 ---
 
@@ -10,7 +10,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 1. **Small-group simplicity beats enterprise scale.** Optimize for 1–10 users on a single modest Linux host (even a 1-vCPU VPS or home mini-PC). No microservices, no Redis, no external database server, no TURN/STUN/ICE WebRTC circus.
 2. **Lowest possible voice latency.** Client-side DPDFNet denoising + single Opus encode → QUIC Datagram → server packet forwarding (SFU) → client Opus decode + jitter buffer. Zero server-side audio transcoding.
 3. **Single-port self-hosting.** One UDP port (`7474/udp` default) carries TLS 1.3 encrypted control, chat, media, voice datagrams, and screen sharing via QUIC. Works directly on a raw IP using Trust-On-First-Use (TOFU) certificate pinning.
-4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The native Slint desktop client (`apps/desktop`) is a strictly thin presentation layer.
+4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The native Slint client (`apps/desktop`, also built into the Android app by `apps/android`) is a strictly thin presentation layer.
 5. **Zero visual fluff.** Classic Windows 7 Aero styling—instant feedback, low idle CPU/GPU, crisp information density. Short, purposeful animations are allowed; nothing may slow input down.
 
 ### Explicit Non-Goals
@@ -27,7 +27,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 | Layer | Choice | Rationale |
 |---|---|---|
 | Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.90+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
-| Desktop UI | **Slint 1.x** (winit backend, FemtoVG OpenGL renderer with software fallback; Linux & Windows) | Native single-binary client with no WebView, Node toolchain or IPC layer. Declarative `.slint` markup is compiled at build time and type-checked by Cargo. The Dark Aero widget kit is hand-written, because Slint's std-widgets animate. See [ADR 0009](docs/adr/0009-slint-desktop.md). |
+| Desktop UI | **Slint 1.x** (winit backend, FemtoVG OpenGL renderer with software fallback, on Linux & Windows; `android-activity` backend with Skia on Android) | Native single-binary client with no WebView, Node toolchain or IPC layer. Declarative `.slint` markup is compiled at build time and type-checked by Cargo. The Dark Aero widget kit is hand-written, because Slint's std-widgets animate. See [ADR 0009](docs/adr/0009-slint-desktop.md). |
 | Network Transport | **QUIC (`quinn`)** over single UDP port | Built-in TLS 1.3, unreliable RFC 9221 Datagrams for voice (no head-of-line blocking), multiplexed reliable streams for control/chat/media, connection migration. |
 | Audio I/O | **`cpal`** + **`ringbuf`** + **Catmull-Rom resampling** | Cross-platform WASAPI (Windows) & PipeWire/ALSA/Pulse (Linux), lock-free SPSC queues, high-quality resampling to 48 kHz. |
 | Voice Codec | **Opus** (`audiopus` / statically linked `libopus`) | Industry-standard low-latency speech codec (10/20/40 ms frames, FEC, DTX, 48 kHz). |
@@ -57,11 +57,13 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
 │   └── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
 ├── apps/
-│   └── desktop/
-│       ├── src/                   # Thin Slint view layer: maps ClientController snapshots/events onto Slint globals, forwards intents
-│       ├── ui/                    # `.slint` markup: mumina-desktop-ui generates Slint bindings for all windows and the Dark Aero kit
-│       ├── icons/                 # App icons (window, Windows exe resource, AppImage)
-│       └── packaging/             # AppImage (linux/) and NSIS installer (windows/) scripts used by release CI
+│   ├── desktop/
+│   │   ├── src/                   # Thin Slint view layer: maps ClientController snapshots/events onto Slint globals, forwards intents
+│   │   │   └── android/           # Android glue for the same client: JNI to MuminaActivity, storage paths, picker, Back, voice service
+│   │   ├── ui/                    # `.slint` markup: mumina-desktop-ui generates Slint bindings for all windows and the Dark Aero kit
+│   │   ├── icons/                 # App icons (window, Windows exe resource, AppImage)
+│   │   └── packaging/             # AppImage (linux/) and NSIS installer (windows/) scripts used by release CI
+│   └── android/                   # `mumina-android` cdylib (`android_main` -> mumina_desktop::run_android), Java NativeActivity, manifest, Gradle-free APK + FFmpeg build scripts
 ├── deploy/                        # systemd units (server, bots, mumina-update service + timer), example mumina-server.toml, optional Dockerfile
 ├── models/                        # DPDFNet model manifest & SHA-256 checksums (binary weights gitignored)
 ├── docs/
@@ -92,6 +94,8 @@ mumina-client-core ───┘        │ │              mumina-server
        │          mumina-bot (headless bot SDK + CLI: client-core, audio, video)
        │
 apps/desktop  (client-core, protocol, mumina-update's Verifier, Slint, mumina-desktop-ui)
+       ▲
+apps/android  (cdylib: only mumina-desktop + Slint's android-activity backend)
 
 apps/desktop/ui  (mumina-desktop-ui depends only on Slint and slint-build)
 
@@ -408,7 +412,12 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Built with `cargo build --release -p mumina-desktop`, then packaged by `apps/desktop/packaging/` (see `docs/DEPLOYMENT.md` §7).
   - Windows: NSIS `.exe` only (per-user install, no admin rights, `installer.nsi`). It upgrades earlier Tauri-based installs in place.
   - Linux: `.AppImage` only (the single supported Linux client package, `build-appimage.sh`). Bundled resources live in `usr/lib/Mumina`, and `libopus` is shipped beside the binary.
-  - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`.
+  - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `android-aarch64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`. On Android it hands the verified APK to the system installer instead (the user confirms; Android checks the signing key).
+- **Android client (`apps/android`, see `docs/adr/0013-android-client.md`):**
+  - The same Slint client in a `NativeActivity` (arm64-v8a, Android 8+). `apps/android/build-apk.sh` builds the `.so` with the NDK (r30 or newer), a static Opus, the Java glue (`javac` + `d8`), resources (`aapt2`), 16 KiB-aligned uncompressed native libraries, and signs with `apksigner`. No Gradle.
+  - Bundles ONNX Runtime (official `onnxruntime-android` AAR, SHA-256 pinned), the default DPDFNet weights as assets, and LGPL FFmpeg 9.1 built from the signed source tarball by `apps/android/build-ffmpeg.sh` (decoders/demuxers only).
+  - While connected a foreground service (`microphone|mediaPlayback`) with wake and Wi-Fi locks keeps voice running with the screen off. The touch layout is `Theme.touch` (one pane at a time below 720 px). Phones watch screen shares but cannot share their own screen yet.
+  - The APK must always be signed with the same release key (kept outside Git); release CI publishes it only when that key is in its secrets.
 
 ---
 
@@ -442,3 +451,4 @@ Every milestone must end in a **working, testable build**—never accumulate hal
 10. **Post-roadmap — Draw & Guess** (protocol v5, `docs/adr/0007-draw-and-guess.md`): server-authoritative drawing/guessing game per channel with player-submitted custom words, deterministic shared canvas model, and a separate game window opened from chat.
 11. **Post-roadmap — Server & bot auto-updates** (`docs/adr/0008-server-and-bot-auto-updates.md`): signed `mumina-update` systemd timer for the Linux server and bot bundles with symlinked side-by-side releases, health-checked restarts and rollback; bots fetch a matching bundle as soon as the server's protocol is newer.
 12. **Post-roadmap — Native Slint desktop** (`docs/adr/0009-slint-desktop.md`): the Tauri v2 + React/WebView client is replaced by a native Slint client with the same features, Dark Aero look and zero animations. It packages itself (AppImage / NSIS) and updates itself without the Tauri toolchain.
+13. **Post-roadmap — Android client** (`docs/adr/0013-android-client.md`): the Slint client as an Android app (touch layout, background voice service, Back navigation, system file picker and installer), built without Gradle.

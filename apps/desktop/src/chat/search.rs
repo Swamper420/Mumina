@@ -76,7 +76,7 @@ fn jump_to_hit(app: &Rc<App>) {
 pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     let window = app.ui.window();
     window.set_minimized(false);
-    window.with_winit_window(|w| w.focus_window());
+    crate::window::focus_native(window);
 
     let (already_loaded, generation, can_load_more) = {
         let mut st = app.st.borrow_mut();

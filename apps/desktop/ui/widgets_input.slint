@@ -436,7 +436,9 @@ export component AeroComboBox inherits Rectangle {
         x: 0;
         y: root.height;
         width: max(root.width, 140px);
-        height: min(260px, root.model.length * 20px + 2px);
+        // Finger-sized rows on touch screens.
+        property <length> row-h: Theme.touch ? 34px : 20px;
+        height: min(Theme.touch ? 380px : 260px, root.model.length * self.row-h + 2px);
         Rectangle {
             background: Theme.popup-bg;
             border-width: 1px;
@@ -451,7 +453,7 @@ export component AeroComboBox inherits Rectangle {
                 height: parent.height - 2px;
                 VerticalLayout {
                     for item[i] in root.model: Rectangle {
-                        height: 20px;
+                        height: popup.row-h;
                         background: ita.has-hover ? Theme.btn-hover : i == root.current-index ? Theme.row-selected : transparent;
                         Text {
                             x: 6px;
@@ -486,6 +488,8 @@ export component AeroComboBox inherits Rectangle {
 export component SegmentedButtons inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current-index: 0;
+    // False shows no segment as current (e.g. while another view replaces the tabs' content).
+    in property <bool> show-current: true;
     in property <bool> enabled: true;
     in property <string> tip;
     callback selected(int);
@@ -504,7 +508,7 @@ export component SegmentedButtons inherits Rectangle {
     HorizontalLayout {
         padding: 1px;
         for option[i] in root.options: Rectangle {
-            property <bool> on: i == root.current-index;
+            property <bool> on: root.show-current && i == root.current-index;
             horizontal-stretch: 1;
             background: !root.enabled ? Theme.btn-disabled
                 : sa.pressed || self.on ? Theme.btn-active

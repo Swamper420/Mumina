@@ -106,9 +106,12 @@ impl ModelManager {
         let dest = self.models_dir.join(&entry.filename);
         let tmp_dest = self.models_dir.join(format!("{}.part", entry.filename));
 
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
-            .user_agent(concat!("Mumina/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Mumina/", env!("CARGO_PKG_VERSION")));
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_certs_only(android_system_roots());
+        let client = builder
             .build()
             .map_err(|e| ClientError::InvalidInput(format!("HTTP client init failed: {e}")))?;
 
@@ -314,4 +317,31 @@ mod tests {
         assert!(!manager.is_verified("dpdfnet2_48khz_hr"));
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// Android has no `rustls-platform-verifier` set-up without its Java component: trust the
+/// system CA store (the same certificates the platform verifier would use) read from disk.
+#[cfg(target_os = "android")]
+fn android_system_roots() -> Vec<reqwest::Certificate> {
+    let mut roots = Vec::new();
+    // Android 14+ keeps the updatable store in the Conscrypt APEX; older releases in /system.
+    for dir in [
+        "/apex/com.android.conscrypt/cacerts",
+        "/system/etc/security/cacerts",
+    ] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Ok(pem) = std::fs::read(entry.path())
+                && let Ok(cert) = reqwest::Certificate::from_pem(&pem)
+            {
+                roots.push(cert);
+            }
+        }
+        if !roots.is_empty() {
+            break;
+        }
+    }
+    roots
 }

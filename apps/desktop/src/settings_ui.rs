@@ -412,8 +412,10 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         }
         .into(),
     );
+    // Android has no global hotkeys: the on-screen Hold to talk button replaces them.
     ss.set_hotkey_status(
         match &snap.hotkey_status {
+            _ if cfg!(target_os = "android") => String::new(),
             HotkeyBackendStatus::Active { backend } => format!("Global hotkey active ({backend})"),
             HotkeyBackendStatus::FallbackWindowFocus { reason } => {
                 format!("Window-focus fallback: {reason}")

@@ -2,6 +2,7 @@
 //! OS file/folder opening and app directories.
 
 use std::path::Path;
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 
 use directories::ProjectDirs;
@@ -77,6 +78,13 @@ pub fn channel_name(snap: &ClientSnapshot, id: u16) -> Option<String> {
 }
 
 /// Open a local file or directory in the OS file manager / default handler with stdio silenced.
+#[cfg(target_os = "android")]
+pub fn open_path_in_os(path: &Path) -> Result<(), String> {
+    crate::android::open_path(path).map_err(|e| e.to_string())
+}
+
+/// Open a local file or directory in the OS file manager / default handler with stdio silenced.
+#[cfg(not(target_os = "android"))]
 pub fn open_path_in_os(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let status = Command::new("explorer")

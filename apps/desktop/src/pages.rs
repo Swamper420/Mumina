@@ -10,10 +10,11 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use slint::ComponentHandle;
-use slint::winit_030::WinitWindowAccessor;
 
+use crate::AppWindow;
 use crate::app::App;
-use crate::{AppWindow, DrawState, FilesState, MusicState, SettingsState};
+#[cfg(not(target_os = "android"))]
+use crate::{DrawState, FilesState, MusicState, SettingsState};
 
 include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 
@@ -99,7 +100,7 @@ pub fn show(app: &Rc<App>, page: i32) {
     }
     app.store().set_page(page);
     let _ = app.ui.show();
-    app.ui.window().with_winit_window(|w| w.focus_window());
+    crate::window::focus_native(app.ui.window());
 }
 
 /// Take `page` off the main window if it is shown, and give the chat its keyboard focus back.
@@ -122,6 +123,7 @@ fn leave(app: &Rc<App>, page: i32) {
 
 /// The mouse back button on the main window: close the page's top-most dialog, else leave it.
 /// Ignored while it is the push-to-talk button or a hotkey is being recorded.
+#[cfg(not(target_os = "android"))]
 pub fn mouse_back(app: &Rc<App>) {
     let page = app.store().get_page();
     if page == NONE
@@ -144,5 +146,5 @@ pub fn mouse_back(app: &Rc<App>) {
 /// Focus a detached view's window.
 pub fn focus<W: ComponentHandle>(window: &W) {
     let _ = window.show();
-    window.window().with_winit_window(|w| w.focus_window());
+    crate::window::focus_native(window.window());
 }

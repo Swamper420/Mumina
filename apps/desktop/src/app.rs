@@ -168,6 +168,8 @@ pub fn install(app: &Rc<App>) {
         .set_messages(slint::ModelRc::from(Rc::clone(&app.chat_rows)));
     crate::sound::wire(app, &app.ui.global::<crate::UiSound>());
     crate::window::install(app);
+    #[cfg(target_os = "android")]
+    crate::android::attach(app);
     crate::intents::install(app);
     crate::share::install(app);
     crate::chat::install(app);

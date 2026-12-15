@@ -62,6 +62,8 @@ component NavRow inherits Rectangle {
 }
 
 component NavPane inherits Rectangle {
+    // Phone layout: picking a category or folder goes back to the files.
+    in property <bool> closable;
     background: Theme.glass-sidebar;
     border-width: 1px;
     border-color: Theme.border-dark;
@@ -81,6 +83,7 @@ component NavPane inherits Rectangle {
                     clicked => {
                         FilesState.category = c.id;
                         FilesState.filters-changed();
+                        if root.closable { FilesState.nav-open = false; }
                     }
                 }
             }
@@ -98,6 +101,7 @@ component NavPane inherits Rectangle {
                     clicked => {
                         FilesState.folder = f.id;
                         FilesState.filters-changed();
+                        if root.closable { FilesState.nav-open = false; }
                     }
                 }
             }
@@ -154,6 +158,11 @@ component NavPane inherits Rectangle {
                         FilesState.filters-changed();
                     }
                 }
+                if root.closable: AeroButton {
+                    primary: true;
+                    text: "Show files";
+                    clicked => { FilesState.nav-open = false; }
+                }
             }
         }
     }
@@ -161,6 +170,7 @@ component NavPane inherits Rectangle {
 
 component Toolbar inherits Rectangle {
     out property <bool> searching: search.has-focus;
+    in property <bool> narrow;
     height: 34px;
     background: Theme.toolbar;
     border-width: 1px;
@@ -175,13 +185,19 @@ component Toolbar inherits Rectangle {
         padding-left: 8px;
         padding-right: 8px;
         spacing: 6px;
-        AeroButton {
+        if root.narrow: AeroButton {
+            icon: @image-url("icons/folder.svg");
+            active: FilesState.nav-open;
+            tip: "Categories, folders and filters";
+            clicked => { FilesState.nav-open = !FilesState.nav-open; }
+        }
+        if !root.narrow: AeroButton {
             text: "←";
             tip: "Back (Alt+Left)";
             enabled: FilesState.can-back;
             clicked => { FilesState.history(-1); }
         }
-        AeroButton {
+        if !root.narrow: AeroButton {
             text: "→";
             tip: "Forward (Alt+Right)";
             enabled: FilesState.can-forward;
@@ -190,7 +206,7 @@ component Toolbar inherits Rectangle {
         AeroButton {
             primary: true;
             icon: @image-url("icons/upload.svg");
-            text: "Upload...";
+            text: root.narrow ? "" : "Upload...";
             enabled: FilesState.status == 1 && FilesState.upload-target != "";
             tip: "Add files to the library" + (FilesState.upload-target != "" ? " (into #" + FilesState.upload-target + ")" : "") + ". You can also drop files on this window.";
             clicked => {
@@ -198,7 +214,7 @@ component Toolbar inherits Rectangle {
             }
         }
         search := AeroLineEdit {
-            placeholder: "Search files (Ctrl+F)";
+            placeholder: Theme.touch ? "Search files" : "Search files (Ctrl+F)";
             tip: "Try ext:mp4 from:Alice size:>100MB #Music\nUse after:2026-01-01 before:2026-02-01 for a date range";
             text <=> FilesState.query;
             edited => {
@@ -215,7 +231,7 @@ component Toolbar inherits Rectangle {
                 FilesState.filters-changed();
             }
         }
-        AeroComboBox {
+        if !root.narrow: AeroComboBox {
             width: 150px;
             horizontal-stretch: 0;
             model: FilesState.sort-options;
@@ -225,7 +241,7 @@ component Toolbar inherits Rectangle {
                 FilesState.filters-changed();
             }
         }
-        AeroButton {
+        if !root.narrow: AeroButton {
             icon: @image-url("icons/grid.svg");
             active: FilesState.view-mode == 0;
             tip: "Thumbnails";
@@ -233,7 +249,7 @@ component Toolbar inherits Rectangle {
                 FilesState.view-mode = 0; FilesState.preferences();
             }
         }
-        AeroButton {
+        if !root.narrow: AeroButton {
             icon: @image-url("icons/list.svg");
             active: FilesState.view-mode == 1;
             tip: "Details list";
@@ -241,7 +257,7 @@ component Toolbar inherits Rectangle {
                 FilesState.view-mode = 1; FilesState.preferences();
             }
         }
-        AeroButton {
+        if !root.narrow: AeroButton {
             icon: @image-url("icons/telemetry.svg");
             text: FilesState.limits-label;
             active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
@@ -250,7 +266,7 @@ component Toolbar inherits Rectangle {
                 FilesState.limits-open = true;
             }
         }
-        AeroButton {
+        if !root.narrow: AeroButton {
             icon: @image-url("icons/refresh.svg");
             tip: "Reload the list";
             enabled: FilesState.status != 4;
@@ -267,6 +283,8 @@ component Toolbar inherits Rectangle {
 
 export component FilesView inherits Rectangle {
     in property <bool> embedded;
+    // Phone layout: one pane at a time (files, filters or one file's details).
+    property <bool> narrow: Theme.touch && root.width < 720px;
 
     property <int> focus-request: FilesState.focus-request;
     changed focus-request => { keys.focus(); }
@@ -373,7 +391,9 @@ export component FilesView inherits Rectangle {
                     FilesState.detach();
                 }
             }
-            toolbar := Toolbar { }
+            toolbar := Toolbar {
+                narrow: root.narrow;
+            }
             if FilesState.error != "": Banner {
                 text: FilesState.error;
                 tone: Theme.text-danger;
@@ -388,12 +408,48 @@ export component FilesView inherits Rectangle {
                     FilesState.notice = "";
                 }
             }
+            // Phones: sort, view and limits move into the nav pane's place.
+            if root.narrow && FilesState.nav-open: Rectangle {
+                height: 34px;
+                background: Theme.toolbar;
+                HorizontalLayout {
+                    padding: 5px;
+                    spacing: 6px;
+                    AeroComboBox {
+                        horizontal-stretch: 1;
+                        model: FilesState.sort-options;
+                        current-index <=> FilesState.sort-index;
+                        selected => { FilesState.filters-changed(); }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/grid.svg");
+                        active: FilesState.view-mode == 0;
+                        clicked => { FilesState.view-mode = 0; FilesState.preferences(); }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/list.svg");
+                        active: FilesState.view-mode == 1;
+                        clicked => { FilesState.view-mode = 1; FilesState.preferences(); }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/telemetry.svg");
+                        active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
+                        clicked => { FilesState.limits-open = true; }
+                    }
+                    AeroButton {
+                        icon: @image-url("icons/refresh.svg");
+                        enabled: FilesState.status != 4;
+                        clicked => { FilesState.refresh(); }
+                    }
+                }
+            }
             HorizontalLayout {
                 vertical-stretch: 1;
-                NavPane {
-                    width: 174px;
+                if !root.narrow || FilesState.nav-open: NavPane {
+                    width: root.narrow ? root.width : 174px;
+                    closable: root.narrow;
                 }
-                Rectangle {
+                if !(root.narrow && (FilesState.nav-open || FilesState.selection-count == 1)): Rectangle {
                     horizontal-stretch: 1;
                     background: Theme.glass-chat;
                     border-width: 1px;
@@ -416,14 +472,34 @@ export component FilesView inherits Rectangle {
                     if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 0: FileGrid { }
                     if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 1: FileList { }
                 }
-                if FilesState.selection-count == 1: Grip {
+                if FilesState.selection-count == 1 && !root.narrow: Grip {
                     value <=> FilesState.details-width;
                     low: 210;
                     high: 480;
                     reverse: true;
                 }
-                if FilesState.selection-count == 1: DetailsPane {
+                if FilesState.selection-count == 1 && !root.narrow: DetailsPane {
                     width: min(root.width * 0.38, FilesState.details-width * 1px);
+                }
+                // Phones: the selected file's details take the list's place; Back returns.
+                if FilesState.selection-count == 1 && root.narrow && !FilesState.nav-open: VerticalLayout {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 34px;
+                        background: Theme.toolbar;
+                        HorizontalLayout {
+                            padding: 5px;
+                            AeroButton {
+                                icon: @image-url("icons/arrow-left.svg");
+                                text: "All files";
+                                clicked => { FilesState.select(""); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    DetailsPane {
+                        vertical-stretch: 1;
+                    }
                 }
             }
             if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { }
@@ -448,7 +524,7 @@ export component FilesView inherits Rectangle {
                     AeroButton {
                         compact: true;
                         icon: @image-url("icons/download.svg");
-                        text: "Download selected";
+                        text: root.narrow ? "" : "Download selected";
                         tip: "Download all selected files";
                         clicked => { FilesState.save-selection(); }
                     }
@@ -456,7 +532,7 @@ export component FilesView inherits Rectangle {
                         compact: true;
                         danger: true;
                         icon: @image-url("icons/trash.svg");
-                        text: "Remove selected";
+                        text: root.narrow ? "" : "Remove selected";
                         tip: "Remove selected files from the library";
                         enabled: FilesState.removable;
                         clicked => { FilesState.remove-ask(); }
