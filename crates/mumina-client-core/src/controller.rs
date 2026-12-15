@@ -820,8 +820,16 @@ impl ClientController {
         self.state.read().await.engine.settings().clone()
     }
 
+    /// The audio devices found by the last [`Self::refresh_devices`] (or at startup).
+    pub async fn devices(&self) -> AudioDeviceInventory {
+        self.state.read().await.devices.clone()
+    }
+
     pub async fn refresh_devices(&self) -> AudioDeviceInventory {
-        let devices = list_audio_devices();
+        // Device enumeration talks to the OS audio stack and can take a while.
+        let devices = tokio::task::spawn_blocking(list_audio_devices)
+            .await
+            .unwrap_or_default();
         let mut guard = self.state.write().await;
         guard.devices = devices.clone();
         let snap = guard.build_snapshot().await;

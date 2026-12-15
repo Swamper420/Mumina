@@ -190,6 +190,9 @@ export component DrawView inherits Rectangle {
     // Phone layout: players and chat share one panel under the board.
     property <bool> narrow: Theme.touch && root.width < 720px;
     property <int> side-tab: 0;
+    // The drawing tools take the space beside the player list and chat (190px + 270px).
+    property <length> board-width: root.narrow ? root.width : root.width - 460px;
+    property <int> toolbar-mode: root.board-width >= 870px ? 0 : root.board-width >= 670px ? 1 : 2;
 
     // 1-9 for a single digit key, else 0.
     pure function digit(t: string) -> int {
@@ -320,7 +323,7 @@ export component DrawView inherits Rectangle {
                         if DrawState.phase == -1: NoGamePanel { }
                     }
                     if DrawState.is-drawer && DrawState.phase == 2: DrawToolbar {
-                        narrow: root.narrow;
+                        mode: root.toolbar-mode;
                         vertical-stretch: 0;
                     }
                     if DrawState.phase >= 0 && root.narrow: VerticalLayout {

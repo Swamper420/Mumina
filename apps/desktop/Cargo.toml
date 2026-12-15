@@ -46,6 +46,9 @@ slint = { workspace = true, features = ["backend-winit", "unstable-winit-030"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 slint = { workspace = true, features = ["backend-android-activity-06"] }
+# Fling momentum with Android animations off (src/android/motion.rs). Internal Slint API:
+# keep this pinned to the exact `slint` version.
+i-slint-core = { version = "=1.19.1", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native desktop notifications over org.freedesktop.Notifications (already in tree via mumina-video).

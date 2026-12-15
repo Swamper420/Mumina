@@ -115,10 +115,14 @@ pub enum SoundCue {
     DrawGameStarted = 34,
     /// Five seconds remain in a drawing turn.
     DrawTimeCritical = 35,
+    /// Someone guessed the word in Draw & Guess.
+    DrawCorrect = 36,
+    /// Guesser's guess was close in Draw & Guess.
+    DrawClose = 37,
 }
 
 impl SoundCue {
-    pub const COUNT: usize = 36;
+    pub const COUNT: usize = 38;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::JoinChannel,
@@ -157,6 +161,8 @@ impl SoundCue {
         Self::WatchPartyStart,
         Self::DrawGameStarted,
         Self::DrawTimeCritical,
+        Self::DrawCorrect,
+        Self::DrawClose,
     ];
 }
 

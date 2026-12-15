@@ -61,6 +61,8 @@ impl SoundCue {
             Self::WatchPartyStart => "watch_party_start",
             Self::DrawGameStarted => "draw_game_started",
             Self::DrawTimeCritical => "draw_time_critical",
+            Self::DrawCorrect => "draw_correct",
+            Self::DrawClose => "draw_close",
         }
     }
 
@@ -104,6 +106,8 @@ impl SoundCue {
             Self::WatchPartyStart => embed_one!("watch_party_start"),
             Self::DrawGameStarted => embed_one!("draw_game_started"),
             Self::DrawTimeCritical => embed_two!("draw_time_critical"),
+            Self::DrawCorrect => embed_one!("draw_correct"),
+            Self::DrawClose => embed_one!("draw_close"),
         }
     }
 
@@ -145,6 +149,8 @@ impl SoundCue {
             Self::WatchPartyStart => embed_one!("dial_up/watch_party_start"),
             Self::DrawGameStarted => embed_one!("dial_up/draw_game_started"),
             Self::DrawTimeCritical => embed_two!("dial_up/draw_time_critical"),
+            Self::DrawCorrect => embed_one!("dial_up/draw_correct"),
+            Self::DrawClose => embed_one!("dial_up/draw_close"),
         }
     }
 }

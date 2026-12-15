@@ -609,6 +609,9 @@ impl OnePoleHpf {
 
 fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
+    // Android routes audio itself; see `list_audio_devices`. A device saved by an older
+    // version would only cost the slow probe and could pick the wrong device.
+    let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
     if let Some(id) = requested_id
         && let Ok(mut devs) = host.input_devices()
         && let Some(found) = devs.find(|d| d.name().ok().as_deref() == Some(id))
@@ -621,6 +624,7 @@ fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, Audio
 
 pub(crate) fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
+    let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
     if let Some(id) = requested_id
         && let Ok(mut devs) = host.output_devices()
         && let Some(found) = devs.find(|d| d.name().ok().as_deref() == Some(id))

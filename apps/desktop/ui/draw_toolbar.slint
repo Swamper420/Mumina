@@ -241,8 +241,9 @@ component Palette inherits HorizontalLayout {
 }
 
 export component DrawToolbar inherits Rectangle {
-    // Phones: four short rows instead of two long ones.
-    in property <bool> narrow;
+    // 0: two long rows. 1: two shorter rows (about 650px). 2: four short rows for phones.
+    in property <int> mode;
+    property <bool> narrow: root.mode == 2;
     property <bool> selecting: DrawState.has-selection || DrawState.floating;
     background: Theme.toolbar;
     border-width: 1px;
@@ -252,13 +253,17 @@ export component DrawToolbar inherits Rectangle {
         height: 1px;
         background: Theme.inner-highlight;
     }
-    if !root.narrow: VerticalLayout {
+    // One unconditional layout so the toolbar takes its height from the rows. Rows inside
+    // `if` blocks directly under the Rectangle would not size it, and the panel below
+    // would cover them.
+    VerticalLayout {
         padding-top: 6px;
-        padding-bottom: 8px;
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-bottom: root.narrow ? 6px : 8px;
+        padding-left: root.narrow ? 6px : 10px;
+        padding-right: root.narrow ? 6px : 10px;
         spacing: 5px;
-        HorizontalLayout {
+        alignment: start;
+        if root.mode == 0: HorizontalLayout {
             spacing: 14px;
             Tools { }
             if root.selecting: SelectionTools { }
@@ -269,7 +274,7 @@ export component DrawToolbar inherits Rectangle {
                 horizontal-stretch: 1;
             }
         }
-        HorizontalLayout {
+        if root.mode == 0: HorizontalLayout {
             spacing: 10px;
             height: 38px;
             Palette { }
@@ -287,13 +292,37 @@ export component DrawToolbar inherits Rectangle {
             }
             EditButtons { }
         }
-    }
-    if root.narrow: VerticalLayout {
-        padding: 6px;
-        spacing: 5px;
-        alignment: start;
-        Tools { }
-        HorizontalLayout {
+        if root.mode == 1: HorizontalLayout {
+            spacing: 14px;
+            Tools { }
+            if root.selecting: SelectionTools { }
+            if !root.selecting: SizeButtons { }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            EditButtons { }
+        }
+        if root.mode == 1: HorizontalLayout {
+            spacing: 14px;
+            height: 38px;
+            Palette { }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if DrawState.fullness > 0.85: Text {
+                text: DrawState.fullness >= 1 ? "Canvas full" : round(DrawState.fullness * 100) + "% full";
+                color: Theme.led-warn;
+                font-weight: 700;
+                vertical-alignment: center;
+                TipArea {
+                    tip: "The canvas holds a limited number of points per turn.";
+                }
+            }
+            if !root.selecting: SizeSlider { }
+            Smoothing { }
+        }
+        if root.narrow: Tools { }
+        if root.narrow: HorizontalLayout {
             spacing: 10px;
             if root.selecting: SelectionTools { }
             if !root.selecting: SizeButtons { }
@@ -302,14 +331,14 @@ export component DrawToolbar inherits Rectangle {
             }
             EditButtons { }
         }
-        HorizontalLayout {
+        if root.narrow: HorizontalLayout {
             height: 38px;
             Palette { }
             Rectangle {
                 horizontal-stretch: 1;
             }
         }
-        HorizontalLayout {
+        if root.narrow: HorizontalLayout {
             spacing: 10px;
             if !root.selecting: SizeSlider { }
             Rectangle {
@@ -317,7 +346,7 @@ export component DrawToolbar inherits Rectangle {
             }
             Smoothing { }
         }
-        if DrawState.fullness > 0.85: Text {
+        if root.narrow && DrawState.fullness > 0.85: Text {
             text: DrawState.fullness >= 1 ? "Canvas full" : "Canvas " + round(DrawState.fullness * 100) + "% full";
             color: Theme.led-warn;
             font-weight: 700;

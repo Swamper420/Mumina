@@ -405,3 +405,54 @@ fn camera_and_application_sound_selection() {
     ui.invoke_handle_back();
     assert!(!dialog.get_open());
 }
+
+#[test]
+fn draw_tools_stay_reachable() {
+    use mumina_desktop_ui::{DrawChatRow, DrawState};
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    let store = ui.global::<Store>();
+    store.set_connected(true);
+    store.set_ready(true);
+    store.set_page(3);
+    let draw = ui.global::<DrawState>();
+    draw.set_phase(2);
+    draw.set_is_drawer(true);
+    let palette: Vec<slint::Color> = (0..26u8)
+        .map(|i| slint::Color::from_rgb_u8(i * 9, 255 - i * 9, 128))
+        .collect();
+    draw.set_palette(Rc::new(VecModel::from(palette.clone())).into());
+    let chat: Vec<DrawChatRow> = (0..12)
+        .map(|i| DrawChatRow {
+            kind: 1,
+            nickname: "Guesser".into(),
+            text: format!("guess {i}").into(),
+        })
+        .collect();
+    draw.set_chat(Rc::new(VecModel::from(chat)).into());
+    ui.show().unwrap();
+    let tap = |x, y| {
+        for _ in 0..2 {
+            platform::update_timers_and_animations();
+            window.take_snapshot().unwrap();
+        }
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        platform::update_timers_and_animations();
+    };
+    // Phone: the colours sit above the chat panel, not under it.
+    ui.global::<Theme>().set_touch(true);
+    window.set_size(PhysicalSize::new(390, 800));
+    tap(65., 451.);
+    assert_eq!(draw.get_color(), palette[0]);
+    tap(65., 471.);
+    assert_eq!(draw.get_color(), palette[13]);
+    // Default desktop window: the shorter two-row toolbar.
+    ui.global::<Theme>().set_touch(false);
+    window.set_size(PhysicalSize::new(1180, 780));
+    tap(258., 742.);
+    assert_eq!(draw.get_color(), palette[0]);
+}

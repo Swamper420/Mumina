@@ -40,3 +40,4 @@ Thumbs.db
 # Desktop packaging output (AppImage / NSIS installer, see apps/desktop/packaging/)
 /dist/
 *.AppImage
+__pycache__/

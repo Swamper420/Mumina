@@ -81,7 +81,12 @@ Ship the same Slint client as an Android app.
   phones watch and hear shares. They can publish a camera feed on the same video track.
   The picker lists Camera2 devices offering YUV preview and physical lenses exposed by
   logical cameras. Each selection uses its device ID and optional physical ID. Camera2
-  delivers frames to an ImageReader, which packs NV21 for the video capture worker.
+  delivers frames to an ImageReader, which packs NV21 for the video capture worker. The
+  worker rotates every frame for the current display rotation, so a share stays upright when
+  the phone turns. Where `CameraManager.getConcurrentCameraIds()` (Android 11+) reports a rear
+  and a front camera that can stream together, the picker also offers *Rear + front cameras*:
+  both feeds are composited into one picture, stacked while the phone is upright and side by
+  side when it is turned, so viewers and the server see an ordinary camera share.
   Camera permission is requested on demand. The activity releases the camera on pause
   and returning to the app requires an explicit restart. Global push-to-talk hotkeys do not exist on Android; the
   on-screen button covers push-to-talk.
@@ -91,5 +96,9 @@ Ship the same Slint client as an Android app.
   `ANDROID_KEYSTORE_PASSWORD`). Otherwise a locally signed APK is attached to the release by hand,
   and phones update by installing it (no `android-aarch64` entry in `latest.json`). Losing the
   keystore means users must uninstall to upgrade.
+- Settings offers no audio device choice on Android (only *System Default*): Android routes
+  voice to the headset, Bluetooth or speaker itself, cpal's Oboe host names every built-in
+  device after the phone model, and probing devices through it made one JNI call per sample
+  rate, channel count and format of every device.
 - H.264 decoding on phones is FFmpeg's software decoder (no MediaCodec yet), fine for typical
   1080p shares on current arm64 phones.

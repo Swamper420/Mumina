@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use mumina_protocol::{DrawGameEvent, DrawGameRequest, DrawWordListRequest, DrawWordListResponse};
+use mumina_protocol::{
+    DrawChatKind, DrawGameEvent, DrawGameRequest, DrawWordListRequest, DrawWordListResponse,
+};
 use tokio::sync::{RwLock, broadcast};
 
 use super::{ClientController, ControllerEvent, ControllerState};
@@ -75,6 +77,15 @@ pub(super) async fn on_draw_game_event(
                 && !guard.self_deafened
             {
                 guard.play_cue(cue);
+            }
+        }
+        DrawGameEvent::Chat(entry) => {
+            if !guard.self_deafened {
+                match entry.kind {
+                    DrawChatKind::Correct => guard.play_cue(mumina_audio::SoundCue::DrawCorrect),
+                    DrawChatKind::Close => guard.play_cue(mumina_audio::SoundCue::DrawClose),
+                    _ => {}
+                }
             }
         }
         DrawGameEvent::Closed { game_id, .. } => {

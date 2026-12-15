@@ -23,14 +23,19 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 // Camera2 capture is foreground-only. JNI start/poll run on Rust workers, Camera2 callbacks
-// on a dedicated looper. A stale callback can only close its own device, never another feed.
+// on a dedicated looper per feed. A stale callback can only close its own device, never another
+// feed. "dual" streams a front and a rear camera at once where Android reports that the pair can
+// run concurrently; Rust composites the two feeds into one picture.
 final class CameraPreview {
+    static final String DUAL = "dual";
     private final Context context;
     private boolean foreground;
-    private Feed feed;
+    // One feed, or rear then front for "dual". Empty while stopped.
+    private Feed[] feeds = new Feed[0];
     private boolean owned;
     private static final byte[] EMPTY = new byte[0];
 
@@ -114,56 +119,110 @@ final class CameraPreview {
         return result;
     }
 
+    // The rear and front cameras of the first set Android can stream concurrently (API 30+).
+    private Lens[] dualPair(Map<String,Lens> lenses) {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        Set<Set<String>> sets;
+        try {
+            sets = context.getSystemService(CameraManager.class).getConcurrentCameraIds();
+        } catch (CameraAccessException | RuntimeException e) {
+            return null;
+        }
+        for (Set<String> ids : sets) {
+            Lens rear = null, front = null;
+            for (String id : ids) {
+                Lens lens = lenses.get(Uri.encode(id));
+                if (lens == null) continue;
+                if (lens.front && front == null) front = lens;
+                else if (!lens.front && rear == null) rear = lens;
+            }
+            if (rear != null && front != null) return new Lens[]{rear, front};
+        }
+        return null;
+    }
+
     String names() {
         StringBuilder text = new StringBuilder();
-        for (Lens lens : lenses().values())
+        Map<String,Lens> lenses = lenses();
+        for (Lens lens : lenses.values())
             text.append(lens.key()).append('\t').append(lens.label).append('\n');
+        if (dualPair(lenses) != null)
+            text.append(DUAL).append('\t').append("Rear + front cameras").append('\n');
         return text.toString();
     }
 
     synchronized void foreground(boolean active) {
         foreground = active;
-        if (!active && feed != null) feed.close();
+        if (!active) for (Feed feed : feeds) feed.close();
     }
 
-    synchronized String start(String id, int displayDegrees) {
+    private boolean live(Feed[] started) {
+        if (feeds != started) return false;
+        for (Feed feed : started) if (!feed.open) return false;
+        return true;
+    }
+
+    // Replies "width height sensorDegrees front" per feed, or an error message.
+    synchronized String start(String id) {
         if (!foreground) return "Return to Mumina to start the camera.";
-        if (owned || feed != null) return "The previous camera is still closing. Try again.";
-        Lens lens = lenses().get(id);
-        if (lens == null) return "Camera no longer available. Tap Refresh.";
-        Feed next = new Feed(lens);
-        feed = next;
+        if (owned || feeds.length > 0) return "The previous camera is still closing. Try again.";
+        Map<String,Lens> lenses = lenses();
+        Lens[] chosen = DUAL.equals(id) ? dualPair(lenses) : new Lens[]{lenses.get(id)};
+        if (chosen == null || chosen[0] == null) return "Camera no longer available. Tap Refresh.";
+        Feed[] next = new Feed[chosen.length];
+        for (int i = 0; i < chosen.length; i++) next[i] = new Feed(chosen[i]);
+        feeds = next;
         try {
-            next.open();
+            for (Feed feed : next) feed.start();
             long deadline = SystemClock.elapsedRealtime() + 6000;
-            while (feed == next && next.latest == null) {
+            while (live(next) && !ready(next)) {
                 long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0) break;
                 wait(remaining);
             }
-            if (feed == next && next.latest != null) {
-                int angle = (lens.orientation + (lens.front ? displayDegrees : -displayDegrees) + 360) % 360;
+            if (live(next) && ready(next)) {
                 owned = true;
-                return lens.size.getWidth() + " " + lens.size.getHeight() + " " + angle;
+                StringBuilder reply = new StringBuilder();
+                for (Lens lens : chosen)
+                    reply.append(lens.size.getWidth()).append(' ').append(lens.size.getHeight()).append(' ')
+                            .append(lens.orientation).append(' ').append(lens.front ? 1 : 0).append(' ');
+                return reply.toString().trim();
             }
         } catch (CameraAccessException | RuntimeException | InterruptedException ignored) {
             // Report the same actionable failure for a busy camera and an unsupported lens.
         }
-        if (feed == next) next.close();
-        return "Cannot start this camera. Check camera access, close other camera apps or try another lens.";
+        if (feeds == next) for (Feed feed : next) feed.close();
+        return chosen.length > 1
+                ? "Cannot start both cameras. Close other camera apps or share one camera."
+                : "Cannot start this camera. Check camera access, close other camera apps or try another lens.";
     }
 
-    synchronized byte[] poll(int timeout) throws InterruptedException {
-        if (feed != null && feed.latest == null) wait(timeout);
-        if (feed == null) return null;
-        byte[] frame = feed.latest;
-        feed.latest = null;
+    private static boolean ready(Feed[] started) {
+        for (Feed feed : started) if (feed.latest == null) return false;
+        return true;
+    }
+
+    // The newest frame of one feed. Waits up to `timeout` ms for one; empty on timeout, null once closed.
+    synchronized byte[] poll(int slot, int timeout) throws InterruptedException {
+        Feed[] started = feeds;
+        if (slot < 0 || slot >= started.length) return null;
+        if (timeout > 0 && live(started) && started[slot].latest == null) wait(timeout);
+        if (!live(started)) return null;
+        byte[] frame = started[slot].latest;
+        started[slot].latest = null;
         return frame == null ? EMPTY : frame;
     }
 
     synchronized void stop() {
-        if (feed != null) feed.close();
+        for (Feed feed : feeds) feed.close();
         owned = false;
+    }
+
+    // Drops a closed set of feeds once none of them is still open.
+    private void release(Feed[] closed) {
+        if (feeds != closed) return;
+        for (Feed feed : closed) if (feed.open) return;
+        feeds = new Feed[0];
     }
 
     private final class Feed extends CameraDevice.StateCallback {
@@ -173,10 +232,18 @@ final class CameraPreview {
         ImageReader reader;
         CameraDevice device;
         byte[] latest;
+        boolean open = true;
 
         Feed(Lens lens) { this.lens = lens; }
 
-        void open() throws CameraAccessException {
+        // Whether this feed still belongs to the running capture.
+        boolean current() {
+            if (!open) return false;
+            for (Feed feed : feeds) if (feed == this) return true;
+            return false;
+        }
+
+        void start() throws CameraAccessException {
             thread.start();
             handler = new Handler(thread.getLooper());
             reader = ImageReader.newInstance(lens.size.getWidth(), lens.size.getHeight(),
@@ -187,7 +254,7 @@ final class CameraPreview {
 
         @Override public void onOpened(CameraDevice camera) {
             synchronized (CameraPreview.this) {
-                if (feed != this) { camera.close(); return; }
+                if (!current()) { camera.close(); return; }
                 device = camera;
                 try {
                     OutputConfiguration output = new OutputConfiguration(reader.getSurface());
@@ -208,7 +275,7 @@ final class CameraPreview {
 
         void begin(CameraCaptureSession session) {
             synchronized (CameraPreview.this) {
-                if (feed != this) { session.close(); return; }
+                if (!current()) { session.close(); return; }
                 try {
                     CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                     request.addTarget(reader.getSurface());
@@ -219,7 +286,7 @@ final class CameraPreview {
 
         @Override public void onDisconnected(CameraDevice camera) {
             synchronized (CameraPreview.this) {
-                if (feed == this) { device = camera; close(); }
+                if (current()) { device = camera; close(); }
                 else camera.close();
             }
         }
@@ -228,7 +295,7 @@ final class CameraPreview {
 
         void receive(ImageReader source) {
             synchronized (CameraPreview.this) {
-                if (feed != this) return;
+                if (!current()) return;
                 try (Image image = source.acquireLatestImage()) {
                     if (image == null) return;
                     latest = nv21(image);
@@ -237,11 +304,16 @@ final class CameraPreview {
             }
         }
 
+        // Closing one feed of a pair ends the whole capture: Rust sees null from poll.
         void close() {
-            feed = null;
+            if (!open) return;
+            open = false;
+            Feed[] owner = feeds;
             if (device != null) device.close();
             if (reader != null) reader.close();
             thread.quitSafely();
+            for (Feed other : owner) if (other != this) other.close();
+            release(owner);
             CameraPreview.this.notifyAll();
         }
     }

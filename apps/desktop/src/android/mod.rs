@@ -8,6 +8,7 @@
 
 mod camera;
 mod jvm;
+mod motion;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use std::sync::Mutex;
 
 use jni::objects::JValue;
 use mumina_client_core::ClientSnapshot;
+use slint::ComponentHandle;
 use slint::android::AndroidApp;
 
 use crate::app::App;
@@ -98,6 +100,7 @@ pub fn resource_dirs() -> Vec<PathBuf> {
 /// Remember the app for activity callbacks (focus changes) and start following the voice state.
 pub fn attach(app: &Rc<App>) {
     APP.with(|a| *a.borrow_mut() = Rc::downgrade(app));
+    motion::keep_flinging(app.ui.window());
     app.store().set_focused(true);
     if let Err(e) = jvm::call_void("nativeReady", "()V", &[]) {
         tracing::warn!("cannot receive links and shared files: {e}");

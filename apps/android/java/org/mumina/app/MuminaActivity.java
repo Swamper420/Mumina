@@ -58,10 +58,14 @@ public class MuminaActivity extends NativeActivity {
             runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.CAMERA}, 4103));
             return "Allow camera access, then tap Start Camera again. You can also allow it in Android Settings.";
         }
-        return preview.start(id, getWindowManager().getDefaultDisplay().getRotation() * 90);
+        return preview.start(id);
     }
 
-    public byte[] cameraFrame(int timeout) throws InterruptedException { return preview.poll(timeout); }
+    /** Clockwise display rotation in degrees, read per frame so shares follow the phone. */
+    public int cameraRotation() { return getWindowManager().getDefaultDisplay().getRotation() * 90; }
+    public byte[] cameraFrame(int slot, int timeout) throws InterruptedException {
+        return preview.poll(slot, timeout);
+    }
     public void stopCamera() { preview.stop(); }
 
     private static final int REQUEST_PICK = 4101;

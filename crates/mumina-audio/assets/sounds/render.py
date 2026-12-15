@@ -153,6 +153,10 @@ def main():
            *chord([45, 52], 54, 286, .42))
     render("draw_end", *chord([45, 52, 57], 0, 353, .56),
            strike(99, 147, .82, 212), *chord([38, 45, 54], 146, 545, .64))
+    render("draw_correct", strike(156, ms=110), *chord([52, 59, 64, 68], 14, 420, .72, 14, 24),
+           peak=.34)
+    render("draw_close", brush(0, 140, .11), strike(148, 22, .65, 130),
+           *chord([50, 57, 62], 24, 310, .54, 16, 18), peak=.28)
     for i, shift in enumerate([0, 11]):
         render(f"draw_time_low_{i}", strike(166 + shift, ms=109),
                strike(123 + shift, 164, .87, 127), peak=.29)

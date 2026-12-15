@@ -17,7 +17,6 @@ pub mod pipeline;
 pub mod resampler;
 pub mod share_audio;
 
-use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -323,8 +322,24 @@ pub struct AudioDeviceInventory {
 
 /// Enumerate available audio input and output devices via `cpal`.
 /// Gracefully returns empty lists in headless environments without an audio daemon.
+///
+/// Android lists nothing, so only "System Default" is offered: Android routes audio to the
+/// headset, Bluetooth or speaker itself. cpal's Oboe host names every built-in device after
+/// the phone model, so they could not be told apart, and it decides whether a device is an
+/// input or an output by asking `getMinBufferSize` over JNI for every sample rate, channel
+/// count and format of every device, which took seconds and held up Settings.
 #[must_use]
+#[cfg(target_os = "android")]
 pub fn list_audio_devices() -> AudioDeviceInventory {
+    AudioDeviceInventory::default()
+}
+
+/// Enumerate available audio input and output devices via `cpal`.
+/// Gracefully returns empty lists in headless environments without an audio daemon.
+#[must_use]
+#[cfg(not(target_os = "android"))]
+pub fn list_audio_devices() -> AudioDeviceInventory {
+    use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     let default_in = host.default_input_device().and_then(|d| d.name().ok());
     let default_out = host.default_output_device().and_then(|d| d.name().ok());

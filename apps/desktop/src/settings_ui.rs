@@ -240,11 +240,12 @@ fn open(app: &Rc<App>, tab: &str) {
         DPDFNET_MODELS.iter().map(|(_, l)| (*l).to_string()),
     ));
     ss.set_codec_status("Probing FFmpeg encoders...".into());
+    // Open with the devices already known, then refresh them: enumeration can be slow.
     let ctrl = app.ctrl();
     app.spawn(
         async move {
             let settings = ctrl.settings().await;
-            let devices = ctrl.refresh_devices().await;
+            let devices = ctrl.devices().await;
             let log_dir = ctrl.log_dir_path().await;
             (settings, devices, log_dir)
         },
@@ -256,6 +257,15 @@ fn open(app: &Rc<App>, tab: &str) {
             app.st.borrow_mut().settings.save = autosave::AutoSave::new(draft.clone());
             ss.set_draft(draft);
             ss.set_open(true);
+            let ctrl = app.ctrl();
+            app.spawn(
+                async move { ctrl.refresh_devices().await },
+                |app, devices| {
+                    if app.ui.global::<SettingsState>().get_open() {
+                        set_devices(app, devices);
+                    }
+                },
+            );
         },
     );
     let ctrl = app.ctrl();
