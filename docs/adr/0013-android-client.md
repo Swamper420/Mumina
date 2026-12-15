@@ -46,20 +46,26 @@ Ship the same Slint client as an Android app.
   Draw & Guess pictures go to the public `Download/Mumina` and `Pictures/Mumina` folders through
   `user-dirs.dirs`.
 - **Touch layout.** A `Theme.touch` flag (Android, or `MUMINA_TOUCH_UI=1` on the desktop for
-  previewing) removes the window chrome and hover tooltips, pads the window by the safe-area
-  and on-screen keyboard insets, turns a half-second press on any `TipArea` into a right-click
-  (context menus), adds a *Hold to talk* button for push-to-talk and Join/Mute buttons in the chat
-  header, and keeps a tapped message's actions visible. Below 720 logical px wide the main window
-  shows one pane at a time (`Store.mobile-pane`: channels & voice, or chat); the title bar's back
-  arrow and the Back key go back, and Back with nothing left to close sends the app to the
-  background without disconnecting. Music, Files and Draw & Guess open as in-window pages (they
-  cannot be detached: one activity, one window).
+  previewing) removes the window chrome and hover tooltips, enables interactive `Flickable` touch
+  scrolling with overlay scroll indicators (disabling drag-selection on chat text so drags scroll),
+  scales typography and controls modestly (~30–36 px targets), pads the window by the safe-area and
+  on-screen keyboard insets, stacks `FieldRow` and `NumberRow` vertically, turns a half-second press
+  on any `TipArea` into a right-click (context menus) while single-tapping peers opens peer options
+  directly, adds a *Hold to talk* button for push-to-talk, tap-to-toggle screen-share controls, and
+  an inline action row beneath tapped chat messages. Below 720 logical px wide the main window uses
+  a single unified top bar, shows `WelcomeCard` with one-tap saved servers when disconnected, and
+  shows one pane at a time (`Store.mobile-pane`: channels & voice, or chat with a persistent compact
+  voice control strip); the top bar's back arrow and the Back key go back, and Back with nothing
+  left to close sends the app to the background without disconnecting. Music, Files and Draw & Guess
+  open as full safe-area in-window pages (they cannot be detached: one activity, one window).
 - **TLS roots.** `reqwest` would use `rustls-platform-verifier`, which needs Java glue on
   Android. The updater and model downloads instead trust the system CA store
   (`/apex/com.android.conscrypt/cacerts`, else `/system/etc/security/cacerts`).
 - **Native libraries.** ONNX Runtime comes from the official `onnxruntime-android` AAR (same
-  version as desktop, SHA-256 pinned) and the default DPDFNet weights ship as APK assets,
-  copied to private storage on first launch. FFmpeg 9.1 is built from the signed source tarball
+  version as desktop, SHA-256 pinned) and the lightweight 16 kHz `dpdfnet_baseline` weights (the
+  Android fresh-install default) ship as APK assets, copied to private storage on first launch.
+  Across all platforms, `CaptureProcessor` skips DPDFNet inference and resets its state whenever
+  muted, deafened, or Push-to-Talk idle. FFmpeg 9.1 is built from the signed source tarball
   for Android (`apps/android/build-ffmpeg.sh`, LGPL only, decoders/demuxers, no encoders); on
   Android the shim loads unversioned `lib*.so` names, still checking the major versions.
 - **Updates.** `latest.json` gains `android-aarch64`. The in-app updater downloads the APK,

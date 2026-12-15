@@ -27,7 +27,7 @@ export component TitleBar inherits WindowTitleBar {
 
 component ChannelRowView inherits Rectangle {
     in property <TreeRow> data;
-    height: 24px;
+    height: Theme.touch ? 38px : 24px;
     background: root.data.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
     border-radius: 2px;
     border-width: root.data.selected || ta.has-hover || root.data.joined ? 1px : 0px;
@@ -59,15 +59,15 @@ component ChannelRowView inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
-        spacing: 5px;
+        padding-left: Theme.touch ? 10px : 6px;
+        padding-right: Theme.touch ? 8px : 4px;
+        spacing: Theme.touch ? 7px : 5px;
         VerticalLayout {
             alignment: center;
             Image {
                 source: @image-url("icons/channel-voice.svg");
-                width: 13px;
-                height: 13px;
+                width: Theme.touch ? 15px : 13px;
+                height: self.width;
                 colorize: root.data.joined ? Theme.led-online : Theme.text-accent;
             }
         }
@@ -130,10 +130,17 @@ component ChannelRowView inherits Rectangle {
 
 component PeerRowView inherits Rectangle {
     in property <TreeRow> data;
-    height: 21px;
-    background: ta.has-hover ? Theme.row-hover : transparent;
+    height: Theme.touch ? 34px : 21px;
+    background: ta.has-hover || (Theme.touch && ta.pressed) ? Theme.row-hover : transparent;
     ta := TipArea {
         tip: root.data.name + (root.data.is-self ? " (you)" : "") + "\n" + (root.data.is-self ? "Right-click for audio & voice options" : "Right-click for per-user volume, local mute & options") + "\nFingerprint: " + root.data.fingerprint;
+        // Touch: single tap opens the peer volume/options menu directly.
+        clicked => {
+            if Theme.touch && !self.long-pressed {
+                UiSound.play(1);
+                Store.open-peer-menu(root.data.session-id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
         pointer-event(e) => {
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                 Store.open-peer-menu(root.data.session-id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -141,9 +148,9 @@ component PeerRowView inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: root.data.in-voice ? 24px : 10px;
-        padding-right: 4px;
-        spacing: 5px;
+        padding-left: root.data.in-voice ? (Theme.touch ? 28px : 24px) : (Theme.touch ? 12px : 10px);
+        padding-right: Theme.touch ? 8px : 4px;
+        spacing: Theme.touch ? 7px : 5px;
         Led {
             tone: root.data.speaking ? Theme.led-online : Theme.led-offline;
         }
@@ -211,15 +218,17 @@ component PeerRowView inherits Rectangle {
 }
 
 export component Sidebar inherits Rectangle {
+    // Narrow phone layout: connection actions live in the unified mobile top bar.
+    in property <bool> narrow;
     background: Theme.glass-sidebar;
     border-width: 1px;
     border-color: Theme.border-dark;
     VerticalLayout {
-        // Connection controls
-        VerticalLayout {
+        // Desktop connection controls (on narrow phones these live in the single top bar).
+        if !root.narrow || Store.loopback-active: VerticalLayout {
             padding: 6px;
             spacing: 5px;
-            HorizontalLayout {
+            if !root.narrow: HorizontalLayout {
                 spacing: 4px;
                 Rectangle {
                     height: 24px;
@@ -270,7 +279,7 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
-            HorizontalLayout {
+            if !root.narrow: HorizontalLayout {
                 spacing: 4px;
                 if Store.connected: AeroButton {
                     text: "Disconnect";
@@ -304,8 +313,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
             if Store.loopback-active: Rectangle {
-                height: 22px;
-                border-radius: 11px;
+                height: Theme.touch ? 30px : 22px;
+                border-radius: self.height / 2;
                 border-width: 1px;
                 border-color: Theme.led-warn.with-alpha(0.6);
                 background: Theme.led-warn.with-alpha(0.12);
@@ -334,14 +343,16 @@ export component Sidebar inherits Rectangle {
         }
         SectionHeader {
             title: Store.connected ? "Channels (" + Store.online-count + " online)" : "Channels";
-            if Store.connected: AeroButton {
-                compact: true;
-                icon: @image-url("icons/plus.svg");
-                tip: "Create a new voice & text channel";
-                height: 18px;
-                y: 3px;
-                clicked => {
-                    Store.open-channel-dialog(1, -1);
+            if Store.connected: VerticalLayout {
+                alignment: center;
+                AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/plus.svg");
+                    tip: "Create a new voice & text channel";
+                    height: Theme.touch ? 24px : 18px;
+                    clicked => {
+                        Store.open-channel-dialog(1, -1);
+                    }
                 }
             }
         }
@@ -363,10 +374,11 @@ export component Sidebar inherits Rectangle {
             }
             if Store.connected: ScrollView {
                 VerticalLayout {
-                    padding-top: 2px;
-                    padding-bottom: 4px;
+                    padding-top: Theme.touch ? 4px : 2px;
+                    padding-bottom: Theme.touch ? 8px : 4px;
+                    spacing: Theme.touch ? 1px : 0px;
                     for row in Store.tree: Rectangle {
-                        height: row.kind == 0 ? 24px : row.kind == 1 ? 21px : 22px;
+                        height: row.kind == 0 ? (Theme.touch ? 38px : 24px) : row.kind == 1 ? (Theme.touch ? 34px : 21px) : (Theme.touch ? 28px : 22px);
                         if row.kind == 0: ChannelRowView {
                             width: parent.width;
                             data: row;
@@ -376,7 +388,7 @@ export component Sidebar inherits Rectangle {
                             data: row;
                         }
                         if row.kind == 2: Text {
-                            x: 8px;
+                            x: Theme.touch ? 10px : 8px;
                             text: "In Lobby (No Voice)";
                             color: Theme.text-muted;
                             font-size: Theme.font-size-small;
@@ -413,8 +425,8 @@ export component Sidebar inherits Rectangle {
                         overflow: elide;
                     }
                     Rectangle {
-                        height: 18px;
-                        width: mode-text.preferred-width + 12px;
+                        height: Theme.touch ? 24px : 18px;
+                        width: mode-text.preferred-width + (Theme.touch ? 16px : 12px);
                         border-radius: 2px;
                         border-width: 1px;
                         border-color: Theme.border-control;
@@ -441,7 +453,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
-                Rectangle {
+                if !root.narrow || Store.current-channel >= 0: Rectangle {
                     height: 8px;
                     Meter {
                         width: parent.width;
@@ -458,8 +470,8 @@ export component Sidebar inherits Rectangle {
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
-                    spacing: 4px;
+                if !root.narrow || Store.current-channel >= 0: HorizontalLayout {
+                    spacing: Theme.touch ? 6px : 4px;
                     AeroButton {
                         horizontal-stretch: 1;
                         text: Store.self-muted ? "Unmute" : "Mute";
@@ -489,7 +501,7 @@ export component Sidebar inherits Rectangle {
                 }
                 if Theme.touch && Store.push-to-talk && Store.connected && Store.current-channel >= 0: TalkButton { }
                 if Store.connected && Store.current-channel >= 0: HorizontalLayout {
-                    spacing: 4px;
+                    spacing: Theme.touch ? 6px : 4px;
                     if Store.local-sharing: AeroButton {
                         horizontal-stretch: 1;
                         text: "Stop Share";

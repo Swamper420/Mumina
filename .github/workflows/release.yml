@@ -464,7 +464,7 @@ jobs:
         run: |
           read -r MODEL_FILE MODEL_URL MODEL_SHA < <(python3 -c '
           import json
-          m = next(e for e in json.load(open("models/manifest.json"))["models"] if e["id"] == "dpdfnet2_48khz_hr")
+          m = next(e for e in json.load(open("models/manifest.json"))["models"] if e["id"] == "dpdfnet_baseline")
           print(m["filename"], m["download_url"], m["sha256"])
           ')
           mkdir -p "$RUNNER_TEMP/android-assets/models"

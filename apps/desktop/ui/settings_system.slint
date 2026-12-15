@@ -85,7 +85,8 @@ export component NetworkTab inherits VerticalLayout {
 
 export component ShareTab inherits VerticalLayout {
     spacing: 8px;
-    GroupBox {
+    // Android has no screen capture backend yet; show Watching settings only on touch.
+    if !Theme.touch: GroupBox {
         title: "Capture & Encoding";
         FieldRow {
             label: "Max resolution";
@@ -283,27 +284,40 @@ export component IdentityTab inherits VerticalLayout {
         if SettingsState.bookmarks.length == 0: Muted {
             text: "No saved servers.";
         }
-        for bm in SettingsState.bookmarks: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: bm.label + "  " + bm.address;
-                color: Theme.text;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
+        for bm in SettingsState.bookmarks: VerticalLayout {
+            spacing: Theme.touch ? 4px : 0px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: bm.label + "  " + bm.address;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: bm.pinned ? "Pinned" : "Not pinned";
+                    color: bm.pinned ? Theme.led-online : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+                if !Theme.touch && bm.pinned: AeroButton {
+                    compact: true;
+                    text: "Revoke Pin";
+                    clicked => {
+                        SettingsState.revoke-pin(bm.id);
+                    }
+                }
             }
-            Text {
-                text: bm.pinned ? "Pinned" : "Not pinned";
-                color: bm.pinned ? Theme.led-online : Theme.text-muted;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-            }
-            if bm.pinned: AeroButton {
-                compact: true;
-                text: "Revoke Pin";
-                clicked => {
-                    SettingsState.revoke-pin(bm.id);
+            if Theme.touch && bm.pinned: HorizontalLayout {
+                alignment: start;
+                AeroButton {
+                    compact: true;
+                    text: "Revoke Pin";
+                    clicked => {
+                        SettingsState.revoke-pin(bm.id);
+                    }
                 }
             }
         }

@@ -1,9 +1,11 @@
 //! Exercise the real chat list and wheel dispatch without a display server.
 use std::rc::Rc;
 
-use mumina_desktop_ui::{AppWindow, ChatRow, FileRow, FileTile, FilesState, MenuState, Store};
+use mumina_desktop_ui::{
+    AppWindow, ChatRow, FileRow, FileTile, FilesState, MenuState, Store, Theme,
+};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{self, Key, Platform, WindowAdapter, WindowEvent};
+use slint::platform::{self, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, VecModel};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -185,4 +187,32 @@ fn chat_scroll_and_prepend() {
     window.dispatch_event(WindowEvent::KeyReleased {
         text: Key::Control.into(),
     });
+
+    // Touch mode: dragging down on the chat ListView scrolls toward older messages
+    // (Flickable.interactive is enabled when Theme.touch is true).
+    store.set_page(0);
+    ui.global::<Theme>().set_touch(true);
+    store.set_mobile_pane(1);
+    store.set_loading_history(false);
+    store.set_scroll_to_row(-2);
+    let touch_latest = messages();
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: LogicalPosition::new(500., 220.),
+        button: PointerEventButton::Left,
+    });
+    for step in 1u16..=10 {
+        window.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(500., 220. + f32::from(step) * 24.),
+        });
+        platform::update_timers_and_animations();
+    }
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: LogicalPosition::new(500., 460.),
+        button: PointerEventButton::Left,
+    });
+    let touch_after_drag = messages();
+    assert!(
+        touch_after_drag != touch_latest,
+        "touch drag did not scroll the chat ListView"
+    );
 }

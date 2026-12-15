@@ -7,16 +7,17 @@ import { ChatRow, Store } from "store.slint";
 component AttachmentCard inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
-    height: 34px;
     min-width: 160px;
     preferred-width: 380px;
     border-width: 1px;
     border-radius: 3px;
     border-color: Theme.border-subtle;
     background: Theme.glass-card;
-    HorizontalLayout {
+    if !Theme.touch: HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
         spacing: 6px;
         VerticalLayout {
             alignment: center;
@@ -43,45 +44,118 @@ component AttachmentCard inherits Rectangle {
                 overflow: elide;
             }
         }
-        if root.data.att-kind == 1 && root.data.collapsed: AeroButton {
-            compact: true;
-            text: "Show";
-            y: 6px;
-            height: 20px;
-            tip: "Show the image preview";
-            clicked => {
-                Store.toggle-collapse(root.index);
+        if root.data.att-kind == 1 && root.data.collapsed: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                text: "Show";
+                tip: "Show the image preview";
+                clicked => {
+                    Store.toggle-collapse(root.index);
+                }
             }
         }
-        if root.data.att-kind == 2 || root.data.att-kind == 3: AeroButton {
-            compact: true;
-            icon: @image-url("icons/play.svg");
-            text: "Play";
-            y: 6px;
-            height: 20px;
-            tip: "Play with the native player (FFmpeg decode, Mumina audio output)";
-            clicked => {
-                Store.open-attachment(root.index);
+        if root.data.att-kind == 2 || root.data.att-kind == 3: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/play.svg");
+                text: "Play";
+                tip: "Play with the native player (FFmpeg decode, Mumina audio output)";
+                clicked => {
+                    Store.open-attachment(root.index);
+                }
             }
         }
-        if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
-            compact: true;
-            text: "Watch together";
-            y: 6px;
-            height: 20px;
-            tip: "Start a synchronized watch party in your voice channel";
-            clicked => {
-                Store.watch-together(root.index);
+        if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                text: "Watch together";
+                tip: "Start a synchronized watch party in your voice channel";
+                clicked => {
+                    Store.watch-together(root.index);
+                }
             }
         }
-        AeroButton {
-            compact: true;
-            icon: @image-url("icons/download.svg");
-            y: 6px;
-            height: 20px;
-            tip: "Save to your Downloads folder";
-            clicked => {
-                Store.save-attachment(root.index);
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/download.svg");
+                tip: "Save to your Downloads folder";
+                clicked => {
+                    Store.save-attachment(root.index);
+                }
+            }
+        }
+    }
+    // Touch: 2-row card so filenames stay readable and action buttons remain easy to tap.
+    if Theme.touch: VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.text-accent;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.data.att-name;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
+                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-muted;
+                    font-size: Theme.font-size-caption;
+                    overflow: elide;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if root.data.att-kind == 1 && root.data.collapsed: AeroButton {
+                compact: true;
+                text: "Show";
+                clicked => {
+                    Store.toggle-collapse(root.index);
+                }
+            }
+            if root.data.att-kind == 2 || root.data.att-kind == 3: AeroButton {
+                compact: true;
+                icon: @image-url("icons/play.svg");
+                text: "Play";
+                clicked => {
+                    Store.open-attachment(root.index);
+                }
+            }
+            if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
+                compact: true;
+                text: "Watch together";
+                clicked => {
+                    Store.watch-together(root.index);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/download.svg");
+                text: "Save";
+                clicked => {
+                    Store.save-attachment(root.index);
+                }
             }
         }
     }
@@ -156,7 +230,8 @@ export component MessageRow inherits Rectangle {
             }
             if !root.data.deleted && root.data.body != "": StyledText {
                 text: root.data.rich;
-                selectable: true;
+                // On touchscreens, drag-selection would hijack ListView scrolling; touch users copy via the row actions.
+                selectable: !Theme.touch;
                 default-color: Theme.text;
                 default-font-size: Theme.font-size;
                 link-color: Theme.text-accent;
@@ -174,7 +249,7 @@ export component MessageRow inherits Rectangle {
             if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
                 alignment: start;
                 Rectangle {
-                    height: 36px;
+                    min-height: Theme.touch ? 44px : 36px;
                     min-width: 160px;
                     preferred-width: 340px;
                     border-width: 1px;
@@ -184,6 +259,8 @@ export component MessageRow inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 6px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
                         spacing: 6px;
                         VerticalLayout {
                             alignment: center;
@@ -202,13 +279,14 @@ export component MessageRow inherits Rectangle {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        AeroButton {
-                            compact: true;
-                            text: "Open";
-                            y: 7px;
-                            height: 20px;
-                            clicked => {
-                                Store.open-game(root.data.game-channel);
+                        VerticalLayout {
+                            alignment: center;
+                            AeroButton {
+                                compact: true;
+                                text: "Open";
+                                clicked => {
+                                    Store.open-game(root.data.game-channel);
+                                }
                             }
                         }
                     }
@@ -253,8 +331,8 @@ export component MessageRow inherits Rectangle {
                             x: parent.width - self.preferred-width - 4px;
                             y: 4px;
                             width: self.preferred-width;
-                            height: 20px;
-                            spacing: 3px;
+                            height: Theme.button-compact-height;
+                            spacing: 4px;
                             AeroButton {
                                 compact: true;
                                 icon: @image-url("icons/chevron-up.svg");
@@ -292,12 +370,47 @@ export component MessageRow inherits Rectangle {
             if !root.data.deleted && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
                 alignment: start;
                 AttachmentCard {
+                    horizontal-stretch: Theme.touch ? 1 : 0;
                     data: root.data;
                     index: root.index;
                 }
             }
+            // Touch: inline action bar below the tapped message so it never overlaps author/timestamp.
+            if Theme.touch && root.touch-selected && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 2px;
+                spacing: 6px;
+                alignment: start;
+                if root.data.body != "": AeroButton {
+                    compact: true;
+                    text: "Copy";
+                    clicked => {
+                        Store.copy-text(root.data.body);
+                        Store.touch-row = "";
+                    }
+                }
+                if root.data.own: AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/edit.svg");
+                    text: "Edit";
+                    clicked => {
+                        Store.touch-row = "";
+                        Store.start-edit(root.index);
+                    }
+                }
+                if root.data.own: AeroButton {
+                    compact: true;
+                    icon: @image-url("icons/trash.svg");
+                    text: "Delete";
+                    danger: true;
+                    clicked => {
+                        Store.touch-row = "";
+                        Store.delete-message(root.index);
+                    }
+                }
+            }
         }
-        if (ta.has-hover || root.touch-selected) && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+        if !Theme.touch && ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
             x: parent.width - self.preferred-width - 8px;
             y: 2px;
             width: self.preferred-width;

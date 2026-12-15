@@ -221,6 +221,7 @@ fn run(
                 port,
                 fingerprint,
             }) => {
+                cs.set_open(true);
                 cs.set_tofu_kind(1);
                 cs.set_tofu_address(format_address(&host, port).into());
                 cs.set_tofu_fingerprint(fingerprint.clone().into());
@@ -237,6 +238,7 @@ fn run(
                 expected_fingerprint,
                 actual_fingerprint,
             }) => {
+                cs.set_open(true);
                 cs.set_tofu_kind(2);
                 cs.set_tofu_address(format_address(&host, port).into());
                 cs.set_tofu_fingerprint(actual_fingerprint.clone().into());
@@ -247,7 +249,10 @@ fn run(
                     fingerprint: actual_fingerprint,
                 });
             }
-            Err(e) if !cancelled => cs.set_error(e.to_string().into()),
+            Err(e) if !cancelled => {
+                cs.set_open(true);
+                cs.set_error(e.to_string().into());
+            }
             Err(_) => {}
         }
     });

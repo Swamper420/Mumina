@@ -12,16 +12,17 @@ export component AeroCheckBox inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> tip;
     callback toggled(bool);
-    min-height: 18px;
+    property <length> box-sz: Theme.touch ? 18px : 13px;
+    min-height: Theme.touch ? 30px : 18px;
     horizontal-stretch: 1;
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.touch ? 8px : 6px;
         alignment: start;
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 13px;
-                height: 13px;
+                width: root.box-sz;
+                height: root.box-sz;
                 border-width: 1px;
                 border-radius: Theme.radius-xs;
                 border-color: !root.enabled ? Theme.border-subtle
@@ -30,8 +31,8 @@ export component AeroCheckBox inherits Rectangle {
                     : Theme.border-control;
                 background: root.enabled ? Theme.input : Theme.panel;
                 if root.checked: Path {
-                    width: 9px;
-                    height: 9px;
+                    width: Theme.touch ? 12px : 9px;
+                    height: self.width;
                     commands: "M 1 5 L 4 8 L 9 1";
                     stroke: root.enabled ? Theme.text-accent : Theme.text-muted;
                     stroke-width: 1.8px;
@@ -89,7 +90,7 @@ export component AeroLineEdit inherits Rectangle {
     }
 
     min-width: 40px;
-    height: 22px;
+    height: Theme.control-height;
     horizontal-stretch: 1;
     vertical-stretch: 0;
     border-width: 1px;
@@ -160,7 +161,7 @@ export component AeroTextArea inherits Rectangle {
     in property <bool> mono;
     in property <bool> invalid;
     in property <string> tip;
-    in property <length> max-h: 96px;
+    in property <length> max-h: Theme.touch ? 116px : 96px;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback focus-changed(bool);
@@ -178,7 +179,7 @@ export component AeroTextArea inherits Rectangle {
     }
 
     horizontal-stretch: 1;
-    height: min(root.max-h, max(24px, input.preferred-height + 8px));
+    height: min(root.max-h, max(Theme.button-height, input.preferred-height + (Theme.touch ? 14px : 8px)));
     border-width: 1px;
     border-radius: Theme.radius-xs;
     border-color: root.invalid ? Theme.led-danger : input.has-focus ? Theme.border-accent : Theme.border-inset;
@@ -192,36 +193,37 @@ export component AeroTextArea inherits Rectangle {
             input.focus();
         }
         scroll-event(e) => {
-            let max-scroll = max(0px, input.preferred-height - (root.height - 8px));
+            let max-scroll = max(0px, input.preferred-height - area.height);
             if e.delta-y == 0 || max-scroll <= 0px {
                 return reject;
             }
-            let next = clamp(input.y + e.delta-y, -max-scroll, 0px);
-            if next == input.y { return reject; }
-            input.scroll = next;
+            let next = clamp(area.content-y + e.delta-y, -max-scroll, 0px);
+            if next == area.content-y { return reject; }
+            area.content-y = next;
             accept
         }
     }
-    Rectangle {
-        x: 5px;
-        y: 4px;
-        width: parent.width - 10px;
-        height: parent.height - 8px;
-        clip: true;
+    area := Flickable {
+        x: 6px;
+        y: Theme.touch ? 7px : 4px;
+        width: parent.width - 12px;
+        height: parent.height - (Theme.touch ? 14px : 8px);
+        interactive: Theme.touch;
+        content-width: self.width;
+        content-height: max(self.height, input.preferred-height);
         Text {
-            width: 100%;
+            width: parent.width;
             vertical-alignment: top;
             y: 0;
             text: root.text == "" ? root.placeholder : "";
             color: Theme.text-muted;
             font-size: Theme.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
+            overflow: elide;
         }
         input := TextInput {
-            property <length> scroll: 0px;
-            y: min(0px, max(parent.height - self.height, self.scroll));
-            width: parent.width;
-            height: max(parent.height, self.preferred-height);
+            width: area.width;
+            height: max(area.height, self.preferred-height);
             wrap: word-wrap;
             single-line: false;
             color: root.enabled ? Theme.text : Theme.text-muted;
@@ -230,10 +232,10 @@ export component AeroTextArea inherits Rectangle {
             selection-background-color: Theme.text-selection-bg;
             selection-foreground-color: Theme.text-selection-fg;
             cursor-position-changed(pos) => {
-                if pos.y + self.scroll < 0px {
-                    self.scroll = -pos.y;
-                } else if pos.y + self.scroll + 16px > parent.height {
-                    self.scroll = parent.height - pos.y - 16px;
+                if pos.y + area.content-y < 0px {
+                    area.content-y = -pos.y;
+                } else if pos.y + area.content-y + 18px > area.height {
+                    area.content-y = area.height - pos.y - 18px;
                 }
             }
             edited => {
@@ -262,10 +264,12 @@ export component AeroSlider inherits Rectangle {
 
     property <float> span: max(0.0001, root.maximum - root.minimum);
     property <float> ratio: clamp((root.value - root.minimum) / root.span, 0, 1);
+    property <length> thumb-w: Theme.touch ? 16px : 10px;
+    property <length> thumb-h: Theme.touch ? 22px : root.height - 2px;
 
     function set-from(px: length) {
-        let usable = root.width - 10px;
-        let r = clamp((px - 5px) / max(1px, usable), 0, 1);
+        let usable = root.width - root.thumb-w;
+        let r = clamp((px - root.thumb-w / 2) / max(1px, usable), 0, 1);
         let raw = root.minimum + r * root.span;
         let snapped = clamp(round(raw / root.step) * root.step, root.minimum, root.maximum);
         if snapped != root.value {
@@ -275,14 +279,14 @@ export component AeroSlider inherits Rectangle {
     }
 
     min-width: 60px;
-    height: 18px;
+    height: Theme.touch ? 30px : 18px;
     horizontal-stretch: 1;
 
     Rectangle {
-        y: (parent.height - 4px) / 2;
-        height: 4px;
-        x: 5px;
-        width: parent.width - 10px;
+        y: (parent.height - self.height) / 2;
+        height: Theme.touch ? 5px : 4px;
+        x: root.thumb-w / 2;
+        width: parent.width - root.thumb-w;
         border-radius: 2px;
         background: Theme.panel;
         border-width: 1px;
@@ -296,10 +300,10 @@ export component AeroSlider inherits Rectangle {
         }
     }
     Rectangle {
-        x: (root.width - 10px) * root.ratio;
-        y: 1px;
-        width: 10px;
-        height: root.height - 2px;
+        x: (root.width - root.thumb-w) * root.ratio;
+        y: (root.height - self.height) / 2;
+        width: root.thumb-w;
+        height: root.thumb-h;
         border-radius: Theme.radius-xs;
         border-width: 1px;
         border-color: ta.has-hover && root.enabled ? Theme.border-accent : Theme.border-control;
@@ -401,8 +405,8 @@ export component AeroComboBox inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
+        padding-left: Theme.touch ? 8px : 6px;
+        padding-right: Theme.touch ? 6px : 4px;
         spacing: 4px;
         Text {
             text: root.current-value;
@@ -416,8 +420,8 @@ export component AeroComboBox inherits Rectangle {
             alignment: center;
             Image {
                 source: @image-url("icons/chevron-down.svg");
-                width: 10px;
-                height: 10px;
+                width: Theme.touch ? 12px : 10px;
+                height: self.width;
                 colorize: root.enabled ? Theme.text-secondary : Theme.text-muted;
             }
         }
@@ -549,7 +553,8 @@ export component SegmentedButtons inherits Rectangle {
 }
 
 /// Slider + numeric readout row (used by Settings and Speed Limits).
-export component NumberRow inherits HorizontalLayout {
+/// Stacks label + readout above a full-width slider on touch screens.
+export component NumberRow inherits VerticalLayout {
     in property <string> label;
     in property <string> unit;
     in property <int> decimals: 0;
@@ -564,43 +569,67 @@ export component NumberRow inherits HorizontalLayout {
     in property <length> readout-width: 76px;
     in property <color> readout-color: Theme.text;
     callback changed(float);
-    spacing: 8px;
-    Rectangle {
-        width: root.label-width;
+    property <string> formatted: root.display-text != "" ? root.display-text
+        : (root.decimals == 0 ? round(root.value) : round(root.value * 10) / 10) + (root.unit == "" ? "" : " " + root.unit);
+    spacing: Theme.touch ? 2px : 0px;
+    if Theme.touch: HorizontalLayout {
+        spacing: 8px;
         Text {
-            width: 100%;
-            height: 100%;
             text: root.label;
             color: Theme.text-secondary;
-            font-size: Theme.font-size;
+            font-size: Theme.font-size-small;
+            font-weight: 600;
             vertical-alignment: center;
             wrap: word-wrap;
+            horizontal-stretch: 1;
         }
-        TipArea {
+        Text {
+            text: root.formatted;
+            color: root.enabled ? root.readout-color : Theme.text-muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if !Theme.touch: Rectangle {
+            width: root.label-width;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            TipArea {
+                tip: root.tip;
+            }
+        }
+        AeroSlider {
+            controlled: true;
+            require-ctrl-wheel: true;
+            value: root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            step: root.step;
+            enabled: root.enabled;
             tip: root.tip;
+            moved(v) => {
+                root.changed(v);
+            }
         }
-    }
-    AeroSlider {
-        controlled: true;
-        require-ctrl-wheel: true;
-        value: root.value;
-        minimum: root.minimum;
-        maximum: root.maximum;
-        step: root.step;
-        enabled: root.enabled;
-        tip: root.tip;
-        moved(v) => {
-            root.changed(v);
+        if !Theme.touch: Text {
+            width: root.readout-width;
+            text: root.formatted;
+            color: root.enabled ? root.readout-color : Theme.text-muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
         }
-    }
-    Text {
-        width: root.readout-width;
-        text: root.display-text != "" ? root.display-text
-            : (root.decimals == 0 ? round(root.value) : round(root.value * 10) / 10) + (root.unit == "" ? "" : " " + root.unit);
-        color: root.enabled ? root.readout-color : Theme.text-muted;
-        font-family: Theme.font-mono;
-        font-size: Theme.font-size-small;
-        horizontal-alignment: right;
-        vertical-alignment: center;
     }
 }

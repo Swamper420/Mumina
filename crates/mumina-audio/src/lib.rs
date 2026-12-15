@@ -62,6 +62,15 @@ pub const INTERNAL_SAMPLE_RATE_HZ: u32 = 48_000;
 /// Fixed 10 ms hop size at 48 kHz (matches DPDFNet streaming frame length).
 pub const DPDFNET_HOP_SAMPLES: usize = 480;
 
+/// Default DPDFNet model ID for fresh installs on this platform.
+/// Android uses the lightweight 16 kHz baseline model (161 FFT bins vs 481) for battery & CPU.
+#[cfg(target_os = "android")]
+pub const DEFAULT_DPDFNET_MODEL: &str = "dpdfnet_baseline";
+
+/// Default DPDFNet model ID for fresh installs on this platform.
+#[cfg(not(target_os = "android"))]
+pub const DEFAULT_DPDFNET_MODEL: &str = "dpdfnet2_48khz_hr";
+
 #[derive(Debug, Error)]
 pub enum AudioError {
     #[error("invalid frame length: got {got}, expected {expected}")]

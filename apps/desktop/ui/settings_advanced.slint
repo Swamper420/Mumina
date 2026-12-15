@@ -40,7 +40,7 @@ export component AudioIoTab inherits VerticalLayout {
                 SettingsState.draft.high-pass-hz = v;
             }
         }
-        SettingsCheckBox {
+        if !Theme.touch: SettingsCheckBox {
             text: "WASAPI exclusive mode (Windows)";
             checked: SettingsState.draft.wasapi-exclusive;
             toggled(v) => {
@@ -134,39 +134,81 @@ export component DpdfnetTab inherits VerticalLayout {
     }
     GroupBox {
         title: "Installed Models (SHA-256 verified)";
-        for m in SettingsState.models: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: m.label + (m.selected ? "  (selected)" : "");
-                color: Theme.text;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-                width: 220px;
-                overflow: elide;
-            }
-            Text {
-                text: m.status;
-                color: m.installed ? Theme.led-online : Theme.text-muted;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if !m.installed: AeroButton {
-                compact: true;
-                text: "Download";
-                enabled: !SettingsState.busy;
-                icon: @image-url("icons/download.svg");
-                clicked => {
-                    SettingsState.download-model(m.id);
+        for m in SettingsState.models: VerticalLayout {
+            spacing: Theme.touch ? 4px : 0px;
+            if !Theme.touch: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: m.label + (m.selected ? "  (selected)" : "");
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    width: 220px;
+                    overflow: elide;
+                }
+                Text {
+                    text: m.status;
+                    color: m.installed ? Theme.led-online : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if !m.installed: AeroButton {
+                    compact: true;
+                    text: "Download";
+                    enabled: !SettingsState.busy;
+                    icon: @image-url("icons/download.svg");
+                    clicked => {
+                        SettingsState.download-model(m.id);
+                    }
+                }
+                if m.installed: AeroButton {
+                    compact: true;
+                    text: "Delete";
+                    enabled: !SettingsState.busy;
+                    clicked => {
+                        SettingsState.delete-model(m.id);
+                    }
                 }
             }
-            if m.installed: AeroButton {
-                compact: true;
-                text: "Delete";
-                enabled: !SettingsState.busy;
-                clicked => {
-                    SettingsState.delete-model(m.id);
+            if Theme.touch: VerticalLayout {
+                spacing: 4px;
+                padding-bottom: 4px;
+                Text {
+                    text: m.label + (m.selected ? "  (selected)" : "");
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: m.selected ? 700 : 400;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: m.status;
+                        color: m.installed ? Theme.led-online : Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if !m.installed: AeroButton {
+                        compact: true;
+                        text: "Download";
+                        enabled: !SettingsState.busy;
+                        icon: @image-url("icons/download.svg");
+                        clicked => {
+                            SettingsState.download-model(m.id);
+                        }
+                    }
+                    if m.installed: AeroButton {
+                        compact: true;
+                        text: "Delete";
+                        enabled: !SettingsState.busy;
+                        clicked => {
+                            SettingsState.delete-model(m.id);
+                        }
+                    }
                 }
             }
         }
@@ -271,7 +313,7 @@ export component VadTab inherits VerticalLayout {
                 SettingsState.draft.ptt-release-delay = v;
             }
         }
-        FieldRow {
+        if !Theme.touch: FieldRow {
             label: "Linux hotkey backend";
             SettingsComboBox {
                 model: ["Auto-detect (Wayland Portal / X11)", "xdg-desktop-portal GlobalShortcuts", "X11 (XInput2)", "evdev (requires input group)"];

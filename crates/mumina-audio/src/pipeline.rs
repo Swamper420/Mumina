@@ -53,6 +53,8 @@ pub struct CaptureProcessor {
     encoder: OpusEncoder,
     input_gain: f32,
     was_speaking: bool,
+    /// True after the denoiser has been reset and paused while gated off (muted or PTT-idle).
+    denoiser_idle: bool,
     seq: u32,
     timestamp: u32,
     scratch_pcm: Vec<f32>,
@@ -74,6 +76,7 @@ impl CaptureProcessor {
             encoder,
             input_gain: input_gain.clamp(0.0, 4.0),
             was_speaking: false,
+            denoiser_idle: false,
             seq: 0,
             timestamp: 0,
             scratch_pcm: vec![0.0; frame_samples],
@@ -154,6 +157,28 @@ impl CaptureProcessor {
             *dst = src * gain;
         }
         let pre_denoise_rms_db = compute_rms_db(&self.scratch_pcm);
+
+        // Skip neural denoiser inference when explicitly gated off (muted, deafened, or
+        // Push-to-Talk idle after the END_OF_STREAM tail frame). VAD mode (`ptt_active == None`)
+        // always runs the denoiser before VAD so noise does not trip the voice gate.
+        if matches!(ptt_active, Some(false)) && !self.was_speaking {
+            if !self.denoiser_idle {
+                self.denoiser.reset();
+                self.denoiser_idle = true;
+            }
+            self.vad.reset();
+            self.timestamp = self.timestamp.wrapping_add(frame_samples as u32);
+            let peak_db = compute_peak_db(&self.scratch_pcm);
+            return Ok(CaptureFrameOutcome {
+                encoded: None,
+                rms_db: pre_denoise_rms_db,
+                peak_db,
+                pre_denoise_rms_db,
+                denoiser_inference_ms: 0.0,
+                speaking: false,
+            });
+        }
+        self.denoiser_idle = false;
 
         let hop = self.denoiser.frame_samples().max(DPDFNET_HOP_SAMPLES);
         for chunk in self.scratch_pcm.chunks_exact_mut(hop) {
@@ -243,6 +268,7 @@ impl CaptureProcessor {
         self.vad.reset();
         self.encoder.reset()?;
         self.was_speaking = false;
+        self.denoiser_idle = false;
         Ok(())
     }
 }
@@ -362,4 +388,126 @@ pub fn run_dsp_loopback_self_test(
         p95_inference_ms,
         rtf,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct CountingDenoiser {
+        calls: Arc<AtomicUsize>,
+        resets: Arc<AtomicUsize>,
+    }
+
+    impl Denoiser for CountingDenoiser {
+        fn frame_samples(&self) -> usize {
+            DPDFNET_HOP_SAMPLES
+        }
+
+        fn latency_ms(&self) -> f32 {
+            10.0
+        }
+
+        fn process_frame(&mut self, frame: &mut [f32]) -> Result<(), AudioError> {
+            assert_eq!(frame.len(), DPDFNET_HOP_SAMPLES);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn reset(&mut self) {
+            self.resets.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn status(&self) -> DenoiserStatus {
+            DenoiserStatus::DpdfNetActive {
+                model: "mock".to_string(),
+            }
+        }
+
+        fn avg_inference_ms(&self) -> f32 {
+            1.5
+        }
+    }
+
+    fn make_processor() -> (CaptureProcessor, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let resets = Arc::new(AtomicUsize::new(0));
+        let denoiser = CountingDenoiser {
+            calls: Arc::clone(&calls),
+            resets: Arc::clone(&resets),
+        };
+        let encoder = OpusEncoder::new(OpusConfig::default()).expect("opus encoder");
+        let vad = VadGate::new(-36.0, -44.0, 200, encoder.frame_ms());
+        let proc = CaptureProcessor::new(Box::new(denoiser), vad, encoder, 1.0);
+        (proc, calls, resets)
+    }
+
+    #[test]
+    fn skips_denoiser_when_muted_or_ptt_idle_and_resets_once() {
+        let (mut proc, calls, resets) = make_processor();
+        let frame = vec![0.1_f32; proc.frame_samples()];
+
+        // Repeated PTT-idle / muted frames never invoke the denoiser and reset only once.
+        for _ in 0..4 {
+            let out = proc
+                .process_frame_with_metrics(&frame, Some(false))
+                .expect("idle frame");
+            assert!(out.encoded.is_none());
+            assert!(!out.speaking);
+            assert_eq!(out.denoiser_inference_ms, 0.0);
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(resets.load(Ordering::Relaxed), 1);
+
+        // Pressing PTT immediately resumes denoising (20 ms frame = two 10 ms hops).
+        let active = proc
+            .process_frame_with_metrics(&frame, Some(true))
+            .expect("active frame");
+        assert!(active.encoded.is_some());
+        assert!(active.speaking);
+        assert!(active.denoiser_inference_ms > 0.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+        // Releasing PTT denoises the END_OF_STREAM tail frame, then enters idle + resets once.
+        let eos = proc
+            .process_frame_with_metrics(&frame, Some(false))
+            .expect("eos frame");
+        assert_eq!(
+            eos.encoded.expect("eos packet").flags,
+            VoiceFlags::END_OF_STREAM
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(resets.load(Ordering::Relaxed), 1);
+
+        // Subsequent idle frames stay skipped with one clean reset.
+        for _ in 0..3 {
+            let idle = proc
+                .process_frame_with_metrics(&frame, Some(false))
+                .expect("post-eos idle");
+            assert!(idle.encoded.is_none());
+            assert_eq!(idle.denoiser_inference_ms, 0.0);
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(resets.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn vad_mode_always_runs_denoiser_before_vad() {
+        let (mut proc, calls, resets) = make_processor();
+        let silence = vec![0.0_f32; proc.frame_samples()];
+
+        for _ in 0..3 {
+            let out = proc
+                .process_frame_with_metrics(&silence, None)
+                .expect("vad frame");
+            assert!(out.encoded.is_none());
+            assert!(out.denoiser_inference_ms > 0.0);
+        }
+        // 3 frames × two 10 ms hops = 6 denoiser calls, never paused.
+        assert_eq!(calls.load(Ordering::Relaxed), 6);
+        assert_eq!(resets.load(Ordering::Relaxed), 0);
+    }
 }

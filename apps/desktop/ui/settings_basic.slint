@@ -100,60 +100,119 @@ export component GeneralTab inherits VerticalLayout {
         if SettingsState.bookmarks.length == 0: Muted {
             text: "No saved bookmarks.";
         }
-        for bm in SettingsState.bookmarks: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: bm.label;
-                color: Theme.text;
-                font-weight: 700;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-                max-width: 160px;
-                overflow: elide;
-            }
-            Text {
-                text: bm.address;
-                color: Theme.text-secondary;
-                font-family: Theme.font-mono;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-                max-width: 180px;
-                overflow: elide;
-            }
-            Text {
-                text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
-                color: Theme.text-muted;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if bm.has-password: AeroButton {
-                compact: true;
-                text: "Forget Password";
-                tip: "Clear the saved server password from this bookmark";
-                clicked => {
-                    SettingsState.forget-password(bm.id);
+        for bm in SettingsState.bookmarks: VerticalLayout {
+            spacing: Theme.touch ? 4px : 0px;
+            if !Theme.touch: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: bm.label;
+                    color: Theme.text;
+                    font-weight: 700;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    max-width: 160px;
+                    overflow: elide;
+                }
+                Text {
+                    text: bm.address;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    max-width: 180px;
+                    overflow: elide;
+                }
+                Text {
+                    text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if bm.has-password: AeroButton {
+                    compact: true;
+                    text: "Forget Password";
+                    tip: "Clear the saved server password from this bookmark";
+                    clicked => {
+                        SettingsState.forget-password(bm.id);
+                    }
+                }
+                if bm.pinned: AeroButton {
+                    compact: true;
+                    text: "Revoke Pin";
+                    tip: "Remove the pinned TLS fingerprint so you are prompted again on next connect";
+                    clicked => {
+                        SettingsState.revoke-pin(bm.id);
+                    }
+                }
+                AeroButton {
+                    compact: true;
+                    text: "Remove";
+                    tip: "Delete this server bookmark";
+                    clicked => {
+                        SettingsState.remove-bookmark(bm.id);
+                    }
                 }
             }
-            if bm.pinned: AeroButton {
-                compact: true;
-                text: "Revoke Pin";
-                tip: "Remove the pinned TLS fingerprint so you are prompted again on next connect";
-                clicked => {
-                    SettingsState.revoke-pin(bm.id);
+            if Theme.touch: VerticalLayout {
+                spacing: 4px;
+                padding-bottom: 4px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: bm.label;
+                        color: Theme.text;
+                        font-weight: 700;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: bm.address;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-            }
-            AeroButton {
-                compact: true;
-                text: "Remove";
-                tip: "Delete this server bookmark";
-                clicked => {
-                    SettingsState.remove-bookmark(bm.id);
+                Text {
+                    text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    if bm.has-password: AeroButton {
+                        compact: true;
+                        text: "Forget Password";
+                        clicked => {
+                            SettingsState.forget-password(bm.id);
+                        }
+                    }
+                    if bm.pinned: AeroButton {
+                        compact: true;
+                        text: "Revoke Pin";
+                        clicked => {
+                            SettingsState.revoke-pin(bm.id);
+                        }
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "Remove";
+                        danger: true;
+                        clicked => {
+                            SettingsState.remove-bookmark(bm.id);
+                        }
+                    }
                 }
             }
         }
-        HorizontalLayout {
+        if !Theme.touch: HorizontalLayout {
             spacing: 6px;
             AeroLineEdit {
                 width: 120px;
@@ -176,6 +235,41 @@ export component GeneralTab inherits VerticalLayout {
                 tip: "Add this server to your saved bookmarks";
                 clicked => {
                     SettingsState.add-bookmark();
+                }
+            }
+        }
+        if Theme.touch: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                AeroLineEdit {
+                    placeholder: "Label";
+                    text <=> SettingsState.new-bm-label;
+                }
+                AeroLineEdit {
+                    placeholder: "Host / IP";
+                    mono: true;
+                    text <=> SettingsState.new-bm-host;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroLineEdit {
+                    width: 90px;
+                    horizontal-stretch: 0;
+                    mono: true;
+                    placeholder: "Port";
+                    text <=> SettingsState.new-bm-port;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Add Bookmark";
+                    primary: true;
+                    clicked => {
+                        SettingsState.add-bookmark();
+                    }
                 }
             }
         }

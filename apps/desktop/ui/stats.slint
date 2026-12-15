@@ -8,7 +8,7 @@ import { Store } from "store.slint";
 export component StatsPanel inherits DialogFrame {
     in property <length> limit-height: 600px;
     width: 300px;
-    height: min(root.limit-height, body.preferred-height + 32px);
+    height: min(root.limit-height, body.preferred-height + (Theme.touch ? 40px : 32px));
     title: "Live Stats";
     icon: @image-url("icons/telemetry.svg");
     close-tip: "Hide the live stats";
@@ -27,7 +27,7 @@ export component StatsPanel inherits DialogFrame {
                     font-size: Theme.font-size-small;
                 }
                 for row in Store.stats: Rectangle {
-                    height: row.section ? 26px : 17px;
+                    height: row.section ? (Theme.touch ? 30px : 26px) : (Theme.touch ? 22px : 17px);
                     if row.section: Text {
                         y: 10px;
                         height: 14px;

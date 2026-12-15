@@ -46,6 +46,7 @@ export component WindowTitleBar inherits Rectangle {
             tip: "Back";
             sound: 7;
             width: 44px;
+            height: Theme.touch ? 38px : 28px;
             clicked => {
                 root.back();
             }
@@ -227,7 +228,7 @@ export component PageHeader inherits Rectangle {
     callback back();
     callback detach();
 
-    height: 30px;
+    height: Theme.touch ? 40px : 30px;
     background: Theme.titlebar;
     border-width: 1px;
     border-color: Theme.border-dark;
@@ -237,11 +238,11 @@ export component PageHeader inherits Rectangle {
         spacing: 6px;
         FlatIconButton {
             icon: @image-url("icons/arrow-left.svg");
-            icon-size: 14px;
+            icon-size: Theme.touch ? 16px : 14px;
             tip: "Back (Esc or the mouse back button)";
             sound: 7;
-            height: 28px;
-            width: 40px;
+            height: Theme.touch ? 38px : 28px;
+            width: Theme.touch ? 44px : 40px;
             clicked => {
                 root.back();
             }

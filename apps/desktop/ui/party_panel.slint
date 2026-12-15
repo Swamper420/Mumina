@@ -5,12 +5,13 @@ import { AeroButton, Banner, DialogFrame, FlatIconButton, MediaTransportBar, Scr
 import { PartyState } from "store.slint";
 
 export component PartyPanel inherits DialogFrame {
+    in property <bool> narrow;
     width: PartyState.large ? 640px : 380px;
-    height: body.preferred-height + 30px;
+    height: body.preferred-height + (Theme.touch ? 38px : 30px);
     title: "Watch party: " + PartyState.title;
     icon: @image-url("icons/video-file.svg");
     icon-color: Theme.accent-party;
-    draggable: true;
+    draggable: !root.narrow;
     action-icon: PartyState.large ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
     action-tip: PartyState.large ? "Small window" : "Large window";
     show-close: PartyState.joined;
@@ -28,7 +29,7 @@ export component PartyPanel inherits DialogFrame {
     }
     body := VerticalLayout {
         if PartyState.has-video: VideoSurface {
-            height: PartyState.large ? 360px : 214px;
+            height: root.narrow ? (PartyState.large ? 260px : 176px) : (PartyState.large ? 360px : 214px);
             has-frame: PartyState.has-frame;
             frame: PartyState.frame;
             placeholder: !PartyState.joined ? "Hosted by " + PartyState.host : "";

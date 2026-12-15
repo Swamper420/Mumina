@@ -133,6 +133,7 @@ fn on_disconnected(app: &Rc<App>) {
     app.ui.global::<ChannelDialogState>().set_mode(0);
     app.ui.global::<ShareDialogState>().set_open(false);
     let store = app.store();
+    store.set_mobile_pane(0);
     store.set_stage_expanded(false);
     crate::share::set_fullscreen(app, false);
     store.set_search_open(false);

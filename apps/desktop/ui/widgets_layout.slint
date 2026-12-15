@@ -12,19 +12,23 @@ component ScrollBar inherits Rectangle {
     callback wheel(PointerScrollEvent) -> EventResult;
     property <length> track: root.height - 2px;
     property <length> thumb-h: root.maximum <= 0px ? 0px : max(18px, root.track * root.page-size / (root.maximum + root.page-size));
-    width: 10px;
-    background: Theme.scrollbar-track;
-    border-width: 1px;
+    width: Theme.touch ? 5px : 10px;
+    background: Theme.touch ? transparent : Theme.scrollbar-track;
+    border-width: Theme.touch ? 0px : 1px;
     border-color: Theme.border-black;
     thumb := Rectangle {
-        x: 2px;
-        width: parent.width - 4px;
+        x: Theme.touch ? 1px : 2px;
+        width: Theme.touch ? 3px : parent.width - 4px;
         height: root.thumb-h;
         y: 1px + (root.track - root.thumb-h) * (root.maximum <= 0px ? 0 : (-root.value / root.maximum));
-        border-radius: Theme.radius-sm;
-        background: ta.pressed ? Theme.scrollbar-thumb-pressed : ta.has-hover ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
+        border-radius: Theme.touch ? 1.5px : Theme.radius-sm;
+        background: Theme.touch ? Theme.scrollbar-thumb.with-alpha(0.65)
+            : ta.pressed ? Theme.scrollbar-thumb-pressed
+            : ta.has-hover ? Theme.scrollbar-thumb-hover
+            : Theme.scrollbar-thumb;
     }
     ta := TouchArea {
+        enabled: !Theme.touch;
         scroll-event(e) => { root.wheel(e) }
         property <length> press-y;
         property <float> press-ratio;
@@ -67,15 +71,26 @@ export component ScrollView inherits Rectangle {
     in-out property <length> content-x <=> fl.content-x;
     in-out property <length> content-y <=> fl.content-y;
     out property <bool> at-bottom: fl.content-y <= -(fl.content-height - fl.height) + 24px;
-    // Direction of the most recent scroll (>0 up, <0 down, 0 scrollbar drag/flick).
+    // Direction of the most recent scroll (>0 up, <0 down, 0 neutral).
     out property <length> last-scroll-delta;
+    property <length> prev-y;
+    property <length> watched-y: fl.content-y;
+    changed watched-y => {
+        let delta = self.watched-y - self.prev-y;
+        if delta != 0px {
+            root.last-scroll-delta = delta;
+            self.prev-y = self.watched-y;
+        }
+    }
     callback scrolled();
 
     public function scroll-to-bottom() {
         fl.content-y = min(0px, -(fl.content-height - fl.height));
+        root.prev-y = fl.content-y;
     }
     public function scroll-to-top() {
         fl.content-y = 0px;
+        root.prev-y = 0px;
     }
 
     in property <bool> virtualized: false;
@@ -98,6 +113,7 @@ export component ScrollView inherits Rectangle {
         if next == fl.content-y { return reject; }
         root.last-scroll-delta = e.delta-y;
         fl.content-y = next;
+        root.prev-y = next;
         root.scrolled();
         return accept;
     }
@@ -108,9 +124,11 @@ export component ScrollView inherits Rectangle {
     changed max-scroll-watch => {
         if fl.content-y < -self.max-scroll-watch {
             fl.content-y = -self.max-scroll-watch;
+            root.prev-y = fl.content-y;
         }
         if fl.content-y > 0px {
             fl.content-y = 0px;
+            root.prev-y = 0px;
         }
     }
 
@@ -121,17 +139,21 @@ export component ScrollView inherits Rectangle {
     fl := Flickable {
         x: 0;
         y: 0;
-        // Scrollbar space is always reserved: tying it to the content height would loop.
-        width: parent.width - bar.width;
+        // Desktop reserves scrollbar width (tying it to content height would loop); touch uses an overlay indicator.
+        width: Theme.touch ? parent.width : parent.width - bar.width;
         height: parent.height;
-        interactive: false;
+        interactive: Theme.touch;
         flicked => {
-            root.last-scroll-delta = 0px;
+            let delta = fl.content-y - root.prev-y;
+            if delta != 0px {
+                root.last-scroll-delta = delta;
+                root.prev-y = fl.content-y;
+            }
             root.scrolled();
         }
         // Slint positions virtualized rows relative to the viewport. Only
         // ordinary Flickables translate their entire content vertically.
-        TouchArea {
+        if !Theme.touch: TouchArea {
             x: -fl.content-x;
             y: root.virtualized ? 0px : -fl.content-y;
             width: fl.width;
@@ -141,7 +163,7 @@ export component ScrollView inherits Rectangle {
         @children
     }
     bar := ScrollBar {
-        x: parent.width - self.width;
+        x: parent.width - self.width - (Theme.touch ? 1px : 0px);
         y: 0;
         height: parent.height;
         visible: fl.content-height > fl.height + 1px;
@@ -151,6 +173,7 @@ export component ScrollView inherits Rectangle {
         wheel(e) => { root.wheel(e) }
         scrolled(delta) => {
             root.last-scroll-delta = delta;
+            root.prev-y = fl.content-y;
             root.scrolled();
         }
     }
@@ -364,7 +387,7 @@ export component DialogFrame inherits Rectangle {
     VerticalLayout {
         padding: 1px;
         Rectangle {
-            height: 28px;
+            height: Theme.touch ? 36px : 28px;
             background: Theme.dialog-title;
             border-top-left-radius: Theme.radius-md;
             border-top-right-radius: Theme.radius-md;
@@ -377,14 +400,14 @@ export component DialogFrame inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                padding-left: 8px;
+                padding-left: Theme.touch ? 10px : 8px;
                 spacing: 6px;
                 if root.icon.width > 0: VerticalLayout {
                     alignment: center;
                     Image {
                         source: root.icon;
-                        width: 13px;
-                        height: 13px;
+                        width: Theme.touch ? 15px : 13px;
+                        height: self.width;
                         colorize: root.icon-color;
                     }
                 }
@@ -400,7 +423,7 @@ export component DialogFrame inherits Rectangle {
                 if root.action-icon.width > 0: FlatIconButton {
                     icon: root.action-icon;
                     tip: root.action-tip;
-                    height: 26px;
+                    height: Theme.touch ? 34px : 26px;
                     clicked => {
                         root.action-clicked();
                     }
@@ -409,7 +432,7 @@ export component DialogFrame inherits Rectangle {
                     icon: @image-url("icons/close.svg");
                     close-style: true;
                     tip: root.close-tip;
-                    height: 26px;
+                    height: Theme.touch ? 34px : 26px;
                     clicked => {
                         root.close();
                     }
@@ -440,28 +463,38 @@ export component GroupBox inherits Rectangle {
     }
 }
 
-/// "Label: control" settings row.
-export component FieldRow inherits HorizontalLayout {
+/// "Label: control" settings row (stacks label above controls on touch screens).
+export component FieldRow inherits VerticalLayout {
     in property <string> label;
     in property <string> tip;
     in property <length> label-width: 170px;
-    spacing: 8px;
-    Rectangle {
-        width: root.label-width;
-        Text {
-            width: 100%;
-            height: 100%;
-            text: root.label;
-            color: Theme.text-secondary;
-            font-size: Theme.font-size;
-            vertical-alignment: center;
-            wrap: word-wrap;
-        }
-        TipArea {
-            tip: root.tip;
-        }
+    spacing: Theme.touch ? 4px : 0px;
+    if Theme.touch: Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-small;
+        font-weight: 600;
+        wrap: word-wrap;
     }
-    @children
+    HorizontalLayout {
+        spacing: 8px;
+        if !Theme.touch: Rectangle {
+            width: root.label-width;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            TipArea {
+                tip: root.tip;
+            }
+        }
+        @children
+    }
 }
 
 export component Banner inherits Rectangle {
@@ -469,7 +502,7 @@ export component Banner inherits Rectangle {
     in property <color> tone: Theme.text-warn;
     in property <bool> closable: true;
     callback close();
-    min-height: 24px;
+    min-height: Theme.touch ? 32px : 24px;
     border-radius: Theme.radius-xs;
     background: root.tone.with-alpha(0.12);
     border-width: 1px;
@@ -477,13 +510,15 @@ export component Banner inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 2px;
+        padding-top: Theme.touch ? 4px : 0px;
+        padding-bottom: Theme.touch ? 4px : 0px;
         spacing: 6px;
         VerticalLayout {
             alignment: center;
             Image {
                 source: @image-url("icons/warn.svg");
-                width: 13px;
-                height: 13px;
+                width: Theme.touch ? 15px : 13px;
+                height: self.width;
                 colorize: root.tone;
             }
         }
@@ -500,8 +535,8 @@ export component Banner inherits Rectangle {
             alignment: center;
             FlatIconButton {
                 icon: @image-url("icons/close.svg");
-                icon-size: 9px;
-                width: 22px;
+                icon-size: Theme.touch ? 12px : 9px;
+                width: Theme.touch ? 32px : 22px;
                 tip: "Dismiss";
                 clicked => {
                     root.close();

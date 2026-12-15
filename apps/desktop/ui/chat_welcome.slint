@@ -1,8 +1,8 @@
 // Startup welcome card with rolling mascot (only mounted when disconnected on page 0).
 
 import { Theme } from "theme.slint";
-import { AeroButton } from "widgets.slint";
-import { Store } from "store.slint";
+import { AeroButton, Gloss, ScrollView } from "widgets.slint";
+import { ConnectState, Store } from "store.slint";
 
 export component WelcomeCard inherits Rectangle {
     // Grounded rolling mascot along the bottom of the startup screen.
@@ -40,19 +40,24 @@ export component WelcomeCard inherits Rectangle {
     }
 
     VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
         alignment: center;
+        padding-bottom: Theme.touch ? 48px : 0px;
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: 340px;
-                height: card.preferred-height;
+                width: min(parent.width - 24px, Theme.touch ? 380px : 340px);
+                height: min(root.height - (Theme.touch ? 112px : 32px), card.preferred-height);
                 background: Theme.glass-card;
                 border-width: 1px;
                 border-radius: Theme.radius-lg;
                 border-color: Theme.border-subtle;
                 card := VerticalLayout {
-                    padding: 18px;
-                    spacing: 10px;
+                    padding: Theme.touch ? 16px : 18px;
+                    spacing: Theme.touch ? 12px : 10px;
                     HorizontalLayout {
                         alignment: center;
                         spacing: 8px;
@@ -70,16 +75,103 @@ export component WelcomeCard inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Rustingly fast voicecoms.";
-                        color: Theme.text-secondary;
+                        text: Store.reconnecting ? Store.status-text : "Rustingly fast voicecoms.";
+                        color: Store.reconnecting ? Theme.text-warn : Theme.text-secondary;
                         horizontal-alignment: center;
                         font-size: Theme.font-size;
+                        wrap: word-wrap;
+                    }
+                    // Mobile quick-connect: one tap joins a saved server directly.
+                    if Theme.touch && ConnectState.bookmarks.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Saved Servers";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                            font-weight: 700;
+                        }
+                        Rectangle {
+                            height: min(172px, ConnectState.bookmarks.length * 42px + 4px);
+                            border-width: 1px;
+                            border-radius: Theme.radius-sm;
+                            border-color: Theme.border-inset;
+                            background: Theme.input;
+                            ScrollView {
+                                x: 1px;
+                                y: 1px;
+                                width: parent.width - 2px;
+                                height: parent.height - 2px;
+                                VerticalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+                                    for bm[i] in ConnectState.bookmarks: Rectangle {
+                                        height: 40px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: qta.pressed ? Theme.border-pressed : Theme.border-subtle;
+                                        background: qta.pressed ? Theme.btn-active : Theme.btn;
+                                        Gloss {
+                                            radius: Theme.radius-sm;
+                                            tone: qta.pressed ? Theme.gloss-pressed : Theme.gloss-soft;
+                                        }
+                                        qta := TouchArea {
+                                            enabled: Store.ready && !ConnectState.busy;
+                                            clicked => {
+                                                ConnectState.connect-bookmark(i);
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                Text {
+                                                    text: bm.label;
+                                                    color: Theme.text;
+                                                    font-size: Theme.font-size;
+                                                    font-weight: 600;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: bm.address;
+                                                    color: Theme.text-muted;
+                                                    font-family: Theme.font-mono;
+                                                    font-size: Theme.font-size-caption;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                            if bm.pinned: VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    source: @image-url("icons/lock.svg");
+                                                    width: 13px;
+                                                    height: 13px;
+                                                    colorize: Theme.led-online;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    source: @image-url("icons/connect.svg");
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    colorize: Theme.text-accent;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     HorizontalLayout {
                         alignment: center;
                         spacing: 6px;
                         AeroButton {
-                            text: "Connect...";
+                            horizontal-stretch: Theme.touch ? 1 : 0;
+                            text: Theme.touch && ConnectState.bookmarks.length > 0 ? "Other Server..." : "Connect...";
                             icon: @image-url("icons/connect.svg");
                             primary: true;
                             enabled: Store.ready;
@@ -89,12 +181,13 @@ export component WelcomeCard inherits Rectangle {
                             }
                         }
                         AeroButton {
-                            text: "Audio Settings...";
+                            horizontal-stretch: Theme.touch ? 1 : 0;
+                            text: Theme.touch ? "Settings..." : "Audio Settings...";
                             icon: @image-url("icons/settings.svg");
                             enabled: Store.ready;
                             tip: "Configure microphone, speakers and noise cancellation";
                             clicked => {
-                                Store.open-settings("audio");
+                                Store.open-settings(Theme.touch ? "general" : "audio");
                             }
                         }
                     }

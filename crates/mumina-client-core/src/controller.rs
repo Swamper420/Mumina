@@ -2892,6 +2892,9 @@ mod tests {
         assert!(!ctrl.manual_ptt.load(Ordering::Acquire));
         assert!(ctrl.edit_settings(|s| s.ptt_hotkey.clear()).await.is_err());
         assert_eq!(ctrl.settings().await.ptt_hotkey, "KeyV");
+        ctrl.edit_settings(|s| s.voice_mode = VoiceActivationMode::PushToTalk)
+            .await
+            .unwrap();
         ctrl.set_manual_ptt_now(true);
         ctrl.edit_settings(|s| s.voice_mode = VoiceActivationMode::VoiceActivity)
             .await

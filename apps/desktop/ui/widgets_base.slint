@@ -162,14 +162,15 @@ export component Tag inherits Rectangle {
     in property <string> tip;
     callback clicked();
     in property <bool> clickable;
-    min-height: 15px;
-    preferred-height: 15px;
-    width: tag-text.preferred-width + 8px;
+    property <length> pill-h: Theme.touch ? 18px : 15px;
+    min-height: root.pill-h;
+    preferred-height: root.pill-h;
+    width: tag-text.preferred-width + (Theme.touch ? 10px : 8px);
     Rectangle {
         x: 0;
-        y: (parent.height - 15px) / 2;
+        y: (parent.height - root.pill-h) / 2;
         width: parent.width;
-        height: 15px;
+        height: root.pill-h;
         border-radius: Theme.radius-xs;
         border-width: 1px;
         border-color: root.tone.with-alpha(0.55);
@@ -221,7 +222,7 @@ export component Separator inherits Rectangle {
 
 export component SectionHeader inherits Rectangle {
     in property <string> title;
-    height: 24px;
+    height: Theme.touch ? 30px : 24px;
     background: Theme.section-header;
     border-width: 1px;
     border-color: Theme.border-dark;
@@ -267,7 +268,7 @@ export component AeroButton inherits Rectangle {
     property <bool> down: root.enabled && (ta.pressed || root.active);
 
     min-height: root.compact ? Theme.button-compact-height : Theme.button-height;
-    max-height: root.compact ? 24px : 30px;
+    max-height: root.compact ? Theme.button-compact-height + 4px : Theme.button-height + 6px;
     min-width: root.compact ? Theme.button-compact-height : Theme.button-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -294,16 +295,16 @@ export component AeroButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.text == "" ? 3px : (root.compact ? 6px : 9px);
-        padding-right: root.text == "" ? 3px : (root.compact ? 6px : 9px);
-        spacing: root.compact ? 4px : 5px;
+        padding-left: root.text == "" ? (Theme.touch ? 6px : 3px) : (root.compact ? (Theme.touch ? 9px : 6px) : (Theme.touch ? 12px : 9px));
+        padding-right: root.text == "" ? (Theme.touch ? 6px : 3px) : (root.compact ? (Theme.touch ? 9px : 6px) : (Theme.touch ? 12px : 9px));
+        spacing: root.compact ? (Theme.touch ? 5px : 4px) : (Theme.touch ? 6px : 5px);
         alignment: center;
         if root.icon.width > 0: VerticalLayout {
             alignment: center;
             Image {
                 source: root.icon;
-                width: root.compact ? 11px : 13px;
-                height: root.compact ? 11px : 13px;
+                width: root.compact ? (Theme.touch ? 13px : 11px) : (Theme.touch ? 15px : 13px);
+                height: self.width;
                 colorize: !root.enabled ? Theme.text-muted : root.active && root.danger ? Theme.text-danger-bright : root.hot ? Theme.text-bright : Theme.text;
             }
         }
@@ -339,11 +340,11 @@ export component FlatIconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> active;
     in property <bool> close-style;
-    in property <length> icon-size: 11px;
+    in property <length> icon-size: Theme.touch ? 15px : 11px;
     // -1 = automatic (close-style -> 7 back, else 1 click), 0 = silent, 1..7 = explicit UiSound id.
     in property <int> sound: -1;
     callback clicked();
-    width: 30px;
+    width: Theme.touch ? 36px : 30px;
     height: Theme.control-height;
     background: !root.enabled ? transparent
         : ta.pressed ? (root.close-style ? Theme.btn-danger-active : Theme.btn-active)

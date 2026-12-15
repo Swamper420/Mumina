@@ -13,26 +13,28 @@ export component ConnectDialog inherits ModalBackdrop {
     }
     DialogFrame {
         x: (root.width - self.width) / 2;
-        y: max(8px, (root.height - self.height) / 2);
+        y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
         title: "Connect to a Server";
         icon: @image-url("icons/connect.svg");
-        width: min(parent.width - 24px, 480px);
-        height: min(parent.height - 16px, self.preferred-height);
+        width: min(parent.width - (Theme.touch ? 12px : 24px), 480px);
+        height: min(parent.height - (Theme.touch ? 8px : 16px), body.preferred-height + (Theme.touch ? 40px : 32px));
         close => {
             ConnectState.cancel();
         }
-        VerticalLayout {
+        ScrollView {
+            body := VerticalLayout {
             padding: 10px;
             spacing: 8px;
             if ConnectState.bookmarks.length > 0: VerticalLayout {
                 spacing: 4px;
                 Text {
-                    text: Theme.touch ? "Saved servers (double-tap to connect)" : "Saved servers (double-click to connect)";
+                    text: Theme.touch ? "Saved servers (tap a server to edit, or tap Connect)" : "Saved servers (double-click to connect)";
                     color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
                 }
                 Rectangle {
-                    height: min(140px, ConnectState.bookmarks.length * 22px + 4px);
+                    property <length> bm-row-h: Theme.touch ? 42px : 22px;
+                    height: min(Theme.touch ? 172px : 140px, ConnectState.bookmarks.length * self.bm-row-h + 4px);
                     border-width: 1px;
                     border-color: Theme.border-inset;
                     background: Theme.input;
@@ -43,20 +45,29 @@ export component ConnectDialog inherits ModalBackdrop {
                         height: parent.height - 2px;
                         VerticalLayout {
                             for bm[i] in ConnectState.bookmarks: Rectangle {
-                                height: 22px;
+                                height: Theme.touch ? 42px : 22px;
                                 background: i == ConnectState.selected ? Theme.row-selected : bta.has-hover ? Theme.row-hover : transparent;
+                                bta := TipArea {
+                                    tip: bm.pinned ? "Certificate pinned (TOFU)" : "";
+                                    clicked => {
+                                        ConnectState.select-bookmark(i);
+                                    }
+                                    double-clicked => {
+                                        ConnectState.connect-bookmark(i);
+                                    }
+                                }
                                 HorizontalLayout {
-                                    padding-left: 6px;
+                                    padding-left: Theme.touch ? 8px : 6px;
                                     padding-right: 6px;
                                     spacing: 6px;
-                                    Text {
+                                    if !Theme.touch: Text {
                                         text: bm.label;
                                         color: Theme.text;
                                         font-size: Theme.font-size;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
-                                    Text {
+                                    if !Theme.touch: Text {
                                         text: bm.address;
                                         color: Theme.text-muted;
                                         font-family: Theme.font-mono;
@@ -65,23 +76,44 @@ export component ConnectDialog inherits ModalBackdrop {
                                         horizontal-stretch: 1;
                                         overflow: elide;
                                     }
+                                    if Theme.touch: VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: bm.label;
+                                            color: Theme.text;
+                                            font-size: Theme.font-size;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: bm.address;
+                                            color: Theme.text-muted;
+                                            font-family: Theme.font-mono;
+                                            font-size: Theme.font-size-caption;
+                                            overflow: elide;
+                                        }
+                                    }
                                     if bm.pinned: VerticalLayout {
                                         alignment: center;
                                         Image {
                                             source: @image-url("icons/lock.svg");
-                                            width: 11px;
-                                            height: 11px;
+                                            width: Theme.touch ? 13px : 11px;
+                                            height: self.width;
                                             colorize: Theme.led-online;
                                         }
                                     }
-                                }
-                                bta := TipArea {
-                                    tip: bm.pinned ? "Certificate pinned (TOFU)" : "";
-                                    clicked => {
-                                        ConnectState.select-bookmark(i);
-                                    }
-                                    double-clicked => {
-                                        ConnectState.connect-bookmark(i);
+                                    if Theme.touch: VerticalLayout {
+                                        alignment: center;
+                                        AeroButton {
+                                            compact: true;
+                                            text: "Connect";
+                                            primary: true;
+                                            enabled: !ConnectState.busy;
+                                            clicked => {
+                                                ConnectState.connect-bookmark(i);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -263,10 +295,13 @@ export component ConnectDialog inherits ModalBackdrop {
                     }
                 }
             }
+            }
         }
     }
     init => {
-        address.focus-input();
+        if !Theme.touch || ConnectState.bookmarks.length == 0 {
+            address.focus-input();
+        }
     }
 }
 
@@ -276,15 +311,16 @@ export component ChannelDialog inherits ModalBackdrop {
     }
     DialogFrame {
         x: (root.width - self.width) / 2;
-        y: max(8px, (root.height - self.height) / 2);
+        y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
         title: ChannelDialogState.mode == 1 ? "Create Channel" : ChannelDialogState.mode == 2 ? "Edit Channel" : "Delete Channel";
         icon: @image-url("icons/channel-voice.svg");
-        width: min(parent.width - 24px, 400px);
-        height: min(parent.height - 16px, self.preferred-height);
+        width: min(parent.width - (Theme.touch ? 12px : 24px), 400px);
+        height: min(parent.height - (Theme.touch ? 8px : 16px), ch-body.preferred-height + (Theme.touch ? 40px : 32px));
         close => {
             ChannelDialogState.mode = 0;
         }
-        VerticalLayout {
+        ScrollView {
+            ch-body := VerticalLayout {
             padding: 10px;
             spacing: 8px;
             if ChannelDialogState.mode != 3: FieldRow {
@@ -344,6 +380,7 @@ export component ChannelDialog inherits ModalBackdrop {
                     }
                 }
             }
+            }
         }
     }
 }
@@ -352,7 +389,7 @@ export component ChannelDialog inherits ModalBackdrop {
 export component ContextMenuLayer inherits ContextMenuLayerBase {
     anchor-x: MenuState.x;
     anchor-y: MenuState.y;
-    menu-width: 220px;
+    menu-width: Theme.touch ? 256px : 220px;
     dismiss => {
         MenuState.kind = 0;
     }

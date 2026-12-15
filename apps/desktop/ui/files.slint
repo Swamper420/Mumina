@@ -17,7 +17,7 @@ component NavRow inherits Rectangle {
     in property <int> kind;
     in property <bool> active;
     callback clicked();
-    height: 24px;
+    height: Theme.touch ? 36px : 24px;
     border-radius: 2px;
     border-width: root.active || ta.has-hover ? 1px : 0px;
     border-color: root.active ? Theme.row-selected-border : Theme.row-hover-border;
@@ -171,7 +171,7 @@ component NavPane inherits Rectangle {
 component Toolbar inherits Rectangle {
     out property <bool> searching: search.has-focus;
     in property <bool> narrow;
-    height: 34px;
+    height: Theme.touch ? 44px : 34px;
     background: Theme.toolbar;
     border-width: 1px;
     border-color: Theme.border-dark;
@@ -223,8 +223,8 @@ component Toolbar inherits Rectangle {
         }
         if FilesState.query != "": FlatIconButton {
             icon: @image-url("icons/close.svg");
-            icon-size: 9px;
-            width: 22px;
+            icon-size: Theme.touch ? 12px : 9px;
+            width: Theme.touch ? 32px : 22px;
             tip: "Clear search";
             clicked => {
                 FilesState.query = "";

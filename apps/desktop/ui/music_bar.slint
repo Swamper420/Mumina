@@ -48,7 +48,7 @@ export component CoverArt inherits Rectangle {
 
 export component NowPlayingBar inherits Rectangle {
     property <bool> active: MusicBar.status == 2 || MusicBar.status == 3;
-    height: 60px;
+    height: Theme.touch ? 68px : 60px;
     background: ta.has-hover ? Theme.row-hover-accent : @linear-gradient(180deg, #16181c 0%, #0d0e11 100%);
     border-width: 1px;
     border-color: ta.has-hover ? Theme.row-hover-border : Theme.border-dark;
@@ -117,32 +117,32 @@ export component NowPlayingBar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
-                spacing: 1px;
+                spacing: Theme.touch ? 2px : 1px;
                 FlatIconButton {
-                    width: 22px;
-                    height: 26px;
+                    width: Theme.touch ? 34px : 22px;
+                    height: Theme.touch ? 34px : 26px;
                     icon: @image-url("icons/skip-prev.svg");
-                    icon-size: 11px;
+                    icon-size: Theme.touch ? 14px : 11px;
                     tip: "Previous song";
                     clicked => {
                         MusicBar.previous();
                     }
                 }
                 FlatIconButton {
-                    width: 26px;
-                    height: 26px;
+                    width: Theme.touch ? 36px : 26px;
+                    height: Theme.touch ? 34px : 26px;
                     icon: MusicBar.status == 2 ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-                    icon-size: 13px;
+                    icon-size: Theme.touch ? 16px : 13px;
                     tip: MusicBar.status == 2 ? "Pause" : "Play";
                     clicked => {
                         MusicBar.play-pause();
                     }
                 }
                 FlatIconButton {
-                    width: 22px;
-                    height: 26px;
+                    width: Theme.touch ? 34px : 22px;
+                    height: Theme.touch ? 34px : 26px;
                     icon: @image-url("icons/skip-next.svg");
-                    icon-size: 11px;
+                    icon-size: Theme.touch ? 14px : 11px;
                     tip: "Next song";
                     clicked => {
                         MusicBar.next();

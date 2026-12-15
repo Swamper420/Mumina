@@ -15,12 +15,12 @@ export global Theme {
     // Typography
     out property <string> font-ui: "Segoe UI";
     out property <string> font-mono: "Consolas";
-    out property <length> font-size-micro: 9px;
-    out property <length> font-size-caption: 10px;
-    out property <length> font-size-small: 11px;
-    out property <length> font-size: 12px;
-    out property <length> font-size-title: 13px;
-    out property <length> font-size-heading: 18px;
+    out property <length> font-size-micro: root.touch ? 10px : 9px;
+    out property <length> font-size-caption: root.touch ? 11px : 10px;
+    out property <length> font-size-small: root.touch ? 12px : 11px;
+    out property <length> font-size: root.touch ? 14px : 12px;
+    out property <length> font-size-title: root.touch ? 15px : 13px;
+    out property <length> font-size-heading: root.touch ? 20px : 18px;
 
     // Metrics (radii, spacing, standard control heights)
     out property <length> radius-xs: 2px;
@@ -28,14 +28,14 @@ export global Theme {
     out property <length> radius-md: 4px;
     out property <length> radius-lg: 5px;
     out property <length> space-xs: 4px;
-    out property <length> space-sm: 6px;
-    out property <length> space-md: 8px;
+    out property <length> space-sm: root.touch ? 8px : 6px;
+    out property <length> space-md: root.touch ? 10px : 8px;
     out property <length> space-lg: 12px;
-    out property <length> control-height: 22px;
-    out property <length> button-height: 24px;
-    out property <length> button-compact-height: 20px;
-    out property <length> toolbar-height: 32px;
-    out property <length> statusbar-height: 24px;
+    out property <length> control-height: root.touch ? 32px : 22px;
+    out property <length> button-height: root.touch ? 34px : 24px;
+    out property <length> button-compact-height: root.touch ? 28px : 20px;
+    out property <length> toolbar-height: root.touch ? 40px : 32px;
+    out property <length> statusbar-height: root.touch ? 28px : 24px;
 
     // Carbon / glass surfaces. The glass is translucent on purpose: the carbon weave
     // (icons/carbon.svg, tiled in SubWindow/AppWindow) must stay visible through the panels.

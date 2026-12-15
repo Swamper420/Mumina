@@ -47,7 +47,7 @@ impl Default for DenoiserEngineConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            model_id: "dpdfnet2_48khz_hr".to_string(),
+            model_id: crate::DEFAULT_DPDFNET_MODEL.to_string(),
             model_path: None,
             expected_sha256: None,
             attenuation_limit_db: 100.0,
@@ -105,7 +105,7 @@ impl Default for AudioEngineConfig {
             normalizer: NormalizerConfig::default(),
             input_gain_pct: 100,
             output_volume_pct: 100,
-            ptt_mode: true,
+            ptt_mode: cfg!(target_os = "android"),
             ptt_release_delay_ms: 120,
             vad_open_db: -36.0,
             vad_close_db: -44.0,

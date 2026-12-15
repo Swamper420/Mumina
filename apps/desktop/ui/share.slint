@@ -7,9 +7,9 @@ import { ShareTile, Store } from "store.slint";
 
 /// Icon button for the dark video overlays.
 component OverlayButton inherits FlatIconButton {
-    width: 30px;
-    height: 26px;
-    icon-size: 14px;
+    width: Theme.touch ? 36px : 30px;
+    height: Theme.touch ? 34px : 26px;
+    icon-size: Theme.touch ? 16px : 14px;
 }
 
 component ShareView inherits Rectangle {
@@ -20,7 +20,8 @@ component ShareView inherits Rectangle {
     in property <bool> spotlit;
     in property <bool> multi;
     property <bool> idle;
-    property <bool> show-controls: ta.has-hover && !root.idle && !root.compact;
+    property <bool> touch-controls;
+    property <bool> show-controls: !root.compact && (Theme.touch ? root.touch-controls : (ta.has-hover && !root.idle));
 
     function wake() {
         root.idle = false;
@@ -34,10 +35,11 @@ component ShareView inherits Rectangle {
     border-color: root.compact && ta.has-hover ? Theme.border-accent : root.fullscreen ? transparent : #1c1c1c;
 
     hide-timer := Timer {
-        interval: 2500ms;
+        interval: Theme.touch ? 3000ms : 2500ms;
         running: false;
         triggered => {
             root.idle = true;
+            root.touch-controls = false;
             self.stop();
         }
     }
@@ -45,13 +47,17 @@ component ShareView inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: root.fullscreen && root.idle ? MouseCursor.none : root.compact ? MouseCursor.pointer : MouseCursor.default;
         changed mouse-x => {
-            root.wake();
+            if !Theme.touch {
+                root.wake();
+            }
         }
         changed mouse-y => {
-            root.wake();
+            if !Theme.touch {
+                root.wake();
+            }
         }
         changed has-hover => {
-            if !self.has-hover {
+            if !self.has-hover && !Theme.touch {
                 hide-timer.stop();
                 root.idle = false;
             }
@@ -59,6 +65,13 @@ component ShareView inherits Rectangle {
         clicked => {
             if root.compact {
                 Store.focus-share(root.tile.session-id);
+            } else if Theme.touch {
+                root.touch-controls = !root.touch-controls;
+                if root.touch-controls {
+                    root.wake();
+                } else {
+                    hide-timer.stop();
+                }
             }
         }
         double-clicked => {
@@ -140,10 +153,10 @@ component ShareView inherits Rectangle {
             }
         }
 
-        // Playback controls (bottom), shown while the pointer moves over the picture.
+        // Playback controls (bottom), shown while the pointer moves over the picture (or on tap on touch).
         if root.show-controls: Rectangle {
             y: parent.height - self.height;
-            height: 44px;
+            height: Theme.touch ? 52px : 44px;
             background: @linear-gradient(0deg, #000000e0 0%, #000000a0 55%, #00000000 100%);
             // Swallow clicks so a double-click on the bar does not toggle fullscreen.
             TouchArea { }
@@ -152,7 +165,7 @@ component ShareView inherits Rectangle {
                 padding-right: 6px;
                 padding-top: 12px;
                 padding-bottom: 4px;
-                spacing: 2px;
+                spacing: Theme.touch ? 4px : 2px;
                 if !root.tile.local && root.tile.has-audio: OverlayButton {
                     icon: root.tile.audio-muted ? @image-url("icons/speaker-off.svg") : @image-url("icons/speaker.svg");
                     tip: root.tile.audio-muted ? "Unmute " + root.tile.name + "'s shared sound" : "Mute " + root.tile.name + "'s shared sound";
@@ -160,16 +173,18 @@ component ShareView inherits Rectangle {
                         Store.set-share-audio(root.tile.session-id, root.tile.audio-volume, !root.tile.audio-muted);
                     }
                 }
-                if !root.tile.local && root.tile.has-audio: AeroSlider {
-                    width: 90px;
-                    y: 4px;
-                    value: root.tile.audio-volume;
-                    minimum: 0;
-                    maximum: 200;
-                    step: 5;
-                    tip: "Shared sound volume (" + root.tile.audio-volume + "%)";
-                    moved(v) => {
-                        Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
+                if !root.tile.local && root.tile.has-audio: VerticalLayout {
+                    alignment: center;
+                    AeroSlider {
+                        width: 90px;
+                        value: root.tile.audio-volume;
+                        minimum: 0;
+                        maximum: 200;
+                        step: 5;
+                        tip: "Shared sound volume (" + root.tile.audio-volume + "%)";
+                        moved(v) => {
+                            Store.set-share-audio(root.tile.session-id, v, root.tile.audio-muted);
+                        }
                     }
                 }
                 if !root.tile.local && root.tile.has-audio: Text {
@@ -221,13 +236,13 @@ component ShareView inherits Rectangle {
 }
 
 component StageToolbar inherits Rectangle {
-    height: 30px;
+    height: Theme.touch ? 40px : 30px;
     background: Theme.toolbar;
     border-width: 1px;
     border-color: Theme.border-dark;
     HorizontalLayout {
         padding-left: 8px;
-        padding-right: 4px;
+        padding-right: 6px;
         spacing: 6px;
         VerticalLayout {
             alignment: center;
@@ -261,61 +276,66 @@ component StageToolbar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if Store.local-sharing: AeroButton {
-            compact: true;
-            y: 4px;
-            height: 22px;
-            icon: @image-url("icons/eye.svg");
-            text: "Preview";
-            active: Store.local-preview;
-            tip: Store.local-preview ? "Hide what you are sending" : "Show what you are sending";
-            clicked => {
-                Store.toggle-local-preview();
+        if Store.local-sharing: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/eye.svg");
+                text: "Preview";
+                active: Store.local-preview;
+                tip: Store.local-preview ? "Hide what you are sending" : "Show what you are sending";
+                clicked => {
+                    Store.toggle-local-preview();
+                }
             }
         }
-        if Store.local-sharing: AeroButton {
-            compact: true;
-            y: 4px;
-            height: 22px;
-            icon: @image-url("icons/screen.svg");
-            text: "Stop Sharing";
-            danger: true;
-            active: true;
-            tip: "Stop sharing your screen";
-            clicked => {
-                Store.stop-share();
+        if Store.local-sharing: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/screen.svg");
+                text: "Stop Sharing";
+                danger: true;
+                active: true;
+                tip: "Stop sharing your screen";
+                clicked => {
+                    Store.stop-share();
+                }
             }
         }
-        if Store.shares.length > 1: AeroButton {
-            compact: true;
-            y: 4px;
-            height: 22px;
-            icon: Store.share-focus-index >= 0 ? @image-url("icons/grid.svg") : @image-url("icons/spotlight.svg");
-            tip: Store.share-focus-index >= 0 ? "Show all screens side by side" : "Spotlight the first screen";
-            clicked => {
-                Store.focus-share(Store.share-focus-index >= 0 ? -1 : Store.shares[0].session-id);
+        if Store.shares.length > 1: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: Store.share-focus-index >= 0 ? @image-url("icons/grid.svg") : @image-url("icons/spotlight.svg");
+                tip: Store.share-focus-index >= 0 ? "Show all screens side by side" : "Spotlight the first screen";
+                clicked => {
+                    Store.focus-share(Store.share-focus-index >= 0 ? -1 : Store.shares[0].session-id);
+                }
             }
         }
-        AeroButton {
-            compact: true;
-            y: 4px;
-            height: 22px;
-            icon: Store.stage-expanded ? @image-url("icons/chat.svg") : @image-url("icons/maximize.svg");
-            text: Store.stage-expanded ? "Show Chat" : "Expand";
-            tip: Store.stage-expanded ? "Show the chat below the video" : "Give the video the whole workspace";
-            clicked => {
-                Store.stage-expanded = !Store.stage-expanded;
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: Store.stage-expanded ? @image-url("icons/chat.svg") : @image-url("icons/maximize.svg");
+                text: Store.stage-expanded ? (Theme.touch ? "Chat" : "Show Chat") : "Expand";
+                tip: Store.stage-expanded ? "Show the chat below the video" : "Give the video the whole workspace";
+                clicked => {
+                    Store.stage-expanded = !Store.stage-expanded;
+                }
             }
         }
-        AeroButton {
-            compact: true;
-            y: 4px;
-            height: 22px;
-            icon: @image-url("icons/fullscreen.svg");
-            enabled: Store.shares.length > 0;
-            tip: Store.shares.length > 0 ? "Fullscreen (double-click a screen, Esc to leave)" : "Watch or preview a screen to go fullscreen";
-            clicked => {
-                Store.set-share-fullscreen(true);
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/fullscreen.svg");
+                enabled: Store.shares.length > 0;
+                tip: Store.shares.length > 0 ? "Fullscreen (double-click a screen, Esc to leave)" : "Watch or preview a screen to go fullscreen";
+                clicked => {
+                    Store.set-share-fullscreen(true);
+                }
             }
         }
     }

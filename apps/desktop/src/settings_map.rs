@@ -19,13 +19,28 @@ pub const RESOLUTIONS: [(u16, u16, &str); 6] = [
 ];
 
 /// Selectable DPDFNet models (id, label).
+#[cfg(target_os = "android")]
+pub const DPDFNET_MODELS: [(&str, &str); 3] = [
+    (
+        "dpdfnet_baseline",
+        "DPDFNet baseline (16 kHz, default, lightest)",
+    ),
+    ("dpdfnet2_48khz_hr", "DPDFNet-2 48 kHz HR (heavier)"),
+    (
+        "dpdfnet8_48khz_hr",
+        "DPDFNet-8 48 kHz HR (strongest, heaviest)",
+    ),
+];
+
+/// Selectable DPDFNet models (id, label).
+#[cfg(not(target_os = "android"))]
 pub const DPDFNET_MODELS: [(&str, &str); 3] = [
     ("dpdfnet2_48khz_hr", "DPDFNet-2 48 kHz HR (default, fast)"),
     (
         "dpdfnet8_48khz_hr",
         "DPDFNet-8 48 kHz HR (stronger, slower)",
     ),
-    ("dpdfnet_baseline", "DPDFNet baseline"),
+    ("dpdfnet_baseline", "DPDFNet baseline (16 kHz, lightest)"),
 ];
 
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
@@ -435,7 +450,7 @@ mod tests {
         let devices = AudioDeviceInventory::default();
         let mut data = to_data(&base, &devices);
         data.classic_sounds = true;
-        data.voice_mode = 1;
+        data.voice_mode = i32::from(base.voice_mode == VoiceActivationMode::PushToTalk);
         data.share_resolution = 1;
         data.log_level = 4;
         data.opus_bitrate = 96.4;
@@ -447,7 +462,7 @@ mod tests {
         let restored = from_data(&reopened, &s, &devices);
         assert!(!restored.classic_sounds);
         assert!(restored.sound_cues);
-        assert_eq!(s.voice_mode, VoiceActivationMode::VoiceActivity);
+        assert_ne!(s.voice_mode, base.voice_mode);
         assert_eq!(
             (s.screen_share_max_width, s.screen_share_max_height),
             (1280, 720)

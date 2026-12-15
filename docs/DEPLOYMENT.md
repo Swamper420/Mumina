@@ -253,7 +253,7 @@ plus `cmake` for the bundled static Opus.
 apps/android/build-ffmpeg.sh arm64-v8a ffmpeg-android   # LGPL FFmpeg 9.1: H.264 shares, playback
 export MUMINA_ANDROID_FFMPEG=$PWD/ffmpeg-android
 export MUMINA_ANDROID_LIBS=/path/to/libs          # <abi>/libonnxruntime.so (onnxruntime-android AAR)
-export MUMINA_ANDROID_ASSETS=/path/to/assets      # models/dpdfnet2_48khz_hr.onnx
+export MUMINA_ANDROID_ASSETS=/path/to/assets      # models/dpdfnet_baseline.onnx
 # Release signing (without these a debug key in ~/.android is used):
 export ANDROID_KEYSTORE=~/.android/mumina-release.jks ANDROID_KEYSTORE_PASS=...
 apps/android/build-apk.sh --abi arm64-v8a --out dist

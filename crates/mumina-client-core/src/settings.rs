@@ -16,6 +16,16 @@ pub const MAX_TRANSFER_SPEED_LIMIT_KIB_S: u32 = 1_048_576;
 /// transparent here, and a 40 ms frame (~640 bytes) still fits the default 1200-byte datagram.
 pub const MAX_OPUS_BITRATE_KBPS: u16 = 128;
 
+/// Default voice activation mode for fresh installs on this platform.
+/// Android defaults to Push-to-Talk (on-screen Hold to talk); desktop defaults to VAD.
+#[cfg(target_os = "android")]
+pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToTalk;
+
+/// Default voice activation mode for fresh installs on this platform.
+/// Android defaults to Push-to-Talk (on-screen Hold to talk); desktop defaults to VAD.
+#[cfg(not(target_os = "android"))]
+pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
+
 /// Current on-disk settings schema version.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
 
@@ -240,7 +250,7 @@ impl Default for ClientSettings {
             input_volume_pct: 100,
             output_volume_pct: 100,
             voice_normalization_enabled: true,
-            voice_mode: VoiceActivationMode::PushToTalk,
+            voice_mode: DEFAULT_VOICE_MODE,
             ptt_hotkey: "ControlLeft".to_string(),
             vad_sensitivity_db: -38.0,
             noise_suppression_enabled: true,
@@ -267,7 +277,7 @@ impl Default for ClientSettings {
             voice_normalization_target_dbfs: mumina_audio::normalizer::DEFAULT_TARGET_DBFS,
             voice_normalization_max_boost_db: mumina_audio::normalizer::DEFAULT_MAX_BOOST_DB,
             denoiser_backend: DenoiserBackend::DpdfNet,
-            dpdfnet_model: "dpdfnet2_48khz_hr".to_string(),
+            dpdfnet_model: mumina_audio::DEFAULT_DPDFNET_MODEL.to_string(),
             dpdfnet_attenuation_limit_db: 100.0,
             dpdfnet_wet_mix_pct: 100,
             vad_open_threshold_db: -36.0,
@@ -344,6 +354,9 @@ impl ClientSettings {
         self.watch_party_volume_pct = self.watch_party_volume_pct.min(100);
         self.high_pass_filter_hz = self.high_pass_filter_hz.min(300);
 
+        if self.dpdfnet_model.trim().is_empty() {
+            self.dpdfnet_model = mumina_audio::DEFAULT_DPDFNET_MODEL.to_string();
+        }
         if !self.dpdfnet_attenuation_limit_db.is_finite() {
             self.dpdfnet_attenuation_limit_db = 100.0;
         } else {
@@ -515,6 +528,7 @@ mod tests {
         let s = ClientSettings::default();
         assert_eq!(s.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
         assert_eq!(s.schema_version, SETTINGS_SCHEMA_VERSION);
+        assert_eq!(s.voice_mode, DEFAULT_VOICE_MODE);
         assert!(s.auto_install_models);
     }
 
