@@ -37,6 +37,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64-v8a)
+# Absolute: LIBOPUS_LIB_DIR and other paths under $OUT are read by build scripts that run in
+# their own crate directory (CI passes `--out dist`).
+mkdir -p "$OUT"
+OUT="$(realpath "$OUT")"
 
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}"
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
@@ -70,7 +74,7 @@ build_opus() {
     fi
     local tarball="$OUT/opus-$OPUS_VERSION.tar.gz"
     if [ ! -f "$tarball" ]; then
-        curl -sSfL -o "$tarball.part" \
+        curl -sSfL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$tarball.part" \
             "https://downloads.xiph.org/releases/opus/opus-$OPUS_VERSION.tar.gz"
         mv "$tarball.part" "$tarball"
     fi

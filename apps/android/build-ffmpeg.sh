@@ -41,7 +41,7 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 TARBALL="$OUT/ffmpeg-$FFMPEG_VERSION.tar.xz"
 if [ ! -f "$TARBALL" ]; then
-    curl -sSfL -o "$TARBALL.part" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+    curl -sSfL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$TARBALL.part" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
     mv "$TARBALL.part" "$TARBALL"
 fi
 echo "$FFMPEG_SHA256  $TARBALL" | sha256sum -c -
