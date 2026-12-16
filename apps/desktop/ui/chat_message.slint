@@ -607,7 +607,7 @@ export component MessageRow inherits Rectangle {
                 }
                 AeroButton {
                     compact: true;
-                    text: "+☺";
+                    icon: @image-url("icons/emoji.svg");
                     tip: "React to this message";
                     active: Store.reaction-target == root.data.id;
                     clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
@@ -665,7 +665,7 @@ export component MessageRow inherits Rectangle {
             }
             AeroButton {
                 compact: true;
-                text: "+☺";
+                icon: @image-url("icons/emoji.svg");
                 tip: "React to this message";
                 active: Store.reaction-target == root.data.id;
                 clicked => { Store.reaction-target = self.active ? "" : root.data.id; }

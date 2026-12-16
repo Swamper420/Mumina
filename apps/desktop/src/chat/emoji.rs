@@ -4,7 +4,7 @@ use super::*;
 use crate::{EmojiItem, SettingsState};
 use mumina_client_core::guess_mime_from_filename;
 use mumina_protocol::{EMOJI_SIDE, PublicKeyBytes, Reaction, SocialEvent};
-use slint::{Image, ModelRc, Timer, TimerMode, VecModel};
+use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::time::Duration;
@@ -155,6 +155,53 @@ fn filter_items(catalog: &Catalog, query: &str) -> Vec<EmojiItem> {
         .collect()
 }
 
+fn sync_emoji_model(
+    current: ModelRc<EmojiItem>,
+    set: impl FnOnce(ModelRc<EmojiItem>),
+    rows: Vec<EmojiItem>,
+) {
+    if let Some(vec) = current.as_any().downcast_ref::<VecModel<EmojiItem>>() {
+        crate::ui_util::sync_model(vec, rows);
+    } else {
+        set(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+fn tick_emoji_model(model: &ModelRc<EmojiItem>, anim_frames: &BTreeMap<String, Image>) {
+    let Some(vec) = model.as_any().downcast_ref::<VecModel<EmojiItem>>() else {
+        return;
+    };
+    for i in 0..vec.row_count() {
+        let Some(mut item) = vec.row_data(i) else {
+            continue;
+        };
+        let Some(frame) = anim_frames.get(item.key.as_str()) else {
+            continue;
+        };
+        if item.picture != *frame {
+            item.picture = frame.clone();
+            vec.set_row_data(i, item);
+        }
+    }
+}
+
+fn tick_chat_rows(chat_rows: &VecModel<crate::ChatRow>, anim_frames: &BTreeMap<String, Image>) {
+    for i in 0..chat_rows.row_count() {
+        let Some(row) = chat_rows.row_data(i) else {
+            continue;
+        };
+        if row.deleted {
+            continue;
+        }
+        if row.reactions.row_count() > 0 {
+            tick_emoji_model(&row.reactions, anim_frames);
+        }
+        if row.body_emojis.row_count() > 0 {
+            tick_emoji_model(&row.body_emojis, anim_frames);
+        }
+    }
+}
+
 pub(super) fn sync(app: &App) {
     let store = app.store();
     let emoji_query = store.get_emoji_search().to_string();
@@ -165,9 +212,21 @@ pub(super) fn sync(app: &App) {
     let choices = filter_items(catalog, &reaction_query);
     let search_results = filter_items(catalog, &emoji_query);
     drop(st);
-    store.set_custom_emoji(ModelRc::new(VecModel::from(custom)));
-    store.set_emoji_choices(ModelRc::new(VecModel::from(choices)));
-    store.set_emoji_search_results(ModelRc::new(VecModel::from(search_results)));
+    sync_emoji_model(
+        store.get_custom_emoji(),
+        |m| store.set_custom_emoji(m),
+        custom,
+    );
+    sync_emoji_model(
+        store.get_emoji_choices(),
+        |m| store.set_emoji_choices(m),
+        choices,
+    );
+    sync_emoji_model(
+        store.get_emoji_search_results(),
+        |m| store.set_emoji_search_results(m),
+        search_results,
+    );
 }
 
 pub(super) fn update_autocomplete(app: &App, text: &str) {
@@ -194,8 +253,12 @@ pub(super) fn update_autocomplete(app: &App, text: &str) {
             Vec::new()
         }
     };
-    app.store()
-        .set_emoji_autocomplete(ModelRc::new(VecModel::from(suggestions)));
+    let store = app.store();
+    sync_emoji_model(
+        store.get_emoji_autocomplete(),
+        |m| store.set_emoji_autocomplete(m),
+        suggestions,
+    );
 }
 
 fn trailing_emoji_query(text: &str) -> Option<&str> {
@@ -251,45 +314,42 @@ pub(super) fn ensure_anim_timer(app: &Rc<App>) {
     timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
         let Some(app) = weak.upgrade() else { return };
         let store = app.store();
-        let picker_open = store.get_emoji_picker_open() || !store.get_reaction_target().is_empty();
+        let emoji_picker_open = store.get_emoji_picker_open();
+        let reaction_picker_open = !store.get_reaction_target().is_empty();
+        let autocomplete_open = store.get_emoji_autocomplete().row_count() > 0;
         let settings_emoji = {
             let ss = app.ui.global::<SettingsState>();
             ss.get_open() && ss.get_tab() == "emoji"
         };
-        let chat_has_anim = {
+        let anim_frames: BTreeMap<String, Image> = {
             let mut st = app.st.borrow_mut();
             if !st.chat.emoji.has_animated() {
                 st.chat.emoji.stop_timer();
                 return;
             }
             st.chat.emoji.tick_ms = st.chat.emoji.tick_ms.wrapping_add(100);
+            let tick_ms = st.chat.emoji.tick_ms;
             st.chat
-                .selected
-                .and_then(|ch| st.chat.logs.get(&ch))
-                .is_some_and(|log| {
-                    log.messages.iter().any(|m| {
-                        m.reactions.iter().any(|r| {
-                            st.chat
-                                .emoji
-                                .icons
-                                .get(&r.emoji)
-                                .is_some_and(EmojiEntry::is_animated)
-                        }) || (m.body.contains(':')
-                            && st
-                                .chat
-                                .emoji
-                                .icons
-                                .iter()
-                                .any(|(k, e)| e.is_animated() && m.body.contains(k.as_str())))
-                    })
-                })
+                .emoji
+                .icons
+                .iter()
+                .filter(|(_, entry)| entry.is_animated())
+                .map(|(k, entry)| (k.clone(), entry.frame_at(tick_ms)))
+                .collect()
         };
-        if picker_open || settings_emoji {
-            sync(&app);
+        if settings_emoji {
+            tick_emoji_model(&store.get_custom_emoji(), &anim_frames);
         }
-        if chat_has_anim {
-            render(&app);
+        if reaction_picker_open {
+            tick_emoji_model(&store.get_emoji_choices(), &anim_frames);
         }
+        if emoji_picker_open {
+            tick_emoji_model(&store.get_emoji_search_results(), &anim_frames);
+        }
+        if autocomplete_open {
+            tick_emoji_model(&store.get_emoji_autocomplete(), &anim_frames);
+        }
+        tick_chat_rows(&app.chat_rows, &anim_frames);
     });
     app.st.borrow_mut().chat.emoji.anim_timer = Some(timer);
 }
@@ -674,4 +734,62 @@ fn wide_images_have_transparent_margins_at_64x64() {
     assert_eq!(data.len(), (EMOJI_SIDE * EMOJI_SIDE * 4) as usize);
     assert_eq!(data[3], 0);
     assert_eq!(data[(32 * EMOJI_SIDE * 4 + 3) as usize], 255);
+}
+
+#[test]
+fn sync_and_tick_preserve_vec_model_identity() {
+    let mut current: ModelRc<EmojiItem> = ModelRc::default();
+    let mut set_calls = 0;
+    let first_rows = vec![
+        EmojiItem {
+            key: ":party:".into(),
+            picture: Image::default(),
+            count: 0,
+            mine: true,
+        },
+        EmojiItem {
+            key: ":smile:".into(),
+            picture: Image::default(),
+            count: 1,
+            mine: false,
+        },
+    ];
+    sync_emoji_model(
+        current.clone(),
+        |m| {
+            set_calls += 1;
+            current = m;
+        },
+        first_rows,
+    );
+    assert_eq!(set_calls, 1);
+    let initial = current.clone();
+
+    // Subsequent sync updates the existing VecModel in place instead of replacing it.
+    sync_emoji_model(
+        current.clone(),
+        |m| {
+            set_calls += 1;
+            current = m;
+        },
+        vec![EmojiItem {
+            key: ":party:".into(),
+            picture: Image::default(),
+            count: 2,
+            mine: true,
+        }],
+    );
+    assert_eq!(set_calls, 1);
+    assert_eq!(current, initial);
+    assert_eq!(current.row_count(), 1);
+    assert_eq!(current.row_data(0).unwrap().count, 2);
+
+    // Ticking animated frames updates picture in place without replacing the model.
+    let buf = crate::pixels::rgba_from_bytes(&[255, 0, 0, 255], 1, 1).unwrap();
+    let frame = Image::from_rgba8(buf);
+    let mut anim_frames = BTreeMap::new();
+    anim_frames.insert(":party:".to_string(), frame.clone());
+    tick_emoji_model(&current, &anim_frames);
+    assert_eq!(current, initial);
+    assert_eq!(current.row_data(0).unwrap().picture, frame);
 }

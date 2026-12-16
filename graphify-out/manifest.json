@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1797422686.5693393,
-    "seen": 1797423183.1002216,
-    "ast_hash": "473088b7460aa5768ba115bdd9be9d2f",
+    "mtime": 1797427114.9961967,
+    "seen": 1797427134.1584775,
+    "ast_hash": "d1de041bdacb7a82e9f59490064ccd25",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1797422686.4623394,
-    "seen": 1797423183.0997522,
-    "ast_hash": "a6949fd123e59ef0c80c05546b0919be",
+    "mtime": 1797427114.9681969,
+    "seen": 1797427134.1580474,
+    "ast_hash": "14c42956ba5dd5462471d8f8e0ceafcb",
     "semantic_hash": ""
   },
   "crates/mumina-audio/Cargo.toml": {
@@ -36,8 +36,8 @@
     "semantic_hash": "6f2f69a8c3ede65df63d40486d8548ee"
   },
   "crates/mumina-client-core/src/lib.rs": {
-    "mtime": 1797422211.7975864,
-    "seen": 1797423183.1000488,
+    "mtime": 1797423456.3354387,
+    "seen": 1797423608.4260633,
     "ast_hash": "3666d238f8f32dc8cffe2e6e10c364ef",
     "semantic_hash": ""
   },
@@ -234,10 +234,10 @@
     "semantic_hash": ""
   },
   ".github/workflows/release.yml": {
-    "mtime": 1797319066.5481427,
-    "seen": 1797410818.9156995,
-    "ast_hash": "3a2d351f63564c86262bfd88a5b11776",
-    "semantic_hash": "3a2d351f63564c86262bfd88a5b11776"
+    "mtime": 1797424311.342579,
+    "seen": 1797424390.675999,
+    "ast_hash": "00ab297b2c2636ee8e1733babbdce489",
+    "semantic_hash": ""
   },
   "crates/mumina-client-core/src/diagnostics.rs": {
     "mtime": 1796572744.9772558,
@@ -2610,9 +2610,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/chat/emoji.rs": {
-    "mtime": 1797422321.0792754,
-    "seen": 1797423183.0998015,
-    "ast_hash": "1cb2ad5a9412d44a14034714d0456c0a",
+    "mtime": 1797426300.3212047,
+    "seen": 1797427134.1580918,
+    "ast_hash": "828aee9b04f65f20f9cc18f268ad6745",
     "semantic_hash": ""
   },
   "crates/mumina-protocol/src/chat.rs": {
@@ -2634,15 +2634,27 @@
     "semantic_hash": ""
   },
   "crates/mumina-server/src/store/video_emoji.rs": {
-    "mtime": 1797421945.6214397,
-    "seen": 1797423183.1001651,
-    "ast_hash": "ebd002e0661cdec80aec67998fc4ccf6",
+    "mtime": 1797423556.9677007,
+    "seen": 1797423608.4261756,
+    "ast_hash": "cf97dc6f20d4f61762b19d7b143f077b",
     "semantic_hash": ""
   },
   "docs/release-notes/v7.0.0.md": {
     "mtime": 1797422686.636339,
     "seen": 1797423183.100309,
     "ast_hash": "3bcabbe0491246f2e1f0e3eaad2c5e12",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v7.0.1.md": {
+    "mtime": 1797427114.984197,
+    "seen": 1797427134.1585677,
+    "ast_hash": "c299e329008495be34a0cf0097f75294",
+    "semantic_hash": ""
+  },
+  "apps/desktop/ui/icons/emoji.svg": {
+    "mtime": 1797426448.411641,
+    "seen": 1797427134.1586602,
+    "ast_hash": "f5f2b2e5bf01284b1fab23d186ef7345",
     "semantic_hash": ""
   }
 }
