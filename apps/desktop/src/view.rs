@@ -11,7 +11,7 @@ use mumina_client_core::{
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::app::App;
-use crate::{ChannelDialogState, MenuState, ShareDialogState, TreeRow};
+use crate::{ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, TreeRow};
 use slint::ComponentHandle;
 
 /// Map a dBFS level onto a 0..1 meter fill (-70 dBFS = empty).
@@ -71,6 +71,11 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
         .into(),
     );
     store.set_online_count(i32::try_from(snap.peers.len()).unwrap_or(i32::MAX));
+    store.set_is_admin(
+        snap.peers
+            .iter()
+            .any(|p| Some(p.session_id) == snap.session_id && p.is_admin),
+    );
 
     if was_connected && !connected {
         on_disconnected(app);
@@ -131,6 +136,7 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
 fn on_disconnected(app: &Rc<App>) {
     app.ui.global::<MenuState>().set_kind(0);
     app.ui.global::<ChannelDialogState>().set_mode(0);
+    app.ui.global::<EditHistoryState>().set_open(false);
     app.ui.global::<ShareDialogState>().set_open(false);
     let store = app.store();
     store.set_mobile_pane(0);
@@ -264,6 +270,7 @@ fn tree_rows(
             selected: chat.selected == Some(ch.id),
             count: i32::try_from(members.len()).unwrap_or(0),
             unread: i32::try_from(chat.unread_for(ch.id)).unwrap_or(i32::MAX),
+            unread_mentions: i32::try_from(chat.unread_mentions_for(ch.id)).unwrap_or(i32::MAX),
             party: party.into(),
             game: snap.draw_games.iter().any(|g| g.channel_id == ch.id),
             ..TreeRow::default()
@@ -287,6 +294,11 @@ fn tree_rows(
         });
         for p in lobby {
             rows.push(peer_row(snap, p, own, speaking));
+        }
+    }
+    for row in &mut rows {
+        if let Some(img) = chat.avatars.get(row.fingerprint.as_str()) {
+            row.avatar = img.clone();
         }
     }
     rows

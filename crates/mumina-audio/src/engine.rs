@@ -1141,6 +1141,7 @@ fn run_capture_thread(
                             let _ = loopback_tx.try_send(PlaybackCommand::PushPacket {
                                 sender_id: 0,
                                 packet: JitterPacket {
+                                    generation: 0,
                                     seq: encoded.seq,
                                     timestamp: encoded.timestamp,
                                     flags: encoded.flags,

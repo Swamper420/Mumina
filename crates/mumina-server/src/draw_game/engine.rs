@@ -203,6 +203,12 @@ impl DrawGame {
         self.players.iter_mut().find(|p| p.session_id == id)
     }
 
+    pub(super) fn rename(&mut self, id: SessionId, name: &str) {
+        if let Some(player) = self.player_mut(id) {
+            player.nickname = name.to_owned();
+        }
+    }
+
     fn nickname(&self, id: SessionId) -> String {
         self.players
             .iter()

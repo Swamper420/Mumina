@@ -15,6 +15,7 @@ use crate::music::commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode, parse_mu
 use crate::music::downloader::{AsyncMusicCache, TrackDownloader};
 use crate::music::library::SavedSong;
 use crate::music::playlist::{PlaybackStatus, Playlist, TrackEntry};
+use crate::music::thumb::PreviewThumbCache;
 use crate::music::ytdlp::{BoxFuture, MediaResolver, ResolvedTrack, validate_media_url};
 use crate::{Bot, BotEvent, ChannelId};
 
@@ -83,6 +84,8 @@ pub struct MusicBotCore {
     resolver: Arc<dyn MediaResolver>,
     downloader: TrackDownloader,
     state: Mutex<PlaybackState>,
+    preview_thumbs: Mutex<PreviewThumbCache>,
+    http: reqwest::Client,
 }
 
 impl MusicBotCore {
@@ -112,6 +115,11 @@ impl MusicBotCore {
         let mut playlist = Playlist::new();
         playlist.set_repeat(saved_repeat);
         let downloader = TrackDownloader::new(cache.clone(), Arc::clone(&resolver));
+        mumina_client_core::install_tls_crypto_provider();
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("mumina-music-bot/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_default();
 
         Self {
             config,
@@ -127,6 +135,8 @@ impl MusicBotCore {
                 consecutive_errors: 0,
                 notice: None,
             }),
+            preview_thumbs: Mutex::new(PreviewThumbCache::default()),
+            http,
         }
     }
 

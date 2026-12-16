@@ -821,7 +821,8 @@ async fn pump_session_events(
             }
             SessionEvent::ChannelCreated(_)
             | SessionEvent::ChannelUpdated(_)
-            | SessionEvent::ChannelDeleted { .. } => BotEvent::ChannelsChanged,
+            | SessionEvent::ChannelDeleted { .. }
+            | SessionEvent::ChannelsReordered(_) => BotEvent::ChannelsChanged,
             SessionEvent::ControlError { message } | SessionEvent::ChatError { message } => {
                 BotEvent::Error(message)
             }
@@ -845,12 +846,16 @@ async fn pump_session_events(
                 return;
             }
             // Bots do not present screen shares, play Draw & Guess or care about RTT pongs.
-            SessionEvent::Pong { .. }
+            SessionEvent::Social(_)
+            | SessionEvent::PinChanged { .. }
+            | SessionEvent::AvatarChanged { .. }
+            | SessionEvent::Pong { .. }
             | SessionEvent::ScreenShareStarted(_)
             | SessionEvent::ScreenShareUpdated(_)
             | SessionEvent::ScreenShareStopped { .. }
             | SessionEvent::RequestVideoKeyframe
             | SessionEvent::VideoUplinkReport { .. }
+            | SessionEvent::Kicked { .. }
             | SessionEvent::DrawGame(_) => continue,
         };
         if events.send(out).await.is_err() {

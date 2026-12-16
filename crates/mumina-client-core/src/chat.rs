@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{AttachmentMetaDto, ChannelId, ChatMessageDto, PublicKeyBytes};
-use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, media_playback_status};
+use mumina_video::{
+    DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, MediaItem, media_playback_status,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
@@ -19,6 +21,7 @@ pub const SAFE_IMAGE_PREVIEW_MIMES: &[&str] = &[
     "image/gif",
     "image/webp",
     "image/bmp",
+    "image/avif",
 ];
 
 /// Audio/video formats supported for inline playback and Watch Together.
@@ -70,6 +73,12 @@ pub struct LocalFileInspection {
 /// UI-ready chat message view model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessageView {
+    pub sender_pubkey: PublicKeyBytes,
+    pub mentioned: bool,
+    pub mentions: Vec<mumina_protocol::Mention>,
+    pub reactions: Vec<mumina_protocol::Reaction>,
+    pub reply: Option<mumina_protocol::ReplyPreview>,
+    pub pinned: bool,
     pub id: i64,
     pub channel_id: ChannelId,
     pub sender_pubkey_fingerprint: String,
@@ -79,7 +88,7 @@ pub struct ChatMessageView {
     pub edited_at_unix_ms: Option<i64>,
     pub deleted_at_unix_ms: Option<i64>,
     pub body: String,
-    pub attachment: Option<AttachmentMetaDto>,
+    pub attachments: Vec<AttachmentMetaDto>,
 }
 
 /// Paginated history result returned to UI / headless callers.
@@ -117,6 +126,12 @@ pub struct SavedMediaInfo {
 #[must_use]
 pub fn to_chat_message_view(dto: ChatMessageDto, own_pubkey: &PublicKeyBytes) -> ChatMessageView {
     ChatMessageView {
+        sender_pubkey: dto.sender_pubkey,
+        mentioned: dto.mentions.iter().any(|m| m.pubkey == *own_pubkey),
+        mentions: dto.mentions,
+        reactions: dto.reactions,
+        reply: dto.reply,
+        pinned: dto.pinned,
         id: dto.id,
         channel_id: dto.channel_id,
         sender_pubkey_fingerprint: format_pubkey_fingerprint(&dto.sender_pubkey),
@@ -126,7 +141,7 @@ pub fn to_chat_message_view(dto: ChatMessageDto, own_pubkey: &PublicKeyBytes) ->
         edited_at_unix_ms: dto.edited_at_unix_ms,
         deleted_at_unix_ms: dto.deleted_at_unix_ms,
         body: dto.body,
-        attachment: dto.attachment,
+        attachments: dto.attachments,
     }
 }
 
@@ -252,7 +267,7 @@ pub fn check_media_compatibility(
         if !SAFE_IMAGE_PREVIEW_MIMES.contains(&resolved_mime.as_str()) {
             return MediaCompatibility::IncompatibleMedia {
                 reason: format!(
-                    "Incompatible image file type \"{filename}\" ({resolved_mime}): cannot be previewed inline. Supported images: PNG, JPG, GIF, WebP, BMP. You can still send it as a downloadable file."
+                    "Incompatible image file type \"{filename}\" ({resolved_mime}): cannot be previewed inline. Supported images: PNG, JPG, GIF, WebP, BMP, AVIF. You can still send it as a downloadable file."
                 ),
             };
         }
@@ -405,6 +420,45 @@ pub fn unique_destination_path(dir: &Path, filename: &str) -> PathBuf {
     dir.join(format!("{stem}-download"))
 }
 
+/// Decode a still image (such as AVIF) via the bundled FFmpeg `MediaDecoder`, fitting it into
+/// `max_w`×`max_h` and returning `(width, height, rgba_bytes)`.
+pub fn decode_still_image_rgba(
+    bytes: Vec<u8>,
+    max_w: u16,
+    max_h: u16,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let cfg = MediaDecoderConfig {
+        max_width: max_w.max(16),
+        max_height: max_h.max(16),
+        format: DecodedPixelFormat::Rgba,
+        audio_rate: None,
+    };
+    let (mut decoder, info) = MediaDecoder::open(bytes, &cfg).map_err(|e| e.to_string())?;
+    if !info.has_video {
+        return Err("image has no decodable frame".into());
+    }
+    loop {
+        match decoder.next_item().map_err(|e| e.to_string())? {
+            MediaItem::Video {
+                width,
+                height,
+                data,
+                ..
+            } => {
+                let w = u32::from(width);
+                let h = u32::from(height);
+                let expected = (w as usize) * (h as usize) * 4;
+                if w == 0 || h == 0 || data.len() < expected {
+                    return Err("decoded image frame is empty".into());
+                }
+                return Ok((w, h, data[..expected].to_vec()));
+            }
+            MediaItem::Audio { .. } => {}
+            MediaItem::End => return Err("image contained no video frame".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,6 +467,10 @@ mod tests {
     fn media_compatibility_flags_unsupported_images_and_av() {
         assert_eq!(
             check_media_compatibility("photo.png", "image/png", 1024),
+            MediaCompatibility::Compatible
+        );
+        assert_eq!(
+            check_media_compatibility("photo.avif", "image/avif", 1024),
             MediaCompatibility::Compatible
         );
         assert_eq!(

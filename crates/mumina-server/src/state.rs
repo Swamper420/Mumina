@@ -312,6 +312,25 @@ impl ServerState {
         })
     }
 
+    /// Use the same nickname limits as registration.
+    pub fn rename(&mut self, id: SessionId, nickname: String) -> Option<PeerInfo> {
+        let session = self.sessions.get_mut(&id)?;
+        let name: String = nickname
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect();
+        let name = if name.is_empty() {
+            "Guest".into()
+        } else {
+            name
+        };
+        session.peer.nickname.clone_from(&name);
+        self.known_peers.insert(session.peer.pubkey, name);
+        Some(session.peer.clone())
+    }
+
     /// Update a peer's self-mute / self-deafen state and return updated peer & broadcast list.
     pub fn update_voice_state(
         &mut self,
@@ -660,5 +679,52 @@ impl ServerState {
             .values()
             .filter_map(|s| s.chat_tx.clone())
             .collect()
+    }
+
+    #[must_use]
+    pub fn other_chat_txs(&self, exclude_session_id: SessionId) -> Vec<mpsc::Sender<ChatFrame>> {
+        self.sessions
+            .iter()
+            .filter(|(sid, _)| **sid != exclude_session_id)
+            .filter_map(|(_, s)| s.chat_tx.clone())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn chat_txs_for_pubkey(&self, pubkey: PublicKeyBytes) -> Vec<mpsc::Sender<ChatFrame>> {
+        self.sessions
+            .values()
+            .filter(|s| s.peer.pubkey == pubkey)
+            .filter_map(|s| s.chat_tx.clone())
+            .collect()
+    }
+
+    pub fn reorder_channels(
+        &mut self,
+        channels: Vec<ChannelInfo>,
+    ) -> Vec<mpsc::Sender<ControlMessage>> {
+        self.channels = channels;
+        self.all_control_txs()
+    }
+
+    pub fn set_server_muted(
+        &mut self,
+        target_session_id: SessionId,
+        muted: bool,
+    ) -> Option<(PeerInfo, Vec<mpsc::Sender<ControlMessage>>)> {
+        let peer = {
+            let session = self.sessions.get_mut(&target_session_id)?;
+            session.peer.server_muted = muted;
+            session.peer.clone()
+        };
+        Some((peer, self.all_control_txs()))
+    }
+
+    pub fn kick_target(
+        &self,
+        target_session_id: SessionId,
+    ) -> Option<(quinn::Connection, mpsc::Sender<ControlMessage>)> {
+        let session = self.sessions.get(&target_session_id)?;
+        Some((session.conn.clone(), session.control_tx.clone()))
     }
 }

@@ -11,7 +11,7 @@ export component GeneralTab inherits VerticalLayout {
         title: "Profile & Notifications";
         FieldRow {
             label: "Nickname";
-            tip: "Default name for your next connection";
+            tip: "Changes your nickname immediately on the connected server";
             SettingsLineEdit {
                 value: SettingsState.draft.nickname;
                 edited(t) => {

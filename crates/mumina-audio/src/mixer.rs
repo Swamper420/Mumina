@@ -54,6 +54,7 @@ impl Default for SenderOverride {
 pub const MAX_SENDER_GAIN: f32 = 10.0;
 
 struct SenderChannel {
+    generation: u32,
     jitter: JitterBuffer,
     decoder: StereoOpusDecoder,
     gain: f32,
@@ -146,6 +147,7 @@ impl VoiceMixer {
             std::collections::hash_map::Entry::Vacant(e) => {
                 let decoder = StereoOpusDecoder::new(self.frame_samples)?;
                 e.insert(SenderChannel {
+                    generation: packet.generation,
                     jitter: JitterBuffer::new(self.jitter_config),
                     decoder,
                     gain: override_cfg.gain,
@@ -160,6 +162,17 @@ impl VoiceMixer {
                 })
             }
         };
+        if packet.generation != ch.generation {
+            if packet.generation.wrapping_sub(ch.generation) > u32::MAX / 2 {
+                return Ok(()); // A delayed datagram must never reopen a retired stream.
+            }
+            ch.decoder = StereoOpusDecoder::new(self.frame_samples)?;
+            ch.jitter.reset();
+            ch.pending_frames = 0;
+            ch.speaking = false;
+            ch.normalizer = VoiceNormalizer::new();
+            ch.generation = packet.generation;
+        }
         if let Some(samples) = opus_packet_samples(&packet.payload)
             && samples != ch.packet_samples
         {
@@ -439,6 +452,7 @@ mod tests {
             .push_packet(
                 7,
                 JitterPacket {
+                    generation: 0,
                     seq: 1,
                     timestamp: 0,
                     flags: VoiceFlags::NONE,
@@ -450,6 +464,7 @@ mod tests {
             .push_packet(
                 7,
                 JitterPacket {
+                    generation: 0,
                     seq: 3,
                     timestamp: 1920,
                     flags: VoiceFlags::NONE,
@@ -500,6 +515,7 @@ mod tests {
                 .push_packet(
                     sender,
                     JitterPacket {
+                        generation: 0,
                         seq: first_seq + i as u32,
                         timestamp: 0,
                         flags: VoiceFlags::NONE,
@@ -566,7 +582,21 @@ mod tests {
         let mut seqs: Vec<u32> = (500..504).collect();
         seqs.extend(0..16);
         for (i, &seq) in seqs.iter().enumerate() {
-            push_all(&mut mixer, 9, seq, &pkts[i..=i]);
+            mixer
+                .push_packet(
+                    9,
+                    JitterPacket {
+                        generation: u32::from(i >= 4),
+                        seq,
+                        timestamp: 0,
+                        flags: VoiceFlags::NONE,
+                        payload: pkts[i].clone(),
+                    },
+                )
+                .unwrap();
+            if i == 6 {
+                push_all(&mut mixer, 9, 504, &pkts[0..1]);
+            }
             mixer.mix_frame(&mut out).expect("mix");
         }
         for _ in 0..8 {

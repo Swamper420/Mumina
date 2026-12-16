@@ -17,7 +17,8 @@ use crate::music::cache::make_canonical_key;
 use crate::music::thumb::find_downloaded_thumbnail;
 use crate::music::ytdlp_channels::{
     ResolvedChannel, ResolvedChannelReleases, parse_channel_releases_json,
-    parse_channel_search_json, youtube_channel_releases_url, youtube_channel_search_url,
+    parse_channel_search_json, youtube_channel_featured_url, youtube_channel_playlists_url,
+    youtube_channel_releases_url, youtube_channel_search_url,
 };
 
 /// Result of downloading a track's audio (and optional thumbnail when `yt-dlp` provides one).
@@ -35,6 +36,7 @@ pub struct ResolvedTrack {
     pub title: String,
     pub uploader: Option<String>,
     pub duration_ms: Option<u64>,
+    pub thumbnail_url: Option<String>,
 }
 
 /// Metadata resolved for a playlist (`!playlist <url> [offset]`).
@@ -312,20 +314,43 @@ impl MediaResolver for YtDlpResolver {
         max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
         Box::pin(async move {
-            let releases_url = youtube_channel_releases_url(channel_url)?;
+            let candidates = [
+                youtube_channel_releases_url(channel_url)?,
+                youtube_channel_playlists_url(channel_url)?,
+                youtube_channel_featured_url(channel_url)?,
+            ];
             let count = max_releases.clamp(1, 100);
-            let mut args = self.base_args();
-            args.extend([
-                "--flat-playlist".to_string(),
-                "--dump-single-json".to_string(),
-                "--skip-download".to_string(),
-                "--playlist-end".to_string(),
-                count.to_string(),
-                "--".to_string(),
-                releases_url,
-            ]);
-            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
-            parse_channel_releases_json(&stdout)
+            let mut empty_ok: Option<ResolvedChannelReleases> = None;
+            let mut last_err: Option<String> = None;
+            for tab_url in candidates {
+                let mut args = self.base_args();
+                args.extend([
+                    "--flat-playlist".to_string(),
+                    "--dump-single-json".to_string(),
+                    "--skip-download".to_string(),
+                    "--playlist-end".to_string(),
+                    count.to_string(),
+                    "--".to_string(),
+                    tab_url,
+                ]);
+                match self.run_ytdlp(&args, self.config.probe_timeout).await {
+                    Ok(stdout) => match parse_channel_releases_json(&stdout) {
+                        Ok(parsed) if !parsed.releases.is_empty() => return Ok(parsed),
+                        Ok(parsed) => {
+                            if empty_ok.is_none() {
+                                empty_ok = Some(parsed);
+                            }
+                        }
+                        Err(e) => last_err = Some(e),
+                    },
+                    Err(e) => last_err = Some(e),
+                }
+            }
+            if let Some(empty) = empty_ok {
+                Ok(empty)
+            } else {
+                Err(last_err.unwrap_or_else(|| "no releases found on this channel".into()))
+            }
         })
     }
 
@@ -554,12 +579,70 @@ fn json_entry_to_track(entry: &Value, fallback_url: &str) -> Result<ResolvedTrac
         .map(|d| (d * 1000.0).round() as u64);
 
     let canonical_key = make_canonical_key(extractor.as_deref(), id.as_deref(), &source_url);
+    let thumbnail_url = pick_thumbnail_url(entry).or_else(|| {
+        canonical_key
+            .strip_prefix("youtube:")
+            .filter(|vid| !vid.is_empty())
+            .map(|vid| format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg"))
+    });
     Ok(ResolvedTrack {
         canonical_key,
         source_url,
         title,
         uploader,
         duration_ms,
+        thumbnail_url,
+    })
+}
+
+/// Pick a compact preview thumbnail URL from a `yt-dlp` JSON entry (`thumbnails` array or
+/// `thumbnail` string). Prefers the smallest image at least 120 px on its longer side.
+pub(crate) fn pick_thumbnail_url(entry: &Value) -> Option<String> {
+    if let Some(thumbs) = entry.get("thumbnails").and_then(Value::as_array) {
+        let mut best_ge: Option<(u64, String)> = None;
+        let mut best_lt: Option<(u64, String)> = None;
+        let mut fallback: Option<String> = None;
+        for t in thumbs {
+            let Some(raw) = str_field(t, "url") else {
+                continue;
+            };
+            let url = if raw.starts_with("//") {
+                format!("https:{raw}")
+            } else if raw.starts_with("https://") || raw.starts_with("http://") {
+                raw
+            } else {
+                continue;
+            };
+            let w = t.get("width").and_then(Value::as_u64).unwrap_or(0);
+            let h = t.get("height").and_then(Value::as_u64).unwrap_or(0);
+            let dim = w.max(h);
+            if dim >= 120 {
+                if best_ge.as_ref().is_none_or(|(d, _)| dim < *d) {
+                    best_ge = Some((dim, url));
+                }
+            } else if dim > 0 {
+                if best_lt.as_ref().is_none_or(|(d, _)| dim > *d) {
+                    best_lt = Some((dim, url));
+                }
+            } else {
+                fallback = Some(url);
+            }
+        }
+        if let Some((_, url)) = best_ge.or(best_lt) {
+            return Some(url);
+        }
+        if fallback.is_some() {
+            return fallback;
+        }
+    }
+    str_field(entry, "thumbnail").and_then(|raw| {
+        if raw.starts_with("//") {
+            Some(format!("https:{raw}"))
+        } else if raw.starts_with("https://") || raw.starts_with("http://") {
+            Some(raw)
+        } else {
+            None
+        }
     })
 }
 

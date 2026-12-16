@@ -12,7 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChannelInfo, ChatMessageDto, FilesFrame,
-    MAX_CHANNEL_DESCRIPTION_CHARS, MAX_CHANNEL_NAME_CHARS, MAX_CHAT_BODY_BYTES, PublicKeyBytes,
+    MAX_CHANNEL_DESCRIPTION_CHARS, MAX_CHANNEL_NAME_CHARS, MAX_CHAT_BODY_BYTES,
+    MAX_MESSAGE_ATTACHMENTS, PublicKeyBytes,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -26,8 +27,12 @@ use crate::config::ServerError;
 mod blobs;
 mod draw_word_lists;
 mod history;
+mod interactions;
+use mumina_protocol::{ChatPost, Mention};
 mod library;
+mod social;
 pub(crate) mod thumbnails;
+mod video_emoji;
 pub use blobs::OpenedMediaBlob;
 pub use library::LibraryRemoval;
 
@@ -55,6 +60,8 @@ struct ServerStoreInner {
 #[derive(Clone)]
 pub struct ServerStore {
     inner: Arc<ServerStoreInner>,
+    // Publish complete reaction snapshots in the same order as the writes.
+    pub(crate) reaction_order: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ServerStore {
@@ -121,9 +128,14 @@ impl ServerStore {
              CREATE INDEX IF NOT EXISTS idx_messages_channel_id_id
                  ON messages (channel_id, id DESC);",
         )?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS replies(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, parent INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS pins(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS avatars(owner BLOB PRIMARY KEY, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL);")?;
+        interactions::migrate(&conn)?;
         library::migrate(&conn)?;
         draw_word_lists::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;
+        migrate_channel_positions(&conn)?;
         let uploads = blobs::UploadManager::new(&media_dir)?;
 
         let channel_count: i64 =
@@ -140,6 +152,7 @@ impl ServerStore {
         }
 
         Ok(Self {
+            reaction_order: Arc::default(),
             inner: Arc::new(ServerStoreInner {
                 conn: Mutex::new(conn),
                 media_dir,
@@ -161,18 +174,21 @@ impl ServerStore {
             .lock()
             .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, description, is_default FROM channels ORDER BY is_default DESC, id ASC",
+            "SELECT id, name, description, is_default, position FROM channels
+             ORDER BY position ASC, is_default DESC, id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             let id_i64: i64 = row.get(0)?;
             let name: String = row.get(1)?;
             let description: String = row.get(2)?;
             let is_default_i64: i64 = row.get(3)?;
+            let position_i64: i64 = row.get(4)?;
             Ok(ChannelInfo {
                 id: id_i64 as ChannelId,
                 name,
                 description,
                 is_default: is_default_i64 != 0,
+                position: u16::try_from(position_i64.max(0)).unwrap_or(u16::MAX),
             })
         })?;
         let mut out = Vec::new();
@@ -202,9 +218,14 @@ impl ServerStore {
                     "maximum channel limit (64) reached".into(),
                 ));
             }
+            let next_pos: i64 = conn.query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM channels",
+                [],
+                |row| row.get(0),
+            )?;
             conn.execute(
-                "INSERT INTO channels (name, description, is_default) VALUES (?1, ?2, 0)",
-                params![clean_name, clean_desc],
+                "INSERT INTO channels (name, description, is_default, position) VALUES (?1, ?2, 0, ?3)",
+                params![clean_name, clean_desc, next_pos],
             )?;
             let id_i64 = conn.last_insert_rowid();
             let id = ChannelId::try_from(id_i64)
@@ -214,6 +235,7 @@ impl ServerStore {
                 name: clean_name,
                 description: clean_desc,
                 is_default: false,
+                position: u16::try_from(next_pos.max(0)).unwrap_or(u16::MAX),
             })
         })
         .await
@@ -234,14 +256,14 @@ impl ServerStore {
                 .conn
                 .lock()
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
-            let is_default: Option<i64> = conn
+            let row: Option<(i64, i64)> = conn
                 .query_row(
-                    "SELECT is_default FROM channels WHERE id = ?1",
+                    "SELECT is_default, position FROM channels WHERE id = ?1",
                     params![i64::from(channel_id)],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some(is_default) = is_default else {
+            let Some((is_default, position)) = row else {
                 return Err(ServerError::Store(format!(
                     "channel {channel_id} not found"
                 )));
@@ -255,6 +277,7 @@ impl ServerStore {
                 name: clean_name,
                 description: clean_desc,
                 is_default: is_default != 0,
+                position: u16::try_from(position.max(0)).unwrap_or(u16::MAX),
             })
         })
         .await
@@ -297,6 +320,61 @@ impl ServerStore {
         .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
     }
 
+    pub async fn reorder_channels(
+        &self,
+        channel_ids: Vec<ChannelId>,
+    ) -> Result<Vec<ChannelInfo>, ServerError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let mut conn = inner
+                .conn
+                .lock()
+                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+            let tx = conn.transaction()?;
+            let mut existing: Vec<ChannelId> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM channels ORDER BY position ASC, is_default DESC, id ASC",
+                )?;
+                stmt.query_map([], |r| r.get::<_, i64>(0))?
+                    .filter_map(|r| r.ok().and_then(|id| ChannelId::try_from(id).ok()))
+                    .collect()
+            };
+            // Build final ordered list: valid requested IDs first (deduplicated), then any remaining.
+            let mut ordered = Vec::with_capacity(existing.len());
+            for id in channel_ids {
+                if let Some(pos) = existing.iter().position(|&x| x == id) {
+                    ordered.push(existing.remove(pos));
+                }
+            }
+            ordered.extend(existing);
+            for (idx, id) in ordered.iter().enumerate() {
+                tx.execute(
+                    "UPDATE channels SET position = ?1 WHERE id = ?2",
+                    params![idx as i64, i64::from(*id)],
+                )?;
+            }
+            tx.commit()?;
+            let mut stmt = conn.prepare(
+                "SELECT id, name, description, is_default, position FROM channels
+                 ORDER BY position ASC, is_default DESC, id ASC",
+            )?;
+            let channels = stmt
+                .query_map([], |row| {
+                    Ok(ChannelInfo {
+                        id: row.get::<_, i64>(0)? as ChannelId,
+                        name: row.get(1)?,
+                        description: row.get(2)?,
+                        is_default: row.get::<_, i64>(3)? != 0,
+                        position: u16::try_from(row.get::<_, i64>(4)?.max(0)).unwrap_or(u16::MAX),
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(channels)
+        })
+        .await
+        .map_err(|e| ServerError::Store(format!("reorder_channels task failed: {e}")))?
+    }
+
     pub async fn upsert_known_peer(
         &self,
         pubkey: PublicKeyBytes,
@@ -333,20 +411,76 @@ impl ServerStore {
         body: String,
         attachment_id: Option<String>,
     ) -> Result<ChatMessageDto, ServerError> {
+        self.insert_reply(
+            channel_id,
+            sender_pubkey,
+            sender_nickname,
+            body,
+            attachment_id,
+            None,
+        )
+        .await
+    }
+    pub async fn insert_reply(
+        &self,
+        channel_id: ChannelId,
+        sender_pubkey: PublicKeyBytes,
+        sender_nickname: String,
+        body: String,
+        attachment_id: Option<String>,
+        reply_to: Option<i64>,
+    ) -> Result<ChatMessageDto, ServerError> {
+        let post = ChatPost {
+            client_id: mumina_crypto::new_message_id(),
+            channel_id,
+            body,
+            attachment_ids: attachment_id.into_iter().collect(),
+            reply_to,
+            mentions: vec![],
+        };
+        self.commit_post(sender_pubkey, sender_nickname, post, vec![])
+            .await?
+            .1
+            .ok_or_else(|| ServerError::Store("Unexpected duplicate".into()))
+    }
+    pub(crate) async fn commit_post(
+        &self,
+        sender_pubkey: PublicKeyBytes,
+        sender_nickname: String,
+        post: ChatPost,
+        roster: Vec<Mention>,
+    ) -> Result<(i64, Option<ChatMessageDto>), ServerError> {
+        let ChatPost {
+            client_id,
+            channel_id,
+            body,
+            attachment_ids,
+            reply_to,
+            mentions: picked,
+        } = post;
         if body.len() > MAX_CHAT_BODY_BYTES {
             return Err(ServerError::Store(format!(
                 "message exceeds maximum length ({MAX_CHAT_BODY_BYTES} bytes)"
             )));
         }
-        if body.trim().is_empty() && attachment_id.is_none() {
+        if attachment_ids.len() > MAX_MESSAGE_ATTACHMENTS {
+            return Err(ServerError::Store(format!(
+                "too many attachments (maximum {MAX_MESSAGE_ATTACHMENTS})"
+            )));
+        }
+        let mut unique_ids = Vec::with_capacity(attachment_ids.len());
+        for aid in attachment_ids {
+            if !is_valid_media_id(&aid) {
+                return Err(ServerError::Store("invalid attachment id".into()));
+            }
+            if !unique_ids.contains(&aid) {
+                unique_ids.push(aid);
+            }
+        }
+        if body.trim().is_empty() && unique_ids.is_empty() {
             return Err(ServerError::Store(
                 "cannot send an empty message without an attachment".into(),
             ));
-        }
-        if let Some(ref aid) = attachment_id
-            && !is_valid_media_id(aid)
-        {
-            return Err(ServerError::Store("invalid attachment id".into()));
         }
 
         let inner = Arc::clone(&self.inner);
@@ -358,13 +492,32 @@ impl ServerStore {
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
             let tx = conn.transaction()?;
 
-            let attachment = if let Some(ref aid) = attachment_id {
-                let meta =
-                    load_attachment_meta_in_tx(&tx, &inner.storage_key, aid, Some(channel_id))?;
-                Some(meta)
-            } else {
-                None
-            };
+            let receipt: Option<(i64, ChannelId)> = tx
+                .query_row(
+                    "SELECT m.id,m.channel_id FROM chat_receipts r JOIN messages m
+                 ON m.id=r.message_id WHERE sender=?1 AND token=?2",
+                    params![sender_pubkey, client_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((id, channel)) = receipt {
+                if channel != channel_id {
+                    return Err(ServerError::Store(
+                        "Delivery token used in another channel".into(),
+                    ));
+                }
+                return Ok((id, None));
+            }
+            let mut attachments = Vec::with_capacity(unique_ids.len());
+            for aid in &unique_ids {
+                attachments.push(load_attachment_meta_in_tx(
+                    &tx,
+                    &inner.storage_key,
+                    aid,
+                    Some(channel_id),
+                )?);
+            }
+            let first_aid = unique_ids.first().map(String::as_str);
 
             tx.execute(
                 "INSERT INTO messages (
@@ -379,10 +532,35 @@ impl ServerStore {
                     now,
                     &[][..],
                     &[][..],
-                    attachment_id.as_deref(),
+                    first_aid,
                 ],
             )?;
             let message_id = tx.last_insert_rowid();
+            for (pos, aid) in unique_ids.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO message_attachments (message_id, position, attachment_id)
+                     VALUES (?1, ?2, ?3)",
+                    params![message_id, pos as i64, aid],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO chat_receipts VALUES (?1,?2,?3)",
+                params![sender_pubkey, client_id, message_id],
+            )?;
+            let mentions = interactions::resolve(&tx, message_id, &body, roster, picked, vec![])?;
+            if let Some(parent) = reply_to {
+                let inserted = tx.execute(
+                    "INSERT INTO replies SELECT ?1,id FROM messages
+                     WHERE id=?2 AND channel_id=?3 AND deleted_at_ms IS NULL AND id < ?1",
+                    params![message_id, parent, channel_id],
+                )?;
+                if inserted == 0 {
+                    return Err(ServerError::Store(
+                        "Original message unavailable in this channel".into(),
+                    ));
+                }
+            }
+            let reply = social::preview(&tx, &inner.storage_key, channel_id, message_id)?;
 
             let (nonce, ciphertext) = inner.storage_key.encrypt_message(
                 channel_id,
@@ -395,23 +573,31 @@ impl ServerStore {
                 "UPDATE messages SET body_nonce = ?1, body_ciphertext = ?2 WHERE id = ?3",
                 params![nonce.as_slice(), ciphertext.as_slice(), message_id],
             )?;
+            interactions::advance_read_in_tx(&tx, sender_pubkey, channel_id, message_id)?;
 
             tx.commit()?;
-            if let Some(aid) = &attachment_id {
+            for aid in &unique_ids {
                 library::notify_file(&inner, &conn, aid);
             }
 
-            Ok(ChatMessageDto {
-                id: message_id,
-                channel_id,
-                sender_pubkey,
-                sender_nickname,
-                created_at_unix_ms: now,
-                edited_at_unix_ms: None,
-                deleted_at_unix_ms: None,
-                body,
-                attachment,
-            })
+            Ok((
+                message_id,
+                Some(ChatMessageDto {
+                    mentions,
+                    reactions: vec![],
+                    reply,
+                    pinned: false,
+                    id: message_id,
+                    channel_id,
+                    sender_pubkey,
+                    sender_nickname,
+                    created_at_unix_ms: now,
+                    edited_at_unix_ms: None,
+                    deleted_at_unix_ms: None,
+                    body,
+                    attachments,
+                }),
+            ))
         })
         .await
         .map_err(|e| ServerError::Store(format!("insert_message task failed: {e}")))?
@@ -422,6 +608,17 @@ impl ServerStore {
         message_id: i64,
         requester_pubkey: PublicKeyBytes,
         new_body: String,
+    ) -> Result<ChatMessageDto, ServerError> {
+        self.edit_with_roster(message_id, requester_pubkey, new_body, vec![], vec![])
+            .await
+    }
+    pub(crate) async fn edit_with_roster(
+        &self,
+        message_id: i64,
+        requester_pubkey: PublicKeyBytes,
+        new_body: String,
+        roster: Vec<Mention>,
+        picked: Vec<Mention>,
     ) -> Result<ChatMessageDto, ServerError> {
         if new_body.trim().is_empty() {
             return Err(ServerError::Store(
@@ -446,7 +643,7 @@ impl ServerStore {
             let row = tx
                 .query_row(
                     "SELECT channel_id, sender_pubkey, sender_nickname, created_at_ms,
-                            deleted_at_ms, attachment_id
+                            deleted_at_ms, attachment_id, body_nonce, body_ciphertext
                      FROM messages WHERE id = ?1",
                     params![message_id],
                     |r| {
@@ -457,6 +654,8 @@ impl ServerStore {
                             r.get::<_, i64>(3)?,
                             r.get::<_, Option<i64>>(4)?,
                             r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Vec<u8>>(6)?,
+                            r.get::<_, Vec<u8>>(7)?,
                         ))
                     },
                 )
@@ -469,6 +668,8 @@ impl ServerStore {
                 created_at_ms,
                 deleted_at,
                 att_id,
+                old_nonce_vec,
+                old_ciphertext,
             )) = row
             else {
                 return Err(ServerError::Store("message not found".into()));
@@ -489,6 +690,29 @@ impl ServerStore {
                 return Err(ServerError::Store("cannot edit a deleted message".into()));
             }
 
+            if let Ok(old_nonce) = <[u8; 24]>::try_from(old_nonce_vec.as_slice())
+                && let Ok(old_plain) = inner.storage_key.decrypt_message(
+                    channel_id,
+                    message_id,
+                    &sender_pubkey,
+                    &old_nonce,
+                    &old_ciphertext,
+                )
+            {
+                let old_body = String::from_utf8_lossy(&old_plain);
+                if old_body != new_body {
+                    interactions::record_edit(
+                        &tx,
+                        &inner.storage_key,
+                        channel_id,
+                        message_id,
+                        &sender_pubkey,
+                        &old_body,
+                        now,
+                    )?;
+                }
+            }
+
             let (nonce, ciphertext) = inner.storage_key.encrypt_message(
                 channel_id,
                 message_id,
@@ -503,20 +727,24 @@ impl ServerStore {
                 params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
             )?;
 
-            let attachment = if let Some(ref aid) = att_id {
-                Some(load_attachment_meta_in_tx(
-                    &tx,
-                    &inner.storage_key,
-                    aid,
-                    None,
-                )?)
-            } else {
-                None
-            };
+            let _ = att_id;
+            let attachments =
+                interactions::message_attachments(&tx, &inner.storage_key, message_id)?;
 
+            let reply = social::preview(&tx, &inner.storage_key, channel_id, message_id)?;
+            let pinned = social::pinned(&tx, message_id)?;
+            let previous = interactions::mentions(&tx, message_id)?;
+            tx.execute("DELETE FROM mentions WHERE message_id=?1", [message_id])?;
+            let mentions =
+                interactions::resolve(&tx, message_id, &new_body, roster, picked, previous)?;
+            let reactions = interactions::reactions(&tx, message_id)?;
             tx.commit()?;
 
             Ok(ChatMessageDto {
+                mentions,
+                reactions,
+                reply,
+                pinned,
                 id: message_id,
                 channel_id,
                 sender_pubkey,
@@ -525,7 +753,7 @@ impl ServerStore {
                 edited_at_unix_ms: Some(now),
                 deleted_at_unix_ms: None,
                 body: new_body,
-                attachment,
+                attachments,
             })
         })
         .await
@@ -594,8 +822,31 @@ impl ServerStore {
                 params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
             )?;
 
+            let att_ids: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT attachment_id FROM message_attachments WHERE message_id = ?1",
+                )?;
+                stmt.query_map([message_id], |r| r.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            tx.execute(
+                "DELETE FROM message_attachments WHERE message_id=?1",
+                [message_id],
+            )?;
+            tx.execute("DELETE FROM pins WHERE message_id=?1", [message_id])?;
+            tx.execute("DELETE FROM mentions WHERE message_id=?1", [message_id])?;
+            tx.execute("DELETE FROM reactions WHERE message_id=?1", [message_id])?;
+            tx.execute(
+                "DELETE FROM message_edits WHERE message_id=?1",
+                [message_id],
+            )?;
             tx.commit()?;
-            if let Some(aid) = &attachment_id {
+            for aid in &att_ids {
+                library::notify_file(&inner, &conn, aid);
+            }
+            if att_ids.is_empty()
+                && let Some(aid) = &attachment_id
+            {
                 library::notify_file(&inner, &conn, aid);
             }
             Ok((channel_id, message_id, now))
@@ -610,7 +861,7 @@ impl ServerStore {
         before_id: Option<i64>,
         limit: u16,
     ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
-        self.history_slice(channel_id, before_id, false, limit)
+        self.history_slice(channel_id, before_id, false, limit, false)
             .await
     }
     async fn history_slice(
@@ -619,6 +870,7 @@ impl ServerStore {
         before_id: Option<i64>,
         forward: bool,
         limit: u16,
+        pins_only: bool,
     ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
         let clamped_limit = usize::from(if limit == 0 { 50 } else { limit.min(100) });
         let fetch_limit = i64::try_from(clamped_limit + 1).unwrap_or(101);
@@ -631,8 +883,22 @@ impl ServerStore {
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
 
             let mut out = Vec::new();
-            let ordering=if forward{"m.id > ?2 ORDER BY m.id ASC"}else{"m.id < ?2 ORDER BY m.id DESC"};
- let mut stmt=conn.prepare(&format!("SELECT m.id,m.sender_pubkey,m.sender_nickname,m.created_at_ms,m.edited_at_ms,m.deleted_at_ms,m.body_nonce,m.body_ciphertext,m.attachment_id,a.byte_len,a.meta_nonce,a.meta_ciphertext FROM messages m LEFT JOIN attachments a ON m.attachment_id=a.media_id WHERE m.channel_id=?1 AND {ordering} LIMIT ?3"))?;
+            let ordering = if pins_only {
+                "p.message_id IS NOT NULL AND m.deleted_at_ms IS NULL AND m.id < ?2 ORDER BY m.id DESC"
+            } else if forward {
+                "m.id > ?2 ORDER BY m.id ASC"
+            } else {
+                "m.id < ?2 ORDER BY m.id DESC"
+            };
+            let mut stmt = conn.prepare(&format!(
+                "SELECT m.id,m.sender_pubkey,m.sender_nickname,m.created_at_ms,m.edited_at_ms,
+                        m.deleted_at_ms,m.body_nonce,m.body_ciphertext,m.attachment_id,
+                        a.byte_len,a.meta_nonce,a.meta_ciphertext,
+                        p.message_id IS NOT NULL,r.parent IS NOT NULL
+                 FROM messages m LEFT JOIN attachments a ON m.attachment_id=a.media_id
+                 LEFT JOIN pins p ON p.message_id=m.id LEFT JOIN replies r ON r.message_id=m.id
+                 WHERE m.channel_id=?1 AND {ordering} LIMIT ?3"
+            ))?;
 
             let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<RawMessageRow> {
                 Ok(RawMessageRow {
@@ -648,6 +914,8 @@ impl ServerStore {
                     attachment_byte_len: r.get(9)?,
                     attachment_meta_nonce: r.get(10)?,
                     attachment_meta_ct: r.get(11)?,
+                    pinned: r.get(12)?,
+                    has_reply: r.get(13)?,
                 })
             };
 
@@ -678,26 +946,25 @@ impl ServerStore {
                         .map_err(|_| ServerError::Store("corrupt UTF-8 message body".into()))?
                 };
 
-                let attachment = if row.deleted_at_ms.is_some() {
-                    None
-                } else if let (Some(aid), Some(byte_len), Some(mn), Some(mct)) = (
+                let _ = (
                     row.attachment_id,
                     row.attachment_byte_len,
                     row.attachment_meta_nonce,
                     row.attachment_meta_ct,
-                ) {
-                    Some(decode_attachment_meta(
-                        &inner.storage_key,
-                        &aid,
-                        byte_len,
-                        &mn,
-                        &mct,
-                    )?)
+                );
+                let attachments = if row.deleted_at_ms.is_some() {
+                    Vec::new()
                 } else {
-                    None
+                    interactions::message_attachments(&conn, &inner.storage_key, row.id)?
                 };
 
                 out.push(ChatMessageDto {
+                    mentions:interactions::mentions(&conn,row.id)?,
+                    reactions:interactions::reactions(&conn,row.id)?,
+                    reply: if row.has_reply && row.deleted_at_ms.is_none() {
+                        social::preview(&conn, &inner.storage_key, channel_id, row.id)?
+                    } else { None },
+                    pinned: row.pinned,
                     id: row.id,
                     channel_id,
                     sender_pubkey,
@@ -706,7 +973,7 @@ impl ServerStore {
                     edited_at_unix_ms: row.edited_at_ms,
                     deleted_at_unix_ms: row.deleted_at_ms,
                     body,
-                    attachment,
+                    attachments,
                 });
             }
 
@@ -1106,6 +1373,8 @@ impl ServerStore {
 }
 
 struct RawMessageRow {
+    pinned: bool,
+    has_reply: bool,
     id: i64,
     sender_pubkey: Vec<u8>,
     sender_nickname: String,
@@ -1118,6 +1387,28 @@ struct RawMessageRow {
     attachment_byte_len: Option<i64>,
     attachment_meta_nonce: Option<Vec<u8>>,
     attachment_meta_ct: Option<Vec<u8>>,
+}
+
+fn migrate_channel_positions(conn: &Connection) -> Result<(), ServerError> {
+    let mut stmt = conn.prepare("PRAGMA table_info(channels)")?;
+    let has_pos = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .any(|r| r.is_ok_and(|name| name == "position"));
+    if !has_pos {
+        conn.execute_batch("ALTER TABLE channels ADD COLUMN position INTEGER NOT NULL DEFAULT 0;")?;
+        let ids: Vec<i64> = {
+            let mut s = conn.prepare("SELECT id FROM channels ORDER BY is_default DESC, id ASC")?;
+            s.query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (idx, id) in ids.into_iter().enumerate() {
+            conn.execute(
+                "UPDATE channels SET position = ?1 WHERE id = ?2",
+                params![idx as i64, id],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn load_attachment_meta_in_tx(
@@ -1432,14 +1723,38 @@ mod tests {
             panic!("dedup")
         };
         assert_ne!(meta.media_id, copy.media_id);
-        for committed in [meta, copy] {
-            let FilesFrame::Upsert(file) = changes.try_recv().unwrap() else {
-                panic!("missing upsert")
-            };
-            assert!(file.in_library);
-            assert_eq!(file.meta, committed);
-            assert_eq!(file.meta.details, req.options.details);
+        let FilesFrame::Upsert(first) = changes.try_recv().unwrap() else {
+            panic!("missing first upsert")
+        };
+        assert!(first.in_library);
+        assert_eq!(first.meta, meta);
+        assert_eq!(first.meta.details, req.options.details);
+
+        // The deduplicated re-upload replaces the earlier duplicate in the file browser so
+        // identical content is never shown twice.
+        let mut second_upsert = None;
+        let mut removed_first = false;
+        while let Ok(frame) = changes.try_recv() {
+            match frame {
+                FilesFrame::Removed { media_id } if media_id == meta.media_id => {
+                    removed_first = true;
+                }
+                FilesFrame::Upsert(file) => second_upsert = Some(file),
+                _ => {}
+            }
         }
+        let second = second_upsert.expect("missing second upsert");
+        assert!(second.in_library);
+        assert_eq!(second.meta.details, req.options.details);
+        assert!(removed_first || second.meta.media_id == meta.media_id);
+        let listed: Vec<_> = store
+            .list_shared_files()
+            .await
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(listed.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
     #[tokio::test]

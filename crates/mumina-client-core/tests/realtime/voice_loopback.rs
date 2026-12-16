@@ -143,6 +143,8 @@ async fn two_client_quic_sfu_voice_loopback() {
     .await
     .expect("clients join channel 1");
 
+    let generation = alice.restart_voice_stream();
+    assert_ne!(generation, 0);
     // 5. Alice captures & encodes 15 x 20ms sine frames + 5 x 20ms silence through CaptureProcessor.
     let encoder = OpusEncoder::new(OpusConfig::default()).expect("opus encoder");
     let frame_samples = encoder.frame_samples();
@@ -185,10 +187,12 @@ async fn two_client_quic_sfu_voice_loopback() {
             if let Some(dgram) = bob.recv_voice_datagram().await {
                 assert_eq!(dgram.sender_id, alice.session_id());
                 assert_eq!(dgram.channel_id, 1);
+                assert_eq!(dgram.generation, generation);
                 mixer
                     .push_packet(
                         dgram.sender_id,
                         JitterPacket {
+                            generation: dgram.generation,
                             seq: dgram.seq,
                             timestamp: dgram.timestamp,
                             flags: dgram.flags,

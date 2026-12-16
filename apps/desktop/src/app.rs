@@ -213,9 +213,24 @@ fn on_event(app: &Rc<App>, event: ControllerEvent) {
         ControllerEvent::StateChanged(snap) => crate::view::apply_snapshot(app, *snap),
         ControllerEvent::VoiceTelemetry(t) => crate::view::apply_telemetry(app, t),
         ControllerEvent::ChatMessage(msg) => crate::chat::on_message(app, msg),
+        ControllerEvent::Social(event) => crate::chat::social_event(app, event),
+        ControllerEvent::AvatarChanged { fingerprint, rgba } => {
+            crate::chat::avatar_changed(app, fingerprint, &rgba)
+        }
+        ControllerEvent::PinChanged {
+            channel_id,
+            message_id,
+            pinned,
+        } => crate::chat::pin_changed(app, channel_id, message_id, pinned),
         ControllerEvent::ChatMessageUpdated(msg) => crate::chat::on_updated(app, msg),
         ControllerEvent::ChatMessageDeleted(ev) => crate::chat::on_deleted(app, &ev),
-        ControllerEvent::ChatError { message } => app.error(message),
+        ControllerEvent::ChatError { message } => {
+            let ss = app.ui.global::<crate::SettingsState>();
+            if ss.get_open() && ss.get_tab() == "emoji" {
+                app.store().set_emoji_status(message.clone().into());
+            }
+            app.error(message);
+        }
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(app),
         ControllerEvent::BotPanelsChanged => crate::music::on_changed(app),
         ControllerEvent::DrawGame(env) => {

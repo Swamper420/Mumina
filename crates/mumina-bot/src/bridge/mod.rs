@@ -331,6 +331,6 @@ fn chat_event(
         sender_nickname: msg.sender_nickname,
         is_own: msg.sender_pubkey == bot.public_key(),
         body: msg.body,
-        attachment: msg.attachment.map(Into::into),
+        attachment: msg.attachments.into_iter().next().map(Into::into),
     }
 }

@@ -44,19 +44,36 @@ pub fn rgba_from_bytes(data: &[u8], width: u32, height: u32) -> Option<Rgba> {
     ))
 }
 
-/// Decode an image file (PNG/JPEG/GIF first frame/WebP/BMP) and fit it into `max_w`x`max_h`.
+/// Decode an image file (PNG/JPEG/GIF first frame/WebP/BMP, plus AVIF via FFmpeg) and fit it
+/// into `max_w`x`max_h`.
 pub fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Rgba, String> {
-    let reader = ImageReader::new(std::io::Cursor::new(bytes))
+    let rust_err = match ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut img = reader.decode().map_err(|e| e.to_string())?;
-    let (w, h) = img.dimensions();
-    if w > max_w || h > max_h {
-        img = img.resize(max_w, max_h, FilterType::Triangle);
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.decode().map_err(|e| e.to_string()))
+    {
+        Ok(mut img) => {
+            let (w, h) = img.dimensions();
+            if w > max_w || h > max_h {
+                img = img.resize(max_w, max_h, FilterType::Triangle);
+            }
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            return rgba_from_bytes(rgba.as_raw(), w, h).ok_or_else(|| "empty image".to_string());
+        }
+        Err(e) => e,
+    };
+
+    // Fallback to FFmpeg (handles AVIF and other container-backed still images).
+    let mw = u16::try_from(max_w.clamp(16, u32::from(u16::MAX))).unwrap_or(u16::MAX);
+    let mh = u16::try_from(max_h.clamp(16, u32::from(u16::MAX))).unwrap_or(u16::MAX);
+    if let Ok((w, h, rgba)) = mumina_client_core::decode_still_image_rgba(bytes.to_vec(), mw, mh)
+        && let Some(buf) = rgba_from_bytes(&rgba, w, h)
+    {
+        return Ok(buf);
     }
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    rgba_from_bytes(rgba.as_raw(), w, h).ok_or_else(|| "empty image".to_string())
+
+    Err(rust_err)
 }
 
 pub async fn download_video_thumb(

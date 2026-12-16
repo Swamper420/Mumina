@@ -3413,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3421,7 +3421,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "audiopus",
  "bytes",
@@ -3440,7 +3440,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3453,6 +3453,7 @@ dependencies = [
  "mumina-server",
  "mumina-video",
  "rand 0.8.8",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3465,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3491,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3504,7 +3505,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",
@@ -3537,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3545,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3560,7 +3561,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3570,7 +3571,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "bytes",
  "clap",
@@ -3596,7 +3597,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3616,7 +3617,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "6.18.0"
+version = "7.0.0"
 dependencies = [
  "bytes",
  "cc",

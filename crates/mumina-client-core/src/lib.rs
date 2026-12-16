@@ -6,6 +6,7 @@
 pub mod bot_panel;
 pub mod bot_song;
 pub mod chat;
+pub use mumina_crypto::new_message_id;
 pub mod clipboard;
 pub mod controller;
 pub mod diagnostics;
@@ -38,7 +39,8 @@ pub use bot_song::{SONG_DOWNLOAD_CANCELLED, SavedBotSong, SongFileInfo};
 pub use chat::{
     ChatHistoryPageView, ChatMessageDeletedEvent, ChatMessageView, DownloadedMedia,
     LocalFileInspection, MediaCompatibility, SavedMediaInfo, check_media_compatibility,
-    guess_mime_from_filename, inspect_local_file, sanitize_download_filename,
+    decode_still_image_rgba, guess_mime_from_filename, inspect_local_file,
+    sanitize_download_filename,
 };
 pub use clipboard::{
     ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,

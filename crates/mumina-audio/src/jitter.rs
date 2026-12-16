@@ -25,13 +25,10 @@ impl Default for JitterBufferConfig {
     }
 }
 
-/// A packet this many sequence numbers behind the playout head cannot be ordinary reordering
-/// (that is ≥ 80 ms even at 2.5 ms frames); it means the sender restarted its stream.
-const STREAM_RESTART_SEQ_GAP: u32 = 32;
-
 /// Single queued voice packet inside a jitter buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitterPacket {
+    pub generation: u32,
     pub seq: u32,
     pub timestamp: u32,
     pub flags: VoiceFlags,
@@ -125,18 +122,8 @@ impl JitterBuffer {
             self.eos_seen = false;
             self.consecutive_plc = 0;
         } else if self.state == PlayoutState::Playing && packet.seq < self.next_seq {
-            if self.next_seq - packet.seq <= STREAM_RESTART_SEQ_GAP {
-                self.stats.late_dropped += 1;
-                return;
-            }
-            // Far behind the playout head: the sender restarted its capture pipeline (e.g. after
-            // an Opus settings change) and its sequence numbers began again. Resynchronise
-            // instead of discarding its new stream as "late".
-            self.packets.clear();
-            self.state = PlayoutState::Buffering;
-            self.next_seq = packet.seq;
-            self.eos_seen = false;
-            self.consecutive_plc = 0;
+            self.stats.late_dropped += 1;
+            return;
         } else if self.state == PlayoutState::Buffering && packet.seq < self.next_seq {
             self.next_seq = packet.seq;
         }

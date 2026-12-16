@@ -214,22 +214,23 @@ async fn bridge_relays_chat_voice_and_commands() {
     })
     .await;
     assert_eq!(reply.sender_nickname, "Butler");
+    // The command worker waits for the server receipt. The independent event
+    // pump can deliver the committed chat broadcast before that worker wakes.
+    let (mut confirmed, mut echoed) = (false, false);
     parent
-        .wait_for(|ev| match ev {
-            BridgeEvent::Result { id: 7, ok, error } => {
-                assert!(ok, "send_message failed: {error:?}");
-                Some(())
+        .wait_for(|ev| {
+            match ev {
+                BridgeEvent::Result { id: 7, ok, error } => {
+                    assert!(ok, "send_message failed: {error:?}");
+                    confirmed = true;
+                }
+                BridgeEvent::Chat { body, is_own, .. } if body == "Pong!" => {
+                    assert!(is_own);
+                    echoed = true;
+                }
+                _ => {}
             }
-            _ => None,
-        })
-        .await;
-    parent
-        .wait_for(|ev| match ev {
-            BridgeEvent::Chat { body, is_own, .. } if body == "Pong!" => {
-                assert!(is_own);
-                Some(())
-            }
-            _ => None,
+            (confirmed && echoed).then_some(())
         })
         .await;
 

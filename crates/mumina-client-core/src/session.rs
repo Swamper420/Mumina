@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mumina_audio::EncodedVoiceFrame;
@@ -53,6 +53,10 @@ pub enum SessionEvent {
     ChannelDeleted {
         channel_id: ChannelId,
     },
+    ChannelsReordered(Vec<ChannelInfo>),
+    Kicked {
+        reason: String,
+    },
     ControlError {
         message: String,
     },
@@ -61,6 +65,16 @@ pub enum SessionEvent {
         rtt: Duration,
     },
     ChatMessage(ChatMessageDto),
+    PinChanged {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    AvatarChanged {
+        fingerprint: String,
+        rgba: Vec<u8>,
+    },
+    Social(mumina_protocol::SocialEvent),
     ChatMessageUpdated(ChatMessageDto),
     ChatMessageDeleted {
         channel_id: ChannelId,
@@ -101,7 +115,10 @@ pub struct ChatHistoryPageRaw {
     pub has_more: bool,
 }
 
+type PendingPosts = HashMap<u64, oneshot::Sender<Result<i64, ClientError>>>;
 type PendingHistoryMap = HashMap<u64, oneshot::Sender<Result<ChatHistoryPageRaw, ClientError>>>;
+type PendingEditHistoryMap =
+    HashMap<u64, oneshot::Sender<Result<Vec<mumina_protocol::MessageEdit>, ClientError>>>;
 
 /// Snapshot of live QUIC, voice-datagram, and video-track transport statistics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -172,8 +189,11 @@ pub struct ClientSession {
     control_tx: mpsc::Sender<ControlMessage>,
     chat_tx: mpsc::Sender<ChatFrame>,
     next_chat_req_id: AtomicU64,
+    pending_posts: Arc<Mutex<PendingPosts>>,
     pending_history: Arc<Mutex<PendingHistoryMap>>,
+    pending_edit_history: Arc<Mutex<PendingEditHistoryMap>>,
     pending_pings: Arc<Mutex<HashMap<u64, Instant>>>,
+    voice_generation: AtomicU32,
     tx_voice_bytes: AtomicU64,
     rx_voice_bytes: Arc<AtomicU64>,
     tx_video_bytes: Arc<AtomicU64>,
@@ -503,6 +523,20 @@ impl ClientSession {
                             .send(SessionEvent::ChannelDeleted { channel_id })
                             .await;
                     }
+                    Ok(Some(ControlMessage::ChannelsReordered { channels })) => {
+                        *reader_channels.write().await = channels.clone();
+                        let _ = reader_events
+                            .send(SessionEvent::ChannelsReordered(channels))
+                            .await;
+                    }
+                    Ok(Some(ControlMessage::Kicked { reason })) => {
+                        let _ = reader_events
+                            .send(SessionEvent::Kicked {
+                                reason: reason.clone(),
+                            })
+                            .await;
+                        break format!("kicked: {reason}");
+                    }
                     Ok(Some(ControlMessage::ControlError { message })) => {
                         let _ = reader_events
                             .send(SessionEvent::ControlError { message })
@@ -533,6 +567,8 @@ impl ClientSession {
 
         let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
         let pending_history: Arc<Mutex<PendingHistoryMap>> = Arc::new(Mutex::new(HashMap::new()));
+        let pending_edit_history: Arc<Mutex<PendingEditHistoryMap>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         let chat_writer_task = tokio::spawn(async move {
             while let Some(frame) = chat_rx.recv().await {
@@ -543,11 +579,46 @@ impl ClientSession {
             let _ = chat_send.finish();
         });
 
+        let pending_posts = Arc::new(Mutex::new(PendingPosts::new()));
+        let receipts = pending_posts.clone();
         let chat_events = event_tx.clone();
         let chat_pending = Arc::clone(&pending_history);
+        let edit_history_pending = Arc::clone(&pending_edit_history);
         let chat_reader_task = tokio::spawn(async move {
             while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut chat_recv).await {
                 match frame {
+                    ChatFrame::Social(event) => {
+                        let _ = chat_events.send(SessionEvent::Social(event)).await;
+                    }
+                    ChatFrame::Committed {
+                        request_id,
+                        message_id,
+                    } => {
+                        if let Some(tx) = receipts.lock().await.remove(&request_id) {
+                            let _ = tx.send(Ok(message_id));
+                        }
+                    }
+                    ChatFrame::PinChanged {
+                        channel_id,
+                        message_id,
+                        pinned,
+                    } => {
+                        let _ = chat_events
+                            .send(SessionEvent::PinChanged {
+                                channel_id,
+                                message_id,
+                                pinned,
+                            })
+                            .await;
+                    }
+                    ChatFrame::AvatarChanged { pubkey, rgba } => {
+                        let _ = chat_events
+                            .send(SessionEvent::AvatarChanged {
+                                fingerprint: mumina_crypto::format_pubkey_fingerprint(&pubkey),
+                                rgba,
+                            })
+                            .await;
+                    }
                     ChatFrame::MessageBroadcast(msg) => {
                         let _ = chat_events.send(SessionEvent::ChatMessage(msg)).await;
                     }
@@ -583,11 +654,25 @@ impl ClientSession {
                             }));
                         }
                     }
+                    ChatFrame::EditHistory {
+                        request_id, edits, ..
+                    } => {
+                        if let Some(waiter) = edit_history_pending.lock().await.remove(&request_id)
+                        {
+                            let _ = waiter.send(Ok(edits));
+                        }
+                    }
                     ChatFrame::Error {
                         request_id: Some(req_id),
                         message,
                     } => {
-                        if let Some(waiter) = chat_pending.lock().await.remove(&req_id) {
+                        if let Some(tx) = receipts.lock().await.remove(&req_id) {
+                            let _ = tx.send(Err(ClientError::ChatError(message)));
+                        } else if let Some(waiter) = chat_pending.lock().await.remove(&req_id) {
+                            let _ = waiter.send(Err(ClientError::ChatError(message)));
+                        } else if let Some(waiter) =
+                            edit_history_pending.lock().await.remove(&req_id)
+                        {
                             let _ = waiter.send(Err(ClientError::ChatError(message)));
                         }
                     }
@@ -601,8 +686,13 @@ impl ClientSession {
                 }
             }
 
+            receipts.lock().await.clear();
             let mut pending = chat_pending.lock().await;
             for (_, waiter) in pending.drain() {
+                let _ = waiter.send(Err(ClientError::ChannelClosed));
+            }
+            let mut edit_pending = edit_history_pending.lock().await;
+            for (_, waiter) in edit_pending.drain() {
                 let _ = waiter.send(Err(ClientError::ChannelClosed));
             }
         });
@@ -676,8 +766,11 @@ impl ClientSession {
             control_tx,
             chat_tx,
             next_chat_req_id: AtomicU64::new(1),
+            pending_posts,
             pending_history,
+            pending_edit_history,
             pending_pings,
+            voice_generation: AtomicU32::new(0),
             tx_voice_bytes: AtomicU64::new(0),
             rx_voice_bytes,
             tx_video_bytes,
@@ -942,6 +1035,11 @@ impl ClientSession {
             .map_err(|_| ClientError::ChannelClosed)
     }
 
+    pub async fn set_nickname(&self, nickname: String) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::SetNickname { nickname })
+            .await
+    }
+
     pub async fn set_voice_state(
         &self,
         self_muted: bool,
@@ -973,14 +1071,229 @@ impl ClientSession {
         body: String,
         attachment_id: Option<String>,
     ) -> Result<(), ClientError> {
+        self.send_chat_reply(channel_id, body, attachment_id, None)
+            .await
+    }
+
+    pub async fn set_avatar(&self, rgba: Vec<u8>) -> Result<(), ClientError> {
+        if !rgba.is_empty() && rgba.len() != mumina_protocol::AVATAR_BYTES {
+            return Err(ClientError::InvalidInput("Invalid avatar size".into()));
+        }
         self.chat_tx
-            .send(ChatFrame::SendMessage {
+            .send(ChatFrame::SetAvatar { rgba })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn set_chat_pin(
+        &self,
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::SetPin {
                 channel_id,
-                body,
-                attachment_id,
+                message_id,
+                pinned,
             })
             .await
             .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn send_chat_reply(
+        &self,
+        channel_id: ChannelId,
+        body: String,
+        attachment_id: Option<String>,
+        reply_to: Option<i64>,
+    ) -> Result<(), ClientError> {
+        self.send_post(mumina_protocol::ChatPost {
+            client_id: crate::new_message_id(),
+            reply_to,
+            channel_id,
+            body,
+            attachment_ids: attachment_id.into_iter().collect(),
+            mentions: vec![],
+        })
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn set_server_emoji(
+        &self,
+        name: String,
+        frame_delay_ms: u16,
+        frames: Vec<Vec<u8>>,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::SetEmoji {
+                name,
+                frame_delay_ms,
+                frames,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn create_video_emoji(
+        &self,
+        name: String,
+        media_id: String,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::CreateVideoEmoji { name, media_id })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn fetch_emojis(&self, names: Vec<String>) -> Result<(), ClientError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        self.chat_tx
+            .send(ChatFrame::FetchEmojis { names })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn reorder_channels(&self, channel_ids: Vec<ChannelId>) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::ReorderChannels { channel_ids })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn server_mute_peer(
+        &self,
+        session_id: SessionId,
+        muted: bool,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::ServerMutePeer { session_id, muted })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn move_peer(
+        &self,
+        session_id: SessionId,
+        channel_id: Option<ChannelId>,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::MovePeer {
+                session_id,
+                channel_id,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn kick_peer(
+        &self,
+        session_id: SessionId,
+        reason: Option<String>,
+    ) -> Result<(), ClientError> {
+        self.control_tx
+            .send(ControlMessage::KickPeer { session_id, reason })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn set_typing(&self, channel_id: ChannelId, typing: bool) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::SetTyping { channel_id, typing })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn mark_channel_read(
+        &self,
+        channel_id: ChannelId,
+        last_read_message_id: i64,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::MarkRead {
+                channel_id,
+                last_read_message_id,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    pub async fn fetch_edit_history(
+        &self,
+        message_id: i64,
+    ) -> Result<Vec<mumina_protocol::MessageEdit>, ClientError> {
+        let request_id = self.next_chat_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending_edit_history
+            .lock()
+            .await
+            .insert(request_id, tx);
+        if self
+            .chat_tx
+            .send(ChatFrame::FetchEditHistory {
+                request_id,
+                message_id,
+            })
+            .await
+            .is_err()
+        {
+            self.pending_edit_history.lock().await.remove(&request_id);
+            return Err(ClientError::ChannelClosed);
+        }
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(ClientError::ChannelClosed),
+            Err(_) => {
+                self.pending_edit_history.lock().await.remove(&request_id);
+                Err(ClientError::ChatError(
+                    "Edit history request timed out".into(),
+                ))
+            }
+        }
+    }
+
+    pub async fn set_reaction(
+        &self,
+        channel_id: ChannelId,
+        message_id: i64,
+        emoji: String,
+        selected: bool,
+    ) -> Result<(), ClientError> {
+        self.chat_tx
+            .send(ChatFrame::SetReaction {
+                channel_id,
+                message_id,
+                emoji,
+                selected,
+            })
+            .await
+            .map_err(|_| ClientError::ChannelClosed)
+    }
+
+    /// Wait for SQLite commit. Reusing the post after an uncertain delivery is safe.
+    pub async fn send_post(&self, post: mumina_protocol::ChatPost) -> Result<i64, ClientError> {
+        let request_id = self.next_chat_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, mut rx) = oneshot::channel();
+        self.pending_posts.lock().await.insert(request_id, tx);
+        let frame = ChatFrame::SendMessage { request_id, post };
+        let result = async {
+            for _ in 0..2 {
+                tokio::time::timeout(Duration::from_secs(5), self.chat_tx.send(frame.clone()))
+                    .await
+                    .map_err(|_| ClientError::ChatError("Chat queue timed out".into()))?
+                    .map_err(|_| ClientError::ChannelClosed)?;
+                if let Ok(ack) = tokio::time::timeout(Duration::from_secs(5), &mut rx).await {
+                    return ack.map_err(|_| ClientError::ChannelClosed)?;
+                }
+            }
+            Err(ClientError::ChatError("Delivery unconfirmed".into()))
+        }
+        .await;
+        self.pending_posts.lock().await.remove(&request_id);
+        result
     }
 
     pub async fn edit_chat_message(
@@ -988,8 +1301,21 @@ impl ClientSession {
         message_id: i64,
         body: String,
     ) -> Result<(), ClientError> {
+        self.edit_with_mentions(message_id, body, vec![]).await
+    }
+
+    pub async fn edit_with_mentions(
+        &self,
+        message_id: i64,
+        body: String,
+        mentions: Vec<mumina_protocol::Mention>,
+    ) -> Result<(), ClientError> {
         self.chat_tx
-            .send(ChatFrame::EditMessage { message_id, body })
+            .send(ChatFrame::EditMessage {
+                message_id,
+                body,
+                mentions,
+            })
             .await
             .map_err(|_| ClientError::ChannelClosed)
     }
@@ -1220,6 +1546,26 @@ impl ClientSession {
         channel_id: ChannelId,
         frame: EncodedVoiceFrame,
     ) -> Result<(), ClientError> {
+        self.send_voice_in_generation(
+            channel_id,
+            frame,
+            self.voice_generation.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Allocate once per new encoder, before spawning its transmitter.
+    pub fn restart_voice_stream(&self) -> u32 {
+        self.voice_generation
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+    }
+
+    pub fn send_voice_in_generation(
+        &self,
+        channel_id: ChannelId,
+        frame: EncodedVoiceFrame,
+        generation: u32,
+    ) -> Result<(), ClientError> {
         let total_bytes = VOICE_DATAGRAM_HEADER_LEN + frame.opus_payload.len();
         if total_bytes > usize::from(self.max_datagram_bytes) {
             return Err(ClientError::InvalidInput(format!(
@@ -1228,6 +1574,7 @@ impl ClientSession {
             )));
         }
         let dgram = VoiceDatagram {
+            generation,
             version: PROTOCOL_VERSION,
             flags: frame.flags,
             channel_id,

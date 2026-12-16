@@ -135,6 +135,27 @@ pub struct WatchPartyChange {
 }
 
 impl ServerState {
+    pub(crate) fn rename_presenter(&mut self, id: SessionId, name: &str) -> Vec<WatchPartyState> {
+        let mut updates = vec![];
+        for party in self.watch_parties.values_mut() {
+            let mut changed = false;
+            if party.host_session_id == id {
+                party.host_nickname = name.to_owned();
+                changed = true;
+            }
+            for item in party.queue.iter_mut().filter(|item| item.added_by == id) {
+                item.added_by_nickname = name.to_owned();
+                changed = true;
+            }
+            if changed {
+                self.party_revision = self.party_revision.wrapping_add(1).max(1);
+                party.revision = self.party_revision;
+                party.changed_by = id;
+                updates.push(party.snapshot());
+            }
+        }
+        updates
+    }
     fn next_party_revision(&mut self) -> u32 {
         self.party_revision = self.party_revision.wrapping_add(1).max(1);
         self.party_revision

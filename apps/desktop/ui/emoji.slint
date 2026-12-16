@@ -1,0 +1,298 @@
+// Server emoji management, searchable chat emoji picker, autocomplete, and reaction controls.
+import { Theme } from "theme.slint";
+import { Store, EmojiItem } from "store.slint";
+import { AeroButton, AeroLineEdit, GroupBox, FieldRow, Muted } from "widgets.slint";
+
+export component EmojiTab inherits VerticalLayout {
+    spacing: 8px;
+    if !Store.connected: Muted { text: "Connect to a server to manage its emoji."; }
+    if Store.connected: GroupBox {
+        title: "Server emoji";
+        Text {
+            text: "Shared 64 × 64 chat & reaction emoji. Upload images, GIFs, or videos (up to 2 min, 5 s max).";
+            color: Theme.text-secondary;
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+        }
+        FieldRow {
+            label: "Emoji name";
+            name := AeroLineEdit { placeholder: "e.g. party_cat"; }
+        }
+        Muted { text: "Use 1–24 letters (a–z), digits or underscores."; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            AeroButton {
+                text: "Choose image / video…";
+                enabled: name.text != "";
+                clicked => { Store.choose-emoji(name.text); }
+            }
+            Muted { text: Store.custom-emoji.length + " server emoji"; }
+        }
+        if Store.emoji-status != "": Text {
+            text: Store.emoji-status;
+            color: Theme.text-accent;
+            wrap: word-wrap;
+            font-size: Theme.font-size;
+        }
+    }
+    for item in Store.custom-emoji: HorizontalLayout {
+        spacing: 8px;
+        Image { source: item.picture; width: 32px; height: 32px; image-fit: contain; }
+        Text {
+            text: item.key;
+            color: Theme.text;
+            vertical-alignment: center;
+            font-size: Theme.font-size;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if item.mine: AeroButton {
+            text: "Replace";
+            compact: true;
+            clicked => { Store.choose-emoji(item.key); }
+        }
+        if item.mine: AeroButton {
+            icon: @image-url("icons/trash.svg");
+            tip: "Remove this server emoji and its reactions";
+            danger: true;
+            compact: true;
+            clicked => { Store.remove-emoji(item.key); }
+        }
+    }
+}
+
+// Paging keeps all choices reachable on narrow touch displays.
+export component EmojiStrip inherits VerticalLayout {
+    in property <[EmojiItem]> items;
+    in property <string> message-id;
+    in property <bool> picker;
+    property <int> page;
+    property <length> step: root.picker ? (Theme.touch ? 40px : 32px) : (Theme.touch ? 60px : 52px);
+    property <bool> paged: root.items.length * root.step > strip.width;
+    property <int> capacity: max(1, floor((strip.width - (root.paged ? 72px : 0px)) / root.step));
+    property <int> start: min(root.page, max(0, floor((root.items.length - 1) / root.capacity))) * root.capacity;
+    spacing: 4px;
+    changed message-id => { root.page = 0; }
+    if root.picker && Store.custom-emoji.length > 0: HorizontalLayout {
+        spacing: 6px;
+        AeroLineEdit {
+            placeholder: "Search emoji…";
+            text <=> Store.reaction-search;
+            edited => {
+                root.page = 0;
+                Store.reaction-search-changed();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    Store.reaction-target = "";
+                    Store.reaction-search = "";
+                    Store.reaction-search-changed();
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+    if root.picker && root.items.length == 0: Muted {
+        text: Store.custom-emoji.length == 0 ? "No server emoji yet — add some in Settings → Emoji." : "No matching emoji.";
+    }
+    strip := Rectangle {
+        height: root.items.length == 0 && root.picker ? 0px : (Theme.touch ? 36px : 28px);
+        for item[i] in root.items: AeroButton {
+            x: (i - root.start) * root.step;
+            y: (parent.height - self.height) / 2;
+            visible: i >= root.start && i < root.start + root.capacity;
+            width: root.step - 3px;
+            height: parent.height;
+            active: item.mine && !root.picker;
+            tip: item.key + (item.mine && !root.picker ? " · Remove your reaction" : " · React");
+            clicked => {
+                Store.react(root.message-id, item.key);
+                Store.reaction-target = "";
+                Store.reaction-search = "";
+                Store.reaction-search-changed();
+                Store.touch-row = "";
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 3px;
+                if item.picture.width > 0: Image {
+                    source: item.picture;
+                    width: Theme.touch ? 24px : 19px;
+                    height: self.width;
+                    image-fit: contain;
+                    y: (parent.height - self.height) / 2;
+                }
+                if item.picture.width == 0: Text {
+                    text: item.key;
+                    color: Theme.text;
+                    font-size: Theme.touch ? 14px : 12px;
+                    vertical-alignment: center;
+                }
+                if item.count > 0: Text {
+                    text: item.count;
+                    color: item.mine ? Theme.text-accent : Theme.text;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.paged: HorizontalLayout {
+            x: parent.width - 68px;
+            width: 68px;
+            spacing: 4px;
+            AeroButton {
+                text: "‹";
+                compact: true;
+                enabled: root.start > 0;
+                clicked => { root.page = root.start / root.capacity - 1; }
+            }
+            AeroButton {
+                text: "›";
+                compact: true;
+                enabled: root.start + root.capacity < root.items.length;
+                clicked => { root.page = root.start / root.capacity + 1; }
+            }
+        }
+    }
+}
+
+// Searchable server emoji picker docked above the chat composer.
+export component ChatEmojiPicker inherits Rectangle {
+    background: Theme.popup-bg;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    border-radius: 3px;
+    property <int> page;
+    property <length> step: Theme.touch ? 44px : 38px;
+    property <bool> paged: Store.emoji-search-results.length * root.step > strip.width;
+    property <int> capacity: max(1, floor((strip.width - (root.paged ? 72px : 0px)) / root.step));
+    property <int> start: min(root.page, max(0, floor((Store.emoji-search-results.length - 1) / root.capacity))) * root.capacity;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            search := AeroLineEdit {
+                placeholder: "Search server emoji…";
+                text <=> Store.emoji-search;
+                init => { self.focus-input(); }
+                edited => {
+                    root.page = 0;
+                    Store.emoji-search-changed();
+                }
+                accepted => {
+                    if Store.emoji-search-results.length > 0 {
+                        Store.insert-emoji(Store.emoji-search-results[0].key);
+                        Store.emoji-picker-open = false;
+                    }
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        Store.emoji-picker-open = false;
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            AeroButton {
+                compact: true;
+                text: "Manage…";
+                tip: "Add or remove server emojis in Settings";
+                clicked => {
+                    Store.emoji-picker-open = false;
+                    Store.open-settings("emoji");
+                }
+            }
+            AeroButton {
+                compact: true;
+                text: "Close";
+                clicked => { Store.emoji-picker-open = false; }
+            }
+        }
+        if Store.emoji-search-results.length == 0: Muted {
+            text: Store.custom-emoji.length == 0 ? "No server emoji yet — click Manage… to add images or videos." : "No matching server emoji.";
+        }
+        strip := Rectangle {
+            height: Store.emoji-search-results.length == 0 ? 0px : (Theme.touch ? 42px : 36px);
+            for item[i] in Store.emoji-search-results: AeroButton {
+                x: (i - root.start) * root.step;
+                y: (parent.height - self.height) / 2;
+                visible: i >= root.start && i < root.start + root.capacity;
+                width: root.step - 4px;
+                height: parent.height;
+                tip: item.key + " · Click to insert";
+                clicked => {
+                    Store.insert-emoji(item.key);
+                    Store.emoji-picker-open = false;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: item.picture;
+                        width: Theme.touch ? 32px : 28px;
+                        height: self.width;
+                        image-fit: contain;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+            }
+            if root.paged: HorizontalLayout {
+                x: parent.width - 68px;
+                width: 68px;
+                spacing: 4px;
+                AeroButton {
+                    text: "‹";
+                    compact: true;
+                    enabled: root.start > 0;
+                    clicked => { root.page = root.start / root.capacity - 1; }
+                }
+                AeroButton {
+                    text: "›";
+                    compact: true;
+                    enabled: root.start + root.capacity < Store.emoji-search-results.length;
+                    clicked => { root.page = root.start / root.capacity + 1; }
+                }
+            }
+        }
+    }
+}
+
+// Inline :shortcode autocomplete bar above the composer.
+export component EmojiAutocompleteBar inherits Rectangle {
+    background: Theme.popup-bg;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    border-radius: 3px;
+    height: Theme.touch ? 40px : 32px;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: start;
+        for item in Store.emoji-autocomplete: AeroButton {
+            compact: true;
+            tip: "Insert " + item.key;
+            clicked => { Store.insert-emoji(item.key); }
+            HorizontalLayout {
+                spacing: 4px;
+                padding-left: 4px;
+                padding-right: 4px;
+                Image {
+                    source: item.picture;
+                    width: Theme.touch ? 24px : 20px;
+                    height: self.width;
+                    image-fit: contain;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: item.key;
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -96,6 +96,33 @@ fn push_escaped(out: &mut String, text: &str) {
     }
 }
 
+/// Emphasize tags only in plain text, leaving email addresses and URL targets intact.
+fn push_chat_text(out: &mut String, text: &str) {
+    let mut pos = 0;
+    for (i, _) in text.match_indices('@') {
+        if text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace() && !"([{<".contains(c))
+        {
+            continue;
+        }
+        let name = &text[i + 1..];
+        let len = name
+            .find(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-'))
+            .unwrap_or(name.len());
+        if len == 0 {
+            continue;
+        }
+        push_escaped(out, &text[pos..i]);
+        out.push_str("**");
+        pos = i + 1 + len;
+        push_escaped(out, &text[i..pos]);
+        out.push_str("**");
+    }
+    push_escaped(out, &text[pos..]);
+}
+
 /// CommonMark for `text` that renders it verbatim (line breaks and indentation included) with
 /// every detected link clickable.
 pub fn to_markdown(text: &str) -> String {
@@ -117,7 +144,7 @@ pub fn to_markdown(text: &str) -> String {
         }
         let mut pos = 0;
         for link in find_links(body) {
-            push_escaped(&mut out, &body[pos..link.start]);
+            push_chat_text(&mut out, &body[pos..link.start]);
             out.push('[');
             push_escaped(&mut out, &body[link.start..link.end]);
             out.push_str("](<");
@@ -125,14 +152,14 @@ pub fn to_markdown(text: &str) -> String {
             out.push_str(">)");
             pos = link.end;
         }
-        push_escaped(&mut out, &body[pos..]);
+        push_chat_text(&mut out, &body[pos..]);
     }
     out
 }
 
 /// A chat body as styled text with clickable links (plain text if anything goes wrong).
 pub fn styled(text: &str) -> StyledText {
-    if !text.contains(['.', '/', '\n']) {
+    if !text.contains(['@', '.', '/', '\n']) {
         return StyledText::from_plain_text(text);
     }
     StyledText::from_markdown(&to_markdown(text)).unwrap_or_else(|e| {
@@ -207,6 +234,14 @@ mod tests {
         );
         assert!(hrefs("no links here, just https:// and foo.www.bar").is_empty());
         assert_eq!(hrefs("HTTPS://X.Y"), ["HTTPS://X.Y"]);
+    }
+
+    #[test]
+    fn tags_preserve_addresses_and_link_targets() {
+        let md = to_markdown("@Nina_2 mail@host https://example.com/@user");
+        assert!(md.starts_with(r"**\@Nina\_2** mail\@host"));
+        assert_eq!(md.matches("**").count(), 2);
+        assert!(StyledText::from_markdown(&md).is_ok());
     }
 
     #[test]

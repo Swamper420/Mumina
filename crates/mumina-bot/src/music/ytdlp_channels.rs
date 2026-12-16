@@ -1,8 +1,10 @@
-//! YouTube artist channel search and `/releases` tab parsing for `yt-dlp`.
+//! YouTube artist channel search and release/album tab parsing for `yt-dlp`.
+
+use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::music::ytdlp::validate_media_url;
+use crate::music::ytdlp::{pick_thumbnail_url, validate_media_url};
 
 /// A YouTube channel returned from an artist channel search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,12 +16,13 @@ pub struct ResolvedChannel {
     pub description: Option<String>,
 }
 
-/// One release (album, EP, or single playlist) on an artist channel's `/releases` tab.
+/// One release (album, EP, or single playlist) on an artist channel's `/releases` or `/playlists` tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRelease {
     pub title: String,
     pub url: String,
     pub track_count: Option<u32>,
+    pub thumbnail_url: Option<String>,
 }
 
 /// All releases found on a YouTube artist channel.
@@ -36,8 +39,8 @@ pub fn youtube_channel_search_url(query: &str) -> String {
     format!("https://www.youtube.com/results?search_query={encoded}&sp=EgIQAg%3D%3D")
 }
 
-/// Normalize a YouTube channel URL to its `/releases` tab URL.
-pub fn youtube_channel_releases_url(raw: &str) -> Result<String, String> {
+/// Normalize a YouTube channel URL to its base URL (without any tab suffix).
+pub fn youtube_channel_base_url(raw: &str) -> Result<String, String> {
     let clean = validate_media_url(raw)?;
     let without_query = clean.split(['?', '#']).next().unwrap_or(&clean);
     let trimmed = without_query.trim_end_matches('/');
@@ -72,7 +75,22 @@ pub fn youtube_channel_releases_url(raw: &str) -> Result<String, String> {
     if path_part.is_empty() {
         return Err("URL has no channel path".into());
     }
-    Ok(format!("{base}/releases"))
+    Ok(base.to_string())
+}
+
+/// Normalize a YouTube channel URL to its `/releases` tab URL.
+pub fn youtube_channel_releases_url(raw: &str) -> Result<String, String> {
+    Ok(format!("{}/releases", youtube_channel_base_url(raw)?))
+}
+
+/// Normalize a YouTube channel URL to its `/playlists` tab URL (used for Topic channels).
+pub fn youtube_channel_playlists_url(raw: &str) -> Result<String, String> {
+    Ok(format!("{}/playlists", youtube_channel_base_url(raw)?))
+}
+
+/// Normalize a YouTube channel URL to its `/featured` tab URL (fallback for Topic channel shelves).
+pub fn youtube_channel_featured_url(raw: &str) -> Result<String, String> {
+    Ok(format!("{}/featured", youtube_channel_base_url(raw)?))
 }
 
 fn strip_channel_tab(url: &str) -> &str {
@@ -174,7 +192,8 @@ fn json_entry_to_channel(entry: &Value) -> Option<ResolvedChannel> {
     })
 }
 
-/// Parse yt-dlp `--flat-playlist --dump-single-json` output from a channel's `/releases` tab.
+/// Parse yt-dlp `--flat-playlist --dump-single-json` output from a channel's `/releases`,
+/// `/playlists`, or `/featured` tab (including nested Topic channel album shelves).
 pub fn parse_channel_releases_json(raw: &str) -> Result<ResolvedChannelReleases, String> {
     let val: Value =
         serde_json::from_str(raw.trim()).map_err(|e| format!("invalid yt-dlp JSON: {e}"))?;
@@ -182,28 +201,54 @@ pub fn parse_channel_releases_json(raw: &str) -> Result<ResolvedChannelReleases,
         .or_else(|| str_field(&val, "uploader"))
         .or_else(|| str_field(&val, "title"))
         .unwrap_or_else(|| "Artist".to_string());
-    let channel_name = raw_name
-        .strip_suffix(" - Releases")
-        .or_else(|| raw_name.strip_suffix(" - Topic"))
-        .unwrap_or(&raw_name)
-        .trim()
-        .to_string();
+    let channel_name = clean_channel_name(&raw_name);
 
     let mut releases = Vec::new();
+    let mut seen_urls = HashSet::new();
     if let Some(entries) = val.get("entries").and_then(Value::as_array) {
-        for entry in entries {
-            if entry.is_null() {
-                continue;
-            }
-            if let Some(rel) = json_entry_to_release(entry) {
-                releases.push(rel);
-            }
-        }
+        collect_release_entries(entries, &mut seen_urls, &mut releases);
     }
     Ok(ResolvedChannelReleases {
         channel_name,
         releases,
     })
+}
+
+fn clean_channel_name(raw: &str) -> String {
+    let mut name = raw.trim();
+    for suffix in [" - Releases", " - Playlists", " - Featured", " - Home"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            name = stripped.trim();
+            break;
+        }
+    }
+    if let Some(stripped) = name.strip_suffix(" - Topic") {
+        name = stripped.trim();
+    }
+    name.to_string()
+}
+
+fn collect_release_entries(
+    entries: &[Value],
+    seen_urls: &mut HashSet<String>,
+    out: &mut Vec<ResolvedRelease>,
+) {
+    for entry in entries {
+        if entry.is_null() {
+            continue;
+        }
+        // Topic channel `/featured` tabs return nested shelf objects whose `entries` hold the
+        // actual album playlists (and sometimes video shelves, which `json_entry_to_release` skips).
+        if let Some(nested) = entry.get("entries").and_then(Value::as_array) {
+            collect_release_entries(nested, seen_urls, out);
+            continue;
+        }
+        if let Some(rel) = json_entry_to_release(entry)
+            && seen_urls.insert(rel.url.clone())
+        {
+            out.push(rel);
+        }
+    }
 }
 
 fn json_entry_to_release(entry: &Value) -> Option<ResolvedRelease> {
@@ -212,9 +257,14 @@ fn json_entry_to_release(entry: &Value) -> Option<ResolvedRelease> {
         .or_else(|| str_field(entry, "url"))
         .or_else(|| {
             id.as_deref()
+                .filter(|pid| pid.starts_with("OLAK") || pid.starts_with("PL"))
                 .map(|pid| format!("https://www.youtube.com/playlist?list={pid}"))
         })?;
     let url = normalize_youtube_url(&raw_url)?;
+    // Skip single videos, shorts, or channel links that appear on `/featured` shelves.
+    if url.contains("/watch?") || url.contains("/shorts/") || !url.contains("list=") {
+        return None;
+    }
     let title = str_field(entry, "title")?;
     if matches!(title.as_str(), "[Deleted video]" | "[Private video]") {
         return None;
@@ -223,10 +273,12 @@ fn json_entry_to_release(entry: &Value) -> Option<ResolvedRelease> {
         .get("playlist_count")
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok());
+    let thumbnail_url = pick_thumbnail_url(entry);
     Some(ResolvedRelease {
         title,
         url,
         track_count,
+        thumbnail_url,
     })
 }
 
@@ -321,6 +373,67 @@ mod tests {
         assert_eq!(
             parsed.releases[1].url,
             "https://www.youtube.com/playlist?list=OLAK5uy_222"
+        );
+    }
+
+    #[test]
+    fn parses_topic_channel_playlists_and_featured_shelves_with_thumbnails() {
+        assert_eq!(
+            youtube_channel_playlists_url("https://www.youtube.com/channel/UCtopic/releases")
+                .unwrap(),
+            "https://www.youtube.com/channel/UCtopic/playlists"
+        );
+        assert_eq!(
+            youtube_channel_featured_url("https://www.youtube.com/channel/UCtopic").unwrap(),
+            "https://www.youtube.com/channel/UCtopic/featured"
+        );
+
+        let topic_featured_json = r#"{
+            "title": "Boards of Canada - Topic - Playlists",
+            "entries": [
+                {
+                    "_type": "playlist",
+                    "title": "Albums",
+                    "entries": [
+                        {
+                            "id": "OLAK5uy_alb1",
+                            "title": "Music Has the Right to Children",
+                            "url": "https://www.youtube.com/playlist?list=OLAK5uy_alb1",
+                            "playlist_count": 18,
+                            "thumbnails": [
+                                {"url": "https://lh3.googleusercontent.com/small", "width": 60, "height": 60},
+                                {"url": "https://lh3.googleusercontent.com/med", "width": 226, "height": 226},
+                                {"url": "https://lh3.googleusercontent.com/big", "width": 544, "height": 544}
+                            ]
+                        },
+                        {
+                            "id": "OLAK5uy_alb1",
+                            "title": "Duplicate Album",
+                            "url": "https://www.youtube.com/playlist?list=OLAK5uy_alb1"
+                        }
+                    ]
+                },
+                {
+                    "_type": "playlist",
+                    "title": "Popular tracks",
+                    "entries": [
+                        {
+                            "id": "dQw4w9WgXcQ",
+                            "title": "Single video should be skipped",
+                            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let parsed = parse_channel_releases_json(topic_featured_json).expect("parse topic");
+        assert_eq!(parsed.channel_name, "Boards of Canada");
+        assert_eq!(parsed.releases.len(), 1);
+        assert_eq!(parsed.releases[0].title, "Music Has the Right to Children");
+        assert_eq!(parsed.releases[0].track_count, Some(18));
+        assert_eq!(
+            parsed.releases[0].thumbnail_url.as_deref(),
+            Some("https://lh3.googleusercontent.com/med")
         );
     }
 }

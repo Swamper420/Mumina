@@ -40,6 +40,22 @@ fn event(e: DrawGameEvent) -> ControlMessage {
 }
 
 impl ServerState {
+    pub(crate) fn rename_player(&mut self, id: SessionId, name: &str) -> Vec<Outbound> {
+        let mut out = vec![];
+        if let Some(channel) = self.draw_game_channel_of(id)
+            && let Some(game) = self.draw_games.get_mut(&channel)
+        {
+            game.rename(id, name);
+            self.resolve_effects(
+                channel,
+                vec![GameEffect::State, GameEffect::Summary],
+                Instant::now(),
+                &mut out,
+            );
+        }
+        out
+    }
+
     fn draw_game_channel_of(&self, session_id: SessionId) -> Option<ChannelId> {
         self.draw_games
             .values()

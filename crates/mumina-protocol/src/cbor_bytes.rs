@@ -42,3 +42,37 @@ impl<'de> Visitor<'de> for BytesVisitor {
         Ok(out)
     }
 }
+
+/// `#[serde(with = "crate::cbor_bytes::list")]` for `Vec<Vec<u8>>` fields.
+pub mod list {
+    use serde::ser::SerializeSeq;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Item(#[serde(with = "super")] Vec<u8>);
+
+    #[allow(clippy::ptr_arg)]
+    pub fn serialize<S: Serializer>(
+        items: &Vec<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        struct Ref<'a>(&'a [u8]);
+        impl Serialize for Ref<'_> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_bytes(self.0)
+            }
+        }
+        let mut seq = serializer.serialize_seq(Some(items.len()))?;
+        for item in items {
+            seq.serialize_element(&Ref(item))?;
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Vec<u8>>, D::Error> {
+        let items = Vec::<Item>::deserialize(deserializer)?;
+        Ok(items.into_iter().map(|Item(v)| v).collect())
+    }
+}

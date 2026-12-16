@@ -67,6 +67,7 @@ use crate::video::{VideoSinkHub, VideoStreamTelemetry};
 /// Peer view DTO exposed to the UI channel tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerView {
+    pub pubkey: mumina_protocol::PublicKeyBytes,
     pub session_id: SessionId,
     pub pubkey_fingerprint: String,
     pub nickname: String,
@@ -99,6 +100,7 @@ pub struct ClientSnapshot {
     pub identity_fingerprint: String,
     pub connection: ConnectionState,
     pub session_id: Option<SessionId>,
+    pub server_fingerprint: Option<[u8; 32]>,
     pub server_name: Option<String>,
     pub max_upload_bytes: Option<u64>,
     pub current_channel_id: Option<ChannelId>,
@@ -284,6 +286,16 @@ pub enum ControllerEvent {
     StateChanged(Box<ClientSnapshot>),
     VoiceTelemetry(VoiceTelemetry),
     ChatMessage(ChatMessageView),
+    PinChanged {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    AvatarChanged {
+        fingerprint: String,
+        rgba: Vec<u8>,
+    },
+    Social(mumina_protocol::SocialEvent),
     ChatMessageUpdated(ChatMessageView),
     ChatMessageDeleted(ChatMessageDeletedEvent),
     ChatError {
@@ -585,6 +597,7 @@ impl ControllerState {
         });
 
         ClientSnapshot {
+            server_fingerprint: self.session.as_ref().map(|s| s.server_cert_fingerprint()),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             identity_fingerprint: self.engine.identity_fingerprint(),
             connection,
@@ -657,6 +670,7 @@ fn to_peer_view(
         speaking_set.contains(&peer.session_id)
     };
     PeerView {
+        pubkey: peer.pubkey,
         session_id: peer.session_id,
         pubkey_fingerprint,
         nickname: peer.nickname,
@@ -1285,13 +1299,199 @@ impl ClientController {
             .await
     }
 
+    pub async fn set_server_emoji(
+        &self,
+        name: String,
+        frame_delay_ms: u16,
+        frames: Vec<Vec<u8>>,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .set_server_emoji(name, frame_delay_ms, frames)
+            .await
+    }
+
+    pub async fn create_video_emoji(
+        &self,
+        name: String,
+        media_id: String,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .create_video_emoji(name, media_id)
+            .await
+    }
+
+    pub async fn fetch_emojis(&self, names: Vec<String>) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .fetch_emojis(names)
+            .await
+    }
+
+    pub async fn reorder_channels(&self, channel_ids: Vec<ChannelId>) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .reorder_channels(channel_ids)
+            .await
+    }
+
+    pub async fn server_mute_peer(
+        &self,
+        session_id: SessionId,
+        muted: bool,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .server_mute_peer(session_id, muted)
+            .await
+    }
+
+    pub async fn move_peer(
+        &self,
+        session_id: SessionId,
+        channel_id: Option<ChannelId>,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .move_peer(session_id, channel_id)
+            .await
+    }
+
+    pub async fn kick_peer(
+        &self,
+        session_id: SessionId,
+        reason: Option<String>,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .kick_peer(session_id, reason)
+            .await
+    }
+
+    pub async fn set_typing(&self, channel_id: ChannelId, typing: bool) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .set_typing(channel_id, typing)
+            .await
+    }
+
+    pub async fn mark_channel_read(
+        &self,
+        channel_id: ChannelId,
+        last_read_message_id: i64,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .mark_channel_read(channel_id, last_read_message_id)
+            .await
+    }
+
+    pub async fn fetch_edit_history(
+        &self,
+        message_id: i64,
+    ) -> Result<Vec<mumina_protocol::MessageEdit>, ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .fetch_edit_history(message_id)
+            .await
+    }
+    pub async fn set_reaction(
+        &self,
+        channel_id: ChannelId,
+        message_id: i64,
+        emoji: String,
+        selected: bool,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .set_reaction(channel_id, message_id, emoji, selected)
+            .await
+    }
+    /// Never replay a queued message under a different identity or on a different server.
+    pub async fn send_post_to(
+        &self,
+        server: [u8; 32],
+        identity: &str,
+        post: mumina_protocol::ChatPost,
+    ) -> Result<i64, ClientError> {
+        let (session, public) = self.active_session_and_pubkey().await?;
+        if session.server_cert_fingerprint() != server
+            || format_pubkey_fingerprint(&public) != identity
+        {
+            return Err(ClientError::InvalidInput(
+                "The active server or identity changed".into(),
+            ));
+        }
+        session.send_post(post).await
+    }
+    pub async fn send_post(&self, post: mumina_protocol::ChatPost) -> Result<i64, ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .send_post(post)
+            .await
+    }
+    pub async fn set_avatar(&self, rgba: Vec<u8>) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .set_avatar(rgba)
+            .await
+    }
+    pub async fn set_chat_pin(
+        &self,
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .set_chat_pin(channel_id, message_id, pinned)
+            .await
+    }
+    pub async fn send_chat_reply(
+        &self,
+        channel_id: ChannelId,
+        body: String,
+        attachment_id: Option<String>,
+        reply_to: Option<i64>,
+    ) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .send_chat_reply(channel_id, body, attachment_id, reply_to)
+            .await
+    }
+
     pub async fn edit_chat_message(
         &self,
         message_id: i64,
         body: String,
     ) -> Result<(), ClientError> {
+        self.edit_with_mentions(message_id, body, vec![]).await
+    }
+
+    pub async fn edit_with_mentions(
+        &self,
+        message_id: i64,
+        body: String,
+        mentions: Vec<mumina_protocol::Mention>,
+    ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
-        session.edit_chat_message(message_id, body).await
+        session.edit_with_mentions(message_id, body, mentions).await
     }
 
     pub async fn delete_chat_message(&self, message_id: i64) -> Result<(), ClientError> {
@@ -1620,6 +1820,11 @@ impl ClientController {
             .await
             .map_err(std::io::Error::other)??;
 
+            if prev.nickname != saved.nickname
+                && let Some(session) = &guard.session
+            {
+                session.set_nickname(saved.nickname.clone()).await?;
+            }
             guard
                 .video_hub
                 .set_prefer_hardware_decode(saved.video_hardware_decode);
@@ -1909,6 +2114,7 @@ impl ClientController {
                 guard.audio_error = None;
 
                 let active_channel = guard.start_voice_route();
+                let generation = session.restart_voice_stream();
                 let tx_session = session;
                 let _ = std::thread::Builder::new()
                     .name("mumina-voice-tx".to_string())
@@ -1916,7 +2122,7 @@ impl ClientController {
                         while let Ok(frame) = encoded_rx.recv() {
                             let cid = active_channel.load(Ordering::Acquire);
                             if cid != 0 {
-                                let _ = tx_session.send_voice_frame(cid, frame);
+                                let _ = tx_session.send_voice_in_generation(cid, frame, generation);
                             }
                         }
                     });
@@ -2167,11 +2373,22 @@ impl ClientController {
                             local.on_uplink_report(queue_delay_ms, watcher_resyncs);
                         }
                     }
-                    SessionEvent::ChannelCreated(_) | SessionEvent::ChannelUpdated(_) => {
+                    SessionEvent::ChannelCreated(_)
+                    | SessionEvent::ChannelUpdated(_)
+                    | SessionEvent::ChannelsReordered(_) => {
                         let guard = state_ctrl.read().await;
                         let snap = guard.build_snapshot().await;
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
+                    SessionEvent::Kicked { reason } => {
+                        {
+                            let mut guard = state_ctrl.write().await;
+                            guard.reconnect_target = None;
+                        }
+                        let _ = tx_ctrl.send(ControllerEvent::ChatError {
+                            message: format!("Kicked from server: {reason}"),
+                        });
                     }
                     SessionEvent::ChannelDeleted { channel_id } => {
                         let mut guard = state_ctrl.write().await;
@@ -2208,6 +2425,23 @@ impl ClientController {
                         };
                         let view = to_chat_message_view(dto, &own_pubkey);
                         let _ = tx_ctrl.send(ControllerEvent::ChatMessage(view));
+                    }
+                    SessionEvent::Social(event) => {
+                        let _ = tx_ctrl.send(ControllerEvent::Social(event));
+                    }
+                    SessionEvent::PinChanged {
+                        channel_id,
+                        message_id,
+                        pinned,
+                    } => {
+                        let _ = tx_ctrl.send(ControllerEvent::PinChanged {
+                            channel_id,
+                            message_id,
+                            pinned,
+                        });
+                    }
+                    SessionEvent::AvatarChanged { fingerprint, rgba } => {
+                        let _ = tx_ctrl.send(ControllerEvent::AvatarChanged { fingerprint, rgba });
                     }
                     SessionEvent::ChatMessageUpdated(dto) => {
                         let own_pubkey = {
@@ -2298,6 +2532,7 @@ impl ClientController {
                     audio.push_remote_packet(
                         dgram.sender_id,
                         JitterPacket {
+                            generation: dgram.generation,
                             seq: dgram.seq,
                             timestamp: dgram.timestamp,
                             flags: dgram.flags,

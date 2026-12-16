@@ -20,6 +20,13 @@ use chacha20poly1305::{
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
+
+/// An opaque idempotency key for one outgoing message.
+pub fn new_message_id() -> [u8; 16] {
+    let mut id = [0; 16];
+    OsRng.fill_bytes(&mut id);
+    id
+}
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -416,6 +423,82 @@ impl StorageKey {
         self.decrypt_with_aad(&draw_words_aad(list_id, revision, owner), nonce, ciphertext)
     }
 
+    pub fn encrypt_avatar(
+        &self,
+        owner: &[u8; 32],
+        rgba: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/avatar/1".as_slice(), owner].concat(), rgba)
+    }
+    pub fn decrypt_avatar(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/avatar/1".as_slice(), owner].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    pub fn encrypt_emoji(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        rgba: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(
+            &[b"mumina/emoji/1".as_slice(), owner, name.as_bytes()].concat(),
+            rgba,
+        )
+    }
+    pub fn decrypt_emoji(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/emoji/1".as_slice(), owner, name.as_bytes()].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    /// Encrypt a historical message revision bound to its channel, message, edit ID, and author.
+    pub fn encrypt_message_edit(
+        &self,
+        channel_id: u16,
+        message_id: i64,
+        edit_id: i64,
+        sender_pubkey: &[u8; 32],
+        plaintext: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(
+            &message_edit_aad(channel_id, message_id, edit_id, sender_pubkey),
+            plaintext,
+        )
+    }
+
+    /// Decrypt a historical message revision bound to its channel, message, edit ID, and author.
+    pub fn decrypt_message_edit(
+        &self,
+        channel_id: u16,
+        message_id: i64,
+        edit_id: i64,
+        sender_pubkey: &[u8; 32],
+        nonce: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &message_edit_aad(channel_id, message_id, edit_id, sender_pubkey),
+            nonce,
+            ciphertext,
+        )
+    }
     fn encrypt_with_aad(
         &self,
         aad: &[u8],
@@ -475,6 +558,22 @@ fn message_aad(channel_id: u16, message_id: i64, sender_pubkey: &[u8; 32]) -> Ve
     aad.extend_from_slice(MESSAGE_AAD_PREFIX);
     aad.extend_from_slice(&channel_id.to_be_bytes());
     aad.extend_from_slice(&message_id.to_be_bytes());
+    aad.extend_from_slice(sender_pubkey);
+    aad
+}
+
+fn message_edit_aad(
+    channel_id: u16,
+    message_id: i64,
+    edit_id: i64,
+    sender_pubkey: &[u8; 32],
+) -> Vec<u8> {
+    const PREFIX: &[u8] = b"mumina-msg-edit-v1";
+    let mut aad = Vec::with_capacity(PREFIX.len() + 2 + 8 + 8 + 32);
+    aad.extend_from_slice(PREFIX);
+    aad.extend_from_slice(&channel_id.to_be_bytes());
+    aad.extend_from_slice(&message_id.to_be_bytes());
+    aad.extend_from_slice(&edit_id.to_be_bytes());
     aad.extend_from_slice(sender_pubkey);
     aad
 }

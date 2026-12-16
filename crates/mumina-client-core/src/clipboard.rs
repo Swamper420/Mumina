@@ -46,10 +46,11 @@ pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 const FILE_LIST_MIMES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
 
 /// Clipboard image formats Mumina attaches, best first, with the file name it uses.
-const IMAGE_MIMES: [(&str, &str); 5] = [
+const IMAGE_MIMES: [(&str, &str); 6] = [
     ("image/png", "clipboard-image.png"),
     ("image/jpeg", "clipboard-image.jpg"),
     ("image/webp", "clipboard-image.webp"),
+    ("image/avif", "clipboard-image.avif"),
     ("image/bmp", "clipboard-image.bmp"),
     ("image/gif", "clipboard-image.gif"),
 ];

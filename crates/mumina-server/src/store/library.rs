@@ -5,6 +5,7 @@
 //! message carries it, and its channel still exists. Chat attachments are never deleted here:
 //! bots reuse uploaded `media_id`s across messages.
 
+use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
 
@@ -23,9 +24,10 @@ pub(super) const LIBRARY_EVENT_CAPACITY: usize = 256;
 
 const LISTED_FILE_SELECT: &str = "SELECT a.media_id, a.channel_id, a.uploader_pubkey, a.byte_len,
             a.meta_nonce, a.meta_ciphertext, a.created_at_ms, a.library,
-            (SELECT MAX(m.id) FROM messages m
-              WHERE m.attachment_id = a.media_id AND m.deleted_at_ms IS NULL),
-            kp.last_nickname, COALESCE(kp.is_bot, 0)
+            (SELECT MAX(ma.message_id) FROM message_attachments ma
+              JOIN messages m ON m.id = ma.message_id
+              WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL),
+            kp.last_nickname, COALESCE(kp.is_bot, 0), a.content_sha256
      FROM attachments a
      JOIN channels c ON c.id = a.channel_id
      LEFT JOIN known_peers kp ON kp.pubkey = a.uploader_pubkey";
@@ -116,22 +118,102 @@ fn load_listed(
     }
 }
 
-/// Push the current listing state of `media_id` to every open Files stream.
+/// Push the current deduplicated listing state for `media_id` (and any duplicates sharing its
+/// `content_sha256`) to every open Files stream.
 pub(super) fn notify_file(inner: &ServerStoreInner, conn: &Connection, media_id: &str) {
     if inner.library_tx.receiver_count() == 0 {
         return;
     }
-    let frame = match load_listed(inner, conn, media_id) {
-        Ok(Some(file)) => FilesFrame::Upsert(file),
-        Ok(None) => FilesFrame::Removed {
-            media_id: media_id.to_string(),
-        },
+    let sha256: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT content_sha256 FROM attachments WHERE media_id = ?1",
+            params![media_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    notify_file_for_sha(inner, conn, media_id, sha256.as_deref());
+}
+
+fn notify_file_for_sha(
+    inner: &ServerStoreInner,
+    conn: &Connection,
+    media_id: &str,
+    sha256: Option<&[u8]>,
+) {
+    if inner.library_tx.receiver_count() == 0 {
+        return;
+    }
+    let Some(hash) = sha256.filter(|h| !h.is_empty()) else {
+        let frame = match load_listed(inner, conn, media_id) {
+            Ok(Some(file)) => FilesFrame::Upsert(file),
+            Ok(None) => FilesFrame::Removed {
+                media_id: media_id.to_string(),
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "could not load a changed shared file; asking clients to resync");
+                FilesFrame::Resync
+            }
+        };
+        let _ = inner.library_tx.send(frame);
+        return;
+    };
+
+    let group = load_listed_by_sha256(inner, conn, hash);
+    match group {
+        Ok(mut files) => {
+            if files.is_empty() {
+                let _ = inner.library_tx.send(FilesFrame::Removed {
+                    media_id: media_id.to_string(),
+                });
+                return;
+            }
+            let winner = files.remove(0);
+            if winner.meta.media_id != media_id {
+                let _ = inner.library_tx.send(FilesFrame::Removed {
+                    media_id: media_id.to_string(),
+                });
+            }
+            for loser in files {
+                if loser.meta.media_id != media_id {
+                    let _ = inner.library_tx.send(FilesFrame::Removed {
+                        media_id: loser.meta.media_id,
+                    });
+                }
+            }
+            let _ = inner.library_tx.send(FilesFrame::Upsert(winner));
+        }
         Err(err) => {
             tracing::warn!(error = %err, "could not load a changed shared file; asking clients to resync");
-            FilesFrame::Resync
+            let _ = inner.library_tx.send(FilesFrame::Resync);
         }
-    };
-    let _ = inner.library_tx.send(frame);
+    }
+}
+
+/// Every listed row sharing `sha256`, winner first (`in_library` preferred, then newest).
+fn load_listed_by_sha256(
+    inner: &ServerStoreInner,
+    conn: &Connection,
+    sha256: &[u8],
+) -> Result<Vec<SharedFileDto>, ServerError> {
+    let mut stmt = conn.prepare(&format!(
+        "{LISTED_FILE_SELECT}
+         WHERE a.content_sha256 = ?1
+           AND (a.library = 1
+                OR EXISTS (SELECT 1 FROM message_attachments ma
+                           JOIN messages m ON m.id = ma.message_id
+                           WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL))
+         ORDER BY a.library DESC, a.created_at_ms DESC, a.media_id ASC"
+    ))?;
+    let mut rows = stmt.query(params![sha256])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Some(file) = read_listed_row(inner, row)? {
+            out.push(file);
+        }
+    }
+    Ok(out)
 }
 
 /// Ask every open Files stream to list again (e.g. a channel and its files went away).
@@ -189,7 +271,8 @@ impl ServerStore {
         self.inner.library_tx.subscribe()
     }
 
-    /// Every listed file, newest first, split into `FILES_LIST_PAGE`-sized pages.
+    /// Every listed file (deduplicated by `content_sha256`, preferring library entries then
+    /// newest), newest first, split into `FILES_LIST_PAGE`-sized pages.
     pub async fn list_shared_files(&self) -> Result<Vec<Vec<SharedFileDto>>, ServerError> {
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
@@ -200,29 +283,42 @@ impl ServerStore {
             let mut stmt = conn.prepare(&format!(
                 "{LISTED_FILE_SELECT}
                  WHERE a.library = 1
-                    OR EXISTS (SELECT 1 FROM messages m
-                               WHERE m.attachment_id = a.media_id AND m.deleted_at_ms IS NULL)
-                 ORDER BY a.created_at_ms DESC, a.media_id ASC"
+                    OR EXISTS (SELECT 1 FROM message_attachments ma
+                               JOIN messages m ON m.id = ma.message_id
+                               WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL)
+                 ORDER BY a.library DESC, a.created_at_ms DESC, a.media_id ASC"
             ))?;
             let mut rows = stmt.query([])?;
-            let mut pages: Vec<Vec<SharedFileDto>> = Vec::new();
-            let mut page = Vec::with_capacity(FILES_LIST_PAGE);
+            let mut seen_sha: HashMap<Vec<u8>, ()> = HashMap::new();
+            let mut unique: Vec<SharedFileDto> = Vec::new();
             while let Some(row) = rows.next()? {
+                let sha256: Vec<u8> = row.get(11).unwrap_or_default();
+                if !sha256.is_empty() && seen_sha.contains_key(&sha256) {
+                    continue;
+                }
                 match read_listed_row(&inner, row) {
-                    Ok(Some(file)) => page.push(file),
+                    Ok(Some(file)) => {
+                        if !sha256.is_empty() {
+                            seen_sha.insert(sha256, ());
+                        }
+                        unique.push(file);
+                    }
                     Ok(None) => {}
                     // One corrupt row must not hide the whole library.
                     Err(err) => tracing::warn!(error = %err, "skipping unreadable shared file"),
                 }
-                if page.len() == FILES_LIST_PAGE {
-                    pages.push(std::mem::replace(
-                        &mut page,
-                        Vec::with_capacity(FILES_LIST_PAGE),
-                    ));
-                }
             }
-            if !page.is_empty() || pages.is_empty() {
-                pages.push(page);
+            unique.sort_by(|a, b| {
+                b.created_at_unix_ms
+                    .cmp(&a.created_at_unix_ms)
+                    .then_with(|| a.meta.media_id.cmp(&b.meta.media_id))
+            });
+            let mut pages: Vec<Vec<SharedFileDto>> = unique
+                .chunks(FILES_LIST_PAGE)
+                .map(<[SharedFileDto]>::to_vec)
+                .collect();
+            if pages.is_empty() {
+                pages.push(Vec::new());
             }
             Ok(pages)
         })
@@ -342,11 +438,14 @@ impl ServerStore {
             }
             // Deleted messages drop their attachment_id, so any reference is a live message.
             let in_chat: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM messages WHERE attachment_id = ?1)",
+                "SELECT EXISTS (SELECT 1 FROM message_attachments ma
+                                JOIN messages m ON m.id = ma.message_id
+                                WHERE ma.attachment_id = ?1 AND m.deleted_at_ms IS NULL)",
                 params![&media_id],
                 |r| r.get(0),
             )?;
             let mut blob_to_delete: Option<String> = None;
+            let mut deleted_sha256: Option<Vec<u8>> = None;
             let outcome = if in_chat {
                 tx.execute(
                     "UPDATE attachments SET library = 0 WHERE media_id = ?1",
@@ -354,11 +453,12 @@ impl ServerStore {
                 )?;
                 LibraryRemoval::KeptInChat
             } else {
-                let blob_id: String = tx.query_row(
-                    "SELECT COALESCE(blob_id, media_id) FROM attachments WHERE media_id = ?1",
+                let (blob_id, sha256): (String, Vec<u8>) = tx.query_row(
+                    "SELECT COALESCE(blob_id, media_id), content_sha256 FROM attachments WHERE media_id = ?1",
                     params![&media_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )?;
+                deleted_sha256 = Some(sha256);
                 tx.execute(
                     "DELETE FROM attachments WHERE media_id = ?1",
                     params![&media_id],
@@ -375,7 +475,11 @@ impl ServerStore {
                     tracing::warn!(error = %err, "could not delete a removed file's blob");
                 }
             }
-            notify_file(&inner, &conn, &media_id);
+            if let Some(sha) = deleted_sha256.as_deref() {
+                notify_file_for_sha(&inner, &conn, &media_id, Some(sha));
+            } else {
+                notify_file(&inner, &conn, &media_id);
+            }
             Ok(outcome)
         })
         .await
@@ -650,6 +754,71 @@ mod tests {
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].len(), FILES_LIST_PAGE);
         assert_eq!(pages[1].len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn duplicate_uploads_with_same_content_are_listed_once() {
+        let dir = temp_dir("dedup");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open");
+        let alice = [0x11u8; 32];
+        let bob = [0x22u8; 32];
+
+        // Upload the exact same bytes twice (two distinct media_ids, same content_sha256).
+        let id1 = upload(&store, 1, alice, "same.txt").await;
+        let id2 = upload(&store, 1, bob, "same.txt").await;
+        assert_ne!(id1, id2);
+
+        let m1 = store
+            .insert_message(1, alice, "Alice".into(), "first".into(), Some(id1.clone()))
+            .await
+            .expect("post 1");
+        assert_eq!(listed(&store).await.len(), 1);
+
+        let mut feed = store.subscribe_library();
+        let m2 = store
+            .insert_message(1, bob, "Bob".into(), "second".into(), Some(id2.clone()))
+            .await
+            .expect("post 2");
+        let files = listed(&store).await;
+        assert_eq!(files.len(), 1, "identical uploads should not duplicate");
+
+        // Drain feed events and verify no duplicate remains.
+        let mut seen_upsert = false;
+        while let Ok(frame) = feed.try_recv() {
+            if matches!(frame, FilesFrame::Upsert(_)) {
+                seen_upsert = true;
+            }
+        }
+        assert!(seen_upsert);
+
+        // Publishing id1 to the library makes id1 the canonical representative.
+        store
+            .add_to_library(id1.clone(), alice, false)
+            .await
+            .expect("publish id1");
+        let files = listed(&store).await;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].meta.media_id, id1);
+        assert!(files[0].in_library);
+
+        // Deleting both chat messages and removing id1 leaves the listing empty.
+        store
+            .delete_message(m1.id, alice, false)
+            .await
+            .expect("del m1");
+        store
+            .delete_message(m2.id, bob, false)
+            .await
+            .expect("del m2");
+        assert_eq!(listed(&store).await.len(), 1);
+        store
+            .remove_from_library(id1, alice, false)
+            .await
+            .expect("remove id1");
+        assert!(listed(&store).await.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

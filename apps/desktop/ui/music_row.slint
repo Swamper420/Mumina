@@ -50,6 +50,11 @@ export component SongRow inherits Rectangle {
             MusicState.want-thumb(root.data.key);
         }
     }
+    changed data => {
+        if root.data.art && !root.data.has-thumb {
+            MusicState.want-thumb(root.data.key);
+        }
+    }
     // The current song: crisp accent bar on the left edge + subtle top sheen.
     if root.data.current: Rectangle {
         x: 0;

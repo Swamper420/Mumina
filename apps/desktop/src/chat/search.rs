@@ -82,6 +82,8 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
         if chat.selected != Some(channel_id) {
+            chat.reply_to = None;
+            app.store().set_reply_label("".into());
             chat.editing = None;
         }
         chat.selected = Some(channel_id);
@@ -90,9 +92,14 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
         chat.hit_index = 0;
         chat.highlighted = Some(message_id);
         let log = chat.logs.entry(channel_id).or_default();
-        let found = log.remote_search.is_none() && log.messages.iter().any(|m| m.id == message_id);
-        let more =
-            !log.loaded || log.has_more || log.context.is_some() || log.remote_search.is_some();
+        let found = !log.pins
+            && log.remote_search.is_none()
+            && log.messages.iter().any(|m| m.id == message_id);
+        let more = log.pins
+            || !log.loaded
+            || log.has_more
+            || log.context.is_some()
+            || log.remote_search.is_some();
         log.generation += 1;
         log.loading = false;
         if !found && more {
@@ -162,6 +169,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
                     && page.messages.iter().any(|m| m.id == message_id)
                 {
                     log.loaded = true;
+                    log.pins = false;
                     log.remote_search = None;
                     log.has_more = page.has_more;
                     log.messages.clone_from(&page.messages);

@@ -23,9 +23,9 @@ use super::{MusicBotCore, MusicBotEngine, Origin, entry_from_cached};
 use crate::commands::SeekTarget;
 use crate::music::cache::{CacheStats, CachedTrack};
 use crate::music::commands::{MusicCommand, RepeatMode};
-use crate::music::library::{MAX_PLAYLIST_ITEMS, SavedSong};
+use crate::music::library::{LibraryRow, MAX_PLAYLIST_ITEMS, SavedSong};
 use crate::music::playlist::{PlaybackStatus, TrackEntry};
-use crate::music::thumb::{MAX_THUMBNAIL_PX, decode_and_scale_to_jpeg};
+use crate::music::thumb::{MAX_THUMBNAIL_PX, decode_and_scale_to_jpeg, fetch_preview_thumbnail};
 use crate::{Bot, BotError};
 
 /// How often the publisher looks for changes it was not told about.
@@ -625,11 +625,19 @@ impl MusicBotEngine {
                 ]
             }
             MusicSource::Library { track_id } => {
-                let track = cache
-                    .lookup_by_id(track_id)
-                    .await?
-                    .ok_or_else(|| gone("song"))?;
-                vec![entry_from_cached(&track, nick)]
+                if track_id < 0 {
+                    let item = cache
+                        .playlist_item_by_id(-track_id)
+                        .await?
+                        .ok_or_else(|| gone("song"))?;
+                    vec![entry_from_saved(item.song, item.cached.as_ref(), nick)]
+                } else {
+                    let track = cache
+                        .lookup_by_id(track_id)
+                        .await?
+                        .ok_or_else(|| gone("song"))?;
+                    vec![entry_from_cached(&track, nick)]
+                }
             }
             MusicSource::History { entry_id } => {
                 let row = cache
@@ -757,12 +765,24 @@ impl MusicBotEngine {
                 entries: page
                     .rows
                     .iter()
-                    .map(|row| MusicLibraryEntry {
-                        id: row.track.id,
-                        track: cached_track_view(&row.track),
-                        play_count: row.track.play_count,
-                        size_bytes: row.track.file_size_bytes,
-                        last_played_unix_ms: row.last_played_unix_ms,
+                    .map(|row| match row {
+                        LibraryRow::Cached {
+                            track,
+                            last_played_unix_ms,
+                        } => MusicLibraryEntry {
+                            id: track.id,
+                            track: cached_track_view(track),
+                            play_count: track.play_count,
+                            size_bytes: track.file_size_bytes,
+                            last_played_unix_ms: *last_played_unix_ms,
+                        },
+                        LibraryRow::PlaylistItem { item_id, song } => MusicLibraryEntry {
+                            id: -(*item_id),
+                            track: saved_track_view(song, None, ""),
+                            play_count: 0,
+                            size_bytes: 0,
+                            last_played_unix_ms: 0,
+                        },
                     })
                     .collect(),
                 total: page.total,
@@ -909,10 +929,10 @@ impl MusicBotEngine {
                 found.and_then(|t| t.thumb_path)
             }
         };
-        let Some(path) = path else {
-            return failed("no cover art for that song");
-        };
         let max_px = max_px.clamp(32, MAX_THUMBNAIL_PX);
+        let Some(path) = path else {
+            return self.preview_thumbnail(key, max_px).await;
+        };
         let jpeg = tokio::task::spawn_blocking(move || {
             let bytes = std::fs::read(&path).ok()?;
             if max_px >= MAX_THUMBNAIL_PX {
@@ -927,6 +947,31 @@ impl MusicBotEngine {
             Some(jpeg) => BotPanelResponse::Music(MusicResponse::Thumbnail { key, jpeg }),
             None => failed("could not read the cover art"),
         }
+    }
+
+    /// Serve a preview thumbnail (from YouTube search results or artist releases) from the
+    /// bounded in-memory cache, fetching and normalizing it on first request.
+    async fn preview_thumbnail(&self, key: String, max_px: u16) -> BotPanelResponse {
+        let (cached_jpeg, url) = {
+            let thumbs = self.core.preview_thumbs.lock().await;
+            (thumbs.get_jpeg(&key), thumbs.get_url(&key))
+        };
+        if let Some(jpeg) = cached_jpeg {
+            return BotPanelResponse::Music(MusicResponse::Thumbnail { key, jpeg });
+        }
+        let Some(url) = url else {
+            return failed("no cover art for that song");
+        };
+        let fetch_px = max_px.max(128);
+        let Some(jpeg) = fetch_preview_thumbnail(&self.core.http, &url, fetch_px).await else {
+            return failed("could not load preview cover art");
+        };
+        self.core
+            .preview_thumbs
+            .lock()
+            .await
+            .insert_jpeg(key.clone(), jpeg.clone());
+        BotPanelResponse::Music(MusicResponse::Thumbnail { key, jpeg })
     }
 
     /// Search YouTube for up to `limit` tracks so the listener can pick the right one.
@@ -947,12 +992,19 @@ impl MusicBotEngine {
             .lookup_many_keys(keys)
             .await
             .unwrap_or_default();
+        let mut preview_urls = Vec::new();
         let tracks = resolved
             .into_iter()
             .map(|r| {
                 if let Some(cached) = cached_map.get(&r.canonical_key) {
                     cached_track_view(cached)
                 } else {
+                    let has_thumbnail = if let Some(url) = r.thumbnail_url {
+                        preview_urls.push((r.canonical_key.clone(), url));
+                        true
+                    } else {
+                        false
+                    };
                     MusicTrack {
                         key: r.canonical_key,
                         title: clip_panel_text(&r.title),
@@ -961,11 +1013,17 @@ impl MusicBotEngine {
                         url: web_link(&r.source_url),
                         requested_by: String::new(),
                         cached: false,
-                        has_thumbnail: false,
+                        has_thumbnail,
                     }
                 }
             })
             .collect();
+        if !preview_urls.is_empty() {
+            let mut thumbs = self.core.preview_thumbs.lock().await;
+            for (k, url) in preview_urls {
+                thumbs.register_url(k, url);
+            }
+        }
         BotPanelResponse::Music(MusicResponse::SearchResults {
             query: clip_panel_text(trimmed),
             tracks,
@@ -1010,15 +1068,31 @@ impl MusicBotEngine {
             Ok(r) => r,
             Err(err) => return failed(format!("Could not load channel releases: {err}")),
         };
+        let mut preview_urls = Vec::new();
         let releases = resolved
             .releases
             .into_iter()
-            .map(|r| MusicRelease {
-                title: clip_panel_text(&r.title),
-                url: r.url,
-                track_count: r.track_count,
+            .map(|r| {
+                let has_thumbnail = if let Some(thumb_url) = r.thumbnail_url {
+                    preview_urls.push((r.url.clone(), thumb_url));
+                    true
+                } else {
+                    false
+                };
+                MusicRelease {
+                    title: clip_panel_text(&r.title),
+                    url: r.url,
+                    track_count: r.track_count,
+                    has_thumbnail,
+                }
             })
             .collect();
+        if !preview_urls.is_empty() {
+            let mut thumbs = self.core.preview_thumbs.lock().await;
+            for (k, url) in preview_urls {
+                thumbs.register_url(k, url);
+            }
+        }
         BotPanelResponse::Music(MusicResponse::ChannelReleases {
             channel_name: clip_panel_text(&resolved.channel_name),
             releases,

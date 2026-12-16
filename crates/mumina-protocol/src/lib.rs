@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 mod bot_panel;
+mod chat;
+pub use chat::{
+    ChannelReadState, ChatPost, EMOJI_SIDE, EmojiSummary, MAX_EMOJI_BYTES, MAX_EMOJI_DURATION_MS,
+    MAX_EMOJI_FRAMES, MAX_EMOJI_VIDEO_SOURCE_MS, MAX_MESSAGE_ATTACHMENTS, MIN_EMOJI_FRAME_DELAY_MS,
+    Mention, MessageEdit, Reaction, ServerEmoji, SocialEvent,
+};
 pub(crate) mod cbor_bytes;
 mod draw_game;
 mod draw_word_lists;
@@ -47,15 +53,25 @@ pub use watch_party::{
     WatchPartyState, is_watch_party_mime,
 };
 
-/// Current Mumina wire protocol version (v6: unified chunked media, always-on Draw & Guess
-/// paste/lasso, watch-party queue, and music bot song downloads).
-pub const PROTOCOL_VERSION: u8 = 6;
+/// Current Mumina wire protocol version (v7 adds replies, pins and avatars).
+pub const PROTOCOL_VERSION: u8 = 7;
+
+pub const AVATAR_SIDE: u32 = 48;
+pub const AVATAR_BYTES: usize = AVATAR_SIDE as usize * AVATAR_SIDE as usize * 4;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyPreview {
+    pub id: i64,
+    pub author: String,
+    /// None when the original has been deleted.
+    pub excerpt: Option<String>,
+}
 
 /// ALPN identifier negotiated over QUIC / TLS 1.3.
 pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
 
 /// Fixed binary header length (bytes) for unreliable voice datagrams.
-pub const VOICE_DATAGRAM_HEADER_LEN: usize = 14;
+pub const VOICE_DATAGRAM_HEADER_LEN: usize = 18;
 
 /// Fixed binary header length (bytes) for video frames on `StreamKind::VideoTrack`.
 pub const VIDEO_FRAME_HEADER_LEN: usize = 23;
@@ -202,6 +218,7 @@ impl VoiceFlags {
 /// Fixed-header QUIC unreliable datagram carrying a single Opus voice frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceDatagram {
+    pub generation: u32,
     pub version: u8,
     pub flags: VoiceFlags,
     pub channel_id: ChannelId,
@@ -219,6 +236,7 @@ impl VoiceDatagram {
         buf.put_u8(self.flags.bits());
         buf.put_u16(self.channel_id);
         buf.put_u16(self.sender_id);
+        buf.put_u32(self.generation);
         buf.put_u32(self.seq);
         buf.put_u32(self.timestamp);
         buf.put_slice(&self.opus_payload);
@@ -236,6 +254,7 @@ impl VoiceDatagram {
         let flags = VoiceFlags::from_bits(raw.get_u8());
         let channel_id = raw.get_u16();
         let sender_id = raw.get_u16();
+        let generation = raw.get_u32();
         let seq = raw.get_u32();
         let timestamp = raw.get_u32();
         let opus_payload = raw;
@@ -245,6 +264,7 @@ impl VoiceDatagram {
             flags,
             channel_id,
             sender_id,
+            generation,
             seq,
             timestamp,
             opus_payload,
@@ -582,6 +602,8 @@ pub struct ChannelInfo {
     pub name: String,
     pub description: String,
     pub is_default: bool,
+    #[serde(default)]
+    pub position: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,13 +671,41 @@ pub enum ControlMessage {
     DeleteChannel {
         channel_id: ChannelId,
     },
+    ReorderChannels {
+        channel_ids: Vec<ChannelId>,
+    },
     ChannelCreated(ChannelInfo),
     ChannelUpdated(ChannelInfo),
     ChannelDeleted {
         channel_id: ChannelId,
     },
+    ChannelsReordered {
+        channels: Vec<ChannelInfo>,
+    },
+    /// Admin -> server: mute or unmute a peer at the SFU.
+    ServerMutePeer {
+        session_id: SessionId,
+        muted: bool,
+    },
+    /// Admin -> server: disconnect a peer with an optional reason.
+    KickPeer {
+        session_id: SessionId,
+        reason: Option<String>,
+    },
+    /// Admin -> server: move a peer to another voice channel (or `None` for lobby).
+    MovePeer {
+        session_id: SessionId,
+        channel_id: Option<ChannelId>,
+    },
+    /// Server -> kicked peer: sent right before closing the connection.
+    Kicked {
+        reason: String,
+    },
     ControlError {
         message: String,
+    },
+    SetNickname {
+        nickname: String,
     },
     VoiceStateUpdate {
         self_muted: bool,
@@ -751,17 +801,82 @@ pub enum HistoryQuery {
     Before(Option<i64>),
     After(i64),
     Around(i64),
+    Pinned(Option<i64>),
     Search { query: String, before: Option<i64> },
 }
 /// Chat messages exchanged on `StreamKind::Chat`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatFrame {
-    SendMessage {
-        channel_id: ChannelId,
-        body: String,
-        attachment_id: Option<String>,
+    SetAvatar {
+        #[serde(with = "crate::cbor_bytes")]
+        rgba: Vec<u8>,
     },
+    AvatarChanged {
+        pubkey: PublicKeyBytes,
+        #[serde(with = "crate::cbor_bytes")]
+        rgba: Vec<u8>,
+    },
+    SetPin {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    PinChanged {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    SendMessage {
+        request_id: u64,
+        post: ChatPost,
+    },
+    Committed {
+        request_id: u64,
+        message_id: i64,
+    },
+    SetEmoji {
+        name: String,
+        #[serde(default)]
+        frame_delay_ms: u16,
+        #[serde(with = "crate::cbor_bytes::list")]
+        frames: Vec<Vec<u8>>,
+    },
+    /// Client -> server: convert an uploaded video attachment into a 64×64 animated server emoji
+    /// (up to 5 s, frame-skipping videos up to 2 min) and delete the original video.
+    CreateVideoEmoji {
+        name: String,
+        media_id: String,
+    },
+    /// Client -> server: request full payloads for specific emojis missing from the client cache.
+    FetchEmojis {
+        names: Vec<String>,
+    },
+    SetReaction {
+        channel_id: ChannelId,
+        message_id: i64,
+        emoji: String,
+        selected: bool,
+    },
+    SetTyping {
+        channel_id: ChannelId,
+        typing: bool,
+    },
+    MarkRead {
+        channel_id: ChannelId,
+        last_read_message_id: i64,
+    },
+    FetchEditHistory {
+        request_id: u64,
+        message_id: i64,
+    },
+    EditHistory {
+        request_id: u64,
+        message_id: i64,
+        edits: Vec<MessageEdit>,
+    },
+    Social(SocialEvent),
     EditMessage {
+        mentions: Vec<Mention>,
         message_id: i64,
         body: String,
     },
@@ -795,6 +910,10 @@ pub enum ChatFrame {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessageDto {
+    pub mentions: Vec<Mention>,
+    pub reactions: Vec<Reaction>,
+    pub reply: Option<ReplyPreview>,
+    pub pinned: bool,
     pub id: i64,
     pub channel_id: ChannelId,
     pub sender_pubkey: PublicKeyBytes,
@@ -805,7 +924,8 @@ pub struct ChatMessageDto {
     #[serde(default)]
     pub deleted_at_unix_ms: Option<i64>,
     pub body: String,
-    pub attachment: Option<AttachmentMetaDto>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentMetaDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -866,6 +986,7 @@ mod tests {
     #[test]
     fn voice_datagram_round_trip() {
         let original = VoiceDatagram {
+            generation: 7,
             version: PROTOCOL_VERSION,
             flags: VoiceFlags::END_OF_STREAM.union(VoiceFlags::DTX),
             channel_id: 3,
@@ -935,6 +1056,10 @@ mod tests {
     #[test]
     fn chat_and_media_frames_cbor_round_trip() {
         let dto = ChatMessageDto {
+            mentions: vec![],
+            reactions: vec![],
+            reply: None,
+            pinned: false,
             id: 42,
             channel_id: 1,
             sender_pubkey: [5u8; 32],
@@ -943,22 +1068,41 @@ mod tests {
             edited_at_unix_ms: Some(1_700_000_010_000),
             deleted_at_unix_ms: None,
             body: "hello encrypted world".to_string(),
-            attachment: Some(AttachmentMetaDto {
+            attachments: vec![AttachmentMetaDto {
                 details: Default::default(),
                 media_id: "0123456789abcdef0123456789abcdef".to_string(),
                 filename: "screenshot.png".to_string(),
                 mime_type: "image/png".to_string(),
                 byte_len: 12_345,
-            }),
+            }],
         };
 
         let frames = [
-            ChatFrame::SendMessage {
-                channel_id: 1,
-                body: "hi".to_string(),
-                attachment_id: None,
+            ChatFrame::Committed {
+                request_id: 4,
+                message_id: 42,
             },
+            ChatFrame::SendMessage {
+                request_id: 4,
+                post: ChatPost {
+                    client_id: [1; 16],
+                    mentions: vec![],
+                    reply_to: Some(12),
+                    channel_id: 1,
+                    body: "hi".to_string(),
+                    attachment_ids: vec![],
+                },
+            },
+            ChatFrame::FetchEmojis {
+                names: vec!["wave".to_string()],
+            },
+            ChatFrame::Social(SocialEvent::EmojiCatalog(vec![EmojiSummary {
+                name: "wave".to_string(),
+                owner: [2u8; 32],
+                hash: [9u8; 8],
+            }])),
             ChatFrame::EditMessage {
+                mentions: vec![],
                 message_id: 42,
                 body: "edited".to_string(),
             },
@@ -1016,18 +1160,47 @@ mod tests {
                 description: "Updated".to_string(),
             },
             ControlMessage::DeleteChannel { channel_id: 3 },
+            ControlMessage::ReorderChannels {
+                channel_ids: vec![2, 1, 3],
+            },
             ControlMessage::ChannelCreated(ChannelInfo {
                 id: 3,
                 name: "Gaming".to_string(),
                 description: "Late night games".to_string(),
                 is_default: false,
+                position: 2,
             }),
             ControlMessage::ChannelUpdated(ChannelInfo {
                 id: 3,
                 name: "Gaming 2".to_string(),
                 description: "Updated".to_string(),
                 is_default: false,
+                position: 2,
             }),
+            ControlMessage::ChannelsReordered {
+                channels: vec![ChannelInfo {
+                    id: 1,
+                    name: "Lobby".to_string(),
+                    description: String::new(),
+                    is_default: true,
+                    position: 0,
+                }],
+            },
+            ControlMessage::ServerMutePeer {
+                session_id: 2,
+                muted: true,
+            },
+            ControlMessage::MovePeer {
+                session_id: 2,
+                channel_id: Some(1),
+            },
+            ControlMessage::KickPeer {
+                session_id: 2,
+                reason: Some("AFK".to_string()),
+            },
+            ControlMessage::Kicked {
+                reason: "AFK".to_string(),
+            },
             ControlMessage::ChannelDeleted { channel_id: 3 },
             ControlMessage::ControlError {
                 message: "permission denied".to_string(),

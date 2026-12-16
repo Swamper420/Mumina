@@ -415,6 +415,9 @@ pub struct MusicRelease {
     pub title: String,
     pub url: String,
     pub track_count: Option<u32>,
+    /// The bot has cover art for this release (`MusicRequest::Thumbnail` keyed by `url`).
+    #[serde(default)]
+    pub has_thumbnail: bool,
 }
 
 /// Answers to the music listing requests.
@@ -651,6 +654,7 @@ mod tests {
                         title: "Discovery".into(),
                         url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
                         track_count: Some(14),
+                        has_thumbnail: true,
                     }],
                 }),
             },

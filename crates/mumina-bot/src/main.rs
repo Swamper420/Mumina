@@ -228,7 +228,7 @@ impl PartyBot {
 
     fn remember_attachment(&mut self, msg: &ChatMessageDto) {
         if msg.deleted_at_unix_ms.is_none()
-            && let Some(att) = &msg.attachment
+            && let Some(att) = msg.attachments.first()
             && is_watch_party_mime(&att.mime_type)
         {
             self.last_attachment.insert(msg.channel_id, att.clone());

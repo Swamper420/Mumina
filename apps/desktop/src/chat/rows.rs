@@ -9,18 +9,20 @@ use mumina_client_core::{ChatMessageView, MediaCompatibility, check_media_compat
 use slint::Model;
 
 use super::{ChatState, GROUP_MS, Thumb};
-use crate::ChatRow;
 use crate::app::App;
+use crate::{ChatRow, ExtraAttachment};
 
 /// Re-render the selected channel's rows, updating only the rows that changed.
 pub fn render(app: &Rc<App>) {
     let store = app.store();
+    super::delivery::sync(app);
     let filter = store.get_search_filter() && !store.get_search_query().trim().is_empty();
     let rows = {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
         let empty = Vec::new();
         let active = chat.selected.and_then(|ch| chat.logs.get(&ch));
+        store.set_showing_pins(active.is_some_and(|l| l.pins));
         store.set_context_window(active.is_some_and(|l| l.context.is_some()));
         store.set_remote_results(active.is_some_and(|l| l.remote_search.is_some()));
         let (messages, has_more) = chat
@@ -33,19 +35,27 @@ pub fn render(app: &Rc<App>) {
         let mut rows = Vec::with_capacity(messages.len());
         let mut prev: Option<&ChatMessageView> = None;
         let mut wanted_thumbs = Vec::new();
+        let divider_after = chat.unread_divider_after;
+        let mut divider_placed = false;
         for m in messages {
             if filter && !hits.contains(&m.id) {
                 continue;
+            }
+            let unread_divider =
+                !divider_placed && divider_after.is_some_and(|after| m.id > after && !m.is_own);
+            if unread_divider {
+                divider_placed = true;
             }
             let header = prev.is_none_or(|p| {
                 p.sender_pubkey_fingerprint != m.sender_pubkey_fingerprint
                     || m.created_at_unix_ms - p.created_at_unix_ms > GROUP_MS
             });
-            let mut row = message_row(chat, m, header);
+            let mut row = message_row(chat, m, header || unread_divider);
+            row.unread_divider = unread_divider;
             row.hit = hits.contains(&m.id);
             row.current_hit = current == Some(m.id) || chat.highlighted == Some(m.id);
             if row.att_kind == 1 && row.thumb_state == 0 && !row.collapsed {
-                wanted_thumbs.push((m.attachment.clone(), m.id));
+                wanted_thumbs.push((m.attachments.first().cloned(), m.id));
             }
             ids.push(m.id);
             rows.push(row);
@@ -123,7 +133,33 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
         Some(text) => (format!("{text} (game ended)"), -1),
         None => (m.body.clone(), -1),
     };
+    let mentioned = !m.is_own && m.mentioned;
+    let (body_emojis, emoji_only) = if deleted {
+        (slint::ModelRc::default(), false)
+    } else {
+        chat.emoji.body_emojis(&body)
+    };
     let mut row = ChatRow {
+        reactions: chat.emoji.rows(&m.reactions),
+        body_emojis,
+        emoji_only,
+        unread_divider: false,
+        avatar: chat
+            .avatars
+            .get(&m.sender_pubkey_fingerprint)
+            .cloned()
+            .unwrap_or_default(),
+        nickname: m.sender_nickname.clone().into(),
+        mentioned,
+        pinned: m.pinned,
+        reply: m
+            .reply
+            .as_ref()
+            .map(|r| {
+                super::social::label(&r.author, r.excerpt.as_deref().unwrap_or("Message deleted"))
+                    .into()
+            })
+            .unwrap_or_default(),
         id: m.id.to_string().into(),
         author: if m.is_own {
             format!("{} (you)", m.sender_nickname)
@@ -138,11 +174,11 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
         edited: m.edited_at_unix_ms.is_some(),
         deleted,
         bot: chat.bots.contains(&m.sender_pubkey_fingerprint),
-        header,
+        header: header || m.pinned || mentioned,
         game_channel,
         ..ChatRow::default()
     };
-    if let Some(att) = m.attachment.as_ref().filter(|_| !deleted) {
+    if let Some(att) = m.attachments.first().filter(|_| !deleted) {
         row.att_kind = attachment_kind(&att.mime_type, att.byte_len);
         row.att_name = att.filename.clone().into();
         row.att_size = format_bytes(att.byte_len).into();
@@ -179,6 +215,26 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
             row.thumb = image;
         }
     }
+    if !deleted && m.attachments.len() > 1 {
+        let extras: Vec<ExtraAttachment> = m.attachments[1..]
+            .iter()
+            .map(|att| {
+                let warning =
+                    match check_media_compatibility(&att.filename, &att.mime_type, att.byte_len) {
+                        MediaCompatibility::Compatible => String::new(),
+                        MediaCompatibility::IncompatibleMedia { reason } => reason,
+                    };
+                ExtraAttachment {
+                    kind: attachment_kind(&att.mime_type, att.byte_len),
+                    name: att.filename.clone().into(),
+                    size: format_bytes(att.byte_len).into(),
+                    media_id: att.media_id.clone().into(),
+                    warning: warning.into(),
+                }
+            })
+            .collect();
+        row.extra_attachments = slint::ModelRc::new(slint::VecModel::from(extras));
+    }
     row
 }
 
@@ -190,7 +246,13 @@ pub fn attachment_kind(mime: &str, byte_len: u64) -> i32 {
     let mime = mime.to_ascii_lowercase();
     let raster = matches!(
         mime.as_str(),
-        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/bmp"
+        "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/gif"
+            | "image/webp"
+            | "image/bmp"
+            | "image/avif"
     );
     if raster && byte_len <= MAX_INLINE_PREVIEW_BYTES {
         1
@@ -253,6 +315,7 @@ mod tests {
     #[test]
     fn kinds_and_sizes() {
         assert_eq!(attachment_kind("image/png", 10), 1);
+        assert_eq!(attachment_kind("image/avif", 10), 1);
         assert_eq!(
             attachment_kind("image/png", MAX_INLINE_PREVIEW_BYTES + 1),
             4

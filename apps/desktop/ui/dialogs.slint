@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
-import { ChannelDialogState, ConnectState, MenuState, Store } from "store.slint";
+import { ChannelDialogState, ConnectState, EditHistoryState, MenuState, Store } from "store.slint";
 
 export component ConnectDialog inherits ModalBackdrop {
     dismiss => {
@@ -451,6 +451,23 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.watch(MenuState.session-id, !MenuState.watching);
         }
     }
+    if MenuState.kind == 1 && !MenuState.is-self: ContextMenuItem {
+        text: "Mention in chat";
+        clicked => {
+            MenuState.kind = 0;
+            Store.mobile-pane = 1;
+            Store.tag-peer(MenuState.session-id);
+            Store.mention(MenuState.title);
+        }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: "Choose avatar…";
+        clicked => { MenuState.kind = 0; Store.change-avatar(false); }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: "Remove avatar";
+        clicked => { MenuState.kind = 0; Store.change-avatar(true); }
+    }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
         text: Store.self-muted ? "Unmute microphone" : "Mute microphone";
         sound: 0;
@@ -492,6 +509,36 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.copy-text(MenuState.fingerprint);
         }
     }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: Separator { }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
+        text: MenuState.server-muted ? "Server unmute" : "Server mute";
+        clicked => {
+            MenuState.kind = 0;
+            Store.server-mute-peer(MenuState.session-id, !MenuState.server-muted);
+        }
+    }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin && Store.current-channel >= 0: ContextMenuItem {
+        text: "Move to my channel";
+        clicked => {
+            MenuState.kind = 0;
+            Store.move-peer(MenuState.session-id, Store.current-channel);
+        }
+    }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
+        text: "Move to lobby";
+        clicked => {
+            MenuState.kind = 0;
+            Store.move-peer(MenuState.session-id, -1);
+        }
+    }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
+        text: "Kick";
+        danger: true;
+        clicked => {
+            MenuState.kind = 0;
+            Store.kick-peer(MenuState.session-id);
+        }
+    }
     if MenuState.kind == 2: ContextMenuItem {
         text: MenuState.channel-joined ? "Leave voice" : "Join voice";
         sound: 0;
@@ -512,10 +559,33 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2: ContextMenuItem {
+        text: "Mark as read";
+        clicked => {
+            MenuState.kind = 0;
+            Store.mark-channel-read(MenuState.channel-id);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
         text: "Edit channel...";
         clicked => {
             MenuState.kind = 0;
             Store.open-channel-dialog(2, MenuState.channel-id);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: "Move up";
+        enabled: MenuState.can-move-up;
+        clicked => {
+            MenuState.kind = 0;
+            Store.reorder-channel(MenuState.channel-id, -1);
+        }
+    }
+    if MenuState.kind == 2: ContextMenuItem {
+        text: "Move down";
+        enabled: MenuState.can-move-down;
+        clicked => {
+            MenuState.kind = 0;
+            Store.reorder-channel(MenuState.channel-id, 1);
         }
     }
     if MenuState.kind == 2: ContextMenuItem {
@@ -533,6 +603,82 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         clicked => {
             MenuState.kind = 0;
             Store.open-channel-dialog(1, -1);
+        }
+    }
+}
+
+export component EditHistoryDialog inherits ModalBackdrop {
+    dismiss => {
+        EditHistoryState.close();
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
+        title: "Edit History" + (EditHistoryState.author != "" ? " — " + EditHistoryState.author : "");
+        width: min(parent.width - (Theme.touch ? 12px : 24px), 480px);
+        height: min(parent.height - (Theme.touch ? 16px : 40px), 420px);
+        close => {
+            EditHistoryState.close();
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            if EditHistoryState.loading: Text {
+                text: "Loading edit history…";
+                color: Theme.text-secondary;
+                font-size: Theme.font-size;
+            }
+            if EditHistoryState.error != "": Banner {
+                text: EditHistoryState.error;
+                tone: Theme.text-danger;
+                closable: false;
+            }
+            if !EditHistoryState.loading && EditHistoryState.error == "": ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    for rev in EditHistoryState.rows: Rectangle {
+                        background: Theme.glass-card;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        border-radius: 3px;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: rev.label;
+                                    color: Theme.text-accent;
+                                    font-weight: 700;
+                                    font-size: Theme.font-size-small;
+                                }
+                                Text {
+                                    text: rev.time;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            Text {
+                                text: rev.body;
+                                color: Theme.text;
+                                font-size: Theme.font-size;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    text: "Close";
+                    clicked => {
+                        EditHistoryState.close();
+                    }
+                }
+            }
         }
     }
 }

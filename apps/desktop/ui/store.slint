@@ -3,6 +3,7 @@
 // (callbacks) the views raise.
 
 export struct TreeRow {
+    avatar: image,
     // 0 = channel, 1 = peer, 2 = "In Lobby" header
     kind: int,
     channel-id: int,
@@ -12,6 +13,7 @@ export struct TreeRow {
     selected: bool,
     count: int,
     unread: int,
+    unread-mentions: int,
     party: string,
     game: bool,
     session-id: int,
@@ -37,7 +39,38 @@ export struct PartyQueueRow {
     added-by: string,
 }
 
+export struct EmojiItem {
+    key: string,
+    picture: image,
+    count: int,
+    mine: bool,
+}
+
+export struct EditHistoryRow {
+    label: string,
+    time: string,
+    body: string,
+}
+
+export struct ExtraAttachment {
+    kind: int,
+    name: string,
+    size: string,
+    media-id: string,
+    warning: string,
+}
+
 export struct ChatRow {
+    reactions: [EmojiItem],
+    body-emojis: [EmojiItem],
+    emoji-only: bool,
+    unread-divider: bool,
+    extra-attachments: [ExtraAttachment],
+    avatar: image,
+    nickname: string,
+    reply: string,
+    pinned: bool,
+    mentioned: bool,
     id: string,
     author: string,
     time: string,
@@ -128,6 +161,7 @@ export global Store {
     in property <string> status-text: "Disconnected";
     in property <string> status-tip;
     in property <int> online-count;
+    in property <bool> is-admin;
 
     // --- Channel tree ---
     in property <[TreeRow]> tree;
@@ -240,6 +274,10 @@ export global Store {
     callback focus-share(int);
     callback set-share-fullscreen(bool);
     callback open-channel-dialog(int, int);
+    callback reorder-channel(int, int);
+    callback server-mute-peer(int, bool);
+    callback move-peer(int, int);
+    callback kick-peer(int);
     callback open-peer-menu(int, length, length);
     callback open-channel-menu(int, length, length);
     callback install-update();
@@ -257,14 +295,56 @@ export global Store {
     callback attach-file();
     callback paste-attachment() -> bool;
     callback clear-attachment();
+    in property <string> reply-label;
+    in property <bool> showing-pins;
+    in-out property <int> composer-focus;
+    callback reply(int);
+    callback cancel-reply();
+    callback toggle-pin(int);
+    callback jump-message(int, bool);
+    callback show-pins();
+    callback change-avatar(bool);
+    callback tag-message(int);
+    callback tag-peer(int);
+    in property <[EmojiItem]> custom-emoji;
+    in property <[EmojiItem]> emoji-choices;
+    in property <[EmojiItem]> emoji-search-results;
+    in property <[EmojiItem]> emoji-autocomplete;
+    in-out property <bool> emoji-picker-open;
+    in-out property <string> emoji-search;
+    in-out property <string> reaction-search;
+    in property <string> emoji-status;
+    in-out property <string> reaction-target;
+    in property <string> typing-text;
+    callback choose-emoji(string);
+    callback remove-emoji(string);
+    callback react(string, string);
+    callback emoji-search-changed();
+    callback reaction-search-changed();
+    callback insert-emoji(string);
+    callback composer-edited(string);
+    callback open-edit-history(int);
+    callback mark-channel-read(int);
+    callback chat-at-bottom();
+    in property <int> pending-posts;
+    in property <bool> delivery-failed;
+    callback retry-post();
+    callback discard-post();
+    public function mention(name: string) {
+        self.composer += (self.composer == "" ? "" : " ") + "@" + name + " ";
+        self.composer-focus += 1;
+    }
     callback start-edit(int);
     callback cancel-edit();
     callback delete-message(int);
     callback open-attachment(int);
+    callback open-media(string, int);
     callback want-video-thumb(string);
     callback save-attachment(int);
+    callback save-media(string);
     callback toggle-collapse(int);
     callback watch-together(int);
+    callback watch-media(string);
     callback search-changed();
     callback search-step(int);
     callback browse-games();
@@ -312,6 +392,15 @@ export global ChannelDialogState {
     callback submit();
 }
 
+export global EditHistoryState {
+    in-out property <bool> open;
+    in property <string> author;
+    in property <bool> loading;
+    in property <string> error;
+    in property <[EditHistoryRow]> rows;
+    callback close();
+}
+
 export global MenuState {
     // 0 closed, 1 peer, 2 channel, 3 channel area
     in-out property <int> kind;
@@ -322,12 +411,15 @@ export global MenuState {
     in property <bool> is-self;
     in-out property <float> volume;
     in-out property <bool> local-muted;
+    in property <bool> server-muted;
     in property <bool> sharing;
     in property <bool> watching;
     in property <string> fingerprint;
     in property <int> channel-id;
     in property <bool> channel-joined;
     in property <bool> channel-default;
+    in property <bool> can-move-up;
+    in property <bool> can-move-down;
     callback set-volume(float, bool);
 }
 

@@ -1,5 +1,6 @@
 // Settings dialog: Basic Mode by default, Advanced Mode reveals every typed `ClientSettings` knob.
 
+import { EmojiTab } from "emoji.slint";
 import { Theme } from "theme.slint";
 import { AeroButton, AeroComboBox, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
 import { SettingsState } from "settings_state.slint";
@@ -55,15 +56,15 @@ export component SettingsDialog inherits ModalBackdrop {
         }
         // Phones: a tab picker above the content instead of the tab column.
         property <[string]> tab-ids: SettingsState.draft.advanced-mode
-            ? ["general", "audio", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics"]
-            : ["general", "audio", "share"];
+            ? ["general", "audio", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics", "emoji"]
+            : ["general", "audio", "share", "emoji"];
         property <[string]> tab-names: SettingsState.draft.advanced-mode
-            ? ["General", "Audio", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics"]
-            : ["General", "Audio", "Screen Share"];
+            ? ["General", "Audio", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics", "Server emoji"]
+            : ["General", "Audio", "Screen Share", "Server emoji"];
         property <int> tab-index: SettingsState.tab == "general" ? 0 : SettingsState.tab == "audio" ? 1 : SettingsState.tab == "share" ? 2
             : SettingsState.tab == "audio_io" ? 3 : SettingsState.tab == "dpdfnet" ? 4 : SettingsState.tab == "vad" ? 5
             : SettingsState.tab == "opus" ? 6 : SettingsState.tab == "network" ? 7 : SettingsState.tab == "identity" ? 8
-            : SettingsState.tab == "diagnostics" ? 9 : 0;
+            : SettingsState.tab == "diagnostics" ? 9 : SettingsState.tab == "emoji" ? (SettingsState.draft.advanced-mode ? 10 : 3) : 0;
         HorizontalLayout {
             padding: frame.narrow ? 4px : 8px;
             spacing: frame.narrow ? 4px : 8px;
@@ -82,6 +83,7 @@ export component SettingsDialog inherits ModalBackdrop {
                     text: "Screen Share";
                     id: "share";
                 }
+                TabButton { text: "Server emoji"; id: "emoji"; }
                 if SettingsState.draft.advanced-mode: Separator { }
                 if SettingsState.draft.advanced-mode: TabButton {
                     text: "Audio I/O";
@@ -138,6 +140,7 @@ export component SettingsDialog inherits ModalBackdrop {
                     VerticalLayout {
                         padding-right: 6px;
                         alignment: start;
+                        if SettingsState.tab == "emoji": EmojiTab { }
                         if SettingsState.tab == "general": GeneralTab { }
                         if SettingsState.tab == "audio": AudioTab { }
                         if SettingsState.tab == "share": ShareTab { }

@@ -72,10 +72,14 @@ pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: b
         });
     }
 
-    let summary = format!("{} in #{channel_name}", msg.sender_nickname);
+    let summary = if msg.mentioned {
+        format!("{} mentioned you in #{channel_name}", msg.sender_nickname)
+    } else {
+        format!("{} in #{channel_name}", msg.sender_nickname)
+    };
     let body = format_preview(
         &msg.body,
-        msg.attachment.as_ref().map(|a| a.filename.as_str()),
+        msg.attachments.first().map(|a| a.filename.as_str()),
     );
     app.rt.spawn(async move {
         let _ = tokio::task::spawn_blocking(move || send_os_notification(&summary, &body)).await;

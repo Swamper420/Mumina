@@ -125,22 +125,27 @@ mumina-update  (standalone: reqwest, minisign-verify, tar/flate2, semver — no 
 ### 4.2 Voice Datagrams (Unreliable, Low-Latency)
 Voice audio travels over **QUIC Unreliable Datagrams (RFC 9221)**—never over reliable streams—to avoid TCP-style head-of-line blocking.
 
-Compact binary header (big-endian, fixed 14 bytes + payload):
+Each voice datagram starts with an 18-byte big-endian header.
 ```text
-+---------+------------+-----------+-----------+---------+----------+-----------------+
-| Version | Flags      | ChannelId | SenderId  | Seq     | Timestamp| Opus Payload    |
-| u8 (1B) | u8 (1B)    | u16 (2B)  | u16 (2B)  | u32 (4B)| u32 (4B) | [u8; N]         |
-+---------+------------+-----------+-----------+---------+----------+-----------------+
+Version  Flags  ChannelId  SenderId  Generation  Seq  Timestamp  Opus payload
+u8       u8     u16        u16       u32         u32  u32        [u8; N]
 ```
+- The sender increments `Generation` on each encoder restart in the same session. Receivers reset the decoder and buffered audio when the generation advances, using wrapping comparisons to discard delayed packets from older generations. Sequence numbers track loss and reordering within a generation.
 - `SenderId`: Ephemeral `u16` assigned by server on handshake (client sends `0` or its assigned ID; server overwrites/validates before forwarding to prevent spoofing).
 - `Flags`: Bit 0 = end-of-talkspurt (`EOS`, triggers clean jitter-buffer drain and speaking-LED off), Bit 1 = DTX/silence frame, Bits 2–7 reserved.
 - `Timestamp`: Monotonic 48 kHz sample counter (`u32`, wrapping).
 - **Server SFU Forwarding:** On receiving a voice datagram from authenticated session `S` in channel `C`, the server validates `S` is not server-muted, checks `ChannelId == C`, stamps `SenderId = S`, and immediately calls `send_datagram()` to every other active session in channel `C`. Zero decoding, zero mixing, sub-millisecond forwarding.
 
 ### 4.3 Reliable Multiplexed Streams
-Protocol v6 requires matching clients, bots and servers. Keep the ServerHello format stable for version diagnostics. Each QUIC stream opens with a one-byte StreamKind tag.
-- `0x01` **`Control`** (long-lived bidirectional): Auth handshake, channel list/CRUD, presence (join/leave/mute/deafen), admin actions (kick/ban), server config caps, ping/stats. Framed with `u32` big-endian length prefix + CBOR (`ciborium`) payload.
-- `0x02` **Chat** carries live messages, edits, deletes and bounded `FetchHistory` requests. `HistoryQuery` supports Before, After, Around and Search. The server reads indexed channel windows and runs the shared fuzzy matcher on decrypted batches without persisting a plaintext index. Results arrive in chronological order. Search returns at most 48 matches per page.
+Protocol v7 requires matching clients, bots and servers. Keep the ServerHello format stable for version diagnostics. Each QUIC stream opens with a one-byte StreamKind tag.
+- `0x01` **`Control`** (long-lived bidirectional): Auth handshake, channel list/CRUD/reordering (`ReorderChannels` / `ChannelsReordered`, ordered by persisted `position`), presence (join/leave/mute/deafen), admin moderation (`ServerMutePeer`, `MovePeer`, `KickPeer` / `Kicked`), server config caps, ping/stats. An authenticated `SetNickname` updates the roster, active games and watch parties in the same session. Historical messages keep their original author labels. Framed with `u32` big-endian length prefix + CBOR (`ciborium`) payload.
+- `0x02` **Chat** carries live messages (with up to 8 attachments per message), edits, deletes and bounded `FetchHistory` requests. `HistoryQuery` supports Before, After, Around, Pinned and Search. The server reads indexed channel windows and runs the shared fuzzy matcher on decrypted batches without persisting a plaintext index. Results arrive in chronological order. History pages contain at most 32 messages.
+  - Each post has a random 128-bit client ID. The server acknowledges the committed message ID and only broadcasts new inserts. The client retries once after five seconds without a receipt. The desktop keeps unconfirmed posts in memory for manual retry on the same server and identity, reusing any uploaded attachment.
+  - Replies reference a live message in the same channel. History and broadcasts include a short preview of the current original. After deletion the preview retains only the author and ID. Any authenticated member can pin or unpin a live message for the channel. The server broadcasts changes and removes pins on deletion.
+  - Mentions carry an Ed25519 public key and display label. A selection from a message or roster takes priority. The server resolves typed `@nickname` tags against unique online names case-insensitively and preserves existing targets on edits. Clients check their identity against the saved targets.
+  - Members can add and remove reactions by identity using server-defined emojis (no premade emojis, no per-server emoji limit). The server broadcasts counts and identities grouped by emoji, with up to eight distinct emoji and 64 reactions per message. On connect, the server sends a hash-indexed `EmojiCatalog` manifest so clients load cached emojis from disk and fetch only missing/changed ones via `FetchEmojis`. Video/GIF emojis are uploaded via `MediaUploadChunked`, converted server-side via FFmpeg in an anonymous `memfd` (up to 5 s at 10 fps, evenly frame-skipping videos up to 2 min long), and the original uploaded video is deleted immediately after conversion.
+  - Chat streams also carry ephemeral typing indicators (`SetTyping` / `SocialEvent::Typing`), AEAD-encrypted message edit history (`FetchEditHistory` / `EditHistory`), and persisted per-channel unread/mention read cursors (`MarkRead` / `SocialEvent::ReadState`).
+  - Chat streams receive the server’s avatars at connection and subsequent changes by identity. The client crops an image to 48 × 48 RGBA pixels before sending it. Empty bytes remove it. Only the authenticated owner can change an avatar.
 - Tags `0x03` and `0x04` are retired. All transfers use chunked streams.
 
 - `0x05` **`Files`** (*Shared Files library, see `docs/adr/0010-shared-files-library.md`*; client-initiated bidirectional, CBOR `FilesFrame`s):
@@ -324,6 +329,10 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 └── media/               # Encrypted media blobs (<uuid>.enc)
 ```
 
+On startup SQLite creates the `replies` and `pins` tables for message IDs. Reply previews are derived from decrypted messages on demand. The `avatars` table stores a public key, random nonce and XChaCha20-Poly1305 ciphertext. Its associated data combines the domain `mumina/avatar/1` with the owner's Ed25519 public key.
+
+SQLite stores `chat_receipts` keyed by sender and client ID in the same transaction as each message, and `message_attachments` for multi-attachment messages (up to 8 per message). The `mentions`, `reactions`, and `channel_reads` tables store public keys, labels, emoji keys, and per-user read cursors as operational metadata. The `message_edits` table archives previous message bodies encrypted with `XChaCha20-Poly1305` (AAD binding `channel_id`, `message_id`, `edit_id`, and `sender_pubkey`), purged on message deletion. The `server_emojis` table stores a name, owner and encrypted CBOR frame payloads (64 × 64 PNG/JPEG static or animated frames) with a fresh nonce and domain-separated associated data binding the owner and name.
+
 ### Encryption at Rest Design (`mumina-crypto`)
 - **Why App-Level AEAD instead of SQLCipher:** Zero C/OpenSSL build dependencies, deterministic Rust cross-compilation, fast indexed queries on metadata, and unified encryption for both database text and filesystem media blobs.
 - **Message Body Encryption:**
@@ -375,7 +384,8 @@ The dialog batches edits over 60 ms and serializes saves. Each edit updates only
 Changing the output device reopens each watched screen share’s audio on its next packet. Active attachment and watch-party players reopen output on the decode thread and refill from the current playhead, preserving volume and pause state. If the device rate changes, stereo resampling adapts the decoder’s fixed rate to the new audio clock.
 
 - **Basic Mode (Default):**
-  - Server bookmarks & display nickname. A bookmark can remember the server password (`ServerBookmark::saved_password`, opt-in "Remember password" in the connect dialog, cleared via "Forget Password"). The settings file is written `0600` on Unix (per-user `%APPDATA%` on Windows), and `ClientSettings::redacted()` masks saved passwords in diagnostic bundles.
+  - **Server emoji** lets connected members upload unlimited shared 64 × 64 emoji per server (no premade emojis). Static images are scaled to a 64 × 64 transparent square; GIFs and videos (up to 2 min) are converted server-side to animated 64 × 64 emojis up to 5 s (skipping frames when longer than 5 s) and the original video is deleted. Emojis are searchable in chat (picker + `:shortcode` autocomplete) and scale to fit each chat context. The creator or an administrator can replace or remove an emoji. Removal also clears its reactions.
+  - Server bookmarks & display nickname. Nickname changes take effect without reconnecting. A bookmark can remember the server password (`ServerBookmark::saved_password`, opt-in "Remember password" in the connect dialog, cleared via "Forget Password"). The settings file is written `0600` on Unix (per-user `%APPDATA%` on Windows), and `ClientSettings::redacted()` masks saved passwords in diagnostic bundles.
   - Input & Output audio devices + Input/Output volume sliders
   - Voice normalization toggle (`voice_normalization_enabled`, on by default): evens out how loud each peer sounds
   - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)

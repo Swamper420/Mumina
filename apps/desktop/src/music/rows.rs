@@ -198,16 +198,17 @@ pub fn library_rows(entries: &[MusicLibraryEntry]) -> Vec<MusicRow> {
     entries
         .iter()
         .map(|e| {
-            let plays = match e.play_count {
-                0 => "never played".to_string(),
-                1 => "1 play".to_string(),
-                n => format!("{n} plays"),
+            let sub = if e.track.cached {
+                let plays = match e.play_count {
+                    0 => "never played".to_string(),
+                    1 => "1 play".to_string(),
+                    n => format!("{n} plays"),
+                };
+                format!("{plays} · {}", bytes(e.size_bytes))
+            } else {
+                "In playlist · not cached".to_string()
             };
-            song_row(
-                to_int(e.id),
-                &e.track,
-                format!("{plays} · {}", bytes(e.size_bytes)),
-            )
+            song_row(to_int(e.id), &e.track, sub)
         })
         .collect()
 }

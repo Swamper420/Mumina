@@ -474,6 +474,7 @@ mod tests {
 
         // Push packet 0 and out-of-order packet 2 (leaving gap at 1).
         jb.push(JitterPacket {
+            generation: 0,
             seq: 0,
             timestamp: 0,
             flags: VoiceFlags::NONE,
@@ -483,6 +484,7 @@ mod tests {
         assert_eq!(jb.pop(), JitterPop::Silence);
 
         jb.push(JitterPacket {
+            generation: 0,
             seq: 2,
             timestamp: 1920,
             flags: VoiceFlags::END_OF_STREAM,
@@ -522,6 +524,7 @@ mod tests {
                 .push_packet(
                     10,
                     JitterPacket {
+                        generation: 0,
                         seq: idx as u32,
                         timestamp: (idx * frame_samples) as u32,
                         flags: VoiceFlags::NONE,
@@ -533,6 +536,7 @@ mod tests {
                 .push_packet(
                     20,
                     JitterPacket {
+                        generation: 0,
                         seq: idx as u32,
                         timestamp: (idx * frame_samples) as u32,
                         flags: VoiceFlags::NONE,

@@ -52,6 +52,27 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_open_channel_dialog(move |mode, ch| open_channel_dialog(&a, mode, ch));
     let a = Rc::clone(app);
+    store.on_reorder_channel(move |ch, delta| reorder_channel(&a, ch, delta));
+    let a = Rc::clone(app);
+    store.on_server_mute_peer(move |sid, muted| {
+        let Ok(sid) = u16::try_from(sid) else { return };
+        let ctrl = a.ctrl();
+        a.spawn_try(async move { ctrl.server_mute_peer(sid, muted).await });
+    });
+    let a = Rc::clone(app);
+    store.on_move_peer(move |sid, ch| {
+        let Ok(sid) = u16::try_from(sid) else { return };
+        let target = if ch < 0 { None } else { u16::try_from(ch).ok() };
+        let ctrl = a.ctrl();
+        a.spawn_try(async move { ctrl.move_peer(sid, target).await });
+    });
+    let a = Rc::clone(app);
+    store.on_kick_peer(move |sid| {
+        let Ok(sid) = u16::try_from(sid) else { return };
+        let ctrl = a.ctrl();
+        a.spawn_try(async move { ctrl.kick_peer(sid, None).await });
+    });
+    let a = Rc::clone(app);
     store.on_browse_games(move || crate::draw::show_window(&a));
     let a = Rc::clone(app);
     store.on_open_game(move |ch| {
@@ -100,6 +121,7 @@ fn open_peer_menu(app: &Rc<App>, sid: i32, x: f32, y: f32) {
     m.set_is_self(snap.session_id == Some(peer.session_id));
     m.set_volume(f32::from(peer.local_volume_pct));
     m.set_local_muted(peer.local_muted);
+    m.set_server_muted(peer.server_muted);
     m.set_sharing(peer.screen_sharing);
     m.set_watching(snap.watching_session_ids.contains(&peer.session_id));
     m.set_fingerprint(peer.pubkey_fingerprint.clone().into());
@@ -113,16 +135,43 @@ fn open_channel_menu(app: &Rc<App>, ch: i32, x: f32, y: f32) {
     let m = app.ui.global::<MenuState>();
     m.set_x(x);
     m.set_y(y);
-    if let Some(channel) = snap.channels.iter().find(|c| i32::from(c.id) == ch) {
+    if let Some((idx, channel)) = snap
+        .channels
+        .iter()
+        .enumerate()
+        .find(|(_, c)| i32::from(c.id) == ch)
+    {
         m.set_channel_id(ch);
         m.set_title(channel.name.clone().into());
         m.set_channel_joined(snap.current_channel_id == Some(channel.id));
         m.set_channel_default(channel.is_default);
+        m.set_can_move_up(idx > 0);
+        m.set_can_move_down(idx + 1 < snap.channels.len());
         m.set_kind(2);
     } else {
         m.set_channel_id(-1);
         m.set_kind(3);
     }
+}
+
+fn reorder_channel(app: &Rc<App>, ch: i32, delta: i32) {
+    let Ok(ch_id) = u16::try_from(ch) else { return };
+    let Some(snap) = app.snapshot() else { return };
+    let mut ids: Vec<u16> = snap.channels.iter().map(|c| c.id).collect();
+    let Some(pos) = ids.iter().position(|&id| id == ch_id) else {
+        return;
+    };
+    let next = if delta < 0 {
+        pos.checked_sub(1)
+    } else if pos + 1 < ids.len() {
+        Some(pos + 1)
+    } else {
+        None
+    };
+    let Some(next) = next else { return };
+    ids.swap(pos, next);
+    let ctrl = app.ctrl();
+    app.spawn_try(async move { ctrl.reorder_channels(ids).await });
 }
 
 fn open_channel_dialog(app: &Rc<App>, mode: i32, ch: i32) {

@@ -431,6 +431,7 @@ mod tests {
         assert!(matches!(hello, ControlMessage::ServerHello { .. }));
 
         let dgram = VoiceDatagram {
+            generation: 1,
             version: PROTOCOL_VERSION,
             flags: VoiceFlags::NONE,
             channel_id: 1,

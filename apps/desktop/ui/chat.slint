@@ -6,6 +6,7 @@ import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconB
 import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
+import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
 
 export component ChatPane inherits Rectangle {
     // The mobile shell supplies the header and persistent voice controls.
@@ -66,6 +67,8 @@ export component ChatPane inherits Rectangle {
         }
     }
 
+    property <int> compose-req: Store.composer-focus;
+    changed compose-req => { composer.focus-end(); }
     property <int> search-focus-req;
     public function focus-composer() {
         composer.focus-input();
@@ -81,7 +84,7 @@ export component ChatPane inherits Rectangle {
         }
     }
     // A chat text field has keyboard focus (printable push-to-talk keys type instead).
-    out property <bool> typing: composer.has-focus || root.search-has-focus;
+    out property <bool> typing: composer.has-focus || root.search-has-focus || Store.emoji-picker-open;
 
     if !root.narrow && !Store.connected && Store.page == 0: WelcomeCard { }
 
@@ -141,6 +144,16 @@ export component ChatPane inherits Rectangle {
                                 Store.create-game();
                             }
                         }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        compact: true;
+                        text: "Pins";
+                        active: Store.showing-pins;
+                        tip: "Show pinned messages in this channel";
+                        clicked => { if Store.showing-pins { Store.latest(); } else { Store.show-pins(); } }
                     }
                 }
                 VerticalLayout {
@@ -267,6 +280,11 @@ export component ChatPane inherits Rectangle {
                 spacing: 6px;
                 HorizontalLayout {
                     spacing: 6px;
+                    AeroButton {
+                        text: "Pins";
+                        compact: true;
+                        clicked => { Store.show-pins(); }
+                    }
                     mobile-search := AeroLineEdit {
                         property <int> focus-req: root.search-focus-req;
                         changed focus-req => {
@@ -352,7 +370,7 @@ export component ChatPane inherits Rectangle {
                 }
             }
         }
-        if Store.context-window || Store.remote-results: Rectangle {
+        if Store.showing-pins || Store.context-window || Store.remote-results: Rectangle {
             height: Theme.touch ? 38px : 28px;
             background: Theme.toolbar;
             border-width: 1px;
@@ -362,7 +380,7 @@ export component ChatPane inherits Rectangle {
                 padding-right: 6px;
                 spacing: 6px;
                 Text {
-                    text: Store.remote-results ? "Search results" : "Earlier messages";
+                    text: Store.showing-pins ? "Pinned messages" : Store.remote-results ? "Search results" : "Earlier messages";
                     color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
                     vertical-alignment: center;
@@ -452,7 +470,7 @@ export component ChatPane inherits Rectangle {
                 x: 12px;
                 y: 12px;
                 width: parent.width - 24px;
-                text: Store.loading-history ? "Loading messages..." : Store.search-filter && Store.search-query != "" ? "No messages match your search." : "No messages yet. Say hi!";
+                text: Store.loading-history ? "Loading messages..." : Store.search-filter && Store.search-query != "" ? "No messages match your search." : Store.showing-pins ? "No pinned messages yet." : "No messages yet. Say hi!";
             }
             if Store.loading-history && Store.messages.length > 0: Rectangle {
                 x: (parent.width - self.width) / 2;
@@ -514,6 +532,7 @@ export component ChatPane inherits Rectangle {
                         root.prepend-id = "";
                         root.stick = true;
                         list.scroll-to-bottom();
+                        Store.chat-at-bottom();
                     }
                 }
             }
@@ -526,6 +545,43 @@ export component ChatPane inherits Rectangle {
             VerticalLayout {
                 padding: Theme.touch ? 7px : 6px;
                 spacing: Theme.touch ? 6px : 4px;
+                if Store.typing-text != "": Text {
+                    text: Store.typing-text;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    font-italic: true;
+                    overflow: elide;
+                }
+                if Store.emoji-picker-open: ChatEmojiPicker { }
+                if !Store.emoji-picker-open && Store.emoji-autocomplete.length > 0: EmojiAutocompleteBar { }
+                if Store.pending-posts > 0 || Store.delivery-failed: HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Store.delivery-failed ? "Delivery unconfirmed" : "Sending…";
+                        color: Store.delivery-failed ? Theme.led-warn : Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    if Store.delivery-failed: AeroButton { compact: true; text: "Retry"; clicked => { Store.retry-post(); } }
+                    if Store.delivery-failed: AeroButton { compact: true; text: "Dismiss"; clicked => { Store.discard-post(); } }
+                }
+                if Store.reply-label != "": HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Store.reply-label;
+                        color: Theme.text-accent;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    AeroButton {
+                        compact: true;
+                        text: "Cancel";
+                        clicked => { Store.cancel-reply(); }
+                    }
+                }
                 if Store.editing-index >= 0: HorizontalLayout {
                     spacing: 6px;
                     Text {
@@ -611,13 +667,32 @@ export component ChatPane inherits Rectangle {
                             Store.attach-file();
                         }
                     }
+                    AeroButton {
+                        text: "☺";
+                        active: Store.emoji-picker-open;
+                        enabled: Store.selected-channel >= 0;
+                        tip: "Search & insert server emoji";
+                        clicked => {
+                            Store.emoji-picker-open = !Store.emoji-picker-open;
+                            if Store.emoji-picker-open {
+                                Store.emoji-search-changed();
+                            }
+                        }
+                    }
                     composer := AeroTextArea {
                         placeholder: Store.selected-channel < 0 ? "Select a channel" : Theme.touch ? "Message #" + Store.selected-channel-name : "Message #" + Store.selected-channel-name + " (Enter to send, Shift+Enter for a new line)";
                         text <=> Store.composer;
                         enabled: Store.selected-channel >= 0;
+                        edited(t) => {
+                            Store.composer-edited(t);
+                        }
                         key-pressed(e) => {
                             if e.text == Key.Return && !e.modifiers.shift {
                                 Store.send-message();
+                                return accept;
+                            }
+                            if e.text == Key.Escape && Store.reply-label != "" {
+                                Store.cancel-reply();
                                 return accept;
                             }
                             if e.text == Key.Escape && Store.editing-index >= 0 {

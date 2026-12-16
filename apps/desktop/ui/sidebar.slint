@@ -102,9 +102,9 @@ component ChannelRowView inherits Rectangle {
                 width: max(16px, unread-text.preferred-width + 8px);
                 height: 15px;
                 border-radius: 7.5px;
-                background: Theme.accent-unread;
+                background: root.data.unread-mentions > 0 ? Theme.led-danger : Theme.accent-unread;
                 unread-text := Text {
-                    text: root.data.unread;
+                    text: root.data.unread-mentions > 0 ? "@" + root.data.unread : root.data.unread;
                     color: Theme.text-bright;
                     font-size: Theme.font-size-micro;
                     font-weight: 700;
@@ -152,6 +152,11 @@ component PeerRowView inherits Rectangle {
         spacing: Theme.touch ? 7px : 5px;
         Led {
             tone: root.data.speaking ? Theme.led-online : Theme.led-offline;
+        }
+        if root.data.avatar.width > 0: Image {
+            source: root.data.avatar;
+            width: Theme.touch ? 24px : 17px;
+            height: self.width;
         }
         Text {
             text: root.data.name + (root.data.is-self ? " (you)" : "");

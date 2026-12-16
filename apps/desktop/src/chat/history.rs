@@ -125,6 +125,7 @@ pub(super) fn search_all(app: &Rc<App>) {
                     if log.remote_search.is_none() {
                         log.messages.clear();
                     }
+                    log.pins = false;
                     log.remote_search = Some(query);
                     log.context = None;
                     log.loaded = true;

@@ -13,7 +13,7 @@ use mumina_net::{
     read_video_frame, recv_voice_datagram, write_cbor_frame, write_stream_kind,
 };
 use mumina_protocol::{
-    ChatFrame, ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
+    ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
     ChunkedUploadInit, ChunkedUploadInitResponse, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes,
     SessionId, StreamKind,
 };
@@ -300,7 +300,6 @@ async fn handle_connection(
                             recv,
                             session_id,
                             peer_pubkey,
-                            nick,
                             peer_is_admin,
                             st,
                             sr,
@@ -328,7 +327,7 @@ async fn handle_connection(
                             nickname: nick,
                             is_bot,
                         };
-                        handle_bot_panel_stream(send, recv, peer, hub).await;
+                        handle_bot_panel_stream(send, recv, peer, hub, st).await;
                     }
                     other => {
                         debug!(
@@ -457,6 +456,151 @@ async fn handle_connection(
                     }
                 }
             }
+            ControlMessage::ReorderChannels { channel_ids } => {
+                let allowed = state.read().await.can_manage_channels(session_id);
+                if !allowed {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can reorder channels".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                match store.reorder_channels(channel_ids).await {
+                    Ok(channels) => {
+                        let targets = state.write().await.reorder_channels(channels.clone());
+                        broadcast_control(&targets, ControlMessage::ChannelsReordered { channels })
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = control_tx
+                            .send(ControlMessage::ControlError {
+                                message: err.to_string(),
+                            })
+                            .await;
+                    }
+                }
+            }
+            ControlMessage::ServerMutePeer {
+                session_id: target_id,
+                muted,
+            } => {
+                let is_admin = state
+                    .read()
+                    .await
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|s| s.peer.is_admin);
+                if !is_admin {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can server-mute peers".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                let updated = state.write().await.set_server_muted(target_id, muted);
+                if let Some((peer, targets)) = updated {
+                    broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+                } else {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Target peer is not connected".to_string(),
+                        })
+                        .await;
+                }
+            }
+            ControlMessage::MovePeer {
+                session_id: target_id,
+                channel_id,
+            } => {
+                let is_admin = state
+                    .read()
+                    .await
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|s| s.peer.is_admin);
+                if !is_admin {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can move peers".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                let update = state.write().await.join_channel(target_id, channel_id);
+                if let Some(upd) = update {
+                    if let Some((sid, cid)) = upd.stopped_share {
+                        broadcast_control(
+                            &upd.control_targets,
+                            ControlMessage::ScreenShareStopped {
+                                session_id: sid,
+                                channel_id: cid,
+                            },
+                        )
+                        .await;
+                    }
+                    broadcast_control(&upd.control_targets, ControlMessage::PeerUpdated(upd.peer))
+                        .await;
+                    broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
+                } else {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Target peer or channel not found".to_string(),
+                        })
+                        .await;
+                }
+            }
+            ControlMessage::KickPeer {
+                session_id: target_id,
+                reason,
+            } => {
+                let is_admin = state
+                    .read()
+                    .await
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|s| s.peer.is_admin);
+                if !is_admin {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Only server admins can kick peers".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                if target_id == session_id {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "You cannot kick yourself".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+                let target = state.read().await.kick_target(target_id);
+                if let Some((target_conn, target_tx)) = target {
+                    let msg = reason
+                        .map(|r| r.trim().to_string())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| "Kicked by server administrator".to_string());
+                    let _ = target_tx
+                        .send(ControlMessage::Kicked {
+                            reason: msg.clone(),
+                        })
+                        .await;
+                    // Give the control writer a brief moment to flush the Kicked frame before closing.
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        target_conn.close(0u32.into(), msg.as_bytes());
+                    });
+                } else {
+                    let _ = control_tx
+                        .send(ControlMessage::ControlError {
+                            message: "Target peer is not connected".to_string(),
+                        })
+                        .await;
+                }
+            }
             ControlMessage::DeleteChannel { channel_id } => {
                 let allowed = state.read().await.can_manage_channels(session_id);
                 if !allowed {
@@ -505,6 +649,29 @@ async fn handle_connection(
                                 message: err.to_string(),
                             })
                             .await;
+                    }
+                }
+            }
+            ControlMessage::SetNickname { nickname } => {
+                let update = {
+                    let mut guard = state.write().await;
+                    guard.rename(session_id, nickname).map(|p| {
+                        let games = guard.rename_player(session_id, &p.nickname);
+                        let parties = guard.rename_presenter(session_id, &p.nickname);
+                        (p, guard.all_control_txs(), games, parties)
+                    })
+                };
+                if let Some((peer, targets, games, parties)) = update {
+                    if let Err(e) = store
+                        .upsert_known_peer(peer.pubkey, peer.nickname.clone(), peer.is_bot)
+                        .await
+                    {
+                        warn!(error=%e,"could not save updated nickname");
+                    }
+                    broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+                    deliver(games).await;
+                    for party in parties {
+                        broadcast_control(&targets, ControlMessage::WatchPartyUpdated(party)).await;
                     }
                 }
             }
@@ -724,11 +891,8 @@ pub(crate) async fn broadcast_control(
     }
 }
 
-async fn broadcast_chat(targets: &[mpsc::Sender<ChatFrame>], msg: ChatFrame) {
-    for tx in targets {
-        let _ = tx.send(msg.clone()).await;
-    }
-}
+mod chat;
+use chat::handle_chat_stream;
 
 async fn handle_video_track_stream(
     mut recv: quinn::RecvStream,
@@ -827,158 +991,6 @@ async fn run_watcher_video_writer(
     }
     // Unsubscribed, resynced, or share ended: discard anything still buffered for this watcher.
     let _ = send.reset(quinn::VarInt::from_u32(VIDEO_STREAM_RESTART_CODE));
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn handle_chat_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-    session_id: SessionId,
-    pubkey: PublicKeyBytes,
-    nickname: String,
-    is_admin: bool,
-    state: Arc<RwLock<ServerState>>,
-    store: ServerStore,
-) {
-    let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
-    {
-        let mut guard = state.write().await;
-        if !guard.attach_chat_stream(session_id, chat_tx.clone()) {
-            return;
-        }
-    }
-
-    let writer_task = tokio::spawn(async move {
-        while let Some(frame) = chat_rx.recv().await {
-            if write_cbor_frame(&mut send, &frame).await.is_err() {
-                break;
-            }
-        }
-        let _ = send.finish();
-    });
-
-    while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut recv).await {
-        match frame {
-            ChatFrame::SendMessage {
-                channel_id,
-                body,
-                attachment_id,
-            } => {
-                if !state.read().await.has_channel(channel_id) {
-                    let _ = chat_tx
-                        .send(ChatFrame::Error {
-                            request_id: None,
-                            message: format!("unknown channel_id {channel_id}"),
-                        })
-                        .await;
-                    continue;
-                }
-                match store
-                    .insert_message(channel_id, pubkey, nickname.clone(), body, attachment_id)
-                    .await
-                {
-                    Ok(dto) => {
-                        let targets = state.read().await.all_chat_txs();
-                        broadcast_chat(&targets, ChatFrame::MessageBroadcast(dto)).await;
-                    }
-                    Err(err) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::Error {
-                                request_id: None,
-                                message: err.to_string(),
-                            })
-                            .await;
-                    }
-                }
-            }
-            ChatFrame::EditMessage { message_id, body } => {
-                match store.edit_message(message_id, pubkey, body).await {
-                    Ok(dto) => {
-                        let targets = state.read().await.all_chat_txs();
-                        broadcast_chat(&targets, ChatFrame::MessageUpdated(dto)).await;
-                    }
-                    Err(err) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::Error {
-                                request_id: None,
-                                message: err.to_string(),
-                            })
-                            .await;
-                    }
-                }
-            }
-            ChatFrame::DeleteMessage { message_id } => {
-                match store.delete_message(message_id, pubkey, is_admin).await {
-                    Ok((channel_id, msg_id, deleted_at_unix_ms)) => {
-                        let targets = state.read().await.all_chat_txs();
-                        broadcast_chat(
-                            &targets,
-                            ChatFrame::MessageDeleted {
-                                channel_id,
-                                message_id: msg_id,
-                                deleted_at_unix_ms,
-                            },
-                        )
-                        .await;
-                    }
-                    Err(err) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::Error {
-                                request_id: None,
-                                message: err.to_string(),
-                            })
-                            .await;
-                    }
-                }
-            }
-            ChatFrame::FetchHistory {
-                request_id,
-                channel_id,
-                query,
-                limit,
-            } => {
-                if !state.read().await.has_channel(channel_id) {
-                    let _ = chat_tx
-                        .send(ChatFrame::Error {
-                            request_id: Some(request_id),
-                            message: format!("unknown channel_id {channel_id}"),
-                        })
-                        .await;
-                    continue;
-                }
-                match store.history_page(channel_id, query, limit).await {
-                    Ok((messages, has_more)) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::HistoryPage {
-                                request_id,
-                                channel_id,
-                                messages,
-                                has_more,
-                            })
-                            .await;
-                    }
-                    Err(err) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::Error {
-                                request_id: Some(request_id),
-                                message: err.to_string(),
-                            })
-                            .await;
-                    }
-                }
-            }
-            other => {
-                debug!(
-                    session_id,
-                    ?other,
-                    "ignoring unexpected chat frame from client"
-                );
-            }
-        }
-    }
-
-    state.write().await.detach_chat_stream(session_id);
-    writer_task.abort();
 }
 
 async fn handle_media_upload_chunked_stream(

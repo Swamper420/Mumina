@@ -9,10 +9,14 @@ impl ServerStore {
         limit: u16,
     ) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
         // Even a full page of maximum-length bodies must fit in one CBOR frame.
-        let limit = limit.clamp(1, 48);
+        let limit = limit.clamp(1, 32);
         match query {
+            HistoryQuery::Pinned(id) => self.history_slice(channel, id, false, limit, true).await,
             HistoryQuery::Before(id) => self.fetch_history(channel, id, limit).await,
-            HistoryQuery::After(id) => self.history_slice(channel, Some(id), true, limit).await,
+            HistoryQuery::After(id) => {
+                self.history_slice(channel, Some(id), true, limit, false)
+                    .await
+            }
             HistoryQuery::Around(id) => {
                 let older = limit / 2;
                 let (mut messages, more) = if older == 0 {
@@ -21,7 +25,13 @@ impl ServerStore {
                     self.fetch_history(channel, Some(id), older).await?
                 };
                 let (next, _) = self
-                    .history_slice(channel, Some(id.saturating_sub(1)), true, limit - older)
+                    .history_slice(
+                        channel,
+                        Some(id.saturating_sub(1)),
+                        true,
+                        limit - older,
+                        false,
+                    )
                     .await?;
                 messages.extend(next);
                 Ok((messages, more))
@@ -52,9 +62,9 @@ impl ServerStore {
                                     && words.iter().all(|w| {
                                         match_token(&m.body, w).is_some()
                                             || match_token(&m.sender_nickname, w).is_some()
-                                            || m.attachment.as_ref().is_some_and(|a| {
-                                                match_token(&a.filename, w).is_some()
-                                            })
+                                            || m.attachments
+                                                .iter()
+                                                .any(|a| match_token(&a.filename, w).is_some())
                                     })
                             })
                             .collect::<Vec<_>>()

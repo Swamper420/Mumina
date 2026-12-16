@@ -3,18 +3,115 @@
 //! Uses Mumina's runtime-loaded FFmpeg (`MediaDecoder`, aspect-fit downscaling to `<= 512×512`)
 //! paired with the pure-Rust `JpegEncoder` from `mumina-video`. Zero extra crate dependencies.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use mumina_video::{DecodedPixelFormat, JpegEncoder, MediaDecoder, MediaDecoderConfig, MediaItem};
 
 use crate::BotError;
+use crate::music::ytdlp::validate_media_url;
 
 /// Maximum edge length (width or height, in pixels) for music-bot chat thumbnails.
 pub const MAX_THUMBNAIL_PX: u16 = 512;
 const THUMB_JPEG_QUALITY: u8 = 84;
 /// Fallback size cap when FFmpeg image decoding is unavailable at runtime.
 const MAX_PASSTHROUGH_BYTES: usize = 512 * 1024;
+/// Maximum remote preview image size fetched for search results / artist releases.
+const MAX_PREVIEW_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum preview thumbnail URLs / JPEGs kept in memory on the bot.
+const MAX_PREVIEW_ENTRIES: usize = 256;
+/// Timeout for fetching a remote preview thumbnail.
+const PREVIEW_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Bounded in-memory cache of remote preview thumbnail URLs (from YouTube search results and
+/// artist release listings) and their fetched JPEG bytes.
+#[derive(Default)]
+pub(crate) struct PreviewThumbCache {
+    urls: HashMap<String, String>,
+    url_order: VecDeque<String>,
+    jpegs: HashMap<String, Vec<u8>>,
+    jpeg_order: VecDeque<String>,
+}
+
+impl PreviewThumbCache {
+    pub(crate) fn register_url(&mut self, key: String, url: String) {
+        if !self.urls.contains_key(&key) {
+            if self.url_order.len() >= MAX_PREVIEW_ENTRIES
+                && let Some(old) = self.url_order.pop_front()
+            {
+                self.urls.remove(&old);
+            }
+            self.url_order.push_back(key.clone());
+        }
+        self.urls.insert(key, url);
+    }
+
+    pub(crate) fn get_url(&self, key: &str) -> Option<String> {
+        self.urls.get(key).cloned()
+    }
+
+    pub(crate) fn get_jpeg(&self, key: &str) -> Option<Vec<u8>> {
+        self.jpegs.get(key).cloned()
+    }
+
+    pub(crate) fn insert_jpeg(&mut self, key: String, jpeg: Vec<u8>) {
+        if !self.jpegs.contains_key(&key) {
+            if self.jpeg_order.len() >= MAX_PREVIEW_ENTRIES
+                && let Some(old) = self.jpeg_order.pop_front()
+            {
+                self.jpegs.remove(&old);
+            }
+            self.jpeg_order.push_back(key.clone());
+        }
+        self.jpegs.insert(key, jpeg);
+    }
+}
+
+/// Download a remote thumbnail image and normalize it to a baseline JPEG (`<= max_px`).
+pub(crate) async fn fetch_preview_thumbnail(
+    http: &reqwest::Client,
+    raw_url: &str,
+    max_px: u16,
+) -> Option<Vec<u8>> {
+    let url = validate_media_url(raw_url).ok()?;
+    let mut resp = http
+        .get(&url)
+        .timeout(PREVIEW_FETCH_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_PREVIEW_DOWNLOAD_BYTES as u64)
+    {
+        return None;
+    }
+    let mut raw = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if raw.len().saturating_add(chunk.len()) > MAX_PREVIEW_DOWNLOAD_BYTES {
+            return None;
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    if raw.is_empty() {
+        return None;
+    }
+    let max_px = max_px.clamp(32, MAX_THUMBNAIL_PX);
+    tokio::task::spawn_blocking(move || {
+        if let Some(jpeg) = decode_and_scale_to_jpeg(&raw, max_px) {
+            return Some(jpeg);
+        }
+        // Fallback when FFmpeg is unavailable: accept already-valid JPEG images.
+        (raw.len() <= MAX_PASSTHROUGH_BYTES && raw.starts_with(&[0xFF, 0xD8, 0xFF])).then_some(raw)
+    })
+    .await
+    .ok()
+    .flatten()
+}
 
 /// Locate a thumbnail written by `yt-dlp --write-thumbnail` next to the downloaded audio file
 /// (`<stem>.{jpg,jpeg,webp,png,bmp}` inside `tmp_dir`, excluding `audio_path`).

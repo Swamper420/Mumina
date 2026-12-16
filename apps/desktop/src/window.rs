@@ -17,7 +17,7 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::app::App;
-use crate::{ChannelDialogState, ConnectState, SettingsState, ShareDialogState};
+use crate::{ChannelDialogState, ConnectState, EditHistoryState, SettingsState, ShareDialogState};
 
 #[derive(Default)]
 pub struct KeyState {
@@ -540,5 +540,6 @@ fn ptt_allowed(app: &App) -> bool {
         && !app.ui.global::<ConnectState>().get_open()
         && !app.ui.global::<SettingsState>().get_open()
         && !app.ui.global::<ShareDialogState>().get_open()
+        && !app.ui.global::<EditHistoryState>().get_open()
         && app.ui.global::<ChannelDialogState>().get_mode() == 0
 }

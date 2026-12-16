@@ -87,6 +87,7 @@ fn openable(path: &std::path::Path) -> bool {
             | "jpeg"
             | "gif"
             | "webp"
+            | "avif"
             | "mp4"
             | "mkv"
             | "webm"

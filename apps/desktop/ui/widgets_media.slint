@@ -125,17 +125,22 @@ export component ImageViewerOverlay inherits ModalBackdrop {
     property <float> zoom: 1.0;
     property <length> pan-x: 0px;
     property <length> pan-y: 0px;
-    property <length> area-x: 16px;
-    property <length> area-y: 44px;
-    property <length> area-w: max(1px, root.width - 32px);
-    property <length> area-h: max(1px, root.height - 84px);
+    property <length> area-x: Theme.touch ? 0px : 16px;
+    property <length> area-y: Theme.touch ? 50px : 44px;
+    property <length> area-w: max(1px, root.width - (Theme.touch ? 0px : 32px));
+    property <length> area-h: max(1px, root.height - (Theme.touch ? 112px : 84px));
+    // On mobile, scale up small images to fill the screen while preserving aspect ratio.
     property <float> fit: root.image.width > 0 && root.image.height > 0
-        ? min(1.0, min(root.area-w / (root.image.width * 1px), root.area-h / (root.image.height * 1px)))
+        ? (Theme.touch
+            ? min(root.area-w / (root.image.width * 1px), root.area-h / (root.image.height * 1px))
+            : min(1.0, min(root.area-w / (root.image.width * 1px), root.area-h / (root.image.height * 1px))))
         : 1.0;
     property <float> max-zoom: max(8.0, 4.0 / max(0.05, root.fit));
     property <float> scale: root.fit * root.zoom;
     property <length> img-w: root.image.width * 1px * root.scale;
     property <length> img-h: root.image.height * 1px * root.scale;
+    property <length> img-x: root.area-x + (root.area-w - root.img-w) / 2 + root.pan-x;
+    property <length> img-y: root.area-y + (root.area-h - root.img-h) / 2 + root.pan-y;
 
     changed current-id => {
         root.reset-view();
@@ -161,6 +166,14 @@ export component ImageViewerOverlay inherits ModalBackdrop {
         root.pan-y = clamp(ny, -my, my);
     }
 
+    function zoom-center(factor: float) {
+        root.set-zoom(
+            root.zoom * factor,
+            root.area-x + root.area-w / 2,
+            root.area-y + root.area-h / 2,
+        );
+    }
+
     function pan(nx: length, ny: length) {
         let mx = max(0px, (root.img-w - root.area-w) / 2);
         let my = max(0px, (root.img-h - root.area-h) / 2);
@@ -178,6 +191,8 @@ export component ImageViewerOverlay inherits ModalBackdrop {
         property <length> start-pan-x;
         property <length> start-pan-y;
         property <bool> moved-far;
+        property <bool> hit-image: self.mouse-x >= root.img-x && self.mouse-x <= root.img-x + root.img-w
+            && self.mouse-y >= root.img-y && self.mouse-y <= root.img-y + root.img-h;
         mouse-cursor: root.zoom > 1.01 ? (self.pressed ? grabbing : grab) : default;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -197,7 +212,8 @@ export component ImageViewerOverlay inherits ModalBackdrop {
             }
         }
         clicked => {
-            if !self.moved-far && root.zoom <= 1.01 {
+            // On touch screens, tapping the image itself must not close it so double-tap-to-zoom works.
+            if !self.moved-far && root.zoom <= 1.01 && (!Theme.touch || !self.hit-image) {
                 root.close();
             }
         }
@@ -206,7 +222,11 @@ export component ImageViewerOverlay inherits ModalBackdrop {
                 if root.zoom > 1.01 {
                     root.reset-view();
                 } else {
-                    root.set-zoom(max(2.0, 1.0 / max(0.05, root.fit)), self.mouse-x, self.mouse-y);
+                    root.set-zoom(
+                        Theme.touch ? 2.5 : max(2.0, 1.0 / max(0.05, root.fit)),
+                        self.mouse-x,
+                        self.mouse-y,
+                    );
                 }
             }
         }
@@ -235,8 +255,8 @@ export component ImageViewerOverlay inherits ModalBackdrop {
         vertical-alignment: center;
     }
     if !root.loading && root.error == "": Image {
-        x: root.area-x + (root.area-w - root.img-w) / 2 + root.pan-x;
-        y: root.area-y + (root.area-h - root.img-h) / 2 + root.pan-y;
+        x: root.img-x;
+        y: root.img-y;
         width: root.img-w;
         height: root.img-h;
         source: root.image;
@@ -247,15 +267,15 @@ export component ImageViewerOverlay inherits ModalBackdrop {
     Rectangle {
         y: 0;
         width: parent.width;
-        height: 44px;
+        height: Theme.touch ? 50px : 44px;
         background: @linear-gradient(180deg, Theme.overlay-header-top 0%, Theme.overlay-header-bottom 100%);
         TouchArea { }
         HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
+            padding-left: Theme.touch ? 10px : 14px;
+            padding-right: Theme.touch ? 10px : 14px;
             padding-top: 8px;
             padding-bottom: 8px;
-            spacing: 8px;
+            spacing: Theme.touch ? 6px : 8px;
             Text {
                 text: root.name;
                 color: Theme.text;
@@ -283,7 +303,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
                     root.next();
                 }
             }
-            if root.zoom > 1.01: AeroButton {
+            if !Theme.touch && root.zoom > 1.01: AeroButton {
                 compact: true;
                 text: round(root.scale * 100) + "% · Reset";
                 tip: "Reset zoom to fit";
@@ -293,7 +313,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
             }
             if root.can-jump: AeroButton {
                 compact: true;
-                text: "Go to message";
+                text: Theme.touch ? "Chat" : "Go to message";
                 tip: "Open this file's chat message";
                 clicked => {
                     root.jump();
@@ -302,7 +322,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
             AeroButton {
                 compact: true;
                 icon: @image-url("icons/download.svg");
-                text: "Save";
+                text: Theme.touch ? "" : "Save";
                 tip: "Save this image to your computer";
                 clicked => {
                     root.save();
@@ -319,11 +339,54 @@ export component ImageViewerOverlay inherits ModalBackdrop {
         }
     }
 
-    Text {
-        y: parent.height - 28px;
+    // Touch zoom controls (bottom bar) so users can zoom smoothly without a scroll wheel.
+    if Theme.touch && !root.loading && root.error == "" && root.image.width > 0: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 54px;
+        height: 40px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        background: Theme.overlay-header-top;
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 6px;
+            alignment: center;
+            AeroButton {
+                compact: true;
+                text: "−";
+                enabled: root.zoom > 1.01;
+                clicked => {
+                    root.zoom-center(1.0 / 1.5);
+                }
+            }
+            AeroButton {
+                compact: true;
+                text: root.zoom > 1.01 ? round(root.zoom * 100) + "%" : "Fit";
+                enabled: root.zoom > 1.01;
+                clicked => {
+                    root.reset-view();
+                }
+            }
+            AeroButton {
+                compact: true;
+                text: "+";
+                enabled: root.zoom < root.max-zoom - 0.01;
+                clicked => {
+                    root.zoom-center(1.5);
+                }
+            }
+        }
+    }
+
+    if !Theme.touch || root.status-text != "": Text {
+        y: Theme.touch ? parent.height - 76px : parent.height - 28px;
         width: parent.width;
         text: root.status-text != "" ? root.status-text
-            : Theme.touch ? (root.zoom > 1.01 ? "Drag to pan · Double-tap to reset" : "Double-tap to zoom · Tap outside or press Back to close")
             : (root.zoom > 1.01 ? "Drag to pan · Scroll to zoom · Double-click to reset"
             : "Scroll or double-click to zoom · Click outside or press Esc to close");
         color: Theme.text-muted;

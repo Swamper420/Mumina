@@ -188,7 +188,7 @@ impl MusicWin {
             app,
             bot,
             MusicRequest::ChannelReleases { channel_url },
-            move |_app, res| {
+            move |app, res| {
                 let Some(ui) = w.upgrade() else {
                     return;
                 };
@@ -209,11 +209,23 @@ impl MusicWin {
                         let rows: Vec<MusicReleaseRow> = releases
                             .iter()
                             .enumerate()
-                            .map(|(i, r)| MusicReleaseRow {
-                                index: i32::try_from(i).unwrap_or(i32::MAX),
-                                title: r.title.clone().into(),
-                                detail: format_track_count(r.track_count).into(),
-                                checked: true,
+                            .map(|(i, r)| {
+                                let thumb = if r.has_thumbnail {
+                                    let id = super::super::thumb_id(bot, super::ROW_PX, &r.url);
+                                    app.music.local.borrow().thumbs.get(&id)
+                                } else {
+                                    None
+                                };
+                                MusicReleaseRow {
+                                    index: i32::try_from(i).unwrap_or(i32::MAX),
+                                    title: r.title.clone().into(),
+                                    detail: format_track_count(r.track_count).into(),
+                                    url: r.url.clone().into(),
+                                    has_thumb: thumb.is_some(),
+                                    thumb: thumb.unwrap_or_default(),
+                                    art: r.has_thumbnail,
+                                    checked: true,
+                                }
                             })
                             .collect();
                         let count = i32::try_from(releases.len()).unwrap_or(i32::MAX);

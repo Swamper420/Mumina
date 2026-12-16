@@ -30,8 +30,7 @@ pub(crate) const SPEAK_FRAME_SAMPLES: usize = 960;
 const SPEAK_FRAME: Duration = Duration::from_millis(20);
 /// If the speaker thread falls further behind than this, it re-anchors instead of bursting.
 const MAX_SPEAK_LAG: Duration = Duration::from_millis(200);
-/// Sequence numbers this far "behind" the newest are treated as a restarted sender.
-const SEQ_RESTART_WINDOW: i32 = 1_000;
+
 /// Streaming lookahead target in audio frames (~200 ms at 48 kHz).
 const STREAM_LOOKAHEAD_FRAMES: usize = SPEAK_FRAME_SAMPLES * 10;
 /// Fade / volume ramp duration in frames (10 ms at 48 kHz = 480 frames).
@@ -76,6 +75,7 @@ impl VoiceListener {
 }
 
 struct SpeakerDecoder {
+    generation: u32,
     decoder: OpusDecoder,
     last_seq: Option<u32>,
 }
@@ -91,11 +91,20 @@ fn run_listener(rx: &std_mpsc::Receiver<ListenerMsg>, events: &mpsc::Sender<BotE
                 continue;
             }
         };
+        if let Some(old) = speakers.get(&dgram.sender_id)
+            && old.generation != dgram.generation
+        {
+            if dgram.generation.wrapping_sub(old.generation) > u32::MAX / 2 {
+                continue;
+            }
+            speakers.remove(&dgram.sender_id);
+        }
         let speaker = match speakers.entry(dgram.sender_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 match OpusDecoder::new(SPEAK_FRAME_SAMPLES) {
                     Ok(decoder) => e.insert(SpeakerDecoder {
+                        generation: dgram.generation,
                         decoder,
                         last_seq: None,
                     }),
@@ -108,7 +117,7 @@ fn run_listener(rx: &std_mpsc::Receiver<ListenerMsg>, events: &mpsc::Sender<BotE
         };
         if let Some(last) = speaker.last_seq {
             let diff = dgram.seq.wrapping_sub(last) as i32;
-            if diff <= 0 && diff > -SEQ_RESTART_WINDOW {
+            if diff <= 0 {
                 continue; // duplicate or late packet: already played past it
             }
         }

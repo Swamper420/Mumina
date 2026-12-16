@@ -6,8 +6,11 @@
 //! Like [`MusicCache`], every method is synchronous; reach them through [`AsyncMusicCache`],
 //! which runs them on `spawn_blocking`.
 
+use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use mumina_protocol::search::match_token;
 use mumina_protocol::{MAX_PLAYLIST_NAME, MusicLibrarySort};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -123,11 +126,18 @@ pub struct HistoryRow {
     pub cached: Option<CachedTrack>,
 }
 
-/// One song of the local cache, for library listings.
+/// One song of the library: either cached on disk or saved in a playlist (not yet cached).
 #[derive(Debug, Clone, PartialEq)]
-pub struct LibraryRow {
-    pub track: CachedTrack,
-    pub last_played_unix_ms: i64,
+pub enum LibraryRow {
+    Cached {
+        track: CachedTrack,
+        last_played_unix_ms: i64,
+    },
+    PlaylistItem {
+        /// Positive row id in `playlist_items` (exposed on the wire as `-item_id`).
+        item_id: i64,
+        song: SavedSong,
+    },
 }
 
 /// A saved playlist.
@@ -182,29 +192,58 @@ pub fn clean_playlist_name(raw: &str) -> Result<String, BotError> {
     Ok(name.to_string())
 }
 
-/// `LIKE` pattern matching `query` anywhere, with `%`, `_` and `\` taken literally.
-fn like_pattern(query: &str) -> String {
-    let mut out = String::with_capacity(query.len() + 2);
-    out.push('%');
-    for c in query.to_lowercase().chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
-}
-
 fn to_u32(v: i64) -> u32 {
     u32::try_from(v.max(0)).unwrap_or(u32::MAX)
 }
 
 const LIBRARY_COLUMNS: &str = "id, canonical_key, source_url, title, uploader, duration_ms,
-     file_name, file_size_bytes, play_count, thumb_file_name, gain_db, last_played_at_unix";
-const LIBRARY_FILTER: &str = "(?1 = '' OR lower(title) LIKE ?1 ESCAPE '\\'
-     OR lower(COALESCE(uploader, '')) LIKE ?1 ESCAPE '\\'
-     OR lower(source_url) LIKE ?1 ESCAPE '\\')";
+     file_name, file_size_bytes, play_count, thumb_file_name, gain_db, last_played_at_unix,
+     added_at_unix";
+
+/// Score a song against whitespace-separated lowercased `tokens` using multi-token fuzzy matching.
+/// Every token must match at least one of title, artist, playlist name, or link.
+fn fuzzy_score_song(
+    title: &str,
+    uploader: Option<&str>,
+    source_url: &str,
+    playlist_name: Option<&str>,
+    tokens: &[Vec<char>],
+) -> Option<i32> {
+    let mut total = 0i32;
+    for token in tokens {
+        let mut best: Option<i32> = None;
+        if let Some(s) = match_token(title, token) {
+            best = Some(best.map_or(s + 20, |b| b.max(s + 20)));
+        }
+        if let Some(artist) = uploader
+            && let Some(s) = match_token(artist, token)
+        {
+            best = Some(best.map_or(s + 10, |b| b.max(s + 10)));
+        }
+        if let Some(pl) = playlist_name
+            && let Some(s) = match_token(pl, token)
+        {
+            best = Some(best.map_or(s, |b| b.max(s)));
+        }
+        if let Some(s) = match_token(source_url, token) {
+            best = Some(best.map_or(s, |b| b.max(s)));
+        }
+        total = total.saturating_add(best?);
+    }
+    Some(total)
+}
+
+struct LibraryCandidate {
+    row: LibraryRow,
+    score: i32,
+    cached: bool,
+    play_count: u64,
+    size_bytes: u64,
+    last_played_unix: i64,
+    added_at_unix: i64,
+    title_lower: String,
+    sort_id: i64,
+}
 
 impl MusicCache {
     // ---- history ----------------------------------------------------------------------------
@@ -306,7 +345,8 @@ impl MusicCache {
 
     // ---- library ----------------------------------------------------------------------------
 
-    /// One page of saved songs matching `query` (title, artist or link), in `sort` order.
+    /// One page of library songs (cached tracks plus uncached playlist items) matching `query`
+    /// with multi-token fuzzy search, ordered by relevance (when searching) and `sort`.
     pub fn library_page(
         &self,
         query: &str,
@@ -314,58 +354,191 @@ impl MusicCache {
         offset: u32,
         limit: u16,
     ) -> Result<LibraryPage, BotError> {
-        let query = query.trim();
-        let pattern = if query.is_empty() {
-            String::new()
-        } else {
-            like_pattern(query)
-        };
-        let (total, total_bytes): (i64, i64) = self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT COUNT(*), COALESCE(SUM(file_size_bytes), 0) FROM tracks
-                     WHERE {LIBRARY_FILTER}"
-                ),
-                params![pattern],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(sqlite_err)?;
-        let order = match sort {
-            MusicLibrarySort::Recent => "last_played_at_unix DESC, id DESC",
-            MusicLibrarySort::MostPlayed => "play_count DESC, last_played_at_unix DESC, id DESC",
-            MusicLibrarySort::Title => "title COLLATE NOCASE ASC, id ASC",
-            MusicLibrarySort::Added => "added_at_unix DESC, id DESC",
-        };
-        let found: Vec<(CachedTrack, i64)> = {
+        let tokens: Vec<Vec<char>> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(|t| t.chars().collect())
+            .collect();
+        let searching = !tokens.is_empty();
+
+        let cached_raw: Vec<(CachedTrack, i64, i64)> = {
             let mut stmt = self
                 .conn
-                .prepare(&format!(
-                    "SELECT {LIBRARY_COLUMNS} FROM tracks WHERE {LIBRARY_FILTER}
-                     ORDER BY {order} LIMIT ?2 OFFSET ?3"
-                ))
+                .prepare(&format!("SELECT {LIBRARY_COLUMNS} FROM tracks"))
                 .map_err(sqlite_err)?;
-            stmt.query_map(
-                params![pattern, i64::from(limit.max(1)), i64::from(offset)],
-                |r| Ok((self.row_to_track(r)?, r.get::<_, i64>(11)?)),
-            )
+            stmt.query_map([], |r| {
+                Ok((
+                    self.row_to_track(r)?,
+                    r.get::<_, i64>(11)?,
+                    r.get::<_, i64>(12)?,
+                ))
+            })
             .map_err(sqlite_err)?
             .filter_map(Result::ok)
             .collect()
         };
-        let mut rows = Vec::with_capacity(found.len());
-        for (track, last_played_unix) in found {
-            if let Some(track) = self.verify_or_prune(Some(track))? {
-                rows.push(LibraryRow {
+
+        let mut seen_keys = HashSet::with_capacity(cached_raw.len());
+        let mut seen_urls = HashSet::with_capacity(cached_raw.len());
+        let mut candidates = Vec::with_capacity(cached_raw.len());
+
+        for (track, last_played_unix, added_at_unix) in cached_raw {
+            seen_keys.insert(track.canonical_key.clone());
+            seen_urls.insert(track.source_url.clone());
+            let score = if searching {
+                let Some(s) = fuzzy_score_song(
+                    &track.title,
+                    track.uploader.as_deref(),
+                    &track.source_url,
+                    None,
+                    &tokens,
+                ) else {
+                    continue;
+                };
+                s
+            } else {
+                0
+            };
+            let play_count = track.play_count;
+            let size_bytes = track.file_size_bytes;
+            let title_lower = track.title.to_lowercase();
+            let sort_id = track.id;
+            candidates.push(LibraryCandidate {
+                row: LibraryRow::Cached {
                     track,
                     last_played_unix_ms: last_played_unix.saturating_mul(1000),
-                });
+                },
+                score,
+                cached: true,
+                play_count,
+                size_bytes,
+                last_played_unix,
+                added_at_unix,
+                title_lower,
+                sort_id,
+            });
+        }
+
+        // Also include deduplicated uncached songs from saved playlists.
+        let playlist_raw: Vec<(i64, SavedSong, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT i.id, i.canonical_key, i.source_url, i.title, i.uploader,
+                            i.duration_ms, p.name
+                     FROM playlist_items i
+                     JOIN playlists p ON p.id = i.playlist_id
+                     ORDER BY i.id DESC",
+                )
+                .map_err(sqlite_err)?;
+            stmt.query_map([], |r| {
+                Ok((r.get(0)?, SavedSong::from_row(r, 1)?, r.get(6)?))
+            })
+            .map_err(sqlite_err)?
+            .filter_map(Result::ok)
+            .collect()
+        };
+
+        for (item_id, song, playlist_name) in playlist_raw {
+            let already_seen = song
+                .canonical_key
+                .as_ref()
+                .is_some_and(|k| seen_keys.contains(k))
+                || seen_urls.contains(&song.source_url);
+            if already_seen {
+                continue;
+            }
+            if let Some(k) = &song.canonical_key {
+                seen_keys.insert(k.clone());
+            }
+            seen_urls.insert(song.source_url.clone());
+
+            let score = if searching {
+                let Some(s) = fuzzy_score_song(
+                    &song.title,
+                    song.uploader.as_deref(),
+                    &song.source_url,
+                    Some(&playlist_name),
+                    &tokens,
+                ) else {
+                    continue;
+                };
+                s
+            } else {
+                0
+            };
+            let title_lower = song.title.to_lowercase();
+            candidates.push(LibraryCandidate {
+                row: LibraryRow::PlaylistItem { item_id, song },
+                score,
+                cached: false,
+                play_count: 0,
+                size_bytes: 0,
+                last_played_unix: 0,
+                added_at_unix: 0,
+                title_lower,
+                sort_id: -item_id,
+            });
+        }
+
+        candidates.sort_by(|a, b| {
+            let by_score = if searching {
+                b.score.cmp(&a.score).then_with(|| b.cached.cmp(&a.cached))
+            } else {
+                Ordering::Equal
+            };
+            by_score.then_with(|| match sort {
+                MusicLibrarySort::Recent => b
+                    .last_played_unix
+                    .cmp(&a.last_played_unix)
+                    .then_with(|| b.cached.cmp(&a.cached))
+                    .then_with(|| b.sort_id.cmp(&a.sort_id)),
+                MusicLibrarySort::MostPlayed => b
+                    .play_count
+                    .cmp(&a.play_count)
+                    .then_with(|| b.last_played_unix.cmp(&a.last_played_unix))
+                    .then_with(|| b.cached.cmp(&a.cached))
+                    .then_with(|| b.sort_id.cmp(&a.sort_id)),
+                MusicLibrarySort::Title => a
+                    .title_lower
+                    .cmp(&b.title_lower)
+                    .then_with(|| a.sort_id.cmp(&b.sort_id)),
+                MusicLibrarySort::Added => b
+                    .added_at_unix
+                    .cmp(&a.added_at_unix)
+                    .then_with(|| b.cached.cmp(&a.cached))
+                    .then_with(|| b.sort_id.cmp(&a.sort_id)),
+            })
+        });
+
+        let total = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
+        let total_bytes: u64 = candidates
+            .iter()
+            .fold(0u64, |acc, c| acc.saturating_add(c.size_bytes));
+
+        let start = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::from(limit.max(1));
+        let mut rows = Vec::new();
+        for cand in candidates.into_iter().skip(start).take(take) {
+            match cand.row {
+                LibraryRow::Cached {
+                    track,
+                    last_played_unix_ms,
+                } => {
+                    if let Some(track) = self.verify_or_prune(Some(track))? {
+                        rows.push(LibraryRow::Cached {
+                            track,
+                            last_played_unix_ms,
+                        });
+                    }
+                }
+                other @ LibraryRow::PlaylistItem { .. } => rows.push(other),
             }
         }
         Ok(LibraryPage {
             rows,
-            total: to_u32(total),
-            total_bytes: u64::try_from(total_bytes).unwrap_or(0),
+            total,
+            total_bytes,
         })
     }
 
@@ -507,6 +680,16 @@ impl MusicCache {
                 "SELECT id, canonical_key, source_url, title, uploader, duration_ms
                  FROM playlist_items WHERE playlist_id = ?1 AND id = ?2",
                 params![playlist_id, item_id],
+            )?
+            .pop())
+    }
+
+    pub fn playlist_item_by_id(&self, item_id: i64) -> Result<Option<PlaylistItemRow>, BotError> {
+        Ok(self
+            .query_items(
+                "SELECT id, canonical_key, source_url, title, uploader, duration_ms
+                 FROM playlist_items WHERE id = ?1",
+                params![item_id],
             )?
             .pop())
     }
@@ -671,6 +854,13 @@ impl AsyncMusicCache {
             .await
     }
 
+    pub async fn playlist_item_by_id(
+        &self,
+        item_id: i64,
+    ) -> Result<Option<PlaylistItemRow>, BotError> {
+        self.run(move |c| c.playlist_item_by_id(item_id)).await
+    }
+
     pub async fn add_playlist_items(
         &self,
         id: i64,
@@ -791,13 +981,67 @@ mod tests {
     }
 
     #[test]
-    fn library_filter_treats_wildcards_literally() {
-        assert_eq!(like_pattern("100%_A"), "%100\\%\\_a%");
-        let (_dir, cache) = open("library");
-        let page = cache
-            .library_page("50%", MusicLibrarySort::Title, 0, 10)
-            .expect("page");
-        assert_eq!(page.total, 0);
-        assert!(page.rows.is_empty());
+    fn library_fuzzy_search_includes_uncached_playlist_items() {
+        let (_dir, cache) = open("library-fuzzy");
+        let pl = cache.create_playlist("Synthwave", "Alice").expect("create");
+        let uncached_a = SavedSong {
+            canonical_key: Some("youtube:uncached1".into()),
+            source_url: "https://youtu.be/uncached1".into(),
+            title: "Midnight City".into(),
+            uploader: Some("M83".into()),
+            duration_ms: Some(244_000),
+        };
+        let uncached_b = SavedSong {
+            canonical_key: Some("youtube:uncached2".into()),
+            source_url: "https://youtu.be/uncached2".into(),
+            title: "Nightcall".into(),
+            uploader: Some("Kavinsky".into()),
+            duration_ms: Some(258_000),
+        };
+        // Duplicate of uncached_a in another playlist should only appear once in library.
+        let pl2 = cache.create_playlist("Favorites", "Bob").expect("create 2");
+        cache
+            .add_playlist_items(pl, &[uncached_a.clone(), uncached_b], "Alice")
+            .expect("add");
+        cache
+            .add_playlist_items(pl2, &[uncached_a], "Bob")
+            .expect("add dup");
+
+        // Empty query returns both unique uncached playlist items.
+        let all = cache
+            .library_page("", MusicLibrarySort::Title, 0, 10)
+            .expect("all");
+        assert_eq!(all.total, 2);
+        assert_eq!(all.rows.len(), 2);
+
+        // Fuzzy typo query ("mdnght" / "midnght") matches "Midnight City".
+        let typo = cache
+            .library_page("midnght m83", MusicLibrarySort::Recent, 0, 10)
+            .expect("typo");
+        assert_eq!(typo.total, 1);
+        match &typo.rows[0] {
+            LibraryRow::PlaylistItem { item_id, song } => {
+                assert_eq!(song.title, "Midnight City");
+                let fetched = cache
+                    .playlist_item_by_id(*item_id)
+                    .expect("lookup")
+                    .expect("present");
+                assert_eq!(fetched.song.title, "Midnight City");
+            }
+            LibraryRow::Cached { .. } => panic!("expected uncached playlist item"),
+        }
+
+        // Subsequence / playlist name query also matches.
+        let by_pl = cache
+            .library_page("synthwave kavnsky", MusicLibrarySort::Recent, 0, 10)
+            .expect("playlist + artist typo");
+        assert_eq!(by_pl.total, 1);
+
+        // Non-matching query returns empty.
+        let none = cache
+            .library_page("50% zebra", MusicLibrarySort::Title, 0, 10)
+            .expect("none");
+        assert_eq!(none.total, 0);
+        assert!(none.rows.is_empty());
     }
 }

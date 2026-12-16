@@ -215,6 +215,7 @@ async fn stereo_bot_voice_preserves_left_right_separation_end_to_end() {
                 .push_packet(
                     dgram.sender_id,
                     JitterPacket {
+                        generation: dgram.generation,
                         seq: dgram.seq,
                         timestamp: dgram.timestamp,
                         flags: dgram.flags,
@@ -272,6 +273,7 @@ impl MockResolver {
                     title: "Alpha Track".into(),
                     uploader: Some("Alpha Artist".into()),
                     duration_ms: Some(5_000),
+                    thumbnail_url: None,
                 },
                 stereo_tone_wav(440.0, 0.0, 5.0),
             ),
@@ -285,6 +287,7 @@ impl MockResolver {
                     title: "Synthwave Chill".into(),
                     uploader: Some("Retro Artist".into()),
                     duration_ms: Some(4_000),
+                    thumbnail_url: None,
                 },
                 stereo_tone_wav(0.0, 660.0, 4.0),
             ),
@@ -298,6 +301,7 @@ impl MockResolver {
                     title: "Playlist Song Two".into(),
                     uploader: Some("DJ Mix".into()),
                     duration_ms: Some(3_000),
+                    thumbnail_url: None,
                 },
                 stereo_tone_wav(520.0, 520.0, 3.0),
             ),
@@ -311,6 +315,7 @@ impl MockResolver {
                     title: "Playlist Song Three".into(),
                     uploader: Some("DJ Mix".into()),
                     duration_ms: Some(3_000),
+                    thumbnail_url: None,
                 },
                 stereo_tone_wav(330.0, 660.0, 3.0),
             ),
@@ -423,6 +428,7 @@ impl MediaResolver for MockResolver {
                 title: "Roadtrip Mix".into(),
                 url: "https://www.youtube.com/playlist?list=PLroadtrip".into(),
                 track_count: Some(3),
+                thumbnail_url: None,
             }];
             Ok(ResolvedChannelReleases {
                 channel_name: "Mock Artist".into(),
@@ -516,8 +522,8 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
     let play_msg = wait_bot_message(&human, bot_pk, "Playing (#1/1): Alpha Track").await;
     assert!(play_msg.body.contains("Alpha Track"));
     let play_att = play_msg
-        .attachment
-        .as_ref()
+        .attachments
+        .first()
         .expect("Playing announcement should attach 512px thumbnail");
     assert_eq!(play_att.mime_type, "image/jpeg");
     assert_eq!(resolver.resolve_calls.load(Ordering::SeqCst), 1);
@@ -553,7 +559,7 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
     let np_msg = wait_bot_message(&human, bot_pk, "Now playing (#1/1): Alpha Track").await;
     assert!(np_msg.body.contains("vol 50%"));
     assert_eq!(
-        np_msg.attachment.as_ref().map(|a| a.media_id.as_str()),
+        np_msg.attachments.first().map(|a| a.media_id.as_str()),
         Some(play_att.media_id.as_str()),
         "!np should reuse the uploaded thumbnail attachment instead of re-uploading"
     );

@@ -18,9 +18,9 @@ pub fn search_messages(messages: &[ChatMessageView], query: &str) -> Vec<i64> {
             tokens.iter().all(|token| {
                 match_token(&m.body, token).is_some()
                     || match_token(&m.sender_nickname, token).is_some()
-                    || m.attachment
-                        .as_ref()
-                        .is_some_and(|a| match_token(&a.filename, token).is_some())
+                    || m.attachments
+                        .iter()
+                        .any(|a| match_token(&a.filename, token).is_some())
             })
         })
         .map(|m| m.id)
@@ -35,6 +35,12 @@ mod tests {
 
     fn msg(id: i64, nick: &str, body: &str, file: Option<&str>) -> ChatMessageView {
         ChatMessageView {
+            sender_pubkey: [0; 32],
+            mentioned: false,
+            mentions: vec![],
+            reactions: vec![],
+            reply: None,
+            pinned: false,
             id,
             channel_id: 1,
             sender_pubkey_fingerprint: String::new(),
@@ -44,13 +50,16 @@ mod tests {
             edited_at_unix_ms: None,
             deleted_at_unix_ms: None,
             body: body.into(),
-            attachment: file.map(|f| AttachmentMetaDto {
-                details: Default::default(),
-                media_id: "m".into(),
-                filename: f.into(),
-                mime_type: "image/png".into(),
-                byte_len: 1,
-            }),
+            attachments: file
+                .map(|f| AttachmentMetaDto {
+                    details: Default::default(),
+                    media_id: "m".into(),
+                    filename: f.into(),
+                    mime_type: "image/png".into(),
+                    byte_len: 1,
+                })
+                .into_iter()
+                .collect(),
         }
     }
 

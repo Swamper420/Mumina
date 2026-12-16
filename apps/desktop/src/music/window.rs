@@ -446,6 +446,16 @@ pub fn on_thumb(app: &Rc<App>, id: &str) {
             }
         }
     }
+    for i in 0..ui.artist_releases.row_count() {
+        if let Some(mut row) = ui.artist_releases.row_data(i)
+            && row.url == key
+            && !row.has_thumb
+        {
+            row.thumb = image.clone();
+            row.has_thumb = true;
+            ui.artist_releases.set_row_data(i, row);
+        }
+    }
 }
 
 impl MusicWin {

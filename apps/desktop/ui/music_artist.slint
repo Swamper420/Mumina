@@ -5,6 +5,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollView } from "widgets.slint";
 import { MusicState } from "music_state.slint";
+import { CoverArt } from "music_bar.slint";
 
 export component ArtistImportDialog inherits ModalBackdrop {
     dismiss => {
@@ -192,7 +193,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     if !MusicState.artist-loading && MusicState.artist-releases.length == 0: Muted {
                         x: 20px;
                         width: parent.width - 40px;
-                        text: "No releases found on this channel's YouTube Releases tab.";
+                        text: "No releases or album playlists found on this channel.";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;
@@ -203,9 +204,14 @@ export component ArtistImportDialog inherits ModalBackdrop {
                             spacing: 2px;
                             alignment: start;
                             for rel in MusicState.artist-releases: Rectangle {
-                                height: 32px;
+                                height: Theme.touch ? 48px : 40px;
                                 border-radius: Theme.radius-xs;
                                 background: rel-ta.has-hover && !MusicState.artist-importing ? Theme.row-hover-accent : transparent;
+                                init => {
+                                    if rel.art && !rel.has-thumb {
+                                        MusicState.want-thumb(rel.url);
+                                    }
+                                }
                                 rel-ta := TouchArea {
                                     enabled: !MusicState.artist-importing;
                                     mouse-cursor: pointer;
@@ -217,15 +223,36 @@ export component ArtistImportDialog inherits ModalBackdrop {
                                     padding-left: 8px;
                                     padding-right: 10px;
                                     spacing: 8px;
-                                    AeroCheckBox {
-                                        horizontal-stretch: 1;
-                                        controlled: true;
-                                        checked: rel.checked;
-                                        enabled: !MusicState.artist-importing;
-                                        text: rel.title;
-                                        toggled => {
-                                            MusicState.artist-toggle-release(rel.index);
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AeroCheckBox {
+                                            horizontal-stretch: 0;
+                                            controlled: true;
+                                            checked: rel.checked;
+                                            enabled: !MusicState.artist-importing;
+                                            toggled => {
+                                                MusicState.artist-toggle-release(rel.index);
+                                            }
                                         }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        CoverArt {
+                                            width: 30px;
+                                            height: 30px;
+                                            border-radius: Theme.radius-sm;
+                                            border-color: Theme.border-dark;
+                                            source: rel.thumb;
+                                            has-art: rel.has-thumb;
+                                        }
+                                    }
+                                    Text {
+                                        text: rel.title;
+                                        color: !MusicState.artist-importing ? Theme.text : Theme.text-muted;
+                                        font-size: Theme.font-size;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
                                     }
                                     if rel.detail != "": Text {
                                         text: rel.detail;

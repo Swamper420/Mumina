@@ -55,7 +55,7 @@ impl Pending {
 }
 
 pub fn has_pending(st: &UiState) -> bool {
-    st.media.pending.is_some()
+    !st.media.pending.is_empty()
 }
 
 pub fn install(app: &Rc<App>) {
@@ -70,9 +70,11 @@ pub fn install(app: &Rc<App>) {
         false
     });
     let a = Rc::clone(app);
-    store.on_clear_attachment(move || set_pending(&a, None));
+    store.on_clear_attachment(move || clear_pending(&a));
     let a = Rc::clone(app);
     store.on_open_attachment(move |row| open_attachment(&a, row));
+    let a = Rc::clone(app);
+    store.on_open_media(move |media_id, kind| open_media_by_id(&a, media_id.as_str(), kind));
     let a = Rc::clone(app);
     store.on_want_video_thumb(move |id| {
         a.st.borrow_mut().chat.video_thumbs.want(&id);
@@ -84,6 +86,8 @@ pub fn install(app: &Rc<App>) {
             save(&a, att.media_id);
         }
     });
+    let a = Rc::clone(app);
+    store.on_save_media(move |media_id| save(&a, media_id.to_string()));
     let a = Rc::clone(app);
     store.on_toggle_collapse(move |row| {
         if let Some(att) = attachment_at(&a, row) {
@@ -102,6 +106,12 @@ pub fn install(app: &Rc<App>) {
             let ctrl = a.ctrl();
             a.spawn_try(async move { ctrl.watch_together(att.media_id).await });
         }
+    });
+    let a = Rc::clone(app);
+    store.on_watch_media(move |media_id| {
+        let ctrl = a.ctrl();
+        let id = media_id.to_string();
+        a.spawn_try(async move { ctrl.watch_together(id).await });
     });
 
     let media = app.ui.global::<MediaState>();
@@ -126,43 +136,101 @@ fn attachment_at(app: &App, row: i32) -> Option<AttachmentMetaDto> {
         .borrow()
         .chat
         .message_at(row)
-        .and_then(|m| m.attachment.clone())
+        .and_then(|m| m.attachments.first().cloned())
 }
 
-fn set_pending(app: &Rc<App>, pending: Option<Pending>) {
+fn find_attachment_by_id(app: &App, media_id: &str) -> Option<AttachmentMetaDto> {
+    app.st.borrow().chat.attachment_by_id(media_id)
+}
+
+fn open_media_by_id(app: &Rc<App>, media_id: &str, kind: i32) {
+    let Some(att) = find_attachment_by_id(app, media_id) else {
+        save(app, media_id.to_string());
+        return;
+    };
+    match kind {
+        1 => open_lightbox(app, att),
+        2 | 3 => crate::media::open_player(app, &att),
+        _ => save(app, att.media_id),
+    }
+}
+
+fn sync_pending_bar(app: &App) {
     let store = app.store();
-    match &pending {
-        Some(p) => {
-            store.set_attachment_name(format!("{} ({})", p.name(), format_bytes(p.size())).into());
-            let limit = app.snapshot().and_then(|s| s.max_upload_bytes);
-            let warning = match limit {
-                Some(max) if p.size() > max => format!(
-                    "Larger than this server's upload limit ({}).",
-                    format_bytes(max)
-                ),
-                _ => {
-                    let mime = match p {
-                        Pending::File { mime, .. } | Pending::Bytes { mime, .. } => mime,
-                    };
-                    match check_media_compatibility(p.name(), mime, p.size()) {
-                        MediaCompatibility::Compatible => String::new(),
-                        MediaCompatibility::IncompatibleMedia { reason } => reason,
-                    }
-                }
-            };
-            store.set_attachment_warning(warning.into());
+    let st = app.st.borrow();
+    let list = &st.media.pending;
+    if list.is_empty() {
+        store.set_attachment_name(SharedString::new());
+        store.set_attachment_warning(SharedString::new());
+        return;
+    }
+    let total_size: u64 = list.iter().map(Pending::size).sum();
+    let label = if list.len() == 1 {
+        format!("{} ({})", list[0].name(), format_bytes(total_size))
+    } else {
+        let names: Vec<&str> = list.iter().take(3).map(Pending::name).collect();
+        let more = if list.len() > 3 { ", …" } else { "" };
+        format!(
+            "{} files ({}): {}{more}",
+            list.len(),
+            format_bytes(total_size),
+            names.join(", ")
+        )
+    };
+    store.set_attachment_name(label.into());
+    let limit = st.snap.as_ref().and_then(|s| s.max_upload_bytes);
+    let mut warning = String::new();
+    for p in list {
+        if let Some(max) = limit
+            && p.size() > max
+        {
+            warning = format!(
+                "{} is larger than this server's upload limit ({}).",
+                p.name(),
+                format_bytes(max)
+            );
+            break;
         }
-        None => {
-            store.set_attachment_name(SharedString::new());
-            store.set_attachment_warning(SharedString::new());
+        let mime = match p {
+            Pending::File { mime, .. } | Pending::Bytes { mime, .. } => mime,
+        };
+        if let MediaCompatibility::IncompatibleMedia { reason } =
+            check_media_compatibility(p.name(), mime, p.size())
+        {
+            warning = reason;
+            break;
         }
     }
-    app.st.borrow_mut().media.pending = pending;
+    store.set_attachment_warning(warning.into());
+}
+
+fn clear_pending(app: &Rc<App>) {
+    app.st.borrow_mut().media.pending.clear();
+    sync_pending_bar(app);
+}
+
+fn add_pending(app: &Rc<App>, pending: Pending) {
+    {
+        let mut st = app.st.borrow_mut();
+        if st.media.pending.len() >= mumina_protocol::MAX_MESSAGE_ATTACHMENTS {
+            drop(st);
+            app.error(format!(
+                "You can attach up to {} files per message.",
+                mumina_protocol::MAX_MESSAGE_ATTACHMENTS
+            ));
+            return;
+        }
+        st.media.pending.push(pending);
+    }
+    sync_pending_bar(app);
 }
 
 fn pick_file(app: &Rc<App>) {
-    app.spawn(crate::dialogs::pick_file("Attach a file"), |app, path| {
-        if let Some(path) = path {
+    app.spawn(crate::dialogs::pick_files("Attach files"), |app, paths| {
+        for path in paths
+            .into_iter()
+            .take(mumina_protocol::MAX_MESSAGE_ATTACHMENTS)
+        {
             attach_path(app, path);
         }
     });
@@ -177,14 +245,14 @@ pub fn attach_path(app: &Rc<App>, path: PathBuf) {
     app.spawn(
         async move { ctrl.inspect_local_file(path).await },
         |app, res| match res {
-            Ok(info) => set_pending(
+            Ok(info) => add_pending(
                 app,
-                Some(Pending::File {
+                Pending::File {
                     path: PathBuf::from(info.path),
                     name: info.filename,
                     mime: info.mime_type,
                     size: info.byte_len,
-                }),
+                },
             ),
             Err(e) => app.error(format!("Cannot attach file: {e}")),
         },
@@ -213,13 +281,13 @@ fn paste(app: &Rc<App>) {
                 mime_type,
                 data_base64,
             }) => match base64::engine::general_purpose::STANDARD.decode(data_base64) {
-                Ok(bytes) => set_pending(
+                Ok(bytes) => add_pending(
                     app,
-                    Some(Pending::Bytes {
+                    Pending::Bytes {
                         name: filename,
                         mime: mime_type,
                         bytes,
-                    }),
+                    },
                 ),
                 Err(e) => app.error(format!("Clipboard image is invalid: {e}")),
             },
@@ -228,19 +296,28 @@ fn paste(app: &Rc<App>) {
     );
 }
 
-/// Upload the staged attachment, then post it with `body`.
-pub fn send_with_attachment(app: &Rc<App>, channel: u16, body: String) {
-    let Some(pending) = app.st.borrow_mut().media.pending.take() else {
+/// Upload all staged attachments, then post them with `body`.
+pub fn send_with_attachment(
+    app: &Rc<App>,
+    channel: u16,
+    body: String,
+    message: crate::chat::delivery::Outgoing,
+) {
+    let pending = std::mem::take(&mut app.st.borrow_mut().media.pending);
+    if pending.is_empty() {
         return;
-    };
+    }
+    let count = pending.len();
+    let total_bytes: u64 = pending.iter().map(Pending::size).sum();
+    let first_name = pending[0].name().to_string();
     let store = app.store();
     store.set_uploading(true);
     store.set_upload_text(
-        format!(
-            "Uploading {} ({})...",
-            pending.name(),
-            format_bytes(pending.size())
-        )
+        if count == 1 {
+            format!("Uploading {first_name} ({})...", format_bytes(total_bytes))
+        } else {
+            format!("Uploading {count} files ({})...", format_bytes(total_bytes))
+        }
         .into(),
     );
     store.set_attachment_name(SharedString::new());
@@ -248,13 +325,12 @@ pub fn send_with_attachment(app: &Rc<App>, channel: u16, body: String) {
     store.set_composer(SharedString::new());
     let ctrl = app.ctrl();
     let restore = body.clone();
-    let upload_name = pending.name().to_string();
-    let (prog_tx, mut prog_rx) = watch::channel::<Option<TransferProgress>>(None);
+    let (prog_tx, mut prog_rx) = watch::channel::<Option<(usize, String, TransferProgress)>>(None);
     let weak_app = Rc::downgrade(app);
     let _ = slint::spawn_local(async move {
         while prog_rx.changed().await.is_ok() {
-            let p = *prog_rx.borrow_and_update();
-            let (Some(app), Some(p)) = (weak_app.upgrade(), p) else {
+            let item = prog_rx.borrow_and_update().clone();
+            let (Some(app), Some((idx, upload_name, p))) = (weak_app.upgrade(), item) else {
                 continue;
             };
             #[allow(
@@ -268,50 +344,65 @@ pub fn send_with_attachment(app: &Rc<App>, channel: u16, body: String) {
                 ((p.bytes_done as f64 / p.total_bytes as f64).clamp(0.0, 1.0) * 100.0).round()
                     as u32
             };
+            let prefix = if count > 1 {
+                format!("[{}/{count}] ", idx + 1)
+            } else {
+                String::new()
+            };
             let text = match p.phase {
-                TransferPhase::Hashing => format!("Hashing {upload_name} ({pct}%)..."),
+                TransferPhase::Hashing => format!("{prefix}Hashing {upload_name} ({pct}%)..."),
                 TransferPhase::Uploading => format!(
-                    "Uploading {upload_name}: {} / {} ({pct}%)",
+                    "{prefix}Uploading {upload_name}: {} / {} ({pct}%)",
                     format_bytes(p.bytes_done),
                     format_bytes(p.total_bytes)
                 ),
-                TransferPhase::Deduplicated => format!("Deduplicated {upload_name}!"),
-                TransferPhase::Downloading => format!("Downloading {upload_name} ({pct}%)"),
+                TransferPhase::Deduplicated => format!("{prefix}Deduplicated {upload_name}!"),
+                TransferPhase::Downloading => {
+                    format!("{prefix}Downloading {upload_name} ({pct}%)")
+                }
             };
             app.store().set_upload_text(text.into());
         }
     });
-    let observer = TransferObserver {
-        control: None,
-        speed_limit_bps: None,
-        on_progress: Some(Arc::new(move |p| {
-            let _ = prog_tx.send(Some(p));
-        })),
-    };
     app.spawn(
         async move {
-            let meta = match pending {
-                Pending::File { path, mime, .. } => {
-                    ctrl.upload_media_file_with_progress(channel, &path, Some(mime), &observer)
-                        .await?
-                        .meta
-                }
-                Pending::Bytes { name, mime, bytes } => {
-                    ctrl.upload_media_bytes(channel, name, mime, bytes).await?
-                }
-            };
-            ctrl.send_chat_message(channel, body, Some(meta.media_id))
-                .await
+            let mut uploaded_ids = Vec::with_capacity(pending.len());
+            for (idx, item) in pending.into_iter().enumerate() {
+                let item_name = item.name().to_string();
+                let tx = prog_tx.clone();
+                let observer = TransferObserver {
+                    control: None,
+                    speed_limit_bps: None,
+                    on_progress: Some(Arc::new(move |p| {
+                        let _ = tx.send(Some((idx, item_name.clone(), p)));
+                    })),
+                };
+                let meta = match item {
+                    Pending::File { path, mime, .. } => {
+                        ctrl.upload_media_file_with_progress(channel, &path, Some(mime), &observer)
+                            .await?
+                            .meta
+                    }
+                    Pending::Bytes { name, mime, bytes } => {
+                        ctrl.upload_media_bytes(channel, name, mime, bytes).await?
+                    }
+                };
+                uploaded_ids.push(meta.media_id);
+            }
+            Ok::<_, mumina_client_core::ClientError>(message.with_attachments(uploaded_ids))
         },
         move |app, res| {
             let store = app.store();
             store.set_uploading(false);
             store.set_upload_text(SharedString::new());
-            if let Err(e) = res {
-                if store.get_composer().is_empty() {
-                    store.set_composer(restore.into());
+            match res {
+                Ok(post) => crate::chat::delivery::submit(app, post),
+                Err(e) => {
+                    if store.get_composer().is_empty() {
+                        store.set_composer(restore.into());
+                    }
+                    app.error(format!("Upload failed: {e}"));
                 }
-                app.error(format!("Upload failed: {e}"));
             }
         },
     );

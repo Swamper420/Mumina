@@ -1,8 +1,9 @@
 // One chat message row (sender header, body, edit/delete actions) and its attachment card.
 
+import { EmojiStrip } from "emoji.slint";
 import { Theme } from "theme.slint";
 import { AeroButton, Muted, Tag, TipArea } from "widgets.slint";
-import { ChatRow, Store } from "store.slint";
+import { ChatRow, ExtraAttachment, Store } from "store.slint";
 
 component AttachmentCard inherits Rectangle {
     in property <ChatRow> data;
@@ -184,7 +185,7 @@ export component MessageRow inherits Rectangle {
         if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
     }
     changed video-preview-id => { root.want-video-thumb(); }
-    background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover || root.touch-selected ? Theme.row-hover : transparent;
+    background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover || root.touch-selected ? Theme.row-hover : root.data.mentioned ? Theme.row-hover-accent : transparent;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     // The content and the hover actions are children of this TouchArea: a parent TouchArea
@@ -203,8 +204,37 @@ export component MessageRow inherits Rectangle {
             padding-top: root.data.header ? 6px : 1px;
             padding-bottom: 2px;
             spacing: 2px;
+            if root.data.unread-divider: HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.accent-unread;
+                }
+                Text {
+                    text: "NEW MESSAGES";
+                    color: Theme.accent-unread;
+                    font-size: Theme.font-size-micro;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.accent-unread;
+                }
+            }
             if root.data.header: HorizontalLayout {
                 spacing: 6px;
+                if root.data.avatar.width > 0: Image {
+                    source: root.data.avatar;
+                    width: Theme.touch ? 28px : 21px;
+                    height: self.width;
+                }
                 Text {
                     text: root.data.author;
                     color: root.data.own ? Theme.accent-self : Theme.text-accent;
@@ -217,6 +247,18 @@ export component MessageRow inherits Rectangle {
                     text: "BOT";
                     tone: Theme.accent-bot;
                 }
+                if root.data.pinned: Tag {
+                    text: "PINNED";
+                    tone: Theme.accent-live;
+                    tip: Store.showing-pins ? "Show this message in chat" : "Pinned in this channel";
+                    clickable: Store.showing-pins;
+                    clicked => { Store.jump-message(root.index, false); }
+                }
+                if root.data.mentioned: Tag {
+                    text: "MENTIONED YOU";
+                    tone: Theme.accent-bot;
+                    tip: "This message tags your nickname";
+                }
                 Text {
                     text: root.data.time;
                     color: Theme.text-muted;
@@ -225,13 +267,23 @@ export component MessageRow inherits Rectangle {
                     horizontal-stretch: 1;
                 }
             }
+            if !root.data.deleted && root.data.reply != "": Text {
+                text: root.data.reply;
+                font-size: Theme.font-size-small;
+                color: Theme.text-accent;
+                overflow: elide;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Store.jump-message(root.index, true); }
+                }
+            }
             if root.data.deleted: Text {
                 text: "Message deleted";
                 color: Theme.text-muted;
                 font-italic: true;
                 font-size: Theme.font-size;
             }
-            if !root.data.deleted && root.data.body != "": StyledText {
+            if !root.data.deleted && root.data.body != "" && !root.data.emoji-only: StyledText {
                 text: root.data.rich;
                 // On touchscreens, drag-selection would hijack ListView scrolling; touch users copy via the row actions.
                 selectable: !Theme.touch;
@@ -244,10 +296,48 @@ export component MessageRow inherits Rectangle {
                     Store.open-link(url);
                 }
             }
-            if !root.data.deleted && root.data.edited: Text {
-                text: "(edited)";
-                color: Theme.text-muted;
-                font-size: Theme.font-size-caption;
+            if !root.data.deleted && root.data.body-emojis.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: root.data.emoji-only ? 6px : 4px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                for em in root.data.body-emojis: Rectangle {
+                    // Scale 64x64 server emojis to fit the chat context:
+                    // jumbo when emoji-only (48-56px), compact inline when mixed with text (24-28px).
+                    width: root.data.emoji-only
+                        ? (root.data.body-emojis.length <= 2 ? (Theme.touch ? 56px : 48px) : (Theme.touch ? 44px : 36px))
+                        : (Theme.touch ? 28px : 24px);
+                    height: self.width;
+                    Image {
+                        source: em.picture;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+                    TipArea {
+                        tip: em.key;
+                    }
+                }
+            }
+            if !root.data.deleted && root.data.edited: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: edited-lbl.preferred-width + 4px;
+                    height: edited-lbl.preferred-height + 2px;
+                    edited-lbl := Text {
+                        text: "(edited)";
+                        color: edited-ta.has-hover ? Theme.text-accent : Theme.text-muted;
+                        font-size: Theme.font-size-caption;
+                        vertical-alignment: center;
+                    }
+                    edited-ta := TipArea {
+                        tip: "View edit history";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Store.open-edit-history(root.index);
+                        }
+                    }
+                }
             }
             if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
                 alignment: start;
@@ -413,12 +503,115 @@ export component MessageRow inherits Rectangle {
                     index: root.index;
                 }
             }
+            if !root.data.deleted && root.data.extra-attachments.length > 0: VerticalLayout {
+                spacing: 4px;
+                for extra in root.data.extra-attachments: HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        height: Theme.touch ? 48px : 38px;
+                        min-width: 160px;
+                        preferred-width: 380px;
+                        border-width: 1px;
+                        border-radius: 3px;
+                        border-color: Theme.border-subtle;
+                        background: Theme.glass-card;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: extra.kind == 1 ? @image-url("icons/image.svg") : extra.kind == 2 ? @image-url("icons/video-file.svg") : extra.kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                                    width: 14px;
+                                    height: 14px;
+                                    colorize: Theme.text-accent;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: extra.name;
+                                    color: Theme.text;
+                                    font-size: Theme.font-size;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: extra.size + (extra.warning != "" ? " · " + extra.warning : "");
+                                    color: extra.warning != "" ? Theme.text-warn : Theme.text-muted;
+                                    font-size: 10px;
+                                    overflow: elide;
+                                }
+                            }
+                            if extra.kind == 1 || extra.kind == 2 || extra.kind == 3: VerticalLayout {
+                                alignment: center;
+                                AeroButton {
+                                    compact: true;
+                                    text: extra.kind == 1 ? "Open" : "Play";
+                                    clicked => { Store.open-media(extra.media-id, extra.kind); }
+                                }
+                            }
+                            if (extra.kind == 2 || extra.kind == 3) && Store.can-watch-together: VerticalLayout {
+                                alignment: center;
+                                AeroButton {
+                                    compact: true;
+                                    text: "Party";
+                                    tip: "Watch together in your voice channel";
+                                    clicked => { Store.watch-media(extra.media-id); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                AeroButton {
+                                    compact: true;
+                                    icon: @image-url("icons/download.svg");
+                                    tip: "Save to Downloads";
+                                    clicked => { Store.save-media(extra.media-id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.data.deleted && root.data.reactions.length > 0: EmojiStrip {
+                items: root.data.reactions;
+                message-id: root.data.id;
+            }
+            if !root.data.deleted && Store.reaction-target == root.data.id: EmojiStrip {
+                items: Store.emoji-choices;
+                message-id: root.data.id;
+                picker: true;
+            }
             // Touch: inline action bar below the tapped message so it never overlaps author/timestamp.
-            if Theme.touch && root.touch-selected && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+            if Theme.touch && root.touch-selected && !root.data.deleted: HorizontalLayout {
                 padding-top: 4px;
                 padding-bottom: 2px;
                 spacing: 6px;
                 alignment: start;
+                AeroButton {
+                    compact: true;
+                    text: "Reply";
+                    clicked => { Store.touch-row = ""; Store.reply(root.index); Store.composer-focus += 1; }
+                }
+                AeroButton {
+                    compact: true;
+                    text: root.data.pinned ? "Unpin" : "Pin";
+                    clicked => { Store.touch-row = ""; Store.toggle-pin(root.index); }
+                }
+                if !root.data.own: AeroButton {
+                    compact: true;
+                    text: "@";
+                    tip: "Mention " + root.data.nickname;
+                    clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.nickname); }
+                }
+                AeroButton {
+                    compact: true;
+                    text: "+☺";
+                    tip: "React to this message";
+                    active: Store.reaction-target == root.data.id;
+                    clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
+                }
                 if root.data.body != "": AeroButton {
                     compact: true;
                     text: "Copy";
@@ -430,7 +623,7 @@ export component MessageRow inherits Rectangle {
                 if root.data.own: AeroButton {
                     compact: true;
                     icon: @image-url("icons/edit.svg");
-                    text: "Edit";
+                    tip: "Edit";
                     clicked => {
                         Store.touch-row = "";
                         Store.start-edit(root.index);
@@ -439,7 +632,7 @@ export component MessageRow inherits Rectangle {
                 if root.data.own: AeroButton {
                     compact: true;
                     icon: @image-url("icons/trash.svg");
-                    text: "Delete";
+                    tip: "Delete";
                     danger: true;
                     clicked => {
                         Store.touch-row = "";
@@ -448,12 +641,35 @@ export component MessageRow inherits Rectangle {
                 }
             }
         }
-        if !Theme.touch && ta.has-hover && !root.data.deleted && (root.data.own || root.data.body != ""): HorizontalLayout {
+        if !Theme.touch && ta.has-hover && !root.data.deleted: HorizontalLayout {
             x: parent.width - self.preferred-width - 8px;
             y: 2px;
             width: self.preferred-width;
             height: 20px;
             spacing: 2px;
+            AeroButton {
+                compact: true;
+                text: "Reply";
+                clicked => { Store.touch-row = ""; Store.reply(root.index); Store.composer-focus += 1; }
+            }
+            AeroButton {
+                compact: true;
+                text: root.data.pinned ? "Unpin" : "Pin";
+                clicked => { Store.touch-row = ""; Store.toggle-pin(root.index); }
+            }
+            if !root.data.own: AeroButton {
+                compact: true;
+                text: "@";
+                tip: "Mention " + root.data.nickname;
+                clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.nickname); }
+            }
+            AeroButton {
+                compact: true;
+                text: "+☺";
+                tip: "React to this message";
+                active: Store.reaction-target == root.data.id;
+                clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
+            }
             if root.data.body != "": AeroButton {
                 compact: true;
                 text: "Copy";

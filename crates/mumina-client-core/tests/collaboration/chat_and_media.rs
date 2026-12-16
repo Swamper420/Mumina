@@ -93,6 +93,39 @@ async fn server_generates_jpeg_for_an_uploaded_video() {
             .bytes,
         video
     );
+
+    // Server-side video emoji creation: convert an uploaded video (6 frames @ 10 fps) and delete the original.
+    let mut anim = b"YUV4MPEG2 W160 H90 F10:1 Ip A1:1 C420jpeg\n".to_vec();
+    for f in 0u8..6 {
+        anim.extend_from_slice(b"FRAME\n");
+        anim.extend(std::iter::repeat_n(80u8.wrapping_add(f * 20), 160 * 90));
+        anim.extend(std::iter::repeat_n(128, 160 * 90 / 2));
+    }
+    let mut events = client.subscribe_events();
+    let vid_att = client
+        .upload_media_bytes(1, "spin.y4m".into(), "video/x-yuv4mpeg".into(), anim)
+        .await
+        .expect("upload video emoji source");
+    client
+        .create_video_emoji("spin".into(), vid_att.media_id.clone())
+        .await
+        .expect("create video emoji");
+    let emoji = next_event_matching(&mut events, |ev| match ev {
+        ControllerEvent::Social(mumina_protocol::SocialEvent::Emoji(e)) if e.name == "spin" => {
+            Some(e)
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(emoji.frame_delay_ms, 100);
+    assert!(emoji.frames.len() >= 2 && emoji.frames.len() <= mumina_protocol::MAX_EMOJI_FRAMES);
+    assert!(
+        client
+            .download_media_bytes(&vid_att.media_id)
+            .await
+            .is_err(),
+        "original uploaded video must be deleted after video emoji conversion"
+    );
     assert!(
         client
             .download_video_thumbnail("missing")
@@ -284,11 +317,15 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
         .expect("send media message");
 
     let media_msg_b: ChatMessageView = next_event_matching(&mut rx_b, |ev| match ev {
-        ControllerEvent::ChatMessage(m) if m.attachment.is_some() => Some(m),
+        ControllerEvent::ChatMessage(m) if !m.attachments.is_empty() => Some(m),
         _ => None,
     })
     .await;
-    let att = media_msg_b.attachment.expect("attachment present");
+    let att = media_msg_b
+        .attachments
+        .into_iter()
+        .next()
+        .expect("attachment present");
     assert_eq!(att.media_id, uploaded_meta.media_id);
 
     let downloaded = bob
@@ -384,6 +421,189 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
         .await
         .unwrap();
     assert_eq!(hits.messages, page2.messages);
+    use mumina_protocol::{ChatPost, SocialEvent};
+    let old_id = bob.snapshot().await.session_id;
+    bob.edit_settings(|s| s.nickname = "Bobby".into())
+        .await
+        .unwrap();
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::StateChanged(s)
+            if s.peers
+                .iter()
+                .any(|p| Some(p.session_id) == old_id && p.nickname == "Bobby") =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let post = ChatPost {
+        client_id: mumina_client_core::new_message_id(),
+        channel_id: 1,
+        body: "@Alice thanks".into(),
+        attachment_ids: vec![],
+        reply_to: Some(msg_a.id),
+        mentions: vec![],
+    };
+    let snap = bob.snapshot().await;
+    let receipt = bob
+        .send_post_to(
+            snap.server_fingerprint.unwrap(),
+            &snap.identity_fingerprint,
+            post.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bob.send_post(post.clone()).await.unwrap(), receipt);
+    assert!(
+        bob.send_post(ChatPost {
+            client_id: mumina_client_core::new_message_id(),
+            reply_to: Some(-1),
+            ..post.clone()
+        })
+        .await
+        .is_err()
+    );
+    let reply = next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::ChatMessage(m) if m.reply.is_some() => Some(m),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        reply.reply.as_ref().unwrap().excerpt.as_deref(),
+        Some("hello edited chat")
+    );
+    assert_eq!(reply.id, receipt);
+    assert!(reply.mentioned);
+    assert_eq!(reply.sender_nickname, "Bobby");
+    alice
+        .edit_settings(|s| s.nickname = "Ally".into())
+        .await
+        .unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&[134; 64]);
+    bob.set_server_emoji("wave".into(), 0, vec![png.clone()])
+        .await
+        .unwrap();
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Emoji(e))
+            if e.name == "wave" && e.frame_delay_ms == 0 && e.frames == vec![png.clone()] =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    // Animated video emoji (50 frames @ 100ms = 5s)
+    let anim_frames = vec![png.clone(); 5];
+    bob.set_server_emoji("dance".into(), 100, anim_frames.clone())
+        .await
+        .unwrap();
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Emoji(e))
+            if e.name == "dance" && e.frame_delay_ms == 100 && e.frames == anim_frames =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    // Typing indicator broadcast (start & stop)
+    bob.set_typing(1, true).await.unwrap();
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Typing {
+            channel_id: 1,
+            typing: true,
+            ref nickname,
+            ..
+        }) if nickname == "Bobby" => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.set_typing(1, false).await.unwrap();
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Typing {
+            channel_id: 1,
+            typing: false,
+            ..
+        }) => Some(()),
+        _ => None,
+    })
+    .await;
+    // Edit history for msg_a (edited from "hello encrypted chat" to "hello edited chat")
+    let edits = bob.fetch_edit_history(msg_a.id).await.unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].body, "hello encrypted chat");
+    alice
+        .set_reaction(1, reply.id, ":wave:".into(), true)
+        .await
+        .unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Reactions {
+            message_id,
+            reactions,
+            ..
+        }) if message_id == reply.id && reactions[0].users.len() == 1 => Some(()),
+        _ => None,
+    })
+    .await;
+    alice
+        .set_reaction(1, reply.id, ":wave:".into(), true)
+        .await
+        .unwrap();
+    alice.set_chat_pin(1, reply.id, true).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::PinChanged {
+            message_id,
+            pinned: true,
+            ..
+        } if message_id == reply.id => Some(()),
+        _ => None,
+    })
+    .await;
+    let avatar = vec![42; mumina_protocol::AVATAR_BYTES];
+    bob.set_avatar(avatar.clone()).await.unwrap();
+
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::AvatarChanged { rgba, .. } if rgba == avatar => Some(()),
+        _ => None,
+    })
+    .await;
+    // Multi-attachment post (2 files in one message, sent by Bob so Alice still has unreads on reconnect)
+    let att2 = bob
+        .upload_media_bytes(1, "second.txt".into(), "text/plain".into(), b"two".to_vec())
+        .await
+        .expect("upload second attachment");
+    let multi_id = bob
+        .send_post(ChatPost {
+            client_id: mumina_client_core::new_message_id(),
+            channel_id: 1,
+            body: "two files".into(),
+            attachment_ids: vec![uploaded_meta.media_id.clone(), att2.media_id.clone()],
+            reply_to: None,
+            mentions: vec![],
+        })
+        .await
+        .expect("send multi-attachment post");
+    let multi_msg = next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::ChatMessage(m) if m.id == multi_id => Some(m),
+        _ => None,
+    })
+    .await;
+    assert_eq!(multi_msg.attachments.len(), 2);
+
+    // Channel reorder
+    alice.reorder_channels(vec![2, 1]).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::StateChanged(s)
+            if s.channels.len() >= 2 && s.channels[0].id == 2 && s.channels[1].id == 1 =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+
     // 8. Server restart persistence check on same data_dir
     alice.disconnect().await;
     bob.disconnect().await;
@@ -397,6 +617,7 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     let (shutdown_tx2, shutdown_rx2) = watch::channel(false);
     let server_handle2 = tokio::spawn(async move { server2.run(shutdown_rx2).await });
 
+    let mut avatar_events = alice.subscribe_events();
     let reconnect = alice
         .connect(ConnectRequest {
             host: "127.0.0.1".to_string(),
@@ -415,12 +636,99 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
         .fetch_chat_history(1, None, 10)
         .await
         .expect("fetch persisted history");
-    assert_eq!(persisted.messages.len(), 3);
+    assert_eq!(persisted.messages.len(), 5);
+    assert!(persisted.messages[3].mentioned);
+    assert_eq!(persisted.messages[3].reactions[0].users.len(), 1);
+    assert_eq!(persisted.messages[4].attachments.len(), 2);
+    // Persisted channel order after restart
+    let snap_after = alice.snapshot().await;
+    assert_eq!(snap_after.channels[0].id, 2);
+    assert_eq!(snap_after.channels[1].id, 1);
+    // Server sends AvatarChanged, then EmojiCatalog, then ReadState on connect.
+    next_event_matching(&mut avatar_events, |ev| match ev {
+        ControllerEvent::AvatarChanged { rgba, .. } if rgba == avatar => Some(()),
+        _ => None,
+    })
+    .await;
+    let catalog = next_event_matching(&mut avatar_events, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::EmojiCatalog(list)) => Some(list),
+        _ => None,
+    })
+    .await;
+    assert!(catalog.iter().any(|e| e.name == "wave"));
+    assert!(catalog.iter().any(|e| e.name == "dance"));
+    next_event_matching(&mut avatar_events, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::ReadState(states))
+            if states
+                .iter()
+                .any(|s| s.channel_id == 1 && s.unread_count >= 1 && s.mention_count >= 1) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice
+        .fetch_emojis(vec!["wave".to_string()])
+        .await
+        .expect("fetch uncached emoji");
+    next_event_matching(&mut avatar_events, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::Emoji(e))
+            if e.name == "wave" && !e.frames.is_empty() =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice.mark_channel_read(1, multi_id).await.unwrap();
+    next_event_matching(&mut avatar_events, |ev| match ev {
+        ControllerEvent::Social(SocialEvent::ReadState(states))
+            if states
+                .iter()
+                .any(|s| s.channel_id == 1 && s.unread_count == 0 && s.mention_count == 0) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice
+        .set_reaction(1, reply.id, ":wave:".into(), false)
+        .await
+        .unwrap();
+    assert!(
+        alice.fetch_chat_history(1, None, 1).await.unwrap().messages[0]
+            .reactions
+            .is_empty()
+    );
+    let pins = alice
+        .query_chat_history(1, HistoryQuery::Pinned(None), 10)
+        .await
+        .unwrap();
+    assert_eq!(pins.messages.len(), 1);
+    assert!(pins.messages[0].pinned);
+    assert_eq!(pins.messages[0].reply, reply.reply);
+    alice.delete_chat_message(msg_a.id).await.unwrap();
+    let pins = alice
+        .query_chat_history(1, HistoryQuery::Pinned(None), 10)
+        .await
+        .unwrap();
+    assert_eq!(pins.messages[0].reply.as_ref().unwrap().excerpt, None);
+    alice.set_chat_pin(1, reply.id, false).await.unwrap();
+    assert!(
+        alice
+            .query_chat_history(1, HistoryQuery::Pinned(None), 10)
+            .await
+            .unwrap()
+            .messages
+            .is_empty()
+    );
     assert_eq!(persisted.messages[0].body, "hello edited chat");
     assert_eq!(persisted.messages[1].body, "here is the diagram");
     let persisted_att = persisted.messages[1]
-        .attachment
-        .as_ref()
+        .attachments
+        .first()
         .expect("persisted attachment");
     assert_eq!(persisted_att.media_id, uploaded_meta.media_id);
     assert!(persisted.messages[2].deleted_at_unix_ms.is_some());
@@ -435,6 +743,113 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     let _ = shutdown_tx2.send(true);
     let _ = server_handle2.await;
 
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn admin_moderation_mute_move_and_kick() {
+    let srv_dir = temp_dir("mod-srv");
+    let dir_a = temp_dir("mod-alice");
+    let dir_b = temp_dir("mod-bob");
+    let _ = std::fs::remove_dir_all(&srv_dir);
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+
+    let alice = ClientController::open_in_dir(&dir_a).expect("open alice");
+    let bob = ClientController::open_in_dir(&dir_b).expect("open bob");
+    let alice_fp = alice.snapshot().await.identity_fingerprint;
+
+    let password = "mod-password";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("hash password");
+    let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
+    let cert_fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+
+    let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    cfg.admin_pubkeys = vec![alice_fp];
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let port = server.local_addr().expect("addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let handle = tokio::spawn(server.run(shutdown_rx));
+
+    for client in [&alice, &bob] {
+        let res = client
+            .connect(ConnectRequest {
+                host: "127.0.0.1".into(),
+                port,
+                password: Some(password.into()),
+                expected_fingerprint: Some(cert_fp.clone()),
+                save_bookmark: false,
+                bookmark_label: None,
+                remember_password: false,
+            })
+            .await
+            .expect("connect");
+        assert!(matches!(res, ConnectResult::Connected { .. }));
+    }
+
+    let bob_sid = bob.snapshot().await.session_id.expect("bob sid");
+    let mut rx_a = alice.subscribe_events();
+    let mut rx_b = bob.subscribe_events();
+
+    // Non-admin (Bob) cannot server-mute Alice.
+    let alice_sid = alice.snapshot().await.session_id.expect("alice sid");
+    bob.server_mute_peer(alice_sid, true).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::ChatError { message } if message.contains("admin") => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // Admin (Alice) server-mutes Bob.
+    alice.server_mute_peer(bob_sid, true).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::StateChanged(s)
+            if s.peers
+                .iter()
+                .any(|p| p.session_id == bob_sid && p.server_muted) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    // Admin moves Bob into channel 2.
+    alice.move_peer(bob_sid, Some(2)).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::StateChanged(s) if s.current_channel_id == Some(2) => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // Admin kicks Bob; Bob receives kick notice and disconnects without auto-reconnecting.
+    alice
+        .kick_peer(bob_sid, Some("testing kick".into()))
+        .await
+        .unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::ChatError { message } if message.contains("testing kick") => Some(()),
+        _ => None,
+    })
+    .await;
+    next_event_matching(&mut rx_a, |ev| match ev {
+        ControllerEvent::StateChanged(s) if !s.peers.iter().any(|p| p.session_id == bob_sid) => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    alice.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    let _ = handle.await;
     let _ = std::fs::remove_dir_all(&srv_dir);
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);

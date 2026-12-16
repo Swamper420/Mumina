@@ -165,8 +165,9 @@ pub struct PanelPeer {
 pub async fn handle_bot_panel_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
-    peer: PanelPeer,
+    mut peer: PanelPeer,
     hub: BotPanelHub,
+    state: Arc<tokio::sync::RwLock<crate::state::ServerState>>,
 ) {
     let (tx, mut rx) = mpsc::channel::<BotPanelFrame>(STREAM_QUEUE);
     let stream = hub.register(peer.session_id, tx.clone());
@@ -181,6 +182,13 @@ pub async fn handle_bot_panel_stream(
     });
 
     while let Ok(Some(frame)) = read_cbor_frame::<BotPanelFrame>(&mut recv).await {
+        if matches!(frame, BotPanelFrame::Request { .. }) {
+            let guard = state.read().await;
+            let Some(session) = guard.sessions.get(&peer.session_id) else {
+                break;
+            };
+            peer.nickname.clone_from(&session.peer.nickname);
+        }
         on_frame(frame, stream, &peer, &hub, &tx).await;
     }
 
