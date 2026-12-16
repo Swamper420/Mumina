@@ -3,10 +3,7 @@
 
 use std::time::Duration;
 
-use mumina_protocol::{
-    EMOJI_SIDE, MAX_EMOJI_BYTES, MAX_EMOJI_DURATION_MS, MAX_EMOJI_FRAMES,
-    MAX_EMOJI_VIDEO_SOURCE_MS, PublicKeyBytes, ServerEmoji,
-};
+use mumina_protocol::{PublicKeyBytes, ServerEmoji};
 use rusqlite::OptionalExtension;
 
 use super::{ServerStore, is_valid_media_id};
@@ -151,6 +148,7 @@ impl ServerStore {
 }
 
 /// Split a concatenated MJPEG `image2pipe` stream into individual JPEG frames (`FFD8` .. `FFD9`).
+#[cfg(any(target_os = "linux", test))]
 fn split_mjpeg_frames(data: &[u8]) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     let mut i = 0;
@@ -188,6 +186,10 @@ async fn transcode_video_emoji(
     use std::io::{Seek, Write};
     use std::process::Stdio;
 
+    use mumina_protocol::{
+        EMOJI_SIDE, MAX_EMOJI_BYTES, MAX_EMOJI_DURATION_MS, MAX_EMOJI_FRAMES,
+        MAX_EMOJI_VIDEO_SOURCE_MS,
+    };
     use rustix::fs::{MemfdFlags, memfd_create};
     use tokio::io::AsyncReadExt;
     use tokio::process::Command;
