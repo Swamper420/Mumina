@@ -38,9 +38,8 @@ The server runs the `ffmpeg` executable from its `PATH`. On Debian or Ubuntu, in
 `sudo apt install ffmpeg`. Restart `mumina-server` after installation. The Docker image built
 from this repository already includes FFmpeg.
 
-Previews are generated when requested for supported video attachments up to 32 MiB, including
-videos uploaded before this feature. When a preview is unavailable, the attachment card still
-offers playback and download.
+Previews are generated when requested for supported video attachments up to 32 MiB. When a
+preview is unavailable, the attachment card still offers playback and download.
 
 ---
 
@@ -148,9 +147,8 @@ sudo systemctl enable --now mumina-update.timer
 - **Other layouts.** `--server-dir`, `--bot-dir`, `--server-units` and `--bot-units` (add them to
   `ExecStart=` in the service) point it at other paths and units.
 
-Bundles from before auto-updates (up to `v0.5.0`) and source builds have no `VERSION` file. They
-count as out of date and are replaced by the latest release on the first run. Docker deployments are not covered: pull a new
-image instead.
+Source builds have no `VERSION` file; they count as out of date and are replaced by the latest
+release on the first run. Docker deployments are not covered: pull a new image instead.
 
 ---
 
@@ -219,7 +217,7 @@ runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one i
   ```bash
   APPIMAGE_RUNTIME=/path/to/runtime-x86_64 \
     apps/desktop/packaging/linux/build-appimage.sh \
-    target/release/mumina-desktop <resources-dir> 0.5.0 dist
+    target/release/mumina-desktop <resources-dir> <version> dist
   ```
   `<resources-dir>` becomes `usr/lib/Mumina` inside the AppImage. The script ships `libopus`
   beside the binary and points its RPATH at it.
@@ -228,12 +226,10 @@ runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one i
   Requires MSVC Build Tools, CMake and [NSIS](https://nsis.sourceforge.io). Copy
   `target\release\mumina-desktop.exe` to `<staging>\Mumina.exe`, add the resources, then:
   ```powershell
-  makensis /DVERSION=0.5.0 /DVERSION_NUM=0.5.0 /DSRCDIR=<staging> `
-    /DOUTFILE=Mumina_0.5.0_x64-setup.exe apps\desktop\packaging\windows\installer.nsi
+  makensis /DVERSION=<version> /DVERSION_NUM=<version> /DSRCDIR=<staging> `
+    /DOUTFILE=Mumina_<version>_x64-setup.exe apps\desktop\packaging\windows\installer.nsi
   ```
-  The installer uses the same folder, shortcuts and uninstall entry as the earlier Tauri-based
-  builds, so it upgrades them in place. `/S /UPDATE` installs silently and restarts Mumina; this
-  is how the in-app updater runs it.
+  `/S /UPDATE` installs silently and restarts Mumina; this is how the in-app updater runs it.
 
 `.github/workflows/release.yml` does all of this on tags, signs the AppImage and installer, and
 publishes `latest.json` for the in-app updater (**Settings → General**).
@@ -296,8 +292,5 @@ linked**, and the build needs only its headers:
   needs the PipeWire command-line tools `pw-record`, `pw-dump` and `pw-link` (package
   `pipewire` on Arch, `pipewire-bin` on Debian/Ubuntu).
 
-> **Protocol v4 (screen-share sound):** upgrade `mumina-server` and all clients together.
-
-> **Protocol v2 (alpha.4):** the screen-sharing wire protocol changed. Upgrade `mumina-server` and
-> all clients together; a client and server with different protocol versions refuse to connect
-> with an "unsupported protocol version" error.
+> **Protocol upgrades:** when a release bumps the wire protocol version, upgrade `mumina-server`,
+> bots, and clients together; mismatched versions are rejected on connect.

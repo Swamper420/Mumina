@@ -49,11 +49,9 @@ A watch party plays one chat attachment at the same moment for everyone in a voi
 ### Limits
 
 - The party file is a normal encrypted attachment, so the server's `max_upload_bytes` (default
-  25 MiB) caps it. Raise it in `mumina-server.toml` to play full-length films.
-- Each client downloads and decrypts the whole file before playing. Expect a short
-  "Downloading & decrypting..." wait for large files.
-- Playback needs the native media player, which uses the FFmpeg that Mumina ships with the
-  desktop app.
+  5 GiB) caps it. Raise it in `mumina-server.toml` if needed.
+- Playback streams chunked encrypted media on demand (~16 MiB RAM) via the native FFmpeg player
+  bundled with the desktop and Android clients.
 
 ---
 
@@ -242,10 +240,9 @@ same YouTube video — even through different URL forms (`youtu.be/...`, `youtub
 
 ### Music player window (desktop)
 
-On servers that support bot panels (ADR 0012), the desktop shows the music bot in a
-**now-playing bar** above the voice controls in the sidebar. The bar has the cover, title,
-progress and previous / play-pause / next buttons. It follows the music bot in your voice
-channel, else the one in the chat channel you read, else any music bot.
+The desktop shows the music bot in a **now-playing bar** above the voice controls in the sidebar.
+The bar has the cover, title, progress and previous / play-pause / next buttons. It follows the
+music bot in your voice channel, else the one in the chat channel you read, else any music bot.
 
 Click the bar to open the **Music** window:
 

@@ -1,14 +1,14 @@
 {
   "AGENTS.md": {
-    "mtime": 1797427114.9961967,
-    "seen": 1797427134.1584775,
-    "ast_hash": "d1de041bdacb7a82e9f59490064ccd25",
+    "mtime": 1797503151.3836527,
+    "seen": 1797503166.8557637,
+    "ast_hash": "00440518de879b5d01b8420cb1c5c44d",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
-    "mtime": 1797422686.5243392,
-    "seen": 1797423183.1002238,
-    "ast_hash": "a98c55cdf7f2e3590560d21a0d67ffcf",
+    "mtime": 1797503151.3845494,
+    "seen": 1797503166.855766,
+    "ast_hash": "54e888824fe05243247bc9765dccc604",
     "semantic_hash": ""
   },
   "Cargo.toml": {
@@ -246,9 +246,9 @@
     "semantic_hash": "e72adc777196c815a44a8e66089cf7d0"
   },
   "docs/DEPLOYMENT.md": {
-    "mtime": 1797319081.7504761,
-    "seen": 1797319542.923611,
-    "ast_hash": "c8c4b646d655a3afcdcbbe5350cb2efb",
+    "mtime": 1797503159.6615508,
+    "seen": 1797503166.8557749,
+    "ast_hash": "0a6559c112c27cc8ef3b225e0c6a18e5",
     "semantic_hash": ""
   },
   "docs/release-notes/v0.1.0-alpha.1.md": {
@@ -576,9 +576,9 @@
     "semantic_hash": ""
   },
   "docs/BOTS.md": {
-    "mtime": 1797011349.8462436,
-    "seen": 1797290139.514753,
-    "ast_hash": "43ec565a83fd7105e64beb6d584000a0",
+    "mtime": 1797503143.2456074,
+    "seen": 1797503166.8557732,
+    "ast_hash": "1ec5853ca950a0c7d4bcef72b976ba49",
     "semantic_hash": ""
   },
   "docs/adr/0004-bots-and-watch-parties.md": {
@@ -2322,9 +2322,9 @@
     "semantic_hash": "0c23dd5cc9de398da95a2cb61a63992f"
   },
   "README.md": {
-    "mtime": 1797342630.5618098,
-    "seen": 1797344326.911364,
-    "ast_hash": "91dd0fa7adb511771f7218e6d11a0d78",
+    "mtime": 1797503592.9440472,
+    "seen": 1797503598.8538713,
+    "ast_hash": "10075be25145b4a8c36734a64317abd2",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.13.0.md": {
@@ -2655,6 +2655,36 @@
     "mtime": 1797426448.411641,
     "seen": 1797427134.1586602,
     "ast_hash": "f5f2b2e5bf01284b1fab23d186ef7345",
+    "semantic_hash": ""
+  },
+  ".github/dependabot.yml": {
+    "mtime": 1797502696.7821376,
+    "seen": 1797503015.0372746,
+    "ast_hash": "eb844dcf0ed02d6d5f57f35be091f17f",
+    "semantic_hash": ""
+  },
+  ".github/workflows/audit.yml": {
+    "mtime": 1797502696.7871377,
+    "seen": 1797503015.0372798,
+    "ast_hash": "ddd9ce7c56dd0a7b26fad6765c3b0525",
+    "semantic_hash": ""
+  },
+  "scripts/check_pinned_deps.py": {
+    "mtime": 1797502985.5941508,
+    "seen": 1797503015.0377088,
+    "ast_hash": "ba4e43ebfd5921018502c0036836ec19",
+    "semantic_hash": ""
+  },
+  "docs/images/desktop.png": {
+    "mtime": 1797503575.1181092,
+    "seen": 1797503598.8541167,
+    "ast_hash": "8b6eef07e5d15cb6e060f106593e0722",
+    "semantic_hash": ""
+  },
+  "docs/images/mobile.png": {
+    "mtime": 1797503575.501108,
+    "seen": 1797503598.8541188,
+    "ast_hash": "cfa69a57feeabc85bc28e5babe7d524b",
     "semantic_hash": ""
   }
 }

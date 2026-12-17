@@ -162,16 +162,16 @@ Protocol v7 requires matching clients, bots and servers. Keep the ServerHello fo
   - Clients receive a `Snapshot`, then `Updated`/`Removed`, each entry stamped with `age_ms` so the playback position can be extrapolated. They send `Request { bot_session_id, request_id, BotPanelRequest }`.
   - Music bots serve saved files through `SongFile` requests of at most 512 KiB. Panels carry an ordered list of stable queue entry IDs, a revision, the first 16 tracks and remaining time when known. The desktop reuses metadata by ID and requests missing `QueuePage` ranges of up to 200 tracks. Move, clear and batch removal validate the revision under the playlist lock.
   - The server (`bot_panels::BotPanelHub`) keeps the last panel per bot in memory and stays content-blind. It forwards requests to the bot as `Incoming` with the authenticated sender session and nickname, and returns `Reply` to that session only. A panel is dropped when its bot disconnects.
-- `0x10` **`VideoTrack`** (*screen sharing, protocol v2*): unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets.
+- `0x10` **`VideoTrack`** (unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets):
   - Codecs: `VideoCodec::H264` (one Annex-B access unit per frame, IDRs always carry SPS/PPS), or the fallbacks `Jpeg` and `JpegTiles`.
   - The server stays codec-blind and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once) through bounded per-watcher queues.
   - A watcher that drops a frame is gated until the next keyframe. Keyframe requests (`RequestScreenShareKeyframe`) are coalesced and rate-limited.
   - The server reports presenter uplink queueing (`VideoUplinkReport`) for delay-based adaptive bitrate.
   - A lagging viewer can ask for a fresh watcher stream (`ResyncScreenShare`). Replaced streams are reset with `VIDEO_STREAM_RESTART_CODE`.
   - Video streams run at QUIC priority -1, below chat and voice. See ADR 0002.
-  - **Share sound (protocol v4, ADR 0005):** a presenter may interleave `VideoCodec::Opus` frames (48 kHz stereo, 40 ms packets) with the pictures on the same track. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. The server forwards audio frames without keyframe gating, and a full watcher queue drops only the audio packet, never re-gating the picture.
+  - **Share sound (ADR 0005):** a presenter may interleave `VideoCodec::Opus` frames (48 kHz stereo, 40 ms packets) with the pictures on the same track. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. The server forwards audio frames without keyframe gating, and a full watcher queue drops only the audio packet, never re-gating the picture.
 
-### 4.4 Bots & Watch Parties (protocol v3, see `docs/adr/0004-bots-and-watch-parties.md`)
+### 4.4 Bots & Watch Parties (see `docs/adr/0004-bots-and-watch-parties.md`)
 - **Bots:**
   - `ClientAuth { is_bot }` marks automated clients. The server copies the flag into `PeerInfo.is_bot`, and every client renders a BOT badge.
   - Bots authenticate exactly like people (Ed25519 + server password) and count towards `max_users`.
@@ -191,12 +191,12 @@ Protocol v7 requires matching clients, bots and servers. Keep the ServerHello fo
   - A 200 ms task applies `plan_watch_party_sync`: it matches play/pause, and seeks when drift exceeds 400 ms, with a 2 s post-seek cooldown that a new revision bypasses.
   - Joined players report readiness and known duration. A stalled position for two seconds while playing signals buffering. The server checks known durations every 200 ms. Players can report the end of an unknown-length clip. Entry IDs prevent duplicate advances. Volume remains local and persists in `watch_party_volume_pct`.
 
-### 4.5 Draw & Guess (protocol v6, see `docs/adr/0007-draw-and-guess.md`)
+### 4.5 Draw & Guess (see `docs/adr/0007-draw-and-guess.md`)
 - **Messages:** one client → server variant `ControlMessage::DrawGame(DrawGameRequest)` (`Create`/`Join`/`Leave`, host-only `Configure`/`Start`/`ReturnToLobby`, drawer-only `ChooseWord`/`Draw { ops }`, `Guess`, `SubmitWords`/`RemoveWord`, `SkipTurn`) and one server → client variant `ControlMessage::DrawGameEvent(DrawGameEvent)` (`Listed`/`Closed` to everyone, personalised `State`, `Draw`, `Canvas` and `Chat` to players). `AuthOk.active_draw_games` lists open games. Refused requests come back as a `Chat` entry of kind `Error`.
 - **Server-authoritative game (`mumina-server::draw_game`):** at most one game per channel; any connected session may open or join one (no voice channel needed), a session plays in one game at a time. The pure `engine::DrawGame` state machine (time and seeded RNG injected) owns players, host, rounds and turn rotation, the secret word, choice/draw/reveal timers, letter hints (never more than half the word), guess matching (exact, whole-word containment, and private "close" hints by bounded edit distance) and scoring. Guessers earn 50 points plus up to 350 for time remaining and up to 100 for guess order. The drawer earns up to 100 for the fraction of guessers who solved it, plus 30% of the average guess score across all guessers. A 200 ms ticker advances timers and pushes the ten-second warning. Guessers never receive the word until the reveal; chat from the drawer and players who already guessed only reaches those insiders.
 - **Custom words:** each player may submit up to 200 words (validated, de-duplicated case/punctuation-insensitively). Word choices for a drawer come from other players' unused custom words first, then the selected saved list or else the built-in list (`draw_game/words.txt`); "custom words only" falls back to that source when none are left. Custom words can be submitted whether or not a list is selected. Submitters see only their own list; others see counts. In the lobby and after the game, `DrawGameState.saveable_words` gives each viewer the custom words that were already drawn plus their own (never another player's unused secret words, at most `MAX_SAVEABLE_WORDS`), which the desktop offers to save as a new word list.
 - **Saved word lists:** authenticated users can create lists with a name, language label and up to 1,000 prompts. Anyone can use a list. Only its creator or a server admin may read the editable contents, change them, or remove the list. Revisions guard against overwriting concurrent edits. The host can select a list ID in `DrawGameSettings`. At each match start, the engine snapshots the selected list and draws exclusively from it, cycling only after every prompt has been drawn. The original built-in and secret word behavior is available through the default word source. Prompts are Unicode-normalized for matching and hints treat grapheme clusters as single characters.
-- **Canvas model (`mumina-protocol::DrawCanvas`):** a fixed 1200×900 canvas; ops are `Stroke { color, points }`, `Extend { points }`, `Fill { x, y, color }`, `Paste { x, y, width, height, to_x, to_y, transparent, lasso, transform }` (copy a pixel rectangle; undoable; `lasso` narrows it to a polygon of at most 512 vertices, which count as points, and `transparent` leaves out its white background), `Clear`, `Undo`, `Redo`, with points as flat `[x, y, diameter]` triples in quarter pixels. The server and every client apply the same action/redo-stack rules (capped at 60 000 points per turn); `replay_ops()` rebuilds actions *and* redo stack for late joiners. Only the current drawer's ops are accepted; the server forwards accepted ops to the other players. All v6 players support masks and `PasteTransform`. Cut, quarter turns, horizontal reflection and nearest-neighbour scaling form a single undoable action. Polygon vertices form a closed stroke. On late join the rasterizer reconstructs history and renders the visible suffix after the last clear, retaining hidden operations for undo.
+- **Canvas model (`mumina-protocol::DrawCanvas`):** a fixed 1200×900 canvas; ops are `Stroke { color, points }`, `Extend { points }`, `Fill { x, y, color }`, `Paste { x, y, width, height, to_x, to_y, transparent, lasso, transform }` (copy a pixel rectangle; undoable; `lasso` narrows it to a polygon of at most 512 vertices, which count as points, and `transparent` leaves out its white background), `Clear`, `Undo`, `Redo`, with points as flat `[x, y, diameter]` triples in quarter pixels. The server and every client apply the same action/redo-stack rules (capped at 60 000 points per turn); `replay_ops()` rebuilds actions *and* redo stack for late joiners. Only the current drawer's ops are accepted; the server forwards accepted ops to the other players. Clients support masks and `PasteTransform`. Cut, quarter turns, horizontal reflection and nearest-neighbour scaling form a single undoable action. Polygon vertices form a closed stroke. On late join the rasterizer reconstructs history and renders the visible suffix after the last clear, retaining hidden operations for undo.
 - **Client (`mumina-client-core::draw_game`):** `LocalDrawGame` mirrors our game (state, canvas, last 200 chat lines) so a game window can rebuild from `draw_game_view()`. Every forwarded event carries a sequence number; the window drops events its view already holds and refetches on a gap (also signalled when the desktop event pump lags). The client controller plays local cues when drawing starts, at ten seconds remaining, and on reveal. The cues follow the existing sound setting and deafen state.
 
 ---
@@ -210,8 +210,8 @@ Protocol v7 requires matching clients, bots and servers. Keep the ServerHello fo
   - Optional `require_password_for_known_keys` (default `false` or `true`—configurable): once a pubkey has authenticated with the server password, the server records it in `known_peers` with last-seen nickname.
   - Admin privileges: list of trusted Ed25519 public key fingerprints in `admin_pubkeys` inside `mumina-server.toml`. Admins can create/edit/delete channels, kick/ban pubkeys, and server-mute users. When `admin_pubkeys` is empty (default small-group setup), any authenticated peer may create/edit/delete non-default channels.
 - **Auth Handshake (`Control` stream):**
-  1. Server → Client: `ServerHello { protocol_version, server_name, nonce: [u8; 32], max_upload_bytes, features }`.
-  2. Client → Server: `ClientAuth { pubkey: [u8; 32], nickname, password: Option<String>, signature, is_bot, features }` (`features` is a `#[serde(default)]` bit set of optional capabilities, currently `CLIENT_FEATURE_DRAW_PASTE`) where `signature = Ed25519::sign(privkey, b"mumina-auth-v1" || nonce || server_cert_sha256)`.
+  1. Server → Client: `ServerHello { protocol_version, server_name, nonce: [u8; 32], max_upload_bytes }`.
+  2. Client → Server: `ClientAuth { pubkey: [u8; 32], nickname, password: Option<String>, signature, is_bot }` where `signature = Ed25519::sign(privkey, b"mumina-auth-v1" || nonce || server_cert_sha256)`.
   3. Server verifies signature (prevents replay & binds to TLS cert), checks banlist, validates Argon2id password (via `spawn_blocking` to never block async runtime), checks user cap, and responds with `AuthOk { session_id, is_admin, channels, online_peers }` or `AuthErr`.
 
 ---
@@ -421,7 +421,7 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Firewall requirement: **Open 1 port: `7474/udp`.**
 - **Client (`apps/desktop`):**
   - Built with `cargo build --release -p mumina-desktop`, then packaged by `apps/desktop/packaging/` (see `docs/DEPLOYMENT.md` §7).
-  - Windows: NSIS `.exe` only (per-user install, no admin rights, `installer.nsi`). It upgrades earlier Tauri-based installs in place.
+  - Windows: NSIS `.exe` only (per-user install, no admin rights, `installer.nsi`).
   - Linux: `.AppImage` only (the single supported Linux client package, `build-appimage.sh`). Bundled resources live in `usr/lib/Mumina`, and `libopus` is shipped beside the binary.
   - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `android-aarch64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`. On Android it hands the verified APK to the system installer instead (the user confirms; Android checks the signing key).
 - **Android client (`apps/android`, see `docs/adr/0013-android-client.md`):**
@@ -430,36 +430,3 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - While connected a foreground service (`microphone|mediaPlayback`) with wake and Wi-Fi locks keeps voice running with the screen off. The touch layout is `Theme.touch` (one pane at a time below 720 px). Phones watch screen shares but cannot share their own screen yet.
   - The APK must always be signed with the same release key (kept outside Git); release CI publishes it only when that key is in its secrets.
 
----
-
-## 10. Codebase Intelligence: Graphify vs. Alternatives
-
-Mumina uses **Graphify** as its primary repository-wide knowledge graph, complemented by Rust compiler tooling:
-
-- **Why Graphify fits Mumina well:**
-  - Supports **Rust (`--cargo` crate dependency graph + Tree-sitter AST) + Markdown docs** in one unified graph (`graphify-out/graph.json`).
-  - Deterministic incremental updates (`graphify update .`) and Cargo crate-dependency extraction (`graphify extract . --code-only --cargo`) require **zero LLM calls**, and stay automatically fresh via git hooks (`graphify hook install`).
-  - Gives AI agents fast blast-radius queries (`graphify affected`), architecture hubs (`graphify god-nodes`), and cross-doc-to-code lookups (`graphify query`) while drastically lowering token burn across sessions.
-- **Where Graphify is NOT enough (and what covers the gap):**
-  - Tree-sitter AST parsing does not resolve Rust trait dispatch, proc-macros (`slint::include_modules!`, `#[derive(Serialize)]`), or borrow-checker/type constraints.
-  - Therefore, **`cargo check` / `cargo clippy` / `cargo test`** remain the mandatory source of truth for type/trait verification. (If an agent host supports MCP LSP servers like `serena` + `rust-analyzer`, it can optionally be used alongside Graphify for symbol-level refactoring, but is never required to work on this repo.)
-
----
-
-## 11. Vertical-Slice Shipping Roadmap
-
-Every milestone must end in a **working, testable build**—never accumulate half-built layers.
-
-1. **Milestone 0 — Repo & Toolchain Boot:** Cargo workspace crates compile, desktop window opens with Win7 Aero shell (zero animations; originally Tauri v2, now Slint), CI/local verify script passes, Graphify graph builds.
-2. **Milestone 1 — Headless Voice Loop:** `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, `mumina-audio` (Opus + `BypassDenoiser`), and `mumina-client-core` pass an automated two-client loopback voice test over QUIC with TOFU + Mumble-style auth.
-3. **Milestone 2 — Desktop Voice MVP:** Win7 Aero UI connects to `mumina-server`, displays channel tree & speaking indicators, supports real mic/speaker I/O, PTT (Windows + Linux), VAD, and Basic Settings. Usable for real calls!
-4. **Milestone 3 — Client-Side DPDFNet:** `DpdfNetDenoiser` (`fast-dpdfnet` / ONNX DPDFNet) integrated into `mumina-audio`, model manifest + download/load flow, loopback self-test, RTF < 0.4 benchmark verified.
-5. **Milestone 4 — Encrypted Persistent Chat & Media:** SQLite + `XChaCha20-Poly1305` message history and streaming encrypted media uploads/downloads, inline image previews, drag-and-drop/paste UI.
-6. **Milestone 5 — Exhaustive Advanced Settings, Telemetry & Packaging:** Full Advanced Mode controls, RTT/jitter/loss diagnostics, Linux/Windows release packaging, systemd deployment guide.
-7. **Milestone 6 — Screensharing** (upgraded in v0.1.0-alpha.4 to hardware H.264, multi-stream watching, DXGI capture and pull-based WebCodecs/WebGL playback; see `docs/adr/0002-hardware-h264-video.md`): Implemented over unidirectional `StreamKind::VideoTrack` (`0x10`) streams via `mumina-video` (Wayland portal/PipeWire, X11, Win32 GDI, and headless synthetic capture + pure-Rust 64×64 dirty-tile JPEG encoder), video-blind opt-in SFU forwarding in `mumina-server`, headless controller integration tests, and the zero-animation Win7 Aero viewer and source picker.
-8. **Post-roadmap — Bots & Watch Parties** (protocol v3, `docs/adr/0004-bots-and-watch-parties.md`, `docs/BOTS.md`): `mumina-bot` SDK + CLI (hear / speak / chat / host parties), server-side media-blind party clocks, monotonic-clock client sync with drift correction, floating watch-party window.
-9. **Post-roadmap — Screen-share sound** (protocol v4, `docs/adr/0005-screen-share-audio.md`): Opus share audio on the video track, Windows process loopback excluding Mumina, Linux per-app PipeWire capture, per-presenter viewer volume.
-10. **Post-roadmap — Draw & Guess** (protocol v5, `docs/adr/0007-draw-and-guess.md`): server-authoritative drawing/guessing game per channel with player-submitted custom words, deterministic shared canvas model, and a separate game window opened from chat.
-11. **Post-roadmap — Server & bot auto-updates** (`docs/adr/0008-server-and-bot-auto-updates.md`): signed `mumina-update` systemd timer for the Linux server and bot bundles with symlinked side-by-side releases, health-checked restarts and rollback; bots fetch a matching bundle as soon as the server's protocol is newer.
-12. **Post-roadmap — Native Slint desktop** (`docs/adr/0009-slint-desktop.md`): the Tauri v2 + React/WebView client is replaced by a native Slint client with the same features, Dark Aero look and zero animations. It packages itself (AppImage / NSIS) and updates itself without the Tauri toolchain.
-13. **Post-roadmap — Android client** (`docs/adr/0013-android-client.md`): the Slint client as an Android app (touch layout, background voice service, Back navigation, system file picker and installer), built without Gradle.
