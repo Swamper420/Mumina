@@ -119,7 +119,7 @@ impl ServerState {
             party_revision: 0,
             draw_games: HashMap::new(),
             next_session_id: 1,
-            max_users: max_users.max(1),
+            max_users,
             admin_pubkeys,
         }
     }
@@ -209,7 +209,7 @@ impl ServerState {
         conn: quinn::Connection,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Result<SessionRegistration, String> {
-        if self.sessions.len() >= usize::from(self.max_users) {
+        if self.max_users > 0 && self.sessions.len() >= usize::from(self.max_users) {
             return Err("server user limit reached".to_string());
         }
         let session_id = self

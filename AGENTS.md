@@ -1,6 +1,6 @@
 # AGENTS.md — Mumina Engineering & Shipping Guide
 
-This repository (**Mumina**) is an AI-agent-built, private, self-hosted VoIP and persistent messaging application for small trusted groups (**≤10 concurrent users**).
+This repository (**Mumina**) is an AI-agent-built, private, self-hosted VoIP and persistent messaging application for small trusted groups.
 
 Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system blueprint. This file defines the **rules, invariants, Graphify workflow, and verification gates** every agent must follow so the codebase stays maintainable and ships working software.
 
@@ -9,7 +9,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
 ## 1. Prime Directive & Scope Discipline
 
 1. **Ship vertical slices, not horizontal frameworks.** Never leave half-built layers; every change should build, pass tests, and work end-to-end.
-2. **Optimize for ≤10 users.** Reject enterprise bloat. Do NOT introduce:
+2. **Optimize for small groups.** Reject enterprise bloat. Do NOT introduce:
    - Microservices, Docker-only dependencies, Redis, Postgres, or external DB servers (SQLite only).
    - Account registration systems, OAuth/OIDC, email verification, or complex RBAC.
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).

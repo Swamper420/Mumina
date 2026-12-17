@@ -5,7 +5,7 @@
 <h1 align="center">Mumina</h1>
 
 <p align="center">
-  Self-hosted voice, screen sharing, and persistent chat for small groups (up to 10 people).<br/>
+  Self-hosted voice, screen sharing, and persistent chat for private groups.<br/>
   Single-port QUIC Linux server with native clients for Linux, Windows, and Android.
 </p>
 

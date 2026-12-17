@@ -1,13 +1,13 @@
 # Mumina Architecture
 
-Mumina is a private, self-hosted VoIP and persistent messaging application built for small trusted groups (target scale: **up to 10 concurrent users**, hard-capped conservatively in config). It prioritizes **low voice latency**, **effortless Linux self-hosting**, **lightweight native clients (Linux & Windows desktops, Android phones)**, **modern client-side neural noise cancellation (DPDFNet)**, and a **responsive Windows 7 Aero interface** with an exhaustive Advanced Settings mode.
+Mumina is a private, self-hosted VoIP and persistent messaging application built for small trusted groups. It prioritizes **low voice latency**, **effortless Linux self-hosting**, **lightweight native clients (Linux & Windows desktops, Android phones)**, **modern client-side neural noise cancellation (DPDFNet)**, and a **responsive Windows 7 Aero interface** with an exhaustive Advanced Settings mode.
 
 ---
 
 ## 1. Design Principles & Explicit Non-Goals
 
 ### Core Principles
-1. **Small-group simplicity beats enterprise scale.** Optimize for 1–10 users on a single modest Linux host (even a 1-vCPU VPS or home mini-PC). No microservices, no Redis, no external database server, no TURN/STUN/ICE WebRTC circus.
+1. **Small-group simplicity beats enterprise scale.** Optimize for small groups on a single modest Linux host (even a 1-vCPU VPS or home mini-PC). No microservices, no Redis, no external database server, no TURN/STUN/ICE WebRTC circus.
 2. **Lowest possible voice latency.** Client-side DPDFNet denoising + single Opus encode → QUIC Datagram → server packet forwarding (SFU) → client Opus decode + jitter buffer. Zero server-side audio transcoding.
 3. **Single-port self-hosting.** One UDP port (`7474/udp` default) carries TLS 1.3 encrypted control, chat, media, voice datagrams, and screen sharing via QUIC. Works directly on a raw IP using Trust-On-First-Use (TOFU) certificate pinning.
 4. **Thin UI, thick Rust core.** All audio DSP, networking, cryptography, hotkeys, and state live in testable headless Rust crates (`mumina-*`). The native Slint client (`apps/desktop`, also built into the Android app by `apps/android`) is a strictly thin presentation layer.

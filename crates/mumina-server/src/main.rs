@@ -101,7 +101,7 @@ mod tests {
         );
         let serialized = toml::to_string_pretty(&cfg).expect("serialize");
         let parsed: ServerConfig = toml::from_str(&serialized).expect("parse");
-        assert_eq!(parsed.max_users, 10);
+        assert_eq!(parsed.max_users, 0);
         assert_eq!(parsed.listen_addr.port(), DEFAULT_PORT);
     }
 }

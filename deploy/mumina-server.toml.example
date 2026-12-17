@@ -11,8 +11,8 @@ listen_addr = "0.0.0.0:7474"
 # Directory holding mumina.db (SQLite WAL), storage.key, TLS keys, and media/ blobs
 data_dir = "/var/lib/mumina"
 
-# Small-group hard cap (recommended <= 10)
-max_users = 10
+# Maximum concurrent users (0 = unlimited)
+max_users = 0
 
 # Per-upload attachment cap (5 GiB default)
 max_upload_bytes = 5368709120

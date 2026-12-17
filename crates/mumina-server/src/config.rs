@@ -36,6 +36,8 @@ pub struct ServerConfig {
     pub server_name: String,
     pub listen_addr: SocketAddr,
     pub data_dir: PathBuf,
+    /// Maximum concurrent users (`0` = unlimited).
+    #[serde(default)]
     pub max_users: u16,
     pub max_upload_bytes: u64,
     pub max_media_storage_bytes: u64,
@@ -65,7 +67,7 @@ impl ServerConfig {
             server_name: "Mumina Private Server".to_string(),
             listen_addr: SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT)),
             data_dir,
-            max_users: 10,
+            max_users: 0,
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
             max_media_storage_bytes: DEFAULT_MAX_MEDIA_STORAGE_BYTES,
             server_password_hash: password_hash,
