@@ -16,6 +16,7 @@ pub mod hotkeys;
 pub mod media_player;
 pub mod media_transfer;
 pub mod models;
+pub use controller::racing;
 pub mod session;
 pub mod settings;
 pub mod vad_calibration;

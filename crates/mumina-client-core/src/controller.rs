@@ -26,6 +26,7 @@ mod draw_game;
 mod files;
 mod media_playback;
 mod model_install;
+pub mod racing;
 mod screen_share;
 mod share_audio;
 mod watch_party;

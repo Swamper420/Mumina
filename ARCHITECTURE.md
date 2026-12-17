@@ -48,6 +48,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 ├── .graphifyignore                # Excludes build artifacts, model weights, media blobs
 ├── crates/
 │   ├── mumina-protocol/           # Pure wire types, binary/CBOR framing, protocol version constants (NO I/O)
+│   ├── mumina-racing/             # Pure arcade driving simulation and circuit geometry for client-core and server
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD, Argon2id
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
 │   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/GUI)
@@ -98,6 +99,8 @@ apps/desktop  (client-core, protocol, mumina-update's Verifier, Slint, mumina-de
 apps/android  (cdylib: only mumina-desktop + Slint's android-activity backend)
 
 apps/desktop/ui  (mumina-desktop-ui depends only on Slint and slint-build)
+
+mumina-server and mumina-client-core → mumina-racing → mumina-protocol
 
 mumina-update  (standalone: reqwest, minisign-verify, tar/flate2, semver — no Mumina crates)
 ```
@@ -162,6 +165,7 @@ Protocol v7 requires matching clients, bots and servers. Keep the ServerHello fo
   - Clients receive a `Snapshot`, then `Updated`/`Removed`, each entry stamped with `age_ms` so the playback position can be extrapolated. They send `Request { bot_session_id, request_id, BotPanelRequest }`.
   - Music bots serve saved files through `SongFile` requests of at most 512 KiB. Panels carry an ordered list of stable queue entry IDs, a revision, the first 16 tracks and remaining time when known. The desktop reuses metadata by ID and requests missing `QueuePage` ranges of up to 200 tracks. Move, clear and batch removal validate the revision under the playlist lock.
   - The server (`bot_panels::BotPanelHub`) keeps the last panel per bot in memory and stays content-blind. It forwards requests to the bot as `Incoming` with the authenticated sender session and nickname, and returns `Reply` to that session only. A panel is dropped when its bot disconnects.
+- `0x0B` **`Racing`** opens an optional bidirectional CBOR race stream after authentication (§4.6). Only clients joining a grid open this stream. Existing v7 handshakes and voice, chat and control frames are unchanged.
 - `0x10` **`VideoTrack`** (unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets):
   - Codecs: `VideoCodec::H264` (one Annex-B access unit per frame, IDRs always carry SPS/PPS), or the fallbacks `Jpeg` and `JpegTiles`.
   - The server stays codec-blind and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once) through bounded per-watcher queues.
@@ -198,6 +202,16 @@ Protocol v7 requires matching clients, bots and servers. Keep the ServerHello fo
 - **Saved word lists:** authenticated users can create lists with a name, language label and up to 1,000 prompts. Anyone can use a list. Only its creator or a server admin may read the editable contents, change them, or remove the list. Revisions guard against overwriting concurrent edits. The host can select a list ID in `DrawGameSettings`. At each match start, the engine snapshots the selected list and draws exclusively from it, cycling only after every prompt has been drawn. The original built-in and secret word behavior is available through the default word source. Prompts are Unicode-normalized for matching and hints treat grapheme clusters as single characters.
 - **Canvas model (`mumina-protocol::DrawCanvas`):** a fixed 1200×900 canvas; ops are `Stroke { color, points }`, `Extend { points }`, `Fill { x, y, color }`, `Paste { x, y, width, height, to_x, to_y, transparent, lasso, transform }` (copy a pixel rectangle; undoable; `lasso` narrows it to a polygon of at most 512 vertices, which count as points, and `transparent` leaves out its white background), `Clear`, `Undo`, `Redo`, with points as flat `[x, y, diameter]` triples in quarter pixels. The server and every client apply the same action/redo-stack rules (capped at 60 000 points per turn); `replay_ops()` rebuilds actions *and* redo stack for late joiners. Only the current drawer's ops are accepted; the server forwards accepted ops to the other players. Clients support masks and `PasteTransform`. Cut, quarter turns, horizontal reflection and nearest-neighbour scaling form a single undoable action. Polygon vertices form a closed stroke. On late join the rasterizer reconstructs history and renders the visible suffix after the last clear, retaining hidden operations for undo.
 - **Client (`mumina-client-core::draw_game`):** `LocalDrawGame` mirrors our game (state, canvas, last 200 chat lines) so a game window can rebuild from `draw_game_view()`. Every forwarded event carries a sequence number; the window drops events its view already holds and refetches on a gap (also signalled when the desktop event pump lags). The client controller plays local cues when drawing starts, at ten seconds remaining, and on reveal. The cues follow the existing sound setting and deafen state.
+
+---
+
+### 4.6 Desktop racing
+
+The desktop **Race** button opens a native Slint window. Its Rust renderer projects the height field into a shaded terrain image. Independent car sprites and checkpoint rings use the same projection. The client-core editor keeps up to 40 stroke snapshots for undo and saves named circuits under the local config directory in `tracks/`. Track names are hashed for filenames. Any player can save a local copy of the lobby track.
+
+- `mumina-racing` owns the pure 60 Hz simulation shared by offline practice and the server. It validates circuit size, surface indices, gates, lap count, pit presence and starting grid clearance before accepting a track. The 192 × 128 terrain packs height and surface into one byte per cell. Cars visit circular gates in sequence, then cross the finish line in the indicated direction. Two overlapping discs aligned with the car heading resolve contact with other cars, solid scenery and track boundaries. The renderer uses the same tire width. Finished cars leave collision handling so they cannot block the line. A slow pit entry reserves one free crew for two seconds and restores fuel and tires. Each bay can serve a different driver simultaneously. A car under service stays fixed and solid, and leaving its bay enables another stop.
+- `mumina-server::racing` maintains one in-memory grid per server. The first `Garage` request joins the authenticated session once, up to 16 drivers. Any driver in the lobby may change their paint or publish a complete `Circuit`. Only the first remaining driver can `Start` or return to `Lobby`. Closing the stream removes the driver and transfers hosting. The last track remains available until replaced or the server restarts.
+- During the countdown and race the server accepts four-bit `Input` changes and publishes authoritative `Update` snapshots at 30 Hz through a latest-value channel. The stream sends the circuit once before the first snapshot and on changes. Driving updates stay off control and audio paths. A server without the optional stream leaves offline practice available.
 
 ---
 

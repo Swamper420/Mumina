@@ -121,6 +121,10 @@ impl ClientSession {
         self.max_upload_bytes
     }
 
+    pub(crate) fn racing_connection(&self) -> &quinn::Connection {
+        &self.conn
+    }
+
     /// Open the bot panel stream (see `crate::bot_panel`).
     pub async fn open_bot_panels(&self) -> Result<crate::bot_panel::BotPanels, ClientError> {
         crate::bot_panel::BotPanels::open(&self.conn).await

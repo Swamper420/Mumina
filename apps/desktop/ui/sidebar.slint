@@ -273,6 +273,12 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
+                if !Theme.touch: AeroButton {
+                    icon: @image-url("icons/racing.svg");
+                    text: "Race";
+                    tip: "Open racing, practice or build a circuit";
+                    clicked => { Store.open-racing(); }
+                }
                 AeroButton {
                     icon: @image-url("icons/telemetry.svg");
                     active: Store.show-telemetry;

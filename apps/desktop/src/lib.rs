@@ -32,6 +32,7 @@ mod music;
 mod notify;
 mod pages;
 mod pixels;
+mod racing;
 mod settings_map;
 mod settings_ui;
 mod share;

@@ -6,6 +6,7 @@ pub mod bot_panels;
 pub mod config;
 pub mod draw_game;
 pub mod files;
+mod racing;
 pub mod server;
 pub mod state;
 pub mod store;

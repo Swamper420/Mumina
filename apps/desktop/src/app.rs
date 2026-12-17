@@ -45,6 +45,7 @@ pub struct App {
     pub draw: RefCell<Option<Rc<crate::draw::DrawUi>>>,
     pub files: RefCell<Option<Rc<crate::files::FilesUi>>>,
     pub music: crate::music::MusicUi,
+    pub racing: RefCell<Option<Rc<crate::racing::Game>>>,
 }
 
 impl App {
@@ -64,6 +65,7 @@ impl App {
             draw: RefCell::new(None),
             files: RefCell::new(None),
             music: crate::music::MusicUi::default(),
+            racing: RefCell::default(),
         })
     }
 
@@ -159,6 +161,7 @@ impl App {
         }
         crate::files::close(self);
         crate::music::close(self);
+        self.racing.borrow_mut().take();
     }
 }
 
@@ -179,6 +182,7 @@ pub fn install(app: &Rc<App>) {
     crate::media::install(app);
     crate::files::install(app);
     crate::music::install(app);
+    crate::racing::install(app);
     crate::updater::install(app);
     start_event_pump(app);
     app.refresh();
