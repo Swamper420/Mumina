@@ -122,7 +122,7 @@ for ABI in "${ABIS[@]}"; do
     fi
 
     build_opus "$ABI"
-    export LIBOPUS_LIB_DIR="$OUT/opus/$ABI/lib" LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1
+    export LIBOPUS_LIB_DIR="$OUT/opus/$ABI" LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1
 
     CARGO_ARGS=(-j "${CARGO_BUILD_JOBS:-2}" --target "$TRIPLE" -p mumina-android --locked)
     [ "$PROFILE" = release ] && CARGO_ARGS+=(--release)
