@@ -68,7 +68,7 @@ export component EmojiStrip inherits VerticalLayout {
     in property <string> message-id;
     in property <bool> picker;
     property <int> page;
-    property <length> step: root.picker ? (Theme.touch ? 40px : 32px) : (Theme.touch ? 60px : 52px);
+    property <length> step: root.picker ? (Theme.touch ? 52px : 44px) : (Theme.touch ? 76px : 66px);
     property <bool> paged: root.items.length * root.step > strip.width;
     property <int> capacity: max(1, floor((strip.width - (root.paged ? 72px : 0px)) / root.step));
     property <int> start: min(root.page, max(0, floor((root.items.length - 1) / root.capacity))) * root.capacity;
@@ -98,7 +98,7 @@ export component EmojiStrip inherits VerticalLayout {
         text: Store.custom-emoji.length == 0 ? "No server emoji yet — add some in Settings → Emoji." : "No matching emoji.";
     }
     strip := Rectangle {
-        height: root.items.length == 0 && root.picker ? 0px : (Theme.touch ? 36px : 28px);
+        height: root.items.length == 0 && root.picker ? 0px : (Theme.touch ? 46px : 38px);
         for item[i] in root.items: AeroButton {
             x: (i - root.start) * root.step;
             y: (parent.height - self.height) / 2;
@@ -119,7 +119,7 @@ export component EmojiStrip inherits VerticalLayout {
                 spacing: 3px;
                 if item.picture.width > 0: Image {
                     source: item.picture;
-                    width: Theme.touch ? 24px : 19px;
+                    width: Theme.touch ? 34px : 28px;
                     height: self.width;
                     image-fit: contain;
                     y: (parent.height - self.height) / 2;
@@ -133,7 +133,7 @@ export component EmojiStrip inherits VerticalLayout {
                 if item.count > 0: Text {
                     text: item.count;
                     color: item.mine ? Theme.text-accent : Theme.text;
-                    font-size: Theme.font-size-small;
+                    font-size: Theme.font-size;
                     vertical-alignment: center;
                 }
             }

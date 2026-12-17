@@ -134,6 +134,7 @@ impl ServerStore {
         interactions::migrate(&conn)?;
         library::migrate(&conn)?;
         draw_word_lists::migrate(&conn)?;
+        thumbnails::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;
         migrate_channel_positions(&conn)?;
         let uploads = blobs::UploadManager::new(&media_dir)?;

@@ -1,11 +1,14 @@
-//! On-demand JPEG thumbnails for stored video attachments.
+//! JPEG thumbnails for stored video attachments: generated once by FFmpeg, then kept
+//! AEAD-encrypted in `media_thumbnails` (bound to `media_id`) so restarts never regenerate them.
+//! Rows cascade away with their attachment.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
 use bytes::Bytes;
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
-use mumina_protocol::{MediaDownloadRequest, MediaThumbnailResponse};
+use mumina_protocol::{MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaThumbnailResponse};
+use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::Mutex;
 
 use super::ServerStore;
@@ -17,6 +20,15 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Holding the cache lock while filling it coalesces requests and limits FFmpeg to one job.
 pub(super) type ThumbnailCache = Mutex<VecDeque<(String, Option<Bytes>)>>;
+
+pub(super) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS media_thumbnails(
+             media_id TEXT PRIMARY KEY REFERENCES attachments(media_id) ON DELETE CASCADE,
+             nonce BLOB NOT NULL,
+             ciphertext BLOB NOT NULL);",
+    )
+}
 
 pub(crate) async fn handle_thumbnail_stream(
     mut send: quinn::SendStream,
@@ -63,11 +75,25 @@ impl ServerStore {
             return Ok(jpeg.clone());
         }
 
-        let jpeg = match generate(self, media_id.clone()).await {
-            Ok(jpeg) => jpeg,
-            Err(err) => {
-                tracing::debug!(error = %err, "could not generate video thumbnail");
-                None
+        let jpeg = match self.stored_thumbnail(media_id.clone()).await {
+            Ok(Some(jpeg)) => Some(jpeg),
+            stored => {
+                if let Err(err) = stored {
+                    tracing::warn!(error = %err, "stored video thumbnail unreadable; regenerating");
+                }
+                let jpeg = match generate(self, media_id.clone()).await {
+                    Ok(jpeg) => jpeg,
+                    Err(err) => {
+                        tracing::debug!(error = %err, "could not generate video thumbnail");
+                        None
+                    }
+                };
+                if let Some(jpeg) = &jpeg
+                    && let Err(err) = self.store_thumbnail(media_id.clone(), jpeg.clone()).await
+                {
+                    tracing::warn!(error = %err, "could not persist video thumbnail");
+                }
+                jpeg
             }
         };
         cache.push_back((media_id, jpeg.clone()));
@@ -75,6 +101,44 @@ impl ServerStore {
             cache.pop_front();
         }
         Ok(jpeg)
+    }
+
+    async fn stored_thumbnail(&self, media_id: String) -> Result<Option<Bytes>, ServerError> {
+        self.social_db(move |conn, key| {
+            let row: Option<(Vec<u8>, Vec<u8>)> = conn
+                .query_row(
+                    "SELECT nonce, ciphertext FROM media_thumbnails WHERE media_id = ?1",
+                    [&media_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((nonce, ciphertext)) = row else {
+                return Ok(None);
+            };
+            let nonce: [u8; 24] = nonce
+                .try_into()
+                .map_err(|_| ServerError::Store("invalid thumbnail nonce".into()))?;
+            let jpeg = key.decrypt_media_thumbnail(&media_id, &nonce, &ciphertext)?;
+            if jpeg.is_empty() || jpeg.len() > MAX_MEDIA_THUMBNAIL_BYTES {
+                return Ok(None);
+            }
+            Ok(Some(Bytes::from(jpeg)))
+        })
+        .await
+    }
+
+    async fn store_thumbnail(&self, media_id: String, jpeg: Bytes) -> Result<(), ServerError> {
+        self.social_db(move |conn, key| {
+            let (nonce, ciphertext) = key.encrypt_media_thumbnail(&media_id, &jpeg)?;
+            // The attachment may have been deleted while FFmpeg ran: then there is nothing to keep.
+            conn.execute(
+                "INSERT OR REPLACE INTO media_thumbnails (media_id, nonce, ciphertext)
+                 SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM attachments WHERE media_id = ?1)",
+                params![media_id, nonce, ciphertext],
+            )?;
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -84,7 +148,6 @@ async fn generate(store: &ServerStore, media_id: String) -> Result<Option<Bytes>
     use std::io::{Seek, Write};
     use std::process::Stdio;
 
-    use mumina_protocol::MAX_MEDIA_THUMBNAIL_BYTES;
     use rustix::fs::{MemfdFlags, memfd_create};
     use tokio::io::AsyncReadExt;
     use tokio::process::Command;
@@ -172,4 +235,88 @@ async fn generate(store: &ServerStore, media_id: String) -> Result<Option<Bytes>
 #[cfg(not(target_os = "linux"))]
 async fn generate(_store: &ServerStore, _media_id: String) -> Result<Option<Bytes>, ServerError> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mumina_crypto::MEDIA_CHUNK_PLAINTEXT_LEN;
+    use rusqlite::Connection;
+    use sha2::{Digest, Sha256};
+
+    async fn upload_video(store: &ServerStore) -> String {
+        let payload = b"not a real video, the thumbnail is stored directly".to_vec();
+        let sha: [u8; 32] = Sha256::digest(&payload).into();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let len = payload.len() as u64;
+        tokio::spawn(async move {
+            for chunk in payload.chunks(MEDIA_CHUNK_PLAINTEXT_LEN) {
+                let _ = tx.send(chunk.to_vec()).await;
+            }
+        });
+        store
+            .store_media_stream(
+                1,
+                [7; 32],
+                "clip.mp4".into(),
+                "video/mp4".into(),
+                len,
+                sha,
+                rx,
+            )
+            .await
+            .expect("store media")
+            .media_id
+    }
+
+    #[tokio::test]
+    async fn thumbnails_survive_restarts_encrypted_and_cascade_with_attachments() {
+        let dir = std::env::temp_dir().join(format!("mumina-thumbs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let jpeg = Bytes::from_static(b"\xff\xd8PLAINTEXT_THUMBNAIL_MARKER\xff\xd9");
+
+        let media_id = {
+            let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open");
+            let media_id = upload_video(&store).await;
+            store
+                .store_thumbnail(media_id.clone(), jpeg.clone())
+                .await
+                .expect("persist");
+            // Unknown attachments are not kept.
+            store
+                .store_thumbnail("missing".into(), jpeg.clone())
+                .await
+                .expect("ignored");
+            media_id
+        };
+
+        // A fresh server process serves the stored JPEG without running FFmpeg.
+        let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("reopen");
+        assert_eq!(
+            store.video_thumbnail(media_id.clone()).await.expect("read"),
+            Some(jpeg.clone())
+        );
+
+        let conn = Connection::open(dir.join("mumina.db")).expect("raw sqlite");
+        let rows: Vec<(String, Vec<u8>)> = conn
+            .prepare("SELECT media_id, ciphertext FROM media_thumbnails")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, media_id);
+        let marker = b"PLAINTEXT_THUMBNAIL_MARKER";
+        assert!(!rows[0].1.windows(marker.len()).any(|w| w == marker));
+
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute("DELETE FROM attachments WHERE media_id = ?1", [&media_id])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM media_thumbnails", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

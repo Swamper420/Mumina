@@ -427,17 +427,53 @@ pub fn decode_still_image_rgba(
     max_w: u16,
     max_h: u16,
 ) -> Result<(u32, u32, Vec<u8>), String> {
-    let cfg = MediaDecoderConfig {
+    let (decoder, info) =
+        MediaDecoder::open(bytes, &rgba_config(max_w, max_h)).map_err(|e| e.to_string())?;
+    if !info.has_video {
+        return Err("image has no decodable frame".into());
+    }
+    pick_preview_frame(decoder, 1)
+}
+
+/// Decode a preview picture of a local video file (the first frame that is not a black fade-in)
+/// without reading the whole file, fitted into `max_w`×`max_h`. Blocking: FFmpeg probes and
+/// decodes on the calling thread, so call it from `spawn_blocking`.
+pub fn decode_local_video_preview_rgba(
+    path: &Path,
+    max_w: u16,
+    max_h: u16,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    media_playback_status()?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let (decoder, info) = MediaDecoder::open_reader(file, size, &rgba_config(max_w, max_h))
+        .map_err(|e| e.to_string())?;
+    if !info.has_video {
+        return Err("file has no video stream".into());
+    }
+    pick_preview_frame(decoder, 30)
+}
+
+fn rgba_config(max_w: u16, max_h: u16) -> MediaDecoderConfig {
+    MediaDecoderConfig {
         max_width: max_w.max(16),
         max_height: max_h.max(16),
         format: DecodedPixelFormat::Rgba,
         audio_rate: None,
-    };
-    let (mut decoder, info) = MediaDecoder::open(bytes, &cfg).map_err(|e| e.to_string())?;
-    if !info.has_video {
-        return Err("image has no decodable frame".into());
     }
-    loop {
+}
+
+/// Mean RGB level a frame needs to count as "not black" for previews.
+const PREVIEW_MIN_LEVEL: u64 = 16;
+
+/// The first of up to `max_frames` decoded pictures that is not (nearly) black, else the first.
+fn pick_preview_frame(
+    mut decoder: MediaDecoder,
+    max_frames: usize,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut first: Option<(u32, u32, Vec<u8>)> = None;
+    let mut seen = 0;
+    while seen < max_frames {
         match decoder.next_item().map_err(|e| e.to_string())? {
             MediaItem::Video {
                 width,
@@ -445,23 +481,57 @@ pub fn decode_still_image_rgba(
                 data,
                 ..
             } => {
+                seen += 1;
                 let w = u32::from(width);
                 let h = u32::from(height);
                 let expected = (w as usize) * (h as usize) * 4;
                 if w == 0 || h == 0 || data.len() < expected {
-                    return Err("decoded image frame is empty".into());
+                    continue;
                 }
-                return Ok((w, h, data[..expected].to_vec()));
+                let frame = &data[..expected];
+                if seen == max_frames || frame_level(frame) >= PREVIEW_MIN_LEVEL {
+                    return Ok((w, h, frame.to_vec()));
+                }
+                if first.is_none() {
+                    first = Some((w, h, frame.to_vec()));
+                }
             }
             MediaItem::Audio { .. } => {}
-            MediaItem::End => return Err("image contained no video frame".into()),
+            MediaItem::End => break,
         }
     }
+    first.ok_or_else(|| "media contained no video frame".into())
+}
+
+/// Mean RGB level of an RGBA frame, sampling every 16th pixel.
+fn frame_level(rgba: &[u8]) -> u64 {
+    let (pixels, _) = rgba.as_chunks::<4>();
+    let (sum, count) = pixels
+        .iter()
+        .step_by(16)
+        .fold((0u64, 0u64), |(sum, n), px| {
+            (
+                sum + u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]),
+                n + 3,
+            )
+        });
+    sum.checked_div(count).unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_frame_level_tells_black_from_content() {
+        let black = vec![0u8; 64 * 4];
+        let dim: Vec<u8> = [8, 8, 8, 255].repeat(64);
+        let bright: Vec<u8> = [200, 120, 40, 255].repeat(64);
+        assert_eq!(frame_level(&black), 0);
+        assert!(frame_level(&dim) < PREVIEW_MIN_LEVEL);
+        assert_eq!(frame_level(&bright), 120);
+        assert_eq!(frame_level(&[]), 0);
+    }
 
     #[test]
     fn media_compatibility_flags_unsupported_images_and_av() {

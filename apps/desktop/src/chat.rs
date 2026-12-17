@@ -14,6 +14,7 @@ use crate::app::App;
 pub(crate) mod delivery;
 mod emoji;
 mod history;
+mod mentions;
 pub use emoji::social_event;
 mod social;
 pub use social::{avatar_changed, pin_changed};
@@ -60,6 +61,8 @@ pub struct ChatState {
     pub avatars: HashMap<String, slint::Image>,
     delivery: delivery::Delivery,
     emoji: emoji::Catalog,
+    /// Identities behind the `@name` suggestions shown, in order.
+    mention_choices: Vec<mumina_protocol::Mention>,
     reply_to: Option<i64>,
     pub selected: Option<u16>,
     logs: HashMap<u16, ChannelLog>,
@@ -127,6 +130,7 @@ impl ChatState {
         self.emoji.stop_timer();
         self.emoji = Default::default();
         self.delivery.tags.clear();
+        self.mention_choices.clear();
         self.avatars.clear();
         self.reply_to = None;
         self.selected = None;
@@ -151,6 +155,7 @@ pub fn install(app: &Rc<App>) {
     social::install(app);
     delivery::install(app);
     emoji::install(app);
+    mentions::install(app);
     let store = app.store();
     let a = Rc::clone(app);
     store.on_select_channel(move |id| {
@@ -209,6 +214,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot, was_connected: bool) {
             store.set_emoji_search("".into());
             store.set_reaction_search("".into());
             store.set_emoji_autocomplete(slint::ModelRc::default());
+            store.set_mention_autocomplete(slint::ModelRc::default());
             store.set_typing_text("".into());
             store.set_reaction_target("".into());
             store.set_reply_label("".into());
@@ -296,6 +302,9 @@ pub fn select_channel(app: &Rc<App>, id: u16) {
             app.store().set_emoji_picker_open(false);
             app.store()
                 .set_emoji_autocomplete(slint::ModelRc::default());
+            chat.mention_choices.clear();
+            app.store()
+                .set_mention_autocomplete(slint::ModelRc::default());
             chat.editing = None;
             chat.highlighted = None;
             chat.hits.clear();
@@ -586,7 +595,7 @@ fn send_message(app: &Rc<App>) {
         (
             st.chat.selected,
             st.chat.editing,
-            crate::attach::has_pending(&st),
+            crate::staged::has_pending(&st),
         )
     };
     let Some(channel) = channel else { return };
@@ -611,6 +620,7 @@ fn send_message(app: &Rc<App>) {
     if has_attachment {
         app.ctrl
             .play_cue_now(mumina_client_core::SoundCue::ChatImageSend);
+        mentions::clear(app);
         crate::attach::send_with_attachment(app, channel, body, msg);
         return;
     }
@@ -620,6 +630,7 @@ fn send_message(app: &Rc<App>) {
     app.st.borrow_mut().chat.unread_divider_after = None;
     store.set_emoji_picker_open(false);
     store.set_emoji_autocomplete(slint::ModelRc::default());
+    mentions::clear(app);
     store.set_composer(SharedString::new());
     delivery::submit(app, msg);
 }
@@ -662,11 +673,13 @@ fn cancel_edit(app: &Rc<App>) {
     let store = app.store();
     store.set_editing_index(-1);
     store.set_composer(SharedString::new());
+    mentions::clear(app);
 }
 
 /// Handle composer text changes: update `:emoji` autocomplete and send throttled typing state.
 pub(super) fn on_composer_edited(app: &Rc<App>, text: &str) {
     emoji::update_autocomplete(app, text);
+    mentions::update(app, text);
     let selected = app.st.borrow().chat.selected;
     let Some(channel) = selected else { return };
     if text.trim().is_empty() {

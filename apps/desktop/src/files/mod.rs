@@ -247,10 +247,7 @@ impl FilesUi {
                 .find(|c| c.is_default)
                 .or_else(|| snap.channels.first())
                 .map(|c| c.id);
-            let server = match &snap.connection {
-                mumina_client_core::ConnectionState::Connected { server, .. } => server.clone(),
-                _ => String::new(),
-            };
+            let server = crate::thumb_cache::server_key(snap);
             let changed =
                 l.connected != connected || l.session != snap.session_id || l.server != server;
             l.server = server;

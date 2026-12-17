@@ -60,6 +60,25 @@ export struct ExtraAttachment {
     warning: string,
 }
 
+/// A file staged in the composer, shown as a preview tile above the message box.
+export struct PendingAttachment {
+    name: string,
+    size: string,
+    // 1 image, 2 video, 3 audio, 4 other file
+    kind: int,
+    preview: image,
+    has-preview: bool,
+    // Over the server's upload limit or not playable (see `attachment-warning`).
+    warning: bool,
+}
+
+/// An `@name` completion offered while typing a mention.
+export struct MentionItem {
+    nickname: string,
+    avatar: image,
+    online: bool,
+}
+
 export struct ChatRow {
     reactions: [EmojiItem],
     body-emojis: [EmojiItem],
@@ -210,6 +229,7 @@ export global Store {
     in-out property <int> editing-index: -1;
     in property <string> attachment-name;
     in property <string> attachment-warning;
+    in property <[PendingAttachment]> pending-attachments;
     in property <bool> uploading;
     in property <string> upload-text;
     in property <bool> can-watch-together;
@@ -295,6 +315,7 @@ export global Store {
     callback attach-file();
     callback paste-attachment() -> bool;
     callback clear-attachment();
+    callback remove-attachment(int);
     in property <string> reply-label;
     in property <bool> showing-pins;
     in-out property <int> composer-focus;
@@ -310,6 +331,10 @@ export global Store {
     in property <[EmojiItem]> emoji-choices;
     in property <[EmojiItem]> emoji-search-results;
     in property <[EmojiItem]> emoji-autocomplete;
+    // `@name` completions for the mention being typed; `mention-index` is the highlighted one.
+    in-out property <[MentionItem]> mention-autocomplete;
+    in-out property <int> mention-index;
+    callback insert-mention(int);
     in-out property <bool> emoji-picker-open;
     in-out property <string> emoji-search;
     in-out property <string> reaction-search;

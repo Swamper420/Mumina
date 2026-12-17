@@ -7,6 +7,8 @@ import { Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
+import { ComposerAttachments } from "chat_attachments.slint";
+import { MentionAutocomplete } from "chat_mention.slint";
 
 export component ChatPane inherits Rectangle {
     // The mobile shell supplies the header and persistent voice controls.
@@ -555,7 +557,8 @@ export component ChatPane inherits Rectangle {
                     overflow: elide;
                 }
                 if Store.emoji-picker-open: ChatEmojiPicker { }
-                if !Store.emoji-picker-open && Store.emoji-autocomplete.length > 0: EmojiAutocompleteBar { }
+                if !Store.emoji-picker-open && Store.mention-autocomplete.length > 0: MentionAutocomplete { }
+                if !Store.emoji-picker-open && Store.mention-autocomplete.length == 0 && Store.emoji-autocomplete.length > 0: EmojiAutocompleteBar { }
                 if Store.pending-posts > 0 || Store.delivery-failed: HorizontalLayout {
                     spacing: 6px;
                     Text {
@@ -607,57 +610,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                 }
-                if Store.attachment-name != "" || Store.uploading: Rectangle {
-                    height: Theme.touch ? 34px : 24px;
-                    border-radius: 3px;
-                    border-width: 1px;
-                    border-color: Store.attachment-warning != "" ? Theme.text-warn : Theme.border-control;
-                    background: Theme.glass-card;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 2px;
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("icons/attach.svg");
-                                width: Theme.touch ? 14px : 12px;
-                                height: self.width;
-                                colorize: Theme.text-accent;
-                            }
-                        }
-                        Text {
-                            text: Store.uploading ? Store.upload-text : Store.attachment-name;
-                            color: Store.uploading ? Theme.text-accent : Theme.text;
-                            font-size: Theme.font-size-small;
-                            vertical-alignment: center;
-                            horizontal-stretch: Store.attachment-warning == "" ? 1 : 0;
-                            max-width: Store.attachment-warning == "" ? 9999px : 260px;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: Store.attachment-warning;
-                            color: Theme.text-warn;
-                            font-size: Theme.font-size-small;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            FlatIconButton {
-                                icon: @image-url("icons/close.svg");
-                                icon-size: Theme.touch ? 12px : 9px;
-                                width: Theme.touch ? 32px : 22px;
-                                enabled: !Store.uploading;
-                                tip: "Remove attachment";
-                                clicked => {
-                                    Store.clear-attachment();
-                                }
-                            }
-                        }
-                    }
-                }
+                if Store.pending-attachments.length > 0 || Store.uploading: ComposerAttachments { }
                 HorizontalLayout {
                     spacing: 4px;
                     AeroButton {
@@ -689,6 +642,25 @@ export component ChatPane inherits Rectangle {
                             Store.composer-edited(t);
                         }
                         key-pressed(e) => {
+                            if Store.mention-autocomplete.length > 0 {
+                                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                                    let n = Store.mention-autocomplete.length;
+                                    Store.mention-index = Math.mod(Store.mention-index + (e.text == Key.UpArrow ? n - 1 : 1), n);
+                                    return accept;
+                                }
+                                if e.text == Key.Tab || (e.text == Key.Return && !e.modifiers.shift) {
+                                    Store.insert-mention(Store.mention-index);
+                                    return accept;
+                                }
+                                if e.text == Key.Escape {
+                                    Store.mention-autocomplete = [];
+                                    return accept;
+                                }
+                            }
+                            if e.text == Key.Tab && Store.emoji-autocomplete.length > 0 && !Store.emoji-picker-open {
+                                Store.insert-emoji(Store.emoji-autocomplete[0].key);
+                                return accept;
+                            }
                             if e.text == Key.Return && !e.modifiers.shift {
                                 Store.send-message();
                                 return accept;

@@ -71,7 +71,7 @@ pub(super) fn install(app: &Rc<App>) {
     });
 }
 
-fn remember(app: &App, tag: Mention) {
+pub(super) fn remember(app: &App, tag: Mention) {
     let mut st = app.st.borrow_mut();
     let tags = &mut st.chat.delivery.tags;
     tags.retain(|m| m.nickname.to_lowercase() != tag.nickname.to_lowercase());

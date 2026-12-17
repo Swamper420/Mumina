@@ -76,22 +76,6 @@ pub fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Rgba, String
     Err(rust_err)
 }
 
-pub async fn download_video_thumb(
-    ctrl: &ClientController,
-    id: &str,
-    max_w: u32,
-    max_h: u32,
-) -> Result<Rgba, String> {
-    let jpeg = ctrl
-        .download_video_thumbnail(id)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "server did not provide a video thumbnail".to_string())?;
-    tokio::task::spawn_blocking(move || decode_image(&jpeg, max_w, max_h))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 /// Reassembles legacy `Jpeg` / `JpegTiles` screen-share frames into a full RGBA canvas.
 #[derive(Default)]
 pub struct JpegCompositor {

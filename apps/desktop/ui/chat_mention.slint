@@ -1,0 +1,64 @@
+// `@name` completions above the chat composer. Up/Down move the highlight, Tab or Enter
+// inserts it, Esc closes the list (keys handled by the composer in `chat.slint`).
+
+import { Theme } from "theme.slint";
+import { Led, TipArea } from "widgets.slint";
+import { Store } from "store.slint";
+
+export component MentionAutocomplete inherits Rectangle {
+    vertical-stretch: 0;
+    background: Theme.popup-bg;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    border-radius: 3px;
+    property <length> row-height: Theme.touch ? 36px : 26px;
+    height: Store.mention-autocomplete.length * root.row-height + 6px;
+    for item[i] in Store.mention-autocomplete: Rectangle {
+        x: 3px;
+        y: 3px + i * root.row-height;
+        width: parent.width - 6px;
+        height: root.row-height;
+        border-radius: 2px;
+        background: i == Store.mention-index ? Theme.btn-active : ta.has-hover ? Theme.row-hover : transparent;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 8px;
+            spacing: 8px;
+            Rectangle {
+                width: Theme.touch ? 26px : 20px;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: 2px;
+                background: Theme.glass-card;
+                clip: true;
+                if item.avatar.width > 0: Image {
+                    source: item.avatar;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                }
+                if item.avatar.width == 0: Text {
+                    text: "@";
+                    color: Theme.text-accent;
+                    font-size: Theme.font-size;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: item.nickname;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if item.online: Led { tone: Theme.led-online; }
+        }
+        ta := TipArea {
+            tip: item.online ? "Mention " + item.nickname + " (online)" : "Mention " + item.nickname;
+            mouse-cursor: pointer;
+            clicked => { Store.insert-mention(i); }
+        }
+    }
+}

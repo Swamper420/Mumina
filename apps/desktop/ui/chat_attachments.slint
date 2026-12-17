@@ -1,0 +1,151 @@
+// Preview strip above the chat composer: one tile per staged attachment (picture or first
+// video frame, else a file icon), the upload progress, and any size/compatibility warning.
+
+import { Theme } from "theme.slint";
+import { FlatIconButton, TipArea } from "widgets.slint";
+import { Store, PendingAttachment } from "store.slint";
+
+component AttachmentTile inherits Rectangle {
+    in property <PendingAttachment> item;
+    in property <int> index;
+    in property <length> picture-height;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: root.item.warning ? Theme.text-warn : Theme.border-control;
+    background: Theme.glass-card;
+    clip: true;
+    opacity: Store.uploading ? 0.6 : 1.0;
+
+    picture := Rectangle {
+        y: 0;
+        height: root.picture-height;
+        background: #00000060;
+        if root.item.has-preview: Image {
+            source: root.item.preview;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+        if !root.item.has-preview: Image {
+            source: root.item.kind == 1 ? @image-url("icons/image.svg")
+                : root.item.kind == 2 ? @image-url("icons/video-file.svg")
+                : root.item.kind == 3 ? @image-url("icons/music.svg")
+                : @image-url("icons/file.svg");
+            width: Theme.touch ? 30px : 26px;
+            height: self.width;
+            colorize: Theme.text-accent;
+        }
+        // Play badge marks videos and audio, previewed or not.
+        if root.item.kind == 2 && root.item.has-preview: Rectangle {
+            width: Theme.touch ? 30px : 24px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: #000000a0;
+            border-width: 1px;
+            border-color: #ffffff80;
+            Image {
+                source: @image-url("icons/play.svg");
+                width: parent.width * 0.5;
+                height: self.width;
+                colorize: white;
+            }
+        }
+        if root.item.warning: Image {
+            x: 4px;
+            y: 4px;
+            source: @image-url("icons/warn.svg");
+            width: Theme.touch ? 14px : 12px;
+            height: self.width;
+            colorize: Theme.text-warn;
+        }
+    }
+    Text {
+        x: 4px;
+        y: root.picture-height + 1px;
+        width: parent.width - 8px;
+        height: parent.height - root.picture-height - 1px;
+        text: root.item.name;
+        color: Theme.text;
+        font-size: Theme.font-size-caption;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TipArea {
+        tip: root.item.name + " (" + root.item.size + ")";
+    }
+    // Keep the close button readable over bright pictures.
+    Rectangle {
+        x: remove.x;
+        y: remove.y;
+        width: remove.width;
+        height: remove.height;
+        visible: remove.visible;
+        border-radius: 2px;
+        background: #00000070;
+    }
+    remove := FlatIconButton {
+        x: parent.width - self.width - 2px;
+        y: 2px;
+        width: Theme.touch ? 28px : 20px;
+        height: self.width;
+        icon: @image-url("icons/close.svg");
+        icon-size: Theme.touch ? 11px : 8px;
+        close-style: true;
+        enabled: !Store.uploading;
+        visible: !Store.uploading;
+        tip: "Remove " + root.item.name;
+        clicked => { Store.remove-attachment(root.index); }
+    }
+}
+
+export component ComposerAttachments inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: 4px;
+    property <length> tile-width: Theme.touch ? 112px : 96px;
+    property <length> picture-height: Theme.touch ? 76px : 64px;
+    property <length> caption-height: Theme.touch ? 20px : 17px;
+    property <length> gap: 6px;
+
+    if Store.pending-attachments.length > 0: strip := Rectangle {
+        height: root.picture-height + root.caption-height;
+        // Tiles shrink to fit narrow composers rather than overflow.
+        property <length> step: min(root.tile-width + root.gap, (self.width + root.gap) / max(1, Store.pending-attachments.length));
+        for item[i] in Store.pending-attachments: AttachmentTile {
+            x: i * strip.step;
+            y: 0;
+            width: strip.step - root.gap;
+            height: parent.height;
+            item: item;
+            index: i;
+            picture-height: root.picture-height;
+        }
+    }
+    if Store.uploading || Store.attachment-warning != "" || Store.pending-attachments.length > 1: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: Store.uploading ? Store.upload-text : Store.attachment-name;
+            color: Store.uploading ? Theme.text-accent : Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: Store.attachment-warning == "" ? 1 : 0;
+            max-width: Store.attachment-warning == "" ? 9999px : 220px;
+            overflow: elide;
+        }
+        if !Store.uploading && Store.attachment-warning != "": Text {
+            text: Store.attachment-warning;
+            color: Theme.text-warn;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if !Store.uploading && Store.pending-attachments.length > 1: FlatIconButton {
+            icon: @image-url("icons/trash.svg");
+            icon-size: Theme.touch ? 12px : 10px;
+            width: Theme.touch ? 32px : 22px;
+            height: Theme.touch ? 24px : 18px;
+            tip: "Remove all attachments";
+            clicked => { Store.clear-attachment(); }
+        }
+    }
+}

@@ -302,10 +302,10 @@ export component MessageRow inherits Rectangle {
                 padding-top: 2px;
                 padding-bottom: 2px;
                 for em in root.data.body-emojis: Rectangle {
-                    // Scale 64x64 server emojis to fit the chat context:
-                    // jumbo when emoji-only (48-56px), compact inline when mixed with text (24-28px).
+                    // Server emojis are 64x64: an emoji-only message shows them at full size (phones
+                    // shrink 5+ so a row still fits), mixed with text they stay inline (24-28px).
                     width: root.data.emoji-only
-                        ? (root.data.body-emojis.length <= 2 ? (Theme.touch ? 56px : 48px) : (Theme.touch ? 44px : 36px))
+                        ? (Theme.touch && root.data.body-emojis.length > 4 ? 48px : 64px)
                         : (Theme.touch ? 28px : 24px);
                     height: self.width;
                     Image {

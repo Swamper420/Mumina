@@ -21,7 +21,7 @@ const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct MediaUi {
-    pub pending: Vec<crate::attach::Pending>,
+    pub pending: Vec<crate::staged::Pending>,
     pub lightbox_media: Option<String>,
     pub share: crate::share::ShareChoices,
     player: Option<MediaPump>,

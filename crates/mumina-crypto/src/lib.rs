@@ -35,6 +35,7 @@ const MESSAGE_AAD_PREFIX: &[u8] = b"mumina-msg-v1";
 const MEDIA_AAD_PREFIX: &[u8] = b"mumina-media-v1";
 const DEK_AAD_PREFIX: &[u8] = b"mumina-dek-v1";
 const ATTACHMENT_META_AAD_PREFIX: &[u8] = b"mumina-attmeta-v1";
+const THUMBNAIL_AAD_PREFIX: &[u8] = b"mumina-thumb-v1";
 
 /// Plaintext chunk size (64 KiB) used for streaming encrypted media blobs.
 pub const MEDIA_CHUNK_PLAINTEXT_LEN: usize = 64 * 1024;
@@ -400,6 +401,27 @@ impl StorageKey {
         self.decrypt_with_aad(&aad, nonce_bytes, ciphertext)
     }
 
+    /// Encrypt a server-generated preview JPEG of an attachment, bound to its `media_id`.
+    pub fn encrypt_media_thumbnail(
+        &self,
+        media_id: &str,
+        jpeg: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        let aad = prefixed_media_id_aad(THUMBNAIL_AAD_PREFIX, media_id);
+        self.encrypt_with_aad(&aad, jpeg)
+    }
+
+    /// Decrypt and authenticate a stored preview JPEG bound to `media_id`.
+    pub fn decrypt_media_thumbnail(
+        &self,
+        media_id: &str,
+        nonce_bytes: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        let aad = prefixed_media_id_aad(THUMBNAIL_AAD_PREFIX, media_id);
+        self.decrypt_with_aad(&aad, nonce_bytes, ciphertext)
+    }
+
     /// Encrypt the prompts in a saved Draw & Guess list.
     pub fn encrypt_draw_words(
         &self,
@@ -747,6 +769,30 @@ mod tests {
         assert!(
             master
                 .decrypt_attachment_meta("media-999", &nonce, &ct)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn media_thumbnail_aead_round_trip_and_aad_binding() {
+        let master = StorageKey::generate();
+        let jpeg = b"\xff\xd8 not really a jpeg \xff\xd9";
+        let (nonce, ct) = master
+            .encrypt_media_thumbnail("media-123", jpeg)
+            .expect("encrypt thumbnail");
+        let pt = master
+            .decrypt_media_thumbnail("media-123", &nonce, &ct)
+            .expect("decrypt thumbnail");
+        assert_eq!(pt, jpeg);
+        assert!(
+            master
+                .decrypt_media_thumbnail("media-999", &nonce, &ct)
+                .is_err()
+        );
+        // A thumbnail ciphertext is not accepted as attachment metadata (domain separation).
+        assert!(
+            master
+                .decrypt_attachment_meta("media-123", &nonce, &ct)
                 .is_err()
         );
     }
