@@ -3442,7 +3442,7 @@ dependencies = [
 name = "mumina-bot"
 version = "7.0.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "hex",
  "mumina-audio",
@@ -3468,7 +3468,7 @@ dependencies = [
 name = "mumina-client-core"
 version = "7.0.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "directories",
  "hex",
@@ -3508,7 +3508,7 @@ name = "mumina-desktop"
 version = "7.0.1"
 dependencies = [
  "ab_glyph",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "chrono",
  "dbus",
@@ -3599,7 +3599,7 @@ dependencies = [
 name = "mumina-update"
 version = "7.0.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "flate2",
  "minisign-verify",
