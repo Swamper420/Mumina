@@ -12,10 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use audiopus::{
-    Application, Bitrate, Channels, SampleRate, Signal,
-    coder::{Decoder, Encoder},
-};
+use opus2::{Application, Bitrate, Channels, Decoder, Encoder, Signal};
 use serde::{Deserialize, Serialize};
 
 use crate::AudioError;
@@ -203,11 +200,11 @@ pub struct ShareAudioEncoder {
 
 impl ShareAudioEncoder {
     pub fn new() -> Result<Self, AudioError> {
-        let codec = |e: audiopus::Error| AudioError::Codec(e.to_string());
-        let mut inner = Encoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)
+        let codec = |e: opus2::Error| AudioError::Codec(e.to_string());
+        let mut inner = Encoder::new(SHARE_AUDIO_RATE_HZ, Channels::Stereo, Application::Audio)
             .map_err(codec)?;
         inner
-            .set_bitrate(Bitrate::BitsPerSecond(SHARE_AUDIO_BITRATE_KBPS * 1000))
+            .set_bitrate(Bitrate::Bits(SHARE_AUDIO_BITRATE_KBPS * 1000))
             .map_err(codec)?;
         inner.set_vbr(true).map_err(codec)?;
         inner.set_signal(Signal::Music).map_err(codec)?;
@@ -235,7 +232,7 @@ pub struct ShareAudioDecoder {
 
 impl ShareAudioDecoder {
     pub fn new() -> Result<Self, AudioError> {
-        let inner = Decoder::new(SampleRate::Hz48000, Channels::Stereo)
+        let inner = Decoder::new(SHARE_AUDIO_RATE_HZ, Channels::Stereo)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         Ok(Self { inner })
     }
@@ -251,7 +248,7 @@ impl ShareAudioDecoder {
         }
         let per_channel = self
             .inner
-            .decode_float(Some(packet), &mut out[..SHARE_AUDIO_MAX_DECODE_LEN], false)
+            .decode_float(packet, &mut out[..SHARE_AUDIO_MAX_DECODE_LEN], false)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         Ok(per_channel * SHARE_AUDIO_CHANNELS)
     }

@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-audiopus.workspace = true
+opus2.workspace = true
 bytes.workspace = true
 cpal.workspace = true
 hex.workspace = true

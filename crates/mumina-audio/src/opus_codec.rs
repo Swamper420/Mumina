@@ -1,12 +1,8 @@
 //! Opus encoder and decoder wrappers for 48 kHz voice (mono) and music (stereo).
 
-use audiopus::{
-    Application, Bitrate, Channels, SampleRate, Signal,
-    coder::{Decoder, Encoder, GenericCtl},
-    ffi,
-};
+use opus2::{Application, Bitrate, Channels, Decoder, Encoder, Signal};
 
-use crate::AudioError;
+use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
 /// Supported Opus frame durations at 48 kHz (per channel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,12 +77,12 @@ pub struct OpusEncoder {
 
 impl OpusEncoder {
     pub fn new(config: OpusConfig) -> Result<Self, AudioError> {
-        let mut inner = Encoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip)
+        let mut inner = Encoder::new(INTERNAL_SAMPLE_RATE_HZ, Channels::Mono, Application::Voip)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
 
         let bitrate_bps = i32::from(config.bitrate_kbps.clamp(16, 128)) * 1000;
         inner
-            .set_bitrate(Bitrate::BitsPerSecond(bitrate_bps))
+            .set_bitrate(Bitrate::Bits(bitrate_bps))
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
             .set_vbr(config.vbr)
@@ -95,13 +91,13 @@ impl OpusEncoder {
             .set_inband_fec(config.inband_fec)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
-            .set_packet_loss_perc(config.expected_packet_loss_pct.min(50))
+            .set_packet_loss_perc(i32::from(config.expected_packet_loss_pct.min(50)))
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
             .set_signal(Signal::Voice)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
-            .set_encoder_ctl_request(ffi::OPUS_SET_DTX_REQUEST, i32::from(config.dtx))
+            .set_dtx(config.dtx)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
 
         Ok(Self {
@@ -150,7 +146,7 @@ pub struct OpusDecoder {
 impl OpusDecoder {
     pub fn new(frame_samples: usize) -> Result<Self, AudioError> {
         OpusFrameDuration::from_samples(frame_samples)?;
-        let inner = Decoder::new(SampleRate::Hz48000, Channels::Mono)
+        let inner = Decoder::new(INTERNAL_SAMPLE_RATE_HZ, Channels::Mono)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         Ok(Self {
             inner,
@@ -181,7 +177,7 @@ impl OpusDecoder {
             return Ok(self.frame_samples);
         }
         self.inner
-            .decode_float(Some(packet), &mut out_pcm[..self.frame_samples], fec)
+            .decode_float(packet, &mut out_pcm[..self.frame_samples], fec)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -194,7 +190,7 @@ impl OpusDecoder {
             });
         }
         self.inner
-            .decode_float(None::<&[u8]>, &mut out_pcm[..self.frame_samples], false)
+            .decode_float(&[], &mut out_pcm[..self.frame_samples], false)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -215,7 +211,7 @@ impl OpusDecoder {
             });
         }
         self.inner
-            .decode_float(Some(packet), out_pcm, false)
+            .decode_float(packet, out_pcm, false)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -235,7 +231,7 @@ impl OpusDecoder {
             });
         }
         self.inner
-            .decode_float(None::<&[u8]>, &mut out_pcm[..samples], false)
+            .decode_float(&[], &mut out_pcm[..samples], false)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -288,12 +284,16 @@ pub struct StereoOpusEncoder {
 
 impl StereoOpusEncoder {
     pub fn new(config: OpusMusicConfig) -> Result<Self, AudioError> {
-        let mut inner = Encoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)
-            .map_err(|e| AudioError::Codec(e.to_string()))?;
+        let mut inner = Encoder::new(
+            INTERNAL_SAMPLE_RATE_HZ,
+            Channels::Stereo,
+            Application::Audio,
+        )
+        .map_err(|e| AudioError::Codec(e.to_string()))?;
 
         let bitrate_bps = i32::from(config.bitrate_kbps.clamp(32, 256)) * 1000;
         inner
-            .set_bitrate(Bitrate::BitsPerSecond(bitrate_bps))
+            .set_bitrate(Bitrate::Bits(bitrate_bps))
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
             .set_vbr(config.vbr)
@@ -302,13 +302,13 @@ impl StereoOpusEncoder {
             .set_inband_fec(config.inband_fec)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
-            .set_packet_loss_perc(config.expected_packet_loss_pct.min(50))
+            .set_packet_loss_perc(i32::from(config.expected_packet_loss_pct.min(50)))
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
             .set_signal(Signal::Music)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         inner
-            .set_encoder_ctl_request(ffi::OPUS_SET_DTX_REQUEST, i32::from(config.dtx))
+            .set_dtx(config.dtx)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
 
         Ok(Self {
@@ -371,7 +371,7 @@ pub struct StereoOpusDecoder {
 impl StereoOpusDecoder {
     pub fn new(frame_samples: usize) -> Result<Self, AudioError> {
         OpusFrameDuration::from_samples(frame_samples)?;
-        let inner = Decoder::new(SampleRate::Hz48000, Channels::Stereo)
+        let inner = Decoder::new(INTERNAL_SAMPLE_RATE_HZ, Channels::Stereo)
             .map_err(|e| AudioError::Codec(e.to_string()))?;
         Ok(Self {
             inner,
@@ -401,7 +401,7 @@ impl StereoOpusDecoder {
         }
         self.inner
             .decode_float(
-                Some(packet),
+                packet,
                 &mut out_pcm[..MAX_OPUS_STEREO_PACKET_SAMPLES],
                 false,
             )
@@ -428,7 +428,7 @@ impl StereoOpusDecoder {
             });
         }
         self.inner
-            .decode_float(None::<&[u8]>, &mut out_pcm[..needed], false)
+            .decode_float(&[], &mut out_pcm[..needed], false)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -447,9 +447,7 @@ pub fn opus_packet_samples(packet: &[u8]) -> Option<usize> {
     if packet.is_empty() {
         return None;
     }
-    // libopus reports errors as negative values; the `as usize` cast inside audiopus turns
-    // those into huge numbers, which the range check below rejects.
-    let n = audiopus::packet::nb_samples(packet, SampleRate::Hz48000).ok()?;
+    let n = opus2::packet::get_nb_samples(packet, INTERNAL_SAMPLE_RATE_HZ).ok()?;
     ((OPUS_MIN_FRAME_SAMPLES..=MAX_OPUS_PACKET_SAMPLES).contains(&n)
         && n.is_multiple_of(OPUS_MIN_FRAME_SAMPLES))
     .then_some(n)
@@ -461,10 +459,9 @@ pub fn opus_packet_channels(packet: &[u8]) -> Option<usize> {
     if packet.is_empty() {
         return None;
     }
-    match audiopus::packet::nb_channels(packet).ok()? {
+    match opus2::packet::get_nb_channels(packet).ok()? {
         Channels::Mono => Some(1),
         Channels::Stereo => Some(2),
-        Channels::Auto => None,
     }
 }
 

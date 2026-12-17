@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
-use chrono::Local;
 use directories::UserDirs;
 use fontique::{Collection, CollectionOptions, FontWeight, GenericFamily, QueryFont};
 use image::{ImageBuffer, Rgba, RgbaImage};
+use jiff::ZonedDateTime;
 
 use crate::draw_surface::{H, W};
 
@@ -306,7 +306,7 @@ pub fn save_round_png(canvas_rgba: &[u8], word: &str, drawer: &str) -> Result<Pa
     let dir = output_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let stamp = Local::now().format("%Y%m%d-%H%M%S");
+    let stamp = ZonedDateTime::now().strftime("%Y%m%d-%H%M%S");
     let stem = format!("draw-{}-{stamp}", slugify(word));
     let path = unique_path(&dir, &stem);
     img.save(&path)

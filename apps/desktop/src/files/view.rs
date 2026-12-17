@@ -137,7 +137,7 @@ enum Term {
     Size(char, u64),
     From(String),
     Ext(String),
-    Date(bool, chrono::NaiveDate),
+    Date(bool, jiff::civil::Date),
     Word(Vec<char>),
     Invalid,
 }
@@ -156,7 +156,8 @@ fn tokens(query: &str) -> Vec<Term> {
                 .strip_prefix("after:")
                 .or_else(|| t.strip_prefix("before:"))
             {
-                return chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                return date
+                    .parse::<jiff::civil::Date>()
                     .map_or(Term::Invalid, |d| Term::Date(t.starts_with("after:"), d));
             }
             if let Some(size) = t.strip_prefix("size:") {
@@ -192,8 +193,10 @@ fn matches_query(file: &SharedFileView, channel: &str, tokens: &[Term]) -> bool 
         },
         Term::From(name) => file.uploader_nickname.to_lowercase().contains(name),
         Term::Ext(ext) => extension(&file.filename) == *ext,
-        Term::Date(after, date) => chrono::DateTime::from_timestamp_millis(file.created_at_unix_ms)
-            .is_some_and(|t| (t.with_timezone(&chrono::Local).date_naive() >= *date) == *after),
+        Term::Date(after, date) => jiff::Timestamp::from_millisecond(file.created_at_unix_ms)
+            .is_ok_and(|t| {
+                (t.to_zoned_datetime(jiff::tz::TimeZone::system()).date() >= *date) == *after
+            }),
         Term::Word(word) => {
             let kind = kind_of(&file.mime_type, &file.filename);
             [
@@ -219,7 +222,7 @@ fn passes_base(
     (f.show_bots || !file.uploader_is_bot || file.own)
         && (!f.mine || file.own)
         && (!f.recent
-            || file.created_at_unix_ms >= chrono::Utc::now().timestamp_millis() - 604_800_000)
+            || file.created_at_unix_ms >= jiff::Timestamp::now().as_millisecond() - 604_800_000)
         && f.accessed
             .as_ref()
             .is_none_or(|ids| ids.contains(&file.media_id))

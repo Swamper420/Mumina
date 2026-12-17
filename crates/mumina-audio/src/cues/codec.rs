@@ -1,13 +1,12 @@
 //! Pure-Rust Ogg Opus (RFC 7845) and PCM WAV decoders for real audio cue files.
 //!
-//! Uses `mumina-audio`'s existing `audiopus` decoder and `StereoResampler` — zero new crate
+//! Uses `mumina-audio`'s existing `opus2` decoder and `StereoResampler` — zero new crate
 //! dependencies and zero C build changes. Decodes bundled `.opus` files (and optional user
 //! override `.opus` / `.wav` files) into 48 kHz interleaved stereo `f32` PCM (`[L, R, ...]`).
 
 use std::f32::consts::PI;
 
-use audiopus::coder::Decoder as OpusRawDecoder;
-use audiopus::{Channels, SampleRate};
+use opus2::{Channels, Decoder as OpusRawDecoder};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
 use crate::resampler::StereoResampler;
@@ -90,7 +89,7 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
         return Err("missing OpusTags comment header".to_string());
     }
 
-    let mut decoder = OpusRawDecoder::new(SampleRate::Hz48000, Channels::Stereo)
+    let mut decoder = OpusRawDecoder::new(INTERNAL_SAMPLE_RATE_HZ, Channels::Stereo)
         .map_err(|e| format!("create stereo Opus decoder: {e}"))?;
     let mut frame_buf = vec![0.0_f32; MAX_OPUS_FRAME_SAMPLES * 2];
     let mut out_stereo = Vec::<f32>::new();
@@ -101,7 +100,7 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
             continue;
         }
         let decoded_frames = decoder
-            .decode_float(Some(pkt.as_slice()), frame_buf.as_mut_slice(), false)
+            .decode_float(pkt.as_slice(), frame_buf.as_mut_slice(), false)
             .map_err(|e| format!("decode Opus packet: {e}"))?;
         out_stereo.extend_from_slice(&frame_buf[..decoded_frames * 2]);
         if let Some(g) = *granule {

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use chrono::TimeZone;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use mumina_client_core::{ChatMessageView, MediaCompatibility, check_media_compatibility};
 use slint::Model;
 
@@ -268,13 +268,14 @@ pub fn attachment_kind(mime: &str, byte_len: u64) -> i32 {
 pub use crate::ui_util::format_bytes;
 
 pub fn format_time(unix_ms: i64) -> String {
-    let Some(t) = chrono::Local.timestamp_millis_opt(unix_ms).single() else {
+    let Ok(ts) = Timestamp::from_millisecond(unix_ms) else {
         return String::new();
     };
-    if t.date_naive() == chrono::Local::now().date_naive() {
-        t.format("%H:%M:%S").to_string()
+    let t = ts.to_zoned_datetime(TimeZone::system());
+    if t.date() == ZonedDateTime::now().date() {
+        t.strftime("%H:%M:%S").to_string()
     } else {
-        t.format("%Y-%m-%d %H:%M").to_string()
+        t.strftime("%Y-%m-%d %H:%M").to_string()
     }
 }
 

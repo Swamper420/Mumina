@@ -63,7 +63,7 @@ WORK="$OUT/work"
 rm -rf "$WORK"
 mkdir -p "$WORK"/{apk/lib,classes,dex,res}
 
-# libopus (static) for audiopus_sys: its own build would find the host's libopus through
+# libopus (static) for libopus_sys: its own build would find the host's libopus through
 # pkg-config or cannot cross-compile, so build the pinned release with the NDK's CMake toolchain.
 OPUS_VERSION=1.5.2
 OPUS_SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
