@@ -81,7 +81,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 
 # CLI, paths & storage
 clap = { version = "4", features = ["derive"] }
-directories = "5"
+directories = "6"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Desktop UI (Slint)
