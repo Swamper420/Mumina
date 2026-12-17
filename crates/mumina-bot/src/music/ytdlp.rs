@@ -15,10 +15,11 @@ use tokio::process::Command;
 
 use crate::music::cache::make_canonical_key;
 use crate::music::thumb::find_downloaded_thumbnail;
+use crate::music::youtube_topic::fetch_topic_releases;
 use crate::music::ytdlp_channels::{
     ResolvedChannel, ResolvedChannelReleases, parse_channel_releases_json,
-    parse_channel_search_json, youtube_channel_featured_url, youtube_channel_playlists_url,
-    youtube_channel_releases_url, youtube_channel_search_url,
+    parse_channel_search_json, youtube_channel_playlists_url, youtube_channel_releases_url,
+    youtube_channel_search_url,
 };
 
 /// Result of downloading a track's audio (and optional thumbnail when `yt-dlp` provides one).
@@ -158,12 +159,16 @@ impl Default for YtDlpConfig {
 #[derive(Debug, Clone)]
 pub struct YtDlpResolver {
     config: YtDlpConfig,
+    /// Reads Topic channel home pages, whose album shelves `yt-dlp` cannot extract.
+    http: reqwest::Client,
 }
 
 impl YtDlpResolver {
     #[must_use]
     pub fn new(config: YtDlpConfig) -> Self {
-        Self { config }
+        mumina_client_core::install_tls_crypto_provider();
+        let http = reqwest::Client::builder().build().unwrap_or_default();
+        Self { config, http }
     }
 
     /// Verify `yt-dlp` is runnable and return its version string.
@@ -213,6 +218,33 @@ impl YtDlpResolver {
             return Err(format!("yt-dlp failed: {msg}"));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+/// Where [`YtDlpResolver::resolve_channel_releases`] looks for a channel's albums.
+enum ReleaseSource {
+    YtDlpTab(String),
+    TopicHomePage,
+}
+
+impl YtDlpResolver {
+    async fn ytdlp_channel_tab(
+        &self,
+        tab_url: String,
+        count: usize,
+    ) -> Result<ResolvedChannelReleases, String> {
+        let mut args = self.base_args();
+        args.extend([
+            "--flat-playlist".to_string(),
+            "--dump-single-json".to_string(),
+            "--skip-download".to_string(),
+            "--playlist-end".to_string(),
+            count.to_string(),
+            "--".to_string(),
+            tab_url,
+        ]);
+        let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
+        parse_channel_releases_json(&stdout)
     }
 }
 
@@ -314,35 +346,33 @@ impl MediaResolver for YtDlpResolver {
         max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
         Box::pin(async move {
-            let candidates = [
-                youtube_channel_releases_url(channel_url)?,
-                youtube_channel_playlists_url(channel_url)?,
-                youtube_channel_featured_url(channel_url)?,
-            ];
             let count = max_releases.clamp(1, 100);
             let mut empty_ok: Option<ResolvedChannelReleases> = None;
             let mut last_err: Option<String> = None;
-            for tab_url in candidates {
-                let mut args = self.base_args();
-                args.extend([
-                    "--flat-playlist".to_string(),
-                    "--dump-single-json".to_string(),
-                    "--skip-download".to_string(),
-                    "--playlist-end".to_string(),
-                    count.to_string(),
-                    "--".to_string(),
-                    tab_url,
-                ]);
-                match self.run_ytdlp(&args, self.config.probe_timeout).await {
-                    Ok(stdout) => match parse_channel_releases_json(&stdout) {
-                        Ok(parsed) if !parsed.releases.is_empty() => return Ok(parsed),
-                        Ok(parsed) => {
-                            if empty_ok.is_none() {
-                                empty_ok = Some(parsed);
-                            }
+            // Artist channels list albums on `/releases`. "Artist - Topic" channels have neither
+            // `/releases` nor `/playlists`; their albums sit in a home page shelf that `yt-dlp`
+            // returns as empty, so that step reads the page directly. `/playlists` comes last
+            // because on ordinary channels it holds curated playlists rather than releases.
+            for step in [
+                ReleaseSource::YtDlpTab(youtube_channel_releases_url(channel_url)?),
+                ReleaseSource::TopicHomePage,
+                ReleaseSource::YtDlpTab(youtube_channel_playlists_url(channel_url)?),
+            ] {
+                let result = match step {
+                    ReleaseSource::YtDlpTab(tab_url) => {
+                        self.ytdlp_channel_tab(tab_url, count).await
+                    }
+                    ReleaseSource::TopicHomePage => {
+                        fetch_topic_releases(&self.http, channel_url, count).await
+                    }
+                };
+                match result {
+                    Ok(parsed) if !parsed.releases.is_empty() => return Ok(parsed),
+                    Ok(parsed) => {
+                        if empty_ok.is_none() {
+                            empty_ok = Some(parsed);
                         }
-                        Err(e) => last_err = Some(e),
-                    },
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }

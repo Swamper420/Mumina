@@ -8,6 +8,7 @@ pub mod downloader;
 pub mod library;
 pub mod playlist;
 pub mod thumb;
+pub mod youtube_topic;
 pub mod ytdlp;
 pub mod ytdlp_channels;
 

@@ -88,7 +88,7 @@ pub fn youtube_channel_playlists_url(raw: &str) -> Result<String, String> {
     Ok(format!("{}/playlists", youtube_channel_base_url(raw)?))
 }
 
-/// Normalize a YouTube channel URL to its `/featured` tab URL (fallback for Topic channel shelves).
+/// Normalize a YouTube channel URL to its `/featured` (home) tab URL, read for Topic channel shelves.
 pub fn youtube_channel_featured_url(raw: &str) -> Result<String, String> {
     Ok(format!("{}/featured", youtube_channel_base_url(raw)?))
 }
@@ -214,7 +214,7 @@ pub fn parse_channel_releases_json(raw: &str) -> Result<ResolvedChannelReleases,
     })
 }
 
-fn clean_channel_name(raw: &str) -> String {
+pub(crate) fn clean_channel_name(raw: &str) -> String {
     let mut name = raw.trim();
     for suffix in [" - Releases", " - Playlists", " - Featured", " - Home"] {
         if let Some(stripped) = name.strip_suffix(suffix) {
