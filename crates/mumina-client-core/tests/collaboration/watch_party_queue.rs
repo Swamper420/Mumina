@@ -89,6 +89,12 @@ async fn watch_party_queue_end_to_end() {
     bob.watch_together(clips[1].clone())
         .await
         .expect("queue two");
+    // Wait for the server to commit Bob's queue entry before Alice sends hers over a
+    // separate QUIC connection, otherwise the two frames can race on a busy runner.
+    wait_for(&alice, "clip two queued", |s| {
+        s.watch_parties.first().is_some_and(|p| p.queue.len() == 1)
+    })
+    .await;
     alice
         .watch_together(clips[2].clone())
         .await
