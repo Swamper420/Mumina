@@ -75,7 +75,7 @@ pub fn generate_self_signed_cert(
     let cert = rcgen::generate_simple_self_signed(subject_alt_names)
         .map_err(|e| NetError::CertGen(e.to_string()))?;
     let cert_der = cert.cert.der().to_vec();
-    let key_pkcs8_der = cert.key_pair.serialize_der();
+    let key_pkcs8_der = cert.signing_key.serialize_der();
     let fingerprint_sha256 = cert_fingerprint_sha256(&cert_der);
     let fingerprint_display = format_cert_fingerprint(&fingerprint_sha256);
 

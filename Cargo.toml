@@ -37,7 +37,7 @@ mumina-net = { path = "crates/mumina-net" }
 mumina-client-core = { path = "crates/mumina-client-core" }
 
 # Serialization & bytes
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 ciborium = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -52,10 +52,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Crypto & TLS
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
 hex = "0.4"
 rand = "0.8"
-rcgen = "0.13"
+rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
 
@@ -67,7 +67,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 audiopus = "0.2"
 cpal = "0.15"
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
-ringbuf = "0.4"
+ringbuf = "0.5"
 rustfft = "6"
 
 # Self-update (server & bot bundles)
@@ -81,8 +81,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 
 # CLI, paths & storage
 clap = { version = "4", features = ["derive"] }
-directories = "5"
-rusqlite = { version = "0.32", features = ["bundled"] }
+directories = "6"
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Desktop UI (Slint)
 # Backends are chosen per target by `apps/desktop` (winit on desktop, android-activity on Android).

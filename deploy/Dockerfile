@@ -1,5 +1,5 @@
 # Multi-stage Linux build for mumina-server (single-port QUIC SFU + SQLite AEAD store)
-FROM rust:1.90-slim-bookworm AS builder
+FROM rust:1.100-slim-bookworm AS builder
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

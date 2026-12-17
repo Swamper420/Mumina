@@ -251,7 +251,7 @@ fn save(
         "UPDATE draw_word_lists
          SET name = ?1, language = ?2, word_count = ?3, words_nonce = ?4, words_ciphertext = ?5, revision = ?6
          WHERE id = ?7",
-        params![name, language, words.len(), nonce.as_slice(), ciphertext, revision, id],
+        params![name, language, words.len() as i64, nonce.as_slice(), ciphertext, revision, id],
     )?;
     Ok(())
 }
