@@ -5,6 +5,9 @@ use mumina_protocol::{
     MAX_EMOJI_FRAMES, MIN_EMOJI_FRAME_DELAY_MS, Mention, MessageEdit, Reaction, ServerEmoji,
     decode_cbor_payload, encode_cbor_frame,
 };
+use mumina_protocol::{ChannelId, PublicKeyBytes};
+use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
 
 #[derive(Serialize, Deserialize)]
 struct StoredEmoji {
@@ -631,6 +634,7 @@ impl ServerStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mumina_protocol::ChatPost;
 
     fn fake_png() -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();

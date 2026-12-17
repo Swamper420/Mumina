@@ -1,6 +1,6 @@
 //! Channel-scoped chat references and per-identity avatar storage.
 use super::*;
-use mumina_protocol::{AVATAR_BYTES, ReplyPreview};
+use mumina_protocol::{AVATAR_BYTES, ChannelId, PublicKeyBytes, ReplyPreview};
 
 pub(super) fn pinned(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
     conn.query_row(

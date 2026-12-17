@@ -1,5 +1,5 @@
 //! Shared chat metadata. An empty `frames` list removes that emoji from the server.
-use super::{ChannelId, PublicKeyBytes};
+use super::{AttachmentMetaDto, ChannelId, PublicKeyBytes};
 use serde::{Deserialize, Serialize};
 
 /// Canonical resolution (width and height in pixels) of server emojis.
@@ -106,4 +106,145 @@ pub struct ChatPost {
     pub attachment_ids: Vec<String>,
     pub reply_to: Option<i64>,
     pub mentions: Vec<Mention>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyPreview {
+    pub id: i64,
+    pub author: String,
+    /// None when the original has been deleted.
+    pub excerpt: Option<String>,
+}
+
+/// Direction and anchor of a bounded history page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryQuery {
+    Before(Option<i64>),
+    After(i64),
+    Around(i64),
+    Pinned(Option<i64>),
+    Search { query: String, before: Option<i64> },
+}
+/// Chat messages exchanged on `StreamKind::Chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatFrame {
+    SetAvatar {
+        #[serde(with = "crate::cbor_bytes")]
+        rgba: Vec<u8>,
+    },
+    AvatarChanged {
+        pubkey: PublicKeyBytes,
+        #[serde(with = "crate::cbor_bytes")]
+        rgba: Vec<u8>,
+    },
+    SetPin {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    PinChanged {
+        channel_id: ChannelId,
+        message_id: i64,
+        pinned: bool,
+    },
+    SendMessage {
+        request_id: u64,
+        post: ChatPost,
+    },
+    Committed {
+        request_id: u64,
+        message_id: i64,
+    },
+    SetEmoji {
+        name: String,
+        #[serde(default)]
+        frame_delay_ms: u16,
+        #[serde(with = "crate::cbor_bytes::list")]
+        frames: Vec<Vec<u8>>,
+    },
+    /// Client -> server: convert an uploaded video attachment into a 64×64 animated server emoji
+    /// (up to 5 s, frame-skipping videos up to 2 min) and delete the original video.
+    CreateVideoEmoji {
+        name: String,
+        media_id: String,
+    },
+    /// Client -> server: request full payloads for specific emojis missing from the client cache.
+    FetchEmojis {
+        names: Vec<String>,
+    },
+    SetReaction {
+        channel_id: ChannelId,
+        message_id: i64,
+        emoji: String,
+        selected: bool,
+    },
+    SetTyping {
+        channel_id: ChannelId,
+        typing: bool,
+    },
+    MarkRead {
+        channel_id: ChannelId,
+        last_read_message_id: i64,
+    },
+    FetchEditHistory {
+        request_id: u64,
+        message_id: i64,
+    },
+    EditHistory {
+        request_id: u64,
+        message_id: i64,
+        edits: Vec<MessageEdit>,
+    },
+    Social(SocialEvent),
+    EditMessage {
+        mentions: Vec<Mention>,
+        message_id: i64,
+        body: String,
+    },
+    DeleteMessage {
+        message_id: i64,
+    },
+    FetchHistory {
+        request_id: u64,
+        channel_id: ChannelId,
+        query: HistoryQuery,
+        limit: u16,
+    },
+    MessageBroadcast(ChatMessageDto),
+    MessageUpdated(ChatMessageDto),
+    MessageDeleted {
+        channel_id: ChannelId,
+        message_id: i64,
+        deleted_at_unix_ms: i64,
+    },
+    HistoryPage {
+        request_id: u64,
+        channel_id: ChannelId,
+        messages: Vec<ChatMessageDto>,
+        has_more: bool,
+    },
+    Error {
+        request_id: Option<u64>,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessageDto {
+    pub mentions: Vec<Mention>,
+    pub reactions: Vec<Reaction>,
+    pub reply: Option<ReplyPreview>,
+    pub pinned: bool,
+    pub id: i64,
+    pub channel_id: ChannelId,
+    pub sender_pubkey: PublicKeyBytes,
+    pub sender_nickname: String,
+    pub created_at_unix_ms: i64,
+    #[serde(default)]
+    pub edited_at_unix_ms: Option<i64>,
+    #[serde(default)]
+    pub deleted_at_unix_ms: Option<i64>,
+    pub body: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentMetaDto>,
 }

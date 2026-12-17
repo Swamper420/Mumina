@@ -1,0 +1,207 @@
+//! Control-stream messages, channel info, and peer roster types.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ChannelId, DrawGameEvent, DrawGameRequest, DrawGameSummary, PublicKeyBytes, ScreenShareInfo,
+    SessionId, VideoCodec, WatchPartyAction, WatchPartyQueueRequest, WatchPartyState,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelInfo {
+    pub id: ChannelId,
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+    #[serde(default)]
+    pub position: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerInfo {
+    pub session_id: SessionId,
+    pub pubkey: PublicKeyBytes,
+    pub nickname: String,
+    pub channel_id: Option<ChannelId>,
+    pub self_muted: bool,
+    pub self_deafened: bool,
+    pub server_muted: bool,
+    pub is_admin: bool,
+    #[serde(default)]
+    pub screen_sharing: bool,
+    /// Automated client (announced by the client at auth, shown with a BOT badge).
+    #[serde(default)]
+    pub is_bot: bool,
+}
+
+/// Control messages exchanged on `StreamKind::Control`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ControlMessage {
+    ServerHello {
+        protocol_version: u8,
+        server_name: String,
+        nonce: [u8; 32],
+        max_upload_bytes: u64,
+    },
+    ClientAuth {
+        pubkey: PublicKeyBytes,
+        nickname: String,
+        password: Option<String>,
+        signature: Vec<u8>,
+        /// This client is an automated bot (`mumina-bot`), not a person.
+        #[serde(default)]
+        is_bot: bool,
+    },
+    AuthOk {
+        session_id: SessionId,
+        is_admin: bool,
+        channels: Vec<ChannelInfo>,
+        peers: Vec<PeerInfo>,
+        #[serde(default)]
+        active_screen_shares: Vec<ScreenShareInfo>,
+        #[serde(default)]
+        active_watch_parties: Vec<WatchPartyState>,
+        #[serde(default)]
+        active_draw_games: Vec<DrawGameSummary>,
+    },
+    AuthErr {
+        reason: String,
+    },
+    JoinChannel {
+        channel_id: Option<ChannelId>,
+    },
+    CreateChannel {
+        name: String,
+        description: String,
+    },
+    UpdateChannel {
+        channel_id: ChannelId,
+        name: String,
+        description: String,
+    },
+    DeleteChannel {
+        channel_id: ChannelId,
+    },
+    ReorderChannels {
+        channel_ids: Vec<ChannelId>,
+    },
+    ChannelCreated(ChannelInfo),
+    ChannelUpdated(ChannelInfo),
+    ChannelDeleted {
+        channel_id: ChannelId,
+    },
+    ChannelsReordered {
+        channels: Vec<ChannelInfo>,
+    },
+    /// Admin -> server: mute or unmute a peer at the SFU.
+    ServerMutePeer {
+        session_id: SessionId,
+        muted: bool,
+    },
+    /// Admin -> server: disconnect a peer with an optional reason.
+    KickPeer {
+        session_id: SessionId,
+        reason: Option<String>,
+    },
+    /// Admin -> server: move a peer to another voice channel (or `None` for lobby).
+    MovePeer {
+        session_id: SessionId,
+        channel_id: Option<ChannelId>,
+    },
+    /// Server -> kicked peer: sent right before closing the connection.
+    Kicked {
+        reason: String,
+    },
+    ControlError {
+        message: String,
+    },
+    SetNickname {
+        nickname: String,
+    },
+    VoiceStateUpdate {
+        self_muted: bool,
+        self_deafened: bool,
+    },
+    StartScreenShare {
+        width: u16,
+        height: u16,
+        fps: u8,
+        codec: VideoCodec,
+        source_name: String,
+        #[serde(default)]
+        encoder_name: String,
+        #[serde(default)]
+        bitrate_kbps: u32,
+        #[serde(default)]
+        has_audio: bool,
+    },
+    StopScreenShare,
+    /// Subscribe to (`watch = true`) or unsubscribe from one presenter. A client may watch any
+    /// number of presenters simultaneously; each gets its own server->client VideoTrack stream.
+    WatchScreenShare {
+        presenter_session_id: SessionId,
+        watch: bool,
+    },
+    /// Watcher -> server: my decoder needs a fresh keyframe from this presenter.
+    RequestScreenShareKeyframe {
+        presenter_session_id: SessionId,
+    },
+    /// Watcher -> server: my downlink fell behind; discard queued video for this presenter,
+    /// restart my VideoTrack stream at the next keyframe.
+    ResyncScreenShare {
+        presenter_session_id: SessionId,
+    },
+    /// Server -> presenter: uplink congestion feedback for adaptive bitrate.
+    /// `queue_delay_ms` is the server-observed one-way delay growth of the presenter's
+    /// VideoTrack stream relative to its best recent delay (no clock sync required).
+    VideoUplinkReport {
+        queue_delay_ms: u32,
+        watcher_resyncs: u16,
+    },
+    ScreenShareStarted(ScreenShareInfo),
+    ScreenShareUpdated(ScreenShareInfo),
+    ScreenShareStopped {
+        session_id: SessionId,
+        channel_id: ChannelId,
+    },
+    RequestVideoKeyframe,
+    /// Start (or replace) the watch party of the sender's current voice channel with a chat
+    /// attachment. `duration_ms` is informational (the server never decodes media).
+    StartWatchParty {
+        media_id: String,
+        #[serde(default)]
+        duration_ms: Option<u64>,
+    },
+    /// Play / pause / seek the watch party of the sender's current voice channel.
+    WatchPartyControl {
+        entry_id: u32,
+        action: WatchPartyAction,
+    },
+    /// End the watch party of the sender's current voice channel for everyone.
+    StopWatchParty {
+        entry_id: u32,
+    },
+    /// Edit the clip queue of the sender's channel party.
+    WatchPartyQueue(WatchPartyQueueRequest),
+    /// Server -> all: a party started or changed (position is valid at send time).
+    WatchPartyUpdated(WatchPartyState),
+    /// Server -> all: the party in `channel_id` ended.
+    WatchPartyEnded {
+        channel_id: ChannelId,
+    },
+    /// Client -> server: a Draw & Guess request (see `draw_game`).
+    DrawGame(DrawGameRequest),
+    /// Server -> client: a Draw & Guess event.
+    DrawGameEvent(DrawGameEvent),
+    PeerJoined(PeerInfo),
+    PeerUpdated(PeerInfo),
+    PeerLeft {
+        session_id: SessionId,
+    },
+    Ping {
+        nonce: u64,
+    },
+    Pong {
+        nonce: u64,
+    },
+}
