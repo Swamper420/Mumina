@@ -174,6 +174,10 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
         .await
         .expect("bob connect");
     assert!(matches!(res, ConnectResult::Connected { .. }));
+    // Bob's controller opens the machine's real microphone: on a desktop with a mic, voice
+    // activation would transmit room noise and break the "only the bot speaks" checks below.
+    // Bob only listens and drives the watch party, so keep him muted.
+    bob.set_mute(true).await.expect("bob mute");
 
     // The bot, pinned through an explicit fingerprint.
     let mut cfg = bot_config(&server, "partybot", "PartyBot");
