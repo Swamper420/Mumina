@@ -1,5 +1,9 @@
 //! Fixed-step arcade simulation. Offline practice and the server apply the same rules.
+mod circuits;
+pub use circuits::*;
 mod collision;
+mod crowd;
+pub use crowd::SPECTATOR_RADIUS;
 mod driving;
 #[cfg(test)]
 use driving::handling;
@@ -20,24 +24,30 @@ struct Motion {
     keys: u8,
     serviced: Option<Point>,
     lap_start: u32,
+    safe: Option<(f32, f32, f32)>,
+    impact: f32,
 }
 
 pub struct Race {
     track: Arc<Track>,
     state: Standings,
     motion: Vec<Motion>,
+    /// Scenery lookup for the track it was built from. Rebuilt whenever `track` changes.
+    index: Option<(Arc<Track>, crowd::Index)>,
 }
 
 impl Default for Race {
     fn default() -> Self {
         Self {
-            track: Arc::new(pine_bay()),
+            track: Arc::new(harbor_loop()),
             state: Standings {
                 phase: Phase::Lobby,
                 cars: Vec::new(),
                 ticks: 0,
+                downed: Vec::new(),
             },
             motion: Vec::new(),
+            index: None,
         }
     }
 }
@@ -80,6 +90,7 @@ impl Race {
     fn reset(&mut self) {
         self.state.phase = Phase::Lobby;
         self.state.ticks = 0;
+        self.state.downed.clear();
         self.motion.fill(Motion::default());
         for (i, c) in self.state.cars.iter_mut().enumerate() {
             *c = new_car(&self.track, i, c.id, std::mem::take(&mut c.name), c.paint);
@@ -125,7 +136,21 @@ impl Race {
             _ => return,
         }
         self.state.ticks += 1;
-        let cars = &mut self.state.cars;
+        if !self
+            .index
+            .as_ref()
+            .is_some_and(|(t, _)| Arc::ptr_eq(t, &self.track))
+        {
+            self.index = Some((self.track.clone(), crowd::Index::new(&self.track)));
+        }
+        let index = &self.index.as_ref().expect("built above").1;
+        let Standings {
+            cars,
+            downed,
+            ticks,
+            ..
+        } = &mut self.state;
+        let ticks = *ticks;
         let mut occupied = [None; MAX_DRIVERS];
         for (i, c) in cars.iter().enumerate() {
             if c.service > 0 {
@@ -135,24 +160,76 @@ impl Race {
         let mut previous = [(0., 0.); MAX_DRIVERS];
         for (i, c) in cars.iter_mut().enumerate() {
             previous[i] = (c.x, c.y);
+            c.stained = c.stained.saturating_sub(1);
             if c.finished.is_none() {
-                drive(&self.track, c, &mut self.motion[i], &occupied);
+                let m = &mut self.motion[i];
+                m.impact = 0.;
+                if c.sinking > 0 {
+                    c.sinking -= 1;
+                    if c.sinking > 0 {
+                        driving::submerge(&self.track, c, m);
+                    } else {
+                        m.vx = 0.;
+                        m.vy = 0.;
+                        (c.x, c.y, c.heading) = m.safe.unwrap_or_else(|| grid(&self.track, i));
+                        c.on_bridge = deck(&self.track, c.x, c.y).is_some();
+                        c.z = road(&self.track, c.x, c.y, c.on_bridge);
+                        previous[i] = (c.x, c.y);
+                    }
+                    continue;
+                }
+                drive(&self.track, c, m, &occupied);
                 if c.service > 0 {
                     occupied[i] = self.motion[i].serviced;
                 }
             }
         }
-        collision::resolve(&self.track, cars, &mut self.motion);
+        collision::resolve(&self.track, index, cars, &mut self.motion);
         for (i, c) in cars.iter_mut().enumerate() {
             if c.finished.is_none() {
-                c.speed = self.motion[i].vx.hypot(self.motion[i].vy);
-                progress(
-                    &self.track,
-                    c,
-                    &mut self.motion[i],
-                    self.state.ticks,
-                    previous[i],
-                );
+                let m = &mut self.motion[i];
+                crowd::trample(&self.track, index, c, m, downed);
+                c.speed = m.vx.hypot(m.vy);
+                if m.impact > 2.
+                    && (c.impact_tick == 0
+                        || ticks - c.impact_tick > 6
+                        || m.impact > c.impact_speed)
+                {
+                    c.impact_tick = ticks;
+                    c.impact_speed = m.impact;
+                }
+                if c.sinking > 0 {
+                    continue;
+                }
+                if !c.airborne && !c.on_bridge {
+                    if surface(&self.track, c.x, c.y) == Surface::Water {
+                        c.sinking = SINK_TICKS;
+                        c.speed = 0.;
+                        c.skidding = false;
+                        c.service = 0;
+                        *m = Motion {
+                            vx: m.vx * 0.65,
+                            vy: m.vy * 0.65,
+                            keys: m.keys,
+                            safe: m.safe,
+                            lap_start: m.lap_start,
+                            ..Motion::default()
+                        };
+                        continue;
+                    }
+                    // Keep a dry margin so recovery doesn't put the nose straight back in the lake.
+                    let (sin, cos) = c.heading.sin_cos();
+                    if surface(&self.track, c.x + 12. * cos, c.y + 12. * sin) != Surface::Water
+                        && [-4., 0., 4.].into_iter().all(|dx| {
+                            [-4., 0., 4.].into_iter().all(|dy| {
+                                surface(&self.track, c.x + dx, c.y + dy) != Surface::Water
+                            })
+                        })
+                    {
+                        m.safe = Some((c.x, c.y, c.heading));
+                    }
+                }
+                progress(&self.track, c, &mut self.motion[i], ticks, previous[i]);
             }
         }
         if cars.iter().all(|c| c.finished.is_some()) {
@@ -175,6 +252,10 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
         airborne: false,
         skidding: false,
         on_bridge: deck(track, x, y).is_some(),
+        sinking: 0,
+        impact_tick: 0,
+        impact_speed: 0.,
+        stained: 0,
         fuel: 100.,
         tires: 100.,
         service: 0,
@@ -191,7 +272,7 @@ fn progress(t: &Track, c: &mut Car, m: &mut Motion, tick: u32, (old_x, old_y): (
             c.gates += 1;
         }
     } else {
-        let (s, co) = (t.direction as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+        let (s, co) = angle(t.direction).sin_cos();
         let along = |x: f32, y: f32| (x - t.start.x as f32) * co + (y - t.start.y as f32) * s;
         if along(old_x, old_y) < 0. && along(c.x, c.y) >= 0. && distance(t.start, c.x, c.y) <= 10. {
             c.gates = 0;

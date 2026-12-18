@@ -1,377 +1,180 @@
+// Mumina Racing window. Lobby and editor panels sit beside the circuit; while racing the
+// circuit takes the whole window and the HUD floats over it. F11 or the header button
+// switches to full screen.
 import { Theme } from "theme.slint";
-import { AeroSlider, AeroButton, AeroComboBox, AeroLineEdit, SegmentedButtons, Label, Muted, Gloss, ScrollView, SectionHeader, TooltipLayer } from "widgets.slint";
+import { AeroSlider, FlatIconButton, Gloss, Label, TooltipLayer } from "widgets.slint";
+import { RaceState, RaceCar, RaceRow, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
+import { RaceStage } from "racing_stage.slint";
+import { RaceHud, RaceResults } from "racing_hud.slint";
+import { RaceLobby } from "racing_lobby.slint";
+import { RaceEditToolbar, RaceTools } from "racing_tools.slint";
 
-export struct RaceRow {
-    name: string, result: string, color: color, mine: bool, sprite: image,
-    x: float, y: float, number: int, service: bool, shadow-y: float, under: bool,
-}
-export struct RaceMarker { x: float, y: float, label: string, pit: bool, line: string }
-
-component Gauge inherits Rectangle {
-    in property <string> label;
-    in property <float> value;
-    height: 20px;
-    background: Theme.input;
-    Rectangle {
-        width: clamp(root.value / 100, 0, 1) * parent.width;
-        background: (root.value < 25 ? Theme.led-danger : Theme.border-accent).with-alpha(0.55);
-        Gloss { }
-    }
-    Label {
-        x: 6px;
-        text: root.label + "  " + round(root.value) + "%";
-        font-weight: 700;
-    }
-}
+export { RaceState, RaceCar, RaceRow, CourseTile, TrailTile, RaceMarker }
 
 export component RaceWindow inherits Window {
     title: "Mumina Racing";
     icon: @image-url("icons/racing.svg");
-    min-width: 930px;
-    min-height: 642px;
-    preferred-width: 1200px;
-    preferred-height: 744px;
+    min-width: 960px;
+    min-height: 600px;
+    preferred-width: 1320px;
+    preferred-height: 780px;
     default-font-family: Theme.font-ui;
     default-font-size: Theme.font-size;
     background: Theme.carbon;
 
-    in property <image> circuit;
-    in property <float> sprite-size;
-    in property <[RaceRow]> cars;
-    in property <[RaceMarker]> markers;
-    in property <string> track-title;
-    in property <string> clock;
-    in property <string> progress;
-    in property <string> telemetry;
-    in property <string> banner;
-    in property <string> message;
-    in property <float> fuel;
-    in property <float> tires;
-    in property <int> next;
-    in property <bool> online;
-    in property <bool> joining;
-    in property <bool> host;
-    in property <bool> lobby;
-    in property <bool> racing;
-    in property <bool> editing;
-    in property <[string]> tracks;
-    in property <[color]> palette;
-    in property <image> preview;
-    in-out property <int> paint;
-    in-out property <int> vehicle;
-    in-out property <int> tool: 1;
-    in-out property <float> size: 9;
-    in-out property <int> turns;
-    in property <image> ghost;
-    in property <image> trails;
-    in property <string> anchor;
-    property <bool> placing: (root.tool >= 12 && root.tool <= 16) || root.tool == 20;
-    callback select-tool();
-    changed tool => { root.select-tool(); }
-    changed turns => { root.select-tool(); }
-    function rotate() {
-        if root.placing { root.turns = Math.mod(root.turns + 1,4); }
-        if root.tool == 18 { root.direction = Math.mod(root.direction + 1,4); }
-    }
-    in-out property <int> direction;
-    in-out property <string> draft-name;
-    in-out property <int> laps: 3;
-    callback tick();
-    callback drive(int, bool);
-    callback garage();
-    callback multiplayer();
-    callback start();
-    callback edit();
-    callback cancel();
-    callback apply();
-    callback save();
-    callback load(int);
-    callback undo();
-    callback clear();
-    callback draw(float,float,bool);
+    property <bool> immersive: RaceState.fullscreen && (RaceState.racing || RaceState.results) && !RaceState.editing;
+    property <bool> side: RaceState.editing || RaceState.lobby;
 
+    // Offline practice and countdowns are paced by the renderer. This timer polls the
+    // server between frames and keeps the race moving if frames stall.
     Timer {
-        running: root.racing || root.online;
-        interval: root.racing ? 16ms : 80ms;
-        triggered => { root.tick(); }
+        running: RaceState.online || RaceState.racing;
+        interval: RaceState.racing && !RaceState.gpu ? 16ms : RaceState.racing ? 50ms : 80ms;
+        triggered => { RaceState.tick(); }
     }
-    changed racing => { if root.racing { keys.focus(); } }
-    pure function control(t:string) -> int {
+    changed immersive => { keys.focus(); }
+
+    pure function control(t: string) -> int {
         t == Key.UpArrow || t == "w" ? 1 : t == Key.DownArrow || t == "s" ? 2 :
         t == Key.LeftArrow || t == "a" ? 4 : t == Key.RightArrow || t == "d" ? 8 : 0
     }
+    function open-menu() {
+        RaceState.drive(0, false);
+        RaceState.menu = true;
+        RaceState.pause(true);
+    }
+    function editor-key(e: KeyEvent) -> bool {
+        let k = e.text.to-lowercase();
+        if e.modifiers.control {
+            if k == "z" && !e.modifiers.shift { RaceState.undo(); return true; }
+            if k == "y" || (k == "z" && e.modifiers.shift) { RaceState.redo(); return true; }
+            return false;
+        }
+        if k == "r" { RaceState.rotate(e.modifiers.shift ? -1 : 1); return true; }
+        if k == "[" { RaceState.size = max(1, RaceState.size - 1); return true; }
+        if k == "]" { RaceState.size = min(48, RaceState.size + 1); return true; }
+        if k == "0" { RaceState.fit(); return true; }
+        let tool = k == "b" ? 0 : k == "f" ? 1 : k == "h" ? 2 : k == "l" ? 3 : k == "k" ? 4
+            : k == "c" ? 6 : k == "t" ? 7 : k == "m" ? 8 : k == "e" ? 9 : -1;
+        if tool >= 0 { RaceState.tool = tool; RaceState.select-tool(); return true; }
+        false
+    }
+
     keys := FocusScope {
         init => { self.focus(); }
-        changed has-focus => { if !self.has-focus { root.drive(0,false); } }
+        changed has-focus => { if !self.has-focus { RaceState.drive(0, false); } }
         key-pressed(e) => {
-            if root.editing && e.text.to-lowercase() == "r" { root.rotate(); return accept; }
-            let code = root.control(e.text.to-lowercase());
-            if !root.editing && code != 0 { root.drive(code,true); return accept; }
+            if e.text == Key.F11 { RaceState.toggle-fullscreen(); return accept; }
+            if e.text == Key.Escape {
+                if RaceState.menu { RaceState.menu = false; RaceState.pause(false); return accept; }
+                if RaceState.racing && !RaceState.editing { root.open-menu(); return accept; }
+                if RaceState.fullscreen { RaceState.toggle-fullscreen(); return accept; }
+                return reject;
+            }
+            if RaceState.editing {
+                return root.editor-key(e) ? accept : reject;
+            }
+            let k = e.text.to-lowercase();
+            let code = root.control(k);
+            if code != 0 && RaceState.racing && !RaceState.menu { RaceState.drive(code, true); return accept; }
+            if k == "c" && !RaceState.lobby { RaceState.chase = !RaceState.chase; return accept; }
+            if (k == "+" || k == "=") && RaceState.chase { RaceState.chase-zoom = min(24, RaceState.chase-zoom * 1.15); return accept; }
+            if k == "-" && RaceState.chase { RaceState.chase-zoom = max(4, RaceState.chase-zoom / 1.15); return accept; }
+            if e.text == Key.Return && RaceState.host && !RaceState.joining {
+                if RaceState.lobby { RaceState.start(); return accept; }
+                if RaceState.results { RaceState.restart(); return accept; }
+            }
             reject
         }
         key-released(e) => {
             let code = root.control(e.text.to-lowercase());
-            if !root.editing && code != 0 { root.drive(code,false); return accept; }
+            if code != 0 && !RaceState.editing { RaceState.drive(code, false); return accept; }
             reject
         }
 
         VerticalLayout {
-            Rectangle {
-                height: 38px;
-                background: Theme.toolbar;
+            if !root.immersive: Rectangle {
+                height: 40px;
+                background: Theme.dialog-title;
                 Gloss { }
                 HorizontalLayout {
-                    padding-left: 12px; padding-right: 12px;
-                    spacing: 10px;
-                    Image { width: 20px; source: @image-url("icons/racing.svg"); image-fit: contain; }
-                    Label { text: root.editing ? "TRACK EDITOR" : root.online ? "MULTIPLAYER" : "PRACTICE"; color: Theme.text-accent; font-weight: 700; }
-                    Label { text: root.track-title; font-size: Theme.font-size-title; font-weight: 700; horizontal-stretch: 1; overflow: elide; }
-                    Label { text: root.editing ? "Drag to paint   ·   Click to place" : root.progress; color: Theme.text-warn; font-weight: 700; }
-                    if !root.editing: Label { text: root.clock; font-family: Theme.font-mono; font-size: Theme.font-size-heading; font-weight: 700; }
+                    padding-left: 14px; padding-right: 6px; spacing: 10px;
+                    Image { width: 22px; source: @image-url("icons/racing.svg"); image-fit: contain; }
+                    Label {
+                        text: RaceState.editing ? "TRACK EDITOR" : RaceState.online ? "MULTIPLAYER" : "PRACTICE";
+                        color: Theme.text-accent; font-weight: 700; vertical-alignment: center;
+                    }
+                    Rectangle { width: 1px; background: Theme.inner-highlight; }
+                    Label {
+                        text: RaceState.editing ? RaceState.draft-name : RaceState.track-title;
+                        font-size: Theme.font-size-title; font-weight: 700; horizontal-stretch: 1;
+                        overflow: elide; vertical-alignment: center;
+                    }
+                    Label {
+                        text: RaceState.audio-failed ? "Audio unavailable" : RaceState.volume == 0 ? "Muted" : "Sound";
+                        color: RaceState.audio-failed ? Theme.text-danger : Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        AeroSlider { width: 96px; minimum: 0; maximum: 100; step: 1; value <=> RaceState.volume; tip: "Race sound volume"; }
+                    }
+                    if !RaceState.editing && !RaceState.lobby: FlatIconButton {
+                        icon: @image-url("icons/camera.svg"); height: 40px; active: RaceState.chase;
+                        tip: RaceState.chase ? "Show the whole circuit (C)" : "Follow your car (C)";
+                        clicked => { RaceState.chase = !RaceState.chase; keys.focus(); }
+                    }
+                    FlatIconButton {
+                        icon: RaceState.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
+                        height: 40px;
+                        tip: RaceState.fullscreen ? "Leave full screen (F11)" : "Full screen (F11)";
+                        clicked => { RaceState.toggle-fullscreen(); keys.focus(); }
+                    }
                 }
             }
             HorizontalLayout {
-                padding: 8px;
+                padding: root.immersive ? 0px : 8px;
                 spacing: 8px;
                 Rectangle {
-                    background: Theme.panel;
                     horizontal-stretch: 1;
+                    border-radius: root.immersive ? 0px : Theme.radius-md;
                     clip: true;
-                    board := Rectangle {
-                        width: min(parent.width, parent.height * 192 / 136);
-                        height: self.width * 136 / 192;
-                        x: (parent.width - self.width)/2;
-                        y: (parent.height - self.height)/2;
-                        property <length> unit: self.width / 192;
-                        Image { width: 100%; height: 100%; source: root.circuit; image-fit: fill; }
-                        if !root.editing: Image { width: 100%; height: 100%; source: root.trails; image-fit: fill; }
-                        for m[i] in root.markers: Path {
-                            width: board.width; height: board.height;
-                            viewbox-width: 192; viewbox-height: 136;
-                            commands: m.line;
-                            stroke: !root.editing && i == root.next ? Theme.text-warn : Theme.text-bright.with-alpha(root.editing ? 0.9 : 0.52);
-                            stroke-width: !root.editing && i == root.next ? 3px : 2px;
-                            fill: transparent;
-                        }
-                        for m[i] in root.markers: Rectangle {
-                            width: (m.pit ? 10 : 18) * board.unit;
-                            height: self.width;
-                            x: m.x * board.unit - self.width / 2;
-                            y: m.y * board.unit - self.height / 2;
-                            property <bool> target: !root.editing && i == root.next;
-                            property <color> ink: m.pit ? Theme.text-success : self.target ? Theme.text-warn : Theme.text-bright;
-                            border-radius: self.width / 2;
-                            border-color: self.ink.with-alpha(self.target ? 0.9 : root.editing || m.pit ? 0.56 : 0.18);
-                            border-width: m.line != "" ? 0px : self.target ? 2px : 1px;
-                            background: self.target && m.line == "" ? self.ink.with-alpha(0.09) : transparent;
-                            Rectangle {
-                                x: (parent.width - self.width) / 2;
-                                y: -7px;
-                                width: max(19px, tag.preferred-width + 9px);
-                                height: 17px;
-                                background: Theme.overlay-scrim;
-                                border-radius: 4px;
-                                tag := Label { text: m.label; color: m.pit ? Theme.text-success : !root.editing && i == root.next ? Theme.text-warn : Theme.text-bright; horizontal-alignment: center; font-weight: 700; }
-                            }
-                        }
-                        if !root.editing: Rectangle {
-                            for car in root.cars: Rectangle {
-                                x: car.x * board.unit - self.width / 2;
-                                y: car.shadow-y * board.unit - self.height / 2;
-                                width: 3.5 * board.unit; height: 2.4 * board.unit;
-                                border-radius: self.height / 2; background: Theme.overlay-scrim;
-                                visible: car.shadow-y > car.y + 0.15;
-                            }
-                            for car in root.cars: Rectangle {
-                                x: car.x * board.unit - self.width / 2;
-                                y: car.y * board.unit - self.height / 2;
-                                width: root.sprite-size * board.unit;
-                                height: self.width;
-                                Image { width: 100%; height: 100%; source: car.sprite; opacity: car.under ? 0.38 : 1; image-fit: fill; }
-                                if car.mine || car.service || (!root.lobby && root.cars.length > 1): Rectangle {
-                                    width: car.service ? 54px : car.mine ? 32px : 17px;
-                                    height: 14px;
-                                    y: -11px;
-                                    x: (parent.width - self.width)/2;
-                                    background: car.mine ? Theme.text-warn : Theme.overlay-scrim;
-                                    border-radius: 3px;
-                                    Label {
-                                        text: car.service ? "PIT STOP" : car.mine ? "YOU" : car.number;
-                                        color: car.mine ? Theme.border-dark : Theme.text;
-                                        font-size: Theme.font-size-caption;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                        if root.banner != "" && !root.editing: Rectangle {
-                            width: banner-text.preferred-width + 46px; height: 52px;
-                            x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
-                            border-radius: Theme.radius-lg; background: Theme.overlay-scrim;
-                            banner-text := Label { text: root.banner; color: Theme.text-warn; horizontal-alignment: center; font-size: Theme.font-size-heading; font-weight: 700; }
-                        }
-                        pointer := TouchArea {
-                            mouse-cursor: root.editing ? crosshair : default;
-                            pointer-event(e) => {
-                                if root.editing && e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.rotate(); }
-                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                    keys.focus();
-                                    if root.editing { root.draw(self.mouse-x / board.unit,self.mouse-y / board.unit,true); }
-                                }
-                            }
-                            moved => {
-                                if root.editing && self.pressed { root.draw(self.mouse-x / board.unit,self.mouse-y / board.unit,false); }
-                            }
-                        }
-                        if root.editing && pointer.has-hover && root.placing: Image {
-                            source: root.ghost;
-                            width: self.source.width / 5 * board.unit;
-                            height: self.source.height / 5 * board.unit;
-                            x: pointer.mouse-x - self.width / 2;
-                            y: pointer.mouse-y - self.height / 2;
-                            opacity: 0.82;
-                        }
-                        if root.editing && root.tool == 17 && root.anchor != "": Path {
-                            width: board.width; height: board.height;
-                            viewbox-width: 192; viewbox-height: 136;
-                            commands: root.anchor + " L " + (pointer.mouse-x / board.unit) + " " + (pointer.mouse-y / board.unit);
-                            stroke: Theme.text-warn; stroke-width: 2px; fill: transparent;
-                        }
-                        if root.editing && pointer.has-hover && !root.placing: Rectangle {
-                            width: board.unit * (root.tool == 17 ? 2 : root.tool == 18 ? 20 : 2 * root.size);
-                            height: self.width;
-                            x: pointer.mouse-x - self.width / 2;
-                            y: pointer.mouse-y - self.height / 2;
-                            border-width: 1px; border-color: Theme.text-bright; border-radius: self.width / 2;
-                            background: Theme.glass-tree;
-                        }
+                    RaceStage {
+                        focus-keys => { keys.focus(); }
+                    }
+                    if RaceState.editing: RaceEditToolbar {
+                        x: 8px; y: 8px;
+                        focus-keys => { keys.focus(); }
+                    }
+                    if !RaceState.editing && RaceState.racing: RaceHud {
+                        focus-keys => { keys.focus(); }
+                    }
+                    if !RaceState.editing && RaceState.results: RaceResults {
+                        focus-keys => { keys.focus(); }
                     }
                 }
-                Rectangle {
-                    width: 248px; background: Theme.glass-card;
-                    border-color: Theme.border-subtle; border-width: 1px;
-                    if !root.editing: VerticalLayout {
-                        padding: 8px; spacing: 7px;
-                        if root.lobby: VerticalLayout {
-                            vertical-stretch: 0;
-                            spacing: 6px;
-                            SectionHeader { title: "GARAGE"; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Image { source: root.preview; width: 64px; height: 34px; image-fit: contain; }
-                                VerticalLayout {
-                                    alignment: center;
-                                    AeroComboBox {
-                                        model: ["Tojota Korolla", "Tojota Nauris"];
-                                        current-index <=> root.vehicle;
-                                        selected(i) => { root.garage(); }
-                                    }
-                                }
-                            }
-                            Muted { height: 18px; text: root.vehicle == 0 ? "Higher top speed  ·  Long bends" : "Quick launch  ·  Tight corners"; }
-                            HorizontalLayout {
-                                height: 22px; spacing: 4px;
-                                for c[i] in root.palette: Rectangle {
-                                    background: c; border-radius: Theme.radius-sm;
-                                    border-width: root.paint == i ? 2px : 1px;
-                                    border-color: root.paint == i ? Theme.text-bright : Theme.border-inset;
-                                    Gloss { }
-                                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => {root.paint = i; root.garage();} }
-                                }
-                            }
-                            AeroButton { enabled: !root.joining; text: "Track editor  ·  My circuits"; horizontal-stretch: 1; clicked => { root.edit(); } }
-                        }
-                        if !root.lobby: VerticalLayout {
-                            vertical-stretch: 0;
-                            spacing: 6px;
-                            SectionHeader { title: "TELEMETRY"; }
-                            Label { height: 24px; text: root.telemetry; font-weight: 700; color: Theme.text-accent; }
-                            Gauge { label: "Fuel"; value: root.fuel; }
-                            Gauge { label: "Tires"; value: root.tires; }
-                        }
-                        SectionHeader { title: (root.lobby ? "STARTING GRID" : "STANDINGS") + "    " + root.cars.length + " / 16"; }
-                        ScrollView {
-                            vertical-stretch: 1;
-                            VerticalLayout {
-                                for car[i] in root.cars: Rectangle {
-                                    height: 23px;
-                                    background: car.mine ? Theme.row-selected-glass : Math.mod(i,2) == 1 ? Theme.zebra-row : transparent;
-                                    HorizontalLayout {
-                                        padding-left: 4px; padding-right: 4px; spacing: 6px;
-                                        Label { text: i + 1; width: 16px; color: Theme.text-secondary; }
-                                        Rectangle { width: 5px; background: car.color; }
-                                        Label { text: car.name; overflow: elide; horizontal-stretch: 1; font-weight: car.mine ? 700 : 400; }
-                                        Label { text: car.result; color: Theme.text-accent; }
-                                    }
-                                }
-                            }
-                        }
-                        Label { height: 34px; text: "↑  Accelerate     ↓  Brake / reverse\n←  →  Steer        WASD also works"; color: Theme.text-secondary; }
-                        Label { height: 36px; text: "Slow below 29 km/h in the green pit circle for fuel and fresh tires."; wrap: word-wrap; color: Theme.text-success; }
-                        AeroButton {
-                            text: !root.host ? "Waiting for host" : root.lobby ? "Start race" : "Return to lobby";
-                            enabled: root.host && !root.joining;
-                            primary: true; horizontal-stretch: 1;
-                            clicked => { keys.focus(); root.start(); }
-                        }
-                        AeroButton {
-                            text: root.joining ? "Joining…" : root.online ? "Leave multiplayer" : "Join server race";
-                            enabled: !root.joining && (root.online || root.lobby);
-                            horizontal-stretch: 1;
-                            clicked => { root.multiplayer(); }
-                        }
+                if root.side: Rectangle {
+                    width: 300px;
+                    background: Theme.glass-card;
+                    border-color: Theme.border-control;
+                    border-width: 1px;
+                    border-radius: Theme.radius-md;
+                    if RaceState.editing: RaceTools {
+                        focus-keys => { keys.focus(); }
                     }
-                    if root.editing: VerticalLayout {
-                        padding: 8px; spacing: 6px;
-                        SectionHeader { title: "CIRCUIT"; }
-                        AeroComboBox { model: root.tracks; current-index: 0; controlled: true; selected(i) => {root.load(i);} tip: "Load Pine Bay or a saved track"; }
-                        AeroLineEdit { text <=> root.draft-name; placeholder: "Track name"; }
-                        HorizontalLayout {
-                            spacing: 5px;
-                            Label { text: "Laps"; horizontal-stretch: 1; }
-                            AeroButton { text: "−"; enabled: root.laps > 1; clicked => { root.laps -= 1; } }
-                            Label { text: root.laps; width: 22px; horizontal-alignment: center; }
-                            AeroButton { text: "+"; enabled: root.laps < 12; clicked => { root.laps += 1; } }
-                        }
-                        SectionHeader { title: "TERRAIN & OBJECTS"; }
-                        for row[i] in [["Grass","Asphalt","Dirt"],["Sand","Gravel","Snow"],["Concrete","Mud","Oil spill"],["Water","Raise","Lower"],["Tree","House","Stand"],["Barrier","Pit crew","Gate"],["Start","Erase","Bridge"]]: HorizontalLayout {
-                            spacing: 4px;
-                            for name[j] in row: AeroButton {
-                                compact: true; text: name; horizontal-stretch: 1;
-                                active: root.tool == i * 3 + j; clicked => { keys.focus(); root.tool = i * 3 + j; }
-                            }
-                        }
-                        if root.tool == 18: SegmentedButtons { options: ["→","↓","←","↑"]; current-index <=> root.direction; }
-                        if root.placing: HorizontalLayout {
-                            spacing: 6px;
-                            Image { width: 64px; height: 36px; image-fit: contain; source: root.ghost; }
-                            AeroButton { text: "Rotate   " + (root.turns * 90) + "°"; horizontal-stretch: 1; clicked => { keys.focus(); root.rotate(); } }
-                        }
-                        if root.tool < 12 || root.tool == 19: HorizontalLayout {
-                            spacing: 6px;
-                            Label { text: "Radius"; }
-                            AeroSlider { minimum: 1; maximum: 16; step: 1; value <=> root.size; horizontal-stretch: 1; }
-                            Label { text: round(root.size) + " m"; width: 34px; }
-                        }
-                        Label { height: 46px; text: root.tool == 17 ? (root.anchor == "" ? "Click one end of the gate, then the other. Add at least two gates in driving order." : "Click the second end to finish the line. Undo cancels the first point.") :
-                            root.placing ? (root.tool == 20 ? "R or right-click to rotate. Drive up the ramps or cross underneath." : "R or right-click to rotate. Click to place. Erase removes objects.") :
-                            "Add a pit crew and two gates. Leave space behind the start for 16 cars."; wrap: word-wrap; color: Theme.text-secondary; }
-                        Rectangle { vertical-stretch: 1; }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            AeroButton { text: "Undo"; horizontal-stretch: 1; clicked => {root.undo();} }
-                            AeroButton { text: "Clear"; horizontal-stretch: 1; clicked => {root.clear();} }
-                            AeroButton { text: "Save"; horizontal-stretch: 1; clicked => {root.save();} tip: "Save locally, replacing a track with the same name"; }
-                        }
-                        AeroButton { text: root.online ? "Use for everyone" : "Use circuit"; primary: true; horizontal-stretch: 1; clicked => { keys.focus();root.apply(); } }
-                        AeroButton { text: "Cancel"; horizontal-stretch: 1; clicked => {keys.focus();root.cancel();} }
+                    if !RaceState.editing: RaceLobby {
+                        focus-keys => { keys.focus(); }
                     }
                 }
             }
-            Rectangle {
-                height: 26px; background: Theme.statusbar;
-                Label { x: 10px; width: parent.width - 20px; overflow: elide; text: root.message; color: Theme.text-accent; }
+            if root.side: Rectangle {
+                height: 26px;
+                background: Theme.statusbar;
+                Label {
+                    x: 12px; width: parent.width - 24px;
+                    text: RaceState.message; overflow: elide; color: Theme.text-accent;
+                    vertical-alignment: center;
+                }
             }
         }
     }

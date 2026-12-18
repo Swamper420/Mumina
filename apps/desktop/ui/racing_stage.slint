@@ -1,0 +1,251 @@
+// The circuit view: course tiles, tire marks, checkpoints, cars and editor overlays.
+// Positions are metres on the board; one camera transform maps them to pixels.
+import { Theme } from "theme.slint";
+import { Label } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+
+export component RaceStage inherits Rectangle {
+    /// Pressed so the window's key handler can take focus back from the pointer.
+    callback focus-keys();
+    background: Theme.panel;
+    clip: true;
+
+    property <length> fit: min(self.width / RaceState.world-w, self.height / RaceState.world-h);
+    property <bool> follow: RaceState.chase && !RaceState.editing && !RaceState.lobby;
+    out property <length> unit: RaceState.editing ? self.fit * RaceState.zoom
+        : self.follow ? max(self.fit, RaceState.chase-zoom * 1px) : self.fit;
+    property <float> focus-x: RaceState.editing ? RaceState.cx * RaceState.world-w
+        : self.follow ? RaceState.focus-x : RaceState.world-w / 2;
+    property <float> focus-y: RaceState.editing ? RaceState.cy * RaceState.world-h
+        : self.follow ? RaceState.focus-y : RaceState.world-h / 2;
+    property <bool> crisp: self.unit / 1px >= RaceState.course-scale * 1.5;
+
+    // The chase camera may run a little past the board edge so a car near it never hides
+    // under the HUD in the corners.
+    property <length> overscan: root.follow ? min(180px, root.width / 6) : 0px;
+    board := Rectangle {
+        width: root.unit * RaceState.world-w;
+        height: root.unit * RaceState.world-h;
+        x: self.width <= root.width ? (root.width - self.width) / 2
+            : clamp(root.width / 2 - root.focus-x * root.unit, root.width - self.width - root.overscan, root.overscan);
+        y: self.height <= root.height ? (root.height - self.height) / 2
+            : clamp(root.height / 2 - root.focus-y * root.unit, root.height - self.height - root.overscan, root.overscan);
+
+        // Snap tile edges to whole pixels so neighbouring tiles never leave a seam.
+        for tile in RaceState.course: Image {
+            x: round(tile.x * root.unit / 1px) * 1px;
+            y: round(tile.y * root.unit / 1px) * 1px;
+            width: round((tile.x + tile.w) * root.unit / 1px) * 1px - self.x;
+            height: round((tile.y + tile.h) * root.unit / 1px) * 1px - self.y;
+            source: tile.pixels;
+            image-fit: fill;
+            image-rendering: root.crisp ? ImageRendering.pixelated : ImageRendering.smooth;
+        }
+        if !RaceState.editing: Rectangle {
+            for tile in RaceState.trails: Image {
+                x: tile.x * root.unit;
+                y: tile.y * root.unit;
+                width: tile.span * root.unit;
+                height: self.width;
+                source: tile.pixels;
+                image-fit: fill;
+            }
+        }
+        // All checkpoint lines share one path; the next one is drawn on top in gold.
+        Path {
+            width: board.width; height: board.height;
+            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+            commands: RaceState.gate-lines;
+            stroke: Theme.text-bright.with-alpha(RaceState.editing ? 0.9 : 0.45);
+            stroke-width: RaceState.editing ? 2px : 1.5px;
+            fill: transparent;
+        }
+        if !RaceState.editing && RaceState.target-line != "": Path {
+            width: board.width; height: board.height;
+            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+            commands: RaceState.target-line;
+            stroke: Theme.text-warn;
+            stroke-width: 3px;
+            fill: transparent;
+        }
+        for m[i] in RaceState.markers: Rectangle {
+            property <bool> target: !RaceState.editing && m.kind == 0 && i == RaceState.next;
+            property <color> ink: m.kind == 2 ? Theme.text-success : self.target ? Theme.text-warn : Theme.text-bright;
+            // Checkpoint numbers matter while racing; pit tags only once they're legible.
+            visible: m.kind != 2 || root.unit > 2.8px || RaceState.editing;
+            x: m.x * root.unit - self.width / 2;
+            y: m.y * root.unit - 8px;
+            width: max(19px, tag.preferred-width + 9px);
+            height: 17px;
+            background: self.target ? Theme.text-warn : Theme.overlay-scrim;
+            border-radius: 4px;
+            tag := Label {
+                text: m.label;
+                color: parent.target ? Theme.border-dark : parent.ink;
+                horizontal-alignment: center;
+                font-weight: 700;
+            }
+        }
+
+        if !RaceState.editing: Rectangle {
+            for car in RaceState.cars: Rectangle {
+                x: car.x * root.unit;
+                y: car.y * root.unit;
+                width: 0; height: 0;
+                property <length> size: max(9px, RaceState.sprite-size * root.unit);
+                property <float> shrink: car.sink > 0 ? 0.55 + 0.45 * car.sink : 1;
+                // Ground shadow, left behind on the ground while the car is in the air.
+                if car.airborne: Rectangle {
+                    width: 3.5 * root.unit; height: 2.2 * root.unit;
+                    x: -self.width / 2;
+                    y: (car.shadow-y - car.y) * root.unit - self.height / 2;
+                    border-radius: self.height / 2;
+                    background: Theme.overlay-scrim;
+                }
+                if RaceState.gpu: Rectangle {
+                    // Soft drop shadow, offset down-right as the light comes from the top left.
+                    width: RaceState.body-w * root.unit * parent.shrink;
+                    height: RaceState.body-h * root.unit * parent.shrink;
+                    x: -self.width / 2 + 0.25 * root.unit;
+                    y: -self.height / 2 + 0.35 * root.unit;
+                    border-radius: self.height / 3;
+                    background: #0c121880;
+                    transform-rotation: car.heading * 1deg;
+                    visible: !car.airborne && car.sink == 0;
+                }
+                if RaceState.gpu: Image {
+                    width: RaceState.body-w * root.unit * parent.shrink;
+                    height: RaceState.body-h * root.unit * parent.shrink;
+                    x: -self.width / 2;
+                    y: -self.height / 2;
+                    source: car.sprite;
+                    image-fit: fill;
+                    transform-rotation: car.heading * 1deg;
+                    opacity: car.sink > 0 ? max(0, car.sink * 1.5 - 0.5) : car.under ? 0.38 : 1;
+                }
+                if !RaceState.gpu: Image {
+                    width: parent.size * parent.shrink;
+                    height: self.width;
+                    x: -self.width / 2;
+                    y: -self.height / 2;
+                    source: car.sprite;
+                    image-fit: fill;
+                    opacity: car.sink > 0 ? max(0, car.sink * 1.5 - 0.5) : car.under ? 0.38 : 1;
+                }
+                if car.sink > 0 || car.hit > 0: Rectangle {
+                    property <float> life: car.sink > 0 ? car.sink : car.hit;
+                    width: (1 + (1 - self.life) * 2.4) * parent.size;
+                    height: self.width * 0.74;
+                    x: -self.width / 2;
+                    y: -self.height / 2;
+                    border-radius: self.height / 2;
+                    border-color: car.sink > 0 ? Theme.text-primary-bright : Theme.text-warn;
+                    border-width: 2px;
+                    opacity: self.life;
+                    background: car.sink > 0 ? Theme.text-accent.with-alpha(0.25) : Theme.led-warn.with-alpha(0.45);
+                }
+                if car.tag != "": Rectangle {
+                    width: max(18px, label.preferred-width + 8px);
+                    height: 14px;
+                    x: -self.width / 2;
+                    y: -parent.size * 0.5 - 13px;
+                    background: car.mine ? Theme.text-warn : Theme.overlay-scrim;
+                    border-radius: 3px;
+                    label := Label {
+                        text: car.tag;
+                        color: car.mine ? Theme.border-dark : Theme.text;
+                        font-size: Theme.font-size-caption;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+
+        pointer := TouchArea {
+            property <bool> pan;
+            property <bool> painting;
+            property <length> grab-x;
+            property <length> grab-y;
+            mouse-cursor: !RaceState.editing ? default : self.pan ? MouseCursor.grabbing
+                : RaceState.tool == 8 ? MouseCursor.move : crosshair;
+            function at-x() -> float { self.mouse-x / root.unit }
+            function at-y() -> float { self.mouse-y / root.unit }
+            scroll-event(e) => {
+                if RaceState.editing {
+                    let u = self.mouse-x / board.width;
+                    let v = self.mouse-y / board.height;
+                    let x = self.mouse-x + board.x - root.width / 2;
+                    let y = self.mouse-y + board.y - root.height / 2;
+                    RaceState.zoom = clamp(RaceState.zoom * (e.delta-y > 0px ? 1.25 : 1 / 1.25), 1, 16);
+                    RaceState.cx = clamp(u - x / board.width, 0, 1);
+                    RaceState.cy = clamp(v - y / board.height, 0, 1);
+                    return accept;
+                }
+                if root.follow {
+                    RaceState.chase-zoom = clamp(RaceState.chase-zoom * (e.delta-y > 0px ? 1.15 : 1 / 1.15), 4, 24);
+                    return accept;
+                }
+                reject
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    if self.painting && e.button == PointerEventButton.left {
+                        RaceState.release(self.at-x(), self.at-y());
+                    }
+                    self.pan = false;
+                    self.painting = false;
+                }
+                if !RaceState.editing || e.kind != PointerEventKind.down { return; }
+                if e.button == PointerEventButton.middle || (e.button == PointerEventButton.left && e.modifiers.shift) {
+                    self.pan = true;
+                    self.grab-x = self.mouse-x;
+                    self.grab-y = self.mouse-y;
+                } else if e.button == PointerEventButton.right {
+                    RaceState.rotate(e.modifiers.shift ? -1 : 1);
+                } else if e.button == PointerEventButton.left {
+                    root.focus-keys();
+                    self.painting = true;
+                    RaceState.draw(self.at-x(), self.at-y(), true);
+                }
+            }
+            moved => {
+                if !RaceState.editing { return; }
+                if self.pan {
+                    RaceState.cx = clamp((root.width / 2 - board.x + self.grab-x - self.mouse-x) / board.width, 0, 1);
+                    RaceState.cy = clamp((root.height / 2 - board.y + self.grab-y - self.mouse-y) / board.height, 0, 1);
+                } else if self.painting && self.pressed {
+                    RaceState.draw(self.at-x(), self.at-y(), false);
+                }
+                RaceState.hover(self.at-x(), self.at-y());
+            }
+        }
+        if RaceState.editing && pointer.has-hover && RaceState.tool == 5: Image {
+            source: RaceState.ghost;
+            width: self.source.width / 5 * root.unit;
+            height: self.source.height / 5 * root.unit;
+            x: pointer.mouse-x - self.width / 2;
+            y: pointer.mouse-y - self.height / 2;
+            opacity: 0.82;
+        }
+        if RaceState.editing && RaceState.anchor != "" && pointer.pressed: Path {
+            width: board.width; height: board.height;
+            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+            commands: RaceState.anchor + " L " + pointer.at-x() + " " + pointer.at-y();
+            stroke: Theme.text-warn;
+            stroke-width: 2px;
+            fill: transparent;
+        }
+        // Brush outline for tools that work on an area.
+        if RaceState.editing && pointer.has-hover && !pointer.pan && (RaceState.tool <= 4 || RaceState.tool == 9) && RaceState.tool != 1: Rectangle {
+            width: root.unit * 2 * RaceState.size;
+            height: self.width;
+            x: pointer.mouse-x - self.width / 2;
+            y: pointer.mouse-y - self.height / 2;
+            border-width: 1px;
+            border-color: RaceState.tool == 9 ? Theme.text-danger : Theme.text-bright;
+            border-radius: self.width / 2;
+            background: Theme.glass-tree;
+        }
+    }
+}

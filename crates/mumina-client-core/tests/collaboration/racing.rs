@@ -44,6 +44,23 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
     let b = ClientController::open_in_dir(&dir.join("b")).unwrap();
     super::connect(&a, port, "race", &fp).await;
     super::connect(&b, port, "race", &fp).await;
+    // The circuit library is independent of taking a slot on the grid.
+    let mut grand = mumina_client_core::racing::coast_run();
+    grand.name = "Long Coast".into();
+    let mut bad = grand.clone();
+    bad.objects[0].turns = ROTATIONS;
+    assert!(a.server_tracks(TrackRequest::Save(bad)).await.is_err());
+    a.server_tracks(TrackRequest::Save(grand.clone()))
+        .await
+        .unwrap();
+    let saved = b
+        .server_tracks(TrackRequest::Load(grand.name.clone()))
+        .await
+        .unwrap();
+    assert!(matches!(saved,TrackResponse::Loaded(t) if t==grand));
+    a.server_tracks(TrackRequest::Remove(grand.name))
+        .await
+        .unwrap();
     let paint = Paint {
         model: Model::Nauris,
         rgb: 0xe30921,
@@ -80,13 +97,32 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
         true,
     )
     .unwrap();
+    let gates = d.track.gates.len();
     d.stroke(Point { x: 49, y: 67 }, Tool::Gate, 1, true)
         .unwrap();
-    d.stroke(Point { x: 58, y: 73 }, Tool::Gate, 1, true)
-        .unwrap();
+    d.release(Point { x: 58, y: 73 }, Tool::Gate).unwrap();
+    assert_eq!(d.track.gates.len(), gates + 1);
     b.save_track(d.track.clone()).await.unwrap();
     assert_eq!(b.saved_tracks().await.unwrap(), vec![d.track.clone()]);
-    guest.send(Request::Circuit(d.track.clone())).unwrap();
+    let catalog = b
+        .server_tracks(TrackRequest::Save(d.track.clone()))
+        .await
+        .unwrap();
+    assert!(matches!(catalog,TrackResponse::Catalog(v) if v[0].mine));
+    assert!(
+        a.server_tracks(TrackRequest::Save(d.track.clone()))
+            .await
+            .is_err()
+    );
+    let TrackResponse::Loaded(shared) = a
+        .server_tracks(TrackRequest::Load(d.track.name.clone()))
+        .await
+        .unwrap()
+    else {
+        panic!("missing server circuit");
+    };
+    assert_eq!(shared, d.track);
+    guest.send(Request::Circuit(shared)).unwrap();
     let view = wait(&mut host, |v| v.track.name == "Ski slope").await;
     assert_eq!(*view.track, d.track);
     // Fill the rest of the real grid serially. Only the server tick runs concurrently.

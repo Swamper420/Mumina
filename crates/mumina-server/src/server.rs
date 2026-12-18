@@ -320,6 +320,9 @@ async fn handle_connection(
                         handle_word_lists_stream(send, recv, sr, peer_pubkey, peer_is_admin).await;
                     }
                     StreamKind::Racing => racing.serve(send, recv, session_id, nick).await,
+                    StreamKind::TrackLibrary => {
+                        crate::racing::library(send, recv, sr, peer_pubkey).await
+                    }
                     StreamKind::BotPanel => {
                         let peer = PanelPeer {
                             session_id,

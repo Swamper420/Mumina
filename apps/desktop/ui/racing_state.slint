@@ -1,0 +1,135 @@
+// Typed state shared by the race window's stage, HUD, lobby and editor panels.
+// Rust (`src/racing/`) owns every value; Slint only lays it out.
+
+/// One car on the board. Positions are board metres (projected for elevation).
+export struct RaceCar {
+    x: float, y: float, shadow-y: float, heading: float, sprite: image, color: color,
+    tag: string, mine: bool, sink: float, hit: float, under: bool, airborne: bool,
+}
+/// One line in the standings, results or lobby grid.
+export struct RaceRow { position: int, name: string, result: string, detail: string, color: color, mine: bool }
+export struct CourseTile { x: float, y: float, w: float, h: float, pixels: image }
+export struct TrailTile { x: float, y: float, span: float, pixels: image }
+/// kind: 0 checkpoint label, 1 start arrow, 2 pit crew.
+export struct RaceMarker { x: float, y: float, label: string, kind: int }
+
+export global RaceState {
+    // Screen and mode.
+    in property <bool> editing;
+    in property <bool> online;
+    in property <bool> joining;
+    in property <bool> host;
+    in property <bool> lobby: true;
+    in property <bool> racing;
+    in property <bool> results;
+    in property <bool> paused;
+    in property <bool> connected;
+    in property <bool> busy;
+    in property <bool> audio-failed;
+    /// The renderer can rotate images, so cars turn smoothly without baked sprites.
+    in property <bool> gpu: true;
+    in property <bool> fullscreen;
+    in-out property <bool> menu;
+    in-out property <bool> chase;
+    /// Chase camera scale in pixels per metre.
+    in-out property <float> chase-zoom: 9;
+    in-out property <float> volume: 55;
+    in property <string> message;
+
+    // Course, in metres. The board adds headroom rows above the circuit for raised art.
+    in property <float> world-w: 300;
+    in property <float> world-h: 160;
+    in property <float> course-scale: 5;
+    in property <[CourseTile]> course;
+    in property <[TrailTile]> trails;
+    in property <[RaceMarker]> markers;
+    in property <string> gate-lines;
+    in property <string> target-line;
+    in property <[RaceCar]> cars;
+    in property <float> body-w: 4.1;
+    in property <float> body-h: 2.2;
+    in property <float> sprite-size: 5;
+    in property <float> focus-x: 150;
+    in property <float> focus-y: 80;
+
+    // Race HUD.
+    in property <string> track-title;
+    in property <string> clock;
+    in property <string> best;
+    in property <string> position;
+    in property <string> lap;
+    in property <string> next-label;
+    in property <string> banner;
+    in property <string> surface;
+    in property <float> speed;
+    in property <float> fuel;
+    in property <float> tires;
+    in property <int> next;
+    in property <int> held;
+    in property <[RaceRow]> standings;
+
+    // Lobby and garage.
+    in property <[string]> tracks;
+    in-out property <int> track-index;
+    in property <string> summary;
+    in property <[color]> palette;
+    in property <image> preview;
+    in-out property <int> paint;
+    in-out property <int> vehicle;
+
+    // Track editor. Tools: 0 brush, 1 fill, 2 raise, 3 lower, 4 smooth,
+    // 5 place scenery, 6 checkpoint, 7 start line, 8 move, 9 erase.
+    in-out property <int> tool;
+    in-out property <int> surface-index: 1;
+    in-out property <int> prop;
+    in-out property <float> size: 9;
+    in-out property <int> turns;
+    in-out property <int> direction;
+    in-out property <int> laps: 3;
+    in-out property <string> draft-name;
+    in property <[image]> props;
+    in property <[color]> surfaces;
+    in property <image> ghost;
+    /// "M x y" in board metres while a checkpoint or start drag is in progress.
+    in property <string> anchor;
+    in property <[string]> owned;
+    in property <[string]> problems;
+    in property <string> cursor;
+    in property <string> counts;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in-out property <float> zoom: 1;
+    in-out property <float> cx: 0.5;
+    in-out property <float> cy: 0.5;
+
+    callback tick();
+    callback drive(int, bool);
+    callback garage();
+    callback multiplayer();
+    callback start();
+    callback restart();
+    callback lobby-return();
+    callback pause(bool);
+    callback toggle-fullscreen();
+    callback edit();
+    callback cancel();
+    callback apply();
+    callback save(bool);
+    callback refresh();
+    callback remove(string);
+    callback load(int);
+    callback undo();
+    callback redo();
+    callback clear();
+    callback select-tool();
+    callback draw(float, float, bool);
+    callback release(float, float);
+    callback hover(float, float);
+
+    public function rotate(delta: int) {
+        if self.tool == 5 { self.turns = Math.mod(self.turns + 24 + delta, 24); }
+        if self.tool == 7 { self.direction = Math.mod(self.direction + 24 + delta, 24); }
+        self.select-tool();
+    }
+    public function fit() { self.zoom = 1; self.cx = 0.5; self.cy = 0.5; }
+}

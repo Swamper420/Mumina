@@ -122,3 +122,22 @@ impl Lobby {
         self.publish(&race);
     }
 }
+
+pub async fn library(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    store: crate::store::ServerStore,
+    owner: mumina_protocol::PublicKeyBytes,
+) {
+    let Ok(Ok(Some(req))) =
+        tokio::time::timeout(Duration::from_secs(15), read_cbor_frame(&mut recv)).await
+    else {
+        return;
+    };
+    let response = store.tracks(req, owner).await.unwrap_or_else(|e| {
+        tracing::warn!(error=%e,"race library operation failed");
+        TrackResponse::Error("Circuit library unavailable".into())
+    });
+    let _ = write_cbor_frame(&mut send, &response).await;
+    let _ = send.finish();
+}

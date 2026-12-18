@@ -465,6 +465,31 @@ impl StorageKey {
         )
     }
 
+    pub fn encrypt_track(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        track: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(
+            &[b"mumina/track/1".as_slice(), owner, name.as_bytes()].concat(),
+            track,
+        )
+    }
+    pub fn decrypt_track(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/track/1".as_slice(), owner, name.as_bytes()].concat(),
+            nonce,
+            data,
+        )
+    }
+
     pub fn encrypt_emoji(
         &self,
         owner: &[u8; 32],
@@ -678,6 +703,20 @@ mod tests {
 
         // Swapping channel_id must fail authentication.
         assert!(key.decrypt_message(2, 55, &pubkey, &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn track_aead_binds_owner_name_and_domain() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let (nonce, ct) = key.encrypt_track(&owner, "Dunes", b"circuit").unwrap();
+        assert_eq!(
+            key.decrypt_track(&owner, "Dunes", &nonce, &ct).unwrap(),
+            b"circuit"
+        );
+        assert!(key.decrypt_track(&owner, "Lake", &nonce, &ct).is_err());
+        assert!(key.decrypt_track(&[8; 32], "Dunes", &nonce, &ct).is_err());
+        assert!(key.decrypt_emoji(&owner, "Dunes", &nonce, &ct).is_err());
     }
 
     #[test]

@@ -160,7 +160,8 @@ pub enum StreamKind {
     /// (see `BotPanelFrame`).
     BotPanel = 0x0A,
     /// Optional bidirectional arcade race (one driver per authenticated session).
-    Racing = 0x0C,
+    Racing = 0x0D,
+    TrackLibrary = 0x0E,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -185,7 +186,8 @@ impl TryFrom<u8> for StreamKind {
             0x08 => Ok(Self::MediaDownloadChunked),
             0x09 => Ok(Self::DrawWordLists),
             0x0A => Ok(Self::BotPanel),
-            0x0C => Ok(Self::Racing),
+            0x0D => Ok(Self::Racing),
+            0x0E => Ok(Self::TrackLibrary),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }

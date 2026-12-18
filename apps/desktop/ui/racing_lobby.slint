@@ -1,0 +1,115 @@
+// Lobby side panel: pick a circuit, set up the car and start or join a race.
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, Gloss, Label, ScrollView, SectionHeader, SegmentedButtons } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+import { DrivingKeys, Gauge } from "racing_instruments.slint";
+
+export component RaceLobby inherits VerticalLayout {
+    callback focus-keys();
+    padding: 11px;
+    spacing: 8px;
+
+    SectionHeader { title: "CIRCUIT"; }
+    AeroComboBox {
+        model: RaceState.tracks;
+        current-index <=> RaceState.track-index;
+        enabled: !RaceState.busy && !RaceState.joining;
+        tip: RaceState.online ? "Anyone in the lobby can choose the circuit" : "Choose a circuit to practice";
+        selected(i) => { RaceState.load(i); root.focus-keys(); }
+    }
+    Label { text: RaceState.summary; color: Theme.text-secondary; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 6px;
+        AeroButton {
+            text: "Edit circuit"; icon: @image-url("icons/edit.svg"); horizontal-stretch: 1;
+            enabled: !RaceState.joining && !RaceState.busy;
+            tip: "Open this circuit in the track editor";
+            clicked => { RaceState.edit(); }
+        }
+        if RaceState.connected: AeroButton {
+            icon: @image-url("icons/refresh.svg"); enabled: !RaceState.busy;
+            tip: "Reload saved and server circuits";
+            clicked => { RaceState.refresh(); }
+        }
+    }
+
+    SectionHeader { title: "CAR"; }
+    SegmentedButtons {
+        options: ["Tojota Korolla", "Tojota Nauris"];
+        current-index <=> RaceState.vehicle;
+        selected(i) => { RaceState.garage(); }
+    }
+    Rectangle {
+        height: 64px;
+        background: Theme.input;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        for stripe in 3: Rectangle {
+            x: 2px; width: parent.width - 4px;
+            height: stripe == 1 ? 10px : 3px;
+            y: (parent.height - self.height) / 2 + (stripe - 1) * 11px;
+            background: RaceState.palette[RaceState.paint].with-alpha(0.26);
+        }
+        Image {
+            y: 6px; width: 100%; height: parent.height - 12px;
+            source: RaceState.preview; image-fit: contain; image-rendering: pixelated;
+        }
+    }
+    HorizontalLayout {
+        height: 22px; spacing: 4px;
+        for c[i] in RaceState.palette: Rectangle {
+            background: c;
+            border-radius: Theme.radius-sm;
+            border-width: RaceState.paint == i ? 2px : 1px;
+            border-color: RaceState.paint == i ? Theme.text-bright : Theme.border-inset;
+            accessible-role: button;
+            accessible-label: "Paint " + (i + 1);
+            accessible-action-default => { RaceState.paint = i; RaceState.garage(); }
+            Gloss { }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { RaceState.paint = i; RaceState.garage(); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Gauge { label: "Speed"; value: RaceState.vehicle == 0 ? 100 : 88; horizontal-stretch: 1; }
+        Gauge { label: "Launch"; value: RaceState.vehicle == 0 ? 83 : 100; horizontal-stretch: 1; }
+        Gauge { label: "Turn"; value: RaceState.vehicle == 0 ? 83 : 100; horizontal-stretch: 1; }
+    }
+
+    SectionHeader { title: "DRIVERS   " + RaceState.standings.length + " / 16"; }
+    ScrollView {
+        vertical-stretch: 1;
+        min-height: 60px;
+        VerticalLayout {
+            alignment: start;
+            for row[i] in RaceState.standings: Rectangle {
+                height: 24px;
+                background: row.mine ? Theme.row-selected-glass : Math.mod(i, 2) == 1 ? Theme.zebra-row : transparent;
+                HorizontalLayout {
+                    padding-left: 6px; padding-right: 6px; spacing: 7px;
+                    Label { text: row.position; width: 16px; color: Theme.text-secondary; }
+                    Rectangle { width: 5px; background: row.color; }
+                    Label { text: row.name; overflow: elide; horizontal-stretch: 1; font-weight: row.mine ? 700 : 400; }
+                    Label { text: row.result; color: Theme.text-accent; }
+                }
+            }
+        }
+    }
+
+    DrivingKeys { held: RaceState.held; }
+    AeroButton {
+        text: !RaceState.host ? "Waiting for the host to start" : "Start race";
+        enabled: RaceState.host && !RaceState.joining && !RaceState.busy;
+        primary: true; horizontal-stretch: 1;
+        tip: "Enter";
+        clicked => { RaceState.start(); root.focus-keys(); }
+    }
+    AeroButton {
+        text: RaceState.joining ? "Joining…" : RaceState.online ? "Leave server race" : "Join server race";
+        enabled: !RaceState.joining && (RaceState.online || RaceState.connected);
+        horizontal-stretch: 1;
+        tip: RaceState.connected || RaceState.online ? "" : "Connect to a server in Mumina first";
+        clicked => { RaceState.multiplayer(); }
+    }
+}

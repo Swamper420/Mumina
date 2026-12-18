@@ -1,0 +1,164 @@
+//! Local circuit files. Names are hashed for filenames and older layouts are converted once.
+use super::{ClientController, validate};
+use mumina_protocol::racing::*;
+use std::path::PathBuf;
+
+impl ClientController {
+    async fn track_dir(&self) -> PathBuf {
+        self.state.read().await.engine.config_dir().join("tracks")
+    }
+
+    pub async fn save_track(&self, t: Track) -> Result<(), String> {
+        validate(&t)?;
+        let dir = self.track_dir().await;
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            use sha2::{Digest, Sha256};
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            // Names received from peers are never used as paths.
+            let file = dir.join(format!(
+                "{}.json",
+                hex::encode(Sha256::digest(t.name.as_bytes()))
+            ));
+            let bytes = serde_json::to_vec(&t).map_err(|e| e.to_string())?;
+            let tmp = file.with_extension("tmp");
+            std::fs::write(&tmp, bytes)
+                .and_then(|()| std::fs::rename(tmp, file))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn saved_tracks(&self) -> Result<Vec<Track>, String> {
+        let dir = self.track_dir().await;
+        tokio::task::spawn_blocking(move || {
+            let mut tracks = Vec::new();
+            if dir.exists() {
+                for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "json")
+                        && entry.metadata().is_ok_and(|m| m.len() < 2 * 1024 * 1024)
+                        && let Ok(bytes) = std::fs::read(path)
+                        && let Some(track) = decode_track(&bytes)
+                        && validate(&track).is_ok()
+                    {
+                        tracks.push(track);
+                    }
+                }
+            }
+            tracks.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(tracks)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+// v7.2 JSON circuits stored circular checkpoints and unrotated prop pairs.
+// Orient each replacement line across the approach from the previous checkpoint.
+fn decode_track(bytes: &[u8]) -> Option<Track> {
+    if let Ok(t) = serde_json::from_slice(bytes) {
+        return Some(t);
+    }
+    #[derive(serde::Deserialize)]
+    struct Legacy {
+        name: String,
+        terrain: Vec<u8>,
+        objects: Vec<OldObject>,
+        gates: Vec<OldGate>,
+        start: Point,
+        direction: u8,
+        laps: u8,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum OldObject {
+        Pair(Point, Prop),
+        Rotated(Object),
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum OldGate {
+        Circular(Point),
+        Line(Gate),
+    }
+    let old: Legacy = serde_json::from_slice(bytes).ok()?;
+    let mut prev = old.start;
+    let gates = old
+        .gates
+        .into_iter()
+        .map(|gate| {
+            let p = match gate {
+                OldGate::Line(g) => return g,
+                OldGate::Circular(p) => p,
+            };
+            let dx = p.x as f32 - prev.x as f32;
+            let dy = p.y as f32 - prev.y as f32;
+            prev = p;
+            let scale = 8. / dx.hypot(dy).max(1.);
+            let end = |sign: f32| Point {
+                x: (p.x as f32 + sign * dy * scale)
+                    .round()
+                    .clamp(0., (WIDTH - 1) as f32) as u16,
+                y: (p.y as f32 - sign * dx * scale)
+                    .round()
+                    .clamp(0., (HEIGHT - 1) as f32) as u16,
+            };
+            Gate {
+                a: end(-1.),
+                b: end(1.),
+            }
+        })
+        .collect();
+    Some(Track {
+        layout: Layout::Classic,
+        name: old.name,
+        terrain: old.terrain,
+        objects: old
+            .objects
+            .into_iter()
+            .map(|o| match o {
+                OldObject::Pair(at, kind) => Object { at, kind, turns: 0 },
+                OldObject::Rotated(mut obj) => {
+                    obj.turns = obj.turns.saturating_mul(6);
+                    obj
+                }
+            })
+            .collect(),
+        gates,
+        start: old.start,
+        direction: old.direction.checked_mul(6)?,
+        laps: old.laps,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::racing::pine_bay;
+
+    #[test]
+    fn v73_quarter_turns_convert_once() {
+        let mut old = serde_json::to_value(pine_bay()).unwrap();
+        old.as_object_mut().unwrap().remove("layout");
+        old["direction"] = 2.into();
+        old["objects"][0]["turns"] = 3.into();
+        let t = decode_track(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!((t.direction, t.objects[0].turns), (12, 18));
+        assert_eq!(decode_track(&serde_json::to_vec(&t).unwrap()).unwrap(), t);
+    }
+
+    #[test]
+    fn v72_circuit_loads_as_lines_and_unrotated_props() {
+        let old = serde_json::json!({
+            "name":"Lake", "terrain":vec![0;WIDTH*HEIGHT], "start":Point{x:80,y:40},
+            "direction":0,"laps":3, "objects":[[Point{x:20,y:20},"Pit"]],
+            "gates":[Point{x:120,y:40},Point{x:120,y:80}]
+        });
+        let t = decode_track(&serde_json::to_vec(&old).unwrap()).unwrap();
+        validate(&t).unwrap();
+        assert_eq!(t.gates[0].a.x, 120);
+        assert_eq!(t.gates[1].a.y, 80);
+        assert_eq!(t.objects[0].turns, 0);
+    }
+}

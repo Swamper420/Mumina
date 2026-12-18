@@ -32,9 +32,17 @@ Use **↑ / W** to accelerate, **↓ / S** to brake or reverse, and **← → / 
 
 Ease off before a fast bend. Braking while steering swings the rear wide, and a fast crest can lift the tires clear of the track. Steering and braking take effect again on landing. Tire tracks appear on loose ground and skids leave rubber on pavement.
 
-In **Track editor**, load Pine Bay, North Pass, or a saved circuit. **Clear** gives you a blank field. Set a brush radius of 1–16 m and drag to paint roads or shape slopes. Hover over the circuit to preview an object. Use **Rotate**, **R** or right-click for quarter turns before placing it. Bridges have a ramp at each end and room to drive underneath from the side.
+Start on **Harbor Loop** or choose Pine Bay, North Pass, Coast Run or a saved circuit in the lobby. The next checkpoint is highlighted in gold. Landing in water costs two seconds before the car returns to dry ground. The **Sound** slider controls engine, road, impact and race sounds. Set it to zero to mute the race.
 
-Place a start line with room behind it for four rows of cars and add one or more pit crews. Select **Gate** and click two ends across the road. Add 2–24 gates in driving order. **Undo** cancels a pending end or removes the whole last gate. **Erase** works anywhere along a gate. **Save** stores the track locally and replaces any track with the same name. **Use circuit** sets up practice. In multiplayer, any driver can choose **Use for everyone** while the lobby is open.
+Press **F11** or the full screen button to race full screen. Press **C** to switch between the whole circuit and a camera that follows your car, and zoom it with the mouse wheel or **+ / −**. The follow camera shows a minimap. **Esc** opens the race menu. Offline practice pauses while it is open.
+
+Fans line the bends. They step aside for nobody: hitting one costs a good part of your speed, the fan stays down for the rest of the race, and your tires leave red tracks for a few seconds.
+
+In **Track editor**, **New** gives you a blank 1500 × 800 pixel circuit. Zoom with the wheel, pan with the middle mouse button or Shift-drag, and press **0** or click the zoom percentage to fit the circuit. **Ground** tools paint a surface, flood-fill an area, raise, lower or smooth the ground with a radius of 1–48 m. **Scenery** places trees, houses, stands, barriers, bridges, pit crews and **Fans**. Drag barriers and fans along the roadside to place a row. Rotate scenery with **R**, right-click or the **±15°** buttons. Bridges have a ramp at each end and room to drive underneath from the side.
+
+Under **Course**, click a road with **Checkpoint** to span it, or drag to draw your own line. Add 2–24 checkpoints in driving order. Click with **Start** to place the starting grid, or drag in the driving direction to aim it, leaving room behind for four rows of cars. **Move** drags scenery, the start or a checkpoint end, and **Erase** removes scenery and checkpoints. **Ctrl+Z** and **Ctrl+Y** undo and redo up to 60 steps. The panel lists what is still missing before the circuit can be raced.
+
+**Save** stores a copy on this device. **Share** saves a named circuit on the server for everyone connected to it. You can replace or delete your own server circuits. Choose a different name to save a copy of someone else’s circuit. Use **Refresh** in the lobby to pick up other drivers’ changes. Server saves survive restarts. **Test drive** sets up practice. In multiplayer, any driver can choose **Use for everyone** while the lobby is open. Update the server and every racing client together.
 
 ## Documentation
 

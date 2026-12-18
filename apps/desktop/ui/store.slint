@@ -170,6 +170,9 @@ export global Store {
     // --- Window ---
     in property <bool> maximized;
     in property <bool> focused: true;
+    /// A game window is open. Slint animates every window together, so decorative
+    /// animations here pause rather than steal the game's frames.
+    in property <bool> game-open;
     in property <string> window-subtitle;
     in-out property <length> sidebar-width: 256px;
 

@@ -6,7 +6,10 @@ const RED: Paint = Paint {
 };
 
 fn practice() -> Race {
-    let mut r = Race::default();
+    let mut r = Race {
+        track: Arc::new(pine_bay()),
+        ..Default::default()
+    };
     validate(r.track()).unwrap();
     r.join(1, "A".into(), RED).unwrap();
     r
@@ -146,14 +149,99 @@ fn surfaces_and_models_change_handling() {
 }
 
 #[test]
-fn starting_surfaces_and_clearance_for_both_circuits() {
-    for t in [pine_bay(), north_pass()] {
+fn starting_surfaces_and_clearance_for_all_circuits() {
+    for t in [harbor_loop(), pine_bay(), north_pass(), coast_run()] {
         validate(&t).unwrap();
         for i in 0..MAX_DRIVERS {
             let (x, y, _) = grid(&t, i);
             assert_eq!(surface(&t, x, y), Surface::Asphalt);
         }
     }
+}
+
+#[test]
+fn built_in_circuits_line_their_bends_with_fans() {
+    for t in [harbor_loop(), pine_bay(), north_pass(), coast_run()] {
+        let fans = t
+            .objects
+            .iter()
+            .filter(|o| o.kind == Prop::Spectator)
+            .count();
+        eprintln!("{}: {fans} fans, {} objects", t.name, t.objects.len());
+        assert!(fans >= 25, "{} has only {fans} fans", t.name);
+        assert!(t.objects.len() <= MAX_OBJECTS);
+    }
+}
+
+fn fan_run(fan: bool) -> Race {
+    let mut r = practice();
+    let mut t = (*r.track).clone();
+    t.terrain.fill(Surface::Asphalt as u8);
+    t.objects.retain(|o| o.kind == Prop::Pit);
+    if fan {
+        t.objects.push(Object {
+            at: Point { x: 60, y: 64 },
+            kind: Prop::Spectator,
+            turns: 0,
+        });
+    }
+    r.track = Arc::new(t);
+    r.state.phase = Phase::Racing;
+    let c = &mut r.state.cars[0];
+    (c.x, c.y, c.heading) = (40., 64., 0.);
+    r.motion[0].vx = 30.;
+    r.apply(1, Request::Input(GAS)).unwrap();
+    for _ in 0..60 {
+        r.step();
+    }
+    r
+}
+
+#[test]
+fn running_over_a_fan_costs_speed_stains_tires_and_resets_in_the_lobby() {
+    let clean = fan_run(false);
+    let mut hit = fan_run(true);
+    assert!(clean.state.downed.is_empty());
+    assert_eq!(hit.state.downed, vec![hit.track.objects.len() as u16 - 1]);
+    let (fast, slow) = (clean.state.cars[0].speed, hit.state.cars[0].speed);
+    assert!(slow < fast * 0.8, "{slow} vs {fast}");
+    let c = &hit.state.cars[0];
+    assert!(c.stained > 0 && c.stained < STAIN_TICKS);
+    assert!(c.impact_tick > 0, "the knockdown registers as an impact");
+    // A fallen fan only smears the tires and never counts twice.
+    let fan = hit.track.objects.last().unwrap().at;
+    let c = &mut hit.state.cars[0];
+    (c.x, c.y, c.stained) = (fan.x as f32 - 3., fan.y as f32, 0);
+    hit.motion[0].vx = 30.;
+    let before = hit.motion[0].vx;
+    for _ in 0..12 {
+        hit.step();
+    }
+    assert_eq!(hit.state.downed.len(), 1);
+    assert!(hit.state.cars[0].stained > STAIN_TICKS / 3);
+    assert!(hit.motion[0].vx.hypot(hit.motion[0].vy) > before * 0.7);
+    for _ in 0..STAIN_TICKS {
+        hit.step();
+    }
+    assert_eq!(hit.state.cars[0].stained, 0);
+    hit.apply(1, Request::Lobby).unwrap();
+    assert!(hit.state.downed.is_empty());
+}
+
+#[test]
+fn spectators_are_not_solid_and_stay_off_the_grid() {
+    let mut t = harbor_loop();
+    let (x, y, _) = grid(&t, 5);
+    t.objects.push(Object {
+        at: Point {
+            x: x as u16,
+            y: y as u16,
+        },
+        kind: Prop::Spectator,
+        turns: 0,
+    });
+    assert_eq!(validate(&t), Err("Keep spectators off the starting grid"));
+    assert_eq!(radius(Prop::Spectator), 0.);
 }
 
 #[test]
@@ -190,13 +278,30 @@ fn impacts_and_elevation_affect_the_same_throttle_input() {
 }
 
 #[test]
+fn harbor_loop_can_be_finished_with_driver_input_alone() {
+    let path = [
+        (181., 124.),
+        (230., 104.),
+        (264., 80.),
+        (276., 60.),
+        (265., 25.),
+        (224., 22.),
+        (195., 46.),
+        (166., 67.),
+        (136., 56.),
+        (95., 24.),
+        (52., 19.),
+        (31., 52.),
+        (34., 81.),
+        (57., 104.),
+        (90., 124.),
+        (160., 124.),
+    ];
+    drive_lap(harbor_loop(), &path, 20., 7., 75);
+}
+
+#[test]
 fn pine_bay_can_be_finished_with_driver_input_alone() {
-    use std::f32::consts::{PI, TAU};
-    let mut r = practice();
-    let mut t = pine_bay();
-    t.laps = 1;
-    r.apply(1, Request::Circuit(t)).unwrap();
-    r.apply(1, Request::Start).unwrap();
     let path = [
         (162., 90.),
         (170., 54.),
@@ -211,22 +316,44 @@ fn pine_bay_can_be_finished_with_driver_input_alone() {
         (75., 101.),
         (110., 101.),
     ];
+    drive_lap(pine_bay(), &path, 19., 6., 60);
+}
+
+#[test]
+fn coast_run_can_be_finished_with_driver_input_alone() {
+    let path: Vec<_> = (22..=20 * COAST.len() + 22)
+        .map(|k| centerline(COAST, k / 20, (k % 20) as f32 / 20.))
+        .collect();
+    drive_lap(coast_run(), &path, 33., 16., 180);
+}
+
+fn drive_lap(mut t: Track, path: &[(f32, f32)], speed: f32, range: f32, timeout: u32) {
+    use std::f32::consts::{PI, TAU};
+    let mut r = practice();
+    t.laps = 1;
+    r.apply(1, Request::Circuit(t)).unwrap();
+    r.apply(1, Request::Start).unwrap();
     let mut target = 0;
-    for _ in 0..60 * HZ {
+    for _ in 0..timeout * HZ {
         let c = &r.state().cars[0];
         let (x, y) = path[target];
         let (dx, dy) = (x - c.x, y - c.y);
-        if dx.hypot(dy) < 6. && target + 1 < path.len() {
+        if dx.hypot(dy) < range && target + 1 < path.len() {
             target += 1;
         }
         let delta = (dy.atan2(dx) - c.heading + PI).rem_euclid(TAU) - PI;
-        let mut keys = if c.speed < 19. { GAS } else { 0 };
+        let mut keys = if c.speed < speed { GAS } else { 0 };
         if delta.abs() > 0.03 {
             keys |= if delta < 0. { LEFT } else { RIGHT };
         }
         r.apply(1, Request::Input(keys)).unwrap();
         r.step();
         if r.state.phase == Phase::Results {
+            assert!(
+                r.state.downed.is_empty(),
+                "a clean lap ran through the crowd: {:?}",
+                r.state.downed
+            );
             return;
         }
     }
@@ -280,6 +407,7 @@ fn bumper_contact_transfers_speed_without_passing_through() {
     };
     assert!(b.x - a.x >= 2. * (AXLE_OFFSET + CAR_RADIUS) - 0.001);
     assert!(b.speed > a.speed && a.speed > 0.);
+    assert!(a.impact_speed > 20. && b.impact_speed == a.impact_speed);
 }
 
 #[test]
@@ -393,7 +521,7 @@ fn fast_crest_launches_and_lands_without_air_steering() {
 
 #[test]
 fn bridge_supports_both_axes_and_clearance_underneath() {
-    for turns in [0, 1] {
+    for turns in [0, 6] {
         let (mut t, mut c, mut m) = straight(12.);
         t.terrain.fill(Surface::Water as u8);
         t.objects.push(Object {
@@ -440,7 +568,7 @@ fn separate_levels_can_cross_without_contact() {
     cars[0].on_bridge = true;
     cars[0].z = 3.2;
     cars[1].heading = std::f32::consts::FRAC_PI_2;
-    collision::resolve(&t, &mut cars, &mut [m, m]);
+    collision::resolve(&t, &crowd::Index::new(&t), &mut cars, &mut [m, m]);
     assert!(cars.iter().all(|c| c.x == 30. && c.y == 64.));
 }
 
@@ -462,4 +590,86 @@ fn speed_unloads_tires_on_a_crest_and_increases_grip_in_a_dip() {
     assert!(retained_slip(3, 40.) > retained_slip(2, 40.));
     assert!(retained_slip(2, 40.) > retained_slip(1, 40.));
     assert!(retained_slip(3, 40.) > retained_slip(3, 8.));
+}
+
+#[test]
+fn sink_then_recover_without_checkpoint_credit() {
+    let mut r = practice();
+    let t = Arc::make_mut(&mut r.track);
+    t.objects.clear();
+    for row in t.terrain.chunks_mut(WIDTH) {
+        row[100..].fill(Surface::Water as u8);
+    }
+    r.state.phase = Phase::Racing;
+    r.apply(1, Request::Input(GAS)).unwrap();
+    for _ in 0..90 {
+        r.step();
+        if r.state.cars[0].sinking > 0 {
+            break;
+        }
+    }
+    let c = &r.state.cars[0];
+    assert_eq!(c.sinking, SINK_TICKS);
+    let at = c.x;
+    for _ in 1..SINK_TICKS {
+        r.step();
+    }
+    assert!(r.state.cars[0].x > at && r.state.cars[0].z < -1.5);
+    r.step();
+    let c = &r.state.cars[0];
+    assert!(c.x < 96. && c.sinking == 0 && c.gates == 0 && c.speed == 0.);
+}
+
+#[test]
+fn angled_bridge_and_boundary_impacts() {
+    let o = Object {
+        at: Point { x: 30, y: 30 },
+        kind: Prop::Bridge,
+        turns: 3,
+    };
+    assert!(bridge_lift(o, 40., 40.).is_some());
+    assert!(bridge_lift(o, 40., 20.).is_none());
+    assert!(!fits(
+        Layout::Grand,
+        Object {
+            at: Point { x: 30, y: 16 },
+            ..o
+        }
+    ));
+    let mut r = practice();
+    r.state.phase = Phase::Racing;
+    r.state.cars[0].x = 2.;
+    r.motion[0].vx = -20.;
+    r.step();
+    assert!(r.state.cars[0].impact_speed > 15.);
+    assert_eq!(r.state.cars[0].impact_tick, 1);
+}
+
+#[test]
+fn jump_and_diagonal_bridge_clear_water_but_landing_below_sinks() {
+    let mut r = practice();
+    let t = Arc::make_mut(&mut r.track);
+    t.objects = vec![Object {
+        at: Point { x: 50, y: 64 },
+        kind: Prop::Bridge,
+        turns: 3,
+    }];
+    t.terrain.fill(Surface::Water as u8);
+    r.state.phase = Phase::Racing;
+    let c = &mut r.state.cars[0];
+    c.x = 50.;
+    c.y = 64.;
+    c.z = 3.2;
+    c.on_bridge = true;
+    r.step();
+    assert_eq!(r.state.cars[0].sinking, 0);
+    let c = &mut r.state.cars[0];
+    c.x = 61.;
+    c.airborne = true;
+    r.step();
+    assert!(!r.state.cars[0].on_bridge && r.state.cars[0].sinking == 0);
+    for _ in 0..36 {
+        r.step();
+    }
+    assert!(r.state.cars[0].sinking > 0);
 }

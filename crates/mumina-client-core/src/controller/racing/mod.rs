@@ -1,5 +1,9 @@
 //! A non-blocking client for the shared grid or local practice.
+mod sound;
+pub use sound::RaceSound;
 mod editor;
+mod library;
+mod smooth;
 use super::ClientController;
 use crate::ClientError;
 pub use editor::*;
@@ -7,9 +11,12 @@ use mumina_net::{read_cbor_frame, write_cbor_frame, write_stream_kind};
 use mumina_protocol::{SessionId, StreamKind, racing::*};
 use mumina_racing::Race;
 pub use mumina_racing::{
-    CAR_RADIUS, HALF_SPAN, HALF_WIDTH, bridge_lift, cell, deck, distance, elevation, gate_distance,
-    grid, north_pass, pine_bay, surface, validate,
+    AXLE_OFFSET, CAR_RADIUS, HALF_SPAN, HALF_WIDTH, PIT_RADIUS, SPECTATOR_RADIUS, angle,
+    bridge_axes, bridge_lift, cell, coast_run, deck, distance, elevation, gate_distance, grid,
+    harbor_loop, north_pass, pine_bay, radius, surface, validate,
 };
+pub use smooth::Pose;
+use smooth::Timeline;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -26,6 +33,7 @@ enum Mode {
     Local {
         race: Race,
         last: Instant,
+        paused: bool,
     },
     Online {
         requests: mpsc::Sender<Request>,
@@ -37,6 +45,7 @@ enum Mode {
 pub struct Driver {
     pub id: SessionId,
     mode: Mode,
+    timeline: Timeline,
 }
 
 impl ClientController {
@@ -87,6 +96,7 @@ impl ClientController {
                 updates,
                 errors,
             },
+            timeline: Timeline::online(),
         })
     }
 }
@@ -100,15 +110,47 @@ impl Driver {
             mode: Mode::Local {
                 race,
                 last: Instant::now(),
+                paused: false,
             },
+            timeline: Timeline::default(),
         }
+    }
+
+    pub fn online(&self) -> bool {
+        matches!(self.mode, Mode::Online { .. })
+    }
+
+    /// Freeze offline practice. Online races keep running on the server.
+    pub fn pause(&mut self, on: bool) {
+        if let Mode::Local { last, paused, .. } = &mut self.mode {
+            if *paused && !on {
+                *last = Instant::now();
+                self.timeline.clear();
+            }
+            *paused = on;
+        }
+    }
+
+    pub fn paused(&self) -> bool {
+        matches!(self.mode, Mode::Local { paused: true, .. })
+    }
+
+    /// Car poses to draw at `now`, between the two authoritative states around it.
+    pub fn poses(&self, now: Instant) -> Option<Vec<Pose>> {
+        if self.paused() {
+            return None;
+        }
+        self.timeline.sample(now)
     }
 
     pub fn send(&mut self, req: Request) -> Result<(), String> {
         match &mut self.mode {
-            Mode::Local { race, last } => {
+            Mode::Local { race, last, .. } => {
                 if matches!(req, Request::Start) {
                     *last = Instant::now();
+                }
+                if !matches!(req, Request::Input(_)) {
+                    self.timeline.clear();
                 }
                 race.apply(self.id, req).map_err(String::from)
             }
@@ -123,13 +165,26 @@ impl Driver {
     /// Online snapshots are coalesced. Cap offline catch-up after a suspended window.
     pub fn poll(&mut self) -> Result<Option<View>, String> {
         match &mut self.mode {
-            Mode::Local { race, last } => {
+            Mode::Local { race, last, paused } => {
                 let step = Duration::from_secs_f64(1. / HZ as f64);
                 let now = Instant::now();
-                *last = (*last).max(now - Duration::from_millis(200));
+                if *paused {
+                    *last = now;
+                }
+                if now.saturating_duration_since(*last) > Duration::from_millis(200) {
+                    *last = now.checked_sub(Duration::from_millis(200)).unwrap_or(now);
+                    self.timeline.clear();
+                }
                 while *last + step <= now {
                     *last += step;
                     race.step();
+                    if race.state().phase == Phase::Racing {
+                        self.timeline
+                            .step(race.state().ticks, *last, smooth::poses(race.state()));
+                    }
+                }
+                if race.state().phase != Phase::Racing {
+                    self.timeline.clear();
                 }
                 Ok(Some(View {
                     track: race.track().clone(),
@@ -144,9 +199,13 @@ impl Driver {
                 }
                 if updates
                     .has_changed()
-                    .map_err(|_| "Race closed. Use a v7.3 or newer racing server.")?
+                    .map_err(|_| "Race closed. Check that your server supports large circuits.")?
                 {
-                    Ok(updates.borrow_and_update().clone())
+                    let view = updates.borrow_and_update().clone();
+                    if let Some(v) = &view {
+                        self.timeline.arrive(Instant::now(), &v.state);
+                    }
+                    Ok(view)
                 } else {
                     Ok(None)
                 }
@@ -172,4 +231,39 @@ pub fn order(view: &View) -> Vec<&Car> {
             .then_with(|| remaining(a).total_cmp(&remaining(b)))
     });
     cars
+}
+
+impl ClientController {
+    /// Retrieve only the requested track. Listing even a full library is a small frame.
+    pub async fn server_tracks(&self, req: TrackRequest) -> Result<TrackResponse, String> {
+        let session = self
+            .active_session_and_pubkey()
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        let exchange = async {
+            let (mut send, mut recv) = session
+                .racing_connection()
+                .open_bi()
+                .await
+                .map_err(mumina_net::NetError::from)?;
+            write_stream_kind(&mut send, StreamKind::TrackLibrary).await?;
+            write_cbor_frame(&mut send, &req).await?;
+            let _ = send.finish();
+            read_cbor_frame::<TrackResponse>(&mut recv).await
+        };
+        match tokio::time::timeout(Duration::from_secs(15), exchange).await {
+            Ok(Ok(Some(TrackResponse::Error(e)))) => Err(e),
+            Ok(Ok(Some(resp))) => {
+                if let TrackResponse::Loaded(t) = &resp {
+                    validate(t)?;
+                }
+                Ok(resp)
+            }
+            _ => Err(
+                "Server circuit library unavailable. Check your connection and server version."
+                    .into(),
+            ),
+        }
+    }
 }

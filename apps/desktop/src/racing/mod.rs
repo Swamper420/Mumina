@@ -1,37 +1,112 @@
-//! Native race window. Keep Slint state on the event loop and networking in client-core.
+//! Native race window. Slint state stays on the event loop; the simulation, networking
+//! and interpolation live in client-core. `frame.rs` turns views into the HUD, course and
+//! cars, `editor.rs` drives the track editor.
+mod art;
+mod course;
 mod editor;
+mod frame;
 mod render;
 mod trails;
 
-use crate::{RaceMarker, RaceRow, RaceWindow, UiSound, app::App};
-use mumina_client_core::racing::{Draft, Driver, View, north_pass, order, pine_bay, surface};
+use crate::{RaceCar, RaceRow, RaceState, RaceWindow, UiSound, app::App};
+use mumina_client_core::racing::{
+    Draft, Driver, RaceSound, View, coast_run, harbor_loop, north_pass, pine_bay,
+};
 use mumina_protocol::racing::*;
-use slint::{Color, ComponentHandle, Image, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Instant;
+
+const BUILT_INS: [fn() -> Track; 4] = [harbor_loop, pine_bay, north_pass, coast_run];
 
 const COLORS: [u32; 10] = [
     0xf54232, 0xff9633, 0xffd92e, 0x68db47, 0x1be0cc, 0x2989ff, 0xa96cff, 0xfe67bf, 0xe3e9ee,
     0x34394d,
 ];
 
+/// Scenery in the editor's order.
+const PROPS: [Prop; 7] = [
+    Prop::Tree,
+    Prop::House,
+    Prop::Stand,
+    Prop::Barrier,
+    Prop::Pit,
+    Prop::Bridge,
+    Prop::Spectator,
+];
+
+/// Background course rasters. Only the newest result is used, and edits made while it
+/// was painting are repainted on top so it can't roll back a brush stroke.
+#[derive(Default)]
+struct Painter {
+    generation: u64,
+    busy: bool,
+    since: Option<render::Rect>,
+}
+
+/// Car images. With GPU rendering one body per paint is rotated by Slint. The software
+/// renderer can't rotate images, so it gets sprites baked in 3° steps.
+#[derive(Default)]
+struct Sprites {
+    bodies: Vec<(Paint, slint::Image)>,
+    baked: HashMap<(u32, u8, i32), slint::Image>,
+}
+
+impl Sprites {
+    fn get(&mut self, paint: Paint, heading: f32, gpu: bool) -> slint::Image {
+        if gpu {
+            if let Some((_, img)) = self.bodies.iter().find(|(p, _)| *p == paint) {
+                return img.clone();
+            }
+            let img = art::car(paint);
+            self.bodies.push((paint, img.clone()));
+            return img;
+        }
+        let angle = ((heading.to_degrees() / 3.).round() as i32 * 3).rem_euclid(360);
+        let key = (paint.rgb, paint.model as u8, angle);
+        if self.baked.len() > 720 {
+            self.baked.clear();
+        }
+        self.baked
+            .entry(key)
+            .or_insert_with(|| art::sprite(paint, angle))
+            .clone()
+    }
+}
+
 pub struct Game {
+    me: Weak<Game>,
     window: RaceWindow,
     driver: RefCell<Driver>,
     held: Cell<u8>,
     sent: Cell<u8>,
     view: RefCell<Option<View>>,
+    /// The race circuit and fallen fans the course tiles show, when not editing.
+    shown: RefCell<Option<(Arc<Track>, Vec<u16>)>>,
+    painter: RefCell<Painter>,
+    course: RefCell<course::Course>,
     draft: RefCell<Option<Draft>>,
+    /// The draft as last opened or saved, to warn before discarding edits.
+    baseline: RefCell<Option<Track>>,
+    discard: Cell<bool>,
     saved: RefCell<Vec<Track>>,
-    sprites: RefCell<Vec<(Paint, i32, Image)>>,
+    shared: RefCell<Vec<TrackEntry>>,
+    owner: Weak<App>,
+    sound: RefCell<RaceSound>,
+    sprites: RefCell<Sprites>,
+    cars: Rc<VecModel<RaceCar>>,
     rows: Rc<VecModel<RaceRow>>,
     trails: RefCell<trails::Trails>,
+    camera: Cell<Option<(f32, f32, Instant)>>,
 }
 
 fn color(rgb: u32) -> Color {
     Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
+
 fn time(ticks: u32) -> String {
     format!(
         "{}:{:02}.{:02}",
@@ -53,15 +128,32 @@ pub fn install(app: &Rc<App>) {
             return;
         }
         match open(&app) {
-            Ok(game) => *app.racing.borrow_mut() = Some(game),
+            Ok(game) => {
+                app.store().set_game_open(true);
+                *app.racing.borrow_mut() = Some(game);
+            }
             Err(e) => app.error(e.to_string()),
         }
     });
 }
 
+/// Wire a `RaceState` callback to a method of the game without keeping it alive.
+macro_rules! on {
+    ($game:expr, $setter:ident, |$g:ident $(, $arg:ident)*| $body:expr) => {{
+        let weak = Rc::downgrade($game);
+        $game.state().$setter(move |$($arg),*| {
+            if let Some($g) = weak.upgrade() {
+                $body
+            }
+        });
+    }};
+}
+pub(super) use on;
+
 fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     let win = RaceWindow::new()?;
-    let game = Rc::new(Game {
+    let game = Rc::new_cyclic(|me| Game {
+        me: me.clone(),
         window: win.clone_strong(),
         driver: RefCell::new(Driver::practice(Paint {
             model: Model::Korolla,
@@ -70,19 +162,43 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         held: Cell::new(0),
         sent: Cell::new(0),
         view: RefCell::default(),
+        shown: RefCell::default(),
+        painter: RefCell::default(),
+        course: RefCell::default(),
         draft: RefCell::default(),
-        saved: RefCell::new(vec![pine_bay(), north_pass()]),
+        baseline: RefCell::default(),
+        discard: Cell::default(),
+        saved: RefCell::new(BUILT_INS.iter().map(|build| build()).collect()),
+        shared: RefCell::default(),
+        owner: Rc::downgrade(app),
+        sound: RefCell::default(),
         sprites: RefCell::default(),
+        cars: Rc::new(VecModel::default()),
         rows: Rc::new(VecModel::default()),
         trails: RefCell::default(),
+        camera: Cell::default(),
     });
     crate::sound::wire(app, &win.global::<UiSound>());
-    win.set_palette(ModelRc::new(VecModel::from(COLORS.map(color).to_vec())));
-    win.set_sprite_size(render::SPRITE_SIZE);
-    win.set_cars(ModelRc::from(game.rows.clone()));
-    win.set_preview(render::car(game.paint()));
-    win.set_message("Practice offline or connect to a Mumina server and join its grid.".into());
+    let s = game.state();
+    s.set_palette(ModelRc::new(VecModel::from(COLORS.map(color).to_vec())));
+    s.set_surfaces(ModelRc::new(VecModel::from(
+        render::SWATCH.map(color).to_vec(),
+    )));
+    s.set_props(ModelRc::new(VecModel::from(
+        PROPS.map(|p| art::preview(p, 0)).to_vec(),
+    )));
+    s.set_sprite_size(art::SPRITE_SIZE);
+    s.set_body_w(art::BODY_W);
+    s.set_body_h(art::BODY_H);
+    s.set_course(ModelRc::from(game.course.borrow().model.clone()));
+    s.set_trails(ModelRc::from(game.trails.borrow().model.clone()));
+    s.set_cars(ModelRc::from(game.cars.clone()));
+    s.set_standings(ModelRc::from(game.rows.clone()));
+    s.set_preview(art::car(game.paint()));
+    s.set_message("Practice offline, or join the race on your Mumina server.".into());
+
     let weak = Rc::downgrade(&game);
+    let resized = Rc::downgrade(&game);
     let owner = Rc::downgrade(app);
     crate::window::wire_detached_window(
         &win,
@@ -91,76 +207,81 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
                 g.release();
             }
         },
-        |_| {},
+        // Fullscreen can also change from the window manager. Read it back after the
+        // event so the HUD and the button follow.
+        move |_| {
+            let weak = resized.clone();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(g) = weak.upgrade() {
+                    let on = g.is_fullscreen();
+                    g.state().set_fullscreen(on);
+                }
+            });
+        },
         move || {
             if let Some(app) = owner.upgrade() {
+                app.store().set_game_open(false);
                 app.racing.borrow_mut().take();
             }
         },
         |_| {},
     );
-    let weak = Rc::downgrade(&game);
-    win.on_tick(move || {
-        if let Some(g) = weak.upgrade() {
-            g.tick();
+    frame::install(&game);
+    wire(app, &game);
+    editor::wire(app, &game);
+    game.poll();
+    editor::refresh_library(app, &game);
+    win.show()?;
+    Ok(game)
+}
+
+fn wire(app: &Rc<App>, game: &Rc<Game>) {
+    on!(game, on_tick, |g| g.tick());
+    on!(game, on_drive, |g, bit, down| g.drive(bit, down));
+    on!(game, on_start, |g| {
+        g.release();
+        g.send(Request::Start);
+    });
+    on!(game, on_restart, |g| {
+        g.release();
+        g.state().set_menu(false);
+        g.pause(false);
+        if g.send(Request::Lobby) {
+            g.send(Request::Start);
         }
     });
-    let weak = Rc::downgrade(&game);
-    win.on_drive(move |bit, down| {
-        if let Some(g) = weak.upgrade() {
-            if bit == 0 {
-                g.release();
-                return;
-            }
-            if !g.window.get_racing() {
-                return;
-            }
-            let keys = g.held.get();
-            g.held.set(if down {
-                keys | bit as u8
-            } else {
-                keys & !(bit as u8)
-            });
-            g.input();
-        }
+    on!(game, on_lobby_return, |g| {
+        g.release();
+        g.state().set_menu(false);
+        g.pause(false);
+        g.send(Request::Lobby);
     });
-    let weak = Rc::downgrade(&game);
-    win.on_start(move || {
-        if let Some(g) = weak.upgrade() {
-            g.release();
-            g.send(if g.window.get_lobby() {
-                Request::Start
-            } else {
-                Request::Lobby
-            });
-        }
+    on!(game, on_pause, |g, on| g.pause(on));
+    on!(game, on_toggle_fullscreen, |g| g.toggle_fullscreen());
+    on!(game, on_garage, |g| {
+        let paint = g.paint();
+        g.state().set_preview(art::car(paint));
+        g.send(Request::Garage(paint));
     });
-    let weak = Rc::downgrade(&game);
-    win.on_garage(move || {
-        if let Some(g) = weak.upgrade() {
-            let paint = g.paint();
-            g.window.set_preview(render::car(paint));
-            g.send(Request::Garage(paint));
-        }
-    });
-    let weak = Rc::downgrade(&game);
+    let weak = Rc::downgrade(game);
     let owner = Rc::downgrade(app);
-    win.on_multiplayer(move || {
+    game.state().on_multiplayer(move || {
         let (Some(app), Some(g)) = (owner.upgrade(), weak.upgrade()) else {
             return;
         };
-        if g.window.get_online() {
-            g.practice("Left the server grid.");
+        g.state().set_menu(false);
+        if g.state().get_online() {
+            g.practice("Left the server race.");
             return;
         }
         if app.session_id().is_none() {
-            g.window
+            g.state()
                 .set_message("Connect to a server in Mumina first.".into());
             return;
         }
         let paint = g.paint();
         let ctrl = app.ctrl();
-        g.window.set_joining(true);
+        g.state().set_joining(true);
         let target = weak.clone();
         app.spawn(
             async move { ctrl.join_race(paint).await },
@@ -171,54 +292,104 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
                 match result {
                     Ok(driver) => {
                         *g.driver.borrow_mut() = driver;
-                        g.window.set_online(true);
-                        g.tick();
+                        g.state().set_online(true);
+                        g.state().set_paused(false);
+                        g.poll();
                     }
                     Err(e) => {
-                        g.window.set_joining(false);
-                        g.window.set_message(e.to_string().into());
+                        g.state().set_joining(false);
+                        g.state().set_message(e.to_string().into());
                     }
                 }
             },
         );
     });
-    editor::wire(app, &game);
-    game.tick();
-    win.show()?;
-    Ok(game)
 }
 
 impl Game {
+    fn state(&self) -> RaceState<'_> {
+        self.window.global::<RaceState>()
+    }
+
     fn paint(&self) -> Paint {
+        let s = self.state();
         Paint {
-            model: if self.window.get_vehicle() == 0 {
+            model: if s.get_vehicle() == 0 {
                 Model::Korolla
             } else {
                 Model::Nauris
             },
-            rgb: COLORS[self.window.get_paint() as usize],
+            rgb: COLORS[s.get_paint().clamp(0, COLORS.len() as i32 - 1) as usize],
         }
     }
 
     fn send(&self, req: Request) -> bool {
         let result = self.driver.borrow_mut().send(req);
         if let Err(e) = result {
-            self.window.set_message(e.into());
+            self.state().set_message(e.into());
             return false;
         }
-        self.tick();
+        self.poll();
+        self.window.window().request_redraw();
         true
+    }
+
+    fn drive(&self, bit: i32, down: bool) {
+        if bit == 0 {
+            self.release();
+            return;
+        }
+        let s = self.state();
+        if !s.get_racing() || s.get_menu() {
+            return;
+        }
+        let keys = self.held.get();
+        self.held.set(if down {
+            keys | bit as u8
+        } else {
+            keys & !(bit as u8)
+        });
+        self.input();
     }
 
     fn input(&self) {
         let keys = self.held.get();
+        self.state().set_held(keys.into());
         if self.sent.get() != keys && self.driver.borrow_mut().send(Request::Input(keys)).is_ok() {
             self.sent.set(keys);
         }
     }
+
     fn release(&self) {
         self.held.set(0);
         self.input();
+    }
+
+    fn pause(&self, on: bool) {
+        if on {
+            self.release();
+        }
+        self.driver.borrow_mut().pause(on);
+        let paused = self.driver.borrow().paused();
+        self.state().set_paused(paused);
+        self.window.window().request_redraw();
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        let w = self.window.window();
+        #[cfg(not(target_os = "android"))]
+        if let Some(on) = slint::winit_030::WinitWindowAccessor::with_winit_window(w, |ww| {
+            ww.fullscreen().is_some()
+        }) {
+            return on;
+        }
+        w.is_fullscreen()
+    }
+
+    fn toggle_fullscreen(&self) {
+        let on = !self.is_fullscreen();
+        crate::window::set_fullscreen(&self.window, on);
+        self.state().set_fullscreen(on);
     }
 
     fn practice(&self, message: &str) {
@@ -228,234 +399,12 @@ impl Game {
             let _ = driver.send(Request::Circuit((*view.track).clone()));
         }
         *self.driver.borrow_mut() = driver;
-        self.window.set_online(false);
-        self.window.set_joining(false);
-        self.tick();
-        self.window.set_message(message.into());
-    }
-
-    fn tick(&self) {
-        self.input();
-        let result = self.driver.borrow_mut().poll();
-        match result {
-            Ok(Some(view)) => {
-                self.window.set_joining(false);
-                let changed = self
-                    .view
-                    .borrow()
-                    .as_ref()
-                    .is_none_or(|old| !Arc::ptr_eq(&old.track, &view.track));
-                if let Some(img) = self
-                    .trails
-                    .borrow_mut()
-                    .update(self.view.borrow().as_ref(), &view)
-                {
-                    self.window.set_trails(img);
-                }
-                if !self.window.get_editing() {
-                    if changed {
-                        self.course(&view.track);
-                    }
-                    self.present(&view);
-                } else if view.state.phase != Phase::Lobby {
-                    self.window
-                        .set_message("Race started. Save your draft and cancel to drive.".into());
-                }
-                *self.view.borrow_mut() = Some(view);
-            }
-            Err(e) if self.driver.borrow().closed() => self.practice(&e),
-            Err(e) => self.window.set_message(e.into()),
-            Ok(None) => {}
-        }
-    }
-
-    fn course(&self, t: &Track) {
-        let w = &self.window;
-        let unit = if t.laps == 1 { "lap" } else { "laps" };
-        w.set_track_title(format!("{}    ·    {} {unit}", t.name, t.laps).into());
-        w.set_circuit(render::circuit(t));
-        let mut markers = vec![];
-        let xy = |p: Point| (p.x as f32, render::project(t, p.x as f32, p.y as f32));
-        for (i, g) in t.gates.iter().enumerate() {
-            let (x, y) = xy(g.a);
-            let (u, v) = xy(g.b);
-            markers.push(RaceMarker {
-                x: (x + u) * 0.5,
-                y: (y + v) * 0.5,
-                label: (i + 1).to_string().into(),
-                pit: false,
-                line: format!("M {x} {y} L {u} {v}").into(),
-            });
-        }
-        let (x, y) = xy(t.start);
-        markers.push(RaceMarker {
-            x,
-            y,
-            label: ["GO →", "GO ↓", "GO ←", "GO ↑"][t.direction as usize].into(),
-            ..Default::default()
-        });
-        for o in &t.objects {
-            if o.kind == Prop::Pit {
-                let (x, y) = xy(o.at);
-                markers.push(RaceMarker {
-                    x,
-                    y,
-                    label: "PIT".into(),
-                    pit: true,
-                    ..Default::default()
-                });
-            }
-        }
-        w.set_markers(ModelRc::new(VecModel::from(markers)));
-    }
-
-    fn present(&self, view: &View) {
-        let w = &self.window;
-        let s = &view.state;
-        let t = &view.track;
-        let id = self.driver.borrow().id;
-        let Some(me) = s.cars.iter().find(|c| c.id == id) else {
-            return;
-        };
-        let lobby = s.phase == Phase::Lobby;
-        let active = matches!(s.phase, Phase::Countdown(_) | Phase::Racing);
-        let host = s.cars[0].id == id;
-        if active != w.get_racing()
-            || host != w.get_host()
-            || w.get_online() && !w.get_editing() && lobby
-        {
-            let message = if active {
-                "Cross the gold gates in order, then cross the checkered line in the arrow direction."
-            } else if w.get_online() {
-                "Anyone can choose a track in the lobby. The first driver starts the race."
-            } else {
-                "Practice offline or join the shared server grid."
-            };
-            w.set_message(message.into());
-        }
-        if !active {
-            self.release();
-        }
-        w.set_host(host);
-        w.set_lobby(lobby);
-        w.set_racing(active);
-        w.set_next(if me.finished.is_some() {
-            -1
-        } else {
-            me.gates as i32
-        });
-        w.set_clock(time(s.ticks).into());
-        w.set_fuel(me.fuel);
-        w.set_tires(me.tires);
-        w.set_progress(
-            format!(
-                "Lap {} / {}    ·    Gates {} / {}",
-                (me.laps + 1).min(t.laps),
-                t.laps,
-                me.gates,
-                t.gates.len()
-            )
-            .into(),
-        );
-        w.set_telemetry(
-            format!(
-                "{:.0} km/h   ·   {}   ·   {:.1} m",
-                me.speed * 3.6,
-                if me.airborne {
-                    "AIR".into()
-                } else if me.on_bridge {
-                    "Bridge".into()
-                } else {
-                    format!("{:?}", surface(t, me.x, me.y))
-                },
-                me.z
-            )
-            .into(),
-        );
-        let cars = if lobby {
-            s.cars.iter().collect()
-        } else {
-            order(view)
-        };
-        let banner = match s.phase {
-            Phase::Countdown(n) => format!("{}", u32::from(n).div_ceil(HZ)),
-            Phase::Results => format!("Winner   ·   {}", cars[0].name),
-            Phase::Racing if me.finished.is_some() => "Finished".into(),
-            Phase::Racing if me.service > 0 => {
-                format!("Fuel + tires   ·   {:.1} s", me.service as f32 / HZ as f32)
-            }
-            Phase::Racing if s.ticks < HZ => "GO!".into(),
-            _ => String::new(),
-        };
-        w.set_banner(banner.into());
-        if let Some(best) = me.best_lap {
-            w.set_message(
-                format!(
-                    "Best lap   {}      ·      {} of {} laps complete",
-                    time(best),
-                    me.laps,
-                    t.laps
-                )
-                .into(),
-            );
-        }
-        let mut sprites = self.sprites.borrow_mut();
-        let rows = cars
-            .iter()
-            .map(|c| {
-                let number = s.cars.iter().position(|v| v.id == c.id).unwrap_or_default() + 1;
-                let angle = (c.heading.to_degrees().round() as i32).rem_euclid(360);
-                let sprite = if let Some((_, _, img)) = sprites
-                    .iter()
-                    .find(|(p, a, _)| *p == c.paint && *a == angle)
-                {
-                    img.clone()
-                } else {
-                    let img = render::sprite(c.paint, angle);
-                    if sprites.len() >= 32 {
-                        sprites.clear();
-                    }
-                    sprites.push((c.paint, angle, img.clone()));
-                    img
-                };
-                let result = if lobby {
-                    if number == 1 {
-                        "Host".to_string()
-                    } else {
-                        format!("{:?}", c.paint.model)
-                    }
-                } else if let Some(finish) = c.finished {
-                    time(finish)
-                } else if c.service > 0 {
-                    "PIT".into()
-                } else {
-                    format!("L{} · G{}", c.laps + 1, c.gates)
-                };
-                RaceRow {
-                    mine: c.id == id,
-                    name: format!("#{number}  {}", c.name).into(),
-                    number: number as i32,
-                    x: c.x,
-                    y: render::at_height(c.y, c.z),
-                    shadow_y: if c.airborne {
-                        render::project(t, c.x, c.y)
-                            - if c.on_bridge {
-                                mumina_client_core::racing::deck(t, c.x, c.y).unwrap_or_default()
-                                    * 0.48
-                            } else {
-                                0.
-                            }
-                    } else {
-                        render::at_height(c.y, c.z)
-                    },
-                    under: !c.on_bridge && mumina_client_core::racing::deck(t, c.x, c.y).is_some(),
-                    color: color(c.paint.rgb),
-                    sprite,
-                    service: c.service > 0,
-                    result: result.into(),
-                }
-            })
-            .collect();
-        crate::ui_util::sync_model(&self.rows, rows);
+        let s = self.state();
+        s.set_online(false);
+        s.set_joining(false);
+        s.set_menu(false);
+        s.set_paused(false);
+        self.poll();
+        s.set_message(message.into());
     }
 }

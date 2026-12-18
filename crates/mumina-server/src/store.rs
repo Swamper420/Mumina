@@ -28,6 +28,7 @@ mod social;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thumbnails;
+mod tracks;
 mod video_emoji;
 
 pub use blobs::OpenedMediaBlob;
@@ -133,6 +134,7 @@ impl ServerStore {
         CREATE TABLE IF NOT EXISTS avatars(owner BLOB PRIMARY KEY, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL);")?;
         interactions::migrate(&conn)?;
         library::migrate(&conn)?;
+        tracks::migrate(&conn)?;
         draw_word_lists::migrate(&conn)?;
         thumbnails::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;

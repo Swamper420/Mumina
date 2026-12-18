@@ -267,6 +267,22 @@ export component AeroButton inherits Rectangle {
     property <bool> hot: root.enabled && ta.has-hover;
     property <bool> down: root.enabled && (ta.pressed || root.active);
 
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+
+    function activate() {
+        if root.enabled {
+            if root.sound > 0 {
+                UiSound.play(root.sound);
+            } else if root.sound < 0 {
+                UiSound.play(root.danger ? 3 : root.primary ? 2 : 1);
+            }
+            root.clicked();
+        }
+    }
+
     min-height: root.compact ? Theme.button-compact-height : Theme.button-height;
     max-height: root.compact ? Theme.button-compact-height + 4px : Theme.button-height + 6px;
     min-width: root.compact ? Theme.button-compact-height : Theme.button-height;
@@ -320,16 +336,7 @@ export component AeroButton inherits Rectangle {
     ta := TipArea {
         tip: root.tip;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if root.enabled {
-                if root.sound > 0 {
-                    UiSound.play(root.sound);
-                } else if root.sound < 0 {
-                    UiSound.play(root.danger ? 3 : root.primary ? 2 : 1);
-                }
-                root.clicked();
-            }
-        }
+        clicked => { root.activate(); }
     }
 }
 
@@ -344,6 +351,20 @@ export component FlatIconButton inherits Rectangle {
     // -1 = automatic (close-style -> 7 back, else 1 click), 0 = silent, 1..7 = explicit UiSound id.
     in property <int> sound: -1;
     callback clicked();
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+    function activate() {
+        if root.enabled {
+            if root.sound > 0 {
+                UiSound.play(root.sound);
+            } else if root.sound < 0 {
+                UiSound.play(root.close-style ? 7 : 1);
+            }
+            root.clicked();
+        }
+    }
     width: Theme.touch ? 36px : 30px;
     height: Theme.control-height;
     background: !root.enabled ? transparent
@@ -360,16 +381,7 @@ export component FlatIconButton inherits Rectangle {
     ta := TipArea {
         tip: root.tip;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if root.enabled {
-                if root.sound > 0 {
-                    UiSound.play(root.sound);
-                } else if root.sound < 0 {
-                    UiSound.play(root.close-style ? 7 : 1);
-                }
-                root.clicked();
-            }
-        }
+        clicked => { root.activate(); }
     }
 }
 

@@ -1,0 +1,51 @@
+import { Theme } from "theme.slint";
+import { Label, Gloss } from "widgets.slint";
+
+export component Gauge inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    height: 20px;
+    background: Theme.input;
+    border-radius: Theme.radius-xs;
+    Rectangle {
+        x: 0;
+        width: clamp(root.value / 100, 0, 1) * parent.width;
+        background: (root.value < 25 ? Theme.led-danger : Theme.border-accent).with-alpha(0.6);
+        Gloss { }
+    }
+    Label {
+        x: 6px;
+        text: root.label + "  " + round(root.value) + "%";
+        font-weight: 700;
+    }
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <bool> lit;
+    width: 26px; height: 22px;
+    background: root.lit ? Theme.btn-primary : Theme.btn;
+    border-radius: Theme.radius-md; border-width: 1px;
+    border-color: root.lit ? Theme.border-accent : Theme.border-control;
+    Gloss {}
+    Label { text: root.label; font-weight: 700; horizontal-alignment: center; }
+}
+
+export component DrivingKeys inherits VerticalLayout {
+    in property <int> held;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "W"; lit: Math.mod(root.held, 2) == 1; }
+        Label { text: "Gas"; width: 61px; }
+        KeyCap { label: "S"; lit: Math.mod(floor(root.held / 2), 2) == 1; }
+        Label { text: "Brake / reverse"; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "A"; lit: Math.mod(floor(root.held / 4), 2) == 1; }
+        KeyCap { label: "D"; lit: root.held >= 8; }
+        Label { text: "Steer"; width: 36px; }
+        Label { text: "or use arrow keys"; color: Theme.text-secondary; horizontal-stretch: 1; }
+    }
+}

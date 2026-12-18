@@ -7,7 +7,8 @@ import { ConnectState, Store } from "store.slint";
 export component WelcomeCard inherits Rectangle {
     // Grounded rolling mascot along the bottom of the startup screen.
     // Only mounted when `!Store.connected && Store.page == 0`, so idle CPU/GPU is 0 once connected.
-    if !Theme.touch: Rectangle {
+    // Hidden while a game window is open: animations redraw every window.
+    if !Theme.touch && !Store.game-open: Rectangle {
         x: 0;
         y: parent.height - self.height - 14px;
         width: parent.width;

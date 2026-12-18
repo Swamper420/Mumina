@@ -1,0 +1,278 @@
+// Track editor side panel and the floating toolbar over the circuit.
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, AeroSlider, FlatIconButton, Gloss, Label, ScrollView, SectionHeader, TipArea } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+
+component Tile inherits Rectangle {
+    in property <bool> selected;
+    in property <string> label;
+    in property <string> tip;
+    in property <image> preview;
+    in property <color> ink: transparent;
+    callback choose();
+    height: 30px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.btn-active : hit.has-hover ? Theme.btn-hover : Theme.btn;
+    border-width: 1px;
+    border-color: root.selected ? Theme.border-accent : Theme.border-control;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.choose(); }
+    Gloss { }
+    HorizontalLayout {
+        padding-left: 5px; padding-right: 4px; spacing: 5px;
+        if root.preview.width > 0: Image { source: root.preview; width: 26px; image-fit: contain; }
+        if root.preview.width == 0 && root.ink != transparent: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px; height: 14px; background: root.ink; border-radius: Theme.radius-xs;
+                border-width: 1px; border-color: Theme.inner-highlight;
+            }
+        }
+        Label {
+            text: root.label;
+            font-weight: root.selected ? 700 : 400;
+            horizontal-stretch: 1;
+            overflow: elide;
+            horizontal-alignment: root.preview.width == 0 && root.ink == transparent ? center : left;
+        }
+    }
+    hit := TipArea { tip: root.tip; mouse-cursor: pointer; clicked => { root.choose(); } }
+}
+
+export component RaceEditToolbar inherits Rectangle {
+    callback focus-keys();
+    height: 32px;
+    width: bar.preferred-width;
+    background: #0b1018d8;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    bar := HorizontalLayout {
+        padding-left: 4px; padding-right: 10px; spacing: 2px;
+        FlatIconButton {
+            icon: @image-url("icons/undo.svg"); height: 30px; enabled: RaceState.can-undo; tip: "Undo (Ctrl+Z)";
+            clicked => { RaceState.undo(); root.focus-keys(); }
+        }
+        FlatIconButton {
+            icon: @image-url("icons/redo.svg"); height: 30px; enabled: RaceState.can-redo; tip: "Redo (Ctrl+Y)";
+            clicked => { RaceState.redo(); root.focus-keys(); }
+        }
+        Rectangle { width: 1px; background: Theme.inner-highlight; }
+        AeroButton {
+            text: "−"; compact: true; enabled: RaceState.zoom > 1; tip: "Zoom out (wheel)";
+            clicked => { RaceState.zoom = max(1, RaceState.zoom / 1.5); root.focus-keys(); }
+        }
+        AeroButton {
+            text: round(RaceState.zoom * 100) + "%"; compact: true; width: 54px; tip: "Fit the circuit (0)";
+            clicked => { RaceState.fit(); root.focus-keys(); }
+        }
+        AeroButton {
+            text: "+"; compact: true; enabled: RaceState.zoom < 16; tip: "Zoom in (wheel)";
+            clicked => { RaceState.zoom = min(16, RaceState.zoom * 1.5); root.focus-keys(); }
+        }
+        Rectangle { width: 8px; }
+        Label { text: RaceState.cursor; color: Theme.text-secondary; font-family: Theme.font-mono; vertical-alignment: center; }
+    }
+}
+
+export component RaceTools inherits Rectangle {
+    callback focus-keys();
+    function pick(tool: int) {
+        RaceState.tool = tool;
+        RaceState.select-tool();
+        root.focus-keys();
+    }
+
+    sv := ScrollView {
+        // Fit the panel instead of growing to every label's natural width.
+        content-width: self.visible-width;
+        VerticalLayout {
+            x: 0;
+            width: sv.visible-width;
+            padding: 10px;
+            spacing: 6px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 6px;
+                AeroLineEdit { text <=> RaceState.draft-name; placeholder: "Circuit name"; horizontal-stretch: 1; }
+                AeroButton { text: "−"; compact: true; enabled: RaceState.laps > 1; clicked => { RaceState.laps -= 1; } }
+                Label { text: RaceState.laps + (RaceState.laps == 1 ? " lap" : " laps"); width: 44px; horizontal-alignment: center; vertical-alignment: center; }
+                AeroButton { text: "+"; compact: true; enabled: RaceState.laps < 12; clicked => { RaceState.laps += 1; } }
+            }
+
+            SectionHeader { title: "GROUND"; }
+            HorizontalLayout {
+                spacing: 3px;
+                for name[i] in ["Brush", "Fill", "Raise", "Lower", "Smooth"]: Tile {
+                    label: name; selected: RaceState.tool == i;
+                    tip: ["Paint the chosen surface (B)", "Flood an area with the surface (F)", "Raise hills (H)", "Lower ground (L)", "Even out bumps (K)"][i];
+                    choose => { root.pick(i); }
+                }
+            }
+            for names[r] in [["Grass", "Asphalt", "Dirt", "Sand", "Gravel"], ["Snow", "Concrete", "Mud", "Oil", "Water"]]: HorizontalLayout {
+                spacing: 3px;
+                for name[c] in names: chip := Rectangle {
+                    property <int> idx: 5 * r + c;
+                    property <bool> current: RaceState.surface-index == self.idx;
+                    height: 24px;
+                    horizontal-stretch: 1;
+                    background: RaceState.surfaces[self.idx];
+                    border-radius: Theme.radius-sm;
+                    border-width: self.current ? 2px : 1px;
+                    border-color: self.current ? Theme.text-bright : Theme.border-inset;
+                    accessible-role: button;
+                    accessible-label: name;
+                    accessible-action-default => { RaceState.surface-index = self.idx; root.pick(RaceState.tool == 1 ? 1 : 0); }
+                    swatch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { RaceState.surface-index = parent.idx; root.pick(RaceState.tool == 1 ? 1 : 0); }
+                    }
+                    if swatch.has-hover || chip.current: Label {
+                        text: name; font-size: Theme.font-size-caption; font-weight: 700;
+                        color: parent.idx == 5 || parent.idx == 3 ? Theme.border-dark : Theme.text-bright;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            SectionHeader { title: "SCENERY"; }
+            for items in [
+                [{ name: "Tree", idx: 0 }, { name: "House", idx: 1 }, { name: "Stand", idx: 2 }],
+                [{ name: "Barrier", idx: 3 }, { name: "Bridge", idx: 5 }, { name: "Fans", idx: 6 }],
+                [{ name: "Pit crew", idx: 4 }],
+            ]: HorizontalLayout {
+                spacing: 3px;
+                for item in items: Tile {
+                    property <int> idx: item.idx;
+                    label: item.name; preview: RaceState.props[self.idx];
+                    selected: RaceState.tool == 5 && RaceState.prop == self.idx;
+                    choose => { RaceState.prop = self.idx; root.pick(5); }
+                }
+            }
+
+            SectionHeader { title: "COURSE"; }
+            HorizontalLayout {
+                spacing: 3px;
+                for name[i] in ["Checkpoint", "Start", "Move", "Erase"]: Tile {
+                    label: name; selected: RaceState.tool == 6 + i;
+                    choose => { root.pick(6 + i); }
+                }
+            }
+
+            // Options for the current tool.
+            Rectangle {
+                height: options.preferred-height;
+                background: Theme.input;
+                border-radius: Theme.radius-md;
+                options := VerticalLayout {
+                    padding: 8px; spacing: 6px;
+                    if (RaceState.tool <= 4 && RaceState.tool != 1) || RaceState.tool == 9: HorizontalLayout {
+                        height: 24px; spacing: 6px;
+                        Label { text: "Radius"; vertical-alignment: center; }
+                        AeroSlider { minimum: 1; maximum: 48; step: 1; value <=> RaceState.size; horizontal-stretch: 1; }
+                        Label { text: round(RaceState.size) + " m"; width: 36px; vertical-alignment: center; }
+                    }
+                    if (RaceState.tool == 5 && RaceState.prop != 6) || RaceState.tool == 7: HorizontalLayout {
+                        spacing: 5px;
+                        AeroButton { text: "−15°"; horizontal-stretch: 1; clicked => { RaceState.rotate(-1); root.focus-keys(); } }
+                        Label {
+                            text: (RaceState.tool == 7 ? RaceState.direction : RaceState.turns) * 15 + "°";
+                            width: 56px; horizontal-alignment: center; vertical-alignment: center;
+                            font-weight: 700; color: Theme.text-accent;
+                        }
+                        AeroButton { text: "+15°"; horizontal-stretch: 1; clicked => { RaceState.rotate(1); root.focus-keys(); } }
+                    }
+                    Label {
+                        wrap: word-wrap; color: Theme.text-secondary;
+                        text: RaceState.tool == 0 ? "Drag to paint. [ and ] change the radius. Shift-drag or middle-drag pans."
+                            : RaceState.tool == 1 ? "Click an area to flood it with the chosen surface."
+                            : RaceState.tool <= 4 ? "Drag over the ground. Each stroke is one undo step."
+                            : RaceState.tool == 5 && RaceState.prop == 6 ? "Drag along the roadside to line it with fans. Cars that hit them slow down and leave red tire marks."
+                            : RaceState.tool == 5 ? "Click to place. R or right-click rotates, Shift turns back."
+                            : RaceState.tool == 6 ? "Click a road to span it, or drag a line. Place checkpoints in driving order."
+                            : RaceState.tool == 7 ? "Click to place the start line, or drag in the driving direction. Leave room behind it."
+                            : RaceState.tool == 8 ? "Drag scenery, the start line or a checkpoint end."
+                            : "Drag over checkpoints and scenery to remove them.";
+                    }
+                }
+            }
+
+            SectionHeader { title: RaceState.problems.length == 0 ? "READY TO RACE" : "TO DO"; }
+            Label { text: RaceState.counts; color: Theme.text-secondary; wrap: word-wrap; }
+            for p in RaceState.problems: HorizontalLayout {
+                spacing: 6px;
+                Image { source: @image-url("icons/warn.svg"); width: 13px; colorize: Theme.text-warn; }
+                Label { text: p; color: Theme.text-warn; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+
+            SectionHeader { title: "FILE"; }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroComboBox {
+                    model: RaceState.tracks; current-index <=> RaceState.track-index; horizontal-stretch: 1;
+                    enabled: !RaceState.busy; tip: "Open a circuit";
+                    selected(i) => { RaceState.load(i); root.focus-keys(); }
+                }
+                AeroButton {
+                    text: "New"; tip: "Start a blank 300 × 152 m circuit. Undo brings this one back.";
+                    clicked => { RaceState.clear(); RaceState.fit(); root.focus-keys(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    text: "Save"; icon: @image-url("icons/download.svg"); horizontal-stretch: 1; enabled: !RaceState.busy;
+                    tip: "Save on this device. Saving replaces a local circuit with the same name.";
+                    clicked => { RaceState.save(false); }
+                }
+                AeroButton {
+                    text: "Share"; icon: @image-url("icons/upload.svg"); horizontal-stretch: 1;
+                    enabled: RaceState.connected && !RaceState.busy;
+                    tip: RaceState.connected ? "Save to the server for everyone. You can replace or delete your own server circuits." : "Connect in Mumina to share circuits";
+                    clicked => { RaceState.save(true); }
+                }
+            }
+            if RaceState.connected && RaceState.owned.length > 0: HorizontalLayout {
+                spacing: 5px;
+                property <int> chosen;
+                property <bool> confirm;
+                if !self.confirm: AeroComboBox {
+                    model: RaceState.owned; current-index <=> parent.chosen; horizontal-stretch: 1;
+                    enabled: !RaceState.busy; tip: "Your server circuits";
+                }
+                if self.confirm: Label {
+                    text: "Delete " + RaceState.owned[parent.chosen] + "?";
+                    horizontal-stretch: 1; overflow: elide; vertical-alignment: center;
+                }
+                if self.confirm: AeroButton { text: "No"; clicked => { parent.confirm = false; } }
+                AeroButton {
+                    text: parent.confirm ? "Delete" : "Delete…"; danger: true; enabled: !RaceState.busy;
+                    clicked => {
+                        if parent.confirm {
+                            RaceState.remove(RaceState.owned[parent.chosen]);
+                            parent.confirm = false;
+                            parent.chosen = 0;
+                        } else {
+                            parent.confirm = true;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    text: "Close"; enabled: !RaceState.busy; tip: "Leave the editor without using this circuit";
+                    clicked => { RaceState.cancel(); root.focus-keys(); }
+                }
+                AeroButton {
+                    text: RaceState.online ? "Use for everyone" : "Test drive"; primary: true;
+                    enabled: !RaceState.busy && RaceState.problems.length == 0; horizontal-stretch: 1;
+                    tip: RaceState.online ? "Make this the lobby circuit" : "Practice on this circuit";
+                    clicked => { RaceState.apply(); root.focus-keys(); }
+                }
+            }
+        }
+    }
+}

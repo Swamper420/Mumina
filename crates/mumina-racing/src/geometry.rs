@@ -35,25 +35,34 @@ pub(crate) fn gates_overlap(g: Gate, h: Gate) -> bool {
 pub const HALF_SPAN: f32 = 18.;
 pub const HALF_WIDTH: f32 = 6.;
 
-pub fn bridge_axes(o: Object, x: f32, y: f32) -> (f32, f32) {
-    let (dx, dy) = ((x - o.at.x as f32).abs(), (y - o.at.y as f32).abs());
-    if o.turns.is_multiple_of(2) {
-        (dx, dy)
-    } else {
-        (dy, dx)
-    }
+pub fn angle(turns: u8) -> f32 {
+    turns as f32 * (std::f32::consts::TAU / ROTATIONS as f32)
 }
 
-pub fn fits(o: Object) -> bool {
+pub fn bridge_axes(o: Object, x: f32, y: f32) -> (f32, f32) {
+    let (dx, dy) = (x - o.at.x as f32, y - o.at.y as f32);
+    let (s, c) = angle(o.turns).sin_cos();
+    ((dx * c + dy * s).abs(), (dy * c - dx * s).abs())
+}
+
+pub fn fits(layout: Layout, o: Object) -> bool {
     if o.kind != Prop::Bridge {
         return true;
     }
-    [(0., 0.), ((WIDTH - 1) as f32, (HEIGHT - 1) as f32)]
-        .iter()
-        .all(|&(x, y)| {
-            let (a, b) = bridge_axes(o, x, y);
-            a >= HALF_SPAN && b >= HALF_WIDTH
-        })
+    let (s, c) = angle(o.turns).sin_cos();
+    let inside = |v: u16, max: usize, extent: f32| {
+        let v = v as f32;
+        v.min(max as f32 - 1. - v) + 0.0001 >= extent
+    };
+    inside(
+        o.at.x,
+        layout.width(),
+        c.abs() * HALF_SPAN + s.abs() * HALF_WIDTH,
+    ) && inside(
+        o.at.y,
+        layout.height(),
+        s.abs() * HALF_SPAN + c.abs() * HALF_WIDTH,
+    )
 }
 
 /// The concrete deck rises above the terrain with ramps at both ends.

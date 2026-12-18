@@ -1,20 +1,21 @@
 //! Two overlapping discs cover the front and rear of each car. Resolve penetration
 //! immediately so fast impacts and stationary queues do not turn into pass-throughs.
-use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, elevation, radius};
-use mumina_protocol::racing::{Car, HEIGHT, Prop, Track, WIDTH};
+use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, crowd::Index, elevation, radius};
+use mumina_protocol::racing::{Car, Prop, Track};
 
-pub(super) fn resolve(t: &Track, cars: &mut [Car], motion: &mut [Motion]) {
+pub(super) fn resolve(t: &Track, index: &Index, cars: &mut [Car], motion: &mut [Motion]) {
     // A second pass handles compression in a pack or against a wall.
     for _ in 0..2 {
         for i in 0..cars.len() {
             let (left, right) = cars.split_at_mut(i);
             let (before, after) = motion.split_at_mut(i);
             let b = &mut right[0];
-            if b.finished.is_some() {
+            if b.sinking > 0 || b.finished.is_some() {
                 continue;
             }
             for (a, ma) in left.iter_mut().zip(before) {
                 if (a.z - b.z).abs() > 1.5
+                    || a.sinking > 0
                     || a.finished.is_some()
                     || (a.service > 0 && b.service > 0)
                 {
@@ -24,8 +25,8 @@ pub(super) fn resolve(t: &Track, cars: &mut [Car], motion: &mut [Motion]) {
             }
         }
         for (c, m) in cars.iter_mut().zip(motion.iter_mut()) {
-            if c.finished.is_none() && c.service == 0 {
-                scenery(t, c, m);
+            if c.sinking == 0 && c.finished.is_none() && c.service == 0 {
+                scenery(t, index, c, m);
             }
         }
     }
@@ -76,6 +77,7 @@ fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) {
     };
     let impulse = 1.36 * closing;
     for (c, m, f) in [(a, ma, share), (b, mb, share - 1.)] {
+        m.impact = m.impact.max(closing);
         c.x += f * depth * nx;
         c.y += f * depth * ny;
         m.vx += f * impulse * nx;
@@ -83,11 +85,12 @@ fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) {
     }
 }
 
-fn scenery(t: &Track, c: &mut Car, m: &mut Motion) {
+fn scenery(t: &Track, index: &Index, c: &mut Car, m: &mut Motion) {
     let offsets = axles(c.heading);
-    for o in &t.objects {
+    for &i in index.near(c.x, c.y) {
+        let o = &t.objects[i as usize];
         let (p, k) = (&o.at, &o.kind);
-        if matches!(k, Prop::Pit | Prop::Bridge) {
+        if matches!(k, Prop::Pit | Prop::Bridge | Prop::Spectator) {
             continue;
         }
         let r = radius(*k) + CAR_RADIUS;
@@ -106,19 +109,21 @@ fn scenery(t: &Track, c: &mut Car, m: &mut Motion) {
                 c.x += (r - d) * nx;
                 c.y += (r - d) * ny;
                 let impulse = (m.vx * nx + m.vy * ny).min(0.) * 1.35;
+                m.impact = m.impact.max(-impulse / 1.35);
                 m.vx -= impulse * nx;
                 m.vy -= impulse * ny;
             }
         }
     }
-    let wall = |p: &mut f32, v: &mut f32, bound: usize, offset: f32| {
+    let mut wall = |p: &mut f32, v: &mut f32, bound: usize, offset: f32| {
         let margin = CAR_RADIUS + offset.abs();
         let clamped = p.clamp(margin, bound as f32 - margin);
         if *p != clamped {
+            m.impact = m.impact.max(v.abs());
             *v *= -0.35;
             *p = clamped;
         }
     };
-    wall(&mut c.x, &mut m.vx, WIDTH, offsets[0].0);
-    wall(&mut c.y, &mut m.vy, HEIGHT, offsets[0].1);
+    wall(&mut c.x, &mut m.vx, t.layout.width(), offsets[0].0);
+    wall(&mut c.y, &mut m.vy, t.layout.height(), offsets[0].1);
 }

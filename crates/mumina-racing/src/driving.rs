@@ -167,6 +167,30 @@ fn traction(t: &Track, c: &mut Car, m: &mut Motion) {
     let force = throttle * power * bite.min(1.);
     m.vx += (co * force + s * friction - m.vx * drag - gx * GRAVITY) * DT;
     m.vy += (s * force - co * friction - m.vy * drag - gy * GRAVITY) * DT;
-    c.fuel = (c.fuel - DT * (0.012 * c.speed + 0.96 * throttle.abs())).max(0.);
-    c.tires = (c.tires - DT * (0.019 * c.speed + 0.10 * skid.abs())).max(0.);
+    let wear = if t.layout == Layout::Grand {
+        DT * 0.32
+    } else {
+        DT
+    };
+    c.fuel = (c.fuel - wear * (0.012 * c.speed + 0.96 * throttle.abs())).max(0.);
+    c.tires = (c.tires - wear * (0.019 * c.speed + 0.10 * skid.abs())).max(0.);
+}
+
+/// Bleed off the entry momentum while the chassis settles below the surface.
+/// A narrow puddle must not let a sinking car slide onto land or through a gate.
+pub(super) fn submerge(t: &Track, c: &mut Car, m: &mut Motion) {
+    let (x, y) = (c.x + m.vx * DT, c.y + m.vy * DT);
+    if x >= CAR_RADIUS
+        && x < t.layout.width() as f32 - CAR_RADIUS
+        && y >= CAR_RADIUS
+        && y < t.layout.height() as f32 - CAR_RADIUS
+        && surface(t, x, y) == Surface::Water
+    {
+        c.x = x;
+        c.y = y;
+    }
+    m.vx *= 0.86;
+    m.vy *= 0.86;
+    let depth = ((SINK_TICKS - c.sinking) as f32 * DT * 1.6).min(2.);
+    c.z = road(t, c.x, c.y, false) - depth;
 }
