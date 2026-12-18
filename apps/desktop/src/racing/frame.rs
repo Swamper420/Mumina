@@ -5,7 +5,7 @@
 //! simulation, then asks for the next frame while a race is running. The software
 //! renderer has no frame hook, so the window's timer drives the same path instead.
 use super::{Game, course, render, time};
-use crate::{RaceCar, RaceMarker, RaceRow};
+use crate::{RaceCar, RaceMarker, RacePose, RaceRow};
 use mumina_client_core::racing::{View, deck, extent, order, surface};
 use mumina_protocol::racing::*;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -404,6 +404,21 @@ impl Game {
             _ => String::new(),
         };
         s.set_banner(banner.into());
+        let split = self.driver.borrow().split();
+        s.set_split_ahead(split.is_some_and(|p| p.delta <= 0));
+        s.set_split(
+            split
+                .map(|p| {
+                    let at = if p.gate == 0 {
+                        "Lap".to_string()
+                    } else {
+                        format!("Checkpoint {}", p.gate)
+                    };
+                    format!("{at}  {}", delta(p.delta))
+                })
+                .unwrap_or_default()
+                .into(),
+        );
 
         let rows = cars
             .iter()
@@ -443,13 +458,16 @@ impl Game {
             return;
         }
         let now = Instant::now();
-        let (id, poses) = {
-            let driver = self.driver.borrow();
-            (driver.id, driver.poses(now))
-        };
         let (t, st) = (&view.track, &view.state);
-        let gpu = s.get_gpu();
         let lobby = st.phase == Phase::Lobby;
+        let (id, poses, ghost) = {
+            let driver = self.driver.borrow();
+            let ghost = (!lobby && s.get_show_ghost())
+                .then(|| driver.ghost(now))
+                .flatten();
+            (driver.id, driver.poses(now), ghost)
+        };
+        let gpu = s.get_gpu();
         let ranked = if lobby {
             st.cars.iter().collect()
         } else {
@@ -480,11 +498,7 @@ impl Game {
                     board_y
                 };
                 let rank = ranked.iter().position(|r| r.id == c.id).unwrap_or_default();
-                RaceCar {
-                    x,
-                    y: board_y,
-                    shadow_y,
-                    heading: heading.to_degrees(),
+                let look = RaceCar {
                     sprite: sprites.get(c.paint, heading, gpu),
                     color: super::color(c.paint.rgb),
                     tag: if st.cars.len() > 1 {
@@ -493,6 +507,12 @@ impl Game {
                         Default::default()
                     },
                     mine: c.id == id,
+                };
+                let pose = RacePose {
+                    x,
+                    y: board_y,
+                    shadow_y,
+                    heading: heading.to_degrees(),
                     sink: f32::from(c.sinking) / f32::from(SINK_TICKS),
                     hit: if c.impact_tick == 0 {
                         0.
@@ -501,12 +521,26 @@ impl Game {
                     },
                     under: !c.on_bridge && deck(t, x, y).is_some(),
                     airborne: c.airborne,
-                }
+                };
+                (look, pose)
             })
             .collect();
         // Back to front, with your own car on top.
-        cars.sort_by(|a, b| a.mine.cmp(&b.mine).then(a.y.total_cmp(&b.y)));
-        crate::ui_util::sync_model(&self.cars, cars);
+        cars.sort_by(|(a, p), (b, q)| a.mine.cmp(&b.mine).then(p.y.total_cmp(&q.y)));
+        let (looks, placed): (Vec<_>, Vec<_>) = cars.into_iter().unzip();
+        crate::ui_util::sync_model(&self.cars, looks);
+        crate::ui_util::sync_model(&self.poses, placed);
+        let paint = st.cars.iter().find(|c| c.id == id).map(|c| c.paint);
+        match ghost.zip(paint) {
+            Some((g, paint)) => {
+                s.set_ghost_x(g.x);
+                s.set_ghost_y(render::at_height(g.y, g.z));
+                s.set_ghost_heading(g.heading.to_degrees());
+                s.set_ghost_sprite(sprites.get(paint, g.heading, gpu));
+                s.set_ghost_car(true);
+            }
+            None => s.set_ghost_car(false),
+        }
         drop(sprites);
         if let Some((x, y, heading, speed)) = mine {
             self.follow(x, y, heading, speed, now);
@@ -530,4 +564,16 @@ impl Game {
         s.set_focus_x(cx);
         s.set_focus_y(cy);
     }
+}
+
+/// A split as signed seconds, "+0.42" behind or "−0.42" ahead.
+fn delta(ticks: i64) -> String {
+    let sign = match ticks.signum() {
+        -1 => '−',
+        0 => '±',
+        _ => '+',
+    };
+    let a = ticks.unsigned_abs();
+    let hz = u64::from(HZ);
+    format!("{sign}{}.{:02}", a / hz, (a % hz) * 100 / hz)
 }

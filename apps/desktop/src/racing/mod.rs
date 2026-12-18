@@ -8,7 +8,7 @@ mod frame;
 mod render;
 mod trails;
 
-use crate::{RaceCar, RaceRow, RaceState, RaceWindow, UiSound, app::App};
+use crate::{RaceCar, RacePose, RaceRow, RaceState, RaceWindow, UiSound, app::App};
 use mumina_client_core::racing::{
     Draft, Driver, RaceSound, View, coast_run, harbor_loop, north_pass, pine_bay,
 };
@@ -98,6 +98,7 @@ pub struct Game {
     sound: RefCell<RaceSound>,
     sprites: RefCell<Sprites>,
     cars: Rc<VecModel<RaceCar>>,
+    poses: Rc<VecModel<RacePose>>,
     rows: Rc<VecModel<RaceRow>>,
     trails: RefCell<trails::Trails>,
     camera: Cell<Option<(f32, f32, Instant)>>,
@@ -174,6 +175,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         sound: RefCell::default(),
         sprites: RefCell::default(),
         cars: Rc::new(VecModel::default()),
+        poses: Rc::new(VecModel::default()),
         rows: Rc::new(VecModel::default()),
         trails: RefCell::default(),
         camera: Cell::default(),
@@ -193,6 +195,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     s.set_course(ModelRc::from(game.course.borrow().model.clone()));
     s.set_trails(ModelRc::from(game.trails.borrow().model.clone()));
     s.set_cars(ModelRc::from(game.cars.clone()));
+    s.set_poses(ModelRc::from(game.poses.clone()));
     s.set_standings(ModelRc::from(game.rows.clone()));
     s.set_preview(art::car(game.paint()));
     s.set_message("Practice offline, or join the race on your Mumina server.".into());

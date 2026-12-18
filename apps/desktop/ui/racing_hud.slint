@@ -53,10 +53,23 @@ export component RaceHud inherits Rectangle {
             padding: 9px; padding-left: 12px; padding-right: 14px; spacing: 18px;
             Readout { caption: "POS"; value: RaceState.position; size: 26px; tone: Theme.text-warn; }
             Readout { caption: "LAP"; value: RaceState.lap; size: 26px; }
-            VerticalLayout {
-                spacing: 2px;
-                Readout { caption: "TIME"; value: RaceState.clock; }
-                Label { text: "Best " + RaceState.best; color: Theme.text-secondary; font-family: Theme.font-mono; }
+            // The clock changes every frame. Text in a layout would be measured and the
+            // card laid out again each time; in a fixed box a new value is only drawn.
+            Rectangle {
+                width: 92px; height: 52px;
+                Label {
+                    x: 0; y: 0; width: parent.width; height: 13px;
+                    text: "TIME"; color: Theme.text-secondary; font-size: Theme.font-size-caption; font-weight: 700;
+                }
+                Label {
+                    x: 0; y: 13px; width: parent.width; height: 23px;
+                    text: RaceState.clock; color: Theme.text-bright; font-size: Theme.font-size-heading;
+                    font-weight: 700; font-family: Theme.font-mono;
+                }
+                Label {
+                    x: 0; y: 37px; width: parent.width; height: 15px;
+                    text: "Best " + RaceState.best; color: Theme.text-secondary; font-family: Theme.font-mono;
+                }
             }
         }
     }
@@ -79,6 +92,24 @@ export component RaceHud inherits Rectangle {
         }
     }
 
+    // Top centre: the latest split against your best lap.
+    if RaceState.split != "": Card {
+        y: 12px;
+        x: (root.width - self.width) / 2;
+        width: split.preferred-width + 28px;
+        height: 34px;
+        border-color: (RaceState.split-ahead ? Theme.text-success : Theme.text-danger).with-alpha(0.7);
+        split := Label {
+            text: RaceState.split;
+            color: RaceState.split-ahead ? Theme.text-success : Theme.text-danger;
+            font-size: Theme.font-size-heading;
+            font-weight: 700;
+            font-family: Theme.font-mono;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
     // Top right: field and quick controls.
     VerticalLayout {
         x: root.width - self.width - 12px;
@@ -92,6 +123,7 @@ export component RaceHud inherits Rectangle {
             Card {
                 width: buttons.preferred-width;
                 height: 28px;
+                cache-rendering-hint: true;
                 buttons := HorizontalLayout {
                     FlatIconButton {
                         icon: @image-url("icons/camera.svg"); active: RaceState.chase; height: 28px;
@@ -114,6 +146,7 @@ export component RaceHud inherits Rectangle {
         }
         if RaceState.standings.length > 1: Card {
             height: field.preferred-height;
+            cache-rendering-hint: true;
             field := VerticalLayout {
                 padding: 4px;
                 Standings { limit: 8; }
@@ -127,6 +160,7 @@ export component RaceHud inherits Rectangle {
         y: top.y + top.height + 6px;
         width: hint.preferred-width;
         height: hint.preferred-height;
+        cache-rendering-hint: true;
         hint := VerticalLayout {
             padding: 8px; padding-left: 12px; padding-right: 14px; spacing: 2px;
             Label { text: RaceState.next-label; color: Theme.text-warn; font-weight: 700; font-size: Theme.font-size-title; }
@@ -143,19 +177,24 @@ export component RaceHud inherits Rectangle {
         y: root.height - self.height - 12px;
         width: self.u * RaceState.world-w + 8px;
         height: self.u * RaceState.world-h + 8px;
-        clip: true;
+        // The inner square clip is free; clipping this rounded card would render the
+        // minimap through an offscreen layer on every frame.
         Rectangle {
             x: 4px; y: 4px;
             width: map.u * RaceState.world-w;
             height: map.u * RaceState.world-h;
             clip: true;
-            for tile in RaceState.course: Image {
-                x: tile.x * map.u;
-                y: tile.y * map.u;
-                width: tile.w * map.u + 1px;
-                height: tile.h * map.u + 1px;
-                source: tile.pixels;
-                image-fit: fill;
+            // The course never moves here, so draw its tiles once into a cached layer.
+            Rectangle {
+                cache-rendering-hint: true;
+                for tile in RaceState.course: Image {
+                    x: tile.x * map.u;
+                    y: tile.y * map.u;
+                    width: tile.w * map.u + 1px;
+                    height: tile.h * map.u + 1px;
+                    source: tile.pixels;
+                    image-fit: fill;
+                }
             }
             for m[i] in RaceState.markers: Rectangle {
                 visible: m.kind == 0 && i == RaceState.next;
@@ -167,9 +206,17 @@ export component RaceHud inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.border-dark;
             }
-            for car in RaceState.cars: Rectangle {
-                x: car.x * map.u - self.width / 2;
-                y: car.y * map.u - self.height / 2;
+            if RaceState.ghost-car && RaceState.show-ghost: Rectangle {
+                x: RaceState.ghost-x * map.u - 4px;
+                y: RaceState.ghost-y * map.u - 4px;
+                width: 8px; height: 8px;
+                border-radius: 4px;
+                border-width: 1.5px;
+                border-color: Theme.text-bright;
+            }
+            for car[i] in RaceState.cars: Rectangle {
+                x: RaceState.poses[i].x * map.u - self.width / 2;
+                y: RaceState.poses[i].y * map.u - self.height / 2;
                 width: car.mine ? 9px : 7px; height: self.width;
                 border-radius: self.width / 2;
                 background: car.color;
@@ -187,21 +234,31 @@ export component RaceHud inherits Rectangle {
         height: dash.preferred-height;
         dash := VerticalLayout {
             padding: 10px; spacing: 6px;
-            HorizontalLayout {
-                spacing: 6px;
-                Label { text: round(RaceState.speed); font-size: Theme.race-speed; font-weight: 800; color: Theme.text-bright; font-family: Theme.font-mono; }
-                VerticalLayout {
-                    alignment: end;
-                    padding-bottom: 6px;
-                    Label { text: "km/h"; color: Theme.text-secondary; }
+            // A fixed box for the same reason as the clock: the speed changes every frame.
+            Rectangle {
+                height: 42px;
+                Label {
+                    x: 0; y: 0; width: 66px; height: parent.height;
+                    text: round(RaceState.speed); font-size: Theme.race-speed; font-weight: 800;
+                    color: Theme.text-bright; font-family: Theme.font-mono; horizontal-alignment: right;
                 }
-                Rectangle { horizontal-stretch: 1; }
+                Label {
+                    x: 72px; y: 0; width: 40px; height: parent.height - 6px;
+                    text: "km/h"; color: Theme.text-secondary; vertical-alignment: bottom;
+                }
             }
-            HorizontalLayout {
-                height: 8px; spacing: 2px;
-                for i in 24: Rectangle {
-                    background: i * 10.5 >= RaceState.speed ? Theme.track-subtle
-                        : i > 20 ? Theme.led-danger : i > 16 ? Theme.led-warn : Theme.border-accent;
+            // Two rectangles rather than a row of segments: fewer bindings and paths
+            // to redo whenever the speed changes.
+            Rectangle {
+                height: 8px;
+                background: Theme.track-subtle;
+                border-radius: 2px;
+                Rectangle {
+                    x: 0;
+                    width: clamp(RaceState.speed / 252, 0, 1) * parent.width;
+                    background: RaceState.speed > 210 ? Theme.led-danger
+                        : RaceState.speed > 168 ? Theme.led-warn : Theme.border-accent;
+                    border-radius: 2px;
                 }
             }
             Gauge { label: "Fuel"; value: RaceState.fuel; height: 16px; }
@@ -252,6 +309,11 @@ export component RaceHud inherits Rectangle {
                 AeroButton {
                     text: RaceState.chase ? "Camera: follow car" : "Camera: whole circuit"; horizontal-stretch: 1;
                     clicked => { RaceState.chase = !RaceState.chase; }
+                }
+                AeroButton {
+                    text: RaceState.show-ghost ? "Ghost of best lap: on" : "Ghost of best lap: off"; horizontal-stretch: 1;
+                    tip: "Replays your best lap on this circuit (G)";
+                    clicked => { RaceState.show-ghost = !RaceState.show-ghost; }
                 }
                 AeroButton {
                     text: RaceState.fullscreen ? "Leave full screen" : "Full screen"; horizontal-stretch: 1;

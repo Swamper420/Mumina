@@ -388,6 +388,18 @@ export component AeroComboBox inherits Rectangle {
     in property <string> tip;
     callback selected(int);
 
+    accessible-role: combobox;
+    accessible-label: root.tip;
+    accessible-value: root.current-value;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { popup.show(); } }
+
+    function pick(i: int) {
+        UiSound.play(6);
+        if !root.controlled { root.current-index = i; }
+        root.selected(i);
+    }
+
     min-width: 80px;
     height: Theme.control-height;
     horizontal-stretch: 1;
@@ -462,6 +474,11 @@ export component AeroComboBox inherits Rectangle {
                 height: parent.height - 2px;
                 VerticalLayout {
                     for item[i] in root.model: Rectangle {
+                        accessible-role: list-item;
+                        accessible-label: item;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.current-index;
+                        accessible-action-default => { root.pick(i); popup.close(); }
                         height: popup.row-h;
                         background: ita.has-hover ? Theme.btn-hover : i == root.current-index ? Theme.row-selected : transparent;
                         Text {
@@ -475,11 +492,7 @@ export component AeroComboBox inherits Rectangle {
                         }
                         ita := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => {
-                                UiSound.play(6);
-                                if !root.controlled { root.current-index = i; }
-                                root.selected(i);
-                            }
+                            clicked => { root.pick(i); }
                         }
                     }
                 }

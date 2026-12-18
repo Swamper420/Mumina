@@ -2,7 +2,7 @@
 // Positions are metres on the board; one camera transform maps them to pixels.
 import { Theme } from "theme.slint";
 import { Label } from "widgets.slint";
-import { RaceState } from "racing_state.slint";
+import { RaceState, RacePose } from "racing_state.slint";
 
 export component RaceStage inherits Rectangle {
     /// Pressed so the window's key handler can take focus back from the pointer.
@@ -88,17 +88,29 @@ export component RaceStage inherits Rectangle {
         }
 
         if !RaceState.editing: Rectangle {
-            for car in RaceState.cars: Rectangle {
-                x: car.x * root.unit;
-                y: car.y * root.unit;
+            // Your best lap, under every live car.
+            if RaceState.ghost-car && RaceState.show-ghost: Image {
+                width: RaceState.gpu ? RaceState.body-w * root.unit : max(9px, RaceState.sprite-size * root.unit);
+                height: RaceState.gpu ? RaceState.body-h * root.unit : self.width;
+                x: RaceState.ghost-x * root.unit - self.width / 2;
+                y: RaceState.ghost-y * root.unit - self.height / 2;
+                source: RaceState.ghost-sprite;
+                image-fit: fill;
+                transform-rotation: RaceState.gpu ? RaceState.ghost-heading * 1deg : 0deg;
+                opacity: 0.4;
+            }
+            for car[i] in RaceState.cars: slot := Rectangle {
+                property <RacePose> at: RaceState.poses[i];
+                x: slot.at.x * root.unit;
+                y: slot.at.y * root.unit;
                 width: 0; height: 0;
                 property <length> size: max(9px, RaceState.sprite-size * root.unit);
-                property <float> shrink: car.sink > 0 ? 0.55 + 0.45 * car.sink : 1;
+                property <float> shrink: slot.at.sink > 0 ? 0.55 + 0.45 * slot.at.sink : 1;
                 // Ground shadow, left behind on the ground while the car is in the air.
-                if car.airborne: Rectangle {
+                if slot.at.airborne: Rectangle {
                     width: 3.5 * root.unit; height: 2.2 * root.unit;
                     x: -self.width / 2;
-                    y: (car.shadow-y - car.y) * root.unit - self.height / 2;
+                    y: (slot.at.shadow-y - slot.at.y) * root.unit - self.height / 2;
                     border-radius: self.height / 2;
                     background: Theme.overlay-scrim;
                 }
@@ -110,8 +122,8 @@ export component RaceStage inherits Rectangle {
                     y: -self.height / 2 + 0.35 * root.unit;
                     border-radius: self.height / 3;
                     background: #0c121880;
-                    transform-rotation: car.heading * 1deg;
-                    visible: !car.airborne && car.sink == 0;
+                    transform-rotation: slot.at.heading * 1deg;
+                    visible: !slot.at.airborne && slot.at.sink == 0;
                 }
                 if RaceState.gpu: Image {
                     width: RaceState.body-w * root.unit * parent.shrink;
@@ -120,8 +132,8 @@ export component RaceStage inherits Rectangle {
                     y: -self.height / 2;
                     source: car.sprite;
                     image-fit: fill;
-                    transform-rotation: car.heading * 1deg;
-                    opacity: car.sink > 0 ? max(0, car.sink * 1.5 - 0.5) : car.under ? 0.38 : 1;
+                    transform-rotation: slot.at.heading * 1deg;
+                    opacity: slot.at.sink > 0 ? max(0, slot.at.sink * 1.5 - 0.5) : slot.at.under ? 0.38 : 1;
                 }
                 if !RaceState.gpu: Image {
                     width: parent.size * parent.shrink;
@@ -130,19 +142,19 @@ export component RaceStage inherits Rectangle {
                     y: -self.height / 2;
                     source: car.sprite;
                     image-fit: fill;
-                    opacity: car.sink > 0 ? max(0, car.sink * 1.5 - 0.5) : car.under ? 0.38 : 1;
+                    opacity: slot.at.sink > 0 ? max(0, slot.at.sink * 1.5 - 0.5) : slot.at.under ? 0.38 : 1;
                 }
-                if car.sink > 0 || car.hit > 0: Rectangle {
-                    property <float> life: car.sink > 0 ? car.sink : car.hit;
+                if slot.at.sink > 0 || slot.at.hit > 0: Rectangle {
+                    property <float> life: slot.at.sink > 0 ? slot.at.sink : slot.at.hit;
                     width: (1 + (1 - self.life) * 2.4) * parent.size;
                     height: self.width * 0.74;
                     x: -self.width / 2;
                     y: -self.height / 2;
                     border-radius: self.height / 2;
-                    border-color: car.sink > 0 ? Theme.text-primary-bright : Theme.text-warn;
+                    border-color: slot.at.sink > 0 ? Theme.text-primary-bright : Theme.text-warn;
                     border-width: 2px;
                     opacity: self.life;
-                    background: car.sink > 0 ? Theme.text-accent.with-alpha(0.25) : Theme.led-warn.with-alpha(0.45);
+                    background: slot.at.sink > 0 ? Theme.text-accent.with-alpha(0.25) : Theme.led-warn.with-alpha(0.45);
                 }
                 if car.tag != "": Rectangle {
                     width: max(18px, label.preferred-width + 8px);

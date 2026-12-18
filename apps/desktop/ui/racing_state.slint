@@ -1,10 +1,14 @@
 // Typed state shared by the race window's stage, HUD, lobby and editor panels.
 // Rust (`src/racing/`) owns every value; Slint only lays it out.
 
-/// One car on the board. Positions are board metres (projected for elevation).
-export struct RaceCar {
-    x: float, y: float, shadow-y: float, heading: float, sprite: image, color: color,
-    tag: string, mine: bool, sink: float, hit: float, under: bool, airborne: bool,
+/// How one car looks, in drawing order: back to front, yours last. A row changes only
+/// when the order or a tag does, so the renderer keeps each sprite's texture.
+export struct RaceCar { sprite: image, color: color, tag: string, mine: bool }
+/// This frame's pose of the car in the same row of `cars`, in board metres (projected
+/// for elevation).
+export struct RacePose {
+    x: float, y: float, shadow-y: float, heading: float, sink: float, hit: float,
+    under: bool, airborne: bool,
 }
 /// One line in the standings, results or lobby grid.
 export struct RaceRow { position: int, name: string, result: string, detail: string, color: color, mine: bool }
@@ -46,6 +50,7 @@ export global RaceState {
     in property <string> gate-lines;
     in property <string> target-line;
     in property <[RaceCar]> cars;
+    in property <[RacePose]> poses;
     in property <float> body-w: 4.1;
     in property <float> body-h: 2.2;
     in property <float> sprite-size: 5;
@@ -67,6 +72,17 @@ export global RaceState {
     in property <int> next;
     in property <int> held;
     in property <[RaceRow]> standings;
+    /// The latest checkpoint or lap time against your best lap; faster is ahead.
+    in property <string> split;
+    in property <bool> split-ahead;
+
+    // Your best lap on this circuit, replayed as a ghost car.
+    in-out property <bool> show-ghost: true;
+    in property <bool> ghost-car;
+    in property <float> ghost-x;
+    in property <float> ghost-y;
+    in property <float> ghost-heading;
+    in property <image> ghost-sprite;
 
     // Lobby and garage.
     in property <[string]> tracks;

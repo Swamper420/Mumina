@@ -13,8 +13,11 @@ export component Gauge inherits Rectangle {
         background: (root.value < 25 ? Theme.led-danger : Theme.border-accent).with-alpha(0.6);
         Gloss { }
     }
+    // Sized by the gauge, not the text, so a new value is only drawn.
     Label {
         x: 6px;
+        width: root.width - 12px;
+        height: root.height;
         text: root.label + "  " + round(root.value) + "%";
         font-weight: 700;
     }

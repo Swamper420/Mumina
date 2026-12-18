@@ -3,13 +3,13 @@
 // switches to full screen.
 import { Theme } from "theme.slint";
 import { AeroSlider, FlatIconButton, Gloss, Label, TooltipLayer } from "widgets.slint";
-import { RaceState, RaceCar, RaceRow, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
+import { RaceState, RaceCar, RacePose, RaceRow, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
 import { RaceStage } from "racing_stage.slint";
 import { RaceHud, RaceResults } from "racing_hud.slint";
 import { RaceLobby } from "racing_lobby.slint";
 import { RaceEditToolbar, RaceTools } from "racing_tools.slint";
 
-export { RaceState, RaceCar, RaceRow, CourseTile, TrailTile, RaceMarker }
+export { RaceState, RaceCar, RacePose, RaceRow, CourseTile, TrailTile, RaceMarker }
 
 export component RaceWindow inherits Window {
     title: "Mumina Racing";
@@ -78,6 +78,7 @@ export component RaceWindow inherits Window {
             let code = root.control(k);
             if code != 0 && RaceState.racing && !RaceState.menu { RaceState.drive(code, true); return accept; }
             if k == "c" && !RaceState.lobby { RaceState.chase = !RaceState.chase; return accept; }
+            if k == "g" && !RaceState.lobby { RaceState.show-ghost = !RaceState.show-ghost; return accept; }
             if (k == "+" || k == "=") && RaceState.chase { RaceState.chase-zoom = min(24, RaceState.chase-zoom * 1.15); return accept; }
             if k == "-" && RaceState.chase { RaceState.chase-zoom = max(4, RaceState.chase-zoom / 1.15); return accept; }
             if e.text == Key.Return && RaceState.host && !RaceState.joining {
@@ -95,7 +96,17 @@ export component RaceWindow inherits Window {
         VerticalLayout {
             if !root.immersive: Rectangle {
                 height: 40px;
-                background: Theme.dialog-title;
+                // Theme.dialog-title as two two-stop halves. The game's frame hook makes
+                // Slint flush femtovg twice a frame, which discards the texture a gradient
+                // with more stops needs, so it would be rebuilt on every frame.
+                Rectangle {
+                    y: 0; height: parent.height * 0.49;
+                    background: Theme.dialog-title-top;
+                }
+                Rectangle {
+                    y: parent.height * 0.49; height: parent.height * 0.51;
+                    background: Theme.dialog-title-bottom;
+                }
                 Gloss { }
                 HorizontalLayout {
                     padding-left: 14px; padding-right: 6px; spacing: 10px;
@@ -137,7 +148,8 @@ export component RaceWindow inherits Window {
                 spacing: 8px;
                 Rectangle {
                     horizontal-stretch: 1;
-                    border-radius: root.immersive ? 0px : Theme.radius-md;
+                    // Square on purpose: femtovg draws a clip with rounded corners through an
+                    // offscreen layer, which would cost a full extra pass on every race frame.
                     clip: true;
                     RaceStage {
                         focus-keys => { keys.focus(); }

@@ -34,7 +34,7 @@ Ease off before a fast bend. Braking while steering swings the rear wide, and a 
 
 Start on **Harbor Loop** or choose Pine Bay, North Pass, Coast Run or a saved circuit in the lobby. The next checkpoint is highlighted in gold. Landing in water costs two seconds before the car returns to dry ground. The **Sound** slider controls engine, road, impact and race sounds. Set it to zero to mute the race.
 
-Press **F11** or the full screen button to race full screen. Press **C** to switch between the whole circuit and a camera that follows your car, and zoom it with the mouse wheel or **+ / −**. The follow camera shows a minimap. **Esc** opens the race menu. Offline practice pauses while it is open.
+Press **F11** or the full screen button to race full screen. Press **C** to switch between the whole circuit and a camera that follows your car, and zoom it with the mouse wheel or **+ / −**. The follow camera shows a minimap. After your first lap, a ghost car replays your best lap on the circuit and each checkpoint shows how far ahead (green) or behind (red) you are. Press **G** to hide the ghost. **Esc** opens the race menu. Offline practice pauses while it is open.
 
 Fans line the bends. They step aside for nobody: hitting one costs a good part of your speed, the fan stays down for the rest of the race, and your tires leave red tracks for a few seconds.
 

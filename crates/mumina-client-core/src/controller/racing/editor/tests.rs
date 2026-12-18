@@ -175,3 +175,102 @@ fn problems_list_what_is_missing() {
     );
     assert!(problems(&harbor_loop()).is_empty());
 }
+
+/// Build a circuit on a blank board with the editor's tools only, then drive a lap of it
+/// in the race simulation, following the painted road.
+#[test]
+fn circuit_built_from_blank_with_the_tools_is_raced_for_a_lap() {
+    use std::f32::consts::{PI, TAU};
+    let mut d = blank();
+    // An oval road, 16 m wide, painted as one brush stroke. With y pointing down,
+    // driving toward larger `t` runs west along the bottom straight.
+    let (cx, cy, ax, ay) = (150., 76., 115., 55.);
+    let oval = |t: f32| (cx + ax * t.cos(), cy + ay * t.sin());
+    let at = |t: f32| {
+        let (x, y) = oval(t);
+        Point {
+            x: x.round() as u16,
+            y: y.round() as u16,
+        }
+    };
+    let road = Tool::Paint(Surface::Asphalt);
+    d.stroke(at(0.), road, 8, true).unwrap();
+    for k in 1..=90 {
+        d.stroke(at(k as f32 / 90. * TAU), road, 8, false).unwrap();
+    }
+    d.release(at(TAU), road).unwrap();
+    // Start mid-way along the bottom straight, dragged to aim the grid west.
+    let start = at(PI / 2.);
+    d.stroke(start, Tool::Start(0), 1, true).unwrap();
+    d.release(
+        Point {
+            x: start.x - 20,
+            ..start
+        },
+        Tool::Start(0),
+    )
+    .unwrap();
+    // Click the road at each end and at the top for three checkpoints, in driving order.
+    for t in [PI, 1.5 * PI, 0.] {
+        d.stroke(at(t), Tool::Gate, 1, true).unwrap();
+        d.release(at(t), Tool::Gate).unwrap();
+    }
+    assert_eq!(problems(&d.track), vec!["Place a pit crew"]);
+    let pit = Point { x: 150, y: 100 };
+    d.stroke(pit, Tool::Place(Prop::Pit, 0), 1, true).unwrap();
+    d.release(pit, Tool::Place(Prop::Pit, 0)).unwrap();
+    assert!(problems(&d.track).is_empty(), "{:?}", problems(&d.track));
+
+    let mut race = mumina_racing::Race::default();
+    let paint = Paint {
+        model: Model::Korolla,
+        rgb: 0xd03030,
+    };
+    race.join(1, "Builder".into(), paint).unwrap();
+    race.apply(1, Request::Circuit(d.track.clone())).unwrap();
+    race.apply(1, Request::Start).unwrap();
+    // Waypoints every 10° around the oval from the start, then just past the line.
+    let mut points: Vec<_> = (1..=36)
+        .map(|k| oval(PI / 2. + k as f32 * TAU / 36.))
+        .collect();
+    points.push(oval(PI / 2. + 0.15));
+    let (mut next, mut on_road, mut racing) = (0, 0, 0);
+    for _ in 0..150 * HZ {
+        let c = &race.state().cars[0];
+        if c.laps == 1 {
+            break;
+        }
+        while next + 1 < points.len() && (points[next].0 - c.x).hypot(points[next].1 - c.y) < 14. {
+            next += 1;
+        }
+        let (tx, ty) = points[next];
+        let turn = ((ty - c.y).atan2(tx - c.x) - c.heading + PI).rem_euclid(TAU) - PI;
+        let mut keys = if turn.abs() < 0.9 || c.speed < 8. {
+            GAS
+        } else {
+            0
+        };
+        if turn > 0.04 {
+            keys |= RIGHT;
+        } else if turn < -0.04 {
+            keys |= LEFT;
+        }
+        if race.state().phase == Phase::Racing {
+            racing += 1;
+            on_road += usize::from(surface(&d.track, c.x, c.y) == Surface::Asphalt);
+        }
+        race.apply(1, Request::Input(keys)).unwrap();
+        race.step();
+    }
+    let c = &race.state().cars[0];
+    assert_eq!(
+        c.laps, 1,
+        "no lap: stuck at waypoint {next} near ({}, {})",
+        c.x, c.y
+    );
+    assert!(c.best_lap.is_some());
+    assert!(
+        on_road * 10 >= racing * 9,
+        "drove the road for only {on_road} of {racing} ticks"
+    );
+}

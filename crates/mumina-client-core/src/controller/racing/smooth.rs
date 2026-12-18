@@ -116,23 +116,28 @@ impl Timeline {
         }
     }
 
-    /// Poses to draw at `now`, or `None` before two states are known.
-    pub(super) fn sample(&self, now: Instant) -> Option<Vec<Pose>> {
+    /// The two states around the instant drawn at `now`, and how far between them it lies.
+    fn span(&self, now: Instant) -> Option<(&Entry, &Entry, f32)> {
         let newest = self.entries.back()?;
         let delay = if self.online { NETWORK_DELAY } else { TICK };
         let target = now.checked_sub(Duration::from_secs_f64(delay))?;
         let (a, b) = match self.entries.iter().position(|e| e.at >= target) {
-            Some(0) => return Some(self.entries[0].poses.clone()),
+            Some(0) => return Some((&self.entries[0], &self.entries[0], 0.)),
             Some(i) => (&self.entries[i - 1], &self.entries[i]),
             None if self.entries.len() >= 2 => (&self.entries[self.entries.len() - 2], newest),
-            None => return Some(newest.poses.clone()),
+            None => return Some((newest, newest, 0.)),
         };
         let span = b.at.saturating_duration_since(a.at).as_secs_f64();
         if span <= 0. {
-            return Some(b.poses.clone());
+            return Some((b, b, 0.));
         }
         let late = target.saturating_duration_since(a.at).as_secs_f64();
-        let f = (late.min(span + MAX_EXTRAPOLATION) / span) as f32;
+        Some((a, b, (late.min(span + MAX_EXTRAPOLATION) / span) as f32))
+    }
+
+    /// Poses to draw at `now`, or `None` before two states are known.
+    pub(super) fn sample(&self, now: Instant) -> Option<Vec<Pose>> {
+        let (a, b, f) = self.span(now)?;
         Some(
             b.poses
                 .iter()
@@ -143,9 +148,15 @@ impl Timeline {
                 .collect(),
         )
     }
+
+    /// The race tick drawn at `now`, between whole ticks.
+    pub(super) fn tick(&self, now: Instant) -> Option<f64> {
+        let (a, b, f) = self.span(now)?;
+        Some(f64::from(a.tick) + f64::from(b.tick - a.tick) * f64::from(f))
+    }
 }
 
-fn blend(a: &Pose, b: &Pose, f: f32) -> Pose {
+pub(super) fn blend(a: &Pose, b: &Pose, f: f32) -> Pose {
     use std::f32::consts::{PI, TAU};
     let turn = (b.heading - a.heading + PI).rem_euclid(TAU) - PI;
     Pose {

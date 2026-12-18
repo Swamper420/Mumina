@@ -1,5 +1,8 @@
 //! A non-blocking client for the shared grid or local practice.
+mod coach;
 mod sound;
+use coach::Coach;
+pub use coach::{SPLIT_TICKS, Split};
 pub use sound::RaceSound;
 mod editor;
 mod library;
@@ -46,6 +49,7 @@ pub struct Driver {
     pub id: SessionId,
     mode: Mode,
     timeline: Timeline,
+    coach: Coach,
 }
 
 impl ClientController {
@@ -97,6 +101,7 @@ impl ClientController {
                 errors,
             },
             timeline: Timeline::online(),
+            coach: Coach::default(),
         })
     }
 }
@@ -113,6 +118,7 @@ impl Driver {
                 paused: false,
             },
             timeline: Timeline::default(),
+            coach: Coach::default(),
         }
     }
 
@@ -141,6 +147,22 @@ impl Driver {
             return None;
         }
         self.timeline.sample(now)
+    }
+
+    /// Your latest checkpoint or lap split against your best lap, while it is on screen.
+    pub fn split(&self) -> Option<Split> {
+        self.coach.split(self.coach.now())
+    }
+
+    /// Your best lap on this circuit, replayed in step with the lap you are driving.
+    pub fn ghost(&self, now: Instant) -> Option<Pose> {
+        let tick = if self.paused() {
+            None
+        } else {
+            self.timeline.tick(now)
+        };
+        self.coach
+            .ghost(tick.unwrap_or_else(|| f64::from(self.coach.now())))
     }
 
     pub fn send(&mut self, req: Request) -> Result<(), String> {
@@ -178,6 +200,7 @@ impl Driver {
                 while *last + step <= now {
                     *last += step;
                     race.step();
+                    self.coach.observe(self.id, race.track(), race.state());
                     if race.state().phase == Phase::Racing {
                         self.timeline
                             .step(race.state().ticks, *last, smooth::poses(race.state()));
@@ -204,6 +227,7 @@ impl Driver {
                     let view = updates.borrow_and_update().clone();
                     if let Some(v) = &view {
                         self.timeline.arrive(Instant::now(), &v.state);
+                        self.coach.observe(self.id, &v.track, &v.state);
                     }
                     Ok(view)
                 } else {
