@@ -1,6 +1,8 @@
 //! Pixel art for the course. Bake terrain, markings, shadows and scenery once per
 //! track and composite independently rotated car sprites in Slint.
-use mumina_client_core::racing::{cell, elevation, grid, surface};
+use mumina_client_core::racing::{
+    HALF_SPAN, HALF_WIDTH, bridge_lift, cell, elevation, grid, surface,
+};
 use mumina_protocol::racing::*;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -15,7 +17,11 @@ const SWATCH: [u32; 10] = [
 ];
 
 pub fn project(t: &Track, x: f32, y: f32) -> f32 {
-    y + PAD - elevation(t, x, y) * 0.48
+    at_height(y, elevation(t, x, y))
+}
+
+pub fn at_height(y: f32, z: f32) -> f32 {
+    y + PAD - z * 0.48
 }
 
 pub fn pick(t: &Track, x: f32, y: f32) -> Point {
@@ -64,6 +70,7 @@ impl Canvas {
     fn object(&mut self, x: i32, y: i32, k: Prop, seed: i32) {
         use Prop::*;
         match k {
+            Bridge => unreachable!("bridge rendered along the road"),
             Tree => {
                 self.oval(x + 7, y, 16, 8, 0x496b36);
                 self.rect(x - 2, y - 14, 5, 16, 0x614329);
@@ -246,10 +253,16 @@ pub fn circuit(t: &Track) -> Image {
         }
     }
     let mut objects = t.objects.clone();
-    objects.sort_by_key(|(p, _)| p.y);
-    for (p, k) in objects {
-        let (x, y) = pos(p.x as f32, p.y as f32);
-        canvas.object(x, y, k, x + 7 * y);
+    objects.sort_by_key(|o| o.at.y);
+    for o in objects {
+        let (x, y) = pos(o.at.x as f32, o.at.y as f32);
+        if o.kind == Prop::Bridge {
+            canvas.bridge(o, Some(t));
+        } else if o.turns == 0 {
+            canvas.object(x, y, o.kind, x + 7 * y);
+        } else {
+            canvas.stamp(x, y, &rotated(o.kind, o.turns, x + 7 * y));
+        }
     }
     Image::from_rgba8(canvas.0)
 }
@@ -312,5 +325,106 @@ pub fn sprite(paint: Paint, degrees: i32) -> Image {
             }
         }
     }
+    Image::from_rgba8(tile.0)
+}
+
+impl Canvas {
+    fn stamp(&mut self, x: i32, y: i32, tile: &Canvas) {
+        let size = tile.0.width() as i32;
+        let width = self.0.width() as i32;
+        let height = self.0.height() as i32;
+        let pixels = self.0.make_mut_slice();
+        for (i, p) in tile.0.as_slice().iter().enumerate() {
+            let u = x + i as i32 % size - size / 2;
+            let v = y + i as i32 / size - size / 2;
+            if p.a > 0 && (0..width).contains(&u) && (0..height).contains(&v) {
+                pixels[(v * width + u) as usize] = *p;
+            }
+        }
+    }
+
+    fn bridge(&mut self, o: Object, track: Option<&Track>) {
+        let vertical = o.turns % 2 == 1;
+        let (span, width) = (HALF_SPAN as i32, HALF_WIDTH as i32);
+        let (w, h) = if vertical {
+            (width, span)
+        } else {
+            (span, width)
+        };
+        for j in -h..=h {
+            for i in -w..=w {
+                let (x, y) = (o.at.x as f32 + i as f32, o.at.y as f32 + j as f32);
+                let lift = bridge_lift(o, x, y).unwrap_or_default();
+                let (a, b) = if vertical { (j, i) } else { (i, j) };
+                let (px, py) = if let Some(t) = track {
+                    ((x * 5.) as i32, (project(t, x, y) * 5.) as i32)
+                } else {
+                    (
+                        self.0.width() as i32 / 2 + i * 5,
+                        self.0.height() as i32 / 2 + j * 5,
+                    )
+                };
+                let top = py - (lift * 2.4) as i32;
+                let edge = b.abs() == width;
+                let ink = if edge {
+                    0x283748
+                } else if b.abs() == width - 1 {
+                    0xece7cc
+                } else {
+                    0x737983
+                };
+                self.rect(px - 2, top - 2, 5, (py - top + 7).max(5), 0x34404b);
+                self.rect(
+                    px - 2,
+                    top - 2,
+                    5,
+                    7,
+                    shade(ink, if a.abs() >= 8 { -12 } else { 0 }),
+                );
+                if edge {
+                    let light = if a % 4 == 0 { 0xffb74b } else { 0xb3cad4 };
+                    self.rect(px - 1, top - 1, 3, 4, light);
+                } else if b == 0 && a.rem_euclid(5) < 3 {
+                    let (dx, dy) = if vertical { (1, 3) } else { (3, 1) };
+                    self.rect(px - dx, top - dy, 2 * dx, 2 * dy, 0xffdc7a);
+                }
+            }
+        }
+    }
+}
+
+fn rotated(kind: Prop, turns: u8, seed: i32) -> Canvas {
+    let mut tile = Canvas::new(89, 89);
+    tile.object(44, 44, kind, seed);
+    for _ in 0..turns {
+        let mut next = Canvas::new(89, 89);
+        let pixels = next.0.make_mut_slice();
+        for (i, p) in tile.0.as_slice().iter().enumerate() {
+            pixels[(i % 89) * 89 + 88 - i / 89] = *p;
+        }
+        tile = next;
+    }
+    tile
+}
+
+pub fn preview(kind: Prop, turns: u8) -> Image {
+    let tile = if kind == Prop::Bridge {
+        let mut tile = if turns.is_multiple_of(2) {
+            Canvas::new(195, 89)
+        } else {
+            Canvas::new(89, 195)
+        };
+        tile.bridge(
+            Object {
+                at: Point { x: 50, y: 50 },
+                kind,
+                turns,
+            },
+            None,
+        );
+        tile
+    } else {
+        rotated(kind, turns, 11)
+    };
     Image::from_rgba8(tile.0)
 }

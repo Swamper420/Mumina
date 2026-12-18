@@ -1,11 +1,11 @@
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, AeroLineEdit, SegmentedButtons, Label, Muted, Gloss, ScrollView, SectionHeader, TooltipLayer } from "widgets.slint";
+import { AeroSlider, AeroButton, AeroComboBox, AeroLineEdit, SegmentedButtons, Label, Muted, Gloss, ScrollView, SectionHeader, TooltipLayer } from "widgets.slint";
 
 export struct RaceRow {
     name: string, result: string, color: color, mine: bool, sprite: image,
-    x: float, y: float, number: int, service: bool,
+    x: float, y: float, number: int, service: bool, shadow-y: float, under: bool,
 }
-export struct RaceMarker { x: float, y: float, label: string, pit: bool }
+export struct RaceMarker { x: float, y: float, label: string, pit: bool, line: string }
 
 component Gauge inherits Rectangle {
     in property <string> label;
@@ -60,7 +60,19 @@ export component RaceWindow inherits Window {
     in-out property <int> paint;
     in-out property <int> vehicle;
     in-out property <int> tool: 1;
-    in-out property <int> size: 2;
+    in-out property <float> size: 9;
+    in-out property <int> turns;
+    in property <image> ghost;
+    in property <image> trails;
+    in property <string> anchor;
+    property <bool> placing: (root.tool >= 12 && root.tool <= 16) || root.tool == 20;
+    callback select-tool();
+    changed tool => { root.select-tool(); }
+    changed turns => { root.select-tool(); }
+    function rotate() {
+        if root.placing { root.turns = Math.mod(root.turns + 1,4); }
+        if root.tool == 18 { root.direction = Math.mod(root.direction + 1,4); }
+    }
     in-out property <int> direction;
     in-out property <string> draft-name;
     in-out property <int> laps: 3;
@@ -92,6 +104,7 @@ export component RaceWindow inherits Window {
         init => { self.focus(); }
         changed has-focus => { if !self.has-focus { root.drive(0,false); } }
         key-pressed(e) => {
+            if root.editing && e.text.to-lowercase() == "r" { root.rotate(); return accept; }
             let code = root.control(e.text.to-lowercase());
             if !root.editing && code != 0 { root.drive(code,true); return accept; }
             reject
@@ -131,6 +144,15 @@ export component RaceWindow inherits Window {
                         y: (parent.height - self.height)/2;
                         property <length> unit: self.width / 192;
                         Image { width: 100%; height: 100%; source: root.circuit; image-fit: fill; }
+                        if !root.editing: Image { width: 100%; height: 100%; source: root.trails; image-fit: fill; }
+                        for m[i] in root.markers: Path {
+                            width: board.width; height: board.height;
+                            viewbox-width: 192; viewbox-height: 136;
+                            commands: m.line;
+                            stroke: !root.editing && i == root.next ? Theme.text-warn : Theme.text-bright.with-alpha(root.editing ? 0.9 : 0.52);
+                            stroke-width: !root.editing && i == root.next ? 3px : 2px;
+                            fill: transparent;
+                        }
                         for m[i] in root.markers: Rectangle {
                             width: (m.pit ? 10 : 18) * board.unit;
                             height: self.width;
@@ -140,8 +162,8 @@ export component RaceWindow inherits Window {
                             property <color> ink: m.pit ? Theme.text-success : self.target ? Theme.text-warn : Theme.text-bright;
                             border-radius: self.width / 2;
                             border-color: self.ink.with-alpha(self.target ? 0.9 : root.editing || m.pit ? 0.56 : 0.18);
-                            border-width: self.target ? 2px : 1px;
-                            background: self.target ? self.ink.with-alpha(0.09) : transparent;
+                            border-width: m.line != "" ? 0px : self.target ? 2px : 1px;
+                            background: self.target && m.line == "" ? self.ink.with-alpha(0.09) : transparent;
                             Rectangle {
                                 x: (parent.width - self.width) / 2;
                                 y: -7px;
@@ -155,10 +177,17 @@ export component RaceWindow inherits Window {
                         if !root.editing: Rectangle {
                             for car in root.cars: Rectangle {
                                 x: car.x * board.unit - self.width / 2;
+                                y: car.shadow-y * board.unit - self.height / 2;
+                                width: 3.5 * board.unit; height: 2.4 * board.unit;
+                                border-radius: self.height / 2; background: Theme.overlay-scrim;
+                                visible: car.shadow-y > car.y + 0.15;
+                            }
+                            for car in root.cars: Rectangle {
+                                x: car.x * board.unit - self.width / 2;
                                 y: car.y * board.unit - self.height / 2;
                                 width: root.sprite-size * board.unit;
                                 height: self.width;
-                                Image { width: 100%; height: 100%; source: car.sprite; image-fit: fill; }
+                                Image { width: 100%; height: 100%; source: car.sprite; opacity: car.under ? 0.38 : 1; image-fit: fill; }
                                 if car.mine || car.service || (!root.lobby && root.cars.length > 1): Rectangle {
                                     width: car.service ? 54px : car.mine ? 32px : 17px;
                                     height: 14px;
@@ -185,6 +214,7 @@ export component RaceWindow inherits Window {
                         pointer := TouchArea {
                             mouse-cursor: root.editing ? crosshair : default;
                             pointer-event(e) => {
+                                if root.editing && e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.rotate(); }
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     keys.focus();
                                     if root.editing { root.draw(self.mouse-x / board.unit,self.mouse-y / board.unit,true); }
@@ -194,8 +224,22 @@ export component RaceWindow inherits Window {
                                 if root.editing && self.pressed { root.draw(self.mouse-x / board.unit,self.mouse-y / board.unit,false); }
                             }
                         }
-                        if root.editing && pointer.has-hover: Rectangle {
-                            width: board.unit * (root.tool < 12 ? [4,10,18,28][root.size] : root.tool == 17 ? 18 : 10);
+                        if root.editing && pointer.has-hover && root.placing: Image {
+                            source: root.ghost;
+                            width: self.source.width / 5 * board.unit;
+                            height: self.source.height / 5 * board.unit;
+                            x: pointer.mouse-x - self.width / 2;
+                            y: pointer.mouse-y - self.height / 2;
+                            opacity: 0.82;
+                        }
+                        if root.editing && root.tool == 17 && root.anchor != "": Path {
+                            width: board.width; height: board.height;
+                            viewbox-width: 192; viewbox-height: 136;
+                            commands: root.anchor + " L " + (pointer.mouse-x / board.unit) + " " + (pointer.mouse-y / board.unit);
+                            stroke: Theme.text-warn; stroke-width: 2px; fill: transparent;
+                        }
+                        if root.editing && pointer.has-hover && !root.placing: Rectangle {
+                            width: board.unit * (root.tool == 17 ? 2 : root.tool == 18 ? 20 : 2 * root.size);
                             height: self.width;
                             x: pointer.mouse-x - self.width / 2;
                             y: pointer.mouse-y - self.height / 2;
@@ -291,16 +335,28 @@ export component RaceWindow inherits Window {
                             AeroButton { text: "+"; enabled: root.laps < 12; clicked => { root.laps += 1; } }
                         }
                         SectionHeader { title: "TERRAIN & OBJECTS"; }
-                        for row[i] in [["Grass","Asphalt","Dirt"],["Sand","Gravel","Snow"],["Concrete","Mud","Oil spill"],["Water","Raise","Lower"],["Tree","House","Stand"],["Barrier","Pit crew","Gate"],["Start","Erase"]]: HorizontalLayout {
+                        for row[i] in [["Grass","Asphalt","Dirt"],["Sand","Gravel","Snow"],["Concrete","Mud","Oil spill"],["Water","Raise","Lower"],["Tree","House","Stand"],["Barrier","Pit crew","Gate"],["Start","Erase","Bridge"]]: HorizontalLayout {
                             spacing: 4px;
                             for name[j] in row: AeroButton {
                                 compact: true; text: name; horizontal-stretch: 1;
-                                active: root.tool == i * 3 + j; clicked => { root.tool = i * 3 + j; }
+                                active: root.tool == i * 3 + j; clicked => { keys.focus(); root.tool = i * 3 + j; }
                             }
                         }
                         if root.tool == 18: SegmentedButtons { options: ["→","↓","←","↑"]; current-index <=> root.direction; }
-                        if root.tool != 18: SegmentedButtons { options: ["Fine","Small","Road","Wide"]; enabled: root.tool < 12; current-index <=> root.size; }
-                        Label { height: 52px; text: "Add a pit crew and at least two gates in order. Leave room behind the start line for 16 cars."; wrap: word-wrap; color: Theme.text-secondary; }
+                        if root.placing: HorizontalLayout {
+                            spacing: 6px;
+                            Image { width: 64px; height: 36px; image-fit: contain; source: root.ghost; }
+                            AeroButton { text: "Rotate   " + (root.turns * 90) + "°"; horizontal-stretch: 1; clicked => { keys.focus(); root.rotate(); } }
+                        }
+                        if root.tool < 12 || root.tool == 19: HorizontalLayout {
+                            spacing: 6px;
+                            Label { text: "Radius"; }
+                            AeroSlider { minimum: 1; maximum: 16; step: 1; value <=> root.size; horizontal-stretch: 1; }
+                            Label { text: round(root.size) + " m"; width: 34px; }
+                        }
+                        Label { height: 46px; text: root.tool == 17 ? (root.anchor == "" ? "Click one end of the gate, then the other. Add at least two gates in driving order." : "Click the second end to finish the line. Undo cancels the first point.") :
+                            root.placing ? (root.tool == 20 ? "R or right-click to rotate. Drive up the ramps or cross underneath." : "R or right-click to rotate. Click to place. Erase removes objects.") :
+                            "Add a pit crew and two gates. Leave space behind the start for 16 cars."; wrap: word-wrap; color: Theme.text-secondary; }
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
                             spacing: 4px;

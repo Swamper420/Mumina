@@ -22,6 +22,21 @@ pub enum Prop {
     Stand,
     Barrier,
     Pit,
+    Bridge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Object {
+    pub at: Point,
+    pub kind: Prop,
+    /// Clockwise quarter turns.
+    pub turns: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gate {
+    pub a: Point,
+    pub b: Point,
 }
 
 /// The low nibble of each terrain byte indexes this list. The high nibble is elevation.
@@ -58,8 +73,8 @@ pub struct Track {
     pub name: String,
     #[serde(with = "crate::cbor_bytes")]
     pub terrain: Vec<u8>,
-    pub objects: Vec<(Point, Prop)>,
-    pub gates: Vec<Point>,
+    pub objects: Vec<Object>,
+    pub gates: Vec<Gate>,
     pub start: Point,
     /// Clockwise quarter turns from east.
     pub direction: u8,
@@ -96,6 +111,11 @@ pub struct Car {
     pub y: f32,
     pub heading: f32,
     pub speed: f32,
+    /// Absolute chassis height and current tire contact, including bridge decks.
+    pub z: f32,
+    pub airborne: bool,
+    pub skidding: bool,
+    pub on_bridge: bool,
     pub fuel: f32,
     pub tires: f32,
     pub service: u16,

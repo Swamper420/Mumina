@@ -53,6 +53,7 @@ impl Game {
                 self.window.set_direction(d.track.direction.into());
                 self.window.set_laps(d.track.laps.into());
             }
+            self.show_anchor(d);
             self.course(&d.track);
         }
     }
@@ -67,7 +68,14 @@ impl Game {
     }
 
     fn validated(&self) -> Option<Track> {
-        let mut track = self.draft.borrow().as_ref()?.track.clone();
+        let draft = self.draft.borrow();
+        let draft = draft.as_ref()?;
+        if draft.anchor.is_some() {
+            self.window
+                .set_message("Complete the gate or press Undo first.".into());
+            return None;
+        }
+        let mut track = draft.track.clone();
         track.name = self.window.get_draft_name().trim().into();
         track.laps = self.window.get_laps() as u8;
         if let Err(e) = validate(&track) {
@@ -77,36 +85,88 @@ impl Game {
         Some(track)
     }
 
-    fn draw(&self, x: f32, y: f32, begin: bool) {
+    fn show_anchor(&self, d: &Draft) {
+        self.window.set_anchor(
+            d.anchor
+                .map(|p| {
+                    format!(
+                        "M {} {}",
+                        p.x,
+                        render::project(&d.track, p.x as f32, p.y as f32)
+                    )
+                })
+                .unwrap_or_default()
+                .into(),
+        );
+    }
+
+    fn tool(&self) -> Tool {
         let w = &self.window;
-        let tool = match w.get_tool() {
+        let place = |k| Tool::Place(k, w.get_turns() as u8);
+        match w.get_tool() {
             0..=9 => Tool::Paint(SURFACES[w.get_tool() as usize]),
             10 => Tool::Raise,
             11 => Tool::Lower,
-            12 => Tool::Place(Prop::Tree),
-            13 => Tool::Place(Prop::House),
-            14 => Tool::Place(Prop::Stand),
-            15 => Tool::Place(Prop::Barrier),
-            16 => Tool::Place(Prop::Pit),
+            12 => place(Prop::Tree),
+            13 => place(Prop::House),
+            14 => place(Prop::Stand),
+            15 => place(Prop::Barrier),
+            16 => place(Prop::Pit),
             17 => Tool::Gate,
             18 => Tool::Start(w.get_direction() as u8),
+            20 => place(Prop::Bridge),
             _ => Tool::Erase,
-        };
+        }
+    }
+
+    fn draw(&self, x: f32, y: f32, begin: bool) {
+        let w = &self.window;
+        let tool = self.tool();
+        if !begin && matches!(tool, Tool::Gate | Tool::Start(_)) {
+            return;
+        }
+        if !begin
+            && let Tool::Place(k, _) = tool
+            && k != Prop::Barrier
+        {
+            return;
+        }
         let mut draft = self.draft.borrow_mut();
         let Some(d) = draft.as_mut() else {
             return;
         };
         let p = render::pick(&d.track, x, y);
-        if let Err(e) = d.stroke(p, tool, [2, 5, 9, 14][w.get_size() as usize], begin) {
+        if let Err(e) = d.stroke(p, tool, w.get_size() as u8, begin) {
             w.set_message(e.into());
             return;
         }
-        self.course(&d.track);
+        self.show_anchor(d);
+        if d.anchor.is_some() {
+            w.set_message("Click the other end of the gate.".into());
+        } else {
+            w.set_message("Undo reverses one stroke or placement.".into());
+            self.course(&d.track);
+        }
     }
 }
 
 pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
     let w = &game.window;
+    let weak = Rc::downgrade(game);
+    w.on_select_tool(move || {
+        if let Some(g) = weak.upgrade() {
+            if let Some(d) = g.draft.borrow_mut().as_mut() {
+                d.anchor = None;
+                g.show_anchor(d);
+            }
+            if let Tool::Place(kind, turns) = g.tool() {
+                g.window.set_ghost(render::preview(kind, turns));
+            }
+            g.window.set_message(
+                "Drag to paint or click to place. Undo reverses the last edit.".into(),
+            );
+        }
+    });
     let weak = Rc::downgrade(game);
     let owner = Rc::downgrade(app);
     w.on_edit(move || {

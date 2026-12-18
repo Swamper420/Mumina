@@ -1,0 +1,71 @@
+//! Finite checkpoints and raised, two-way crossings.
+use mumina_protocol::racing::*;
+
+pub fn gate_distance(g: Gate, x: f32, y: f32) -> f32 {
+    let (a, b) = (g.a.x as f32, g.a.y as f32);
+    let (dx, dy) = (g.b.x as f32 - a, g.b.y as f32 - b);
+    let f = (((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy).max(1.)).clamp(0., 1.);
+    (x - a - f * dx).hypot(y - b - f * dy)
+}
+
+/// Count arrival at the line, never departure, stationary or collinear travel.
+pub(crate) fn crosses(g: Gate, from: (f32, f32), to: (f32, f32)) -> bool {
+    let (a, b) = (g.a.x as f32, g.a.y as f32);
+    let (dx, dy) = (g.b.x as f32 - a, g.b.y as f32 - b);
+    let side = |(x, y): (f32, f32)| (x - a) * dy - (y - b) * dx;
+    let (u, v) = (side(from), side(to));
+    if u == 0. || u * v > 0. {
+        return false;
+    }
+    let f = u / (u - v);
+    let along = (from.0 - a + f * (to.0 - from.0)) * dx + (from.1 - b + f * (to.1 - from.1)) * dy;
+    (0. ..=dx * dx + dy * dy).contains(&along)
+}
+
+pub(crate) fn gates_overlap(g: Gate, h: Gate) -> bool {
+    let xy = |p: Point| (p.x as f32, p.y as f32);
+    crosses(g, xy(h.a), xy(h.b))
+        || [(g, h), (h, g)].into_iter().any(|(a, b)| {
+            [a.a, a.b]
+                .iter()
+                .any(|p| gate_distance(b, p.x as f32, p.y as f32) < 1.)
+        })
+}
+
+pub const HALF_SPAN: f32 = 18.;
+pub const HALF_WIDTH: f32 = 6.;
+
+pub fn bridge_axes(o: Object, x: f32, y: f32) -> (f32, f32) {
+    let (dx, dy) = ((x - o.at.x as f32).abs(), (y - o.at.y as f32).abs());
+    if o.turns.is_multiple_of(2) {
+        (dx, dy)
+    } else {
+        (dy, dx)
+    }
+}
+
+pub fn fits(o: Object) -> bool {
+    if o.kind != Prop::Bridge {
+        return true;
+    }
+    [(0., 0.), ((WIDTH - 1) as f32, (HEIGHT - 1) as f32)]
+        .iter()
+        .all(|&(x, y)| {
+            let (a, b) = bridge_axes(o, x, y);
+            a >= HALF_SPAN && b >= HALF_WIDTH
+        })
+}
+
+/// The concrete deck rises above the terrain with ramps at both ends.
+pub fn bridge_lift(o: Object, x: f32, y: f32) -> Option<f32> {
+    let (a, b) = bridge_axes(o, x, y);
+    (a <= HALF_SPAN && b <= HALF_WIDTH).then(|| ((HALF_SPAN - a) * 0.32).min(3.2))
+}
+
+pub fn deck(t: &Track, x: f32, y: f32) -> Option<f32> {
+    t.objects
+        .iter()
+        .filter(|o| o.kind == Prop::Bridge)
+        .filter_map(|o| bridge_lift(*o, x, y))
+        .reduce(f32::max)
+}

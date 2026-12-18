@@ -1,5 +1,11 @@
 //! Fixed-step arcade simulation. Offline practice and the server apply the same rules.
 mod collision;
+mod driving;
+#[cfg(test)]
+use driving::handling;
+use driving::{drive, road};
+mod geometry;
+pub use geometry::*;
 mod track;
 use mumina_protocol::{SessionId, racing::*};
 use std::sync::Arc;
@@ -9,6 +15,8 @@ pub use track::*;
 struct Motion {
     vx: f32,
     vy: f32,
+    vz: f32,
+    yaw: f32,
     keys: u8,
     serviced: Option<Point>,
     lap_start: u32,
@@ -163,6 +171,10 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
         y,
         heading,
         speed: 0.,
+        z: road(track, x, y, deck(track, x, y).is_some()),
+        airborne: false,
+        skidding: false,
+        on_bridge: deck(track, x, y).is_some(),
         fuel: 100.,
         tires: 100.,
         service: 0,
@@ -173,95 +185,9 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
     }
 }
 
-// Speed multiplier and lateral grip. Loose ground trades speed for longer slides.
-fn handling(s: Surface) -> (f32, f32) {
-    use Surface::*;
-    match s {
-        Asphalt => (1., 13.),
-        Concrete => (0.96, 12.),
-        Grass => (0.52, 6.),
-        Dirt => (0.83, 8.),
-        Sand => (0.42, 7.),
-        Gravel => (0.73, 6.),
-        Snow => (0.69, 3.),
-        Mud => (0.34, 4.),
-        Oil => (0.92, 0.65),
-        Water => (0.24, 2.4),
-    }
-}
-
-fn drive(t: &Track, c: &mut Car, m: &mut Motion, occupied: &[Option<Point>]) {
-    const DT: f32 = 1. / HZ as f32;
-    if c.service > 0 {
-        c.service -= 1;
-        if c.service == 0 {
-            c.fuel = 100.;
-            c.tires = 100.;
-        }
-        return;
-    }
-    // Suppress repeat stops only while still inside the bay that just served us.
-    // Neighbouring pit circles can overlap without becoming a single service zone.
-    m.serviced = m.serviced.filter(|p| distance(*p, c.x, c.y) <= PIT_RADIUS);
-    if m.serviced.is_none()
-        && c.speed < 8.
-        && let Some((bay, _)) = t
-            .objects
-            .iter()
-            .filter(|(p, k)| {
-                *k == Prop::Pit
-                    && distance(*p, c.x, c.y) <= PIT_RADIUS
-                    && !occupied.contains(&Some(*p))
-            })
-            .min_by(|(a, _), (b, _)| distance(*a, c.x, c.y).total_cmp(&distance(*b, c.x, c.y)))
-    {
-        c.service = 2 * HZ as u16;
-        m.serviced = Some(*bay);
-        m.vx = 0.;
-        m.vy = 0.;
-        c.speed = 0.;
-        return;
-    }
-
-    let (factor, grip) = handling(surface(t, c.x, c.y));
-    let (top, accel, turn) = match c.paint.model {
-        Model::Korolla => (45., 26., 2.55),
-        Model::Nauris => (39., 32., 3.12),
-    };
-    let (s, co) = c.heading.sin_cos();
-    let forward = m.vx * co + m.vy * s;
-    let key = |bit: u8| if m.keys & bit != 0 { 1. } else { 0. };
-    let steer = key(RIGHT) - key(LEFT);
-    let throttle = key(GAS) - key(BRAKE);
-    let tire_grip = 0.45 + 0.0055 * c.tires;
-    c.heading += steer * turn * (c.speed / 6.).min(1.) * if forward < -0.5 { -DT } else { DT };
-    let (s, co) = c.heading.sin_cos();
-    let skid = m.vy * co - m.vx * s;
-    let friction = skid * grip * tire_grip;
-    let braking = throttle * forward < 0.;
-    let power = if braking {
-        48.
-    } else if c.fuel <= 0. {
-        6.
-    } else {
-        accel
-    };
-    let limit = top * factor * if forward < 0. { 0.45 } else { 1. };
-    let drag = 0.48 + ((c.speed - limit) * 0.7).max(0.) + if throttle == 0. { 0.65 } else { 0. };
-    let slope =
-        |x, y| (elevation(t, c.x + x, c.y + y) - elevation(t, c.x - x, c.y - y)).clamp(-1., 1.);
-    m.vx += (co * throttle * power + s * friction - m.vx * drag - slope(1., 0.) * 6.) * DT;
-    m.vy += (s * throttle * power - co * friction - m.vy * drag - slope(0., 1.) * 6.) * DT;
-    c.x += m.vx * DT;
-    c.y += m.vy * DT;
-    c.speed = m.vx.hypot(m.vy);
-    c.fuel = (c.fuel - DT * (0.012 * c.speed + 0.96 * throttle.abs())).max(0.);
-    c.tires = (c.tires - DT * (0.019 * c.speed + 0.14 * skid.abs())).max(0.);
-}
-
 fn progress(t: &Track, c: &mut Car, m: &mut Motion, tick: u32, (old_x, old_y): (f32, f32)) {
     if let Some(p) = t.gates.get(c.gates as usize) {
-        if distance(*p, c.x, c.y) <= GATE_RADIUS {
+        if crosses(*p, (old_x, old_y), (c.x, c.y)) {
             c.gates += 1;
         }
     } else {

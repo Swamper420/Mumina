@@ -1,6 +1,7 @@
 //! Native race window. Keep Slint state on the event loop and networking in client-core.
 mod editor;
 mod render;
+mod trails;
 
 use crate::{RaceMarker, RaceRow, RaceWindow, UiSound, app::App};
 use mumina_client_core::racing::{Draft, Driver, View, north_pass, order, pine_bay, surface};
@@ -25,6 +26,7 @@ pub struct Game {
     saved: RefCell<Vec<Track>>,
     sprites: RefCell<Vec<(Paint, i32, Image)>>,
     rows: Rc<VecModel<RaceRow>>,
+    trails: RefCell<trails::Trails>,
 }
 
 fn color(rgb: u32) -> Color {
@@ -72,6 +74,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         saved: RefCell::new(vec![pine_bay(), north_pass()]),
         sprites: RefCell::default(),
         rows: Rc::new(VecModel::default()),
+        trails: RefCell::default(),
     });
     crate::sound::wire(app, &win.global::<UiSound>());
     win.set_palette(ModelRc::new(VecModel::from(COLORS.map(color).to_vec())));
@@ -242,6 +245,13 @@ impl Game {
                     .borrow()
                     .as_ref()
                     .is_none_or(|old| !Arc::ptr_eq(&old.track, &view.track));
+                if let Some(img) = self
+                    .trails
+                    .borrow_mut()
+                    .update(self.view.borrow().as_ref(), &view)
+                {
+                    self.window.set_trails(img);
+                }
                 if !self.window.get_editing() {
                     if changed {
                         self.course(&view.track);
@@ -265,26 +275,35 @@ impl Game {
         w.set_track_title(format!("{}    ·    {} {unit}", t.name, t.laps).into());
         w.set_circuit(render::circuit(t));
         let mut markers = vec![];
-        let mut add = |p: Point, label: String, pit: bool| {
-            let x = p.x as f32;
+        let xy = |p: Point| (p.x as f32, render::project(t, p.x as f32, p.y as f32));
+        for (i, g) in t.gates.iter().enumerate() {
+            let (x, y) = xy(g.a);
+            let (u, v) = xy(g.b);
             markers.push(RaceMarker {
-                x,
-                y: render::project(t, x, p.y as f32),
-                label: label.into(),
-                pit,
+                x: (x + u) * 0.5,
+                y: (y + v) * 0.5,
+                label: (i + 1).to_string().into(),
+                pit: false,
+                line: format!("M {x} {y} L {u} {v}").into(),
             });
-        };
-        for (i, p) in t.gates.iter().enumerate() {
-            add(*p, (i + 1).to_string(), false);
         }
-        add(
-            t.start,
-            ["GO →", "GO ↓", "GO ←", "GO ↑"][t.direction as usize].into(),
-            false,
-        );
-        for &(p, k) in &t.objects {
-            if k == Prop::Pit {
-                add(p, "PIT".into(), true);
+        let (x, y) = xy(t.start);
+        markers.push(RaceMarker {
+            x,
+            y,
+            label: ["GO →", "GO ↓", "GO ←", "GO ↑"][t.direction as usize].into(),
+            ..Default::default()
+        });
+        for o in &t.objects {
+            if o.kind == Prop::Pit {
+                let (x, y) = xy(o.at);
+                markers.push(RaceMarker {
+                    x,
+                    y,
+                    label: "PIT".into(),
+                    pit: true,
+                    ..Default::default()
+                });
             }
         }
         w.set_markers(ModelRc::new(VecModel::from(markers)));
@@ -306,7 +325,7 @@ impl Game {
             || w.get_online() && !w.get_editing() && lobby
         {
             let message = if active {
-                "Follow the gold rings in order, then cross the checkered line in the arrow direction."
+                "Cross the gold gates in order, then cross the checkered line in the arrow direction."
             } else if w.get_online() {
                 "Anyone can choose a track in the lobby. The first driver starts the race."
             } else {
@@ -340,10 +359,16 @@ impl Game {
         );
         w.set_telemetry(
             format!(
-                "{:.0} km/h   ·   {:?}   ·   {:.0} m",
+                "{:.0} km/h   ·   {}   ·   {:.1} m",
                 me.speed * 3.6,
-                surface(t, me.x, me.y),
-                mumina_client_core::racing::elevation(t, me.x, me.y)
+                if me.airborne {
+                    "AIR".into()
+                } else if me.on_bridge {
+                    "Bridge".into()
+                } else {
+                    format!("{:?}", surface(t, me.x, me.y))
+                },
+                me.z
             )
             .into(),
         );
@@ -411,7 +436,19 @@ impl Game {
                     name: format!("#{number}  {}", c.name).into(),
                     number: number as i32,
                     x: c.x,
-                    y: render::project(t, c.x, c.y),
+                    y: render::at_height(c.y, c.z),
+                    shadow_y: if c.airborne {
+                        render::project(t, c.x, c.y)
+                            - if c.on_bridge {
+                                mumina_client_core::racing::deck(t, c.x, c.y).unwrap_or_default()
+                                    * 0.48
+                            } else {
+                                0.
+                            }
+                    } else {
+                        render::at_height(c.y, c.z)
+                    },
+                    under: !c.on_bridge && mumina_client_core::racing::deck(t, c.x, c.y).is_some(),
                     color: color(c.paint.rgb),
                     sprite,
                     service: c.service > 0,

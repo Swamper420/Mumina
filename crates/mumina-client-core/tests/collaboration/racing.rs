@@ -70,6 +70,20 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
     d.stroke(q, Tool::Raise, 5, true).unwrap();
     d.undo();
     assert_eq!(d.track.terrain[64 * WIDTH + 25] & 15, Surface::Snow as u8);
+    d.track
+        .objects
+        .retain(|o| o.at.x.abs_diff(96) > 8 || o.at.y.abs_diff(27) > 20);
+    d.stroke(
+        Point { x: 96, y: 27 },
+        Tool::Place(Prop::Bridge, 1),
+        1,
+        true,
+    )
+    .unwrap();
+    d.stroke(Point { x: 49, y: 67 }, Tool::Gate, 1, true)
+        .unwrap();
+    d.stroke(Point { x: 58, y: 73 }, Tool::Gate, 1, true)
+        .unwrap();
     b.save_track(d.track.clone()).await.unwrap();
     assert_eq!(b.saved_tracks().await.unwrap(), vec![d.track.clone()]);
     guest.send(Request::Circuit(d.track.clone())).unwrap();

@@ -1,8 +1,8 @@
 //! Geometry shared by the authoritative simulation, editor and course renderer.
+use crate::geometry::*;
 use mumina_protocol::racing::*;
 use std::f32::consts::FRAC_PI_2;
 
-pub const GATE_RADIUS: f32 = 9.;
 pub const PIT_RADIUS: f32 = 5.;
 /// Two overlapping discs along the chassis. The sprite spans 30 source pixels across the tires.
 pub const CAR_RADIUS: f32 = 1.1;
@@ -24,7 +24,7 @@ pub fn radius(prop: Prop) -> f32 {
         Prop::House => 4.,
         Prop::Stand => 5.,
         Prop::Barrier => 1.7,
-        Prop::Pit => 0.,
+        Prop::Pit | Prop::Bridge => 0.,
     }
 }
 
@@ -62,18 +62,20 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
     }
     let inside = |p: Point| (p.x as usize) < WIDTH && (p.y as usize) < HEIGHT;
     if t.objects.len() > MAX_OBJECTS
-        || t.objects.iter().any(|(p, _)| !inside(*p))
+        || t.objects
+            .iter()
+            .any(|o| !inside(o.at) || o.turns > 3 || !fits(*o))
         || !inside(t.start)
     {
         return Err("Invalid start or scenery");
     }
-    if !t.objects.iter().any(|(_, k)| *k == Prop::Pit) {
+    if !t.objects.iter().any(|o| o.kind == Prop::Pit) {
         return Err("Place at least one pit crew");
     }
     let blocked = |x, y| {
         t.objects
             .iter()
-            .any(|(p, k)| *k != Prop::Pit && distance(*p, x, y) < radius(*k) + CAR_RADIUS)
+            .any(|o| radius(o.kind) > 0. && distance(o.at, x, y) < radius(o.kind) + CAR_RADIUS)
     };
     for i in 0..MAX_DRIVERS {
         let (x, y, heading) = grid(t, i);
@@ -88,15 +90,14 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
             return Err("Leave space behind the line for all 16 cars");
         }
     }
-    for (i, p) in t.gates.iter().enumerate() {
-        let (x, y) = (p.x as f32, p.y as f32);
-        if !inside(*p)
-            || distance(t.start, x, y) < 20.
-            || t.gates[..i]
-                .iter()
-                .any(|q| distance(*q, x, y) < 2. * GATE_RADIUS)
+    for (i, g) in t.gates.iter().enumerate() {
+        if !inside(g.a) || !inside(g.b) || g.a == g.b {
+            return Err("Choose two distinct checkpoint ends inside the track");
+        }
+        if gate_distance(*g, t.start.x as f32, t.start.y as f32) < 10.
+            || t.gates[..i].iter().any(|q| gates_overlap(*q, *g))
         {
-            return Err("Space checkpoints apart and away from the finish");
+            return Err("Keep checkpoints separate and clear of the finish");
         }
     }
     Ok(())
@@ -117,6 +118,21 @@ pub fn elevation(t: &Track, x: f32, y: f32) -> f32 {
     blend(row(y), row(y + 1.), y.fract().max(0.))
 }
 
+fn gate(x: u8, y: u8, u: u8, v: u8) -> Gate {
+    Gate {
+        a: p(x, y),
+        b: p(u, v),
+    }
+}
+
+fn object(x: u8, y: u8, kind: Prop) -> Object {
+    Object {
+        at: p(x, y),
+        kind,
+        turns: 0,
+    }
+}
+
 fn p(x: u8, y: u8) -> Point {
     Point { x, y }
 }
@@ -131,16 +147,22 @@ pub fn pine_bay() -> Track {
         laps: 3,
         start: p(96, 101),
         direction: 0,
-        gates: vec![p(162, 90), p(156, 26), p(96, 51), p(40, 23), p(22, 77)],
+        gates: vec![
+            gate(154, 84, 170, 96),
+            gate(151, 34, 161, 18),
+            gate(96, 42, 96, 60),
+            gate(43, 32, 37, 14),
+            gate(30, 73, 14, 81),
+        ],
         objects: vec![
-            (p(92, 117), Pit),
-            (p(108, 117), Pit),
-            (p(124, 117), Pit),
-            (p(81, 84), Stand),
-            (p(95, 84), Stand),
-            (p(109, 84), Stand),
-            (p(127, 75), House),
-            (p(139, 69), House),
+            object(92, 117, Pit),
+            object(108, 117, Pit),
+            object(124, 117, Pit),
+            object(81, 84, Stand),
+            object(95, 84, Stand),
+            object(109, 84, Stand),
+            object(127, 75, House),
+            object(139, 69, House),
         ],
         terrain: vec![0; WIDTH * HEIGHT],
     };
@@ -186,7 +208,7 @@ pub fn pine_bay() -> Track {
         t.terrain[y * WIDTH + 62..y * WIDTH + 124].fill(Asphalt as u8);
     }
     for x in (74..=134).step_by(4) {
-        t.objects.push((p(x, 111), Barrier));
+        t.objects.push(object(x, 111, Barrier));
     }
     forest(&mut t, Grass);
     t
@@ -203,22 +225,22 @@ pub fn north_pass() -> Track {
         start: p(96, 24),
         direction: 0,
         gates: vec![
-            p(160, 28),
-            p(167, 93),
-            p(116, 91),
-            p(86, 62),
-            p(48, 103),
-            p(23, 46),
+            gate(156, 36, 164, 20),
+            gate(159, 88, 175, 98),
+            gate(110, 98, 122, 84),
+            gate(86, 53, 86, 71),
+            gate(45, 94, 51, 112),
+            gate(15, 42, 31, 50),
         ],
         objects: vec![
-            (p(86, 9), Pit),
-            (p(100, 9), Pit),
-            (p(114, 9), Pit),
-            (p(119, 42), Stand),
-            (p(133, 42), Stand),
-            (p(42, 59), House),
-            (p(53, 54), House),
-            (p(58, 65), House),
+            object(86, 9, Pit),
+            object(100, 9, Pit),
+            object(114, 9, Pit),
+            object(119, 42, Stand),
+            object(133, 42, Stand),
+            object(42, 59, House),
+            object(53, 54, House),
+            object(58, 65, House),
         ],
         terrain: vec![0; WIDTH * HEIGHT],
     };
@@ -262,7 +284,7 @@ pub fn north_pass() -> Track {
         t.terrain[y * WIDTH + 60..y * WIDTH + 124].fill(Asphalt as u8);
     }
     for x in (78..=116).step_by(4) {
-        t.objects.push((p(x, 15), Barrier));
+        t.objects.push(object(x, 15, Barrier));
     }
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -278,6 +300,10 @@ pub fn north_pass() -> Track {
         }
     }
     forest(&mut t, Snow);
+    // Keep a clear run at both ramps across the infield lake.
+    t.objects
+        .retain(|o| o.kind != Tree || o.at.x.abs_diff(134) > 26 || o.at.y.abs_diff(68) > 9);
+    t.objects.push(object(134, 68, Bridge));
     t
 }
 
@@ -320,9 +346,9 @@ fn forest(t: &mut Track, ground: Surface) {
             .all(|(a, b)| surface(t, x + a, y + b) == ground)
             && t.objects
                 .iter()
-                .all(|(r, k)| distance(*r, x, y) > radius(*k) + 3.)
+                .all(|o| distance(o.at, x, y) > radius(o.kind) + 3.)
         {
-            t.objects.push((q, Prop::Tree));
+            t.objects.push(object(q.x, q.y, Prop::Tree));
         }
     }
 }

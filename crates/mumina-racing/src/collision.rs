@@ -1,6 +1,6 @@
 //! Two overlapping discs cover the front and rear of each car. Resolve penetration
 //! immediately so fast impacts and stationary queues do not turn into pass-throughs.
-use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, radius};
+use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, elevation, radius};
 use mumina_protocol::racing::{Car, HEIGHT, Prop, Track, WIDTH};
 
 pub(super) fn resolve(t: &Track, cars: &mut [Car], motion: &mut [Motion]) {
@@ -14,7 +14,10 @@ pub(super) fn resolve(t: &Track, cars: &mut [Car], motion: &mut [Motion]) {
                 continue;
             }
             for (a, ma) in left.iter_mut().zip(before) {
-                if a.finished.is_some() || (a.service > 0 && b.service > 0) {
+                if (a.z - b.z).abs() > 1.5
+                    || a.finished.is_some()
+                    || (a.service > 0 && b.service > 0)
+                {
                     continue;
                 }
                 pair(a, ma, b, &mut after[0]);
@@ -82,12 +85,17 @@ fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) {
 
 fn scenery(t: &Track, c: &mut Car, m: &mut Motion) {
     let offsets = axles(c.heading);
-    for (p, k) in &t.objects {
-        if *k == Prop::Pit {
+    for o in &t.objects {
+        let (p, k) = (&o.at, &o.kind);
+        if matches!(k, Prop::Pit | Prop::Bridge) {
             continue;
         }
         let r = radius(*k) + CAR_RADIUS;
         if (c.x - p.x as f32).abs() > r + AXLE_OFFSET {
+            continue;
+        }
+        // Low barriers can be cleared on a jump or crossed on a raised deck.
+        if *k == Prop::Barrier && c.z > elevation(t, p.x as f32, p.y as f32) + 1.2 {
             continue;
         }
         for (x, y) in offsets {

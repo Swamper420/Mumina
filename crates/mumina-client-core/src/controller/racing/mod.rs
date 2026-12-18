@@ -7,7 +7,8 @@ use mumina_net::{read_cbor_frame, write_cbor_frame, write_stream_kind};
 use mumina_protocol::{SessionId, StreamKind, racing::*};
 use mumina_racing::Race;
 pub use mumina_racing::{
-    CAR_RADIUS, cell, distance, elevation, grid, north_pass, pine_bay, surface, validate,
+    CAR_RADIUS, HALF_SPAN, HALF_WIDTH, bridge_lift, cell, deck, distance, elevation, gate_distance,
+    grid, north_pass, pine_bay, surface, validate,
 };
 use std::{
     sync::Arc,
@@ -143,7 +144,7 @@ impl Driver {
                 }
                 if updates
                     .has_changed()
-                    .map_err(|_| "Race closed. Check the server supports racing.")?
+                    .map_err(|_| "Race closed. Use a v7.3 or newer racing server.")?
                 {
                     Ok(updates.borrow_and_update().clone())
                 } else {
@@ -158,14 +159,9 @@ impl Driver {
 pub fn order(view: &View) -> Vec<&Car> {
     let mut cars: Vec<_> = view.state.cars.iter().collect();
     let remaining = |c: &Car| {
-        distance(
-            view.track
-                .gates
-                .get(c.gates as usize)
-                .copied()
-                .unwrap_or(view.track.start),
-            c.x,
-            c.y,
+        view.track.gates.get(c.gates as usize).map_or_else(
+            || distance(view.track.start, c.x, c.y),
+            |g| gate_distance(*g, c.x, c.y),
         )
     };
     cars.sort_by(|a, b| {

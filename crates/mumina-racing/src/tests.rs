@@ -60,11 +60,22 @@ fn gates_in_order_then_forward_crossing_only() {
         r.step();
     };
     let t = r.track.clone();
-    place(&mut r, t.gates[1], 0.);
+    place(&mut r, t.gates[1].a, 0.);
     place(&mut r, t.start, 20.);
     assert_eq!((r.state.cars[0].laps, r.state.cars[0].gates), (0, 0));
-    for &p in &t.gates {
-        place(&mut r, p, 0.);
+    for g in &t.gates {
+        let c = &mut r.state.cars[0];
+        let (x, y) = (
+            (g.a.x as f32 + g.b.x as f32) * 0.5,
+            (g.a.y as f32 + g.b.y as f32) * 0.5,
+        );
+        let (dx, dy) = (
+            (g.b.y as f32 - g.a.y as f32) * 0.01,
+            (g.a.x as f32 - g.b.x as f32) * 0.01,
+        );
+        c.x = x + dx;
+        c.y = y + dy;
+        progress(&t, c, &mut r.motion[0], r.state.ticks, (x - dx, y - dy));
     }
     place(&mut r, t.start, -20.);
     assert_eq!(r.state.cars[0].laps, 0);
@@ -164,7 +175,11 @@ fn impacts_and_elevation_affect_the_same_throttle_input() {
     assert!(hill.speed < flat.speed);
 
     // Drive into a barrier, bounce, and keep the car on the approach side.
-    t.objects.push((Point { x: 102, y: 99 }, Prop::Barrier));
+    t.objects.push(Object {
+        at: Point { x: 102, y: 99 },
+        kind: Prop::Barrier,
+        turns: 0,
+    });
     r.apply(1, Request::Circuit(t)).unwrap();
     r.state.phase = Phase::Racing;
     r.apply(1, Request::Input(GAS)).unwrap();
@@ -222,9 +237,13 @@ fn pine_bay_can_be_finished_with_driver_input_alone() {
 fn adjacent_bays_work_without_driving_out_of_the_pit_lane() {
     let mut r = practice();
     let mut t = pine_bay();
-    t.objects.retain(|(_, k)| *k != Prop::Pit);
+    t.objects.retain(|o| o.kind != Prop::Pit);
     for x in [100, 108] {
-        t.objects.push((Point { x, y: 117 }, Prop::Pit));
+        t.objects.push(Object {
+            at: Point { x, y: 117 },
+            kind: Prop::Pit,
+            turns: 0,
+        });
     }
     r.apply(1, Request::Circuit(t)).unwrap();
     r.state.phase = Phase::Racing;
@@ -292,7 +311,7 @@ fn different_crews_service_cars_in_parallel_and_one_crew_cannot_double_book() {
         let pits: Vec<_> = track
             .objects
             .iter()
-            .filter_map(|(p, k)| (*k == Prop::Pit).then_some(*p))
+            .filter_map(|o| (o.kind == Prop::Pit).then_some(o.at))
             .collect();
         assert_eq!(pits.len(), 3);
         r.apply(1, Request::Circuit(track)).unwrap();
@@ -307,4 +326,140 @@ fn different_crews_service_cars_in_parallel_and_one_crew_cannot_double_book() {
         assert_eq!(r.state.cars[1].service, 120);
         assert_eq!(r.state.cars[2].service, 0);
     }
+}
+
+#[test]
+fn gate_crossings_are_finite_and_work_in_either_direction() {
+    let g = Gate {
+        a: Point { x: 10, y: 15 },
+        b: Point { x: 20, y: 25 },
+    };
+    assert!(crosses(g, (14., 20.), (16., 20.)));
+    assert!(crosses(g, (16., 20.), (14., 20.)));
+    assert!(!crosses(g, (20., 26.), (22., 26.)));
+    assert!(!crosses(g, (11., 16.), (12., 17.)));
+    assert!(!crosses(g, (15., 20.), (15., 20.)));
+    assert_eq!(gate_distance(g, 15., 20.), 0.);
+}
+
+fn straight(speed: f32) -> (Track, Car, Motion) {
+    let mut t = pine_bay();
+    t.objects.clear();
+    t.terrain.fill(Surface::Asphalt as u8);
+    let mut c = new_car(&t, 0, 1, "A".into(), RED);
+    c.x = 30.;
+    c.y = 64.;
+    c.speed = speed;
+    (
+        t,
+        c,
+        Motion {
+            vx: speed,
+            keys: GAS,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn fast_crest_launches_and_lands_without_air_steering() {
+    let (mut t, mut c, mut m) = straight(44.);
+    for row in t.terrain.chunks_mut(WIDTH) {
+        for (i, tile) in row[35..51].iter_mut().enumerate() {
+            *tile |= ((i / 2 + 1) as u8) << 4;
+        }
+    }
+    for _ in 0..50 {
+        drive(&t, &mut c, &mut m, &[]);
+        if c.airborne {
+            break;
+        }
+    }
+    assert!(c.airborne);
+    let launch = m.vx;
+    m.keys = BRAKE | RIGHT;
+    drive(&t, &mut c, &mut m, &[]);
+    assert_eq!((m.vx, m.vy), (launch, 0.));
+    let mut peak = c.z;
+    for _ in 0..100 {
+        drive(&t, &mut c, &mut m, &[]);
+        peak = peak.max(c.z);
+        if !c.airborne {
+            break;
+        }
+    }
+    assert!(peak > 8. && !c.airborne && c.z == 0. && c.speed < launch);
+}
+
+#[test]
+fn bridge_supports_both_axes_and_clearance_underneath() {
+    for turns in [0, 1] {
+        let (mut t, mut c, mut m) = straight(12.);
+        t.terrain.fill(Surface::Water as u8);
+        t.objects.push(Object {
+            at: Point { x: 50, y: 64 },
+            kind: Prop::Bridge,
+            turns,
+        });
+        let mut highest = 0f32;
+        for _ in 0..250 {
+            drive(&t, &mut c, &mut m, &[]);
+            highest = highest.max(c.z);
+            if c.x > 70. {
+                break;
+            }
+        }
+        assert!(c.x > 70. && !c.on_bridge);
+        assert_eq!(highest >= 3., turns == 0);
+    }
+}
+
+#[test]
+fn high_speed_turns_slide_and_braking_rotates_the_rear() {
+    let (t, mut c, mut m) = straight(48.);
+    let (mut slow, mut coast) = (c.clone(), m);
+    m.keys = GAS | RIGHT;
+    coast.keys = BRAKE | RIGHT;
+    for _ in 0..14 {
+        drive(&t, &mut c, &mut m, &[]);
+        drive(&t, &mut slow, &mut coast, &[]);
+    }
+    assert!(c.skidding && c.heading - m.vy.atan2(m.vx) > 0.18);
+    assert!(slow.heading > c.heading);
+}
+
+#[test]
+fn separate_levels_can_cross_without_contact() {
+    let (mut t, c, m) = straight(0.);
+    t.objects.push(Object {
+        at: Point { x: 30, y: 64 },
+        kind: Prop::Bridge,
+        turns: 0,
+    });
+    let mut cars = [c.clone(), c];
+    cars[0].on_bridge = true;
+    cars[0].z = 3.2;
+    cars[1].heading = std::f32::consts::FRAC_PI_2;
+    collision::resolve(&t, &mut cars, &mut [m, m]);
+    assert!(cars.iter().all(|c| c.x == 30. && c.y == 64.));
+}
+
+#[test]
+fn speed_unloads_tires_on_a_crest_and_increases_grip_in_a_dip() {
+    let retained_slip = |peak: u8, speed: f32| {
+        let (mut t, mut c, mut m) = straight(speed);
+        for row in t.terrain.chunks_mut(WIDTH) {
+            for tile in &mut row[26..35] {
+                *tile |= 2 << 4;
+            }
+            row[30] = Surface::Asphalt as u8 | (peak << 4);
+        }
+        c.z = road(&t, c.x, c.y, false);
+        m.vy = 2.;
+        drive(&t, &mut c, &mut m, &[]);
+        m.vy
+    };
+    assert!(retained_slip(3, 40.) > retained_slip(2, 40.));
+    assert!(retained_slip(2, 40.) > retained_slip(1, 40.));
+    assert!(retained_slip(3, 40.) > retained_slip(3, 8.));
 }
