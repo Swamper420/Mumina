@@ -155,5 +155,8 @@ async fn changing_models_during_install_checks_the_latest_selection() {
     })
     .await
     .expect("latest model checked");
-    std::fs::remove_dir_all(dir).unwrap();
+    // Background settings and model-check work can still be writing here, so
+    // cleanup is best-effort like the other tests in this file.
+    drop(ctrl);
+    let _ = std::fs::remove_dir_all(&dir);
 }
