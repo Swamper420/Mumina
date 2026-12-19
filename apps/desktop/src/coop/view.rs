@@ -163,7 +163,9 @@ pub fn apply(app: &Rc<App>) {
                 st.set_status_text(
                     match view.error.as_deref() {
                         Some(NO_COOP) => NO_COOP.to_string(),
-                        Some(e) => format!("The coop closed: {e} Open the page again to reconnect."),
+                        Some(e) => {
+                            format!("The coop closed: {e} Open the page again to reconnect.")
+                        }
                         None => "The coop closed. Open the page again to reconnect.".into(),
                     }
                     .into(),

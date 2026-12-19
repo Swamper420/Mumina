@@ -230,10 +230,7 @@ pub fn on_view(app: &Rc<App>, snap: &RoamSnapshot) {
 
 fn is_visible(app: &App) -> bool {
     let store = app.store();
-    enabled(app)
-        && store.get_connected()
-        && store.get_page() == 0
-        && !store.get_share_fullscreen()
+    enabled(app) && store.get_connected() && store.get_page() == 0 && !store.get_share_fullscreen()
 }
 
 /// Start or stop the 33 ms interpolation timer based on visibility and non-empty state.
