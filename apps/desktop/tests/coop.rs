@@ -7,7 +7,7 @@ use std::rc::Rc;
 use mumina_client_core::chicken::{Chicken, Look, SPRITE_SIDE, render};
 use mumina_desktop_ui::{
     AppWindow, CoopBattleMove, CoopChallengeRow, CoopFighter, CoopHat, CoopMove, CoopPlayerRow,
-    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, Store, Theme,
+    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, RoamStainRow, Store, Theme,
 };
 use slint::Model;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -308,11 +308,19 @@ fn chickens_page_offers_yard_and_battle() {
         id: 1,
         x: 0.55,
         y: 0.72,
-        sprite: my_sprite,
+        sprite: my_sprite.clone(),
         charges: 4,
+    }]));
+    coop.set_roam_stains(model(vec![RoamStainRow {
+        id: 1,
+        x: 0.45,
+        y: 0.7,
+        sprite: my_sprite,
+        opacity: 0.85,
     }]));
     assert_eq!(coop.get_roam_chickens().row_count(), 1);
     assert_eq!(coop.get_roam_items().row_count(), 1);
+    assert_eq!(coop.get_roam_stains().row_count(), 1);
 
     let petted = Rc::new(RefCell::new(Vec::new()));
     let p = petted.clone();

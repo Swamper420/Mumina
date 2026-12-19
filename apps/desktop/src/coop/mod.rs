@@ -10,6 +10,7 @@ mod art;
 mod battle;
 pub mod roam;
 mod roam_art;
+mod roam_stains;
 mod style;
 mod text;
 mod view;

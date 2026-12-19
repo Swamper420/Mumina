@@ -4,12 +4,25 @@
 // through to the sidebar, chat, composer, and screen-share controls underneath.
 
 import { Theme } from "theme.slint";
-import { CoopState, RoamChickenRow, RoamItemRow } from "coop_state.slint";
+import { CoopState, RoamChickenRow, RoamItemRow, RoamStainRow } from "coop_state.slint";
 
-export { RoamChickenRow, RoamItemRow }
+export { RoamChickenRow, RoamItemRow, RoamStainRow }
 
 export component RoamLayer inherits Rectangle {
     background: transparent;
+
+    // Droppings left behind by roaming chickens (wiped away by swiping the cursor over them).
+    for stain in CoopState.roam-stains: Image {
+        property <length> draw-w: 24px + (1.0 - stain.opacity) * 6px;
+        property <length> draw-h: 24px * (0.75 + stain.opacity * 0.25);
+        x: stain.x * root.width - self.draw-w / 2;
+        y: stain.y * root.height - self.draw-h / 2;
+        width: self.draw-w;
+        height: self.draw-h;
+        opacity: stain.opacity;
+        image-rendering: pixelated;
+        source: stain.sprite;
+    }
 
     // Placed yard items (seeds, treat, water bowl, toy ball).
     for item in CoopState.roam-items: Image {

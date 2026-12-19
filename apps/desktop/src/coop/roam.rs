@@ -12,9 +12,10 @@ use mumina_client_core::chicken::{
 use slint::{Color, ComponentHandle, ModelRc};
 
 use super::roam_art::RoamArt;
+use super::roam_stains::StainTracker;
 use super::{ensure, play_session_cluck, send, state};
 use crate::app::App;
-use crate::{MenuState, RoamChickenRow, RoamItemRow};
+use crate::{ConnectState, MenuState, RoamChickenRow, RoamItemRow, RoamStainRow, SettingsState};
 
 const INTERP_INTERVAL: Duration = Duration::from_millis(33);
 const SERVER_TICK_SECS: f32 = 0.2;
@@ -37,6 +38,7 @@ struct Inner {
     prev_items: HashMap<u32, (f32, f32)>,
     target: RoamSnapshot,
     art: RoamArt,
+    stains: StainTracker,
     last_cursor_sent: Option<Instant>,
     last_cursor_pos: Option<(u16, u16)>,
 }
@@ -52,6 +54,7 @@ impl Default for Inner {
             prev_items: HashMap::new(),
             target: RoamSnapshot::default(),
             art: RoamArt::default(),
+            stains: StainTracker::default(),
             last_cursor_sent: None,
             last_cursor_pos: None,
         }
@@ -177,19 +180,26 @@ pub fn reset(app: &App) {
     let st = state(app);
     st.set_roam_chickens(ModelRc::default());
     st.set_roam_items(ModelRc::default());
+    st.set_roam_stains(ModelRc::default());
 }
 
 /// Ingest the latest `RoamSnapshot` from `CoopView` and ensure the interpolation timer matches
 /// whether roaming is currently visible.
 pub fn on_view(app: &Rc<App>, snap: &RoamSnapshot) {
     let now = Instant::now();
-    let needs_update = {
+    let visible = is_visible(app);
+    let (needs_update, stains_changed) = {
         let mut inner = app.coop.roam.inner.borrow_mut();
+        let stains_changed = if visible {
+            inner.stains.on_snapshot(snap, now)
+        } else {
+            false
+        };
         if snap.tick == inner.last_tick
             && snap.chickens == inner.target.chickens
             && snap.items == inner.target.items
         {
-            false
+            (false, stains_changed)
         } else {
             let alpha = alpha_of(&inner, now);
             let mut next_prev_chickens = HashMap::new();
@@ -219,10 +229,13 @@ pub fn on_view(app: &Rc<App>, snap: &RoamSnapshot) {
             inner.target = snap.clone();
             inner.last_tick = snap.tick;
             inner.snap_at = Some(now);
-            true
+            (true, stains_changed)
         }
     };
-    if needs_update && is_visible(app) {
+    if stains_changed {
+        sync_stains(app);
+    }
+    if needs_update && visible {
         render_frame(app, now);
     }
     sync_timer(app);
@@ -269,16 +282,36 @@ pub fn sync_timer(app: &Rc<App>) {
     }
 }
 
-/// Forward cursor movement in logical window coordinates, throttled to ≤ 5 Hz.
+/// Handle cursor movement in logical window coordinates: scrub chicken stains immediately
+/// on every move event, and forward the cursor position to the server throttled to ≤ 5 Hz.
 pub fn on_cursor(app: &Rc<App>, logical_pos: Option<(f32, f32)>) {
-    let store = app.store();
-    if !enabled(app)
-        || !store.get_connected()
-        || store.get_page() != 0
-        || store.get_share_fullscreen()
-    {
+    if !is_visible(app) {
+        app.coop.roam.inner.borrow_mut().stains.clear_swipe_cursor();
         return;
     }
+    // Scrub local stains on every unthrottled move event so swiping feels responsive.
+    let ui_blocked = app.ui.global::<MenuState>().get_kind() != 0
+        || app.ui.global::<SettingsState>().get_open()
+        || app.ui.global::<ConnectState>().get_open();
+    let stains_changed = if ui_blocked {
+        app.coop.roam.inner.borrow_mut().stains.clear_swipe_cursor();
+        false
+    } else {
+        let (layer_w, layer_h) = layer_size(app);
+        let layer_pos = logical_pos
+            .filter(|&(_, ly)| ly >= TITLEBAR_PX)
+            .map(|(lx, ly)| (lx, ly - TITLEBAR_PX));
+        app.coop
+            .roam
+            .inner
+            .borrow_mut()
+            .stains
+            .on_swipe(layer_pos, layer_w, layer_h)
+    };
+    if stains_changed {
+        sync_stains(app);
+    }
+
     let norm = logical_pos.and_then(|(lx, ly)| normalize_pos(app, lx, ly));
     let now = Instant::now();
     let should_send = {
@@ -398,12 +431,17 @@ fn set_enabled(app: &Rc<App>, on: bool, persist: bool) {
     }
 }
 
-fn normalize_pos(app: &App, lx: f32, ly: f32) -> Option<(u16, u16)> {
+fn layer_size(app: &App) -> (f32, f32) {
     let win = app.ui.window();
     let sf = win.scale_factor().max(0.01);
     let size = win.size();
     let w = (size.width as f32 / sf).max(1.0);
     let h = (size.height as f32 / sf - TITLEBAR_PX).max(1.0);
+    (w, h)
+}
+
+fn normalize_pos(app: &App, lx: f32, ly: f32) -> Option<(u16, u16)> {
+    let (w, h) = layer_size(app);
     if ly < TITLEBAR_PX {
         return None;
     }
@@ -413,6 +451,27 @@ fn normalize_pos(app: &App, lx: f32, ly: f32) -> Option<(u16, u16)> {
         (fx * f32::from(ROAM_SCALE)).round() as u16,
         (fy * f32::from(ROAM_SCALE)).round() as u16,
     ))
+}
+
+fn sync_stains(app: &App) {
+    let rows: Vec<RoamStainRow> = {
+        let mut inner = app.coop.roam.inner.borrow_mut();
+        let inner = &mut *inner;
+        inner
+            .stains
+            .stains()
+            .iter()
+            .map(|s| RoamStainRow {
+                id: s.id as i32,
+                x: s.x,
+                y: s.y,
+                sprite: inner.art.stain(s.variant),
+                opacity: s.opacity,
+            })
+            .collect()
+    };
+    let st = state(app);
+    crate::ui_util::sync_model_prop(st.get_roam_stains(), |m| st.set_roam_stains(m), rows);
 }
 
 fn to_u16(norm: f32) -> u16 {

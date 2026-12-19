@@ -224,6 +224,14 @@ export struct RoamItemRow {
     charges: int,
 }
 
+export struct RoamStainRow {
+    id: int,
+    x: float,
+    y: float,
+    sprite: image,
+    opacity: float,
+}
+
 export global CoopState {
     // --- Page ---
     in property <bool> connected;
@@ -323,6 +331,7 @@ export global CoopState {
     in-out property <bool> roam-enabled: true;
     in property <[RoamChickenRow]> roam-chickens;
     in property <[RoamItemRow]> roam-items;
+    in property <[RoamStainRow]> roam-stains;
 
     callback open();
     callback back();
