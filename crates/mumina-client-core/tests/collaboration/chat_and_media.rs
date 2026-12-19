@@ -140,27 +140,47 @@ async fn server_generates_jpeg_for_an_uploaded_video() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-async fn next_event_matching<F, T>(rx: &mut broadcast::Receiver<ControllerEvent>, mut pred: F) -> T
+#[track_caller]
+fn next_event_matching<'a, F, T>(
+    rx: &'a mut broadcast::Receiver<ControllerEvent>,
+    mut pred: F,
+) -> impl std::future::Future<Output = T> + 'a
 where
-    F: FnMut(ControllerEvent) -> Option<T>,
+    F: FnMut(ControllerEvent) -> Option<T> + 'a,
 {
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    if let Some(val) = pred(ev) {
-                        return val;
+    let caller = std::panic::Location::caller();
+    async move {
+        let mut seen = Vec::new();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        let summary = format!("{ev:?}");
+                        if let Some(val) = pred(ev) {
+                            return val;
+                        }
+                        if seen.len() >= 10 {
+                            seen.remove(0);
+                        }
+                        seen.push(summary.chars().take(160).collect::<String>());
+                    }
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        seen.push(format!("<Lagged({n})>"));
+                        continue;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => {
+                        panic!("controller event stream closed unexpectedly at {caller}");
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => {
-                    panic!("controller event stream closed unexpectedly");
-                }
             }
-        }
-    })
-    .await
-    .expect("timed out waiting for controller event")
+        })
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "timed out waiting for controller event at {caller}: {e}; recent events: {seen:?}"
+            )
+        })
+    }
 }
 
 #[tokio::test]

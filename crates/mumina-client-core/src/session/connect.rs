@@ -375,8 +375,16 @@ impl ClientSession {
         let chat_events = event_tx.clone();
         let chat_pending = Arc::clone(&pending_history);
         let edit_history_pending = Arc::clone(&pending_edit_history);
+        // The server attaches the chat stream before sending its initial burst
+        // (avatars, emoji catalog, read state). Waiting for the first frame guarantees
+        // the peer will receive live chat broadcasts as soon as `connect()` returns.
+        let (chat_ready_tx, chat_ready_rx) = tokio::sync::oneshot::channel::<()>();
+        let mut chat_ready_tx = Some(chat_ready_tx);
         let chat_reader_task = tokio::spawn(async move {
             while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut chat_recv).await {
+                if let Some(tx) = chat_ready_tx.take() {
+                    let _ = tx.send(());
+                }
                 match frame {
                     ChatFrame::Social(event) => {
                         let _ = chat_events.send(SessionEvent::Social(event)).await;
@@ -538,6 +546,8 @@ impl ClientSession {
                 });
             }
         });
+
+        let _ = chat_ready_rx.await;
 
         Ok(Self {
             endpoint,

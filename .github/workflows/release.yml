@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   CARGO_TERM_COLOR: always
   # Only used as the Minisign signing tool (`tauri signer sign`): the key and `.sig` formats
@@ -38,8 +42,49 @@ env:
   FFMPEG_WIN_SHA256: "95f690395357076a306699f5b13fd20fb0323a74bc0ba7a2d453be481a215a98"
 
 jobs:
-  verify:
-    name: Format, Clippy & Tests
+  verify-lint:
+    name: Format & Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libopus-dev cmake pkg-config clang mold
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: verify-lint
+          cache-workspace-crates: true
+
+      - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the H.264 codec shim
+        run: |
+          curl -sSfL -o ffmpeg.tar.xz \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
+          echo "${FFMPEG_LINUX_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          rm ffmpeg.tar.xz
+          echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        env:
+          RUSTFLAGS: -C linker=clang -C link-arg=-fuse-ld=mold
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  verify-tests:
+    name: Workspace Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,12 +97,13 @@ jobs:
             libxkbcommon-dev libopus-dev cmake pkg-config ffmpeg clang mold
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
       - uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: verify-tests
+          cache-workspace-crates: true
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the H.264 codec shim & tests
         run: |
@@ -70,14 +116,6 @@ jobs:
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
           echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
           echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
-
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        env:
-          RUSTFLAGS: -C linker=clang -C link-arg=-fuse-ld=mold
-        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run Rust workspace tests
         env:
@@ -96,6 +134,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned)
         run: |
@@ -146,6 +186,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: server-${{ matrix.arch }}
+          cache-workspace-crates: true
 
       - name: Build mumina-server release binary (${{ matrix.arch }})
         env:
@@ -205,6 +246,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: bot-${{ matrix.arch }}
+          cache-workspace-crates: true
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the bot's media decoding
         env:
@@ -278,10 +320,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libopus-dev cmake pkg-config patchelf
+            libxkbcommon-dev libopus-dev cmake pkg-config patchelf clang mold
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Resolve version
         run: |
@@ -296,6 +340,7 @@ jobs:
       # DPDFNet noise cancellation loads ONNX Runtime dynamically (`ort` load-dynamic).
       # Bundle a checksum-pinned copy next to the app so it works out of the box.
       - name: Fetch ONNX Runtime ${{ env.ORT_VERSION }} (NuGet, SHA-256 pinned)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           curl -sSfL -o ort.nupkg \
             "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg"
@@ -346,6 +391,7 @@ jobs:
       # on first launch. URL + SHA-256 come from models/manifest.json (never committed to Git);
       # the client re-verifies the checksum before installing into its app data dir.
       - name: Fetch default DPDFNet model (manifest SHA-256 pinned)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           MODEL_ID=dpdfnet2_48khz_hr
           read -r MODEL_FILE MODEL_URL MODEL_SHA < <("$(command -v python3 || command -v python)" -c '
@@ -364,10 +410,11 @@ jobs:
       - name: Build the desktop client
         env:
           MUMINA_UPDATE_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY || vars.TAURI_SIGNING_PUBLIC_KEY }}
+          RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-C linker=clang -C link-arg=-fuse-ld=mold' || '' }}
         run: cargo build --release --locked -p mumina-desktop
 
       - name: Package AppImage
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
           curl -sSfL -o "$RUNNER_TEMP/tools/appimagetool" \
@@ -383,7 +430,7 @@ jobs:
             target/release/mumina-desktop "$STAGE" "$VERSION" dist
 
       - name: Package NSIS installer
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         run: |
           if ! command -v makensis > /dev/null; then
             if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
@@ -446,6 +493,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          cache-workspace-crates: true
 
       - name: Install Android SDK pieces (NDK, build-tools, platform)
         run: |
@@ -544,7 +592,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     # Packaging runs alongside verification; only publishing waits for both.
-    needs: [verify, verify-windows, package-server-linux, package-bot-linux, package-desktop, package-android]
+    needs: [verify-lint, verify-tests, verify-windows, package-server-linux, package-bot-linux, package-desktop, package-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

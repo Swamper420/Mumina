@@ -106,3 +106,8 @@ debug = false
 [profile.dev.package.mumina-desktop-ui]
 debug = false
 incremental = false
+
+# All Slint rendering/layout crates (`slint`, `i-slint-*`) stay at opt-level 3; keeping
+# the giant generated binding glue at opt-level 1 cuts release compile time sharply.
+[profile.release.package.mumina-desktop-ui]
+opt-level = 1

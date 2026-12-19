@@ -2208,10 +2208,10 @@
     "semantic_hash": "a1c3d6121574352cb52453669d4dbba4"
   },
   "crates/mumina-client-core/tests/collaboration/chat_and_media.rs": {
-    "mtime": 1797422248.3154805,
-    "seen": 1797507129.9435487,
-    "ast_hash": "437e08dd1b566906d7c7fec39c48e43f",
-    "semantic_hash": "437e08dd1b566906d7c7fec39c48e43f"
+    "mtime": 1797676211.8990085,
+    "seen": 1797676298.4353285,
+    "ast_hash": "1c1bce865028f9dbfccd9050ad4c02e1",
+    "semantic_hash": ""
   },
   "crates/mumina-client-core/tests/collaboration/chunked_dedup_media.rs": {
     "mtime": 1797183532.1970353,
