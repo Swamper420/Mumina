@@ -1,0 +1,118 @@
+// Pet chickens page: my chicken, its style and the yard of other players' chickens, with the
+// battle overlay on top. Sprites, hat icons and the pattern canvas are rendered in Rust
+// (`mumina-chicken`); these files only lay out panels and forward input.
+
+import { Theme } from "theme.slint";
+import { EmptyState, FlatIconButton, PageHeader, SegmentedButtons, ToolBar, Tag } from "widgets.slint";
+import { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove } from "coop_state.slint";
+import { ChickenTab } from "coop_chicken.slint";
+import { StyleTab } from "coop_style.slint";
+import { YardTab } from "coop_yard.slint";
+import { BattleOverlay } from "coop_battle.slint";
+import { Sprite } from "coop_parts.slint";
+
+export { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove }
+
+/// One-line notice under the page: hat drops (with the hat) and errors.
+component Toast inherits Rectangle {
+    property <color> tone: CoopState.toast-kind == 2 ? Theme.text-danger : CoopState.toast-kind == 1 ? Theme.text-warn : Theme.text-accent;
+    min-height: Theme.statusbar-height;
+    background: Theme.statusbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.tone;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 2px;
+        spacing: 6px;
+        if CoopState.toast-kind == 1: VerticalLayout {
+            alignment: center;
+            Sprite {
+                width: 20px;
+                height: 20px;
+                source: CoopState.toast-icon;
+            }
+        }
+        Text {
+            text: CoopState.toast;
+            color: root.tone;
+            font-weight: CoopState.toast-kind == 1 ? 700 : 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            alignment: center;
+            FlatIconButton {
+                icon: @image-url("icons/close.svg");
+                icon-size: Theme.touch ? 12px : 9px;
+                width: Theme.touch ? 32px : 22px;
+                tip: "Dismiss";
+                clicked => {
+                    CoopState.dismiss-toast();
+                }
+            }
+        }
+    }
+}
+
+/// The chickens page of the main window (`Store.page == 4`).
+export component CoopView inherits Rectangle {
+    in property <bool> embedded: true;
+    VerticalLayout {
+        if root.embedded: PageHeader {
+            icon: @image-url("icons/chicken.svg");
+            title: "Chickens";
+            subtitle: CoopState.subtitle;
+            can-detach: false;
+            back => {
+                CoopState.back();
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if !CoopState.ready: EmptyState {
+                text: CoopState.status-text;
+            }
+            if CoopState.ready: VerticalLayout {
+                ToolBar {
+                    VerticalLayout {
+                        alignment: center;
+                        SegmentedButtons {
+                            options: [
+                                CoopState.offer-open ? "My Chicken •" : "My Chicken",
+                                "Style",
+                                CoopState.challenges.length > 0 ? "Yard (" + CoopState.challenges.length + ")" : "Yard",
+                            ];
+                            current-index <=> CoopState.tab;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    if CoopState.challenges.length > 0 && CoopState.tab != 2: Tag {
+                        text: CoopState.challenges.length == 1 ? "1 CHALLENGE" : CoopState.challenges.length + " CHALLENGES";
+                        tone: Theme.text-warn;
+                        clickable: true;
+                        tip: "Open the yard to answer";
+                        clicked => {
+                            CoopState.tab = 2;
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if CoopState.tab == 0: ChickenTab { }
+                    if CoopState.tab == 1: StyleTab { }
+                    if CoopState.tab == 2: YardTab { }
+                }
+            }
+            if CoopState.ready && CoopState.battle-phase >= 0: BattleOverlay { }
+        }
+        if CoopState.toast != "": Toast { }
+    }
+}

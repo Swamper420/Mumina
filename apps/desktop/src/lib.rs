@@ -15,6 +15,7 @@ mod clipboard;
 #[cfg(target_os = "linux")]
 mod clipboard_wayland;
 mod connect;
+mod coop;
 mod dialogs;
 mod draw;
 mod draw_input;

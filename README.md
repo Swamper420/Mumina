@@ -22,6 +22,7 @@
 - **Persistent chat & shared files** stored on the server in SQLite with XChaCha20-Poly1305 encryption at rest, replies, pins, mentions, custom static/video emojis, multi-file attachments, and resumable chunked transfers with SHA-256 deduplication.
 - **Watch parties, bots & Draw & Guess** — synchronized channel video playback, a `yt-dlp` stereo music bot with an in-app player, a JSON-lines bot bridge, and a built-in drawing game.
 - **[Desktop racing](#desktop-racing)** — offline practice, a shared 16-car grid, and a track editor.
+- **[Pet chickens](#pet-chickens)** — an egg that hatches and levels up with your time on the server, cosmetics, a recorded cluck, hats from Draw & Guess, and turn-based battles.
 - **Simple self-hosting** — one binary, one UDP port, Ed25519 + shared-password auth with TOFU certificate pinning, and signed auto-updates for server, bots, and clients.
 
 ## Desktop racing
@@ -43,6 +44,14 @@ In **Track editor**, **New** gives you a blank 1500 × 800 pixel circuit. Zoom w
 Under **Course**, click a road with **Checkpoint** to span it, or drag to draw your own line. Add 2–24 checkpoints in driving order. Click with **Start** to place the starting grid, or drag in the driving direction to aim it, leaving room behind for four rows of cars. **Move** drags scenery, the start or a checkpoint end, and **Erase** removes scenery and checkpoints. **Ctrl+Z** and **Ctrl+Y** undo and redo up to 60 steps. The panel lists what is still missing before the circuit can be raced.
 
 **Save** stores a copy on this device. **Share** saves a named circuit on the server for everyone connected to it. You can replace or delete your own server circuits. Choose a different name to save a copy of someone else’s circuit. Use **Refresh** in the lobby to pick up other drivers’ changes. Server saves survive restarts. **Test drive** sets up practice. In multiplayer, any driver can choose **Use for everyone** while the lobby is open. Update the server and every racing client together.
+
+## Pet chickens
+
+Open **Chickens** in the chat header (or the dock on a phone). Everyone gets an egg on each server. It hatches after 3 hours connected to the server, then the chicken gains a level every 3 hours, up to level 100. It grows as it levels and gains features such as a comb, tail feathers, spurs and a crest.
+
+At every new level, pick one of two offered moves or skip. A chicken knows up to four moves; learning a fifth replaces one you choose. Under **Style**, name it, choose any feather colour and paint a pattern on it. You can also wear a hat and record a cluck of up to 2 seconds, then select **Save**. The feather colour also sets the chicken's battle type, for example red for Fire and blue for Water. Every correct guess in Draw & Guess has a one in four chance to drop a hat, from common party hats to legendary crowns.
+
+In **Yard**, challenge another player's chicken. Each turn, both players pick a move within 45 seconds. Speed and priority decide who goes first. Types, critical hits, stat changes, burns, sleep and the other status effects work much like in classic handheld monster games. Forfeiting or disconnecting loses. The winner takes one hat of their choice from the loser.
 
 ## Documentation
 

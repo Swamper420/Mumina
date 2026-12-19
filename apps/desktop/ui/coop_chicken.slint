@@ -1,0 +1,324 @@
+// Pet chickens, "My Chicken" tab: the chicken's profile, stats, moves, features and the
+// level-up move offer.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Muted, ScrollView } from "widgets.slint";
+import { CoopState } from "coop_state.slint";
+import { CoopCard, MoveCard, Sprite, StatBar, TypeBadge } from "coop_parts.slint";
+
+/// "Level 5! Nugget can learn one move": pick one of the offered moves (and, with four known,
+/// the move to forget), or skip.
+component OfferCard inherits Rectangle {
+    property <int> pick: CoopState.offer-pick;
+    property <int> forget: -1;
+    changed pick => {
+        root.forget = -1;
+    }
+    property <bool> forgetting: CoopState.offer-full && root.pick >= 0 && root.pick < CoopState.offer-moves.length;
+
+    background: Theme.banner-info-bg;
+    border-width: 1px;
+    border-color: Theme.border-accent;
+    border-radius: Theme.radius-md;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: Theme.border-accent.with-alpha(0.25);
+    VerticalLayout {
+        padding: Theme.touch ? 10px : 12px;
+        spacing: Theme.space-md;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: CoopState.offer-title;
+                color: Theme.text-bright;
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            if CoopState.offer-queued > 0: Text {
+                text: "+" + CoopState.offer-queued + " more";
+                color: Theme.text-accent;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+        }
+        if !root.forgetting: VerticalLayout {
+            spacing: 6px;
+            for m[i] in CoopState.offer-moves: MoveCard {
+                data: m;
+                show-description: true;
+                clickable: true;
+                selected: i == root.pick;
+                clicked => {
+                    CoopState.offer-pick = i;
+                }
+            }
+            if CoopState.offer-moves.length == 0: Muted {
+                text: "No new move is available at this level.";
+            }
+        }
+        if root.forgetting: VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Your chicken already knows four moves. Which one should it forget to learn " + CoopState.offer-moves[root.pick].name + "?";
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            for m[i] in CoopState.moves: MoveCard {
+                data: m;
+                clickable: true;
+                danger: true;
+                selected: i == root.forget;
+                clicked => {
+                    root.forget = i;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            if root.forgetting: AeroButton {
+                text: "Back";
+                clicked => {
+                    CoopState.offer-pick = -1;
+                }
+            }
+            AeroButton {
+                text: "Skip";
+                tip: "Learn nothing at this level";
+                clicked => {
+                    CoopState.offer-pick = -1;
+                    CoopState.learn(-1, -1);
+                }
+            }
+            if !root.forgetting: AeroButton {
+                primary: true;
+                enabled: root.pick >= 0 && root.pick < CoopState.offer-moves.length;
+                text: self.enabled ? (CoopState.offer-full ? "Learn " + CoopState.offer-moves[root.pick].name + "…" : "Learn " + CoopState.offer-moves[root.pick].name) : "Learn";
+                clicked => {
+                    if !CoopState.offer-full {
+                        // `pick` follows `offer-pick`: read it before clearing.
+                        let p = root.pick;
+                        CoopState.offer-pick = -1;
+                        CoopState.learn(p, -1);
+                    }
+                }
+            }
+            if root.forgetting: AeroButton {
+                primary: true;
+                enabled: root.forget >= 0 && root.forget < CoopState.moves.length;
+                text: self.enabled ? "Forget " + CoopState.moves[root.forget].name : "Forget";
+                clicked => {
+                    let p = root.pick;
+                    CoopState.offer-pick = -1;
+                    CoopState.learn(p, root.forget);
+                }
+            }
+        }
+    }
+}
+
+/// Sprite, name, type, level progress, nature and record.
+component ProfileCard inherits CoopCard {
+    in property <length> sprite-size: 192px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.sprite-size;
+            height: root.sprite-size;
+            background: Theme.input;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-inset;
+            Rectangle {
+                y: parent.height * 0.82;
+                width: parent.width * 0.7;
+                height: parent.height * 0.1;
+                border-radius: self.height / 2;
+                background: Theme.track-subtle;
+            }
+            Sprite {
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                source: CoopState.sprite;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: CoopState.name;
+            color: Theme.text-bright;
+            font-size: Theme.font-size-heading;
+            font-weight: 700;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if CoopState.has-cluck: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                icon: @image-url("icons/speaker.svg");
+                tip: "Play the cluck";
+                clicked => {
+                    CoopState.play-cluck();
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: CoopState.level-text;
+            color: Theme.text;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        if !CoopState.is-egg: TypeBadge {
+            text: CoopState.type-name;
+            tone: CoopState.type-color;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if !CoopState.is-egg: Text {
+            text: CoopState.wins + "W  " + CoopState.losses + "L";
+            color: Theme.text-secondary;
+            font-family: Theme.font-mono;
+            vertical-alignment: center;
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        Rectangle {
+            height: 8px;
+            border-width: 1px;
+            border-color: Theme.border-inset;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                height: parent.height - 2px;
+                width: (parent.width - 2px) * clamp(CoopState.progress, 0, 1);
+                background: Theme.meter-fill;
+            }
+        }
+        Muted {
+            text: CoopState.progress-text;
+        }
+    }
+    if CoopState.nature != "": HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "Nature";
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        Text {
+            text: CoopState.nature;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: CoopState.hat-count == 1 ? "1 hat in the wardrobe" : CoopState.hat-count + " hats in the wardrobe";
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+    }
+}
+
+component StatsCard inherits CoopCard {
+    title: "Stats";
+    if CoopState.stats.length == 0: Muted {
+        text: "Stats appear when the egg hatches.";
+    }
+    for s in CoopState.stats: StatBar {
+        label: s.name;
+        value: s.value;
+        fraction: s.fraction;
+        nature: s.nature;
+    }
+}
+
+component MovesCard inherits CoopCard {
+    title: "Moves";
+    note: CoopState.moves.length + " / 4";
+    if CoopState.moves.length == 0: Muted {
+        text: CoopState.is-egg ? "Once hatched, it knows two moves and can learn a new one at every level." : "No moves yet.";
+    }
+    for m in CoopState.moves: MoveCard {
+        data: m;
+    }
+}
+
+component FeaturesCard inherits CoopCard {
+    title: "Features";
+    note: CoopState.features.length > 0 ? "unlocked by levelling up" : "";
+    if CoopState.features.length == 0: Muted {
+        text: "Your chicken grows and gains new feathers as it levels up.";
+    }
+    for f in CoopState.features: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "•";
+            color: Theme.text-success;
+            vertical-alignment: center;
+        }
+        Text {
+            text: f;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    if CoopState.next-feature != "": Muted {
+        text: CoopState.next-feature;
+    }
+}
+
+export component ChickenTab inherits ScrollView {
+    property <bool> wide: root.width >= 700px;
+    HorizontalLayout {
+        alignment: center;
+        padding: Theme.touch ? 6px : 14px;
+        VerticalLayout {
+            max-width: 900px;
+            spacing: 12px;
+            alignment: start;
+            if CoopState.offer-open: OfferCard { }
+            if root.wide: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    width: 280px;
+                    spacing: 12px;
+                    alignment: start;
+                    ProfileCard { }
+                    FeaturesCard { }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+                    alignment: start;
+                    StatsCard { }
+                    MovesCard { }
+                }
+            }
+            if !root.wide: VerticalLayout {
+                spacing: Theme.touch ? 8px : 12px;
+                ProfileCard {
+                    sprite-size: min(192px, root.width - 60px);
+                }
+                StatsCard { }
+                MovesCard { }
+                FeaturesCard { }
+            }
+        }
+    }
+}

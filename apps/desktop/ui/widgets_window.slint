@@ -225,6 +225,8 @@ export component PageHeader inherits Rectangle {
     in property <image> icon;
     in property <string> title;
     in property <string> subtitle;
+    // False hides Detach (views without their own window).
+    in property <bool> can-detach: true;
     callback back();
     callback detach();
 
@@ -271,7 +273,7 @@ export component PageHeader inherits Rectangle {
             overflow: elide;
         }
         // Touch (Android): the app has a single window.
-        if !Theme.touch: VerticalLayout {
+        if !Theme.touch && root.can-detach: VerticalLayout {
             alignment: center;
             AeroButton {
                 compact: true;

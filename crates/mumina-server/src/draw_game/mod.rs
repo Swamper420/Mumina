@@ -26,14 +26,18 @@ use tracing::{info, warn};
 pub use engine::{CHOOSE_TIME, DrawGame, GameEffect, MAX_PLAYERS, REVEAL_TIME};
 
 use crate::config::ServerError;
+use crate::coop::Coop;
 use crate::state::ServerState;
 use crate::store::ServerStore;
+use mumina_chicken::hats::hat_name;
 
 /// How often running games are checked for expired timers and due hints.
 const TICK_INTERVAL: Duration = Duration::from_millis(200);
 
 /// A message for one session.
 pub type Outbound = (mpsc::Sender<ControlMessage>, ControlMessage);
+/// A human who guessed the word: identity (for a hat drop) and where to tell them.
+pub type Solver = (PublicKeyBytes, mpsc::Sender<ControlMessage>);
 
 fn event(e: DrawGameEvent) -> ControlMessage {
     ControlMessage::DrawGameEvent(e)
@@ -104,6 +108,7 @@ impl ServerState {
                 GameEffect::State => state = true,
                 GameEffect::Summary => summary = true,
                 GameEffect::Canvas { to } => canvas_for.push(to),
+                GameEffect::Solved { .. } => {}
                 GameEffect::Chat { to, entry } => {
                     let msg = event(DrawGameEvent::Chat(entry));
                     out.extend(
@@ -210,7 +215,7 @@ impl ServerState {
         out
     }
 
-    /// Handle one request from `session_id`.
+    /// Handle one request from `session_id`; also returns the humans who guessed the word.
     ///
     /// # Errors
     /// A human-readable reason when the request is refused.
@@ -220,8 +225,8 @@ impl ServerState {
         request: DrawGameRequest,
         now: Instant,
         start_words: Option<(u32, u32, Vec<String>)>,
-    ) -> Result<Vec<Outbound>, String> {
-        let mut out = Vec::new();
+    ) -> Result<(Vec<Outbound>, Vec<Solver>), String> {
+        let (mut out, mut solved) = (Vec::new(), Vec::new());
         match request {
             DrawGameRequest::Create { channel_id } => {
                 self.join_draw_game(session_id, channel_id, true, now, &mut out)?;
@@ -266,10 +271,17 @@ impl ServerState {
                     | DrawGameRequest::Join { .. }
                     | DrawGameRequest::Leave => Vec::new(),
                 };
+                for effect in &effects {
+                    if let GameEffect::Solved { by } = effect
+                        && let Some(s) = self.sessions.get(by).filter(|s| !s.peer.is_bot)
+                    {
+                        solved.push((s.peer.pubkey, s.control_tx.clone()));
+                    }
+                }
                 self.resolve_effects(channel_id, effects, now, &mut out);
             }
         }
-        Ok(out)
+        Ok((out, solved))
     }
 
     /// Advance every game's timers.
@@ -333,6 +345,7 @@ pub(crate) async fn handle_draw_game_request(
     state: &Arc<RwLock<ServerState>>,
     reply_tx: &mpsc::Sender<ControlMessage>,
     store: &ServerStore,
+    coop: &Coop,
 ) {
     let result = async {
         let mut start_words = None;
@@ -359,7 +372,22 @@ pub(crate) async fn handle_draw_game_request(
     }
     .await;
     match result {
-        Ok(out) => deliver(out).await,
+        Ok((out, solved)) => {
+            deliver(out).await;
+            for (pubkey, tx) in solved {
+                if let Some(hat) = coop.hat_drop(pubkey).await {
+                    let text = format!("You found a {} for your chicken!", hat_name(hat));
+                    let _ = tx
+                        .send(event(DrawGameEvent::Chat(DrawChatEntry {
+                            kind: DrawChatKind::System,
+                            session_id: None,
+                            nickname: String::new(),
+                            text,
+                        })))
+                        .await;
+                }
+            }
+        }
         Err(text) => {
             let _ = reply_tx
                 .send(event(DrawGameEvent::Chat(DrawChatEntry {

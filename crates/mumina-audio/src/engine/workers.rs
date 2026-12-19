@@ -348,6 +348,9 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: Playbac
         PlaybackCommand::PlayCue(cue) => {
             cues.trigger(cue);
         }
+        PlaybackCommand::PlayPcm(pcm) => {
+            cues.trigger_pcm(pcm);
+        }
         PlaybackCommand::Clear => {
             mixer.clear();
         }

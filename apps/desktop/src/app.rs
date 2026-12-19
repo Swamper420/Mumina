@@ -46,6 +46,7 @@ pub struct App {
     pub files: RefCell<Option<Rc<crate::files::FilesUi>>>,
     pub music: crate::music::MusicUi,
     pub racing: RefCell<Option<Rc<crate::racing::Game>>>,
+    pub coop: crate::coop::CoopUi,
 }
 
 impl App {
@@ -66,6 +67,7 @@ impl App {
             files: RefCell::new(None),
             music: crate::music::MusicUi::default(),
             racing: RefCell::default(),
+            coop: crate::coop::CoopUi::default(),
         })
     }
 
@@ -183,6 +185,7 @@ pub fn install(app: &Rc<App>) {
     crate::files::install(app);
     crate::music::install(app);
     crate::racing::install(app);
+    crate::coop::install(app);
     crate::updater::install(app);
     start_event_pump(app);
     app.refresh();

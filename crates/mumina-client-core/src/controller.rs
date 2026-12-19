@@ -21,6 +21,7 @@ use crate::settings::{ClientSettings, PeerPreference};
 use crate::{ClientEngine, ClientError, ConnectionState};
 
 mod bot_panel;
+pub mod coop;
 mod cues;
 mod draw_game;
 mod files;

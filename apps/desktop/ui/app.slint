@@ -17,8 +17,9 @@ import { StatsPanel } from "stats.slint";
 import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
+import { CoopView, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove } from "coop.slint";
 
-export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, Tip, UiSound }
+export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, Tip, UiSound }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -71,6 +72,9 @@ export component AppWindow inherits Window {
         }
         if Store.page == 3 && !DrawState.escape() {
             DrawState.back();
+        }
+        if Store.page == 4 && !CoopState.escape() {
+            CoopState.back();
         }
         true
     }
@@ -334,7 +338,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Music, Files or Draw & Guess as a page: covers everything below the title bar on desktop,
+        // Music, Files, Draw & Guess or Chickens as a page: covers everything below the title bar on desktop,
         // or the full safe area on phones (each page draws its own PageHeader with Back).
         if Store.page != 0: Rectangle {
             x: root.edge + root.inset-left;
@@ -362,6 +366,9 @@ export component AppWindow inherits Window {
                 embedded: true;
             }
             if Store.page == 3: DrawView {
+                embedded: true;
+            }
+            if Store.page == 4: CoopView {
                 embedded: true;
             }
         }

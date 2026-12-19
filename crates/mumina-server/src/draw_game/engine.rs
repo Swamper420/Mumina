@@ -47,6 +47,8 @@ pub enum GameEffect {
     },
     /// Send the current canvas to one player.
     Canvas { to: SessionId },
+    /// `by` guessed the word (may find a hat for their chicken).
+    Solved { by: SessionId },
 }
 
 type Effects = Vec<GameEffect>;
@@ -787,12 +789,15 @@ impl DrawGame {
                     p.turn_points = points;
                 }
                 let nickname = self.nickname(by);
-                let mut fx = vec![Self::chat_to(
-                    everyone,
-                    DrawChatKind::Correct,
-                    Some((by, nickname.clone())),
-                    format!("{nickname} guessed the word! (+{points})"),
-                )];
+                let mut fx = vec![
+                    Self::chat_to(
+                        everyone,
+                        DrawChatKind::Correct,
+                        Some((by, nickname.clone())),
+                        format!("{nickname} guessed the word! (+{points})"),
+                    ),
+                    GameEffect::Solved { by },
+                ];
                 if self.everyone_guessed() {
                     self.end_turn(DrawTurnEndReason::AllGuessed, now, &mut fx);
                 } else {

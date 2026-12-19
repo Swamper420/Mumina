@@ -7,6 +7,7 @@ use mumina_protocol::{ControlMessage, SessionId};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{debug, warn};
 
+use crate::coop::Coop;
 use crate::draw_game::{deliver, handle_draw_game_request};
 use crate::state::{ScreenShareRequest, ServerState};
 use crate::store::ServerStore;
@@ -20,6 +21,7 @@ pub(super) async fn handle_control_message(
     session_id: SessionId,
     state: &Arc<RwLock<ServerState>>,
     store: &ServerStore,
+    coop: &Coop,
     control_tx: &mpsc::Sender<ControlMessage>,
 ) -> bool {
     match msg {
@@ -307,6 +309,7 @@ pub(super) async fn handle_control_message(
                 {
                     warn!(error=%e,"could not save updated nickname");
                 }
+                coop.rename(session_id, &peer.nickname).await;
                 broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
                 deliver(games).await;
                 for party in parties {
@@ -444,7 +447,7 @@ pub(super) async fn handle_control_message(
             handle_watch_party_message(&msg, session_id, state, store, control_tx).await;
         }
         ControlMessage::DrawGame(request) => {
-            handle_draw_game_request(request, session_id, state, control_tx, store).await;
+            handle_draw_game_request(request, session_id, state, control_tx, store, coop).await;
         }
         ControlMessage::Ping { nonce } => {
             if control_tx

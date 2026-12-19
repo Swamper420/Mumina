@@ -1,0 +1,250 @@
+// Pet chickens, "Yard" tab: everyone else's chickens, challenges to and from them.
+
+import { Theme } from "theme.slint";
+import { AeroButton, FlatIconButton, Muted, ScrollView, Tag } from "widgets.slint";
+import { CoopState, CoopPlayerRow, CoopChallengeRow } from "coop_state.slint";
+import { CoopCard, Countdown, Sprite, TypeBadge } from "coop_parts.slint";
+
+/// Small sprite on a recessed tile.
+component Pen inherits Rectangle {
+    in property <image> source;
+    width: Theme.touch ? 48px : 44px;
+    height: self.width;
+    background: Theme.input;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    Sprite {
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: root.source;
+    }
+}
+
+component ChallengeRow inherits Rectangle {
+    in property <CoopChallengeRow> data;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-accent;
+    background: Theme.row-hover-accent;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 8px;
+        Pen {
+            source: root.data.sprite;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.data.nickname + " challenges you!";
+                color: Theme.text-bright;
+                font-weight: 700;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.data.chicken-name + "  " + root.data.level;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TypeBadge {
+                    text: root.data.type-name;
+                    tone: root.data.type-color;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        Countdown {
+            text: root.data.time;
+            fraction: root.data.fraction;
+            low: root.data.fraction < 0.25;
+        }
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: "Accept";
+                primary: true;
+                clicked => {
+                    CoopState.answer(root.data.session-id, true);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: Theme.touch ? "" : "Decline";
+                icon: @image-url("icons/close.svg");
+                tip: "Decline";
+                clicked => {
+                    CoopState.answer(root.data.session-id, false);
+                }
+            }
+        }
+    }
+}
+
+component PlayerRow inherits Rectangle {
+    in property <CoopPlayerRow> data;
+    in property <bool> odd;
+    height: Theme.touch ? 60px : 54px;
+    background: root.data.challenged || root.data.challenging-me ? Theme.row-selected : root.odd ? Theme.zebra-row : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Pen {
+                source: root.data.sprite;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.data.nickname;
+                    color: Theme.text;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: self.preferred-width;
+                    horizontal-stretch: 1;
+                }
+                if root.data.busy: Tag {
+                    text: "BATTLING";
+                    tone: Theme.accent-live;
+                }
+                if root.data.challenged: Tag {
+                    text: "CHALLENGED";
+                    tone: Theme.text-accent;
+                }
+                if root.data.challenging-me: Tag {
+                    text: "CHALLENGES YOU";
+                    tone: Theme.text-warn;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.data.chicken-name + "  " + root.data.level;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: self.preferred-width;
+                    horizontal-stretch: 1;
+                }
+                if !root.data.egg: TypeBadge {
+                    text: root.data.type-name;
+                    tone: root.data.type-color;
+                }
+                if !root.data.egg: Text {
+                    text: root.data.record;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        if root.data.has-cluck: VerticalLayout {
+            alignment: center;
+            FlatIconButton {
+                icon: @image-url("icons/speaker.svg");
+                tip: "Play " + root.data.chicken-name + "'s cluck";
+                clicked => {
+                    CoopState.play-player-cluck(root.data.session-id);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: "Challenge";
+                compact: Theme.touch;
+                enabled: CoopState.can-challenge && !CoopState.outgoing && !root.data.busy && !root.data.egg && !root.data.challenging-me;
+                tip: root.data.egg ? "Eggs can't battle yet" : root.data.busy ? "Already in a battle" : CoopState.can-challenge ? "Challenge " + root.data.nickname + " to a battle" : CoopState.challenge-hint;
+                clicked => {
+                    CoopState.challenge(root.data.session-id);
+                }
+            }
+        }
+    }
+}
+
+export component YardTab inherits ScrollView {
+    HorizontalLayout {
+        alignment: center;
+        padding: Theme.touch ? 6px : 14px;
+        VerticalLayout {
+            max-width: 760px;
+            spacing: 12px;
+            alignment: start;
+            if CoopState.challenges.length > 0: CoopCard {
+                title: "Challenges";
+                for c in CoopState.challenges: ChallengeRow {
+                    data: c;
+                }
+            }
+            if CoopState.outgoing: CoopCard {
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: CoopState.outgoing-text;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    Countdown {
+                        text: CoopState.outgoing-time;
+                        fraction: CoopState.outgoing-fraction;
+                        low: CoopState.outgoing-fraction < 0.25;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        AeroButton {
+                            text: "Cancel";
+                            tip: "Withdraw the challenge";
+                            clicked => {
+                                CoopState.withdraw();
+                            }
+                        }
+                    }
+                }
+            }
+            CoopCard {
+                title: "In the yard";
+                note: CoopState.players.length > 0 ? "(" + CoopState.players.length + ")" : "";
+                if !CoopState.can-challenge && CoopState.challenge-hint != "" && CoopState.players.length > 0: Muted {
+                    text: CoopState.challenge-hint;
+                }
+                if CoopState.players.length == 0: Muted {
+                    text: "Nobody else has the coop open right now. Chickens of players who open it show up here.";
+                }
+                if CoopState.players.length > 0: VerticalLayout {
+                    for p[i] in CoopState.players: PlayerRow {
+                        data: p;
+                        odd: Math.mod(i, 2) == 1;
+                    }
+                }
+            }
+        }
+    }
+}

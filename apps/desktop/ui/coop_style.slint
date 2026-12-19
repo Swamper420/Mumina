@@ -1,0 +1,363 @@
+// Pet chickens, "Style" tab: name, feather colour, body pattern, hat and cluck. The look is a
+// draft until Save; the cluck is saved on its own.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroLineEdit, Banner, Gloss, Meter, Muted, ScrollView, UiSound } from "widgets.slint";
+import { CoopState } from "coop_state.slint";
+import { CoopCard, HatTile, Sprite } from "coop_parts.slint";
+import { CoopColourPicker, PatternCanvas, PatternOverlay, PatternPalette } from "coop_paint.slint";
+
+/// Live preview of the draft with its name, type and Save / Revert.
+component PreviewCard inherits CoopCard {
+    in property <length> sprite-size: 160px;
+    title: "Preview";
+    note: CoopState.draft-dirty ? "unsaved changes" : "";
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.sprite-size;
+            height: root.sprite-size;
+            background: Theme.input;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-inset;
+            Rectangle {
+                y: parent.height * 0.82;
+                width: parent.width * 0.7;
+                height: parent.height * 0.1;
+                border-radius: self.height / 2;
+                background: Theme.track-subtle;
+            }
+            Sprite {
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                source: CoopState.preview;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            width: 10px;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: CoopState.draft-type-color;
+            }
+        }
+        Text {
+            text: CoopState.draft-type-text;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        Text {
+            text: "Name";
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+        }
+        AeroLineEdit {
+            text <=> CoopState.draft-name;
+            placeholder: "Your chicken's name";
+            enabled: !CoopState.style-locked;
+            invalid: CoopState.draft-name.character-count > CoopState.name-max;
+            tip: "Up to " + CoopState.name-max + " characters";
+            edited(t) => {
+                CoopState.set-name(t);
+            }
+        }
+    }
+    if CoopState.style-locked: Banner {
+        text: "You can change the look after the battle.";
+        tone: Theme.text-warn;
+        closable: false;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        AeroButton {
+            text: "Revert";
+            icon: @image-url("icons/undo.svg");
+            enabled: CoopState.draft-dirty;
+            tip: "Throw away the changes";
+            clicked => {
+                CoopState.revert-style();
+            }
+        }
+        AeroButton {
+            text: "Save";
+            icon: @image-url("icons/check.svg");
+            primary: true;
+            enabled: CoopState.draft-dirty && !CoopState.style-locked && CoopState.draft-name.character-count <= CoopState.name-max;
+            tip: "Save the name, colour, pattern and hat";
+            clicked => {
+                CoopState.save-style();
+            }
+        }
+    }
+}
+
+/// Preset feather colours plus the custom colour picker.
+component FeathersCard inherits CoopCard {
+    title: "Feathers";
+    note: "the colour sets the battle type";
+    FlexboxLayout {
+        spacing: 4px;
+        for c in CoopState.swatches: Rectangle {
+            property <bool> current: c == CoopState.draft-color;
+            width: Theme.touch ? 32px : 24px;
+            height: self.width;
+            accessible-role: button;
+            accessible-label: "Feather colour";
+            accessible-action-default => { CoopState.set-color(c); }
+            border-radius: Theme.radius-sm;
+            border-width: self.current ? 2px : 1px;
+            border-color: self.current ? Theme.text-bright : sw.has-hover ? Theme.border-accent : Theme.border-inset;
+            background: c;
+            opacity: CoopState.style-locked ? 0.5 : 1;
+            Gloss { }
+            sw := TouchArea {
+                enabled: !CoopState.style-locked;
+                mouse-cursor: pointer;
+                clicked => {
+                    UiSound.play(6);
+                    CoopState.set-color(c);
+                }
+            }
+        }
+        CoopColourPicker {
+            value: CoopState.draft-color;
+            enabled: !CoopState.style-locked;
+            picked(c) => {
+                CoopState.set-color(c);
+            }
+        }
+    }
+}
+
+/// The body pattern: painted inline on desktop, in a full-tab editor on touch screens.
+component PatternCard inherits CoopCard {
+    title: "Pattern";
+    note: "painted over the body";
+    if !Theme.touch: HorizontalLayout {
+        spacing: 12px;
+        PatternCanvas {
+            width: 224px;
+            height: 224px;
+            enabled: !CoopState.style-locked;
+        }
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+            PatternPalette { }
+            Muted {
+                text: "Press and drag to paint. The eraser shows the feather colour again.";
+            }
+            HorizontalLayout {
+                alignment: start;
+                AeroButton {
+                    text: "Clear";
+                    icon: @image-url("icons/trash.svg");
+                    enabled: !CoopState.style-locked;
+                    tip: "Erase the whole pattern";
+                    clicked => {
+                        CoopState.clear-pattern();
+                    }
+                }
+            }
+        }
+    }
+    if Theme.touch: HorizontalLayout {
+        spacing: 10px;
+        Image {
+            width: 96px;
+            height: 96px;
+            source: CoopState.pattern-canvas;
+            image-fit: contain;
+            image-rendering: pixelated;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            AeroButton {
+                text: "Paint pattern";
+                icon: @image-url("icons/brush.svg");
+                enabled: !CoopState.style-locked;
+                clicked => {
+                    CoopState.pattern-open = true;
+                }
+            }
+            AeroButton {
+                text: "Clear";
+                icon: @image-url("icons/trash.svg");
+                enabled: !CoopState.style-locked;
+                clicked => {
+                    CoopState.clear-pattern();
+                }
+            }
+        }
+    }
+}
+
+/// Owned hats (with counts) and "No hat".
+component HatsCard inherits CoopCard {
+    title: "Hat";
+    note: CoopState.hats.length == 0 ? "" : CoopState.hat-count + " owned";
+    FlexboxLayout {
+        spacing: 4px;
+        HatTile {
+            none: true;
+            selected: CoopState.draft-hat < 0;
+            enabled: !CoopState.style-locked;
+            clicked => {
+                CoopState.wear(-1);
+            }
+        }
+        for h in CoopState.hats: HatTile {
+            data: h;
+            selected: h.hat-id == CoopState.draft-hat;
+            enabled: !CoopState.style-locked;
+            clicked => {
+                CoopState.wear(h.hat-id);
+            }
+        }
+    }
+    if CoopState.hats.length == 0: Muted {
+        text: "No hats yet. Every correct Draw & Guess guess has a chance to find one, and battle winners take one from the loser.";
+    }
+}
+
+/// Record a cluck of up to two seconds, listen to it, save or remove it.
+component CluckCard inherits CoopCard {
+    title: "Cluck";
+    note: CoopState.has-cluck ? "saved" : "";
+    HorizontalLayout {
+        spacing: 8px;
+        AeroButton {
+            text: CoopState.recording ? "Stop" : "Record";
+            icon: CoopState.recording ? @image-url("icons/stop.svg") : @image-url("icons/mic.svg");
+            danger: CoopState.recording;
+            tip: CoopState.recording ? "Stop recording" : "Record up to two seconds from your microphone";
+            clicked => {
+                if CoopState.recording {
+                    CoopState.stop-record();
+                } else {
+                    CoopState.record();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Meter {
+                level: CoopState.recording ? CoopState.record-level : 0;
+                hot: CoopState.recording;
+            }
+            Rectangle {
+                height: 3px;
+                background: Theme.track-subtle;
+                Rectangle {
+                    x: 0;
+                    height: 3px;
+                    width: parent.width * clamp(CoopState.record-fraction, 0, 1);
+                    background: CoopState.recording ? Theme.led-danger : Theme.slider-fill;
+                }
+            }
+        }
+        Text {
+            text: CoopState.record-time;
+            color: CoopState.recording ? Theme.text-danger : Theme.text-secondary;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            min-width: 70px;
+            horizontal-alignment: right;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        AeroButton {
+            text: "Play";
+            icon: @image-url("icons/play.svg");
+            enabled: !CoopState.recording && (CoopState.has-take || CoopState.has-cluck);
+            tip: CoopState.has-take ? "Play the new take" : "Play the saved cluck";
+            clicked => {
+                CoopState.play-cluck();
+            }
+        }
+        AeroButton {
+            text: "Save";
+            icon: @image-url("icons/check.svg");
+            primary: true;
+            enabled: !CoopState.recording && CoopState.has-take;
+            tip: "Use this take as your chicken's cluck";
+            clicked => {
+                CoopState.save-cluck();
+            }
+        }
+        AeroButton {
+            text: "Remove";
+            icon: @image-url("icons/trash.svg");
+            danger: true;
+            enabled: !CoopState.recording && CoopState.has-cluck;
+            tip: "Remove the saved cluck";
+            clicked => {
+                CoopState.remove-cluck();
+            }
+        }
+    }
+    if CoopState.cluck-text != "": Muted {
+        text: CoopState.cluck-text;
+    }
+}
+
+export component StyleTab inherits Rectangle {
+    property <bool> wide: root.width >= 760px;
+    ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            padding: Theme.touch ? 6px : 14px;
+            VerticalLayout {
+                max-width: 960px;
+                spacing: 12px;
+                alignment: start;
+                if root.wide: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        width: 260px;
+                        alignment: start;
+                        PreviewCard { }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 12px;
+                        alignment: start;
+                        FeathersCard { }
+                        PatternCard { }
+                        HatsCard { }
+                        CluckCard { }
+                    }
+                }
+                if !root.wide: VerticalLayout {
+                    spacing: Theme.touch ? 8px : 12px;
+                    PreviewCard {
+                        sprite-size: min(160px, root.width - 60px);
+                    }
+                    FeathersCard { }
+                    PatternCard { }
+                    HatsCard { }
+                    CluckCard { }
+                }
+            }
+        }
+    }
+    if Theme.touch && CoopState.pattern-open: PatternOverlay { }
+}

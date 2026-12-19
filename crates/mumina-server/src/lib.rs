@@ -4,6 +4,7 @@
 
 pub mod bot_panels;
 pub mod config;
+mod coop;
 pub mod draw_game;
 pub mod files;
 mod racing;

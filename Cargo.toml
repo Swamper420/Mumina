@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/mumina-protocol",
     "crates/mumina-racing",
+    "crates/mumina-chicken",
     "crates/mumina-crypto",
     "crates/mumina-audio",
     "crates/mumina-video",
@@ -17,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "7.5.0"
+version = "7.6.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -32,6 +33,7 @@ all = { level = "warn", priority = -1 }
 # Internal crates
 mumina-protocol = { path = "crates/mumina-protocol" }
 mumina-racing = { path = "crates/mumina-racing" }
+mumina-chicken = { path = "crates/mumina-chicken" }
 mumina-crypto = { path = "crates/mumina-crypto" }
 mumina-audio = { path = "crates/mumina-audio" }
 mumina-video = { path = "crates/mumina-video" }

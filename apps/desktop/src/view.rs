@@ -124,6 +124,7 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
     crate::draw::on_snapshot(app, &snap);
     crate::files::on_snapshot(app, &snap);
     crate::music::on_snapshot(app, &snap);
+    crate::coop::on_snapshot(app, &snap);
     if !had_snapshot {
         crate::updater::on_first_snapshot(app, &snap);
     }

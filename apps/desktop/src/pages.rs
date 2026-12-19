@@ -1,6 +1,6 @@
-//! Music, Files and Draw & Guess open as a page over the main window by default. Back, Esc or
-//! the mouse back button leave the page; Detach moves the view into its own window, and the
-//! dock button in that window's title bar brings it back.
+//! Music, Files, Draw & Guess and Chickens open as a page over the main window by default.
+//! Back, Esc or the mouse back button leave the page; Detach moves the view (all but Chickens)
+//! into its own window, and the dock button in that window's title bar brings it back.
 //!
 //! Every Slint window holds its own copy of a global, so a view's Rust side talks to whichever
 //! copy is on screen (`Host::state`). Moving a view copies its global across with functions that
@@ -23,6 +23,7 @@ pub const NONE: i32 = 0;
 pub const MUSIC: i32 = 1;
 pub const FILES: i32 = 2;
 pub const DRAW: i32 = 3;
+pub const COOP: i32 = 4;
 
 /// Where a view is shown: a page of the main window, or its own window `W` once detached.
 pub struct Host<W> {
@@ -117,6 +118,7 @@ fn leave(app: &Rc<App>, page: i32) {
         MUSIC => crate::music::back(app),
         FILES => crate::files::back(app),
         DRAW => crate::draw::back(app),
+        COOP => crate::coop::back(app),
         _ => {}
     }
 }
@@ -136,6 +138,7 @@ pub fn mouse_back(app: &Rc<App>) {
         MUSIC => app.ui.global::<MusicState>().invoke_escape(),
         FILES => app.ui.global::<FilesState>().invoke_escape(),
         DRAW => app.ui.global::<DrawState>().invoke_escape(),
+        COOP => app.ui.global::<crate::CoopState>().invoke_escape(),
         _ => false,
     };
     if !closed_something {

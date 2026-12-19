@@ -269,7 +269,8 @@ export global Store {
     // (key text, pressed, auto-repeat, a text field has focus)
     callback key-event(string, bool, bool, bool) -> bool;
     callback mouse-button(int, bool);
-    // View shown as a page over the main window: 0 none, 1 music, 2 files, 3 Draw & Guess.
+    // View shown as a page over the main window: 0 none, 1 music, 2 files, 3 Draw & Guess,
+    // 4 chickens.
     in-out property <int> page;
     // Narrow touch layout (phones) shows one pane at a time: 0 = channels & voice, 1 = chat.
     in-out property <int> mobile-pane;

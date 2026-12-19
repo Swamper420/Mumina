@@ -6,8 +6,8 @@
 //! and releases the audio device automatically after a short idle grace period (zero idle CPU).
 //! Real-time invariant: the `cpal` callback only reads from a pre-allocated lock-free `ringbuf`.
 
-use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use ringbuf::HeapRb;
 use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
-use crate::cues::{CueMixer, CueRequest};
+use crate::cues::{CueMixer, CueRequest, CueSound};
 use crate::engine::{build_playback_stream, pick_output_config, select_output_device};
 use crate::resampler::StereoResampler;
 
@@ -29,7 +29,7 @@ const MIX_FRAME_SAMPLES: usize = (INTERNAL_SAMPLE_RATE_HZ as usize * MIX_FRAME_M
 
 enum CueCommand {
     Play {
-        cue: CueRequest,
+        cue: CueSound,
         output_device_id: Option<String>,
         output_volume_pct: u16,
     },
@@ -67,6 +67,24 @@ impl CuePlayer {
         output_volume_pct: u16,
         cue: impl Into<CueRequest>,
     ) {
+        self.send(
+            output_device_id,
+            output_volume_pct,
+            CueSound::Cue(cue.into()),
+        );
+    }
+
+    /// Queue a mono 48 kHz PCM clip (e.g. a decoded cluck) for immediate non-blocking playback.
+    pub fn play_pcm(
+        &self,
+        output_device_id: Option<String>,
+        output_volume_pct: u16,
+        pcm: Arc<[f32]>,
+    ) {
+        self.send(output_device_id, output_volume_pct, CueSound::Pcm(pcm));
+    }
+
+    fn send(&self, output_device_id: Option<String>, output_volume_pct: u16, cue: CueSound) {
         let Ok(mut guard) = self.worker.lock() else {
             return;
         };
@@ -85,7 +103,7 @@ impl CuePlayer {
         }
         if let Some(worker) = guard.as_ref() {
             let _ = worker.tx.try_send(CueCommand::Play {
-                cue: cue.into(),
+                cue,
                 output_device_id,
                 output_volume_pct,
             });
@@ -176,7 +194,7 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
                     volume_pct = output_volume_pct;
                     if let Some(stream) = ActiveStream::open(output_device_id.as_deref()) {
                         active_stream = Some(stream);
-                        cues.trigger(cue);
+                        cues.play(cue);
                         next_mix_at = Instant::now();
                         idle_since = None;
                     }
@@ -202,7 +220,7 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
                         active_stream = ActiveStream::open(output_device_id.as_deref());
                     }
                     if active_stream.is_some() {
-                        cues.trigger(cue);
+                        cues.play(cue);
                         idle_since = None;
                     }
                 }
@@ -276,7 +294,7 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
                         active_stream = ActiveStream::open(output_device_id.as_deref());
                     }
                     if active_stream.is_some() {
-                        cues.trigger(cue);
+                        cues.play(cue);
                         idle_since = None;
                     }
                 }

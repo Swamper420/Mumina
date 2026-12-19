@@ -465,6 +465,44 @@ impl StorageKey {
         )
     }
 
+    /// Encrypt a pet chicken profile bound to its owner.
+    pub fn encrypt_chicken(
+        &self,
+        owner: &[u8; 32],
+        profile: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/chicken/1".as_slice(), owner].concat(), profile)
+    }
+    pub fn decrypt_chicken(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/chicken/1".as_slice(), owner].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    /// Encrypt a recorded chicken cluck bound to its owner.
+    pub fn encrypt_cluck(
+        &self,
+        owner: &[u8; 32],
+        cluck: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/cluck/1".as_slice(), owner].concat(), cluck)
+    }
+    pub fn decrypt_cluck(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&[b"mumina/cluck/1".as_slice(), owner].concat(), nonce, data)
+    }
+
     pub fn encrypt_track(
         &self,
         owner: &[u8; 32],
@@ -717,6 +755,24 @@ mod tests {
         assert!(key.decrypt_track(&owner, "Lake", &nonce, &ct).is_err());
         assert!(key.decrypt_track(&[8; 32], "Dunes", &nonce, &ct).is_err());
         assert!(key.decrypt_emoji(&owner, "Dunes", &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn chicken_and_cluck_aead_bind_owner_and_domain() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let (nonce, ct) = key.encrypt_chicken(&owner, b"profile").unwrap();
+        assert_eq!(
+            key.decrypt_chicken(&owner, &nonce, &ct).unwrap(),
+            b"profile"
+        );
+        assert!(key.decrypt_chicken(&[8; 32], &nonce, &ct).is_err());
+        assert!(key.decrypt_cluck(&owner, &nonce, &ct).is_err());
+        let (nonce, ct) = key.encrypt_cluck(&owner, b"cluck").unwrap();
+        assert_eq!(key.decrypt_cluck(&owner, &nonce, &ct).unwrap(), b"cluck");
+        assert!(key.decrypt_cluck(&[8; 32], &nonce, &ct).is_err());
+        assert!(key.decrypt_chicken(&owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_avatar(&owner, &nonce, &ct).is_err());
     }
 
     #[test]

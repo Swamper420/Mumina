@@ -1,6 +1,7 @@
 //! Configuration types, lock-free shared state, and command handles for `AudioEngine`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32};
 use std::sync::mpsc::SyncSender;
 
@@ -135,6 +136,8 @@ pub(super) enum PlaybackCommand {
     SetSoftLimiter(bool),
     SetNormalizer(NormalizerConfig),
     PlayCue(CueRequest),
+    /// Mono 48 kHz PCM clip (e.g. a cluck) mixed like a cue.
+    PlayPcm(Arc<[f32]>),
     Clear,
 }
 
@@ -222,6 +225,16 @@ impl AudioCueHandle {
         !matches!(
             self.playback_tx
                 .try_send(PlaybackCommand::PlayCue(cue.into())),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        )
+    }
+
+    /// Queue a mono 48 kHz PCM clip on the live playback thread. Returns `false` if the engine
+    /// has stopped.
+    #[must_use]
+    pub fn play_pcm(&self, pcm: Arc<[f32]>) -> bool {
+        !matches!(
+            self.playback_tx.try_send(PlaybackCommand::PlayPcm(pcm)),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))
         )
     }

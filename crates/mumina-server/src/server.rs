@@ -19,6 +19,7 @@ use tracing::{debug, info, warn};
 
 use crate::bot_panels::{BotPanelHub, PanelPeer, handle_bot_panel_stream};
 use crate::config::{ServerConfig, ServerError};
+use crate::coop::Coop;
 use crate::draw_game::{deliver, handle_word_lists_stream, spawn_draw_game_ticker};
 use crate::files::handle_files_stream;
 use crate::state::ServerState;
@@ -100,6 +101,8 @@ impl MuminaServer {
         let race_ticker = tokio::spawn(racing.clone().run());
         let party_ticker = tokio::spawn(crate::watch_party::tick_parties(Arc::clone(&self.state)));
         let draw_game_ticker = spawn_draw_game_ticker(Arc::clone(&self.state));
+        let coop = Coop::new(self.store.clone());
+        let coop_ticker = coop.spawn_ticker();
         loop {
             if *shutdown_rx.borrow() {
                 break;
@@ -120,10 +123,11 @@ impl MuminaServer {
                     let store = self.store.clone();
                     let panels = self.panels.clone();
                     let racing = racing.clone();
+                    let coop = Arc::clone(&coop);
                     let cert_fp = self.cert_fingerprint_sha256;
                     tokio::spawn(async move {
                         if let Err(err) =
-                            handle_connection(incoming, cfg, cert_fp, state, store, panels, racing).await
+                            handle_connection(incoming, cfg, cert_fp, state, store, panels, racing, coop).await
                         {
                             debug!(error = %err, "client connection ended");
                         }
@@ -133,6 +137,7 @@ impl MuminaServer {
         }
 
         party_ticker.abort();
+        coop_ticker.abort();
         draw_game_ticker.abort();
         race_ticker.abort();
         self.endpoint.close(0u32.into(), b"server shutdown");
@@ -141,6 +146,8 @@ impl MuminaServer {
     }
 }
 
+// One argument per shared server service; a bundle struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     incoming: quinn::Incoming,
     config: Arc<ServerConfig>,
@@ -149,6 +156,7 @@ async fn handle_connection(
     store: ServerStore,
     panels: BotPanelHub,
     racing: Arc<crate::racing::Lobby>,
+    coop: Arc<Coop>,
 ) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;
     let remote = conn.remote_address();
@@ -265,6 +273,9 @@ async fn handle_connection(
         },
     )
     .await?;
+    // Only after the last early return: `disconnect` below must always follow.
+    coop.connect(session_id, peer_pubkey, peer_nickname.clone(), is_bot)
+        .await;
 
     broadcast_control(&reg.existing_txs, ControlMessage::PeerJoined(reg.peer)).await;
 
@@ -280,6 +291,7 @@ async fn handle_connection(
     let stream_conn = conn.clone();
     let stream_state = Arc::clone(&state);
     let stream_store = store.clone();
+    let stream_coop = Arc::clone(&coop);
     let stream_accept_task = tokio::spawn(async move {
         while let Ok((send, mut recv)) = stream_conn.accept_bi().await {
             let st = Arc::clone(&stream_state);
@@ -287,6 +299,7 @@ async fn handle_connection(
             let nick = peer_nickname.clone();
             let hub = panels.clone();
             let racing = racing.clone();
+            let coop = Arc::clone(&stream_coop);
             tokio::spawn(async move {
                 let Ok(kind) = read_stream_kind(&mut recv).await else {
                     return;
@@ -320,6 +333,10 @@ async fn handle_connection(
                         handle_word_lists_stream(send, recv, sr, peer_pubkey, peer_is_admin).await;
                     }
                     StreamKind::Racing => racing.serve(send, recv, session_id, nick).await,
+                    StreamKind::Coop => {
+                        coop.serve(send, recv, session_id, peer_pubkey, is_bot)
+                            .await;
+                    }
                     StreamKind::TrackLibrary => {
                         crate::racing::library(send, recv, sr, peer_pubkey).await
                     }
@@ -384,7 +401,9 @@ async fn handle_connection(
     });
 
     while let Ok(Some(msg)) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await {
-        if !control::handle_control_message(msg, session_id, &state, &store, &control_tx).await {
+        if !control::handle_control_message(msg, session_id, &state, &store, &coop, &control_tx)
+            .await
+        {
             break;
         }
     }
@@ -428,6 +447,7 @@ async fn handle_connection(
         .await
         .leave_draw_game(session_id, std::time::Instant::now());
     deliver(left_game).await;
+    coop.disconnect(session_id, peer_pubkey).await;
     conn.close(0u32.into(), b"session ended");
     info!(session_id, "Peer disconnected");
     Ok(())

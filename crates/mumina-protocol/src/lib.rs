@@ -9,6 +9,7 @@ mod bot_panel;
 pub(crate) mod cbor_bytes;
 mod chat;
 mod control;
+pub mod coop;
 mod draw_game;
 mod draw_word_lists;
 mod files;
@@ -162,6 +163,8 @@ pub enum StreamKind {
     /// Optional bidirectional arcade race (one driver per authenticated session).
     Racing = 0x0D,
     TrackLibrary = 0x0E,
+    /// Optional bidirectional pet-chicken stream (see `coop`).
+    Coop = 0x0F,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
 }
@@ -188,6 +191,7 @@ impl TryFrom<u8> for StreamKind {
             0x0A => Ok(Self::BotPanel),
             0x0D => Ok(Self::Racing),
             0x0E => Ok(Self::TrackLibrary),
+            0x0F => Ok(Self::Coop),
             0x10 => Ok(Self::VideoTrack),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }

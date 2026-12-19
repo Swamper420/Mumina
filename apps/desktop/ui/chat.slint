@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
 import { Store } from "store.slint";
+import { CoopState } from "coop_state.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
@@ -145,6 +146,18 @@ export component ChatPane inherits Rectangle {
                             } else {
                                 Store.create-game();
                             }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        compact: true;
+                        icon: @image-url("icons/chicken.svg");
+                        text: Theme.touch ? "" : "Chickens";
+                        tip: "Your pet chicken: style it, learn moves and battle other players' chickens";
+                        clicked => {
+                            CoopState.open();
                         }
                     }
                 }

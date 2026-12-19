@@ -3,6 +3,7 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO GUI (Slint) dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
+pub mod clip;
 pub mod cue_player;
 pub mod cues;
 pub mod dpdfnet;
@@ -20,9 +21,10 @@ pub mod share_audio;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use clip::{ClipRecorder, decode_clip, encode_clip};
 pub use cue_player::CuePlayer;
 pub use cues::{
-    CueMixer, SoundCue, load_cue_random_stereo, load_cue_stereo, load_cue_variant_stereo,
+    CueMixer, CueSound, SoundCue, load_cue_random_stereo, load_cue_stereo, load_cue_variant_stereo,
     set_custom_sound_dir, synthesize_cue, synthesize_cue_stereo,
 };
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};

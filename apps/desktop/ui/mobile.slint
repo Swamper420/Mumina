@@ -5,6 +5,7 @@ import { SettingsState } from "settings_state.slint";
 import { MusicBar, MusicState } from "music_state.slint";
 import { FilesState } from "files_state.slint";
 import { DrawState } from "draw_state.slint";
+import { CoopState } from "coop_state.slint";
 import { AeroButton, FlatIconButton, Led, UiSound } from "widgets.slint";
 import { TalkButton } from "talk_button.slint";
 
@@ -121,8 +122,9 @@ component Destination inherits Rectangle {
 export component MobileDock inherits Rectangle {
     callback navigating();
     property <bool> voice: Store.current-channel >= 0;
-    property <int> count: MusicBar.visible ? 6 : 5;
+    property <int> count: MusicBar.visible ? 7 : 6;
     property <int> active: SettingsState.open ? root.count - 1
+        : Store.page == 4 ? root.count - 2
         : Store.page == 3 ? 2 : Store.page == 2 ? 3 : Store.page == 1 ? 4 : Store.mobile-pane;
     height: root.voice ? 108px : 54px;
     background: Theme.toolbar;
@@ -137,6 +139,7 @@ export component MobileDock inherits Rectangle {
         if Store.page == 1 { MusicState.back(); }
         if Store.page == 2 { FilesState.back(); }
         if Store.page == 3 { DrawState.back(); }
+        if Store.page == 4 { CoopState.back(); }
         Store.mobile-pane = index;
     }
 
@@ -252,6 +255,16 @@ export component MobileDock inherits Rectangle {
                 selected => {
                     root.prepare();
                     if Store.page != 1 { MusicBar.open(); }
+                }
+            }
+            Destination {
+                label: "Chickens";
+                icon: @image-url("icons/chicken.svg");
+                active: root.active == root.count - 2 && Store.page == 4 && !SettingsState.open;
+                live: CoopState.challenges.length > 0 || CoopState.battle-phase >= 0;
+                selected => {
+                    root.prepare();
+                    if Store.page != 4 { CoopState.open(); }
                 }
             }
             Destination {

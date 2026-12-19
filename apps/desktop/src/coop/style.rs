@@ -1,0 +1,434 @@
+//! The Style tab: the look draft (name, feathers, pattern, hat; sent with `Customize` on Save)
+//! and the cluck recorder.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use mumina_client_core::chicken::{
+    Chicken, CoopRequest, HatId, Look, MAX_CHICKEN_NAME_CHARS, PATTERN_PALETTE, Stage, element_of,
+};
+use mumina_client_core::{CLUCK_MAX, CluckRecording};
+
+use super::{art, state, text, toast};
+use crate::app::App;
+
+/// Level meter refresh while recording.
+const METER_TICK: Duration = Duration::from_millis(50);
+
+/// The editable part of a chicken's look.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fields {
+    pub name: String,
+    pub color: u32,
+    pub pattern: Vec<u8>,
+    pub hat: Option<HatId>,
+}
+
+impl Fields {
+    fn of(c: &Chicken) -> Self {
+        Self {
+            name: c.name.clone(),
+            color: c.color & 0xFF_FFFF,
+            pattern: c.pattern.clone(),
+            hat: c.hat,
+        }
+    }
+
+    /// The name as sent: trimmed and cut to the limit.
+    fn clean_name(&self) -> String {
+        self.name
+            .trim()
+            .chars()
+            .take(MAX_CHICKEN_NAME_CHARS)
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Draft {
+    fields: Fields,
+    /// The saved look the draft started from.
+    base: Option<Fields>,
+    /// My chicken's stage (the preview grows with it).
+    stage: Option<Stage>,
+    /// Owned hats, to drop a worn one that was lost.
+    owned: Vec<HatId>,
+    /// The cell painted last in the current stroke.
+    stroke: Option<(usize, usize)>,
+}
+
+impl Draft {
+    fn dirty(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| *b != self.fields)
+    }
+}
+
+#[derive(Default)]
+pub struct Cluck {
+    recording: Option<CluckRecording>,
+    take: Option<Vec<u8>>,
+    finishing: bool,
+}
+
+/// Follow the saved chicken: an unchanged draft takes the new look; a lost hat comes off.
+pub fn sync(l: &mut super::Local, me: &Chicken) {
+    let d = &mut l.draft;
+    let base = Fields::of(me);
+    if d.base.as_ref() != Some(&base) {
+        if !d.dirty() {
+            d.fields = base.clone();
+        }
+        d.base = Some(base);
+    }
+    d.owned.clone_from(&me.hats);
+    if d.fields.hat.is_some_and(|h| !me.hats.contains(&h)) {
+        d.fields.hat = None;
+    }
+    d.stage = Some(Look::of(me).stage);
+}
+
+/// Everything the Style tab shows.
+pub fn show(app: &Rc<App>, l: &mut super::Local) {
+    let st = state(app);
+    let name = l.draft.fields.name.as_str();
+    if st.get_draft_name() != name {
+        st.set_draft_name(name.into());
+    }
+    st.set_draft_hat(l.draft.fields.hat.map_or(-1, i32::from));
+    st.set_style_locked(l.view.battle.as_ref().is_some_and(|b| {
+        !matches!(
+            b.phase,
+            mumina_client_core::chicken::BattlePhase::Over { .. }
+        )
+    }));
+    let c = &l.cluck;
+    st.set_recording(c.recording.is_some());
+    st.set_has_take(c.take.is_some());
+    look(app, &l.draft);
+}
+
+/// The look-dependent parts: preview, pattern canvas, type text and dirty flag.
+fn look(app: &Rc<App>, d: &Draft) {
+    let st = state(app);
+    let f = &d.fields;
+    let element = element_of(f.color);
+    st.set_draft_color(text::color(f.color));
+    st.set_draft_type_text(text::type_text(f.color).into());
+    st.set_draft_type_color(text::color(element.color()));
+    st.set_draft_dirty(d.dirty());
+    st.set_pattern_canvas(art::canvas(&f.pattern, f.color));
+    st.set_preview(art::sprite(&Look {
+        color: f.color,
+        pattern: &f.pattern,
+        hat: f.hat,
+        stage: d.stage.unwrap_or(Stage::Chicken { level: 1 }),
+        facing_left: false,
+    }));
+}
+
+/// Change the draft and refresh what depends on it.
+fn edit(app: &Rc<App>, change: impl FnOnce(&mut Draft) -> bool) {
+    let mut l = app.coop.local.borrow_mut();
+    if change(&mut l.draft) {
+        look(app, &l.draft);
+    }
+}
+
+pub fn install(app: &Rc<App>) {
+    let st = state(app);
+    st.set_record_time(record_time(Duration::ZERO).into());
+    let weak = Rc::downgrade(app);
+    st.on_set_name(move |name| {
+        if let Some(app) = weak.upgrade() {
+            edit(&app, |d| {
+                d.fields.name = name.to_string();
+                true
+            });
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_set_color(move |c| {
+        if let Some(app) = weak.upgrade() {
+            edit(&app, |d| {
+                d.fields.color = text::rgb(c);
+                true
+            });
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_paint(move |x, y, pressed| {
+        if let Some(app) = weak.upgrade() {
+            let value = state(&app)
+                .get_paint_index()
+                .clamp(0, PATTERN_PALETTE.len() as i32) as u8;
+            edit(&app, |d| {
+                if !pressed {
+                    d.stroke = None;
+                    return false;
+                }
+                let cell = art::cell_at(x, y);
+                let changed = art::paint(&mut d.fields.pattern, d.stroke, cell, value);
+                d.stroke = Some(cell);
+                changed
+            });
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_clear_pattern(move || {
+        if let Some(app) = weak.upgrade() {
+            edit(&app, |d| !std::mem::take(&mut d.fields.pattern).is_empty());
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_wear(move |hat| {
+        if let Some(app) = weak.upgrade() {
+            let hat = u8::try_from(hat).ok();
+            edit(&app, |d| {
+                if hat.is_some_and(|h| !d.owned.contains(&h)) {
+                    return false;
+                }
+                d.fields.hat = hat;
+                true
+            });
+            state(&app).set_draft_hat(hat.map_or(-1, i32::from));
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_save_style(move || {
+        if let Some(app) = weak.upgrade() {
+            let f = app.coop.local.borrow().draft.fields.clone();
+            let name = f.clean_name();
+            if name.is_empty() {
+                toast(&app, "Give your chicken a name first.", 2);
+                return;
+            }
+            super::send(
+                &app,
+                CoopRequest::Customize {
+                    name,
+                    color: f.color,
+                    pattern: f.pattern,
+                    hat: f.hat,
+                },
+            );
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_revert_style(move || {
+        if let Some(app) = weak.upgrade() {
+            let mut l = app.coop.local.borrow_mut();
+            if let Some(base) = l.draft.base.clone() {
+                l.draft.fields = base;
+                show(&app, &mut l);
+            }
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_record(move || {
+        if let Some(app) = weak.upgrade() {
+            record(&app);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_stop_record(move || {
+        if let Some(app) = weak.upgrade() {
+            stop(&app);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_play_cluck(move || {
+        if let Some(app) = weak.upgrade() {
+            let (take, me) = {
+                let l = app.coop.local.borrow();
+                (l.cluck.take.clone(), l.view.me.as_ref().map(|c| c.pubkey))
+            };
+            match (take, me) {
+                (Some(take), _) => app.ctrl.play_cluck(&take),
+                (None, Some(me)) => super::play_cluck(&app, me),
+                _ => {}
+            }
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_save_cluck(move || {
+        if let Some(app) = weak.upgrade() {
+            let take = app.coop.local.borrow_mut().cluck.take.take();
+            if let Some(data) = take {
+                let saved = super::send(&app, CoopRequest::SetCluck { data: data.clone() });
+                let st = state(&app);
+                if saved {
+                    st.set_cluck_text("Cluck saved.".into());
+                } else {
+                    app.coop.local.borrow_mut().cluck.take = Some(data);
+                }
+                st.set_has_take(!saved);
+            }
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_remove_cluck(move || {
+        if let Some(app) = weak.upgrade()
+            && super::send(&app, CoopRequest::SetCluck { data: Vec::new() })
+        {
+            state(&app).set_cluck_text("Cluck removed.".into());
+        }
+    });
+}
+
+fn record_time(elapsed: Duration) -> String {
+    format!(
+        "{:.1} s / {:.1} s",
+        elapsed.as_secs_f32(),
+        CLUCK_MAX.as_secs_f32()
+    )
+}
+
+/// Input level in dBFS as a 0..=1 meter reading (−60 dB and below is empty).
+fn meter_level(db: f32) -> f32 {
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+fn record(app: &Rc<App>) {
+    {
+        let l = app.coop.local.borrow();
+        if l.cluck.recording.is_some() || l.cluck.finishing {
+            return;
+        }
+    }
+    let recording = match app.ctrl.record_cluck() {
+        Ok(r) => r,
+        Err(e) => {
+            toast(app, &e.to_string(), 2);
+            return;
+        }
+    };
+    app.coop.local.borrow_mut().cluck.recording = Some(recording);
+    let st = state(app);
+    st.set_recording(true);
+    st.set_record_level(0.0);
+    st.set_record_fraction(0.0);
+    st.set_record_time(record_time(Duration::ZERO).into());
+    st.set_cluck_text("Recording… cluck now!".into());
+    let weak = Rc::downgrade(app);
+    app.coop
+        .meter
+        .start(slint::TimerMode::Repeated, METER_TICK, move || {
+            if let Some(app) = weak.upgrade() {
+                meter(&app);
+            }
+        });
+}
+
+fn meter(app: &Rc<App>) {
+    let reading = {
+        let l = app.coop.local.borrow();
+        l.cluck
+            .recording
+            .as_ref()
+            .map(|r| (r.level_db(), r.elapsed(), r.error()))
+    };
+    let Some((db, elapsed, error)) = reading else {
+        app.coop.meter.stop();
+        return;
+    };
+    if let Some(e) = error {
+        cancel_recording(app);
+        toast(app, &e, 2);
+        return;
+    }
+    let st = state(app);
+    st.set_record_level(meter_level(db));
+    st.set_record_time(record_time(elapsed).into());
+    st.set_record_fraction(elapsed.as_secs_f32() / CLUCK_MAX.as_secs_f32());
+    if elapsed >= CLUCK_MAX {
+        stop(app);
+    }
+}
+
+/// Stop recording and encode the take off the UI thread.
+fn stop(app: &Rc<App>) {
+    app.coop.meter.stop();
+    let recording = {
+        let mut l = app.coop.local.borrow_mut();
+        let r = l.cluck.recording.take();
+        l.cluck.finishing = r.is_some();
+        r
+    };
+    let st = state(app);
+    st.set_recording(false);
+    st.set_record_level(0.0);
+    let Some(recording) = recording else {
+        return;
+    };
+    let secs = recording.elapsed().as_secs_f32();
+    st.set_cluck_text("Encoding…".into());
+    app.spawn(
+        async move { tokio::task::spawn_blocking(move || recording.finish()).await },
+        move |app, res| {
+            app.coop.local.borrow_mut().cluck.finishing = false;
+            let st = state(app);
+            match res {
+                Ok(Ok(data)) => {
+                    app.coop.local.borrow_mut().cluck.take = Some(data);
+                    st.set_has_take(true);
+                    st.set_cluck_text(
+                        format!("New take, {secs:.1} s. Play it, then Save to keep it.").into(),
+                    );
+                }
+                Ok(Err(e)) => {
+                    st.set_cluck_text("".into());
+                    toast(app, &e.to_string(), 2);
+                }
+                Err(e) => {
+                    st.set_cluck_text("".into());
+                    toast(app, &format!("Couldn't finish the recording: {e}"), 2);
+                }
+            }
+        },
+    );
+}
+
+/// Drop a recording in progress (leaving the page, a microphone error).
+pub fn cancel_recording(app: &Rc<App>) {
+    app.coop.meter.stop();
+    let dropped = app.coop.local.borrow_mut().cluck.recording.take();
+    if dropped.is_some() {
+        let st = state(app);
+        st.set_recording(false);
+        st.set_record_level(0.0);
+        st.set_cluck_text("".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_and_time_text() {
+        assert_eq!(meter_level(-100.0), 0.0);
+        assert_eq!(meter_level(-30.0), 0.5);
+        assert_eq!(meter_level(6.0), 1.0);
+        assert_eq!(record_time(Duration::from_millis(1300)), "1.3 s / 2.0 s");
+    }
+
+    #[test]
+    fn drafts_follow_the_saved_look_until_edited() {
+        let mut d = Draft::default();
+        let base = Fields {
+            name: "Nugget".into(),
+            color: 0xD8352A,
+            ..Fields::default()
+        };
+        d.base = Some(base.clone());
+        d.fields = base.clone();
+        assert!(!d.dirty());
+        d.fields.name = "  Nugget the Great but far too long a name  ".into();
+        assert!(d.dirty());
+        assert_eq!(
+            d.fields.clean_name().chars().count(),
+            MAX_CHICKEN_NAME_CHARS
+        );
+        assert!(d.fields.clean_name().starts_with("Nugget"));
+    }
+}

@@ -5,7 +5,7 @@
 //! cues play instantaneously with zero Tokio/UI blocking.
 
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use mumina_audio::cues::CueRequest;
 use mumina_audio::{AudioCueHandle, CuePlayer, SoundCue};
@@ -72,6 +72,22 @@ impl CueRouter {
         let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
         let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
         self.player.play(device_id, volume_pct, cue);
+    }
+
+    /// Play decoded 48 kHz mono PCM (a chicken's cluck) the way cues play, without blocking.
+    /// User content, so `ClientSettings::sound_cues` does not apply; callers check deafen.
+    pub(crate) fn play_pcm(&self, pcm: Arc<[f32]>) {
+        if let Ok(mut guard) = self.active_audio.lock()
+            && let Some(handle) = guard.as_ref()
+        {
+            if handle.play_pcm(Arc::clone(&pcm)) {
+                return;
+            }
+            *guard = None;
+        }
+        let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
+        let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
+        self.player.play_pcm(device_id, volume_pct, pcm);
     }
 
     /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).

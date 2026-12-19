@@ -18,6 +18,7 @@ use crate::config::ServerError;
 
 mod blobs;
 mod channels;
+mod chickens;
 mod draw_word_lists;
 mod history;
 mod interactions;
@@ -135,6 +136,7 @@ impl ServerStore {
         interactions::migrate(&conn)?;
         library::migrate(&conn)?;
         tracks::migrate(&conn)?;
+        chickens::migrate(&conn)?;
         draw_word_lists::migrate(&conn)?;
         thumbnails::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;

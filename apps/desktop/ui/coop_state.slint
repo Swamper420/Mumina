@@ -1,0 +1,347 @@
+// Pet chickens ("coop") view model: everything `src/coop` mirrors from the core's `CoopView`.
+//
+// Contract (Rust owns all state; text is pre-formatted where formatting is non-trivial):
+//
+// Page
+//   Store.page == 4 shows `CoopView`. The chat header / dock buttons call `open()` (Rust shows
+//   the page and opens the coop stream); Back / Esc call `back()` (Rust leaves the page).
+//   connected: bool            a server session is active
+//   ready: bool                my chicken arrived (`CoopView.me` is Some)
+//   status-text: string        shown instead of the tabs while !ready ("Connecting to the coop…")
+//   subtitle: string           page header subtitle ("Nugget · Level 12")
+//   tab: int (in-out)          0 My Chicken, 1 Style, 2 Yard
+//   toast: string              one-line notice ("You found a Top Hat!"), "" hides; Rust clears it
+//   toast-kind: int            0 info, 1 hat drop (shows `toast-icon`), 2 error
+//   toast-icon: image          hat icon for a drop
+//
+// My chicken (saved look and progress)
+//   sprite: image              my chicken (64×64 RGBA, drawn pixelated)
+//   name: string               chicken name
+//   is-egg: bool
+//   level-text: string         "Level 12" / "Egg"
+//   progress: float            0..1 towards hatching or the next level
+//   progress-text: string      "Hatches after 1 h 12 min more online" / "Level 13 after 2 h 5 min more online"
+//   type-name: string, type-color: color     battle type from the feather colour ("Fire")
+//   nature: string             "Plucky (+Attack, −Sp. Atk)"; "" for eggs
+//   stats: [CoopStat]          six stats (empty for eggs)
+//   wins: int, losses: int
+//   moves: [CoopMove]          known moves (≤ 4)
+//   features: [string]         unlocked cosmetic features ("Lv 3  Comb")
+//   next-feature: string       "Next: tail feathers at level 8", "" when all are unlocked
+//   hat-count: int             owned hats (duplicates included)
+//
+// Move offer (`learn::offer`)
+//   offer-open: bool           an offer is pending
+//   offer-title: string        "Level 5! Nugget can learn one move"
+//   offer-moves: [CoopMove]    the 0–2 offered moves
+//   offer-full: bool           four moves are known: choosing one asks which to forget
+//   offer-queued: int          further offers waiting after this one
+//   offer-pick: int (in-out)   UI-local: the offered move picked while choosing what to forget, -1 none
+//
+// Style draft (edited locally, sent with save-style)
+//   draft-name: string (in-out)      bound to the name field
+//   draft-color: color               current feather colour
+//   swatches: [color]                preset feather colours
+//   draft-type-text: string          "Red feathers: Fire type"
+//   draft-type-color: color
+//   preview: image                   live preview sprite of the draft
+//   pattern-canvas: image            32×32 pattern grid with the silhouette mask, drawn pixelated
+//   pattern-palette: [color]         the 15 `PATTERN_PALETTE` colours (palette index = i + 1)
+//   paint-index: int (in-out)        0 eraser, 1..=15 palette colour
+//   pattern-open: bool (in-out)      UI-local: touch screens paint in a full-tab editor
+//   hats: [CoopHat]                  owned hats, one row per hat id with its count
+//   draft-hat: int                   hat id worn in the draft, -1 none
+//   draft-dirty: bool                the draft differs from the saved chicken
+//   style-locked: bool               customizing is refused right now (in a battle)
+//   name-max: int                    MAX_CHICKEN_NAME_CHARS
+//   Cluck recorder:
+//   recording: bool                  the mic is recording a take
+//   record-level: float              0..1 input level while recording
+//   record-time: string              "1.2 s / 2.0 s"
+//   record-fraction: float           0..1 of the 2 s limit
+//   has-take: bool                   a finished take is waiting to be saved
+//   has-cluck: bool                  a cluck is saved on the server
+//   cluck-text: string               status line ("New take, 1.4 s. Save to keep it.")
+//
+// Yard
+//   players: [CoopPlayerRow]          everyone else with the coop open
+//   challenges: [CoopChallengeRow]    incoming challenges
+//   outgoing: bool                    my open challenge
+//   outgoing-text: string             "Waiting for Alice to accept…"
+//   outgoing-time: string             "0:42"
+//   outgoing-fraction: float          0..1 of the challenge time left
+//   can-challenge: bool               my chicken can battle and nothing is pending
+//   challenge-hint: string            why not, e.g. "Your egg has to hatch before it can battle"
+//
+// Battle (`CoopView.battle`)
+//   battle-phase: int          -1 none, 0 choose moves, 1 claim a hat, 2 over
+//   foe: CoopFighter, mine: CoopFighter
+//   battle-turn: string        "Turn 3"
+//   battle-log: [string]       every line of this battle, oldest first
+//   battle-log-tick: int       bumped when lines are added (keeps the log scrolled down)
+//   battle-moves: [CoopBattleMove]    my moves with PP left
+//   struggle: bool             every move is out of PP (any button uses Struggle)
+//   chosen: bool               I picked this turn's action
+//   chosen-slot: int           the slot I picked, -1 none
+//   waiting-text: string       "Waiting for Alice…"
+//   battle-timer: string       "0:32" for the turn or the hat claim, "" hides
+//   battle-timer-fraction: float, battle-timer-low: bool
+//   claim-mine: bool           I won and pick one of the loser's hats
+//   claim-hats: [CoopHat]      the loser's hats
+//   claim-text: string         "Nugget is choosing a hat…" (for the loser)
+//   result-title: string       "You won!" / "You lost" / "Draw"
+//   result-detail: string      "Nugget claimed the Top Hat!"
+//   result-kind: int           1 win, -1 loss, 0 draw
+//   confirm-forfeit: bool (in-out)  UI-local forfeit confirmation
+//
+// Callbacks
+//   open(), back()
+//   learn(pick: int, replace: int)    pick -1 skips; replace -1 unless four moves are known
+//   set-name(string), set-color(color), paint(x: float, y: float, pressed: bool)
+//       paint: normalized 0..1 canvas coords; pressed true on press and drag, false on release
+//   pick-paint(int) (0 eraser), clear-pattern(), wear(hat-id or -1), save-style(), revert-style()
+//   record(), stop-record(), play-cluck() (the take, else the saved cluck), save-cluck(), remove-cluck()
+//   challenge(session), answer(session, accept), withdraw()
+//   act(slot), forfeit(), claim(hat-id), close-battle()
+//   play-player-cluck(session)        any player's (or a fighter's) cluck
+//   dismiss-toast()
+
+export struct CoopStat {
+    name: string,
+    value: int,
+    // 0..1 bar length.
+    fraction: float,
+    // +1 raised by the nature, -1 lowered, 0 neutral.
+    nature: int,
+}
+
+export struct CoopMove {
+    name: string,
+    type-name: string,
+    type-color: color,
+    // "Physical", "Special" or "Status".
+    category: string,
+    // "35" or "—".
+    power: string,
+    // "100%" or "—".
+    accuracy: string,
+    // Max PP, e.g. "35".
+    pp: string,
+    description: string,
+}
+
+export struct CoopHat {
+    hat-id: int,
+    name: string,
+    icon: image,
+    count: int,
+    // "Common", "Uncommon", "Rare" or "Legendary".
+    rarity: string,
+    rarity-color: color,
+}
+
+export struct CoopPlayerRow {
+    session-id: int,
+    nickname: string,
+    chicken-name: string,
+    sprite: image,
+    // "Lv 12" or "Egg".
+    level: string,
+    egg: bool,
+    type-name: string,
+    type-color: color,
+    // "3W 1L".
+    record: string,
+    busy: bool,
+    // My open challenge is to this player / this player challenged me.
+    challenged: bool,
+    challenging-me: bool,
+    has-cluck: bool,
+}
+
+export struct CoopChallengeRow {
+    session-id: int,
+    nickname: string,
+    chicken-name: string,
+    sprite: image,
+    level: string,
+    type-name: string,
+    type-color: color,
+    // "0:42" and 0..1 of the time left.
+    time: string,
+    fraction: float,
+}
+
+export struct CoopFighter {
+    session-id: int,
+    nickname: string,
+    name: string,
+    sprite: image,
+    // "Lv 12".
+    level: string,
+    type-name: string,
+    type-color: color,
+    hp: int,
+    max-hp: int,
+    // "BRN", "PSN", "PAR", "SLP", "FRZ" or "".
+    status: string,
+    status-color: color,
+    // Changed stages, e.g. "Atk +2  Spe −1"; "" when none.
+    stages: string,
+    has-cluck: bool,
+}
+
+export struct CoopBattleMove {
+    name: string,
+    type-name: string,
+    type-color: color,
+    category: string,
+    power: string,
+    accuracy: string,
+    description: string,
+    pp: int,
+    max-pp: int,
+}
+
+export global CoopState {
+    // --- Page ---
+    in property <bool> connected;
+    in property <bool> ready;
+    in property <string> status-text: "Connecting to the coop…";
+    in property <string> subtitle;
+    in-out property <int> tab;
+    in property <string> toast;
+    in property <int> toast-kind;
+    in property <image> toast-icon;
+
+    // --- My chicken ---
+    in property <image> sprite;
+    in property <string> name;
+    in property <bool> is-egg: true;
+    in property <string> level-text: "Egg";
+    in property <float> progress;
+    in property <string> progress-text;
+    in property <string> type-name;
+    in property <color> type-color: #a8a878;
+    in property <string> nature;
+    in property <[CoopStat]> stats;
+    in property <int> wins;
+    in property <int> losses;
+    in property <[CoopMove]> moves;
+    in property <[string]> features;
+    in property <string> next-feature;
+    in property <int> hat-count;
+
+    // --- Move offer ---
+    in property <bool> offer-open;
+    in property <string> offer-title;
+    in property <[CoopMove]> offer-moves;
+    in property <bool> offer-full;
+    in property <int> offer-queued;
+    in-out property <int> offer-pick: -1;
+
+    // --- Style draft ---
+    in-out property <string> draft-name;
+    in property <color> draft-color: #ffffff;
+    in property <[color]> swatches;
+    in property <string> draft-type-text;
+    in property <color> draft-type-color: #a8a878;
+    in property <image> preview;
+    in property <image> pattern-canvas;
+    in property <[color]> pattern-palette;
+    in-out property <int> paint-index: 1;
+    in-out property <bool> pattern-open;
+    in property <[CoopHat]> hats;
+    in property <int> draft-hat: -1;
+    in property <bool> draft-dirty;
+    in property <bool> style-locked;
+    in property <int> name-max: 20;
+    in property <bool> recording;
+    in property <float> record-level;
+    in property <string> record-time;
+    in property <float> record-fraction;
+    in property <bool> has-take;
+    in property <bool> has-cluck;
+    in property <string> cluck-text;
+
+    // --- Yard ---
+    in property <[CoopPlayerRow]> players;
+    in property <[CoopChallengeRow]> challenges;
+    in property <bool> outgoing;
+    in property <string> outgoing-text;
+    in property <string> outgoing-time;
+    in property <float> outgoing-fraction;
+    in property <bool> can-challenge;
+    in property <string> challenge-hint;
+
+    // --- Battle ---
+    in property <int> battle-phase: -1;
+    in property <CoopFighter> foe;
+    in property <CoopFighter> mine;
+    in property <string> battle-turn;
+    in property <[string]> battle-log;
+    in property <int> battle-log-tick;
+    in property <[CoopBattleMove]> battle-moves;
+    in property <bool> struggle;
+    in property <bool> chosen;
+    in property <int> chosen-slot: -1;
+    in property <string> waiting-text;
+    in property <string> battle-timer;
+    in property <float> battle-timer-fraction;
+    in property <bool> battle-timer-low;
+    in property <bool> claim-mine;
+    in property <[CoopHat]> claim-hats;
+    in property <string> claim-text;
+    in property <string> result-title;
+    in property <string> result-detail;
+    in property <int> result-kind;
+    in-out property <bool> confirm-forfeit;
+
+    callback open();
+    callback back();
+    callback learn(int, int);
+    callback set-name(string);
+    callback set-color(color);
+    callback paint(float, float, bool);
+    callback pick-paint(int);
+    callback clear-pattern();
+    callback wear(int);
+    callback save-style();
+    callback revert-style();
+    callback record();
+    callback stop-record();
+    callback play-cluck();
+    callback save-cluck();
+    callback remove-cluck();
+    callback challenge(int);
+    callback answer(int, bool);
+    callback withdraw();
+    callback act(int);
+    callback forfeit();
+    callback claim(int);
+    callback close-battle();
+    callback play-player-cluck(int);
+    callback dismiss-toast();
+
+    // Esc / mouse back: close the touch pattern editor or the forfeit confirmation, step back out of "which move to
+    // forget", or close a finished battle; false when nothing was open.
+    public function escape() -> bool {
+        if self.pattern-open && self.battle-phase < 0 {
+            self.pattern-open = false;
+            return true;
+        }
+        if self.confirm-forfeit {
+            self.confirm-forfeit = false;
+            return true;
+        }
+        if self.battle-phase == 2 {
+            self.close-battle();
+            return true;
+        }
+        if self.battle-phase < 0 && self.offer-pick >= 0 {
+            self.offer-pick = -1;
+            return true;
+        }
+        false
+    }
+}

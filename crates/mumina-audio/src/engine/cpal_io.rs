@@ -6,7 +6,7 @@ use ringbuf::traits::{Consumer, Observer, Producer};
 
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
-pub(super) fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
+pub(crate) fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
     // Android routes audio itself; see `list_audio_devices`. A device saved by an older
     // version would only cost the slow probe and could pick the wrong device.
@@ -128,7 +128,7 @@ fn pick_f32_config(
     None
 }
 
-pub(super) fn pick_input_config(
+pub(crate) fn pick_input_config(
     device: &cpal::Device,
     preferred_rate_hz: u32,
     buffer_ms: u16,
@@ -168,7 +168,7 @@ pub(crate) fn pick_output_config(
     Ok((default_cfg.into(), fmt))
 }
 
-pub(super) fn build_capture_stream(
+pub(crate) fn build_capture_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
     sample_format: SampleFormat,

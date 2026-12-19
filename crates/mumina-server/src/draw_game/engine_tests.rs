@@ -82,6 +82,14 @@ fn word_is_secret_until_guessed_and_scores_add_up() {
     let c = chats(&fx);
     assert_eq!(c[0].1, DrawChatKind::Correct);
     assert!(!c[0].2.contains(&word));
+    // Only the correct guess reports a solver (for the chicken hat drop).
+    assert!(fx.contains(&GameEffect::Solved { by: BO }));
+    assert!(
+        !g.guess(BO, "nice drawing", later)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, GameEffect::Solved { .. }))
+    );
     let DrawGamePhase::Drawing { word: seen, .. } = phase(&g, BO, later) else {
         panic!("still drawing while Cy guesses");
     };

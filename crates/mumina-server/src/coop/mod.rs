@@ -1,0 +1,574 @@
+//! Pet chickens (`StreamKind::Coop`): growth by online time, looks, clucks, hats and battles.
+//!
+//! One [`Hub`] per server behind a Tokio mutex. Chickens loaded during a run are never evicted,
+//! so departed players stay consistent (forfeits, claims, reconnects). Store writes are awaited
+//! under the lock so they land in order. Frames are queued with `try_send` under the lock (it
+//! never waits), so every stream sees changes in order; a full queue drops that stream. The hub
+//! never touches `ServerState`, so the two locks are never held together.
+
+mod battles;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use mumina_chicken::hats::roll_hat;
+use mumina_chicken::learn::{hatch, learn};
+use mumina_chicken::rng::Rng;
+use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
+use mumina_protocol::coop::{
+    Chicken, CoopEvent, CoopPlayer, CoopRequest, HatId, MAX_CHICKEN_NAME_CHARS, MAX_HATS,
+    PATTERN_BYTES, cluck_packets,
+};
+use mumina_protocol::{PublicKeyBytes, SessionId};
+use rand::RngCore;
+use rand::rngs::OsRng;
+use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::task::JoinHandle;
+use tracing::warn;
+
+use crate::store::ServerStore;
+use battles::{Fight, Pending};
+
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+const CREDIT_EVERY: Duration = Duration::from_secs(60);
+const STREAM_QUEUE: usize = 64;
+const UNAVAILABLE: &str = "Your chicken is unavailable right now. Try again later.";
+
+type Reply = Result<(), &'static str>;
+
+/// The outbound half of one coop stream.
+#[derive(Clone)]
+struct Link {
+    tx: mpsc::Sender<CoopEvent>,
+    /// Ends the stream (queue full or writer gone).
+    kill: Arc<Notify>,
+}
+
+impl Link {
+    fn send(&self, event: CoopEvent) {
+        if self.tx.try_send(event).is_err() {
+            self.kill.notify_one();
+        }
+    }
+}
+
+struct Stream {
+    pubkey: PublicKeyBytes,
+    token: u64,
+    link: Link,
+}
+
+/// Online time is credited per identity, however many sessions it has.
+struct Online {
+    sessions: u32,
+    /// Credited up to here (whole seconds; the remainder stays in the `Instant`).
+    since: Instant,
+}
+
+/// Shared coop of one server.
+pub struct Coop {
+    hub: Mutex<Hub>,
+}
+
+struct Hub {
+    store: ServerStore,
+    chickens: HashMap<PublicKeyBytes, Chicken>,
+    /// Connected human sessions.
+    nicknames: HashMap<SessionId, String>,
+    online: HashMap<PublicKeyBytes, Online>,
+    streams: BTreeMap<SessionId, Stream>,
+    challenges: Vec<Pending>,
+    battles: Vec<Fight>,
+    next_token: u64,
+    last_credit: Instant,
+}
+
+impl Coop {
+    pub fn new(store: ServerStore) -> Arc<Self> {
+        Arc::new(Self {
+            hub: Mutex::new(Hub {
+                store,
+                chickens: HashMap::new(),
+                nicknames: HashMap::new(),
+                online: HashMap::new(),
+                streams: BTreeMap::new(),
+                challenges: Vec::new(),
+                battles: Vec::new(),
+                next_token: 0,
+                last_credit: Instant::now(),
+            }),
+        })
+    }
+
+    /// Challenge expiry, battle deadlines and online time, until aborted.
+    pub fn spawn_ticker(self: &Arc<Self>) -> JoinHandle<()> {
+        let coop = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                coop.hub.lock().await.tick(Instant::now()).await;
+            }
+        })
+    }
+
+    /// A session authenticated (bots are ignored).
+    pub async fn connect(&self, id: SessionId, pubkey: PublicKeyBytes, nick: String, bot: bool) {
+        if !bot {
+            let now = Instant::now();
+            self.hub.lock().await.connect(id, pubkey, nick, now).await;
+        }
+    }
+
+    /// A session ended: like closing its coop stream, then credit its online time.
+    pub async fn disconnect(&self, id: SessionId, pubkey: PublicKeyBytes) {
+        let now = Instant::now();
+        self.hub.lock().await.disconnect(id, pubkey, now).await;
+    }
+
+    pub async fn rename(&self, id: SessionId, nickname: &str) {
+        self.hub.lock().await.rename(id, nickname);
+    }
+
+    /// A correct Draw & Guess guess: maybe find a hat. Returns the hat found.
+    pub async fn hat_drop(&self, pubkey: PublicKeyBytes) -> Option<HatId> {
+        let hat = roll_hat(&mut Rng::new(OsRng.next_u64()))?;
+        self.hub
+            .lock()
+            .await
+            .give_hat(pubkey, hat)
+            .await
+            .then_some(hat)
+    }
+
+    /// Serve one `StreamKind::Coop` stream until it closes.
+    pub async fn serve(
+        &self,
+        mut send: quinn::SendStream,
+        mut recv: quinn::RecvStream,
+        id: SessionId,
+        pubkey: PublicKeyBytes,
+        bot: bool,
+    ) {
+        let Ok(Ok(Some(CoopRequest::Hello))) =
+            tokio::time::timeout(HELLO_TIMEOUT, read_cbor_frame(&mut recv)).await
+        else {
+            return;
+        };
+        let (tx, mut rx) = mpsc::channel(STREAM_QUEUE);
+        let link = Link {
+            tx,
+            kill: Arc::default(),
+        };
+        let kill = Arc::clone(&link.kill);
+        let opened = if bot {
+            Err("Bots don't keep chickens")
+        } else {
+            let now = Instant::now();
+            self.hub.lock().await.open(id, pubkey, link, now).await
+        };
+        let token = match opened {
+            Ok(token) => token,
+            Err(text) => {
+                let _ = write_cbor_frame(&mut send, &CoopEvent::Error(text.into())).await;
+                let _ = send.finish();
+                return;
+            }
+        };
+        let writer_kill = Arc::clone(&kill);
+        let writer = tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if write_cbor_frame(&mut send, &event).await.is_err() {
+                    break;
+                }
+            }
+            writer_kill.notify_one();
+            let _ = send.finish();
+        });
+        // A request is never cancelled halfway: only reading and the kill switch race.
+        loop {
+            let request = tokio::select! {
+                read = read_cbor_frame::<CoopRequest>(&mut recv) => match read {
+                    Ok(Some(request)) => request,
+                    _ => break,
+                },
+                () = kill.notified() => break,
+            };
+            let now = Instant::now();
+            self.hub.lock().await.request(id, token, request, now).await;
+        }
+        let now = Instant::now();
+        self.hub
+            .lock()
+            .await
+            .close_stream(id, Some(token), now)
+            .await;
+        writer.abort();
+    }
+}
+
+/// Fields other players see (online time only matters through the level).
+fn same_look(a: &Chicken, b: &Chicken) -> bool {
+    (a.name == b.name)
+        && (a.color, a.hat, a.level(), a.has_cluck, a.wins, a.losses)
+            == (b.color, b.hat, b.level(), b.has_cluck, b.wins, b.losses)
+        && a.pattern == b.pattern
+}
+
+impl Hub {
+    /// Load (or create) the chicken of `pubkey` once per run. False when the store failed.
+    async fn ensure(&mut self, pubkey: PublicKeyBytes) -> bool {
+        if self.chickens.contains_key(&pubkey) {
+            return true;
+        }
+        let (mut chicken, new) = match self.store.load_chicken(pubkey).await {
+            Ok(Some(chicken)) => (chicken, false),
+            Ok(None) => (
+                Chicken {
+                    pubkey,
+                    name: "Chick".into(),
+                    color: 0xF2_E8_D5,
+                    ..Chicken::default()
+                },
+                true,
+            ),
+            Err(err) => {
+                warn!(error = %err, "could not load a chicken");
+                return false;
+            }
+        };
+        if hatch(&mut chicken) || new {
+            self.save(&chicken).await;
+        }
+        self.chickens.insert(pubkey, chicken);
+        true
+    }
+
+    fn chicken(&self, pubkey: PublicKeyBytes) -> Result<&Chicken, &'static str> {
+        self.chickens.get(&pubkey).ok_or(UNAVAILABLE)
+    }
+
+    /// Memory is the truth; a failed write is retried by the next save of that chicken.
+    async fn save(&self, chicken: &Chicken) {
+        if let Err(err) = self.store.save_chicken(chicken).await {
+            warn!(error = %err, "could not save a chicken");
+        }
+    }
+
+    /// Save a changed chicken, push `Me` to its owner and `Players` when others see a change.
+    async fn commit(&mut self, chicken: Chicken) {
+        self.save(&chicken).await;
+        let old = self.chickens.insert(chicken.pubkey, chicken.clone());
+        let visible = old.is_none_or(|old| !same_look(&old, &chicken));
+        self.to_pubkey(chicken.pubkey, &CoopEvent::Me(chicken));
+        if visible {
+            self.broadcast_players();
+        }
+    }
+
+    fn nick(&self, id: SessionId) -> String {
+        self.nicknames
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "Guest".into())
+    }
+
+    fn to_session(&self, id: SessionId, event: CoopEvent) {
+        if let Some(stream) = self.streams.get(&id) {
+            stream.link.send(event);
+        }
+    }
+
+    fn to_pubkey(&self, pubkey: PublicKeyBytes, event: &CoopEvent) {
+        for stream in self.streams.values().filter(|s| s.pubkey == pubkey) {
+            stream.link.send(event.clone());
+        }
+    }
+
+    /// Everyone with an open stream gets everyone else (one entry per identity).
+    fn broadcast_players(&self) {
+        let mut seen = HashSet::new();
+        let mut players = Vec::new();
+        for (&session_id, stream) in &self.streams {
+            if seen.insert(stream.pubkey)
+                && let Some(chicken) = self.chickens.get(&stream.pubkey)
+            {
+                players.push(CoopPlayer {
+                    session_id,
+                    nickname: self.nick(session_id),
+                    chicken: chicken.clone(),
+                    busy: self.busy(&stream.pubkey),
+                });
+            }
+        }
+        for stream in self.streams.values() {
+            let others = players.iter().filter(|p| p.chicken.pubkey != stream.pubkey);
+            stream
+                .link
+                .send(CoopEvent::Players(others.cloned().collect()));
+        }
+    }
+
+    async fn connect(&mut self, id: SessionId, pubkey: PublicKeyBytes, nick: String, now: Instant) {
+        self.nicknames.insert(id, nick);
+        self.ensure(pubkey).await;
+        self.online
+            .entry(pubkey)
+            .and_modify(|o| o.sessions += 1)
+            .or_insert(Online {
+                sessions: 1,
+                since: now,
+            });
+    }
+
+    async fn disconnect(&mut self, id: SessionId, pubkey: PublicKeyBytes, now: Instant) {
+        self.close_stream(id, None, now).await;
+        if self.nicknames.remove(&id).is_none() {
+            return;
+        }
+        let Some(online) = self.online.get_mut(&pubkey) else {
+            return;
+        };
+        online.sessions = online.sessions.saturating_sub(1);
+        if online.sessions == 0 {
+            let secs = now.saturating_duration_since(online.since).as_secs();
+            self.online.remove(&pubkey);
+            self.add_time(pubkey, secs).await;
+        }
+    }
+
+    fn rename(&mut self, id: SessionId, nickname: &str) {
+        if let Some(nick) = self.nicknames.get_mut(&id) {
+            nickname.clone_into(nick);
+            if self.streams.contains_key(&id) {
+                self.broadcast_players();
+            }
+        }
+    }
+
+    /// Credit every online identity up to `now`.
+    async fn credit(&mut self, now: Instant) {
+        let due: Vec<(PublicKeyBytes, u64)> = self
+            .online
+            .iter_mut()
+            .map(|(&pubkey, online)| {
+                let secs = now.saturating_duration_since(online.since).as_secs();
+                online.since += Duration::from_secs(secs);
+                (pubkey, secs)
+            })
+            .collect();
+        for (pubkey, secs) in due {
+            self.add_time(pubkey, secs).await;
+        }
+    }
+
+    /// `Me` keeps the egg's progress live; `Players` follows only level changes.
+    async fn add_time(&mut self, pubkey: PublicKeyBytes, secs: u64) {
+        if secs == 0 {
+            return;
+        }
+        let Some(mut chicken) = self.chickens.get(&pubkey).cloned() else {
+            return;
+        };
+        chicken.online_secs = chicken.online_secs.saturating_add(secs);
+        hatch(&mut chicken);
+        self.commit(chicken).await;
+    }
+
+    async fn tick(&mut self, now: Instant) {
+        self.expire_challenges(now);
+        self.battle_deadlines(now).await;
+        if now.saturating_duration_since(self.last_credit) >= CREDIT_EVERY {
+            self.last_credit = now;
+            self.credit(now).await;
+        }
+    }
+
+    /// Add `hat` unless the hat box is full. True when it was added.
+    async fn give_hat(&mut self, pubkey: PublicKeyBytes, hat: HatId) -> bool {
+        if !self.ensure(pubkey).await {
+            return false;
+        }
+        let Some(mut chicken) = self.chickens.get(&pubkey).cloned() else {
+            return false;
+        };
+        if chicken.hats.len() >= MAX_HATS {
+            return false;
+        }
+        chicken.hats.push(hat);
+        self.commit(chicken).await;
+        self.to_pubkey(pubkey, &CoopEvent::HatFound { hat });
+        true
+    }
+
+    /// Register a stream that said `Hello`. A second stream of a session replaces the first.
+    async fn open(
+        &mut self,
+        id: SessionId,
+        pubkey: PublicKeyBytes,
+        link: Link,
+        now: Instant,
+    ) -> Result<u64, &'static str> {
+        if !self.nicknames.contains_key(&id) {
+            return Err("Your session has ended");
+        }
+        if !self.ensure(pubkey).await {
+            return Err(UNAVAILABLE);
+        }
+        self.next_token += 1;
+        let token = self.next_token;
+        let me = CoopEvent::Me(self.chicken(pubkey)?.clone());
+        link.send(me);
+        let stream = Stream {
+            pubkey,
+            token,
+            link,
+        };
+        if let Some(old) = self.streams.insert(id, stream) {
+            old.link.kill.notify_one();
+        }
+        self.broadcast_players();
+        if self.challenges.iter().any(|c| c.from == id || c.to == id) {
+            self.send_challenges(vec![id], now);
+        }
+        if let Some((i, _)) = self.battle_of(id) {
+            self.send_views(&self.battles[i], &[], now);
+        }
+        Ok(token)
+    }
+
+    /// The stream `token` of `id` closed (`None`: whichever is open). Forfeits its battle.
+    async fn close_stream(&mut self, id: SessionId, token: Option<u64>, now: Instant) {
+        match self.streams.get(&id) {
+            Some(s) if token.is_none_or(|t| t == s.token) => {}
+            _ => return,
+        }
+        self.streams.remove(&id);
+        self.depart(id, now).await;
+        self.broadcast_players();
+    }
+
+    async fn request(&mut self, id: SessionId, token: u64, request: CoopRequest, now: Instant) {
+        let Some(pubkey) = self
+            .streams
+            .get(&id)
+            .filter(|s| s.token == token)
+            .map(|s| s.pubkey)
+        else {
+            return;
+        };
+        let reply = match request {
+            CoopRequest::Hello => Ok(()),
+            CoopRequest::Customize {
+                name,
+                color,
+                pattern,
+                hat,
+            } => self.customize(pubkey, &name, color, pattern, hat).await,
+            CoopRequest::SetCluck { data } => self.set_cluck(pubkey, data).await,
+            CoopRequest::GetCluck { pubkey: of } => self.get_cluck(id, of).await,
+            CoopRequest::Learn {
+                level,
+                pick,
+                replace,
+            } => self.learn(pubkey, level, pick, replace).await,
+            CoopRequest::Challenge { session_id } => self.challenge(id, pubkey, session_id, now),
+            CoopRequest::Answer { from, accept } => self.answer(id, pubkey, from, accept, now),
+            CoopRequest::Withdraw => {
+                self.withdraw(id, now);
+                Ok(())
+            }
+            CoopRequest::Act(action) => self.act(id, action, now).await,
+            CoopRequest::Claim { hat } => self.claim(id, hat, now).await,
+        };
+        if let Err(text) = reply {
+            self.to_session(id, CoopEvent::Error(text.into()));
+        }
+    }
+
+    async fn customize(
+        &mut self,
+        pubkey: PublicKeyBytes,
+        name: &str,
+        color: u32,
+        pattern: Vec<u8>,
+        hat: Option<HatId>,
+    ) -> Reply {
+        if self.busy(&pubkey) {
+            return Err("You can't restyle your chicken during a battle");
+        }
+        let name = name.trim();
+        let chars = name.chars().count();
+        if chars == 0 || chars > MAX_CHICKEN_NAME_CHARS || name.chars().any(char::is_control) {
+            return Err("Chicken names need 1 to 20 characters");
+        }
+        if color > 0xFF_FFFF {
+            return Err("That feather colour is invalid");
+        }
+        if !pattern.is_empty() && pattern.len() != PATTERN_BYTES {
+            return Err("That pattern is invalid");
+        }
+        let mut chicken = self.chicken(pubkey)?.clone();
+        if hat.is_some_and(|h| !chicken.hats.contains(&h)) {
+            return Err("You don't own that hat");
+        }
+        name.clone_into(&mut chicken.name);
+        chicken.color = color;
+        chicken.pattern = pattern;
+        chicken.hat = hat;
+        self.commit(chicken).await;
+        Ok(())
+    }
+
+    /// Everyone gets the new cluck so cached copies stay current.
+    async fn set_cluck(&mut self, pubkey: PublicKeyBytes, data: Vec<u8>) -> Reply {
+        let valid = data.is_empty() || cluck_packets(&data).is_some_and(|p| !p.is_empty());
+        if !valid {
+            return Err("That cluck recording is invalid");
+        }
+        let mut chicken = self.chicken(pubkey)?.clone();
+        let stored = (!data.is_empty()).then(|| data.clone());
+        if let Err(err) = self.store.save_cluck(pubkey, stored).await {
+            warn!(error = %err, "could not save a cluck");
+            return Err("The server could not save your cluck");
+        }
+        chicken.has_cluck = !data.is_empty();
+        self.commit(chicken).await;
+        let event = CoopEvent::Cluck { pubkey, data };
+        for stream in self.streams.values() {
+            stream.link.send(event.clone());
+        }
+        Ok(())
+    }
+
+    async fn get_cluck(&self, id: SessionId, pubkey: PublicKeyBytes) -> Reply {
+        match self.store.load_cluck(pubkey).await {
+            Ok(data) => {
+                let data = data.unwrap_or_default();
+                self.to_session(id, CoopEvent::Cluck { pubkey, data });
+                Ok(())
+            }
+            Err(err) => {
+                warn!(error = %err, "could not load a cluck");
+                Err("The server could not load that cluck")
+            }
+        }
+    }
+
+    async fn learn(
+        &mut self,
+        pubkey: PublicKeyBytes,
+        level: u8,
+        pick: Option<u8>,
+        replace: Option<u8>,
+    ) -> Reply {
+        let mut chicken = self.chicken(pubkey)?.clone();
+        learn(&mut chicken, level, pick, replace)?;
+        self.commit(chicken).await;
+        Ok(())
+    }
+}

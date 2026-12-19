@@ -38,6 +38,35 @@ impl From<SoundCue> for CueRequest {
     }
 }
 
+/// Something the cue mixer can play: a bundled cue or an arbitrary mono 48 kHz PCM clip
+/// (such as a decoded chicken cluck).
+#[derive(Debug, Clone)]
+pub enum CueSound {
+    Cue(CueRequest),
+    Pcm(Arc<[f32]>),
+}
+
+impl From<CueRequest> for CueSound {
+    fn from(request: CueRequest) -> Self {
+        Self::Cue(request)
+    }
+}
+
+impl From<SoundCue> for CueSound {
+    fn from(cue: SoundCue) -> Self {
+        Self::Cue(cue.into())
+    }
+}
+
+/// Simultaneous PCM clips; the oldest is replaced when all are busy.
+const PCM_VOICES: usize = 4;
+
+#[derive(Debug)]
+struct PcmVoice {
+    pcm: Arc<[f32]>,
+    pos: usize,
+}
+
 /// Discrete UI, chat, presence, game, and voice audio feedback cues controlled by
 /// `ClientSettings::sound_cues`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -372,6 +401,7 @@ struct ActiveVoice {
 pub struct CueMixer {
     clips: ClipBank,
     active: [Option<ActiveVoice>; 8],
+    pcm_active: [Option<PcmVoice>; PCM_VOICES],
     rng_state: u64,
     last_variant: [u8; SoundCue::COUNT],
 }
@@ -388,6 +418,7 @@ impl CueMixer {
         Self {
             clips: shared_clip_bank(),
             active: [None; 8],
+            pcm_active: [const { None }; PCM_VOICES],
             rng_state: seed_rng(),
             last_variant: [u8::MAX; SoundCue::COUNT],
         }
@@ -433,15 +464,57 @@ impl CueMixer {
         }
     }
 
+    /// Queue a mono 48 kHz PCM clip for immediate playback (centred in both channels).
+    /// If all PCM voices are busy, replaces the one that has played longest.
+    pub fn trigger_pcm(&mut self, pcm: Arc<[f32]>) {
+        if pcm.is_empty() {
+            return;
+        }
+        let voice = PcmVoice { pcm, pos: 0 };
+        if let Some(slot) = self.pcm_active.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(voice);
+        } else if let Some(slot) = self
+            .pcm_active
+            .iter_mut()
+            .max_by_key(|s| s.as_ref().map_or(usize::MAX, |v| v.pos))
+        {
+            *slot = Some(voice);
+        }
+    }
+
+    /// Queue either kind of [`CueSound`].
+    pub fn play(&mut self, sound: CueSound) {
+        match sound {
+            CueSound::Cue(request) => self.trigger(request),
+            CueSound::Pcm(pcm) => self.trigger_pcm(pcm),
+        }
+    }
+
     /// Returns `true` if any cue is currently playing.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.active.iter().any(Option::is_some)
+        self.active.iter().any(Option::is_some) || self.pcm_active.iter().any(Option::is_some)
     }
 
     /// Mix all active stereo cues into an interleaved 48 kHz stereo buffer (`[L, R, L, R, ...]`).
     pub fn mix_into_stereo(&mut self, stereo: &mut [f32], gain: f32) {
         let base_gain = gain.clamp(0.0, 2.0);
+        for slot in &mut self.pcm_active {
+            let Some(voice) = slot else {
+                continue;
+            };
+            let (pairs, _) = stereo.as_chunks_mut::<2>();
+            for (pair, &s) in pairs.iter_mut().zip(&voice.pcm[voice.pos..]) {
+                let v = s * base_gain;
+                pair[0] = (pair[0] + v).clamp(-1.0, 1.0);
+                pair[1] = (pair[1] + v).clamp(-1.0, 1.0);
+            }
+            voice.pos = (voice.pos + pairs.len()).min(voice.pcm.len());
+            if voice.pos >= voice.pcm.len() {
+                // The Arc is released here on the mixer thread, never in a cpal callback.
+                *slot = None;
+            }
+        }
         for slot in &mut self.active {
             let Some(voice) = slot else {
                 continue;
@@ -667,5 +740,41 @@ mod tests {
         }
         assert!(energy > 0.5, "expected audible cue energy");
         assert!(!mixer.is_active(), "cues should finish within 1.8 s");
+    }
+
+    #[test]
+    fn cue_mixer_mixes_pcm_clip_and_finishes() {
+        let mut mixer = CueMixer::new();
+        // 0.3 s 440 Hz mono tone; not a multiple of the mix frame size.
+        let pcm: Arc<[f32]> = (0..14_500)
+            .map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let t = i as f32 / 48_000.0;
+                0.5 * (std::f32::consts::TAU * 440.0 * t).sin()
+            })
+            .collect();
+        mixer.trigger_pcm(Arc::clone(&pcm));
+        mixer.play(CueSound::Pcm(Arc::from(Vec::new()))); // empty clips are ignored
+        assert!(mixer.is_active());
+
+        let mut buf = vec![0.0_f32; 480 * 2];
+        let mut energy = 0.0_f32;
+        let mut frames = 0;
+        while mixer.is_active() {
+            buf.fill(0.0);
+            mixer.mix_into_stereo(&mut buf, 1.0);
+            assert!(buf.iter().all(|s| s.is_finite()));
+            assert!(buf.as_chunks::<2>().0.iter().all(|p| p[0] == p[1]));
+            energy += buf.iter().map(|s| s * s).sum::<f32>();
+            frames += 1;
+            assert!(frames <= 31, "PCM clip should finish after ~30 frames");
+        }
+        assert_eq!(frames, 31);
+        assert!(energy > 100.0, "expected audible PCM energy, got {energy}");
+        assert_eq!(
+            Arc::strong_count(&pcm),
+            1,
+            "finished voice releases the clip"
+        );
     }
 }

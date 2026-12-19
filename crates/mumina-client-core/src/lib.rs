@@ -17,6 +17,7 @@ pub mod media_player;
 pub mod media_transfer;
 pub mod models;
 pub use controller::racing;
+pub use mumina_chicken as chicken;
 pub mod session;
 pub mod settings;
 pub mod vad_calibration;
@@ -47,6 +48,7 @@ pub use clipboard::{
     ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,
     read_clipboard_attachment,
 };
+pub use controller::coop::{CLUCK_MAX, CluckRecording, Coop, CoopView};
 pub use controller::{
     BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectRequest, ConnectResult,
     ControllerEvent, EncoderProbe, ModelAutoInstallState, ModelInstallSource, ParsedInviteUri,
@@ -150,6 +152,9 @@ pub enum ClientError {
     /// A bot panel request failed (the bot refused it, timed out, or the server lacks panels).
     #[error("{0}")]
     BotPanel(String),
+    /// A pet-chicken action failed (microphone, silent cluck, ...); the text is user-facing.
+    #[error("{0}")]
+    Coop(String),
 }
 
 impl ClientError {

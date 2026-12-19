@@ -1,0 +1,397 @@
+//! Optional pet-chicken stream (`StreamKind::Coop`). Rules, moves and sprites live in
+//! `mumina-chicken`; the server owns progression, hats and battles.
+use crate::{PublicKeyBytes, SessionId};
+use serde::{Deserialize, Serialize};
+
+/// Index into `mumina_chicken::MOVES` (append-only catalog).
+pub type MoveId = u8;
+/// Index into `mumina_chicken::HATS` (append-only catalog).
+pub type HatId = u8;
+
+/// Online seconds until the egg hatches, and per level after that.
+pub const HATCH_SECS: u64 = 3 * 3600;
+pub const LEVEL_SECS: u64 = 3 * 3600;
+pub const MAX_LEVEL: u8 = 100;
+pub const MAX_MOVES: usize = 4;
+pub const MAX_HATS: usize = 64;
+pub const MAX_CHICKEN_NAME_CHARS: usize = 20;
+/// The pattern is a `PATTERN_SIDE`² grid over the chicken's body, two 4-bit pixels per byte
+/// (high nibble first). 0 is transparent, 1..=15 index `mumina_chicken::PATTERN_PALETTE`.
+pub const PATTERN_SIDE: usize = 32;
+pub const PATTERN_BYTES: usize = PATTERN_SIDE * PATTERN_SIDE / 2;
+/// A cluck is 48 kHz mono Opus in 20 ms packets, each prefixed by its big-endian `u16` length.
+pub const CLUCK_FRAME_SAMPLES: usize = 960;
+pub const MAX_CLUCK_PACKETS: usize = 100;
+pub const MAX_CLUCK_PACKET_BYTES: usize = 400;
+pub const MAX_CLUCK_BYTES: usize = 16 * 1024;
+/// Seconds to accept a challenge, to pick a move and for the winner to claim a hat.
+pub const CHALLENGE_SECS: u32 = 60;
+pub const TURN_SECS: u32 = 45;
+pub const CLAIM_SECS: u32 = 60;
+/// A battle still running after this many turns is a draw.
+pub const MAX_TURNS: u16 = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chicken {
+    pub pubkey: PublicKeyBytes,
+    pub name: String,
+    /// Time spent connected to this server; drives hatching and levels.
+    pub online_secs: u64,
+    /// Feather colour `0xRRGGBB`; its hue also sets the chicken's battle type.
+    pub color: u32,
+    /// Empty, or exactly `PATTERN_BYTES`.
+    #[serde(with = "crate::cbor_bytes")]
+    pub pattern: Vec<u8>,
+    pub hat: Option<HatId>,
+    /// Owned hats (duplicates allowed), at most `MAX_HATS`.
+    pub hats: Vec<HatId>,
+    /// Known moves, at most `MAX_MOVES`.
+    pub moves: Vec<MoveId>,
+    /// Move offers up to and including this level are resolved (hatching resolves level 1).
+    pub learned_level: u8,
+    pub wins: u32,
+    pub losses: u32,
+    pub has_cluck: bool,
+}
+
+impl Chicken {
+    /// `None` while still an egg.
+    #[must_use]
+    pub fn level(&self) -> Option<u8> {
+        level_for(self.online_secs)
+    }
+}
+
+/// `None` while still an egg.
+#[must_use]
+pub fn level_for(online_secs: u64) -> Option<u8> {
+    let after = online_secs.checked_sub(HATCH_SECS)?;
+    Some(u8::try_from(1 + after / LEVEL_SECS).map_or(MAX_LEVEL, |l| l.min(MAX_LEVEL)))
+}
+
+/// Split a cluck into its Opus packets, or `None` when it is malformed.
+#[must_use]
+pub fn cluck_packets(data: &[u8]) -> Option<Vec<&[u8]>> {
+    if data.len() > MAX_CLUCK_BYTES {
+        return None;
+    }
+    let (mut rest, mut out) = (data, Vec::new());
+    while let [hi, lo, tail @ ..] = rest {
+        let len = usize::from(u16::from_be_bytes([*hi, *lo]));
+        if len == 0 || len > MAX_CLUCK_PACKET_BYTES || len > tail.len() {
+            return None;
+        }
+        out.push(&tail[..len]);
+        rest = &tail[len..];
+    }
+    (rest.is_empty() && out.len() <= MAX_CLUCK_PACKETS).then_some(out)
+}
+
+/// Join Opus packets into a cluck (packets past the limits are dropped).
+#[must_use]
+pub fn encode_cluck<P: AsRef<[u8]>>(packets: &[P]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in packets.iter().take(MAX_CLUCK_PACKETS).map(AsRef::as_ref) {
+        if p.is_empty() || p.len() > MAX_CLUCK_PACKET_BYTES {
+            continue;
+        }
+        if out.len() + 2 + p.len() > MAX_CLUCK_BYTES {
+            break;
+        }
+        out.extend_from_slice(&(p.len() as u16).to_be_bytes());
+        out.extend_from_slice(p);
+    }
+    out
+}
+
+/// Client -> server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoopRequest {
+    /// First frame. The server answers `Me` then `Players`.
+    Hello,
+    /// Name, colour, pattern and worn hat (which must be owned). Refused during a battle.
+    Customize {
+        name: String,
+        color: u32,
+        #[serde(with = "crate::cbor_bytes")]
+        pattern: Vec<u8>,
+        hat: Option<HatId>,
+    },
+    /// Replace the cluck (`encode_cluck` format); empty removes it.
+    SetCluck {
+        #[serde(with = "crate::cbor_bytes")]
+        data: Vec<u8>,
+    },
+    GetCluck {
+        pubkey: PublicKeyBytes,
+    },
+    /// Resolve the offer of level `learned_level + 1`: learn offer `pick` (0 or 1), replacing
+    /// `moves[replace]` when four are known; `pick: None` skips the offer.
+    Learn {
+        level: u8,
+        pick: Option<u8>,
+        replace: Option<u8>,
+    },
+    Challenge {
+        session_id: SessionId,
+    },
+    Answer {
+        from: SessionId,
+        accept: bool,
+    },
+    /// Cancel my open challenge.
+    Withdraw,
+    Act(BattleAction),
+    /// The winner takes one of the loser's hats.
+    Claim {
+        hat: HatId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BattleAction {
+    /// Index into the fighter's moves (any index when every move is out of PP: Struggle).
+    Move(u8),
+    Forfeit,
+}
+
+/// Server -> client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoopEvent {
+    /// My chicken, after `Hello` and every change (level, hats, record...).
+    Me(Chicken),
+    /// Everyone else with an open coop stream.
+    Players(Vec<CoopPlayer>),
+    Cluck {
+        pubkey: PublicKeyBytes,
+        #[serde(with = "crate::cbor_bytes")]
+        data: Vec<u8>,
+    },
+    /// A hat dropped for a correct Draw & Guess guess.
+    HatFound {
+        hat: HatId,
+    },
+    /// Open challenges involving me (incoming and my outgoing one), replaced on each change.
+    Challenges(Vec<Challenge>),
+    /// Battle snapshot with the events of the turn just resolved.
+    Battle(Box<BattleView>),
+    /// The battle I was in is over and closed.
+    BattleClosed {
+        battle_id: u32,
+    },
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoopPlayer {
+    pub session_id: SessionId,
+    pub nickname: String,
+    pub chicken: Chicken,
+    /// In a battle right now.
+    pub busy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Challenge {
+    pub from: SessionId,
+    pub to: SessionId,
+    pub expires_in_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    #[default]
+    None,
+    Burn,
+    Poison,
+    Paralysis,
+    Sleep,
+    Freeze,
+}
+
+/// Battle stages run from -6 to +6, indexed by `Stat as usize` in `Fighter::stages`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stat {
+    Attack,
+    Defense,
+    SpAttack,
+    SpDefense,
+    Speed,
+    Accuracy,
+    Evasion,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fighter {
+    pub session_id: SessionId,
+    pub nickname: String,
+    /// Snapshot taken when the battle started (look, moves, level).
+    pub chicken: Chicken,
+    pub level: u8,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub status: Status,
+    pub stages: [i8; 7],
+    /// Remaining PP per known move.
+    pub pp: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BattlePhase {
+    /// Pick an action; `chosen` per side.
+    Choose { deadline_ms: u32, chosen: [bool; 2] },
+    /// `winner` picks one of the loser's hats.
+    Claim { winner: u8, deadline_ms: u32 },
+    /// `None` is a draw.
+    Over { winner: Option<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleView {
+    pub battle_id: u32,
+    /// My side (0 or 1).
+    pub you: u8,
+    pub turn: u16,
+    pub fighters: [Fighter; 2],
+    pub phase: BattlePhase,
+    pub log: Vec<BattleEvent>,
+}
+
+/// Effectiveness in quarters: 0 immune, 1 = ¼, 2 = ½, 4 = neutral, 8 = 2×, 16 = 4×.
+pub type Effectiveness = u8;
+
+/// One step of a resolved turn. `side` is the fighter it happens to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BattleEvent {
+    /// `mv` is `mumina_chicken::STRUGGLE` when no PP is left.
+    Used {
+        side: u8,
+        mv: MoveId,
+    },
+    Missed {
+        side: u8,
+    },
+    Failed {
+        side: u8,
+    },
+    /// The target was protected.
+    Protected {
+        side: u8,
+    },
+    Damage {
+        side: u8,
+        amount: u16,
+        effectiveness: Effectiveness,
+        critical: bool,
+    },
+    /// Number of hits of a multi-hit move.
+    Hits {
+        count: u8,
+    },
+    Healed {
+        side: u8,
+        amount: u16,
+    },
+    Recoil {
+        side: u8,
+        amount: u16,
+    },
+    /// `delta` 0 means the stage could not go further.
+    StatChange {
+        side: u8,
+        stat: Stat,
+        delta: i8,
+    },
+    Afflicted {
+        side: u8,
+        status: Status,
+    },
+    /// Residual burn or poison damage.
+    Hurt {
+        side: u8,
+        status: Status,
+        amount: u16,
+    },
+    /// Asleep, frozen or fully paralysed.
+    CantMove {
+        side: u8,
+        status: Status,
+    },
+    Flinched {
+        side: u8,
+    },
+    Woke {
+        side: u8,
+    },
+    Thawed {
+        side: u8,
+    },
+    Fainted {
+        side: u8,
+    },
+    Forfeited {
+        side: u8,
+    },
+    /// A timed-out side had a move picked for it.
+    TimedOut {
+        side: u8,
+    },
+    HatClaimed {
+        side: u8,
+        hat: HatId,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decode_cbor_payload, encode_cbor_frame};
+
+    #[test]
+    fn levels_follow_online_time() {
+        assert_eq!(level_for(0), None);
+        assert_eq!(level_for(HATCH_SECS - 1), None);
+        assert_eq!(level_for(HATCH_SECS), Some(1));
+        assert_eq!(level_for(HATCH_SECS + LEVEL_SECS - 1), Some(1));
+        assert_eq!(level_for(HATCH_SECS + LEVEL_SECS), Some(2));
+        assert_eq!(level_for(u64::MAX), Some(MAX_LEVEL));
+    }
+
+    #[test]
+    fn clucks_round_trip_and_reject_garbage() {
+        let packets = [vec![1u8; 10], vec![2u8; MAX_CLUCK_PACKET_BYTES]];
+        let data = encode_cluck(&packets);
+        let parsed = cluck_packets(&data).unwrap();
+        assert_eq!(parsed, vec![&packets[0][..], &packets[1][..]]);
+        assert_eq!(cluck_packets(&[]), Some(vec![]));
+        assert_eq!(cluck_packets(&[0, 5, 1]), None);
+        assert_eq!(cluck_packets(&[0, 0]), None);
+        assert_eq!(cluck_packets(&[0]), None);
+        let many = vec![vec![7u8; 100]; MAX_CLUCK_PACKETS + 20];
+        let capped = encode_cluck(&many);
+        assert!(capped.len() <= MAX_CLUCK_BYTES);
+        assert!(cluck_packets(&capped).is_some());
+    }
+
+    #[test]
+    fn frames_round_trip() {
+        let chicken = Chicken {
+            name: "Nugget".into(),
+            pattern: vec![0x12; PATTERN_BYTES],
+            moves: vec![0, 1],
+            ..Chicken::default()
+        };
+        let event = CoopEvent::Me(chicken);
+        let frame = encode_cbor_frame(&event).unwrap();
+        assert_eq!(
+            decode_cbor_payload::<CoopEvent>(&frame[4..]).unwrap(),
+            event
+        );
+        let request = CoopRequest::Act(BattleAction::Move(2));
+        let frame = encode_cbor_frame(&request).unwrap();
+        assert_eq!(
+            decode_cbor_payload::<CoopRequest>(&frame[4..]).unwrap(),
+            request
+        );
+    }
+}
