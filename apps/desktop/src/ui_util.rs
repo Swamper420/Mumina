@@ -57,6 +57,20 @@ pub fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec
     }
 }
 
+/// Update a Slint `ModelRc<T>` property in place when it already holds a `VecModel<T>`,
+/// avoiding tearing down and recreating repeated items mid-hover or mid-click.
+pub fn sync_model_prop<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    set: impl FnOnce(ModelRc<T>),
+    rows: Vec<T>,
+) {
+    if let Some(vec) = current.as_any().downcast_ref::<VecModel<T>>() {
+        sync_model(vec, rows);
+    } else {
+        set(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
 /// Build a `ModelRc<SharedString>` from any string iterator.
 #[allow(dead_code)] // Shared utility for Slint string list models.
 pub fn string_model<I, S>(items: I) -> ModelRc<SharedString>
@@ -113,4 +127,40 @@ pub fn open_path_in_os(path: &Path) -> Result<(), String> {
 /// Standard OS app directories for Mumina.
 pub fn app_project_dirs() -> Option<ProjectDirs> {
     ProjectDirs::from("org", "mumina", "Mumina")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_model_prop_preserves_vec_model_identity() {
+        let mut current: ModelRc<i32> = ModelRc::default();
+        let mut set_calls = 0;
+
+        sync_model_prop(
+            current.clone(),
+            |m| {
+                set_calls += 1;
+                current = m;
+            },
+            vec![1, 2, 3],
+        );
+        assert_eq!(set_calls, 1);
+        let initial = current.clone();
+
+        sync_model_prop(
+            current.clone(),
+            |m| {
+                set_calls += 1;
+                current = m;
+            },
+            vec![1, 4],
+        );
+        assert_eq!(set_calls, 1);
+        assert_eq!(current, initial);
+        assert_eq!(current.row_count(), 2);
+        assert_eq!(current.row_data(0), Some(1));
+        assert_eq!(current.row_data(1), Some(4));
+    }
 }

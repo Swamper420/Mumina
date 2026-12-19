@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use mumina_client_core::chicken::{
     Chicken, CoopRequest, ROAM_SCALE, RoamAction, RoamEmote, RoamItemKind, RoamPose, RoamSnapshot,
 };
-use slint::{Color, ComponentHandle, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, ModelRc};
 
 use super::roam_art::RoamArt;
 use super::{ensure, play_session_cluck, send, state};
@@ -222,10 +222,18 @@ pub fn on_view(app: &Rc<App>, snap: &RoamSnapshot) {
             true
         }
     };
-    if needs_update {
+    if needs_update && is_visible(app) {
         render_frame(app, now);
     }
     sync_timer(app);
+}
+
+fn is_visible(app: &App) -> bool {
+    let store = app.store();
+    enabled(app)
+        && store.get_connected()
+        && store.get_page() == 0
+        && !store.get_share_fullscreen()
 }
 
 /// Start or stop the 33 ms interpolation timer based on visibility and non-empty state.
@@ -520,8 +528,12 @@ fn render_frame(app: &Rc<App>, now: Instant) {
     drop(roam_inner);
 
     let st = state(app);
-    st.set_roam_items(ModelRc::new(VecModel::from(items)));
-    st.set_roam_chickens(ModelRc::new(VecModel::from(chickens)));
+    crate::ui_util::sync_model_prop(st.get_roam_items(), |m| st.set_roam_items(m), items);
+    crate::ui_util::sync_model_prop(
+        st.get_roam_chickens(),
+        |m| st.set_roam_chickens(m),
+        chickens,
+    );
 }
 
 fn emote_badge(emote: RoamEmote) -> (&'static str, Color) {

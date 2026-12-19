@@ -100,8 +100,16 @@ pub fn show(app: &Rc<App>, page: i32) {
         leave(app, current);
     }
     app.store().set_page(page);
-    let _ = app.ui.show();
-    crate::window::focus_native(app.ui.window());
+    if !app.store().get_focused() {
+        let _ = app.ui.show();
+        // Defer Win32 focus so `WM_ACTIVATE`/`WM_SETFOCUS` does not re-enter inside a click.
+        let weak = app.ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                crate::window::focus_native(ui.window());
+            }
+        });
+    }
 }
 
 /// Take `page` off the main window if it is shown, and give the chat its keyboard focus back.

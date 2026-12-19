@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "7.8.0"
+version = "7.8.1"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -90,7 +90,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Desktop UI (Slint)
 # Backends are chosen per target by `apps/desktop` (winit on desktop, android-activity on Android).
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "renderer-femtovg", "renderer-software"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 
 # Keep `target/debug` compact and linking fast: workspace crates keep file+line backtraces,

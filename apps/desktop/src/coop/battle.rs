@@ -11,6 +11,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::{art::Art, state, text, view};
 use crate::app::App;
+use crate::ui_util::sync_model_prop;
 use crate::{CoopBattleMove, CoopFighter};
 
 #[derive(Default)]
@@ -82,7 +83,11 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
     st.set_battle_turn(format!("Turn {}", b.turn.max(1)).into());
     let battle_moves = moves(mine);
     st.set_struggle(battle_moves.iter().all(|m| m.pp == 0));
-    st.set_battle_moves(ModelRc::new(VecModel::from(battle_moves)));
+    sync_model_prop(
+        st.get_battle_moves(),
+        |m| st.set_battle_moves(m),
+        battle_moves,
+    );
     show_log(app, &mut l.battle, b.battle_id, &view.battle_log);
 
     let now = Instant::now();
@@ -108,10 +113,8 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
             let winner = usize::from(winner.min(1));
             st.set_claim_mine(winner == you);
             let loser = &b.fighters[1 - winner];
-            st.set_claim_hats(ModelRc::new(VecModel::from(view::hat_rows(
-                &mut l.art,
-                &loser.chicken.hats,
-            ))));
+            let claim_hats = view::hat_rows(&mut l.art, &loser.chicken.hats);
+            sync_model_prop(st.get_claim_hats(), |m| st.set_claim_hats(m), claim_hats);
             st.set_claim_text(
                 format!(
                     "{} is choosing one of your hats…",

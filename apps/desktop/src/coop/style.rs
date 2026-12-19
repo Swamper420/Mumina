@@ -44,6 +44,30 @@ impl Fields {
     }
 }
 
+/// Cached key of the look last rendered into `CoopState` (preview + pattern canvas).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LookKey {
+    color: u32,
+    pattern: Vec<u8>,
+    hat: Option<HatId>,
+    stage: Option<StageKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StageKey {
+    Egg(u8),
+    Chicken(u8),
+}
+
+impl StageKey {
+    fn from_stage(stage: Option<Stage>) -> Option<Self> {
+        stage.map(|s| match s {
+            Stage::Egg { progress } => Self::Egg((progress * 100.0).round() as u8),
+            Stage::Chicken { level } => Self::Chicken(level),
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Draft {
     fields: Fields,
@@ -51,6 +75,8 @@ pub struct Draft {
     base: Option<Fields>,
     /// My chicken's stage (the preview grows with it).
     stage: Option<Stage>,
+    /// Last look rendered into `preview` / `pattern_canvas`, to skip redundant re-renders.
+    rendered: Option<LookKey>,
     /// Owned hats, to drop a worn one that was lost.
     owned: Vec<HatId>,
     /// The cell painted last in the current stroke.
@@ -104,11 +130,11 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
     let c = &l.cluck;
     st.set_recording(c.recording.is_some());
     st.set_has_take(c.take.is_some());
-    look(app, &l.draft);
+    look(app, &mut l.draft);
 }
 
 /// The look-dependent parts: preview, pattern canvas, type text and dirty flag.
-fn look(app: &Rc<App>, d: &Draft) {
+fn look(app: &Rc<App>, d: &mut Draft) {
     let st = state(app);
     let f = &d.fields;
     let element = element_of(f.color);
@@ -116,21 +142,30 @@ fn look(app: &Rc<App>, d: &Draft) {
     st.set_draft_type_text(text::type_text(f.color).into());
     st.set_draft_type_color(text::color(element.color()));
     st.set_draft_dirty(d.dirty());
-    st.set_pattern_canvas(art::canvas(&f.pattern, f.color));
-    st.set_preview(art::sprite(&Look {
+    let key = LookKey {
         color: f.color,
-        pattern: &f.pattern,
+        pattern: f.pattern.clone(),
         hat: f.hat,
-        stage: d.stage.unwrap_or(Stage::Chicken { level: 1 }),
-        facing_left: false,
-    }));
+        stage: StageKey::from_stage(d.stage),
+    };
+    if d.rendered.as_ref() != Some(&key) {
+        st.set_pattern_canvas(art::canvas(&f.pattern, f.color));
+        st.set_preview(art::sprite(&Look {
+            color: f.color,
+            pattern: &f.pattern,
+            hat: f.hat,
+            stage: d.stage.unwrap_or(Stage::Chicken { level: 1 }),
+            facing_left: false,
+        }));
+        d.rendered = Some(key);
+    }
 }
 
 /// Change the draft and refresh what depends on it.
 fn edit(app: &Rc<App>, change: impl FnOnce(&mut Draft) -> bool) {
     let mut l = app.coop.local.borrow_mut();
     if change(&mut l.draft) {
-        look(app, &l.draft);
+        look(app, &mut l.draft);
     }
 }
 

@@ -58,6 +58,8 @@ struct Local {
     /// Bumped whenever the stream is replaced, so stale completions are ignored.
     generation: u64,
     view: Arc<CoopView>,
+    /// Whether `view` has been applied to `CoopState` at least once for this stream.
+    applied_once: bool,
     seen: view::Seen,
     clock: view::Clock,
     art: art::Art,
@@ -98,7 +100,16 @@ pub fn install(app: &Rc<App>) {
             .collect::<Vec<_>>(),
     )));
     st.set_name_max(mumina_client_core::chicken::MAX_CHICKEN_NAME_CHARS as i32);
-    on!(app, on_open, |app| open(&app));
+    on!(app, on_open, |app| {
+        // Defer past the current pointer dispatch (e.g. context menu `clicked`) before tearing
+        // down `RoamLayer` and constructing `CoopView`.
+        let weak = Rc::downgrade(&app);
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(app) = weak.upgrade() {
+                open(&app);
+            }
+        });
+    });
     on!(app, on_back, |app| back(&app));
     on!(app, on_learn, |app, pick, replace| view::learn(
         &app, pick, replace
@@ -236,6 +247,7 @@ fn ensure(app: &Rc<App>, retry: bool) {
         l.coop = None;
         // A new stream starts its news (hat drops, errors) from scratch.
         l.view = Arc::default();
+        l.applied_once = false;
         l.seen = view::Seen::default();
         l.opening = true;
         l.session = Some(session);

@@ -10,11 +10,12 @@ use mumina_client_core::chicken::{
     features, hat_info, hat_name, move_info, nature, stats,
 };
 use mumina_client_core::controller::coop::NO_COOP;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::SharedString;
 
 use super::{art::Art, state, text, toast};
 use crate::app::App;
 use crate::pages;
+use crate::ui_util::sync_model_prop;
 use crate::{CoopChallengeRow, CoopHat, CoopMove, CoopPlayerRow, CoopStat};
 
 /// News already shown, so each toast appears once.
@@ -63,8 +64,8 @@ pub fn left(at: Instant, total: Duration, now: Instant) -> (SharedString, f32, b
     )
 }
 
-fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(rows))
+fn sync_models_reset(st: &crate::CoopState<'_>) {
+    st.set_challenge_count(0);
 }
 
 pub fn move_row(id: MoveId) -> CoopMove {
@@ -108,6 +109,7 @@ pub fn apply(app: &Rc<App>) {
         let opening = app.coop.local.borrow().opening;
         st.set_ready(false);
         st.set_battle_phase(-1);
+        sync_models_reset(&st);
         st.set_status_text(
             if opening {
                 "Connecting to the coop…"
@@ -125,56 +127,76 @@ pub fn apply(app: &Rc<App>) {
     let page_shown = app.store().get_page() == pages::COOP;
     let mut news: Vec<(String, i32)> = Vec::new();
     let mut notices: Vec<String> = Vec::new();
-    {
+    let coop_changed = {
         let mut guard = app.coop.local.borrow_mut();
         let l = &mut *guard;
+        let changed = !l.applied_once
+            || l.view.me != view.me
+            || l.view.players != view.players
+            || l.view.challenges != view.challenges
+            || l.view.battle != view.battle
+            || l.view.battle_log != view.battle_log
+            || l.view.found_hats != view.found_hats
+            || l.view.error != view.error
+            || l.view.closed != view.closed;
         l.view = Arc::clone(&view);
-        if let Some(e) = &view.error
-            && l.seen.error.as_ref() != Some(e)
-        {
-            l.seen.error = Some(e.clone());
-            // A refused move pick shows the moves again.
-            l.battle.chosen = None;
-            if !view.closed {
-                news.push((e.clone(), 2));
-            }
-        }
-        let ready = view.me.is_some() && !view.closed;
-        st.set_ready(ready);
-        if view.closed {
-            st.set_status_text(
-                match view.error.as_deref() {
-                    Some(NO_COOP) => NO_COOP.to_string(),
-                    Some(e) => format!("The coop closed: {e} Open the page again to reconnect."),
-                    None => "The coop closed. Open the page again to reconnect.".into(),
+        l.applied_once = true;
+        if !changed {
+            false
+        } else {
+            if let Some(e) = &view.error
+                && l.seen.error.as_ref() != Some(e)
+            {
+                l.seen.error = Some(e.clone());
+                // A refused move pick shows the moves again.
+                l.battle.chosen = None;
+                if !view.closed {
+                    news.push((e.clone(), 2));
                 }
-                .into(),
-            );
-        } else if view.me.is_none() {
-            st.set_status_text("Waiting for your chicken…".into());
+            }
+            let ready = view.me.is_some() && !view.closed;
+            st.set_ready(ready);
+            if !ready {
+                st.set_challenge_count(0);
+            }
+            if view.closed {
+                st.set_status_text(
+                    match view.error.as_deref() {
+                        Some(NO_COOP) => NO_COOP.to_string(),
+                        Some(e) => format!("The coop closed: {e} Open the page again to reconnect."),
+                        None => "The coop closed. Open the page again to reconnect.".into(),
+                    }
+                    .into(),
+                );
+            } else if view.me.is_none() {
+                st.set_status_text("Waiting for your chicken…".into());
+            }
+            if let Some(me) = &view.me {
+                show_me(app, l, me, &mut news);
+                super::style::sync(l, me);
+                super::style::show(app, l);
+            }
+            let found = view.found_hats.len();
+            let seen = *l.seen.hats.get_or_insert(found);
+            for &hat in view.found_hats.iter().skip(seen) {
+                st.set_toast_icon(l.art.hat(hat));
+                news.push((format!("You found a {}!", hat_name(hat)), 1));
+            }
+            l.seen.hats = Some(found);
+            show_yard(app, l, me_session, page_shown, &mut notices);
+            super::battle::show(app, l);
+            true
         }
-        if let Some(me) = &view.me {
-            show_me(app, l, me, &mut news);
-            super::style::sync(l, me);
-            super::style::show(app, l);
+    };
+    if coop_changed {
+        for (text, kind) in news {
+            toast(app, &text, kind);
         }
-        let found = view.found_hats.len();
-        let seen = *l.seen.hats.get_or_insert(found);
-        for &hat in view.found_hats.iter().skip(seen) {
-            st.set_toast_icon(l.art.hat(hat));
-            news.push((format!("You found a {}!", hat_name(hat)), 1));
+        for text in notices {
+            app.notice(text);
         }
-        l.seen.hats = Some(found);
-        show_yard(app, l, me_session, page_shown, &mut notices);
-        super::battle::show(app, l);
+        countdowns(app);
     }
-    for (text, kind) in news {
-        toast(app, &text, kind);
-    }
-    for text in notices {
-        app.notice(text);
-    }
-    countdowns(app);
     super::roam::on_view(app, &view.roam);
     let pending = app.coop.local.borrow().pending_cluck;
     if let Some(pubkey) = pending
@@ -244,12 +266,18 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
             })
             .collect()
     });
-    st.set_stats(model(stat_rows));
-    st.set_moves(model(me.moves.iter().map(|&id| move_row(id)).collect()));
+    sync_model_prop(st.get_stats(), |m| st.set_stats(m), stat_rows);
+    sync_model_prop(
+        st.get_moves(),
+        |m| st.set_moves(m),
+        me.moves.iter().map(|&id| move_row(id)).collect(),
+    );
     let lv = level.unwrap_or(0);
-    st.set_features(model(
+    sync_model_prop(
+        st.get_features(),
+        |m| st.set_features(m),
         features(lv).map(SharedString::from).collect::<Vec<_>>(),
-    ));
+    );
     st.set_next_feature(
         chicken::FEATURES
             .iter()
@@ -260,7 +288,7 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
             .into(),
     );
     let hats = hat_rows(&mut l.art, &me.hats);
-    st.set_hats(model(hats));
+    sync_model_prop(st.get_hats(), |m| st.set_hats(m), hats);
     // The move offer.
     let offer = chicken::offer(me);
     let offer_level = offer.as_ref().map(|o| o.level);
@@ -271,7 +299,11 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
     st.set_offer_open(offer.is_some());
     if let Some(offer) = offer {
         st.set_offer_title(format!("Level {}! {} can learn one move", offer.level, me.name).into());
-        st.set_offer_moves(model(offer.moves.iter().map(|&id| move_row(id)).collect()));
+        sync_model_prop(
+            st.get_offer_moves(),
+            |m| st.set_offer_moves(m),
+            offer.moves.iter().map(|&id| move_row(id)).collect(),
+        );
         st.set_offer_full(me.moves.len() >= MAX_MOVES);
         st.set_offer_queued(i32::from(level.unwrap_or(0).saturating_sub(offer.level)));
     }
@@ -348,7 +380,7 @@ fn show_yard(
             }
         })
         .collect();
-    st.set_players(model(rows));
+    sync_model_prop(st.get_players(), |m| st.set_players(m), rows);
     // Challenges from people I haven't been told about yet.
     let from: Vec<u16> = view
         .challenges
@@ -426,7 +458,11 @@ pub fn countdowns(app: &Rc<App>) {
                 });
             }
         }
-        st.set_challenges(model(rows));
+        let count = rows.len() as i32;
+        if st.get_challenge_count() != count {
+            st.set_challenge_count(count);
+        }
+        sync_model_prop(st.get_challenges(), |m| st.set_challenges(m), rows);
         match l.clock.battle {
             Some((_, at, total)) if l.view.battle.is_some() => {
                 let (time, fraction, low) = left(at, total, now);

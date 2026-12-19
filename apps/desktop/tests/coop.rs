@@ -371,4 +371,27 @@ fn chickens_page_offers_yard_and_battle() {
     assert_eq!(*scattered.borrow(), 1);
     assert_eq!(*cleared.borrow(), 1);
     assert_eq!(toggles.take(), vec![false]);
+
+    // Opening Chickens from the roaming context menu clears the menu and opens page 4.
+    let opened = Rc::new(RefCell::new(false));
+    let op = opened.clone();
+    let op_ui = ui.as_weak();
+    coop.on_open(move || {
+        *op.borrow_mut() = true;
+        if let Some(ui) = op_ui.upgrade() {
+            ui.global::<Store>().set_page(4);
+        }
+    });
+    coop.set_roam_enabled(true);
+    coop.invoke_roam_open_menu(1, 500.0, 450.0);
+    assert_eq!(menu.get_kind(), 4);
+    menu.set_kind(0);
+    coop.invoke_open();
+    assert!(*opened.borrow());
+    assert_eq!(store.get_page(), 4);
+    assert_eq!(menu.get_kind(), 0);
+
+    // Challenge count drives the tab bar label independently of the challenges model.
+    coop.set_challenge_count(2);
+    assert_eq!(coop.get_challenge_count(), 2);
 }

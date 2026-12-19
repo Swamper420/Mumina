@@ -41,6 +41,11 @@ unicode-segmentation = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 slint = { workspace = true, features = ["backend-winit", "unstable-winit-030"] }
 
+[target.'cfg(not(any(target_os = "android", target_os = "windows")))'.dependencies]
+# accesskit_windows 0.35.3 panics on UiaRaiseAutomationEvent(...).unwrap() / crashes in
+# uiautomationcore.dll during UIA tree updates on text paste and rapid menu/page transitions.
+slint = { workspace = true, features = ["accessibility"] }
+
 # Android: Slint's native-activity backend; JNI for runtime permissions, the system file
 # picker, sharing/opening URLs and the soft keyboard (see src/android/).
 [target.'cfg(target_os = "android")'.dependencies]
