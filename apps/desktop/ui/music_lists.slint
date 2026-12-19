@@ -318,7 +318,8 @@ export component LibraryPane inherits VerticalLayout {
 component PlaylistEntry inherits Rectangle {
     in property <MusicPlaylistRow> data;
     property <bool> selected: MusicState.playlist-id == root.data.id;
-    height: 42px;
+    property <bool> show-actions: Theme.touch ? root.selected : ta.has-hover;
+    height: 44px;
     border-radius: Theme.radius-sm;
     background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
     border-width: root.selected || ta.has-hover ? 1px : 0px;
@@ -343,8 +344,8 @@ component PlaylistEntry inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 8px;
-        spacing: 8px;
+        padding-right: 6px;
+        spacing: 6px;
         Icon {
             source: @image-url("icons/list.svg");
             size: 13px;
@@ -367,12 +368,48 @@ component PlaylistEntry inherits Rectangle {
                 overflow: elide;
             }
         }
+        if root.show-actions: VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 1px;
+                FlatIconButton {
+                    width: 22px;
+                    height: 22px;
+                    icon-size: 11px;
+                    icon: @image-url("icons/play.svg");
+                    tip: "Play this playlist now";
+                    clicked => {
+                        MusicState.playlist-quick-action(root.data.id, 1);
+                    }
+                }
+                FlatIconButton {
+                    width: 22px;
+                    height: 22px;
+                    icon-size: 11px;
+                    icon: @image-url("icons/play-next.svg");
+                    tip: "Play this playlist next";
+                    clicked => {
+                        MusicState.playlist-quick-action(root.data.id, 6);
+                    }
+                }
+                FlatIconButton {
+                    width: 22px;
+                    height: 22px;
+                    icon-size: 11px;
+                    icon: @image-url("icons/queue-add.svg");
+                    tip: "Add this playlist to the end of the queue";
+                    clicked => {
+                        MusicState.playlist-quick-action(root.data.id, 0);
+                    }
+                }
+            }
+        }
     }
 }
 
 export component PlaylistsPane inherits HorizontalLayout {
     Rectangle {
-        width: 216px;
+        width: 244px;
         background: Theme.glass-sidebar;
         Rectangle {
             x: parent.width - 1px;
@@ -387,17 +424,62 @@ export component PlaylistsPane inherits HorizontalLayout {
                 title: "Playlists";
             }
             Rectangle {
+                height: 34px;
+                background: Theme.toolbar;
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border-dark;
+                }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 6px;
+                    spacing: 5px;
+                    Icon {
+                        source: @image-url("icons/search.svg");
+                        size: 12px;
+                        tone: Theme.text-muted;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        AeroLineEdit {
+                            height: 22px;
+                            placeholder: "Filter playlists…";
+                            text <=> MusicState.playlist-query;
+                            edited => {
+                                MusicState.playlist-query-changed();
+                            }
+                        }
+                    }
+                    if MusicState.playlist-query != "": VerticalLayout {
+                        alignment: center;
+                        FlatIconButton {
+                            icon: @image-url("icons/close.svg");
+                            icon-size: 10px;
+                            width: 20px;
+                            height: 20px;
+                            tip: "Clear playlist filter";
+                            clicked => {
+                                MusicState.playlist-query = "";
+                                MusicState.playlist-query-changed();
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
                 vertical-stretch: 1;
-                if MusicState.playlists.length == 0: EmptyText {
-                    icon: @image-url("icons/list.svg");
-                    text: "No playlists yet";
+                if MusicState.filtered-playlists.length == 0: EmptyText {
+                    icon: MusicState.playlist-query != "" ? @image-url("icons/search.svg") : @image-url("icons/list.svg");
+                    text: MusicState.playlist-query != "" ? "No matching playlists" : "No playlists yet";
                 }
                 ScrollView {
                     VerticalLayout {
                         padding: 5px;
                         spacing: 2px;
                         alignment: start;
-                        for p in MusicState.playlists: PlaylistEntry {
+                        for p in MusicState.filtered-playlists: PlaylistEntry {
                             data: p;
                         }
                     }
@@ -417,7 +499,7 @@ export component PlaylistsPane inherits HorizontalLayout {
                     horizontal-stretch: 1;
                     text: "Import artist…";
                     icon: @image-url("icons/search.svg");
-                    tip: "Find an artist's YouTube channel and import their releases as playlists";
+                    tip: "Find an artist's YouTube channel and import their albums (> 4 songs) as playlists";
                     clicked => {
                         MusicState.artist-open-dialog();
                     }
@@ -469,16 +551,25 @@ export component PlaylistsPane inherits HorizontalLayout {
                             text: "Play";
                             icon: @image-url("icons/play.svg");
                             primary: true;
-                            enabled: MusicState.playlist-items.length > 0;
+                            enabled: MusicState.playlist-total-items > 0;
                             tip: "Play the whole playlist now";
                             clicked => {
                                 MusicState.playlist-action(1);
                             }
                         }
                         AeroButton {
+                            text: "Play next";
+                            icon: @image-url("icons/play-next.svg");
+                            enabled: MusicState.playlist-total-items > 0;
+                            tip: "Insert every song right after the current song";
+                            clicked => {
+                                MusicState.playlist-action(6);
+                            }
+                        }
+                        AeroButton {
                             text: "Queue all";
                             icon: @image-url("icons/queue-add.svg");
-                            enabled: MusicState.playlist-items.length > 0;
+                            enabled: MusicState.playlist-total-items > 0;
                             tip: "Add every song to the end of the queue";
                             clicked => {
                                 MusicState.playlist-action(0);
@@ -503,6 +594,55 @@ export component PlaylistsPane inherits HorizontalLayout {
                 }
             }
         }
+        if MusicState.playlist-id >= 0: Rectangle {
+            height: 34px;
+            background: Theme.toolbar;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border-dark;
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                Icon {
+                    source: @image-url("icons/search.svg");
+                    size: 12px;
+                    tone: Theme.text-muted;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    AeroLineEdit {
+                        height: 22px;
+                        placeholder: "Filter songs in this playlist by title or artist…";
+                        text <=> MusicState.playlist-item-query;
+                        edited => {
+                            MusicState.playlist-item-query-changed();
+                        }
+                    }
+                }
+                if MusicState.playlist-item-query != "": Muted {
+                    text: MusicState.playlist-items.length + " of " + MusicState.playlist-total-items;
+                    vertical-alignment: center;
+                }
+                if MusicState.playlist-item-query != "": VerticalLayout {
+                    alignment: center;
+                    FlatIconButton {
+                        icon: @image-url("icons/close.svg");
+                        icon-size: 10px;
+                        width: 20px;
+                        height: 20px;
+                        tip: "Clear song filter";
+                        clicked => {
+                            MusicState.playlist-item-query = "";
+                            MusicState.playlist-item-query-changed();
+                        }
+                    }
+                }
+            }
+        }
         Rectangle {
             vertical-stretch: 1;
             if MusicState.playlist-id < 0: EmptyText {
@@ -511,9 +651,9 @@ export component PlaylistsPane inherits HorizontalLayout {
                 hint: "Select one on the left or create a new playlist. Add songs from the queue, history or saved songs.";
             }
             if MusicState.playlist-id >= 0 && MusicState.playlist-items.length == 0: EmptyText {
-                icon: @image-url("icons/music.svg");
-                text: MusicState.list-loading ? "Loading playlist…" : "This playlist is empty";
-                hint: MusicState.list-loading ? "" : "Use the playlist button on any song to add it here.";
+                icon: MusicState.playlist-item-query != "" ? @image-url("icons/search.svg") : @image-url("icons/music.svg");
+                text: MusicState.list-loading ? "Loading playlist…" : MusicState.playlist-item-query != "" ? "No matching songs in this playlist" : "This playlist is empty";
+                hint: MusicState.list-loading ? "" : MusicState.playlist-item-query != "" ? "Try a different search or clear the filter." : "Use the playlist button on any song to add it here.";
             }
             ListView {
                 for row[i] in MusicState.playlist-items: SongRow {

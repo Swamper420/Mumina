@@ -3,7 +3,7 @@
 // (one per release, or combined into a single playlist).
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollView } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, FlatIconButton, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollView } from "widgets.slint";
 import { MusicState } from "music_state.slint";
 import { CoverArt } from "music_bar.slint";
 
@@ -161,7 +161,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         }
                     }
                     Muted {
-                        text: MusicState.artist-loading ? "Loading releases…" : MusicState.artist-releases.length == 0 ? "No releases" : MusicState.artist-selected-count + " of " + MusicState.artist-releases.length + " selected";
+                        text: MusicState.artist-loading ? "Loading albums…" : MusicState.artist-releases.length == 0 && MusicState.artist-release-query == "" ? "No albums (> 4 songs)" : MusicState.artist-selected-count + " selected" + (MusicState.artist-hidden-count > 0 ? " · " + MusicState.artist-hidden-count + " singles/EPs hidden" : "");
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
@@ -180,20 +180,50 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     }
                 }
 
+                if !MusicState.artist-loading && (MusicState.artist-releases.length > 0 || MusicState.artist-release-query != ""): HorizontalLayout {
+                    spacing: 6px;
+                    Icon {
+                        source: @image-url("icons/search.svg");
+                        size: 12px;
+                        tone: Theme.text-muted;
+                    }
+                    AeroLineEdit {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        placeholder: "Filter albums (only releases with more than 4 songs)…";
+                        text <=> MusicState.artist-release-query;
+                        enabled: !MusicState.artist-importing;
+                        edited => {
+                            MusicState.artist-release-filter-changed();
+                        }
+                    }
+                    if MusicState.artist-release-query != "": FlatIconButton {
+                        icon: @image-url("icons/close.svg");
+                        icon-size: 10px;
+                        width: 22px;
+                        height: 22px;
+                        tip: "Clear album filter";
+                        clicked => {
+                            MusicState.artist-release-query = "";
+                            MusicState.artist-release-filter-changed();
+                        }
+                    }
+                }
+
                 Rectangle {
                     vertical-stretch: 1;
                     background: Theme.input;
                     border-width: 1px;
                     border-color: Theme.border-inset;
                     if MusicState.artist-loading: Muted {
-                        text: "Loading releases from " + MusicState.artist-channel-name + "…";
+                        text: "Loading albums from " + MusicState.artist-channel-name + "…";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                     if !MusicState.artist-loading && MusicState.artist-releases.length == 0: Muted {
                         x: 20px;
                         width: parent.width - 40px;
-                        text: "No releases or album playlists found on this channel.";
+                        text: MusicState.artist-release-query != "" ? "No matching albums." : MusicState.artist-hidden-count > 0 ? "No albums with more than 4 songs found on this channel (" + MusicState.artist-hidden-count + " singles/EPs with ≤ 4 songs were filtered out)." : "No albums found on this channel.";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;

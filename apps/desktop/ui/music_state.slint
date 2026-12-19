@@ -117,6 +117,10 @@ export global MusicState {
     in property <[string]> sort-options;
     in-out property <int> library-sort;
     in property <[MusicPlaylistRow]> playlists;
+    in property <[MusicPlaylistRow]> filtered-playlists;
+    in-out property <string> playlist-query;
+    in-out property <string> playlist-item-query;
+    in property <int> playlist-total-items;
     in-out property <int> playlist-id: -1;
     in property <[MusicRow]> playlist-items;
     in property <string> playlist-title;
@@ -164,6 +168,8 @@ export global MusicState {
     in property <[MusicChannelRow]> artist-channels;
     in property <string> artist-channel-name;
     in property <[MusicReleaseRow]> artist-releases;
+    in property <int> artist-hidden-count;
+    in-out property <string> artist-release-query;
     in property <int> artist-selected-count;
     in-out property <bool> artist-combine;
     in-out property <string> artist-combine-name;
@@ -209,8 +215,12 @@ export global MusicState {
     callback load-more();
     callback library-changed();
     callback select-playlist(int);
-    // 0 add all to queue, 1 play all now, 2 rename, 3 delete, 4 new playlist, 5 save queue.
+    callback playlist-query-changed();
+    callback playlist-item-query-changed();
+    // 0 add all to queue, 1 play all now, 2 rename, 3 delete, 4 new playlist, 5 save queue, 6 play all next.
     callback playlist-action(int);
+    // Quick action on a sidebar playlist row: (playlist_id, action: 0 queue end, 1 play now, 6 play next).
+    callback playlist-quick-action(int, int);
     callback prompt-accept();
     callback confirm-accept();
     callback pick-playlist(int);
@@ -221,6 +231,7 @@ export global MusicState {
     callback artist-back();
     callback artist-toggle-release(int);
     callback artist-select-all(bool);
+    callback artist-release-filter-changed();
     callback artist-import();
     callback artist-cancel-import();
     callback refresh();

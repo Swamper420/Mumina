@@ -55,7 +55,7 @@ graphify god-nodes
 crates/
   mumina-protocol/      Pure wire types, datagram/stream codecs, protocol version. ZERO I/O, ZERO tokio.
   mumina-racing/        Pure racing simulation and circuit geometry for client-core and server. ZERO I/O, ZERO tokio.
-  mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites. ZERO I/O, ZERO tokio.
+  mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, roaming simulation. ZERO I/O, ZERO tokio.
   mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD, Argon2id. ZERO net/tokio.
   mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/GUI.
   mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback. ZERO net/tokio/GUI.
@@ -186,7 +186,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v7.6.0` (`PROTOCOL_VERSION = 7`).
+- **Current release:** `v7.7.0` (`PROTOCOL_VERSION = 7`).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

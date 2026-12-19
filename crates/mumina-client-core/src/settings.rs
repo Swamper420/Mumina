@@ -155,6 +155,8 @@ pub struct ClientSettings {
     pub desktop_notifications: bool,
     pub sound_cues: bool,
     pub classic_sounds: bool,
+    /// Show channel-synced roaming chickens in the desktop main window.
+    pub roaming_chickens: bool,
     /// Watch party playback volume (0-100%), remembered from the party panel's slider.
     pub watch_party_volume_pct: u8,
     pub bookmarks: Vec<ServerBookmark>,
@@ -259,6 +261,7 @@ impl Default for ClientSettings {
             desktop_notifications: true,
             sound_cues: true,
             classic_sounds: false,
+            roaming_chickens: true,
             watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
             bookmarks: vec![ServerBookmark {
                 id: "local-dev".to_string(),

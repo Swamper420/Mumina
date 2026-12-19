@@ -186,6 +186,7 @@ impl MusicWin {
                         l.playlists = lists;
                         l.loaded[2] = true;
                     }
+                    ui.apply_playlist_filter();
                     ui.finish_add_after_create(app);
                     // Keep the open playlist if it still exists, else open the first.
                     let selected = i64::from(ui.state().get_playlist_id());
@@ -201,6 +202,7 @@ impl MusicWin {
                         Some(id) => ui.select_playlist(app, id),
                         None => {
                             ui.state().set_playlist_id(-1);
+                            ui.state().set_playlist_total_items(0);
                             ui.items.set_vec(Vec::new());
                         }
                     }
@@ -224,6 +226,8 @@ impl MusicWin {
         }
         if previous != id {
             self.items.set_vec(Vec::new());
+            ms.set_playlist_item_query("".into());
+            ms.set_playlist_total_items(0);
         }
         let generation = self.next_gen(GEN_ITEMS);
         let w = Rc::downgrade(self);
@@ -240,14 +244,54 @@ impl MusicWin {
                 }
                 match res {
                     Ok(BotPanelResponse::Music(MusicResponse::PlaylistItems { items, .. })) => {
-                        let rows = ui.prepare(app, LIST_ITEMS, rows::playlist_item_rows(&items));
-                        sync(&ui.items, rows);
                         ui.local.borrow_mut().items = items;
+                        ui.apply_playlist_items_filter(app);
                     }
                     Ok(_) => ui.show_error("The bot gave an unexpected answer."),
                     Err(e) => ui.show_error(&e),
                 }
             },
         );
+    }
+
+    pub(super) fn apply_playlist_filter(&self) {
+        let query = self.state().get_playlist_query().trim().to_lowercase();
+        let l = self.local.borrow();
+        let matched: Vec<_> = l
+            .playlists
+            .iter()
+            .filter(|p| query.is_empty() || p.name.to_lowercase().contains(&query))
+            .cloned()
+            .collect();
+        drop(l);
+        sync(&self.filtered_playlists, rows::playlist_rows(&matched));
+    }
+
+    pub(super) fn apply_playlist_items_filter(&self, app: &Rc<App>) {
+        let query = self.state().get_playlist_item_query().trim().to_lowercase();
+        let l = self.local.borrow();
+        let total = i32::try_from(l.items.len()).unwrap_or(i32::MAX);
+        let matched: Vec<_> = l
+            .items
+            .iter()
+            .filter(|item| {
+                if query.is_empty() {
+                    return true;
+                }
+                let t = &item.track;
+                t.title.to_lowercase().contains(&query)
+                    || t.artist
+                        .as_deref()
+                        .is_some_and(|a| a.to_lowercase().contains(&query))
+                    || t.url
+                        .as_deref()
+                        .is_some_and(|u| u.to_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect();
+        drop(l);
+        self.state().set_playlist_total_items(total);
+        let rows = self.prepare(app, LIST_ITEMS, rows::playlist_item_rows(&matched));
+        sync(&self.items, rows);
     }
 }

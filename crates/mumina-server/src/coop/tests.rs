@@ -57,7 +57,7 @@ impl Rig {
     /// Connect a session and open its stream; returns the stream token and events.
     async fn join(&self, id: SessionId, pk: PublicKeyBytes) -> (u64, mpsc::Receiver<CoopEvent>) {
         let mut hub = self.hub().await;
-        hub.connect(id, pk, format!("P{id}"), self.t0).await;
+        hub.connect(id, pk, format!("P{id}"), None, self.t0).await;
         let (link, rx) = link();
         let token = hub.open(id, pk, link, self.t0).await.unwrap();
         (token, rx)
@@ -178,7 +178,10 @@ async fn online_time_hatches_levels_and_counts_identities_once() {
     assert_eq!(me(&first).unwrap().name, "Chick");
     assert_eq!(me(&first).unwrap().level(), None);
     // A second session of the same identity is not credited twice.
-    rig.hub().await.connect(5, A, "Ann".into(), rig.t0).await;
+    rig.hub()
+        .await
+        .connect(5, A, "Ann".into(), None, rig.t0)
+        .await;
     let (_, mut rc) = rig.join(3, C).await;
     drain(&mut ra);
 
@@ -554,5 +557,83 @@ async fn challenges_turns_and_claims_time_out() {
     assert!(closed(&got));
     assert_eq!(rig.stored(A).await.hats, vec![6]);
     assert!(rig.stored(B).await.hats.is_empty());
+    rig.done().await;
+}
+
+#[tokio::test]
+async fn roaming_rooms_sync_per_channel_and_follow_channel_moves() {
+    let rig = Rig::new("roaming", &[]).await;
+    let (a, mut ra) = rig.join(1, A).await;
+    let (b, mut rb) = rig.join(2, B).await;
+    let (c, mut rc) = rig.join(3, C).await;
+
+    // Move A and B into channel 10; leave C in channel 20.
+    rig.hub().await.set_channel(1, Some(10));
+    rig.hub().await.set_channel(2, Some(10));
+    rig.hub().await.set_channel(3, Some(20));
+
+    rig.send(1, a, CoopRequest::SetRoaming { enabled: true }, rig.t0)
+        .await;
+    rig.send(2, b, CoopRequest::SetRoaming { enabled: true }, rig.t0)
+        .await;
+    rig.send(3, c, CoopRequest::SetRoaming { enabled: true }, rig.t0)
+        .await;
+    drain(&mut ra);
+    drain(&mut rb);
+    drain(&mut rc);
+
+    // A places seeds in channel 10.
+    rig.send(
+        1,
+        a,
+        CoopRequest::RoamAct(mumina_protocol::coop::RoamAction::Place {
+            kind: mumina_protocol::coop::RoamItemKind::Seeds,
+            x: 5000,
+            y: 7000,
+        }),
+        rig.at(0.3),
+    )
+    .await;
+
+    let last_roam = |events: Vec<CoopEvent>| {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                CoopEvent::Roam(s) => Some(s),
+                _ => None,
+            })
+            .next_back()
+    };
+
+    let sa = last_roam(drain(&mut ra)).expect("A should get roam snapshot");
+    let sb = last_roam(drain(&mut rb)).expect("B should get roam snapshot");
+    assert_eq!(
+        sa, sb,
+        "A and B in channel 10 should see identical snapshots"
+    );
+    assert_eq!(sa.chickens.len(), 2);
+    assert_eq!(sa.items.len(), 1);
+    assert!(
+        last_roam(drain(&mut rc)).is_none(),
+        "C in channel 20 must not receive ch 10 event"
+    );
+
+    // Step rooms: C sees only its own chicken and no seeds.
+    rig.hub().await.step_rooms();
+    let sc = last_roam(drain(&mut rc)).expect("C should get its own room snapshot");
+    assert_eq!(sc.chickens.len(), 1);
+    assert_eq!(sc.chickens[0].session_id, 3);
+    assert!(sc.items.is_empty());
+
+    // Move B from channel 10 to channel 20.
+    drain(&mut ra);
+    drain(&mut rb);
+    drain(&mut rc);
+    rig.hub().await.set_channel(2, Some(20));
+    let sa2 = last_roam(drain(&mut ra)).expect("A updated after B left");
+    let sc2 = last_roam(drain(&mut rc)).expect("C updated after B arrived");
+    assert_eq!(sa2.chickens.len(), 1);
+    assert_eq!(sa2.chickens[0].session_id, 1);
+    assert_eq!(sc2.chickens.len(), 2);
     rig.done().await;
 }

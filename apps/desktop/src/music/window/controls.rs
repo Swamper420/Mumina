@@ -115,18 +115,7 @@ impl MusicWin {
         let ms = self.state();
         let id = i64::from(ms.get_playlist_id());
         match action {
-            0 | 1 if id >= 0 => self.act(
-                app,
-                MusicRequest::Enqueue {
-                    source: MusicSource::Playlist { playlist_id: id },
-                    placement: if action == 1 {
-                        MusicPlacement::Now
-                    } else {
-                        MusicPlacement::End
-                    },
-                },
-                |_, _| {},
-            ),
+            0 | 1 | 6 if id >= 0 => self.playlist_quick_action(app, id as i32, action),
             2 if id >= 0 => {
                 ms.set_prompt_text(ms.get_playlist_title());
                 ms.set_prompt_kind(3);
@@ -148,6 +137,33 @@ impl MusicWin {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn playlist_quick_action(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        playlist_id: i32,
+        action: i32,
+    ) {
+        let placement = match action {
+            1 => MusicPlacement::Now,
+            6 => MusicPlacement::Next,
+            0 => MusicPlacement::End,
+            _ => return,
+        };
+        if playlist_id < 0 {
+            return;
+        }
+        self.act(
+            app,
+            MusicRequest::Enqueue {
+                source: MusicSource::Playlist {
+                    playlist_id: i64::from(playlist_id),
+                },
+                placement,
+            },
+            |_, _| {},
+        );
     }
 
     pub(super) fn prompt_accept(self: &Rc<Self>, app: &Rc<App>) {

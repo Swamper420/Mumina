@@ -16,6 +16,12 @@ use crate::{MusicChannelRow, MusicReleaseRow};
 
 /// Max YouTube channels to show in the artist picker.
 const ARTIST_CHANNEL_LIMIT: u8 = 8;
+/// Only import full albums (strictly more than 4 songs).
+const MIN_ALBUM_TRACKS: u32 = 5;
+
+fn is_album_release(r: &MusicRelease) -> bool {
+    r.track_count.is_some_and(|n| n >= MIN_ALBUM_TRACKS)
+}
 
 #[derive(Default)]
 pub(super) struct ArtistImportState {
@@ -53,6 +59,8 @@ impl MusicWin {
         ms.set_artist_searched(false);
         ms.set_artist_error("".into());
         ms.set_artist_channel_name("".into());
+        ms.set_artist_hidden_count(0);
+        ms.set_artist_release_query("".into());
         ms.set_artist_selected_count(0);
         ms.set_artist_combine(false);
         ms.set_artist_combine_name("".into());
@@ -181,6 +189,8 @@ impl MusicWin {
         ms.set_artist_step(1);
         ms.set_artist_error("".into());
         ms.set_artist_loading(true);
+        ms.set_artist_hidden_count(0);
+        ms.set_artist_release_query("".into());
         ms.set_artist_selected_count(0);
         ms.set_artist_channel_name(known_name.as_deref().unwrap_or("channel").into());
         let w = Rc::downgrade(self);
@@ -199,35 +209,17 @@ impl MusicWin {
                 match res {
                     Ok(BotPanelResponse::Music(MusicResponse::ChannelReleases {
                         channel_name,
-                        releases,
+                        mut releases,
                     })) => {
                         let display_name = if !channel_name.is_empty() {
                             channel_name
                         } else {
                             known_name.unwrap_or_else(|| "Artist".to_string())
                         };
-                        let rows: Vec<MusicReleaseRow> = releases
-                            .iter()
-                            .enumerate()
-                            .map(|(i, r)| {
-                                let thumb = if r.has_thumbnail {
-                                    let id = super::super::thumb_id(bot, super::ROW_PX, &r.url);
-                                    app.music.local.borrow().thumbs.get(&id)
-                                } else {
-                                    None
-                                };
-                                MusicReleaseRow {
-                                    index: i32::try_from(i).unwrap_or(i32::MAX),
-                                    title: r.title.clone().into(),
-                                    detail: format_track_count(r.track_count).into(),
-                                    url: r.url.clone().into(),
-                                    has_thumb: thumb.is_some(),
-                                    thumb: thumb.unwrap_or_default(),
-                                    art: r.has_thumbnail,
-                                    checked: true,
-                                }
-                            })
-                            .collect();
+                        let total_before = releases.len();
+                        releases.retain(is_album_release);
+                        let hidden_count =
+                            i32::try_from(total_before - releases.len()).unwrap_or(i32::MAX);
                         let count = i32::try_from(releases.len()).unwrap_or(i32::MAX);
                         {
                             let mut l = ui.local.borrow_mut();
@@ -235,13 +227,14 @@ impl MusicWin {
                             l.artist.checked = vec![true; releases.len()];
                             l.artist.releases = releases;
                         }
-                        sync(&ui.artist_releases, rows);
                         let ms = ui.state();
                         ms.set_artist_channel_name(display_name.clone().into());
                         ms.set_artist_combine_name(
                             clip_chars(&display_name, MAX_PLAYLIST_NAME).into(),
                         );
+                        ms.set_artist_hidden_count(hidden_count);
                         ms.set_artist_selected_count(count);
+                        ui.artist_apply_release_filter(app);
                     }
                     Ok(BotPanelResponse::Failed { message }) => {
                         ui.state().set_artist_error(message.into());
@@ -254,6 +247,46 @@ impl MusicWin {
                 }
             },
         );
+    }
+
+    pub(super) fn artist_apply_release_filter(&self, app: &Rc<App>) {
+        let Some(bot) = self.bot() else {
+            return;
+        };
+        let query = self
+            .state()
+            .get_artist_release_query()
+            .trim()
+            .to_lowercase();
+        let rows: Vec<MusicReleaseRow> = {
+            let l = self.local.borrow();
+            let thumbs = app.music.local.borrow();
+            l.artist
+                .releases
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| query.is_empty() || r.title.to_lowercase().contains(&query))
+                .map(|(i, r)| {
+                    let thumb = if r.has_thumbnail {
+                        let id = super::super::thumb_id(bot, super::ROW_PX, &r.url);
+                        thumbs.thumbs.get(&id)
+                    } else {
+                        None
+                    };
+                    MusicReleaseRow {
+                        index: i32::try_from(i).unwrap_or(i32::MAX),
+                        title: r.title.clone().into(),
+                        detail: format_track_count(r.track_count).into(),
+                        url: r.url.clone().into(),
+                        has_thumb: thumb.is_some(),
+                        thumb: thumb.unwrap_or_default(),
+                        art: r.has_thumbnail,
+                        checked: l.artist.checked.get(i).copied().unwrap_or(false),
+                    }
+                })
+                .collect()
+        };
+        sync(&self.artist_releases, rows);
     }
 
     pub(super) fn artist_toggle_release(&self, index: i32) {
@@ -273,9 +306,14 @@ impl MusicWin {
             let count = l.artist.checked.iter().filter(|c| **c).count();
             (new_val, count)
         };
-        if let Some(mut row) = self.artist_releases.row_data(idx) {
-            row.checked = new_val;
-            self.artist_releases.set_row_data(idx, row);
+        for row_i in 0..self.artist_releases.row_count() {
+            if let Some(mut row) = self.artist_releases.row_data(row_i)
+                && row.index == index
+            {
+                row.checked = new_val;
+                self.artist_releases.set_row_data(row_i, row);
+                break;
+            }
         }
         self.state()
             .set_artist_selected_count(i32::try_from(count).unwrap_or(i32::MAX));
@@ -285,10 +323,18 @@ impl MusicWin {
         if self.state().get_artist_importing() {
             return;
         }
+        let visible_indices: Vec<usize> = (0..self.artist_releases.row_count())
+            .filter_map(|i| self.artist_releases.row_data(i))
+            .filter_map(|r| usize::try_from(r.index).ok())
+            .collect();
         let count = {
             let mut l = self.local.borrow_mut();
-            l.artist.checked.fill(checked);
-            if checked { l.artist.checked.len() } else { 0 }
+            for idx in visible_indices {
+                if let Some(slot) = l.artist.checked.get_mut(idx) {
+                    *slot = checked;
+                }
+            }
+            l.artist.checked.iter().filter(|c| **c).count()
         };
         for i in 0..self.artist_releases.row_count() {
             if let Some(mut row) = self.artist_releases.row_data(i) {
@@ -596,5 +642,21 @@ mod tests {
             release_playlist_name("Daft Punk", "Daft Punk - Alive 2007"),
             "Daft Punk - Alive 2007"
         );
+    }
+
+    #[test]
+    fn filters_artist_releases_to_albums_over_four_songs() {
+        let rel = |track_count| MusicRelease {
+            title: "Test".into(),
+            url: "https://example.com".into(),
+            track_count,
+            has_thumbnail: false,
+        };
+        assert!(!is_album_release(&rel(None)));
+        assert!(!is_album_release(&rel(Some(0))));
+        assert!(!is_album_release(&rel(Some(1))));
+        assert!(!is_album_release(&rel(Some(4))));
+        assert!(is_album_release(&rel(Some(5))));
+        assert!(is_album_release(&rel(Some(14))));
     }
 }

@@ -142,6 +142,7 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         desktop_notifications: s.desktop_notifications,
         sound_cues: s.sound_cues,
         classic_sounds: s.classic_sounds,
+        roaming_chickens: s.roaming_chickens,
         sample_rate: i32::from(s.preferred_sample_rate_hz == 44_100),
         audio_buffer_ms: f32::from(s.audio_buffer_ms),
         wasapi_exclusive: s.wasapi_exclusive_mode,
@@ -239,6 +240,7 @@ pub fn from_data(
     s.desktop_notifications = d.desktop_notifications;
     s.sound_cues = d.sound_cues;
     s.classic_sounds = d.classic_sounds;
+    s.roaming_chickens = d.roaming_chickens;
     s.preferred_sample_rate_hz = if d.sample_rate == 1 { 44_100 } else { 48_000 };
     s.audio_buffer_ms = clamp_u16(d.audio_buffer_ms);
     s.wasapi_exclusive_mode = d.wasapi_exclusive;
@@ -359,6 +361,7 @@ pub fn apply_edits(
         desktop_notifications,
         sound_cues,
         classic_sounds,
+        roaming_chickens,
         preferred_sample_rate_hz,
         audio_buffer_ms,
         wasapi_exclusive_mode,

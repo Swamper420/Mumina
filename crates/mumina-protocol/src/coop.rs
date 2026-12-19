@@ -30,6 +30,76 @@ pub const TURN_SECS: u32 = 45;
 pub const CLAIM_SECS: u32 = 60;
 /// A battle still running after this many turns is a draw.
 pub const MAX_TURNS: u16 = 200;
+/// Normalized roaming playfield dimensions (`0..=ROAM_SCALE`, left/top = 0, right/bottom = max).
+pub const ROAM_SCALE: u16 = 10_000;
+/// Maximum number of active placed items in a channel's roaming world.
+pub const MAX_ROAM_ITEMS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoamItemKind {
+    Seeds,
+    Treat,
+    Water,
+    Toy,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoamPose {
+    #[default]
+    Idle,
+    Walk,
+    Run,
+    Peck,
+    Hop,
+    Sleep,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoamEmote {
+    #[default]
+    None,
+    Heart,
+    Exclaim,
+    Question,
+    Music,
+    Zzz,
+    Crumb,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoamChicken {
+    pub session_id: SessionId,
+    pub x: u16,
+    pub y: u16,
+    pub facing_left: bool,
+    pub pose: RoamPose,
+    pub emote: RoamEmote,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoamItem {
+    pub id: u32,
+    pub kind: RoamItemKind,
+    pub x: u16,
+    pub y: u16,
+    pub charges: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoamSnapshot {
+    pub tick: u32,
+    pub chickens: Vec<RoamChicken>,
+    pub items: Vec<RoamItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoamAction {
+    Place { kind: RoamItemKind, x: u16, y: u16 },
+    Call { x: u16, y: u16 },
+    Scatter { x: u16, y: u16 },
+    Pet { target: SessionId },
+    ClearItems,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chicken {
@@ -146,6 +216,16 @@ pub enum CoopRequest {
     Claim {
         hat: HatId,
     },
+    /// Enable or disable receiving and participating in channel-synced desktop roaming.
+    SetRoaming {
+        enabled: bool,
+    },
+    /// Report the user's cursor position in the roaming playfield (`None` when outside window).
+    RoamCursor {
+        pos: Option<(u16, u16)>,
+    },
+    /// Trigger a roaming yard action in the user's current channel.
+    RoamAct(RoamAction),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +260,8 @@ pub enum CoopEvent {
         battle_id: u32,
     },
     Error(String),
+    /// Channel-synced roaming state snapshot.
+    Roam(RoamSnapshot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +474,58 @@ mod tests {
         assert_eq!(
             decode_cbor_payload::<CoopRequest>(&frame[4..]).unwrap(),
             request
+        );
+    }
+
+    #[test]
+    fn roam_frames_round_trip() {
+        let requests = [
+            CoopRequest::SetRoaming { enabled: true },
+            CoopRequest::RoamCursor {
+                pos: Some((1234, 5678)),
+            },
+            CoopRequest::RoamCursor { pos: None },
+            CoopRequest::RoamAct(RoamAction::Place {
+                kind: RoamItemKind::Seeds,
+                x: 5000,
+                y: 7000,
+            }),
+            CoopRequest::RoamAct(RoamAction::Call { x: 2000, y: 3000 }),
+            CoopRequest::RoamAct(RoamAction::Scatter { x: 8000, y: 9000 }),
+            CoopRequest::RoamAct(RoamAction::Pet { target: 7 }),
+            CoopRequest::RoamAct(RoamAction::ClearItems),
+        ];
+        for req in requests {
+            let frame = encode_cbor_frame(&req).unwrap();
+            assert_eq!(
+                decode_cbor_payload::<CoopRequest>(&frame[4..]).unwrap(),
+                req
+            );
+        }
+
+        let snap = RoamSnapshot {
+            tick: 42,
+            chickens: vec![RoamChicken {
+                session_id: 3,
+                x: 4500,
+                y: 7200,
+                facing_left: true,
+                pose: RoamPose::Peck,
+                emote: RoamEmote::Crumb,
+            }],
+            items: vec![RoamItem {
+                id: 9,
+                kind: RoamItemKind::Treat,
+                x: 4600,
+                y: 7250,
+                charges: 1,
+            }],
+        };
+        let event = CoopEvent::Roam(snap);
+        let frame = encode_cbor_frame(&event).unwrap();
+        assert_eq!(
+            decode_cbor_payload::<CoopEvent>(&frame[4..]).unwrap(),
+            event
         );
     }
 }

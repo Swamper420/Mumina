@@ -8,6 +8,8 @@
 
 mod art;
 mod battle;
+pub mod roam;
+mod roam_art;
 mod style;
 mod text;
 mod view;
@@ -40,6 +42,7 @@ pub struct CoopUi {
     /// The level meter while a cluck is being recorded.
     meter: slint::Timer,
     toast: slint::Timer,
+    pub roam: roam::RoamUi,
 }
 
 #[derive(Default)]
@@ -139,11 +142,13 @@ pub fn install(app: &Rc<App>) {
         state(&app).set_toast("".into());
     });
     style::install(app);
+    roam::install(app);
 }
 
 /// Show the page and make sure the stream is open.
 fn open(app: &Rc<App>) {
     pages::show(app, pages::COOP);
+    roam::sync_timer(app);
     ensure(app, true);
     view::apply(app);
     let weak = Rc::downgrade(app);
@@ -163,6 +168,7 @@ pub fn back(app: &Rc<App>) {
     app.coop.slow.stop();
     style::cancel_recording(app);
     pages::hide(app, pages::COOP);
+    roam::sync_timer(app);
 }
 
 /// Follow the connection: a new or lost session drops the stream; the page reopens it.
@@ -180,10 +186,16 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         reset(app);
         view::apply(app);
     }
-    if app.store().get_page() == pages::COOP && session.is_some() {
+    roam::on_settings(app, snap.settings.roaming_chickens);
+    #[cfg(not(target_os = "android"))]
+    let auto_open = session.is_some() && roam::enabled(app);
+    #[cfg(target_os = "android")]
+    let auto_open = false;
+    if (app.store().get_page() == pages::COOP || auto_open) && session.is_some() {
         ensure(app, false);
     }
     state(app).set_connected(session.is_some());
+    roam::sync_timer(app);
 }
 
 /// Drop the stream and everything learned from it.
@@ -195,6 +207,7 @@ fn reset(app: &Rc<App>) {
     };
     app.coop.tick.stop();
     app.coop.meter.stop();
+    roam::reset(app);
 }
 
 /// Open the stream unless it is open, opening, or the server has no chickens. A stream that
@@ -245,6 +258,7 @@ fn ensure(app: &Rc<App>, retry: bool) {
                     l.stop = Some(stop);
                 }
                 pump(app, coop, stopped, generation);
+                roam::on_stream_opened(app);
                 view::apply(app);
             }
             Err(e) => {

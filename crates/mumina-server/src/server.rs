@@ -274,8 +274,14 @@ async fn handle_connection(
     )
     .await?;
     // Only after the last early return: `disconnect` below must always follow.
-    coop.connect(session_id, peer_pubkey, peer_nickname.clone(), is_bot)
-        .await;
+    coop.connect(
+        session_id,
+        peer_pubkey,
+        peer_nickname.clone(),
+        reg.peer.channel_id,
+        is_bot,
+    )
+    .await;
 
     broadcast_control(&reg.existing_txs, ControlMessage::PeerJoined(reg.peer)).await;
 

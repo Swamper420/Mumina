@@ -203,6 +203,27 @@ export struct CoopBattleMove {
     max-pp: int,
 }
 
+export struct RoamChickenRow {
+    session-id: int,
+    name: string,
+    owner: string,
+    x: float,
+    y: float,
+    bob: length,
+    sprite: image,
+    emote: string,
+    emote-color: color,
+    sleeping: bool,
+}
+
+export struct RoamItemRow {
+    id: int,
+    x: float,
+    y: float,
+    sprite: image,
+    charges: int,
+}
+
 export global CoopState {
     // --- Page ---
     in property <bool> connected;
@@ -297,6 +318,11 @@ export global CoopState {
     in property <int> result-kind;
     in-out property <bool> confirm-forfeit;
 
+    // --- Roaming ---
+    in-out property <bool> roam-enabled: true;
+    in property <[RoamChickenRow]> roam-chickens;
+    in property <[RoamItemRow]> roam-items;
+
     callback open();
     callback back();
     callback learn(int, int);
@@ -322,6 +348,13 @@ export global CoopState {
     callback close-battle();
     callback play-player-cluck(int);
     callback dismiss-toast();
+    callback roam-place(int, float, float);
+    callback roam-call(float, float);
+    callback roam-scatter(float, float);
+    callback roam-pet(int);
+    callback roam-clear();
+    callback roam-open-menu(int, length, length);
+    callback set-roam-enabled(bool);
 
     // Esc / mouse back: close the touch pattern editor or the forfeit confirmation, step back out of "which move to
     // forget", or close a finished battle; false when nothing was open.

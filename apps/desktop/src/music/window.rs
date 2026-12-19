@@ -69,6 +69,7 @@ pub struct MusicWin {
     items: Rc<VecModel<MusicRow>>,
     search_results: Rc<VecModel<MusicRow>>,
     playlists: Rc<VecModel<MusicPlaylistRow>>,
+    filtered_playlists: Rc<VecModel<MusicPlaylistRow>>,
     artist_channels: Rc<VecModel<MusicChannelRow>>,
     artist_releases: Rc<VecModel<MusicReleaseRow>>,
     search_timer: slint::Timer,
@@ -133,6 +134,7 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             items: Rc::new(VecModel::default()),
             search_results: Rc::new(VecModel::default()),
             playlists: Rc::new(VecModel::default()),
+            filtered_playlists: Rc::new(VecModel::default()),
             artist_channels: Rc::new(VecModel::default()),
             artist_releases: Rc::new(VecModel::default()),
             search_timer: slint::Timer::default(),
@@ -146,6 +148,7 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             ms.set_playlist_items(ModelRc::from(Rc::clone(&ui.items)));
             ms.set_search_results(ModelRc::from(Rc::clone(&ui.search_results)));
             ms.set_playlists(ModelRc::from(Rc::clone(&ui.playlists)));
+            ms.set_filtered_playlists(ModelRc::from(Rc::clone(&ui.filtered_playlists)));
             ms.set_artist_channels(ModelRc::from(Rc::clone(&ui.artist_channels)));
             ms.set_artist_releases(ModelRc::from(Rc::clone(&ui.artist_releases)));
             let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
@@ -488,6 +491,7 @@ impl MusicWin {
         self.items.set_vec(Vec::new());
         self.search_results.set_vec(Vec::new());
         self.playlists.set_vec(Vec::new());
+        self.filtered_playlists.set_vec(Vec::new());
         self.artist_channels.set_vec(Vec::new());
         self.artist_releases.set_vec(Vec::new());
         ms.set_search_open(false);
@@ -499,6 +503,9 @@ impl MusicWin {
         ms.set_playlist_id(-1);
         ms.set_playlist_title("".into());
         ms.set_playlist_detail("".into());
+        ms.set_playlist_query("".into());
+        ms.set_playlist_item_query("".into());
+        ms.set_playlist_total_items(0);
         ms.set_history_more(false);
         ms.set_library_more(false);
         ms.set_picker_open(false);

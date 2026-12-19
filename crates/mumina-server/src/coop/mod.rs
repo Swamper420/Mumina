@@ -7,6 +7,7 @@
 //! never touches `ServerState`, so the two locks are never held together.
 
 mod battles;
+mod roam;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mumina_chicken::RoamWorld;
 use mumina_chicken::hats::roll_hat;
 use mumina_chicken::learn::{hatch, learn};
 use mumina_chicken::rng::Rng;
@@ -34,7 +36,7 @@ use battles::{Fight, Pending};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CREDIT_EVERY: Duration = Duration::from_secs(60);
-const STREAM_QUEUE: usize = 64;
+const STREAM_QUEUE: usize = 128;
 const UNAVAILABLE: &str = "Your chicken is unavailable right now. Try again later.";
 
 type Reply = Result<(), &'static str>;
@@ -59,6 +61,8 @@ struct Stream {
     pubkey: PublicKeyBytes,
     token: u64,
     link: Link,
+    roaming: bool,
+    last_roam_act: Option<Instant>,
 }
 
 /// Online time is credited per identity, however many sessions it has.
@@ -78,50 +82,82 @@ struct Hub {
     chickens: HashMap<PublicKeyBytes, Chicken>,
     /// Connected human sessions.
     nicknames: HashMap<SessionId, String>,
+    /// Current channel of each connected session (`None` = lobby).
+    channels: HashMap<SessionId, Option<u16>>,
     online: HashMap<PublicKeyBytes, Online>,
     streams: BTreeMap<SessionId, Stream>,
+    /// Active roaming simulations, keyed by channel (`None` = lobby). Present only while at
+    /// least one stream in that channel has `roaming == true`.
+    rooms: HashMap<Option<u16>, RoamWorld>,
     challenges: Vec<Pending>,
     battles: Vec<Fight>,
     next_token: u64,
     last_credit: Instant,
+    last_slow_tick: Instant,
 }
 
 impl Coop {
     pub fn new(store: ServerStore) -> Arc<Self> {
+        let now = Instant::now();
         Arc::new(Self {
             hub: Mutex::new(Hub {
                 store,
                 chickens: HashMap::new(),
                 nicknames: HashMap::new(),
+                channels: HashMap::new(),
                 online: HashMap::new(),
                 streams: BTreeMap::new(),
+                rooms: HashMap::new(),
                 challenges: Vec::new(),
                 battles: Vec::new(),
                 next_token: 0,
-                last_credit: Instant::now(),
+                last_credit: now,
+                last_slow_tick: now,
             }),
         })
     }
 
-    /// Challenge expiry, battle deadlines and online time, until aborted.
+    /// Roaming step (200 ms), challenge expiry, battle deadlines and online time, until aborted.
     pub fn spawn_ticker(self: &Arc<Self>) -> JoinHandle<()> {
         let coop = Arc::clone(self);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut interval = tokio::time::interval(roam::ROAM_TICK);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                coop.hub.lock().await.tick(Instant::now()).await;
+                let now = Instant::now();
+                let mut hub = coop.hub.lock().await;
+                hub.step_rooms();
+                if now.saturating_duration_since(hub.last_slow_tick) >= Duration::from_secs(1) {
+                    hub.last_slow_tick = now;
+                    hub.tick(now).await;
+                }
             }
         })
     }
 
     /// A session authenticated (bots are ignored).
-    pub async fn connect(&self, id: SessionId, pubkey: PublicKeyBytes, nick: String, bot: bool) {
+    pub async fn connect(
+        &self,
+        id: SessionId,
+        pubkey: PublicKeyBytes,
+        nick: String,
+        channel_id: Option<u16>,
+        bot: bool,
+    ) {
         if !bot {
             let now = Instant::now();
-            self.hub.lock().await.connect(id, pubkey, nick, now).await;
+            self.hub
+                .lock()
+                .await
+                .connect(id, pubkey, nick, channel_id, now)
+                .await;
         }
+    }
+
+    /// A session moved to another channel (or lobby when `None`).
+    pub async fn set_channel(&self, id: SessionId, channel_id: Option<u16>) {
+        self.hub.lock().await.set_channel(id, channel_id);
     }
 
     /// A session ended: like closing its coop stream, then credit its online time.
@@ -262,11 +298,26 @@ impl Hub {
     /// Save a changed chicken, push `Me` to its owner and `Players` when others see a change.
     async fn commit(&mut self, chicken: Chicken) {
         self.save(&chicken).await;
-        let old = self.chickens.insert(chicken.pubkey, chicken.clone());
+        let pubkey = chicken.pubkey;
+        let old = self.chickens.insert(pubkey, chicken.clone());
+        let hatched_or_changed = old
+            .as_ref()
+            .is_none_or(|old| old.level().is_none() != chicken.level().is_none());
         let visible = old.is_none_or(|old| !same_look(&old, &chicken));
-        self.to_pubkey(chicken.pubkey, &CoopEvent::Me(chicken));
+        self.to_pubkey(pubkey, &CoopEvent::Me(chicken));
         if visible {
             self.broadcast_players();
+        }
+        if hatched_or_changed {
+            let affected: HashSet<Option<u16>> = self
+                .streams
+                .iter()
+                .filter(|(_, s)| s.pubkey == pubkey)
+                .map(|(&id, _)| self.channel_of(id))
+                .collect();
+            for ch in affected {
+                self.sync_room(ch, false);
+            }
         }
     }
 
@@ -313,8 +364,16 @@ impl Hub {
         }
     }
 
-    async fn connect(&mut self, id: SessionId, pubkey: PublicKeyBytes, nick: String, now: Instant) {
+    async fn connect(
+        &mut self,
+        id: SessionId,
+        pubkey: PublicKeyBytes,
+        nick: String,
+        channel_id: Option<u16>,
+        now: Instant,
+    ) {
         self.nicknames.insert(id, nick);
+        self.channels.insert(id, channel_id);
         self.ensure(pubkey).await;
         self.online
             .entry(pubkey)
@@ -327,6 +386,7 @@ impl Hub {
 
     async fn disconnect(&mut self, id: SessionId, pubkey: PublicKeyBytes, now: Instant) {
         self.close_stream(id, None, now).await;
+        self.channels.remove(&id);
         if self.nicknames.remove(&id).is_none() {
             return;
         }
@@ -427,11 +487,15 @@ impl Hub {
             pubkey,
             token,
             link,
+            roaming: false,
+            last_roam_act: None,
         };
         if let Some(old) = self.streams.insert(id, stream) {
             old.link.kill.notify_one();
         }
         self.broadcast_players();
+        let ch = self.channel_of(id);
+        self.sync_room(ch, true);
         if self.challenges.iter().any(|c| c.from == id || c.to == id) {
             self.send_challenges(vec![id], now);
         }
@@ -447,9 +511,12 @@ impl Hub {
             Some(s) if token.is_none_or(|t| t == s.token) => {}
             _ => return,
         }
+        let ch = self.channel_of(id);
         self.streams.remove(&id);
+        self.clear_roam_cursor(id, ch);
         self.depart(id, now).await;
         self.broadcast_players();
+        self.sync_room(ch, true);
     }
 
     async fn request(&mut self, id: SessionId, token: u64, request: CoopRequest, now: Instant) {
@@ -484,6 +551,18 @@ impl Hub {
             }
             CoopRequest::Act(action) => self.act(id, action, now).await,
             CoopRequest::Claim { hat } => self.claim(id, hat, now).await,
+            CoopRequest::SetRoaming { enabled } => {
+                self.set_roaming(id, enabled);
+                Ok(())
+            }
+            CoopRequest::RoamCursor { pos } => {
+                self.roam_cursor(id, pos);
+                Ok(())
+            }
+            CoopRequest::RoamAct(action) => {
+                self.roam_act(id, action, now);
+                Ok(())
+            }
         };
         if let Err(text) = reply {
             self.to_session(id, CoopEvent::Error(text.into()));

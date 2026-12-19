@@ -42,6 +42,14 @@ export component GeneralTab inherits VerticalLayout {
                 SettingsState.draft.classic-sounds = v;
             }
         }
+        if !Theme.touch: SettingsCheckBox {
+            text: "Show roaming chickens in the main window";
+            tip: "Let everyone's chickens in your current channel wander around the main window. Right-click to drop seeds, treats, water or toys.";
+            checked: SettingsState.draft.roaming-chickens;
+            toggled(v) => {
+                SettingsState.draft.roaming-chickens = v;
+            }
+        }
         SettingsCheckBox {
             text: "Advanced Mode (show DSP, DPDFNet, Opus, jitter, network, identity and diagnostics tabs)";
             checked: SettingsState.draft.advanced-mode;

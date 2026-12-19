@@ -7,8 +7,9 @@ use std::rc::Rc;
 use mumina_client_core::chicken::{Chicken, Look, SPRITE_SIDE, render};
 use mumina_desktop_ui::{
     AppWindow, CoopBattleMove, CoopChallengeRow, CoopFighter, CoopHat, CoopMove, CoopPlayerRow,
-    CoopStat, CoopState, Store, Theme,
+    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, Store, Theme,
 };
+use slint::Model;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{
@@ -283,4 +284,91 @@ fn chickens_page_offers_yard_and_battle() {
         shot(&window, &format!("over-{width}"));
     }
     assert!(acted.borrow().is_empty());
+
+    // Roaming overlay on the main desktop window.
+    ui.global::<Theme>().set_touch(false);
+    window.set_size(PhysicalSize::new(1000, 660));
+    store.set_page(0);
+    store.set_share_fullscreen(false);
+    coop.set_roam_enabled(true);
+    let my_sprite = sprite(0xD23C2A, 30, Some(6), false);
+    coop.set_roam_chickens(model(vec![RoamChickenRow {
+        session_id: 1,
+        name: "Nugget".into(),
+        owner: "You".into(),
+        x: 0.5,
+        y: 0.7,
+        bob: -2.0,
+        sprite: my_sprite.clone(),
+        emote: "♥".into(),
+        emote_color: rgb(0xFF6E92),
+        sleeping: false,
+    }]));
+    coop.set_roam_items(model(vec![RoamItemRow {
+        id: 1,
+        x: 0.55,
+        y: 0.72,
+        sprite: my_sprite,
+        charges: 4,
+    }]));
+    assert_eq!(coop.get_roam_chickens().row_count(), 1);
+    assert_eq!(coop.get_roam_items().row_count(), 1);
+
+    let petted = Rc::new(RefCell::new(Vec::new()));
+    let p = petted.clone();
+    coop.on_roam_pet(move |sid| p.borrow_mut().push(sid));
+    let placed = Rc::new(RefCell::new(Vec::new()));
+    let pl = placed.clone();
+    coop.on_roam_place(move |kind, x, y| pl.borrow_mut().push((kind, x, y)));
+    let called = Rc::new(RefCell::new(0));
+    let ca = called.clone();
+    coop.on_roam_call(move |_, _| *ca.borrow_mut() += 1);
+    let scattered = Rc::new(RefCell::new(0));
+    let sc = scattered.clone();
+    coop.on_roam_scatter(move |_, _| *sc.borrow_mut() += 1);
+    let cleared = Rc::new(RefCell::new(0));
+    let cl = cleared.clone();
+    coop.on_roam_clear(move || *cl.borrow_mut() += 1);
+    let toggles = Rc::new(RefCell::new(Vec::new()));
+    let tg = toggles.clone();
+    coop.on_set_roam_enabled(move |on| tg.borrow_mut().push(on));
+
+    let menu = ui.global::<MenuState>();
+    let menu_ui = ui.as_weak();
+    coop.on_roam_open_menu(move |sid, lx, ly| {
+        let ui = menu_ui.unwrap();
+        let m = ui.global::<MenuState>();
+        m.set_title("Nugget".into());
+        m.set_x(lx);
+        m.set_y(ly);
+        m.set_roam_x(0.5);
+        m.set_roam_y(0.7);
+        m.set_roam_session(sid);
+        m.set_roam_chicken_name("Nugget".into());
+        m.set_kind(4);
+    });
+
+    // RoamLayer sits below the 30px titlebar (height 628px); chicken at (0.5, 0.7) -> (500, 470).
+    click(&window, 500.0, 450.0);
+    assert_eq!(petted.take(), vec![1]);
+
+    // Trigger right-click menu programmatically and verify MenuState.kind == 4.
+    coop.invoke_roam_open_menu(1, 500.0, 450.0);
+    assert_eq!(menu.get_kind(), 4);
+    assert_eq!(menu.get_roam_session(), 1);
+    assert_eq!(menu.get_title(), "Nugget");
+    assert_eq!(menu.get_roam_x(), 0.5);
+    assert_eq!(menu.get_roam_y(), 0.7);
+    shot(&window, "roam-menu");
+
+    coop.invoke_roam_place(0, 0.5, 0.7);
+    coop.invoke_roam_call(0.5, 0.7);
+    coop.invoke_roam_scatter(0.5, 0.7);
+    coop.invoke_roam_clear();
+    coop.invoke_set_roam_enabled(false);
+    assert_eq!(placed.take(), vec![(0, 0.5, 0.7)]);
+    assert_eq!(*called.borrow(), 1);
+    assert_eq!(*scattered.borrow(), 1);
+    assert_eq!(*cleared.borrow(), 1);
+    assert_eq!(toggles.take(), vec![false]);
 }

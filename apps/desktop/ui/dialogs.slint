@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
 import { ChannelDialogState, ConnectState, EditHistoryState, MenuState, Store } from "store.slint";
+import { CoopState } from "coop_state.slint";
 
 export component ConnectDialog inherits ModalBackdrop {
     dismiss => {
@@ -597,12 +598,99 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.open-channel-dialog(3, MenuState.channel-id);
         }
     }
-    if MenuState.kind >= 2: Separator { }
-    if MenuState.kind >= 2: ContextMenuItem {
+    if MenuState.kind == 2 || MenuState.kind == 3: Separator { }
+    if MenuState.kind == 2 || MenuState.kind == 3: ContextMenuItem {
         text: "Create channel...";
         clicked => {
             MenuState.kind = 0;
             Store.open-channel-dialog(1, -1);
+        }
+    }
+    if MenuState.kind == 4 && MenuState.roam-session >= 0: ContextMenuItem {
+        text: "Pet " + (MenuState.roam-chicken-name != "" ? MenuState.roam-chicken-name : "chicken");
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-pet(MenuState.roam-session);
+        }
+    }
+    if MenuState.kind == 4 && MenuState.roam-session >= 0 && MenuState.roam-can-cluck: ContextMenuItem {
+        text: "Play cluck";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.play-player-cluck(MenuState.roam-session);
+        }
+    }
+    if MenuState.kind == 4 && MenuState.roam-session >= 0 && MenuState.roam-can-challenge: ContextMenuItem {
+        text: "Challenge to battle";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.challenge(MenuState.roam-session);
+        }
+    }
+    if MenuState.kind == 4 && MenuState.roam-session >= 0: Separator { }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Drop seeds here";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-place(0, MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Drop treat here";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-place(1, MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Place water bowl";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-place(2, MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Toss toy ball";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-place(3, MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4: Separator { }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Call chickens here";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-call(MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Shoo chickens";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-scatter(MenuState.roam-x, MenuState.roam-y);
+        }
+    }
+    if MenuState.kind == 4 && CoopState.roam-items.length > 0: ContextMenuItem {
+        text: "Clear placed items";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.roam-clear();
+        }
+    }
+    if MenuState.kind == 4: Separator { }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: "Open Chickens…";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.open();
+        }
+    }
+    if MenuState.kind == 4: ContextMenuItem {
+        text: CoopState.roam-enabled ? "Hide roaming chickens" : "Show roaming chickens";
+        clicked => {
+            MenuState.kind = 0;
+            CoopState.set-roam-enabled(!CoopState.roam-enabled);
         }
     }
 }

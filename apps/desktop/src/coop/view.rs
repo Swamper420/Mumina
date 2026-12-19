@@ -175,6 +175,7 @@ pub fn apply(app: &Rc<App>) {
         app.notice(text);
     }
     countdowns(app);
+    super::roam::on_view(app, &view.roam);
     let pending = app.coop.local.borrow().pending_cluck;
     if let Some(pubkey) = pending
         && view.has_cluck(&pubkey) == Some(true)

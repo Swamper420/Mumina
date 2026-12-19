@@ -1,0 +1,117 @@
+// Channel-synced roaming pet chickens overlay for the desktop main window.
+//
+// Deliberately has NO full-area TouchArea so clicks outside individual chickens pass straight
+// through to the sidebar, chat, composer, and screen-share controls underneath.
+
+import { Theme } from "theme.slint";
+import { CoopState, RoamChickenRow, RoamItemRow } from "coop_state.slint";
+
+export { RoamChickenRow, RoamItemRow }
+
+export component RoamLayer inherits Rectangle {
+    background: transparent;
+
+    // Placed yard items (seeds, treat, water bowl, toy ball).
+    for item in CoopState.roam-items: Image {
+        x: item.x * root.width - 12px;
+        y: item.y * root.height - 12px;
+        width: 24px;
+        height: 24px;
+        image-rendering: pixelated;
+        source: item.sprite;
+    }
+
+    // Roaming chickens (feet anchored at `(c.x * width, c.y * height)`).
+    for c in CoopState.roam-chickens: Rectangle {
+        x: c.x * root.width - 28px;
+        y: c.y * root.height - 54px;
+        width: 56px;
+        height: 60px;
+        background: transparent;
+
+        // Soft elliptical ground shadow beneath the feet.
+        Rectangle {
+            x: 13px;
+            y: 50px;
+            width: 30px;
+            height: 8px;
+            border-radius: 4px;
+            background: #00000044;
+        }
+
+        // Pixel-art chicken sprite shifted by animation bob.
+        Image {
+            x: 0px;
+            y: c.bob;
+            width: 56px;
+            height: 56px;
+            image-rendering: pixelated;
+            source: c.sprite;
+        }
+
+        // Floating emote bubble when reacting to cursor, food, toys, or sleep.
+        if c.emote != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: -18px + c.bob * 0.6;
+            width: max(20px, emote-text.preferred-width + 8px);
+            height: 17px;
+            border-radius: 8px;
+            background: #101722d8;
+            border-width: 1px;
+            border-color: #ffffff40;
+            emote-text := Text {
+                x: 4px;
+                y: 0px;
+                width: parent.width - 8px;
+                height: parent.height;
+                text: c.emote;
+                color: c.emote-color;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Name pill shown only on hover.
+        if ta.has-hover: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: c.emote != "" ? -36px : -19px;
+            width: tag-text.preferred-width + 10px;
+            height: 16px;
+            border-radius: 3px;
+            background: #0d1520e6;
+            border-width: 1px;
+            border-color: Theme.border-control;
+            tag-text := Text {
+                x: 5px;
+                y: 0px;
+                height: parent.height;
+                text: c.name + (c.owner != "" ? " · " + c.owner : "");
+                color: Theme.text;
+                font-size: 10px;
+                vertical-alignment: center;
+            }
+        }
+
+        ta := TouchArea {
+            x: 6px;
+            y: 6px;
+            width: 44px;
+            height: 48px;
+            mouse-cursor: pointer;
+            clicked => {
+                CoopState.roam-pet(c.session-id);
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                    CoopState.roam-open-menu(
+                        c.session-id,
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y,
+                    );
+                }
+            }
+        }
+    }
+}

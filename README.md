@@ -53,6 +53,8 @@ At every new level, pick one of two offered moves or skip. A chicken knows up to
 
 In **Yard**, challenge another player's chicken. Each turn, both players pick a move within 45 seconds. Speed and priority decide who goes first. Types, critical hits, stat changes, burns, sleep and the other status effects work much like in classic handheld monster games. Forfeiting or disconnecting loses. The winner takes one hat of their choice from the loser.
 
+On desktop, everyone's chickens in your current channel roam around the main window in sync. They react to your cursor, and right-clicking opens a menu to drop seeds, treats, a water bowl or a toy ball, call or shoo the chickens, pet them (and hear their cluck), or hide the overlay. You can also toggle roaming in **Settings → General**.
+
 ## Documentation
 
 - [Deployment & self-hosting](docs/DEPLOYMENT.md) — server setup, systemd, Docker, Android APK, and installers

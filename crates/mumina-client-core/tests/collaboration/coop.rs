@@ -10,7 +10,7 @@ use super::connect;
 use mumina_client_core::chicken::describe::describe;
 use mumina_client_core::chicken::{
     BattleAction, BattleEvent, BattlePhase, BattleView, Chicken, CoopRequest, HATCH_SECS,
-    LEVEL_SECS, PATTERN_BYTES, encode_cluck,
+    LEVEL_SECS, PATTERN_BYTES, RoamAction, RoamItemKind, encode_cluck,
 };
 use mumina_client_core::{ClientController, Coop, CoopView};
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint, hash_password};
@@ -389,6 +389,94 @@ async fn chickens_customize_cluck_learn_and_battle_over_loopback() {
         .expect("server task")
         .expect("server run");
     for tag in ["server", "ann", "bo", "cy"] {
+        let _ = std::fs::remove_dir_all(temp_dir(tag));
+    }
+}
+
+#[tokio::test]
+async fn roaming_chickens_sync_in_same_channel_end_to_end() {
+    let password = "pw";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let dir = temp_dir("roam-server");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let channel = {
+        let store = ServerStore::open(
+            &cfg.data_dir,
+            cfg.max_upload_bytes,
+            cfg.max_media_storage_bytes,
+        )
+        .expect("store");
+        store
+            .create_channel("Coop Roam".into(), "Testing roaming".into())
+            .await
+            .expect("channel")
+    };
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let port = server.local_addr().expect("addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+
+    let (ann, _) = controller("roam-ann", "Ann").await;
+    let (bo, _) = controller("roam-bo", "Bo").await;
+    connect(&ann, port, password, &fp).await;
+    connect(&bo, port, password, &fp).await;
+    ann.join_channel(Some(channel.id)).await.unwrap();
+    bo.join_channel(Some(channel.id)).await.unwrap();
+    let ann_sid = session_id(&ann).await;
+    let bo_sid = session_id(&bo).await;
+
+    let mut a = ann.open_coop().await.unwrap();
+    let mut b = bo.open_coop().await.unwrap();
+    assert!(a.send(CoopRequest::SetRoaming { enabled: true }));
+    assert!(b.send(CoopRequest::SetRoaming { enabled: true }));
+
+    wait(&mut a, "both chickens roaming for Ann", |v| {
+        v.roam.chickens.iter().any(|c| c.session_id == ann_sid)
+            && v.roam.chickens.iter().any(|c| c.session_id == bo_sid)
+    })
+    .await;
+    wait(&mut b, "both chickens roaming for Bo", |v| {
+        v.roam.chickens.iter().any(|c| c.session_id == ann_sid)
+            && v.roam.chickens.iter().any(|c| c.session_id == bo_sid)
+    })
+    .await;
+
+    assert!(a.send(CoopRequest::RoamAct(RoamAction::Place {
+        kind: RoamItemKind::Seeds,
+        x: 5000,
+        y: 7000,
+    })));
+    let va = wait(&mut a, "seeds for Ann", |v| {
+        v.roam
+            .items
+            .iter()
+            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000 && it.y == 7000)
+    })
+    .await;
+    let vb = wait(&mut b, "seeds for Bo", |v| {
+        v.roam
+            .items
+            .iter()
+            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000 && it.y == 7000)
+    })
+    .await;
+    assert_eq!(va.roam.items[0].kind, vb.roam.items[0].kind);
+
+    ann.disconnect().await;
+    bo.disconnect().await;
+    shutdown_tx.send(true).expect("shutdown");
+    server_handle
+        .await
+        .expect("server task")
+        .expect("server run");
+    for tag in ["roam-server", "roam-ann", "roam-bo"] {
         let _ = std::fs::remove_dir_all(temp_dir(tag));
     }
 }

@@ -103,8 +103,17 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     });
     on!(on_select_playlist, |ui, app, id| ui
         .select_playlist(&app, i64::from(id)));
+    on!(on_playlist_query_changed, |ui, app| {
+        let _ = &app;
+        ui.apply_playlist_filter();
+    });
+    on!(on_playlist_item_query_changed, |ui, app| {
+        ui.apply_playlist_items_filter(&app);
+    });
     on!(on_playlist_action, |ui, app, action| ui
         .playlist_action(&app, action));
+    on!(on_playlist_quick_action, |ui, app, id, action| ui
+        .playlist_quick_action(&app, id, action));
     on!(on_prompt_accept, |ui, app| ui.prompt_accept(&app));
     on!(on_confirm_accept, |ui, app| ui.confirm_accept(&app));
     on!(on_pick_playlist, |ui, app, id| ui.pick_playlist(&app, id));
@@ -127,6 +136,9 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     on!(on_artist_select_all, |ui, app, checked| {
         let _ = &app;
         ui.artist_select_all(checked);
+    });
+    on!(on_artist_release_filter_changed, |ui, app| {
+        ui.artist_apply_release_filter(&app);
     });
     on!(on_artist_import, |ui, app| ui.artist_import(&app));
     on!(on_artist_cancel_import, |ui, app| ui

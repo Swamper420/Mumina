@@ -8,6 +8,7 @@ pub mod learn;
 pub mod look;
 pub mod moves;
 pub mod rng;
+pub mod roam;
 pub mod sprite;
 pub mod stats;
 pub mod types;
@@ -23,6 +24,7 @@ pub use look::{
 pub use moves::{Category, Effect, MOVES, Move, STRUGGLE, move_info};
 pub use mumina_protocol::coop::*;
 pub use rng::{Rng, seed_from};
+pub use roam::RoamWorld;
 pub use sprite::{Look, SPRITE_SIDE, Stage, render};
 pub use stats::{NATURES, Nature, ivs, nature, stats};
 pub use types::{ELEMENTS, Element, effectiveness, element_of};

@@ -86,18 +86,23 @@ impl ClientController {
                         let peer_ch = peer.channel_id;
                         let channel_join_cue = peer_join_channel_cue(&peer);
                         guard.hydrate_peer_preferences(&[peer]);
-                        let prev_channel = guard.current_channel_id;
-                        let next_channel = sess_ctrl.current_channel().await;
-                        guard.current_channel_id = next_channel;
-                        guard.drop_party_player_outside(next_channel);
-                        if prev_channel.is_some() && next_channel.is_none() {
-                            if let Some(target) = &mut guard.reconnect_target {
-                                target.last_channel_id = None;
+                        let next_channel = if peer_sid == sess_ctrl.session_id() {
+                            let prev_channel = guard.current_channel_id;
+                            let next = sess_ctrl.current_channel().await;
+                            guard.current_channel_id = next;
+                            guard.drop_party_player_outside(next);
+                            if prev_channel.is_some() && next.is_none() {
+                                if let Some(target) = &mut guard.reconnect_target {
+                                    target.last_channel_id = None;
+                                }
+                                guard.stop_local_screen_share();
+                                guard.stop_audio();
+                                guard.audio_error = None;
                             }
-                            guard.stop_local_screen_share();
-                            guard.stop_audio();
-                            guard.audio_error = None;
-                        }
+                            next
+                        } else {
+                            guard.current_channel_id
+                        };
                         if peer_sid != sess_ctrl.session_id() && !guard.self_deafened {
                             if next_channel.is_some() && peer_ch == next_channel {
                                 guard.play_cue(channel_join_cue);

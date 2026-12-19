@@ -41,9 +41,13 @@ pub(super) async fn handle_control_message(
                     )
                     .await;
                 }
-                broadcast_control(&upd.control_targets, ControlMessage::PeerUpdated(upd.peer))
-                    .await;
+                broadcast_control(
+                    &upd.control_targets,
+                    ControlMessage::PeerUpdated(upd.peer.clone()),
+                )
+                .await;
                 broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
+                coop.set_channel(session_id, upd.peer.channel_id).await;
             }
         }
         ControlMessage::CreateChannel { name, description } => {
@@ -182,9 +186,13 @@ pub(super) async fn handle_control_message(
                     )
                     .await;
                 }
-                broadcast_control(&upd.control_targets, ControlMessage::PeerUpdated(upd.peer))
-                    .await;
+                broadcast_control(
+                    &upd.control_targets,
+                    ControlMessage::PeerUpdated(upd.peer.clone()),
+                )
+                .await;
                 broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
+                coop.set_channel(target_id, upd.peer.channel_id).await;
             } else {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -268,6 +276,7 @@ pub(super) async fn handle_control_message(
                     }
                     broadcast_parties_ended(&removed.control_targets, &removed.ended_parties).await;
                     for peer in removed.evicted {
+                        coop.set_channel(peer.session_id, peer.channel_id).await;
                         broadcast_control(
                             &removed.control_targets,
                             ControlMessage::PeerUpdated(peer),

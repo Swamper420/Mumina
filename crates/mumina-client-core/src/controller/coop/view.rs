@@ -1,7 +1,7 @@
 //! The coop view: a pure fold of server events, testable without a network.
 use mumina_chicken::describe::describe;
 use mumina_protocol::coop::{
-    BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, HatId,
+    BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, HatId, RoamSnapshot,
 };
 
 /// Shown when the server closes the stream before saying anything (it predates chickens).
@@ -27,6 +27,8 @@ pub struct CoopView {
     pub error: Option<String>,
     /// The stream ended; reopen with `ClientController::open_coop`.
     pub closed: bool,
+    /// Latest channel-synced desktop roaming snapshot.
+    pub roam: RoamSnapshot,
     /// Bumped on every change, including a newly cached cluck.
     pub revision: u64,
 }
@@ -63,6 +65,7 @@ impl CoopView {
                 }
             }
             CoopEvent::Error(text) => self.error = Some(text),
+            CoopEvent::Roam(roam) => self.roam = roam,
         }
         self.revision += 1;
     }
