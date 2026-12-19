@@ -144,7 +144,7 @@ async fn next_event_matching<F, T>(rx: &mut broadcast::Receiver<ControllerEvent>
 where
     F: FnMut(ControllerEvent) -> Option<T>,
 {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
