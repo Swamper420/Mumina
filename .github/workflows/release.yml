@@ -29,13 +29,13 @@ env:
   # SHA-256-pinned LGPL shared build (NVENC/AMF/QSV/VA-API/D3D11VA + OpenH264, no GPL code).
   # To update: pick a newer BtbN autobuild tag with the same FFmpeg major and copy the digests
   # from the GitHub release asset list.
-  FFMPEG_RELEASE: "autobuild-2026-12-09-12-43"
-  FFMPEG_LINUX_ASSET: "ffmpeg-n9.1-16-gc287508b84-linux64-lgpl-shared-9.1.tar.xz"
-  FFMPEG_LINUX_SHA256: "8af05b0889c50fdf859caf1a9d4aeb6cdc6d890e26ad179d9b768eb2bf758746"
-  FFMPEG_LINUX_ARM64_ASSET: "ffmpeg-n9.1-16-gc287508b84-linuxarm64-lgpl-shared-9.1.tar.xz"
-  FFMPEG_LINUX_ARM64_SHA256: "5e8d985dce210ec3f9bcc690853b0737c4503529b5aba80ac268ea7de8c5177f"
-  FFMPEG_WIN_ASSET: "ffmpeg-n9.1-16-gc287508b84-win64-lgpl-shared-9.1.zip"
-  FFMPEG_WIN_SHA256: "f280b79cf82dc5a0ef661843c986b74058b17574513b9f0fb10e694feed67e19"
+  FFMPEG_RELEASE: "autobuild-2026-12-11-12-45"
+  FFMPEG_LINUX_ASSET: "ffmpeg-n9.1-34-g0cad0744d7-linux64-lgpl-shared-9.1.tar.xz"
+  FFMPEG_LINUX_SHA256: "816c8ef3a4589dc9396ca66b9b799118c6bc91ba3b85ea25859d8825ff2ea5ef"
+  FFMPEG_LINUX_ARM64_ASSET: "ffmpeg-n9.1-34-g0cad0744d7-linuxarm64-lgpl-shared-9.1.tar.xz"
+  FFMPEG_LINUX_ARM64_SHA256: "39aac34d2e02de2f1fcbc2c9742e9b420dcd8a950ad2244c02aacc41b8934edb"
+  FFMPEG_WIN_ASSET: "ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1.zip"
+  FFMPEG_WIN_SHA256: "95f690395357076a306699f5b13fd20fb0323a74bc0ba7a2d453be481a215a98"
 
 jobs:
   verify:
