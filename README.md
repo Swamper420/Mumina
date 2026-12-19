@@ -27,7 +27,7 @@
 
 ## Desktop racing
 
-Open **Race** in the sidebar. Choose a color and either the faster Tojota Korolla or the more agile Tojota Nauris. **Start race** works offline. For multiplayer, connect to the same racing-enabled server and select **Join server race** before the countdown. The first driver starts the race and can return everyone to the lobby.
+Open **Race** in the sidebar. The tabbed panel offers **Lobby** (pick a circuit, set laps as host, ready up, kick, start), **Garage** (customize one of four body styles — **Korolla**, **Nauris**, **Vipera**, or **Brawler** — with RGB paint, accent, wheel rim finish, 6 liveries, 4 spoilers, racing numbers, and a 12-point Engine/Handling/Drift tune, saved locally), and **Rooms** (browse, create, or join up to 8 concurrent multiplayer lobbies on your server). **Start race** works offline. Hold **Space** for the handbrake to kick out the tail into a drift; cars now carry denser weight with speed-based downforce so gentle crests stay planted. Six built-in circuits are included, including two Grand tracks: **Laguna Seca** and **Spa-Francorchamps**.
 
 Use **↑ / W** to accelerate, **↓ / S** to brake or reverse, and **← → / A D** to steer. Cross each gold checkpoint line in order, then cross the checkered line in the arrow direction. Enter a green pit circle below 29 km/h for a two-second tire change and refuel. Each crew serves one car at a time. Leave the circle to use that crew again. Cars in the pits remain solid, so pick a free bay.
 

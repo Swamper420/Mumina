@@ -3,13 +3,13 @@
 // switches to full screen.
 import { Theme } from "theme.slint";
 import { AeroSlider, FlatIconButton, Gloss, Label, TooltipLayer } from "widgets.slint";
-import { RaceState, RaceCar, RacePose, RaceRow, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
+import { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
 import { RaceStage } from "racing_stage.slint";
 import { RaceHud, RaceResults } from "racing_hud.slint";
 import { RaceLobby } from "racing_lobby.slint";
 import { RaceEditToolbar, RaceTools } from "racing_tools.slint";
 
-export { RaceState, RaceCar, RacePose, RaceRow, CourseTile, TrailTile, RaceMarker }
+export { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RaceMarker }
 
 export component RaceWindow inherits Window {
     title: "Mumina Racing";
@@ -36,7 +36,8 @@ export component RaceWindow inherits Window {
 
     pure function control(t: string) -> int {
         t == Key.UpArrow || t == "w" ? 1 : t == Key.DownArrow || t == "s" ? 2 :
-        t == Key.LeftArrow || t == "a" ? 4 : t == Key.RightArrow || t == "d" ? 8 : 0
+        t == Key.LeftArrow || t == "a" ? 4 : t == Key.RightArrow || t == "d" ? 8 :
+        t == " " || t == Key.Space ? 16 : 0
     }
     function open-menu() {
         RaceState.drive(0, false);
@@ -166,7 +167,7 @@ export component RaceWindow inherits Window {
                     }
                 }
                 if root.side: Rectangle {
-                    width: 300px;
+                    width: RaceState.editing ? 300px : 348px;
                     background: Theme.glass-card;
                     border-color: Theme.border-control;
                     border-width: 1px;

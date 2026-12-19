@@ -16,7 +16,7 @@ use mumina_racing::Race;
 pub use mumina_racing::{
     AXLE_OFFSET, CAR_RADIUS, HALF_SPAN, HALF_WIDTH, PIT_RADIUS, SPECTATOR_RADIUS, angle,
     bridge_axes, bridge_lift, cell, coast_run, deck, distance, elevation, gate_distance, grid,
-    harbor_loop, north_pass, pine_bay, radius, surface, validate,
+    harbor_loop, laguna_seca, north_pass, pine_bay, radius, spa_circuit, surface, validate,
 };
 pub use smooth::Pose;
 use smooth::Timeline;
@@ -53,7 +53,7 @@ pub struct Driver {
 }
 
 impl ClientController {
-    pub async fn join_race(&self, paint: Paint) -> Result<Driver, ClientError> {
+    async fn open_race_stream(&self, first: Request) -> Result<Driver, ClientError> {
         let session = self.active_session_and_pubkey().await?.0;
         let (mut send, mut recv) = session
             .racing_connection()
@@ -61,7 +61,7 @@ impl ClientController {
             .await
             .map_err(mumina_net::NetError::from)?;
         write_stream_kind(&mut send, StreamKind::Racing).await?;
-        write_cbor_frame(&mut send, &Request::Garage(paint)).await?;
+        write_cbor_frame(&mut send, &first).await?;
         let (requests, mut queue) = mpsc::channel(16);
         let (tx, updates) = watch::channel(None);
         let (err, errors) = mpsc::channel(4);
@@ -103,6 +103,62 @@ impl ClientController {
             timeline: Timeline::online(),
             coach: Coach::default(),
         })
+    }
+
+    pub async fn join_race(&self, paint: Paint) -> Result<Driver, ClientError> {
+        self.open_race_stream(Request::Garage(paint.normalized()))
+            .await
+    }
+
+    pub async fn create_race_lobby(
+        &self,
+        name: String,
+        paint: Paint,
+    ) -> Result<Driver, ClientError> {
+        self.open_race_stream(Request::CreateLobby {
+            name,
+            paint: paint.normalized(),
+        })
+        .await
+    }
+
+    pub async fn join_race_lobby(
+        &self,
+        lobby_id: u32,
+        paint: Paint,
+    ) -> Result<Driver, ClientError> {
+        self.open_race_stream(Request::JoinLobby {
+            lobby_id,
+            paint: paint.normalized(),
+        })
+        .await
+    }
+
+    pub async fn list_race_lobbies(&self) -> Result<Vec<LobbySummary>, String> {
+        let session = self
+            .active_session_and_pubkey()
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        let (mut send, mut recv) = session
+            .racing_connection()
+            .open_bi()
+            .await
+            .map_err(|e| e.to_string())?;
+        write_stream_kind(&mut send, StreamKind::Racing)
+            .await
+            .map_err(|e| e.to_string())?;
+        write_cbor_frame(&mut send, &Request::ListLobbies)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = send.finish();
+        match tokio::time::timeout(Duration::from_secs(10), read_cbor_frame::<Event>(&mut recv))
+            .await
+        {
+            Ok(Ok(Some(Event::Lobbies(list)))) => Ok(list),
+            Ok(Ok(Some(Event::Error(e)))) => Err(e),
+            _ => Err("Could not list race lobbies".into()),
+        }
     }
 }
 

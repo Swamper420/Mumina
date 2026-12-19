@@ -187,10 +187,7 @@ mod tests {
         Car {
             id: 3,
             name: "A".into(),
-            paint: Paint {
-                model: Model::Korolla,
-                rgb: 0,
-            },
+            paint: Paint::basic(Model::Korolla, 0),
             x,
             y: 0.,
             heading: 0.,
@@ -210,6 +207,7 @@ mod tests {
             gates,
             finished: None,
             best_lap: None,
+            ready: false,
         }
     }
 

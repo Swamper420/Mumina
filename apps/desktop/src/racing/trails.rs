@@ -179,10 +179,7 @@ mod tests {
     use std::sync::Arc;
     #[test]
     fn sustained_skids_only_publish_changed_tiles() {
-        let mut d = Driver::practice(Paint {
-            model: Model::Korolla,
-            rgb: 0,
-        });
+        let mut d = Driver::practice(Paint::basic(Model::Korolla, 0));
         let mut v = d.poll().unwrap().unwrap();
         v.track = Arc::new(mumina_client_core::racing::coast_run());
         v.state.phase = Phase::Racing;
@@ -232,10 +229,7 @@ mod tests {
             (Surface::Asphalt, false, false, false),
             (Surface::Concrete, true, false, true),
         ] {
-            let mut d = Driver::practice(Paint {
-                model: Model::Korolla,
-                rgb: 0,
-            });
+            let mut d = Driver::practice(Paint::basic(Model::Korolla, 0));
             let mut prev = d.poll().unwrap().unwrap();
             Arc::make_mut(&mut prev.track).terrain.fill(ground as u8);
             let mut current = prev.clone();

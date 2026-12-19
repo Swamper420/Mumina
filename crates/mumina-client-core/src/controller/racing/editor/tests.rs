@@ -222,10 +222,7 @@ fn circuit_built_from_blank_with_the_tools_is_raced_for_a_lap() {
     assert!(problems(&d.track).is_empty(), "{:?}", problems(&d.track));
 
     let mut race = mumina_racing::Race::default();
-    let paint = Paint {
-        model: Model::Korolla,
-        rgb: 0xd03030,
-    };
+    let paint = Paint::basic(Model::Korolla, 0xd03030);
     race.join(1, "Builder".into(), paint).unwrap();
     race.apply(1, Request::Circuit(d.track.clone())).unwrap();
     race.apply(1, Request::Start).unwrap();

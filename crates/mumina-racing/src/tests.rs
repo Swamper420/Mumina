@@ -1,9 +1,6 @@
 use super::*;
 
-const RED: Paint = Paint {
-    model: Model::Korolla,
-    rgb: 0xe32928,
-};
+const RED: Paint = Paint::basic(Model::Korolla, 0xe32928);
 
 fn practice() -> Race {
     let mut r = Race {
@@ -150,7 +147,14 @@ fn surfaces_and_models_change_handling() {
 
 #[test]
 fn starting_surfaces_and_clearance_for_all_circuits() {
-    for t in [harbor_loop(), pine_bay(), north_pass(), coast_run()] {
+    for t in [
+        harbor_loop(),
+        pine_bay(),
+        north_pass(),
+        coast_run(),
+        laguna_seca(),
+        spa_circuit(),
+    ] {
         validate(&t).unwrap();
         for i in 0..MAX_DRIVERS {
             let (x, y, _) = grid(&t, i);
@@ -161,7 +165,14 @@ fn starting_surfaces_and_clearance_for_all_circuits() {
 
 #[test]
 fn built_in_circuits_line_their_bends_with_fans() {
-    for t in [harbor_loop(), pine_bay(), north_pass(), coast_run()] {
+    for t in [
+        harbor_loop(),
+        pine_bay(),
+        north_pass(),
+        coast_run(),
+        laguna_seca(),
+        spa_circuit(),
+    ] {
         let fans = t
             .objects
             .iter()
@@ -325,6 +336,100 @@ fn coast_run_can_be_finished_with_driver_input_alone() {
         .map(|k| centerline(COAST, k / 20, (k % 20) as f32 / 20.))
         .collect();
     drive_lap(coast_run(), &path, 33., 16., 180);
+}
+
+#[test]
+fn laguna_seca_can_be_finished_with_driver_input_alone() {
+    let path: Vec<_> = (22..=20 * LAGUNA_SECA.len() + 22)
+        .map(|k| centerline(LAGUNA_SECA, k / 20, (k % 20) as f32 / 20.))
+        .collect();
+    drive_lap(laguna_seca(), &path, 33., 16., 180);
+}
+
+#[test]
+fn spa_circuit_can_be_finished_with_driver_input_alone() {
+    let path: Vec<_> = (22..=20 * SPA_CIRCUIT.len() + 22)
+        .map(|k| centerline(SPA_CIRCUIT, k / 20, (k % 20) as f32 / 20.))
+        .collect();
+    drive_lap(spa_circuit(), &path, 33., 16., 180);
+}
+
+#[test]
+fn handbrake_initiates_drift_and_skidding() {
+    let (t, mut c, mut m) = straight(40.);
+    let (mut normal_c, mut normal_m) = (c.clone(), m);
+    m.keys = HANDBRAKE | RIGHT;
+    normal_m.keys = GAS | RIGHT;
+    for _ in 0..18 {
+        drive(&t, &mut c, &mut m, &[]);
+        drive(&t, &mut normal_c, &mut normal_m, &[]);
+    }
+    let hb_slip = (c.heading - m.vy.atan2(m.vx)).abs();
+    let normal_slip = (normal_c.heading - normal_m.vy.atan2(normal_m.vx)).abs();
+    assert!(c.skidding, "handbrake must mark car as skidding");
+    assert!(
+        c.heading > normal_c.heading && hb_slip > normal_slip,
+        "expected stronger rotation & slip with handbrake: {hb_slip:.3} vs {normal_slip:.3}"
+    );
+}
+
+#[test]
+fn mild_crest_stays_grounded_with_denser_gravity() {
+    let (mut t, mut c, mut m) = straight(40.);
+    for row in t.terrain.chunks_mut(WIDTH) {
+        for (x, tile) in row.iter_mut().enumerate().take(55).skip(35) {
+            let h = if (42..=48).contains(&x) { 2 } else { 1 };
+            *tile = Surface::Asphalt as u8 | (h << 4);
+        }
+    }
+    let mut ever_airborne = false;
+    for _ in 0..50 {
+        drive(&t, &mut c, &mut m, &[]);
+        ever_airborne |= c.airborne;
+    }
+    assert!(
+        !ever_airborne,
+        "mild 1-2m crest should not launch a dense car"
+    );
+}
+
+#[test]
+fn lobby_ready_laps_and_kick_rules() {
+    let mut r = practice();
+    r.join(
+        2,
+        "B".into(),
+        Paint {
+            model: Model::Brawler,
+            rgb: 0x0102_0304,
+            accent: 0xff11_2233,
+            wheel_rgb: 0x4455_6677,
+            number: 150,
+            tune: Tune {
+                engine: 6,
+                handling: 6,
+                drift: 6,
+            },
+            ..Paint::default()
+        },
+    )
+    .unwrap();
+    let b_paint = r.state().cars[1].paint;
+    assert_eq!(b_paint.rgb, 0x0002_0304);
+    assert_eq!(b_paint.number, 99);
+    assert!(b_paint.tune.engine + b_paint.tune.handling + b_paint.tune.drift <= TUNE_BUDGET);
+
+    r.apply(2, Request::Ready(true)).unwrap();
+    assert!(r.state().cars[1].ready);
+    assert!(r.apply(2, Request::Laps(5)).is_err());
+    r.apply(1, Request::Laps(5)).unwrap();
+    assert_eq!(r.track().laps, 5);
+    assert!(!r.state().cars[1].ready);
+    assert!(r.apply(2, Request::Kick(1)).is_err());
+    assert!(r.apply(1, Request::Kick(1)).is_err());
+    r.apply(1, Request::Kick(2)).unwrap();
+    assert!(!r.has_driver(2));
+    assert_eq!(r.state().cars.len(), 1);
 }
 
 fn drive_lap(mut t: Track, path: &[(f32, f32)], speed: f32, range: f32, timeout: u32) {

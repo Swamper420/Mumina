@@ -335,8 +335,22 @@ impl Game {
                 }
             }
         }
-        s.set_host(st.cars[0].id == id);
+        let is_host = st.cars[0].id == id;
+        s.set_host(is_host);
         s.set_lobby(lobby);
+        s.set_lobby_laps(t.laps as i32);
+        s.set_self_ready(me.ready);
+        if lobby && st.cars.len() > 1 {
+            let ready_count = st
+                .cars
+                .iter()
+                .enumerate()
+                .filter(|(i, c)| *i == 0 || c.ready)
+                .count();
+            s.set_ready_summary(format!("{ready_count}/{} ready", st.cars.len()).into());
+        } else {
+            s.set_ready_summary(Default::default());
+        }
         s.set_racing(active);
         s.set_results(results);
 
@@ -380,6 +394,9 @@ impl Game {
         } else {
             format!("{:?}", surface(t, me.x, me.y))
         };
+        if me.skidding && !me.airborne {
+            ground += "  ·  DRIFT";
+        }
         if me.stained > 0 {
             ground += "  ·  red tires";
         }
@@ -420,6 +437,8 @@ impl Game {
                 .into(),
         );
 
+        let ids: Vec<_> = cars.iter().map(|c| c.id).collect();
+        *self.row_ids.borrow_mut() = ids;
         let rows = cars
             .iter()
             .enumerate()
@@ -429,6 +448,8 @@ impl Game {
                 result: if lobby {
                     if i == 0 {
                         "Host".into()
+                    } else if c.ready {
+                        "Ready".into()
                     } else {
                         format!("{:?}", c.paint.model).into()
                     }
@@ -442,6 +463,8 @@ impl Game {
                 detail: c.best_lap.map(time).unwrap_or_else(|| "–".into()).into(),
                 color: super::color(c.paint.rgb),
                 mine: c.id == id,
+                ready: c.ready,
+                can_kick: lobby && is_host && c.id != id,
             })
             .collect();
         crate::ui_util::sync_model(&self.rows, rows);

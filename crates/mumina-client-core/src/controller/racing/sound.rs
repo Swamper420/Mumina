@@ -286,11 +286,16 @@ impl Voice {
     fn render(&mut self, out: &mut [f32], dt: f32) {
         let c = &self.car;
         let pace = (c.speed / 64.).clamp(0., 1.);
-        let high = c.paint.model == Model::Nauris;
+        let (pitch, high) = match c.paint.model {
+            Model::Brawler => (0.82, false),
+            Model::Korolla => (1.00, false),
+            Model::Nauris => (1.18, true),
+            Model::Vipera => (1.32, true),
+        };
         let gear = gear(c) as f32;
         let hz = (31. + (c.speed - gear * 14.) * 5.2 + gear * 16. + self.load * 12.)
             * self.doppler
-            * if high { 1.18 } else { 1. };
+            * pitch;
         let roll = if c.airborne { 0. } else { pace.sqrt() };
         let skid = if c.skidding { roll } else { 0. };
         let submerged = c.sinking > 0;
@@ -378,10 +383,7 @@ mod tests {
     use std::sync::Arc;
 
     fn scene() -> View {
-        let mut d = Driver::practice(Paint {
-            model: Model::Korolla,
-            rgb: 0,
-        });
+        let mut d = Driver::practice(Paint::basic(Model::Korolla, 0));
         let mut v = d.poll().unwrap().unwrap();
         v.state.phase = Phase::Racing;
         v.state.cars[0].speed = 42.;

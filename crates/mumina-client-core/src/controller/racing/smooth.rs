@@ -181,10 +181,7 @@ mod tests {
             cars: vec![Car {
                 id: 7,
                 name: "A".into(),
-                paint: Paint {
-                    model: Model::Korolla,
-                    rgb: 0,
-                },
+                paint: Paint::basic(Model::Korolla, 0),
                 x,
                 y: 10.,
                 heading: 3.1,
@@ -204,6 +201,7 @@ mod tests {
                 gates: 0,
                 finished: None,
                 best_lap: None,
+                ready: false,
             }],
         }
     }

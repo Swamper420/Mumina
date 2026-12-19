@@ -11,7 +11,14 @@ export struct RacePose {
     under: bool, airborne: bool,
 }
 /// One line in the standings, results or lobby grid.
-export struct RaceRow { position: int, name: string, result: string, detail: string, color: color, mine: bool }
+export struct RaceRow {
+    position: int, name: string, result: string, detail: string, color: color, mine: bool,
+    ready: bool, can-kick: bool,
+}
+/// Summary of an active server racing room.
+export struct RaceLobbyRoom {
+    id: int, name: string, host: string, track: string, drivers: int, status: string, open: bool,
+}
 export struct CourseTile { x: float, y: float, w: float, h: float, pixels: image }
 export struct TrailTile { x: float, y: float, span: float, pixels: image }
 /// kind: 0 checkpoint label, 1 start arrow, 2 pit crew.
@@ -85,13 +92,39 @@ export global RaceState {
     in property <image> ghost-sprite;
 
     // Lobby and garage.
+    in-out property <int> lobby-tab;
+    in property <int> lobby-laps: 3;
+    in property <bool> self-ready;
+    in property <string> ready-summary;
+    in property <[RaceLobbyRoom]> rooms;
+    in-out property <string> room-name;
     in property <[string]> tracks;
     in-out property <int> track-index;
     in property <string> summary;
     in property <[color]> palette;
+    in property <[color]> accent-palette;
+    in property <[color]> wheel-palette;
     in property <image> preview;
     in-out property <int> paint;
+    in-out property <float> primary-r: 245;
+    in-out property <float> primary-g: 66;
+    in-out property <float> primary-b: 50;
+    in-out property <int> accent-index;
+    in-out property <int> wheel-index;
     in-out property <int> vehicle;
+    in-out property <int> livery;
+    in-out property <int> spoiler;
+    in-out property <int> car-number;
+    in-out property <int> tune-engine: 4;
+    in-out property <int> tune-handling: 4;
+    in-out property <int> tune-drift: 4;
+    in property <float> stat-speed: 65;
+    in property <float> stat-accel: 65;
+    in property <float> stat-grip: 65;
+    in property <float> stat-drift: 65;
+    in-out property <string> car-name;
+    in property <[string]> saved-cars;
+    in-out property <int> saved-car-index;
 
     // Track editor. Tools: 0 brush, 1 fill, 2 raise, 3 lower, 4 smooth,
     // 5 place scenery, 6 checkpoint, 7 start line, 8 move, 9 erase.
@@ -121,6 +154,16 @@ export global RaceState {
     callback tick();
     callback drive(int, bool);
     callback garage();
+    callback pick-preset-color(int);
+    callback save-car(string);
+    callback load-car(int);
+    callback delete-car(int);
+    callback ready();
+    callback set-laps(int);
+    callback kick(int);
+    callback refresh-lobbies();
+    callback create-lobby(string);
+    callback join-lobby(int);
     callback multiplayer();
     callback start();
     callback restart();

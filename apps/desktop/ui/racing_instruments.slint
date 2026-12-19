@@ -26,7 +26,8 @@ export component Gauge inherits Rectangle {
 component KeyCap inherits Rectangle {
     in property <string> label;
     in property <bool> lit;
-    width: 26px; height: 22px;
+    in property <length> cap-width: 26px;
+    width: root.cap-width; height: 22px;
     background: root.lit ? Theme.btn-primary : Theme.btn;
     border-radius: Theme.radius-md; border-width: 1px;
     border-color: root.lit ? Theme.border-accent : Theme.border-control;
@@ -40,15 +41,20 @@ export component DrivingKeys inherits VerticalLayout {
     HorizontalLayout {
         spacing: 5px;
         KeyCap { label: "W"; lit: Math.mod(root.held, 2) == 1; }
-        Label { text: "Gas"; width: 61px; }
+        Label { text: "Gas"; width: 52px; }
         KeyCap { label: "S"; lit: Math.mod(floor(root.held / 2), 2) == 1; }
         Label { text: "Brake / reverse"; horizontal-stretch: 1; }
     }
     HorizontalLayout {
         spacing: 5px;
         KeyCap { label: "A"; lit: Math.mod(floor(root.held / 4), 2) == 1; }
-        KeyCap { label: "D"; lit: root.held >= 8; }
-        Label { text: "Steer"; width: 36px; }
-        Label { text: "or use arrow keys"; color: Theme.text-secondary; horizontal-stretch: 1; }
+        KeyCap { label: "D"; lit: Math.mod(floor(root.held / 8), 2) == 1; }
+        Label { text: "Steer"; width: 38px; }
+        Label { text: "or arrow keys"; color: Theme.text-secondary; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "SPACE"; cap-width: 57px; lit: Math.mod(floor(root.held / 16), 2) == 1; }
+        Label { text: "Handbrake / Drift"; color: Theme.text-accent; horizontal-stretch: 1; }
     }
 }

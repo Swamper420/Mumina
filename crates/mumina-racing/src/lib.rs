@@ -60,6 +60,10 @@ impl Race {
         &self.state
     }
 
+    pub fn has_driver(&self, id: SessionId) -> bool {
+        self.state.cars.iter().any(|c| c.id == id)
+    }
+
     pub fn join(&mut self, id: SessionId, name: String, paint: Paint) -> Result<(), &'static str> {
         if self.state.phase != Phase::Lobby {
             return Err("Race underway. Join when the host reopens the lobby");
@@ -70,6 +74,7 @@ impl Race {
         if self.state.cars.iter().any(|c| c.id == id) {
             return Err("Already on the grid");
         }
+        let paint = paint.normalized();
         self.state
             .cars
             .push(new_car(&self.track, self.motion.len(), id, name, paint));
@@ -105,18 +110,37 @@ impl Race {
             .position(|c| c.id == id)
             .ok_or("Join the race first")?;
         match request {
-            Request::Input(keys) => self.motion[i].keys = keys & 15,
-            Request::Lobby | Request::Start if i != 0 => {
-                return Err("Only the host can start or reset");
+            Request::Input(keys) => self.motion[i].keys = keys & 31,
+            Request::Lobby | Request::Start | Request::Laps(_) | Request::Kick(_) if i != 0 => {
+                return Err("Only the host can start, configure, kick, or reset");
             }
             Request::Lobby => self.reset(),
             _ if self.state.phase != Phase::Lobby => return Err("Wait for the lobby"),
             Request::Start => self.state.phase = Phase::Countdown(3 * HZ as u16),
-            Request::Garage(paint) => self.state.cars[i].paint = paint,
+            Request::Garage(paint) => self.state.cars[i].paint = paint.normalized(),
+            Request::Ready(on) => self.state.cars[i].ready = on,
+            Request::Laps(laps) => {
+                if !(1..=12).contains(&laps) {
+                    return Err("Choose 1–12 laps");
+                }
+                Arc::make_mut(&mut self.track).laps = laps;
+                for c in &mut self.state.cars {
+                    c.ready = false;
+                }
+            }
+            Request::Kick(target) => {
+                if target == id {
+                    return Err("Host cannot kick self");
+                }
+                self.leave(target);
+            }
             Request::Circuit(t) => {
                 validate(&t)?;
                 self.track = Arc::new(t);
                 self.reset();
+            }
+            Request::ListLobbies | Request::CreateLobby { .. } | Request::JoinLobby { .. } => {
+                return Err("Lobby management requests are handled by the server");
             }
         }
         Ok(())
@@ -263,6 +287,7 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
         gates: 0,
         finished: None,
         best_lap: None,
+        ready: false,
     }
 }
 

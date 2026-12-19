@@ -2,14 +2,20 @@
 use crate::track::*;
 use mumina_protocol::racing::*;
 
-fn gate(x: u16, y: u16, u: u16, v: u16) -> Gate {
+#[path = "famous_circuits.rs"]
+mod famous;
+#[cfg(test)]
+pub(crate) use famous::{LAGUNA_SECA, SPA_CIRCUIT};
+pub use famous::{laguna_seca, spa_circuit};
+
+pub(crate) fn gate(x: u16, y: u16, u: u16, v: u16) -> Gate {
     Gate {
         a: p(x, y),
         b: p(u, v),
     }
 }
 
-fn object(x: u16, y: u16, kind: Prop) -> Object {
+pub(crate) fn object(x: u16, y: u16, kind: Prop) -> Object {
     Object {
         at: p(x, y),
         kind,
@@ -17,7 +23,7 @@ fn object(x: u16, y: u16, kind: Prop) -> Object {
     }
 }
 
-fn p(x: u16, y: u16) -> Point {
+pub(crate) fn p(x: u16, y: u16) -> Point {
     Point { x, y }
 }
 
@@ -204,7 +210,7 @@ pub(crate) fn centerline(route: &[(f32, f32)], i: usize, u: f32) -> (f32, f32) {
     (spline(a.0, b.0, c.0, d.0), spline(a.1, b.1, c.1, d.1))
 }
 
-fn ribbon(t: &mut Track, route: &[(f32, f32)], material: impl Fn(usize) -> Surface) {
+pub(crate) fn ribbon(t: &mut Track, route: &[(f32, f32)], material: impl Fn(usize) -> Surface) {
     let pitch = t.layout.pitch() as f32;
     let radius = if t.layout == Layout::Grand { 18. } else { 9.6 };
     for i in 0..route.len() {
@@ -229,7 +235,7 @@ fn ribbon(t: &mut Track, route: &[(f32, f32)], material: impl Fn(usize) -> Surfa
 
 /// Line the outside of each bend with fans in two staggered rows past the curb.
 /// Running wide through them costs speed and leaves red tire marks.
-fn crowds(t: &mut Track, route: &[(f32, f32)]) {
+pub(crate) fn crowds(t: &mut Track, route: &[(f32, f32)]) {
     let road = if t.layout == Layout::Grand { 18. } else { 9.6 };
     let n = route.len();
     let line: Vec<_> = (0..n * 40)
@@ -300,7 +306,7 @@ fn fan(t: &mut Track, x: f32, y: f32) {
     });
 }
 
-fn forest(t: &mut Track, ground: Surface) {
+pub(crate) fn forest(t: &mut Track, ground: Surface) {
     let mut seed = 43u32;
     let grand = t.layout == Layout::Grand;
     // Fans don't count against the tree budget.

@@ -131,17 +131,141 @@ pub struct Track {
     pub laps: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Model {
     #[default]
     Korolla,
     Nauris,
+    Vipera,
+    Brawler,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Livery {
+    #[default]
+    Solid,
+    TwinStripe,
+    CenterStripe,
+    TwoTone,
+    SideFlash,
+    Checkered,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Spoiler {
+    #[default]
+    None,
+    Lip,
+    GtWing,
+    Ducktail,
+}
+
+pub const TUNE_BUDGET: u8 = 12;
+pub const TUNE_MAX: u8 = 6;
+pub const MAX_LOBBIES: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tune {
+    pub engine: u8,
+    pub handling: u8,
+    pub drift: u8,
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Self {
+            engine: 4,
+            handling: 4,
+            drift: 4,
+        }
+    }
+}
+
+fn default_accent() -> u32 {
+    0xf0f4f8
+}
+
+fn default_wheel() -> u32 {
+    0x2a2f3d
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Paint {
     pub model: Model,
     pub rgb: u32,
+    #[serde(default = "default_accent")]
+    pub accent: u32,
+    #[serde(default)]
+    pub livery: Livery,
+    #[serde(default)]
+    pub spoiler: Spoiler,
+    #[serde(default = "default_wheel")]
+    pub wheel_rgb: u32,
+    #[serde(default)]
+    pub number: u8,
+    #[serde(default)]
+    pub tune: Tune,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self::basic(Model::Korolla, 0xf54232)
+    }
+}
+
+impl Paint {
+    pub const fn basic(model: Model, rgb: u32) -> Self {
+        Self {
+            model,
+            rgb,
+            accent: 0xf0f4f8,
+            livery: Livery::Solid,
+            spoiler: Spoiler::None,
+            wheel_rgb: 0x2a2f3d,
+            number: 0,
+            tune: Tune {
+                engine: 4,
+                handling: 4,
+                drift: 4,
+            },
+        }
+    }
+
+    pub fn normalized(mut self) -> Self {
+        self.rgb &= 0x00ff_ffff;
+        self.accent &= 0x00ff_ffff;
+        self.wheel_rgb &= 0x00ff_ffff;
+        self.number = self.number.min(99);
+        self.tune.engine = self.tune.engine.min(TUNE_MAX);
+        self.tune.handling = self.tune.handling.min(TUNE_MAX);
+        self.tune.drift = self.tune.drift.min(TUNE_MAX);
+        while self.tune.engine + self.tune.handling + self.tune.drift > TUNE_BUDGET {
+            if self.tune.engine >= self.tune.handling && self.tune.engine >= self.tune.drift {
+                self.tune.engine -= 1;
+            } else if self.tune.handling >= self.tune.drift {
+                self.tune.handling -= 1;
+            } else {
+                self.tune.drift -= 1;
+            }
+        }
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCar {
+    pub name: String,
+    pub paint: Paint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbySummary {
+    pub id: u32,
+    pub name: String,
+    pub host: String,
+    pub track: String,
+    pub drivers: u8,
+    pub phase: Phase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +304,8 @@ pub struct Car {
     pub gates: u8,
     pub finished: Option<u32>,
     pub best_lap: Option<u32>,
+    #[serde(default)]
+    pub ready: bool,
 }
 
 /// Grid order is stable. The first remaining driver is the host.
@@ -196,6 +322,7 @@ pub const GAS: u8 = 1;
 pub const BRAKE: u8 = 2;
 pub const LEFT: u8 = 4;
 pub const RIGHT: u8 = 8;
+pub const HANDBRAKE: u8 = 16;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -204,12 +331,19 @@ pub enum Request {
     Start,
     Lobby,
     Input(u8),
+    Ready(bool),
+    Laps(u8),
+    Kick(SessionId),
+    ListLobbies,
+    CreateLobby { name: String, paint: Paint },
+    JoinLobby { lobby_id: u32, paint: Paint },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Event {
     Circuit(Track),
     Update(Standings),
+    Lobbies(Vec<LobbySummary>),
     Error(String),
 }
 

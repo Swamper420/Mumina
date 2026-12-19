@@ -269,33 +269,231 @@ pub fn tile(kind: Prop, seed: i32) -> Canvas {
     tile
 }
 
+fn contrast_ink(rgb: u32) -> u32 {
+    let r = (rgb >> 16) & 255;
+    let g = (rgb >> 8) & 255;
+    let b = rgb & 255;
+    if r * 299 + g * 587 + b * 114 > 150_000 {
+        0x141820
+    } else {
+        0xf7f9fc
+    }
+}
+
+/// Crisp 3×5 pixel digits oriented east-facing for roof/hood numbers.
+const DIGITS_3X5: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111], // 0
+    [0b010, 0b110, 0b010, 0b010, 0b111], // 1
+    [0b111, 0b001, 0b111, 0b100, 0b111], // 2
+    [0b111, 0b001, 0b111, 0b001, 0b111], // 3
+    [0b101, 0b101, 0b111, 0b001, 0b001], // 4
+    [0b111, 0b100, 0b111, 0b001, 0b111], // 5
+    [0b111, 0b100, 0b111, 0b101, 0b111], // 6
+    [0b111, 0b001, 0b001, 0b010, 0b010], // 7
+    [0b111, 0b101, 0b111, 0b101, 0b111], // 8
+    [0b111, 0b101, 0b111, 0b001, 0b111], // 9
+];
+
+fn draw_number(c: &mut Canvas, number: u8, x: i32, y: i32, bg: u32) {
+    if number == 0 {
+        return;
+    }
+    let text_ink = contrast_ink(bg);
+    let num = number.min(99);
+    let draw_digit = |c: &mut Canvas, d: usize, ox: i32, oy: i32| {
+        let rows = DIGITS_3X5[d];
+        for (r, &bits) in rows.iter().enumerate() {
+            for col in 0..3 {
+                if (bits >> (2 - col)) & 1 == 1 {
+                    c.rect(ox + r as i32, oy + col, 1, 1, text_ink);
+                }
+            }
+        }
+    };
+    if num < 10 {
+        c.rect(x - 1, y - 1, 7, 5, bg);
+        draw_digit(c, num as usize, x, y);
+    } else {
+        c.rect(x - 1, y - 2, 7, 9, bg);
+        draw_digit(c, (num / 10) as usize, x, y - 1);
+        draw_digit(c, (num % 10) as usize, x, y + 3);
+    }
+}
+
 fn body(paint: Paint) -> Canvas {
+    let paint = paint.normalized();
     let mut c = Canvas::new(56, 30);
     let ink = paint.rgb;
-    let rear = if paint.model == Model::Korolla { 4 } else { 9 };
-    for y in [0, 24] {
+    let accent = paint.accent;
+    let wheel_rim = paint.wheel_rgb;
+    let (rear, front, body_y, body_h) = match paint.model {
+        Model::Korolla => (4, 52, 5, 20),
+        Model::Nauris => (9, 51, 5, 20),
+        Model::Vipera => (5, 54, 6, 18),
+        Model::Brawler => (3, 53, 4, 22),
+    };
+    // Wheels with custom rim finish.
+    let wheel_ys = match paint.model {
+        Model::Vipera => [1, 23],
+        _ => [0, 24],
+    };
+    for y in wheel_ys {
         for x in [9, 37] {
             c.rect(x, y, 11, 6, 0x151821);
+            let rim_y = if y < 15 { y + 1 } else { y + 3 };
+            c.rect(x + 2, rim_y, 7, 2, wheel_rim);
+            c.rect(x + 4, rim_y, 3, 1, shade(wheel_rim, 48));
         }
     }
-    c.rect(rear, 3, 53 - rear, 24, 0x172532);
-    c.rect(rear - 2, 6, 57 - rear, 18, 0x152436);
-    c.rect(rear, 5, 52 - rear, 20, shade(ink, -42));
-    c.rect(rear, 5, 52 - rear, 17, ink);
-    c.rect(rear + 1, 5, 48 - rear, 2, shade(ink, 62));
-    c.rect(15, 5, 24, 20, 0x1c3045);
-    c.rect(16, 7, 21, 6, 0x48677f);
-    c.rect(20, 6, 11, 18, ink);
-    c.rect(21, 8, 9, 3, shade(ink, 60));
-    c.rect(34, 7, 2, 14, 0x8db7ce);
-    for y in [6, 19] {
-        c.rect(49, y, 4, 5, 0xfff5ac);
+    // Outer chassis outline and nose.
+    c.rect(rear, body_y - 2, front - rear + 1, body_h + 4, 0x172532);
+    c.rect(rear - 2, body_y + 1, front - rear + 5, body_h - 2, 0x152436);
+    // Base paint + vertical shading.
+    c.rect(rear, body_y, front - rear, body_h, shade(ink, -42));
+    c.rect(rear, body_y, front - rear, body_h - 3, ink);
+    c.rect(rear + 1, body_y, front - rear - 4, 2, shade(ink, 62));
+
+    // Livery accents painted before cabin glass so windows stay clean.
+    let mid_y = body_y + body_h / 2;
+    match paint.livery {
+        Livery::Solid => {}
+        Livery::TwinStripe => {
+            c.rect(rear + 1, mid_y - 4, front - rear - 2, 3, accent);
+            c.rect(rear + 1, mid_y + 1, front - rear - 2, 3, accent);
+        }
+        Livery::CenterStripe => {
+            c.rect(rear + 1, mid_y - 3, front - rear - 2, 6, accent);
+        }
+        Livery::TwoTone => {
+            c.rect(rear + 1, mid_y, front - rear - 2, body_h / 2 - 1, accent);
+            c.rect(rear + 1, mid_y, front - rear - 2, 1, shade(accent, 40));
+        }
+        Livery::SideFlash => {
+            for step in 0..24 {
+                let x = rear + 6 + step;
+                let h = 2 + (step / 6);
+                if x < front - 2 {
+                    c.rect(x, body_y + 1, 2, h, accent);
+                    c.rect(x, body_y + body_h - 1 - h, 2, h, accent);
+                }
+            }
+        }
+        Livery::Checkered => {
+            for gx in 0..3 {
+                for gy in 0..(body_h / 3) {
+                    if (gx + gy) % 2 == 0 {
+                        c.rect(rear + 2 + gx * 3, body_y + gy * 3, 3, 3, accent);
+                    }
+                }
+            }
+        }
+    }
+
+    // Model-specific cockpit & hood details.
+    match paint.model {
+        Model::Korolla => {
+            c.rect(15, 5, 24, 20, 0x1c3045);
+            c.rect(16, 7, 21, 6, 0x48677f);
+            c.rect(20, 6, 11, 18, ink);
+            if matches!(paint.livery, Livery::TwinStripe) {
+                c.rect(20, mid_y - 4, 11, 3, accent);
+                c.rect(20, mid_y + 1, 11, 3, accent);
+            } else if matches!(paint.livery, Livery::CenterStripe) {
+                c.rect(20, mid_y - 3, 11, 6, accent);
+            }
+            c.rect(21, 8, 9, 3, shade(ink, 60));
+            c.rect(34, 7, 2, 14, 0x8db7ce);
+        }
+        Model::Nauris => {
+            c.rect(16, 5, 23, 20, 0x1c3045);
+            c.rect(17, 7, 20, 6, 0x48677f);
+            c.rect(18, 6, 13, 18, ink);
+            if matches!(paint.livery, Livery::TwinStripe) {
+                c.rect(18, mid_y - 4, 13, 3, accent);
+                c.rect(18, mid_y + 1, 13, 3, accent);
+            } else if matches!(paint.livery, Livery::CenterStripe) {
+                c.rect(18, mid_y - 3, 13, 6, accent);
+            }
+            // Roof rally scoop
+            c.rect(26, 13, 4, 4, 0x202736);
+            c.rect(28, 14, 2, 2, 0xf0f0ef);
+            c.rect(34, 7, 2, 14, 0x8db7ce);
+            c.rect(40, 13, 10, 4, 0xf0f0ef);
+        }
+        Model::Vipera => {
+            // Aerodynamic rear engine louvres
+            for vx in [9, 12, 15] {
+                c.rect(vx, 9, 2, 12, 0x1d222b);
+            }
+            c.rect(19, 7, 20, 16, 0x182b3f);
+            c.rect(20, 8, 17, 5, 0x4c6f8a);
+            c.rect(22, 8, 10, 14, ink);
+            if matches!(paint.livery, Livery::TwinStripe) {
+                c.rect(22, mid_y - 3, 10, 2, accent);
+                c.rect(22, mid_y + 1, 10, 2, accent);
+            } else if matches!(paint.livery, Livery::CenterStripe) {
+                c.rect(22, mid_y - 2, 10, 4, accent);
+            }
+            c.rect(35, 8, 2, 14, 0x99c6dd);
+            // Front splitter
+            c.rect(front - 1, 7, 2, 16, 0x1e222c);
+        }
+        Model::Brawler => {
+            c.rect(13, 4, 23, 22, 0x1a2c3d);
+            c.rect(14, 6, 20, 6, 0x456077);
+            c.rect(18, 5, 11, 20, ink);
+            if matches!(paint.livery, Livery::TwinStripe) {
+                c.rect(18, mid_y - 4, 11, 3, accent);
+                c.rect(18, mid_y + 1, 11, 3, accent);
+            } else if matches!(paint.livery, Livery::CenterStripe) {
+                c.rect(18, mid_y - 3, 11, 6, accent);
+            }
+            c.rect(32, 6, 2, 18, 0x8db7ce);
+            // Raised muscle hood blower
+            c.rect(38, 11, 10, 8, 0x222630);
+            c.rect(40, 12, 6, 6, 0x9aa4b2);
+            c.rect(44, 13, 2, 4, 0x1b1e26);
+        }
+    }
+
+    // Racing number on hood or roof.
+    let num_x = match paint.model {
+        Model::Brawler => 21,
+        Model::Vipera => 24,
+        _ => 22,
+    };
+    let num_bg = match paint.livery {
+        Livery::Solid => ink,
+        _ => accent,
+    };
+    draw_number(&mut c, paint.number, num_x, 13, num_bg);
+
+    // Headlights and taillights.
+    let light_lo = body_y + 1;
+    let light_hi = body_y + body_h - 6;
+    for y in [light_lo, light_hi] {
+        c.rect(front - 3, y, 4, 5, 0xfff5ac);
         c.rect(rear - 1, y, 3, 5, 0xff4526);
     }
-    if paint.model == Model::Nauris {
-        c.rect(6, 2, 4, 26, 0x232531);
-        c.rect(40, 13, 12, 4, 0xf0f0ef);
+
+    // Spoiler / wing options.
+    match paint.spoiler {
+        Spoiler::None => {}
+        Spoiler::Lip => {
+            c.rect(rear - 1, body_y + 1, 3, body_h - 2, shade(accent, -25));
+        }
+        Spoiler::GtWing => {
+            c.rect(rear - 2, body_y - 3, 5, body_h + 6, 0x1c202a);
+            c.rect(rear - 1, body_y - 2, 3, body_h + 4, accent);
+            c.rect(rear - 2, body_y - 3, 6, 2, 0x151821);
+            c.rect(rear - 2, body_y + body_h + 1, 6, 2, 0x151821);
+        }
+        Spoiler::Ducktail => {
+            c.rect(rear - 2, body_y + 1, 4, body_h - 2, shade(ink, 28));
+            c.rect(rear - 2, body_y + 2, 2, body_h - 4, accent);
+        }
     }
+
     c
 }
 

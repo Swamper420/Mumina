@@ -97,8 +97,7 @@ impl MuminaServer {
         );
 
         let shared_config = Arc::new(self.config);
-        let racing = Arc::new(crate::racing::Lobby::new());
-        let race_ticker = tokio::spawn(racing.clone().run());
+        let racing = Arc::new(crate::racing::RacingHub::new());
         let party_ticker = tokio::spawn(crate::watch_party::tick_parties(Arc::clone(&self.state)));
         let draw_game_ticker = spawn_draw_game_ticker(Arc::clone(&self.state));
         let coop = Coop::new(self.store.clone());
@@ -139,7 +138,6 @@ impl MuminaServer {
         party_ticker.abort();
         coop_ticker.abort();
         draw_game_ticker.abort();
-        race_ticker.abort();
         self.endpoint.close(0u32.into(), b"server shutdown");
         self.endpoint.wait_idle().await;
         Ok(())
@@ -155,7 +153,7 @@ async fn handle_connection(
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
     panels: BotPanelHub,
-    racing: Arc<crate::racing::Lobby>,
+    racing: Arc<crate::racing::RacingHub>,
     coop: Arc<Coop>,
 ) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;

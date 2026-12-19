@@ -1,0 +1,211 @@
+// Personal car creator panel inside the Lobby's Garage tab.
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, AeroSlider, Gloss, Label, SectionHeader, SegmentedButtons } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+import { Gauge } from "racing_instruments.slint";
+
+component StepRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> value;
+    in property <bool> can-minus;
+    in property <bool> can-plus;
+    callback changed-by(int);
+    spacing: 6px;
+    height: 24px;
+    Label { text: root.title; width: 68px; vertical-alignment: center; }
+    AeroButton {
+        text: "−"; width: 28px; enabled: root.can-minus;
+        clicked => { root.changed-by(-1); }
+    }
+    Label {
+        text: root.value; horizontal-alignment: center; vertical-alignment: center;
+        horizontal-stretch: 1; font-weight: 700; font-family: Theme.font-mono;
+    }
+    AeroButton {
+        text: "+"; width: 28px; enabled: root.can-plus;
+        clicked => { root.changed-by(1); }
+    }
+}
+
+export component RaceGarage inherits VerticalLayout {
+    spacing: 8px;
+
+    // Live preview card.
+    Rectangle {
+        height: 82px;
+        background: Theme.input;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        clip: true;
+        for stripe in 3: Rectangle {
+            x: 2px; width: parent.width - 4px;
+            height: stripe == 1 ? 10px : 3px;
+            y: (parent.height - self.height) / 2 + (stripe - 1) * 12px;
+            background: rgb(round(RaceState.primary-r), round(RaceState.primary-g), round(RaceState.primary-b)).with-alpha(0.28);
+        }
+        Image {
+            y: 6px; width: 100%; height: parent.height - 12px;
+            source: RaceState.preview; image-fit: contain; image-rendering: pixelated;
+        }
+    }
+
+    // Stat gauges.
+    HorizontalLayout {
+        spacing: 4px;
+        Gauge { label: "Spd"; value: RaceState.stat-speed; horizontal-stretch: 1; height: 18px; }
+        Gauge { label: "Acc"; value: RaceState.stat-accel; horizontal-stretch: 1; height: 18px; }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Gauge { label: "Grip"; value: RaceState.stat-grip; horizontal-stretch: 1; height: 18px; }
+        Gauge { label: "Drift"; value: RaceState.stat-drift; horizontal-stretch: 1; height: 18px; }
+    }
+
+    SectionHeader { title: "BODY"; }
+    SegmentedButtons {
+        options: ["Korolla", "Nauris", "Vipera", "Brawler"];
+        current-index <=> RaceState.vehicle;
+        selected(i) => { RaceState.garage(); }
+    }
+
+    SectionHeader { title: "PAINT"; }
+    HorizontalLayout {
+        height: 22px; spacing: 4px;
+        for c[i] in RaceState.palette: Rectangle {
+            background: c;
+            border-radius: Theme.radius-sm;
+            border-width: RaceState.paint == i ? 2px : 1px;
+            border-color: RaceState.paint == i ? Theme.text-bright : Theme.border-inset;
+            Gloss { }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { RaceState.pick-preset-color(i); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: "R"; width: 14px; color: Theme.text-danger; vertical-alignment: center; font-weight: 700; }
+        AeroSlider {
+            require-ctrl-wheel: true;
+            minimum: 0; maximum: 255; step: 1; value <=> RaceState.primary-r; horizontal-stretch: 1;
+            moved(v) => { RaceState.paint = -1; RaceState.garage(); }
+        }
+        Label { text: round(RaceState.primary-r); width: 26px; horizontal-alignment: right; font-family: Theme.font-mono; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: "G"; width: 14px; color: Theme.text-success; vertical-alignment: center; font-weight: 700; }
+        AeroSlider {
+            require-ctrl-wheel: true;
+            minimum: 0; maximum: 255; step: 1; value <=> RaceState.primary-g; horizontal-stretch: 1;
+            moved(v) => { RaceState.paint = -1; RaceState.garage(); }
+        }
+        Label { text: round(RaceState.primary-g); width: 26px; horizontal-alignment: right; font-family: Theme.font-mono; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: "B"; width: 14px; color: Theme.text-accent; vertical-alignment: center; font-weight: 700; }
+        AeroSlider {
+            require-ctrl-wheel: true;
+            minimum: 0; maximum: 255; step: 1; value <=> RaceState.primary-b; horizontal-stretch: 1;
+            moved(v) => { RaceState.paint = -1; RaceState.garage(); }
+        }
+        Label { text: round(RaceState.primary-b); width: 26px; horizontal-alignment: right; font-family: Theme.font-mono; }
+    }
+
+    SectionHeader { title: "LIVERY & AERO"; }
+    AeroComboBox {
+        model: ["Solid", "Twin Stripe", "Center Stripe", "Two-Tone", "Side Flash", "Checkered"];
+        current-index <=> RaceState.livery;
+        selected(i) => { RaceState.garage(); }
+    }
+    Label { text: "Accent color"; color: Theme.text-secondary; }
+    HorizontalLayout {
+        height: 20px; spacing: 4px;
+        for c[i] in RaceState.accent-palette: Rectangle {
+            background: c;
+            border-radius: Theme.radius-sm;
+            border-width: RaceState.accent-index == i ? 2px : 1px;
+            border-color: RaceState.accent-index == i ? Theme.text-bright : Theme.border-inset;
+            Gloss { }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { RaceState.accent-index = i; RaceState.garage(); } }
+        }
+    }
+    Label { text: "Spoiler"; color: Theme.text-secondary; }
+    SegmentedButtons {
+        options: ["None", "Lip", "GT", "Duck"];
+        current-index <=> RaceState.spoiler;
+        selected(i) => { RaceState.garage(); }
+    }
+    Label { text: "Wheels"; color: Theme.text-secondary; }
+    HorizontalLayout {
+        height: 20px; spacing: 4px;
+        for c[i] in RaceState.wheel-palette: Rectangle {
+            background: c;
+            border-radius: Theme.radius-sm;
+            border-width: RaceState.wheel-index == i ? 2px : 1px;
+            border-color: RaceState.wheel-index == i ? Theme.text-bright : Theme.border-inset;
+            Gloss { }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { RaceState.wheel-index = i; RaceState.garage(); } }
+        }
+    }
+    StepRow {
+        title: "Number"; value: RaceState.car-number;
+        can-minus: RaceState.car-number > 0;
+        can-plus: RaceState.car-number < 99;
+        changed-by(d) => { RaceState.car-number = clamp(RaceState.car-number + d, 0, 99); RaceState.garage(); }
+    }
+
+    property <int> points-left: 12 - (RaceState.tune-engine + RaceState.tune-handling + RaceState.tune-drift);
+    SectionHeader { title: "TUNE   (" + root.points-left + " pts left)"; }
+    StepRow {
+        title: "Engine"; value: RaceState.tune-engine;
+        can-minus: RaceState.tune-engine > 0;
+        can-plus: RaceState.tune-engine < 6 && root.points-left > 0;
+        changed-by(d) => { RaceState.tune-engine = clamp(RaceState.tune-engine + d, 0, 6); RaceState.garage(); }
+    }
+    StepRow {
+        title: "Handling"; value: RaceState.tune-handling;
+        can-minus: RaceState.tune-handling > 0;
+        can-plus: RaceState.tune-handling < 6 && root.points-left > 0;
+        changed-by(d) => { RaceState.tune-handling = clamp(RaceState.tune-handling + d, 0, 6); RaceState.garage(); }
+    }
+    StepRow {
+        title: "Drift"; value: RaceState.tune-drift;
+        can-minus: RaceState.tune-drift > 0;
+        can-plus: RaceState.tune-drift < 6 && root.points-left > 0;
+        changed-by(d) => { RaceState.tune-drift = clamp(RaceState.tune-drift + d, 0, 6); RaceState.garage(); }
+    }
+
+    SectionHeader { title: "MY GARAGE"; }
+    HorizontalLayout {
+        spacing: 6px;
+        AeroLineEdit {
+            text <=> RaceState.car-name;
+            placeholder: "Build name…";
+            horizontal-stretch: 1;
+        }
+        AeroButton {
+            text: "Save";
+            clicked => { RaceState.save-car(RaceState.car-name); }
+        }
+    }
+    if RaceState.saved-cars.length > 0: VerticalLayout {
+        spacing: 6px;
+        AeroComboBox {
+            model: RaceState.saved-cars;
+            current-index <=> RaceState.saved-car-index;
+            selected(i) => { RaceState.load-car(i); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                text: "Load"; horizontal-stretch: 1;
+                clicked => { RaceState.load-car(RaceState.saved-car-index); }
+            }
+            AeroButton {
+                text: "Delete"; danger: true;
+                clicked => { RaceState.delete-car(RaceState.saved-car-index); }
+            }
+        }
+    }
+}

@@ -8,6 +8,93 @@ impl ClientController {
         self.state.read().await.engine.config_dir().join("tracks")
     }
 
+    async fn garage_path(&self) -> PathBuf {
+        self.state
+            .read()
+            .await
+            .engine
+            .config_dir()
+            .join("garage.json")
+    }
+
+    pub async fn saved_cars(&self) -> Result<Vec<SavedCar>, String> {
+        let path = self.garage_path().await;
+        tokio::task::spawn_blocking(move || {
+            if !path.exists() {
+                return Ok(Vec::new());
+            }
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let mut cars: Vec<SavedCar> = serde_json::from_slice(&bytes).unwrap_or_default();
+            for car in &mut cars {
+                car.paint = car.paint.normalized();
+            }
+            cars.truncate(32);
+            Ok(cars)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn save_car(&self, mut car: SavedCar) -> Result<(), String> {
+        car.name = car.name.trim().to_string();
+        if car.name.is_empty()
+            || car.name.chars().count() > 32
+            || car.name.chars().any(char::is_control)
+        {
+            return Err("Use a car name of 1–32 characters".into());
+        }
+        car.paint = car.paint.normalized();
+        let path = self.garage_path().await;
+        tokio::task::spawn_blocking(move || {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut cars: Vec<SavedCar> = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            if let Some(existing) = cars
+                .iter_mut()
+                .find(|c| c.name.eq_ignore_ascii_case(&car.name))
+            {
+                *existing = car;
+            } else {
+                if cars.len() >= 32 {
+                    return Err("Garage is full (32 cars max)".into());
+                }
+                cars.push(car);
+            }
+            let bytes = serde_json::to_vec(&cars).map_err(|e| e.to_string())?;
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, bytes)
+                .and_then(|()| std::fs::rename(tmp, path))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn delete_car(&self, name: String) -> Result<(), String> {
+        let path = self.garage_path().await;
+        tokio::task::spawn_blocking(move || {
+            if !path.exists() {
+                return Ok(());
+            }
+            let mut cars: Vec<SavedCar> = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            cars.retain(|c| !c.name.eq_ignore_ascii_case(&name));
+            let bytes = serde_json::to_vec(&cars).map_err(|e| e.to_string())?;
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, bytes)
+                .and_then(|()| std::fs::rename(tmp, path))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     pub async fn save_track(&self, t: Track) -> Result<(), String> {
         validate(&t)?;
         let dir = self.track_dir().await;

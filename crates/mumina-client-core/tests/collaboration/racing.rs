@@ -61,17 +61,11 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
     a.server_tracks(TrackRequest::Remove(grand.name))
         .await
         .unwrap();
-    let paint = Paint {
-        model: Model::Nauris,
-        rgb: 0xe30921,
-    };
+    let paint = Paint::basic(Model::Nauris, 0xe30921);
     let mut host = a.join_race(paint).await.unwrap();
     wait(&mut host, |v| v.state.cars.len() == 1).await;
     let mut guest = b
-        .join_race(Paint {
-            model: Model::Korolla,
-            rgb: 0xffbb33,
-        })
+        .join_race(Paint::basic(Model::Korolla, 0xffbb33))
         .await
         .unwrap();
     let v = wait(&mut guest, |v| v.state.cars.len() == 2).await;
@@ -156,6 +150,101 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
     guest.send(Request::Lobby).unwrap();
     wait(&mut guest, |v| v.state.phase == Phase::Lobby).await;
     drop(guest);
+    a.disconnect().await;
+    b.disconnect().await;
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = tokio::fs::remove_dir_all(dir).await;
+}
+
+#[tokio::test]
+async fn multi_room_lobbies_ready_laps_kick_and_saved_garage() {
+    let dir = std::env::temp_dir().join(format!("mumina-lobby-test-{}", std::process::id()));
+    let pw = tokio::task::spawn_blocking(|| hash_password("race"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut config = ServerConfig::default_with_data_dir(dir.join("server"), pw);
+    config.listen_addr = "127.0.0.1:0".parse().unwrap();
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).unwrap();
+    let fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (stop, rx) = watch::channel(false);
+    let server = tokio::spawn(server.run(rx));
+    let a = ClientController::open_in_dir(&dir.join("a")).unwrap();
+    let b = ClientController::open_in_dir(&dir.join("b")).unwrap();
+    super::connect(&a, port, "race", &fp).await;
+    super::connect(&b, port, "race", &fp).await;
+
+    let custom_car = SavedCar {
+        name: "Drift King".into(),
+        paint: Paint {
+            model: Model::Brawler,
+            rgb: 0x2299ff,
+            accent: 0xffd92e,
+            livery: Livery::TwinStripe,
+            spoiler: Spoiler::GtWing,
+            wheel_rgb: 0xe3e9ee,
+            number: 42,
+            tune: Tune {
+                engine: 4,
+                handling: 3,
+                drift: 5,
+            },
+        },
+    };
+    a.save_car(custom_car.clone()).await.unwrap();
+    assert_eq!(a.saved_cars().await.unwrap(), vec![custom_car.clone()]);
+
+    let mut host = a
+        .create_race_lobby("Friday Drift".into(), custom_car.paint)
+        .await
+        .unwrap();
+    wait(&mut host, |v| v.state.cars.len() == 1).await;
+
+    let rooms = b.list_race_lobbies().await.unwrap();
+    assert_eq!(rooms.len(), 1);
+    assert_eq!(rooms[0].name, "Friday Drift");
+    assert_eq!(rooms[0].drivers, 1);
+
+    let mut guest = b
+        .join_race_lobby(rooms[0].id, Paint::basic(Model::Vipera, 0xf54232))
+        .await
+        .unwrap();
+    wait(&mut guest, |v| v.state.cars.len() == 2).await;
+
+    guest.send(Request::Ready(true)).unwrap();
+    wait(&mut host, |v| v.state.cars[1].ready).await;
+
+    host.send(Request::Laps(6)).unwrap();
+    wait(&mut guest, |v| v.track.laps == 6 && !v.state.cars[1].ready).await;
+
+    let guest_id = guest.id;
+    host.send(Request::Kick(guest_id)).unwrap();
+    wait(&mut host, |v| v.state.cars.len() == 1).await;
+
+    // Kicked guest receives an error.
+    let kicked = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match guest.poll() {
+                Err(_) => return true,
+                Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(kicked);
+
+    drop(host);
+    // Empty lobby is cleaned up.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(a.list_race_lobbies().await.unwrap().is_empty());
+
+    a.delete_car("Drift King".into()).await.unwrap();
+    assert!(a.saved_cars().await.unwrap().is_empty());
+
     a.disconnect().await;
     b.disconnect().await;
     stop.send(true).unwrap();
