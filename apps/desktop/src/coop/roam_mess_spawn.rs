@@ -37,10 +37,18 @@ const NEXT_EGG: (f32, f32) = (180.0, 240.0);
 /// Offset behind the chicken's feet along X so droppings appear right behind it.
 const DROP_BACK_OFFSET: f32 = 0.012;
 
+/// Used for a roaming chicken whose player entry is unknown.
+const UNKNOWN_LOOK: Look = Look {
+    hatched: true,
+    color: 0xFF_FF_FF,
+    egg_style: 0,
+};
+
 /// What the overlay knows about a roaming chicken's look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// Still-unhatched eggs roam too but make no mess.
+    /// Still-unhatched eggs roam too: they still leave droppings (as in v7.9), but shed no
+    /// feathers and lay no eggs.
     pub hatched: bool,
     /// Feather colour `0xRRGGBB`.
     pub color: u32,
@@ -96,10 +104,10 @@ impl MessSpawner {
         self.chickens.retain(|sid, _| active.contains(sid));
         let mut added = false;
         for c in &snap.chickens {
-            let Some(look) = looks.get(&c.session_id).filter(|l| l.hatched) else {
-                continue;
-            };
-            added |= self.observe_chicken(c, look, now, board);
+            // A chicken the overlay can't match to a player (its `Players` entry hasn't
+            // arrived yet) still makes a mess, in plain white.
+            let look = looks.get(&c.session_id).copied().unwrap_or(UNKNOWN_LOOK);
+            added |= self.observe_chicken(c, &look, now, board);
         }
         added |= self.bumps(snap, looks, now, board);
         self.prev_items.clone_from(&snap.items);
@@ -184,7 +192,7 @@ impl MessSpawner {
             && prev_emote != RoamEmote::Heart
             && prev_pose != RoamPose::Peck;
         let spooked = c.emote == RoamEmote::Exclaim && prev_emote != RoamEmote::Exclaim;
-        if now >= st.feather_ok_at && (started_run || petted || spooked) {
+        if look.hatched && now >= st.feather_ok_at && (started_run || petted || spooked) {
             let n = if petted {
                 2 + usize::from(st.roll(sid) < 0.5)
             } else if st.roll(sid) < 0.7 {
@@ -235,7 +243,10 @@ impl MessSpawner {
         }
 
         // The occasional egg.
-        if now >= st.next_egg_at && matches!(c.pose, RoamPose::Idle | RoamPose::Walk) {
+        if look.hatched
+            && now >= st.next_egg_at
+            && matches!(c.pose, RoamPose::Idle | RoamPose::Walk)
+        {
             st.next_egg_at = st.after(sid, now, NEXT_EGG);
             added |= board
                 .add(MessKind::Egg, 0, behind, u32::from(look.egg_style), now)

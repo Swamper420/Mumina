@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, LinkButton, ModalBackdrop, ScrollView, Separator, TipArea } from "widgets.slint";
 import { ChannelDialogState, ConnectState, EditHistoryState, MenuState, Store } from "store.slint";
 import { CoopState } from "coop_state.slint";
+import { RoamMessState } from "coop_roam.slint";
 
 export component ConnectDialog inherits ModalBackdrop {
     dismiss => {
@@ -676,6 +677,13 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         clicked => {
             MenuState.kind = 0;
             CoopState.roam-clear();
+        }
+    }
+    if MenuState.kind == 4 && RoamMessState.cleanable > 0: ContextMenuItem {
+        text: "Hose it all off (" + RoamMessState.cleanable + ")";
+        clicked => {
+            MenuState.kind = 0;
+            RoamMessState.hose();
         }
     }
     if MenuState.kind == 4: Separator { }

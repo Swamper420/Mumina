@@ -335,24 +335,48 @@ fn walking_chicken_drops_often_but_not_immediately() {
 }
 
 #[test]
-fn eggs_unknown_and_sleeping_chickens_make_no_droppings() {
+fn eggs_and_unknown_chickens_still_drop_but_sleepers_dont() {
     let t0 = Instant::now();
     let (mut sp, mut b) = (MessSpawner::default(), MessBoard::default());
     let mut lk = looks(&[1, 3]);
     lk.get_mut(&1).unwrap().hatched = false;
-    for i in 0..200u32 {
+    // Long enough (20 min) that a hatched walker would have laid eggs too.
+    for i in 0..2400u32 {
         let x = 3000 + (i % 2) as u16 * 800;
         let s = snap(
             vec![
-                chick(1, x, 5000, RoamPose::Walk, RoamEmote::None),
+                chick(1, x, 5000, RoamPose::Walk, RoamEmote::Heart),
                 chick(2, x, 7000, RoamPose::Walk, RoamEmote::None),
                 chick(3, 6000, 9000, RoamPose::Sleep, RoamEmote::Zzz),
             ],
             vec![],
         );
-        sp.observe(&s, &lk, t0 + secs(i as f32 * 0.5), &mut b);
+        let now = t0 + secs(i as f32 * 0.5);
+        sp.observe(&s, &lk, now, &mut b);
+        b.advance(now);
     }
-    assert!(b.items().is_empty(), "{:?}", b.items());
+    let near = |y: f32| {
+        b.items()
+            .iter()
+            .filter(|m| (m.y - y).abs() < 0.02)
+            .map(|m| m.kind)
+            .collect::<Vec<_>>()
+    };
+    let egg = near(0.5);
+    assert!(
+        egg.iter().any(|k| k.is_dropping()),
+        "unhatched egg drops: {egg:?}"
+    );
+    assert!(
+        !egg.iter()
+            .any(|k| matches!(k, MessKind::Egg | MessKind::Feather)),
+        "an egg lays no eggs and sheds no feathers: {egg:?}"
+    );
+    assert!(
+        near(0.7).iter().any(|k| k.is_dropping()),
+        "unknown chicken drops"
+    );
+    assert!(near(0.9).is_empty(), "sleeper stays clean");
 }
 
 #[test]

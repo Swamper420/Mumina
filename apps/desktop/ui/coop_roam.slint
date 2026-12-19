@@ -4,7 +4,6 @@
 // through to the sidebar, chat, composer, and screen-share controls underneath.
 
 import { Theme } from "theme.slint";
-import { AeroButton } from "widgets.slint";
 import { CoopState, RoamChickenRow, RoamItemRow } from "coop_state.slint";
 
 export { RoamChickenRow, RoamItemRow }
@@ -180,18 +179,6 @@ export component RoamLayer inherits Rectangle {
                     );
                 }
             }
-        }
-    }
-
-    // "Hose it all off" once the screen gets properly messy.
-    if RoamMessState.cleanable >= 6: AeroButton {
-        x: (root.width - self.width) / 2;
-        y: 6px;
-        compact: true;
-        text: "Hose it all off (" + RoamMessState.cleanable + ")";
-        tip: "Wash the droppings and feathers off your screen";
-        clicked => {
-            RoamMessState.hose();
         }
     }
 }

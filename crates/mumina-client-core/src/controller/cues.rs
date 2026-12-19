@@ -14,6 +14,8 @@ use crate::settings::ClientSettings;
 
 pub(crate) struct CueRouter {
     enabled: AtomicBool,
+    /// Whether the app window has focus (set by the UI); game sound effects stay quiet without it.
+    window_focused: AtomicBool,
     classic: AtomicBool,
     output_volume_pct: AtomicU16,
     output_device_id: RwLock<Option<String>>,
@@ -25,6 +27,7 @@ impl CueRouter {
     pub(crate) fn new(settings: &ClientSettings) -> Self {
         Self {
             enabled: AtomicBool::new(settings.sound_cues),
+            window_focused: AtomicBool::new(true),
             classic: AtomicBool::new(settings.classic_sounds),
             output_volume_pct: AtomicU16::new(settings.output_volume_pct),
             output_device_id: RwLock::new(settings.output_device_id.clone()),
@@ -91,13 +94,19 @@ impl CueRouter {
     }
 
     /// Whether game sound effects (chicken sounds) should play: they follow
-    /// `ClientSettings::sound_cues`.
+    /// `ClientSettings::sound_cues` and only play while the app window has focus.
     pub(crate) fn sfx_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
+        self.enabled.load(Ordering::Relaxed) && self.window_focused.load(Ordering::Relaxed)
+    }
+
+    /// The UI reports whether the app window has focus.
+    pub(crate) fn set_window_focused(&self, focused: bool) {
+        self.window_focused.store(focused, Ordering::Relaxed);
     }
 
     /// Play synthesised game sound effects (48 kHz mono PCM) without blocking.
-    /// Unlike [`Self::play_pcm`], this respects `ClientSettings::sound_cues`; callers check
+    /// Unlike [`Self::play_pcm`], this respects `ClientSettings::sound_cues` and window focus;
+    /// callers check
     /// deafen.
     pub(crate) fn play_sfx_pcm(&self, pcm: Arc<[f32]>) {
         if self.sfx_enabled() {
@@ -118,6 +127,16 @@ impl CueRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chicken_sfx_only_play_while_the_window_has_focus() {
+        let router = CueRouter::new(&ClientSettings::default());
+        assert!(router.sfx_enabled(), "focused by default");
+        router.set_window_focused(false);
+        assert!(!router.sfx_enabled(), "silent in the background");
+        router.set_window_focused(true);
+        assert!(router.sfx_enabled());
+    }
 
     #[test]
     fn router_syncs_sound_cues_flag_and_ignores_when_disabled() {

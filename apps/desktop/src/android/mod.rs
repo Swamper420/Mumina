@@ -136,6 +136,7 @@ fn on_focus_changed(focused: bool) {
         return;
     };
     app.store().set_focused(focused);
+    app.ctrl.set_window_focused(focused);
     if !focused {
         crate::window::release_ptt(&app);
     }

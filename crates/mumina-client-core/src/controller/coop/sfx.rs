@@ -287,11 +287,18 @@ impl ClientController {
     /// Play a chicken sound effect (e.g. a dropping's `Plop` from the roaming overlay).
     ///
     /// Never blocks: rendering runs on a short-lived thread. Respects
-    /// `ClientSettings::sound_cues` and stays silent while deafened.
+    /// `ClientSettings::sound_cues`, stays silent while deafened and while the window is
+    /// unfocused (see [`Self::set_window_focused`]).
     pub fn play_chicken_sfx(&self, sfx: ChickenSfx) {
         if self.cue_router.sfx_enabled() {
             play_sounds(&self.cue_router, &self.state, vec![sfx]);
         }
+    }
+
+    /// Tell the client whether the app window has focus. Chicken sound effects only play
+    /// while it does (they default to playing until the UI says otherwise).
+    pub fn set_window_focused(&self, focused: bool) {
+        self.cue_router.set_window_focused(focused);
     }
 }
 
