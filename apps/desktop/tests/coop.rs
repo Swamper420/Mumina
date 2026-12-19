@@ -7,7 +7,7 @@ use std::rc::Rc;
 use mumina_client_core::chicken::{Chicken, Look, SPRITE_SIDE, render};
 use mumina_desktop_ui::{
     AppWindow, CoopBattleMove, CoopChallengeRow, CoopFighter, CoopHat, CoopMove, CoopPlayerRow,
-    CoopState, CoopStat, Store, Theme,
+    CoopStat, CoopState, Store, Theme,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
