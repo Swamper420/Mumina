@@ -4,11 +4,11 @@ use BattleAction::Move as Mv;
 use BattleEvent as E;
 use Element::*;
 
-fn id(name: &str) -> MoveId {
+pub(super) fn id(name: &str) -> MoveId {
     MOVES.iter().position(|m| m.name == name).expect(name) as MoveId
 }
 
-fn fighter(element: Element, level: u8, moves: &[&str]) -> Combatant {
+pub(super) fn fighter(element: Element, level: u8, moves: &[&str]) -> Combatant {
     Combatant {
         name: format!("{element:?}"),
         level,
@@ -19,7 +19,7 @@ fn fighter(element: Element, level: u8, moves: &[&str]) -> Combatant {
 }
 
 /// Both sides pick a slot; returns the turn's events.
-fn play(b: &mut Battle, a: u8, c: u8) -> Vec<BattleEvent> {
+pub(super) fn play(b: &mut Battle, a: u8, c: u8) -> Vec<BattleEvent> {
     assert_eq!(b.choose(0, Mv(a)), Ok(None));
     b.choose(1, Mv(c)).unwrap().unwrap()
 }

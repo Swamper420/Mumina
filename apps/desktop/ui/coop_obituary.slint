@@ -1,0 +1,132 @@
+// Neglect: the tombstone dialog shown once after a chicken died because its owner stayed away
+// for 14 days, and the hint line warning about it. Text is formatted in Rust
+// (`src/coop/obituary.rs`).
+
+import { Theme } from "theme.slint";
+import { AeroButton, DialogFrame, ModalBackdrop, Muted } from "widgets.slint";
+import { CoopState } from "coop_state.slint";
+
+/// One block of the pixel tombstone, in `unit`-sized pixels.
+component Px inherits Rectangle {
+    in property <length> unit;
+    in property <int> px;
+    in property <int> py;
+    in property <int> pw: 1;
+    in property <int> ph: 1;
+    x: root.unit * root.px;
+    y: root.unit * root.py;
+    width: root.unit * root.pw;
+    height: root.unit * root.ph;
+}
+
+/// A 14×16 pixel-art tombstone on a grass tuft, drawn from rectangles.
+component Tombstone inherits Rectangle {
+    in property <length> unit: 5px;
+    property <color> outline: #2b2f36;
+    property <color> stone: #9aa1ab;
+    property <color> lit: #c3c9d1;
+    property <color> shade: #737a85;
+    property <color> carve: #4a505a;
+    width: root.unit * 14;
+    height: root.unit * 16;
+    // Outline (the stone grown by one pixel).
+    Px { unit: root.unit; px: 4; py: 0; pw: 6; background: root.outline; }
+    Px { unit: root.unit; px: 2; py: 1; pw: 10; background: root.outline; }
+    Px { unit: root.unit; px: 1; py: 2; pw: 12; ph: 12; background: root.outline; }
+    // Stone with an arched top.
+    Px { unit: root.unit; px: 5; py: 1; pw: 4; background: root.stone; }
+    Px { unit: root.unit; px: 3; py: 2; pw: 8; background: root.stone; }
+    Px { unit: root.unit; px: 2; py: 3; pw: 10; ph: 10; background: root.stone; }
+    // Light from the upper left, shade on the right.
+    Px { unit: root.unit; px: 5; py: 1; pw: 2; background: root.lit; }
+    Px { unit: root.unit; px: 3; py: 2; pw: 2; background: root.lit; }
+    Px { unit: root.unit; px: 2; py: 3; ph: 10; background: root.lit; }
+    Px { unit: root.unit; px: 11; py: 3; ph: 10; background: root.shade; }
+    Px { unit: root.unit; px: 10; py: 2; background: root.shade; }
+    // Carved cross and a line of text.
+    Px { unit: root.unit; px: 6; py: 3; pw: 2; ph: 5; background: root.carve; }
+    Px { unit: root.unit; px: 4; py: 4; pw: 6; background: root.carve; }
+    Px { unit: root.unit; px: 4; py: 9; pw: 6; background: root.shade; }
+    Px { unit: root.unit; px: 5; py: 11; pw: 4; background: root.shade; }
+    // Dirt mound and grass.
+    Px { unit: root.unit; px: 0; py: 13; pw: 14; ph: 2; background: #5b4128; }
+    Px { unit: root.unit; px: 0; py: 15; pw: 14; background: #3d7a32; }
+    Px { unit: root.unit; px: 0; py: 14; background: #4f9a40; }
+    Px { unit: root.unit; px: 3; py: 14; background: #4f9a40; }
+    Px { unit: root.unit; px: 9; py: 14; background: #4f9a40; }
+    Px { unit: root.unit; px: 12; py: 14; pw: 2; background: #4f9a40; }
+    Px { unit: root.unit; px: 1; py: 12; background: #4f9a40; }
+    Px { unit: root.unit; px: 12; py: 12; background: #4f9a40; }
+}
+
+/// "R.I.P." dialog over the coop page while `CoopState.obituary-open`.
+export component ObituaryDialog inherits ModalBackdrop {
+    dismiss => {
+        CoopState.dismiss-obituary();
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        width: min(parent.width - 24px, 400px);
+        height: min(parent.height - 24px, content.preferred-height + (Theme.touch ? 38px : 30px));
+        title: "Your chicken died";
+        icon: @image-url("icons/chicken.svg");
+        close => {
+            CoopState.dismiss-obituary();
+        }
+        content := VerticalLayout {
+            padding: 12px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    alignment: start;
+                    Tombstone { }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: CoopState.obituary-title;
+                        color: Theme.text;
+                        font-size: Theme.font-size-title;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: CoopState.obituary-text;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "OK";
+                    primary: true;
+                    min-width: 72px;
+                    clicked => {
+                        CoopState.dismiss-obituary();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The warning line under the My Chicken tab.
+export component NeglectHint inherits Rectangle {
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 2px;
+        padding-bottom: 3px;
+        Muted {
+            text: "Chickens die if you stay away for 14 days.";
+        }
+    }
+}

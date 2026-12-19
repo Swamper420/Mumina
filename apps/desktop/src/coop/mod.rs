@@ -8,9 +8,16 @@
 
 mod art;
 mod battle;
+mod obituary;
 pub mod roam;
 mod roam_art;
-mod roam_stains;
+mod roam_canvas;
+mod roam_critter_art;
+mod roam_mess;
+mod roam_mess_art;
+mod roam_mess_spawn;
+mod roam_mess_ui;
+mod roam_swipe;
 mod style;
 mod text;
 mod view;
@@ -155,6 +162,7 @@ pub fn install(app: &Rc<App>) {
     });
     style::install(app);
     roam::install(app);
+    obituary::install(app);
 }
 
 /// Show the page and make sure the stream is open.
@@ -197,6 +205,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
     if stale {
         reset(app);
         view::apply(app);
+        obituary::apply(app);
     }
     roam::on_settings(app, snap.settings.roaming_chickens);
     #[cfg(not(target_os = "android"))]
@@ -273,6 +282,7 @@ fn ensure(app: &Rc<App>, retry: bool) {
                 pump(app, coop, stopped, generation);
                 roam::on_stream_opened(app);
                 view::apply(app);
+                obituary::apply(app);
             }
             Err(e) => {
                 app.coop.local.borrow_mut().failed = true;
@@ -304,6 +314,7 @@ fn pump(
                 return;
             }
             view::apply(&app);
+            obituary::apply(&app);
             if !more {
                 return;
             }

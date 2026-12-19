@@ -10,6 +10,7 @@ import { StyleTab } from "coop_style.slint";
 import { YardTab } from "coop_yard.slint";
 import { BattleOverlay } from "coop_battle.slint";
 import { Sprite } from "coop_parts.slint";
+import { NeglectHint, ObituaryDialog } from "coop_obituary.slint";
 
 export { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove }
 
@@ -110,8 +111,10 @@ export component CoopView inherits Rectangle {
                     if CoopState.tab == 1: StyleTab { }
                     if CoopState.tab == 2: YardTab { }
                 }
+                if CoopState.tab == 0: NeglectHint { }
             }
             if CoopState.ready && CoopState.battle-phase >= 0: BattleOverlay { }
+            if CoopState.ready && CoopState.obituary-open: ObituaryDialog { }
         }
         if CoopState.toast != "": Toast { }
     }

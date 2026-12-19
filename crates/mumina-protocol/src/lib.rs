@@ -69,7 +69,7 @@ pub use watch_party::{
 };
 
 /// Current Mumina wire protocol version (v7 adds replies, pins and avatars).
-pub const PROTOCOL_VERSION: u8 = 7;
+pub const PROTOCOL_VERSION: u8 = 8;
 
 pub const AVATAR_SIDE: u32 = 48;
 pub const AVATAR_BYTES: usize = AVATAR_SIDE as usize * AVATAR_SIDE as usize * 4;

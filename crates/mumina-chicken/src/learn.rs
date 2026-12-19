@@ -24,8 +24,15 @@ pub fn hatch(chicken: &mut Chicken) -> bool {
     true
 }
 
+/// How many levels a move counts as freshly unlocked for the first offered slot.
+const FRESH_LEVELS: u8 = 10;
+
 /// The next unresolved offer, if any: two distinct moves (fewer when the pool is small) the
 /// chicken doesn't know yet, unlocked at the offer's level and fixed for the identity.
+///
+/// The first move is the newest thing it can learn: one unlocked at exactly this level, else
+/// one unlocked in the last `FRESH_LEVELS` levels, so big late-game moves show up when they
+/// unlock. The second comes from everything unlocked so far.
 #[must_use]
 pub fn offer(chicken: &Chicken) -> Option<Offer> {
     let level = chicken.level()?;
@@ -40,6 +47,22 @@ pub fn offer(chicken: &Chicken) -> Option<Offer> {
         .collect();
     let mut rng = Rng::new(seed_from(&chicken.pubkey, u64::from(at)));
     let mut moves = Vec::with_capacity(2);
+    let unlocked = |id: &MoveId| MOVES[usize::from(*id)].min_level;
+    let fresh_since = at.saturating_sub(FRESH_LEVELS - 1);
+    let newest: Vec<usize> = (0..pool.len())
+        .filter(|&i| unlocked(&pool[i]) == at)
+        .collect();
+    let fresh: Vec<usize> = if newest.is_empty() {
+        (0..pool.len())
+            .filter(|&i| unlocked(&pool[i]) >= fresh_since)
+            .collect()
+    } else {
+        newest
+    };
+    if !fresh.is_empty() {
+        let i = fresh[rng.below(fresh.len() as u64) as usize];
+        moves.push(pool.swap_remove(i));
+    }
     while moves.len() < 2 && !pool.is_empty() {
         let i = rng.below(pool.len() as u64) as usize;
         moves.push(pool.swap_remove(i));
@@ -138,6 +161,30 @@ mod tests {
         let mut fresh = chicken(100);
         hatch(&mut fresh);
         assert_ne!(all(&fresh), all(&other));
+    }
+
+    #[test]
+    fn newly_unlocked_moves_are_offered() {
+        for level in 2..=100u8 {
+            let mut c = chicken(100);
+            hatch(&mut c);
+            c.learned_level = level - 1;
+            let o = offer(&c).unwrap();
+            let first = MOVES[usize::from(o.moves[0])].min_level;
+            let since = level.saturating_sub(FRESH_LEVELS - 1);
+            let new = |m: &&crate::moves::Move| m.min_level > 1 && m.min_level <= level;
+            if MOVES.iter().filter(new).any(|m| m.min_level == level) {
+                assert_eq!(first, level, "level {level}");
+            } else if MOVES.iter().filter(new).any(|m| m.min_level >= since) {
+                assert!((since..=level).contains(&first), "level {level}");
+            }
+        }
+        let mut c = chicken(100);
+        hatch(&mut c);
+        c.learned_level = 99;
+        let o = offer(&c).unwrap();
+        assert_eq!(MOVES[usize::from(o.moves[0])].name, "Cock-a-Doodle-Doom");
+        assert_eq!(o.moves.len(), 2);
     }
 
     #[test]

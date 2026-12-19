@@ -1,5 +1,6 @@
 //! The chicken: design-space body parts, pixel-space details and level features.
 
+use super::breed_art::{self, Traits};
 use super::shape::{ell, ell_n, rot_ell, tri, zigzag};
 use super::{Canvas, Look, Px, Rgb, SIDE, Tone, ball, blend, hat_art, part, px, shade, to_px};
 use crate::look::{has, palette_color, pattern_pixel, scale};
@@ -9,19 +10,19 @@ use mumina_protocol::coop::HatId;
 pub(super) const BOX_X: f32 = 16.0;
 pub(super) const BOX_Y: f32 = 20.0;
 /// Head circle and the top-centre point hats sit on.
-const HEAD: (f32, f32, f32) = (40.5, 27.5, 7.5);
+pub(super) const HEAD: (f32, f32, f32) = (40.5, 27.5, 7.5);
 const HEAD_TOP: (f32, f32) = (40.5, 20.0);
-const BODY: [f32; 4] = [29.5, 42.0, 13.5, 10.0];
-const RUMP: [f32; 4] = [21.0, 37.5, 6.5, 6.0];
-const NECK: [f32; 4] = [37.5, 34.5, 5.5, 6.5];
+pub(super) const BODY: [f32; 4] = [29.5, 42.0, 13.5, 10.0];
+pub(super) const RUMP: [f32; 4] = [21.0, 37.5, 6.5, 6.0];
+pub(super) const NECK: [f32; 4] = [37.5, 34.5, 5.5, 6.5];
 const EYE: (f32, f32) = (43.6, 24.6);
 /// The chicken sits this much lower in design space than the pattern box suggests (short legs).
 const DROP: f32 = 3.0;
 
 const ORANGE: u32 = 0xF5_9A_23;
 const GOLD: u32 = 0xF7_C5_31;
-const RED: u32 = 0xE0_30_3A;
-const ROYAL: u32 = 0xF2_C2_30;
+pub(super) const RED: u32 = 0xE0_30_3A;
+pub(super) const ROYAL: u32 = 0xF2_C2_30;
 const GEM: u32 = 0xE0_20_50;
 const HACKLE_GOLD: u32 = 0xF0_B0_30;
 const SPUR: u32 = 0xEC_E0_C4;
@@ -29,7 +30,7 @@ const EYE_DARK: Rgb = [24, 18, 30];
 const WHITE: Rgb = [255, 255, 255];
 const GLOW: Rgb = [255, 238, 150];
 
-fn on(u: f32, v: f32, e: [f32; 4]) -> Option<(f32, f32)> {
+pub(super) fn on(u: f32, v: f32, e: [f32; 4]) -> Option<(f32, f32)> {
     ell_n(u, v, e[0], e[1], e[2], e[3])
 }
 
@@ -39,21 +40,23 @@ pub(super) fn in_silhouette(u: f32, v: f32) -> bool {
         || [BODY, RUMP, NECK].iter().any(|e| on(u, v, *e).is_some())
 }
 
-struct Chick<'a> {
-    color: u32,
+pub(super) struct Chick<'a> {
+    pub(super) color: u32,
     pattern: &'a [u8],
-    level: u8,
+    pub(super) level: u8,
     hat: Option<HatId>,
-    comb_hidden: bool,
+    pub(super) comb_hidden: bool,
+    /// What the breed changes (all classic for breed 0).
+    pub(super) t: &'static Traits,
 }
 
 impl Chick<'_> {
-    fn has(&self, min: u8) -> bool {
+    pub(super) fn has(&self, min: u8) -> bool {
         has(self.level, min)
     }
 
     /// Feather colour at a design point: the pattern cell when painted, else the base colour.
-    fn feather(&self, u: f32, v: f32) -> Option<u32> {
+    pub(super) fn feather(&self, u: f32, v: f32) -> Option<u32> {
         let (gx, gy) = (u - BOX_X, v - BOX_Y);
         if gx >= 0.0 && gy >= 0.0 {
             palette_color(pattern_pixel(self.pattern, gx as usize, gy as usize))
@@ -69,7 +72,10 @@ impl Chick<'_> {
         {
             return px(c, t, part::HAT);
         }
-        let beak = if self.has(40) { GOLD } else { ORANGE };
+        let beak = self
+            .t
+            .beak
+            .unwrap_or(if self.has(40) { GOLD } else { ORANGE });
         if tri(u, v, (46.0, 25.3), (52.6, 28.3), (46.0, 28.3)) {
             let t = if v < 26.6 { Tone::Light } else { Tone::Base };
             return px(beak, t, part::BEAK);
@@ -77,19 +83,21 @@ impl Chick<'_> {
         if tri(u, v, (46.0, 28.3), (51.0, 28.3), (46.0, 30.5)) {
             return px(beak, Tone::Shadow, part::BEAK);
         }
-        if self.has(5) {
-            let (cy, rx, ry) = if self.has(12) {
-                (31.8, 1.9, 3.0)
-            } else {
-                (31.0, 1.5, 2.2)
-            };
-            if let Some((a, b)) = ell_n(u, v, 47.0, cy, rx, ry) {
-                return px(RED, ball(a, b), part::WATTLE);
-            }
+        if let Some(p) = self.front(u, v) {
+            return Some(p);
+        }
+        if self.has(5)
+            && let Some((cy, rx, ry)) = breed_art::wattle(self.t, self.has(12))
+            && let Some((a, b)) = ell_n(u, v, 47.0, cy, rx, ry)
+        {
+            return px(self.t.flesh, ball(a, b), part::WATTLE);
         }
         let feather = self.feather(u, v);
         let color = feather.unwrap_or(self.color);
         if let Some((a, b)) = ell_n(u, v, HEAD.0, HEAD.1, HEAD.2, HEAD.2) {
+            if self.t.bare_neck && v > 29.6 && u < 45.0 {
+                return px(breed_art::SKIN, ball(a, b), part::HEAD);
+            }
             return px(color, ball(a, b), part::HEAD);
         }
         if let Some(t) = self.hackle(u, v) {
@@ -97,14 +105,18 @@ impl Chick<'_> {
             return px(c, t, part::HACKLE);
         }
         if let Some(t) = self.wing(u, v) {
-            return px(color, t, part::WING);
+            return px(color, self.lace(u, v, t, feather), part::WING);
         }
         for e in [BODY, NECK, RUMP] {
             if let Some((a, b)) = on(u, v, e) {
-                return px(color, ball(a, b), part::FEATHER);
+                if e == NECK && self.t.bare_neck {
+                    return px(breed_art::SKIN, ball(a, b), breed_art::SKIN_PART);
+                }
+                return px(color, self.lace(u, v, ball(a, b), feather), part::FEATHER);
             }
         }
-        self.crest(u, v)
+        self.back(u, v)
+            .or_else(|| self.crest(u, v))
             .or_else(|| self.comb(u, v))
             .or_else(|| self.sickles(u, v))
             .or_else(|| self.tail(u, v))
@@ -112,7 +124,7 @@ impl Chick<'_> {
 
     /// Pointed golden neck feathers draped over the shoulders and back.
     fn hackle(&self, u: f32, v: f32) -> Option<Tone> {
-        if !self.has(60) || !ell(u, v, 35.5, 33.5, 10.0, 7.5) || u > 45.0 {
+        if !self.has(self.t.hackle_level) || !ell(u, v, 35.5, 33.5, 10.0, 7.5) || u > 45.0 {
             return None;
         }
         let z = zigzag(u + 0.6, 2.6);
@@ -159,7 +171,7 @@ impl Chick<'_> {
     }
 
     fn crest(&self, u: f32, v: f32) -> Option<Px> {
-        if !self.has(30) || self.comb_hidden {
+        if !self.has(self.t.crest_level) || self.comb_hidden {
             return None;
         }
         let plumes = [
@@ -177,8 +189,11 @@ impl Chick<'_> {
         if !self.has(3) || self.comb_hidden {
             return None;
         }
+        if let Some(hit) = self.breed_comb(u, v) {
+            return hit;
+        }
         let royal = self.has(100);
-        let color = if royal { ROYAL } else { RED };
+        let color = if royal { ROYAL } else { self.t.flesh };
         if royal && let Some((a, b)) = ell_n(u, v, 40.8, 17.4, 1.3, 1.3) {
             return px(GEM, ball(a, b), part::COMB);
         }
@@ -211,7 +226,7 @@ impl Chick<'_> {
 
     /// Long arching rooster plumes over the tail.
     fn sickles(&self, u: f32, v: f32) -> Option<Px> {
-        if !self.has(25) {
+        if !self.has(self.t.sickle_level) {
             return None;
         }
         let arcs = [
@@ -231,6 +246,9 @@ impl Chick<'_> {
     }
 
     fn tail(&self, u: f32, v: f32) -> Option<Px> {
+        if let Some(hit) = self.breed_tail(u, v) {
+            return hit;
+        }
         if !self.has(8) {
             let t = if v < 33.0 { Tone::Base } else { Tone::Shadow };
             return tri(u, v, (21.0, 34.0), (13.5, 29.0), (17.5, 39.5))
@@ -244,12 +262,18 @@ impl Chick<'_> {
         ];
         fan.into_iter()
             .find(|&(cx, cy, angle, _)| rot_ell(u, v, cx, cy, 7.6, 2.5, angle))
-            .and_then(|(.., t)| px(self.color, t, part::TAIL))
+            .and_then(|(.., t)| px(self.color, self.lace(u, v, t, None), part::TAIL))
     }
 }
 
+/// Sprite scale of a look at `level` (breeds can be smaller).
+fn look_scale(look: &Look, level: u8) -> f32 {
+    scale(level) * breed_art::traits(look.breed).size
+}
+
 pub(super) fn draw(canvas: &mut Canvas, look: &Look, level: u8) {
-    let s = scale(level);
+    let s = look_scale(look, level);
+    let t = breed_art::traits(look.breed);
     let hat = look.hat.filter(|h| hat_art::exists(*h));
     let chick = Chick {
         color: look.color,
@@ -257,17 +281,18 @@ pub(super) fn draw(canvas: &mut Canvas, look: &Look, level: u8) {
         level,
         hat,
         comb_hidden: hat.is_some_and(hat_art::hides_comb),
+        t,
     };
     canvas.fill(s, |u, v| chick.sample(u, v));
-    legs(canvas, s, level);
-    if !has(level, 3) {
+    legs(canvas, s, level, t);
+    if !has(level, 3) && t.tuft {
         tuft(canvas, s, shade(look.color, Tone::Light));
     }
     eye(canvas, s, level);
 }
 
-fn legs(canvas: &mut Canvas, s: f32, level: u8) {
-    let color = if has(level, 40) { GOLD } else { ORANGE };
+fn legs(canvas: &mut Canvas, s: f32, level: u8, t: &Traits) {
+    let color = t.legs.unwrap_or(if has(level, 40) { GOLD } else { ORANGE });
     let width = if s >= 0.8 { 2 } else { 1 };
     let toes = 1 + (3.0 * s).round() as i32;
     let foot = SIDE - 3;
@@ -282,9 +307,12 @@ fn legs(canvas: &mut Canvas, s: f32, level: u8) {
         for k in -1..width + toes {
             canvas.put_if_empty(x + k, foot, c, part::LEG);
         }
-        if has(level, 20) {
+        if has(level, t.spur_level) {
             let y = top + (foot - top) * 3 / 5;
             canvas.put_if_empty(x - 1, y, shade(SPUR, Tone::Base), part::LEG);
+            if t.long_spurs {
+                canvas.put_if_empty(x - 2, y - 1, shade(SPUR, Tone::Light), part::LEG);
+            }
         }
     }
 }
@@ -324,8 +352,8 @@ fn eye(canvas: &mut Canvas, s: f32, level: u8) {
 }
 
 /// Glow and sparkles, drawn after the outline.
-pub(super) fn effects(canvas: &mut Canvas, level: u8) {
-    let s = scale(level);
+pub(super) fn effects(canvas: &mut Canvas, look: &Look, level: u8) {
+    let s = look_scale(look, level);
     if has(level, 75) {
         aura(canvas);
         for (x, y) in [(7, 12), (57, 9), (5, 46), (59, 38)] {

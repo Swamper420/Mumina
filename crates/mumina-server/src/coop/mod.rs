@@ -7,6 +7,7 @@
 //! never touches `ServerState`, so the two locks are never held together.
 
 mod battles;
+mod neglect;
 mod roam;
 #[cfg(test)]
 mod tests;
@@ -16,12 +17,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mumina_chicken::RoamWorld;
+use mumina_chicken::breeds::{BREEDS, EGG_STYLES};
 use mumina_chicken::hats::roll_hat;
 use mumina_chicken::learn::{hatch, learn};
 use mumina_chicken::rng::Rng;
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::coop::{
-    Chicken, CoopEvent, CoopPlayer, CoopRequest, HatId, MAX_CHICKEN_NAME_CHARS, MAX_HATS,
+    Chicken, CoopEvent, CoopPlayer, CoopRequest, HatId, MAX_CHICKEN_NAME_CHARS, MAX_HATS, Obituary,
     PATTERN_BYTES, cluck_packets,
 };
 use mumina_protocol::{PublicKeyBytes, SessionId};
@@ -33,6 +35,7 @@ use tracing::warn;
 
 use crate::store::ServerStore;
 use battles::{Fight, Pending};
+use neglect::{Clock, new_egg, system_clock};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CREDIT_EVERY: Duration = Duration::from_secs(60);
@@ -94,6 +97,13 @@ struct Hub {
     next_token: u64,
     last_credit: Instant,
     last_slow_tick: Instant,
+    /// Wall clock for neglect (unix seconds).
+    clock: Clock,
+    /// When each loaded owner was last connected (unix seconds; mirrors the store).
+    last_seen: HashMap<PublicKeyBytes, u64>,
+    /// Chickens that died of neglect, until their owner's next stream opens.
+    obituaries: HashMap<PublicKeyBytes, Obituary>,
+    last_touch: Instant,
 }
 
 impl Coop {
@@ -113,6 +123,10 @@ impl Coop {
                 next_token: 0,
                 last_credit: now,
                 last_slow_tick: now,
+                clock: system_clock(),
+                last_seen: HashMap::new(),
+                obituaries: HashMap::new(),
+                last_touch: now,
             }),
         })
     }
@@ -252,7 +266,17 @@ fn same_look(a: &Chicken, b: &Chicken) -> bool {
     (a.name == b.name)
         && (a.color, a.hat, a.level(), a.has_cluck, a.wins, a.losses)
             == (b.color, b.hat, b.level(), b.has_cluck, b.wins, b.losses)
+        && (a.breed, a.egg_style) == (b.breed, b.egg_style)
         && a.pattern == b.pattern
+}
+
+/// The look fields of `CoopRequest::Customize`.
+struct Style {
+    color: u32,
+    pattern: Vec<u8>,
+    hat: Option<HatId>,
+    breed: u8,
+    egg_style: u8,
 }
 
 impl Hub {
@@ -263,15 +287,11 @@ impl Hub {
         }
         let (mut chicken, new) = match self.store.load_chicken(pubkey).await {
             Ok(Some(chicken)) => (chicken, false),
-            Ok(None) => (
-                Chicken {
-                    pubkey,
-                    name: "Chick".into(),
-                    color: 0xF2_E8_D5,
-                    ..Chicken::default()
-                },
-                true,
-            ),
+            Ok(None) => {
+                let wall = self.wall_now();
+                self.last_seen.insert(pubkey, wall);
+                (new_egg(pubkey), true)
+            }
             Err(err) => {
                 warn!(error = %err, "could not load a chicken");
                 return false;
@@ -374,7 +394,9 @@ impl Hub {
     ) {
         self.nicknames.insert(id, nick);
         self.channels.insert(id, channel_id);
-        self.ensure(pubkey).await;
+        if self.ensure(pubkey).await && !self.online.contains_key(&pubkey) {
+            self.arrive(pubkey).await;
+        }
         self.online
             .entry(pubkey)
             .and_modify(|o| o.sessions += 1)
@@ -398,6 +420,7 @@ impl Hub {
             let secs = now.saturating_duration_since(online.since).as_secs();
             self.online.remove(&pubkey);
             self.add_time(pubkey, secs).await;
+            self.leave(pubkey).await;
         }
     }
 
@@ -446,6 +469,7 @@ impl Hub {
             self.last_credit = now;
             self.credit(now).await;
         }
+        self.touch_online(now).await;
     }
 
     /// Add `hat` unless the hat box is full. True when it was added.
@@ -483,6 +507,9 @@ impl Hub {
         let token = self.next_token;
         let me = CoopEvent::Me(self.chicken(pubkey)?.clone());
         link.send(me);
+        if let Some(obituary) = self.take_obituary(pubkey) {
+            link.send(obituary);
+        }
         let stream = Stream {
             pubkey,
             token,
@@ -535,7 +562,18 @@ impl Hub {
                 color,
                 pattern,
                 hat,
-            } => self.customize(pubkey, &name, color, pattern, hat).await,
+                breed,
+                egg_style,
+            } => {
+                let style = Style {
+                    color,
+                    pattern,
+                    hat,
+                    breed,
+                    egg_style,
+                };
+                self.customize(pubkey, &name, style).await
+            }
             CoopRequest::SetCluck { data } => self.set_cluck(pubkey, data).await,
             CoopRequest::GetCluck { pubkey: of } => self.get_cluck(id, of).await,
             CoopRequest::Learn {
@@ -569,14 +607,14 @@ impl Hub {
         }
     }
 
-    async fn customize(
-        &mut self,
-        pubkey: PublicKeyBytes,
-        name: &str,
-        color: u32,
-        pattern: Vec<u8>,
-        hat: Option<HatId>,
-    ) -> Reply {
+    async fn customize(&mut self, pubkey: PublicKeyBytes, name: &str, style: Style) -> Reply {
+        let Style {
+            color,
+            pattern,
+            hat,
+            breed,
+            egg_style,
+        } = style;
         if self.busy(&pubkey) {
             return Err("You can't restyle your chicken during a battle");
         }
@@ -591,6 +629,12 @@ impl Hub {
         if !pattern.is_empty() && pattern.len() != PATTERN_BYTES {
             return Err("That pattern is invalid");
         }
+        if usize::from(breed) >= BREEDS.len() {
+            return Err("That breed doesn't exist");
+        }
+        if usize::from(egg_style) >= EGG_STYLES.len() {
+            return Err("That egg style doesn't exist");
+        }
         let mut chicken = self.chicken(pubkey)?.clone();
         if hat.is_some_and(|h| !chicken.hats.contains(&h)) {
             return Err("You don't own that hat");
@@ -599,6 +643,8 @@ impl Hub {
         chicken.color = color;
         chicken.pattern = pattern;
         chicken.hat = hat;
+        chicken.breed = breed;
+        chicken.egg_style = egg_style;
         self.commit(chicken).await;
         Ok(())
     }

@@ -90,6 +90,21 @@ impl CueRouter {
         self.player.play_pcm(device_id, volume_pct, pcm);
     }
 
+    /// Whether game sound effects (chicken sounds) should play: they follow
+    /// `ClientSettings::sound_cues`.
+    pub(crate) fn sfx_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Play synthesised game sound effects (48 kHz mono PCM) without blocking.
+    /// Unlike [`Self::play_pcm`], this respects `ClientSettings::sound_cues`; callers check
+    /// deafen.
+    pub(crate) fn play_sfx_pcm(&self, pcm: Arc<[f32]>) {
+        if self.sfx_enabled() {
+            self.play_pcm(pcm);
+        }
+    }
+
     /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).
     /// Respects `ClientSettings::sound_cues`.
     pub(crate) fn play_blocking(&self, cue: SoundCue) {
@@ -97,11 +112,6 @@ impl CueRouter {
         let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
         let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
         mumina_audio::play_cue_oneshot(device_id.as_deref(), volume_pct, cue);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
     }
 }
 
@@ -116,7 +126,7 @@ mod tests {
             ..ClientSettings::default()
         };
         let router = CueRouter::new(&settings);
-        assert!(!router.is_enabled());
+        assert!(!router.sfx_enabled());
         // Should be a clean no-op without spawning a thread when disabled.
         router.play(SoundCue::UiClick);
 
@@ -124,7 +134,7 @@ mod tests {
         settings.classic_sounds = true;
         settings.output_volume_pct = 85;
         router.sync_settings(&settings);
-        assert!(router.is_enabled());
+        assert!(router.sfx_enabled());
         assert!(router.request(SoundCue::AppClose).unwrap().classic);
         assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
     }

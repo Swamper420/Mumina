@@ -1,11 +1,13 @@
-//! The Style tab: the look draft (name, feathers, pattern, hat; sent with `Customize` on Save)
+//! The Style tab: the look draft (name, feathers, breed, egg style, pattern, hat; sent with
+//! `Customize` on Save)
 //! and the cluck recorder.
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use mumina_client_core::chicken::{
-    Chicken, CoopRequest, HatId, Look, MAX_CHICKEN_NAME_CHARS, PATTERN_PALETTE, Stage, element_of,
+    BREEDS, Chicken, CoopRequest, EGG_STYLES, HatId, Look, MAX_CHICKEN_NAME_CHARS, PATTERN_PALETTE,
+    Stage, breed_info, egg_style_info, element_of,
 };
 use mumina_client_core::{CLUCK_MAX, CluckRecording};
 
@@ -22,6 +24,8 @@ pub struct Fields {
     pub color: u32,
     pub pattern: Vec<u8>,
     pub hat: Option<HatId>,
+    pub breed: u8,
+    pub egg_style: u8,
 }
 
 impl Fields {
@@ -31,6 +35,8 @@ impl Fields {
             color: c.color & 0xFF_FFFF,
             pattern: c.pattern.clone(),
             hat: c.hat,
+            breed: c.breed,
+            egg_style: c.egg_style,
         }
     }
 
@@ -50,6 +56,8 @@ struct LookKey {
     color: u32,
     pattern: Vec<u8>,
     hat: Option<HatId>,
+    breed: u8,
+    egg_style: u8,
     stage: Option<StageKey>,
 }
 
@@ -142,22 +150,77 @@ fn look(app: &Rc<App>, d: &mut Draft) {
     st.set_draft_type_text(text::type_text(f.color).into());
     st.set_draft_type_color(text::color(element.color()));
     st.set_draft_dirty(d.dirty());
+    let breed = breed_info(f.breed);
+    st.set_draft_breed_name(breed.name.into());
+    st.set_draft_breed_text(breed.description.into());
+    st.set_draft_breed_count(count(f.breed, BREEDS.len()).into());
+    let egg = egg_style_info(f.egg_style);
+    st.set_draft_egg_name(egg.name.into());
+    st.set_draft_egg_text(egg.description.into());
+    st.set_draft_egg_count(count(f.egg_style, EGG_STYLES.len()).into());
     let key = LookKey {
         color: f.color,
         pattern: f.pattern.clone(),
         hat: f.hat,
+        breed: f.breed,
+        egg_style: f.egg_style,
         stage: StageKey::from_stage(d.stage),
     };
     if d.rendered.as_ref() != Some(&key) {
-        st.set_pattern_canvas(art::canvas(&f.pattern, f.color));
-        st.set_preview(art::sprite(&Look {
+        let stage = d.stage.unwrap_or(Stage::Chicken { level: 1 });
+        let look = Look {
             color: f.color,
             pattern: &f.pattern,
             hat: f.hat,
-            stage: d.stage.unwrap_or(Stage::Chicken { level: 1 }),
+            stage,
             facing_left: false,
+            breed: f.breed,
+            egg_style: f.egg_style,
+        };
+        st.set_pattern_canvas(art::canvas(&f.pattern, f.color));
+        st.set_preview(art::sprite(&look));
+        st.set_breed_preview(art::sprite(&Look {
+            hat: None,
+            stage: Stage::Chicken {
+                level: grown_level(stage),
+            },
+            ..look
+        }));
+        st.set_egg_preview(art::sprite(&Look {
+            hat: None,
+            stage: Stage::Egg { progress: 0.0 },
+            ..look
         }));
         d.rendered = Some(key);
+    }
+}
+
+/// "3 / 12" for catalog entry `id` (unknown ids show as the first entry, like the art).
+fn count(id: u8, len: usize) -> String {
+    let i = if usize::from(id) < len {
+        usize::from(id)
+    } else {
+        0
+    };
+    format!("{} / {len}", i + 1)
+}
+
+/// The next catalog entry `delta` steps from `id`, wrapping around.
+fn step(id: u8, delta: i32, len: usize) -> u8 {
+    let len = len.clamp(1, 256) as i32;
+    let i = if i32::from(id) < len {
+        i32::from(id)
+    } else {
+        0
+    };
+    (i + delta).rem_euclid(len) as u8
+}
+
+/// The level the breed thumbnail shows: the chicken's own once grown, else a grown-up.
+fn grown_level(stage: Stage) -> u8 {
+    match stage {
+        Stage::Chicken { level } => level.max(40),
+        Stage::Egg { .. } => 40,
     }
 }
 
@@ -186,6 +249,24 @@ pub fn install(app: &Rc<App>) {
         if let Some(app) = weak.upgrade() {
             edit(&app, |d| {
                 d.fields.color = text::rgb(c);
+                true
+            });
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_step_breed(move |delta| {
+        if let Some(app) = weak.upgrade() {
+            edit(&app, |d| {
+                d.fields.breed = step(d.fields.breed, delta, BREEDS.len());
+                true
+            });
+        }
+    });
+    let weak = Rc::downgrade(app);
+    st.on_step_egg(move |delta| {
+        if let Some(app) = weak.upgrade() {
+            edit(&app, |d| {
+                d.fields.egg_style = step(d.fields.egg_style, delta, EGG_STYLES.len());
                 true
             });
         }
@@ -244,6 +325,8 @@ pub fn install(app: &Rc<App>) {
                     color: f.color,
                     pattern: f.pattern,
                     hat: f.hat,
+                    breed: f.breed,
+                    egg_style: f.egg_style,
                 },
             );
         }
@@ -445,6 +528,41 @@ mod tests {
         assert_eq!(meter_level(-30.0), 0.5);
         assert_eq!(meter_level(6.0), 1.0);
         assert_eq!(record_time(Duration::from_millis(1300)), "1.3 s / 2.0 s");
+    }
+
+    #[test]
+    fn catalog_steps_wrap_and_count() {
+        assert_eq!(step(0, -1, 12), 11);
+        assert_eq!(step(11, 1, 12), 0);
+        assert_eq!(step(3, 1, 12), 4);
+        assert_eq!(
+            step(200, 1, 12),
+            1,
+            "unknown ids start from the first entry"
+        );
+        assert_eq!(count(2, 12), "3 / 12");
+        assert_eq!(count(99, 12), "1 / 12");
+        assert_eq!(grown_level(Stage::Egg { progress: 0.5 }), 40);
+        assert_eq!(grown_level(Stage::Chicken { level: 70 }), 70);
+    }
+
+    #[test]
+    fn saved_breed_and_egg_style_seed_the_draft() {
+        let c = Chicken {
+            breed: 6,
+            egg_style: 9,
+            ..Chicken::default()
+        };
+        let f = Fields::of(&c);
+        assert_eq!((f.breed, f.egg_style), (6, 9));
+        let mut d = Draft {
+            base: Some(f.clone()),
+            fields: f,
+            ..Draft::default()
+        };
+        assert!(!d.dirty());
+        d.fields.breed = step(d.fields.breed, 1, BREEDS.len());
+        assert!(d.dirty(), "changing the breed is an unsaved change");
     }
 
     #[test]

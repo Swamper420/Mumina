@@ -48,7 +48,7 @@ pub use clipboard::{
     ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,
     read_clipboard_attachment,
 };
-pub use controller::coop::{CLUCK_MAX, CluckRecording, Coop, CoopView};
+pub use controller::coop::{CLUCK_MAX, ChickenSfx, CluckRecording, Coop, CoopView};
 pub use controller::{
     BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectRequest, ConnectResult,
     ControllerEvent, EncoderProbe, ModelAutoInstallState, ModelInstallSource, ParsedInviteUri,

@@ -245,6 +245,8 @@ async fn customize_is_validated_and_reaches_everyone() {
         color,
         pattern,
         hat,
+        breed: 0,
+        egg_style: 0,
     };
     for bad in [
         custom("   ", 0, vec![], None),
@@ -408,6 +410,8 @@ async fn battle_then_claim_moves_exactly_one_hat() {
         color: 0,
         pattern: vec![],
         hat: None,
+        breed: 0,
+        egg_style: 0,
     };
     rig.send(2, b, restyle, rig.t0).await;
     rig.send(2, b, CoopRequest::Challenge { session_id: 3 }, rig.t0)
@@ -637,3 +641,6 @@ async fn roaming_rooms_sync_per_channel_and_follow_channel_moves() {
     assert_eq!(sc2.chickens.len(), 2);
     rig.done().await;
 }
+
+#[path = "tests_neglect.rs"]
+mod neglect;

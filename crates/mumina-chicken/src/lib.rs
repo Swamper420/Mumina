@@ -2,6 +2,7 @@
 //! the battle engine, hats and the pixel-art sprite. ZERO I/O, deterministic for a seed.
 
 pub mod battle;
+pub mod breeds;
 pub mod describe;
 pub mod hats;
 pub mod learn;
@@ -14,6 +15,7 @@ pub mod stats;
 pub mod types;
 
 pub use battle::{Battle, Combatant, Outcome};
+pub use breeds::{BREEDS, Breed, EGG_STYLES, EggStyle, breed_info, egg_style_info};
 pub use describe::{describe, stat_name};
 pub use hats::{HAT_DROP_PERCENT, HATS, Hat, Rarity, hat_info, hat_name, random_hat, roll_hat};
 pub use learn::{Offer, STARTERS, hatch, learn, offer};

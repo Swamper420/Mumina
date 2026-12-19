@@ -13,7 +13,9 @@ impl Battle {
         first: bool,
         ev: &mut Vec<BattleEvent>,
     ) {
-        let (u, foe) = (user as u8, 1 - user);
+        let u = user as u8;
+        // A charge that can't be released this turn (asleep, flinched...) is lost.
+        let charged = self.sides[user].charging.take().is_some();
         if self.sides[user].hp == 0 || !self.can_move(user, ev) {
             return;
         }
@@ -22,12 +24,36 @@ impl Battle {
         }
         ev.push(BattleEvent::Used { side: u, mv: id });
         let mv = move_info(id);
+        if mv.effect == Effect::Charge && !charged {
+            self.sides[user].charging = Some(id);
+            return ev.push(BattleEvent::Charging { side: u });
+        }
+        self.execute(user, mv, id == STRUGGLE, first, ev);
+        let hp = self.sides[user].hp;
+        if mv.effect == Effect::Sacrifice && hp > 0 {
+            self.recoil(user, hp, ev);
+        }
+    }
+
+    /// Protect, Protect/accuracy checks, then the move itself.
+    fn execute(
+        &mut self,
+        user: usize,
+        mv: &Move,
+        struggle: bool,
+        first: bool,
+        ev: &mut Vec<BattleEvent>,
+    ) {
+        let (u, foe) = (user as u8, 1 - user);
         if mv.effect == Effect::Protect {
             return self.protect(user, ev);
         }
         if mv.targets_foe() {
-            if self.sides[foe].protected {
+            if self.sides[foe].protected && mv.effect != Effect::PierceProtect {
                 return ev.push(BattleEvent::Protected { side: foe as u8 });
+            }
+            if mv.effect == Effect::Ohko {
+                return self.ohko(user, mv, ev);
             }
             if mv.accuracy > 0 && !self.hits(user, mv.accuracy) {
                 return ev.push(BattleEvent::Missed { side: u });
@@ -36,7 +62,7 @@ impl Battle {
         if mv.category == Category::Status {
             self.status_move(user, mv, ev);
         } else {
-            self.attack(user, mv, id == STRUGGLE, first, ev);
+            self.attack(user, mv, struggle, first, ev);
         }
     }
 
@@ -126,6 +152,8 @@ impl Battle {
                 }
                 full
             }
+            Effect::StealBoosts => !self.steal_boosts(user, ev),
+            Effect::Cure => !self.cure(user, ev),
             _ => true,
         };
         if failed {
@@ -142,6 +170,13 @@ impl Battle {
         ev: &mut Vec<BattleEvent>,
     ) {
         let foe = 1 - user;
+        let rolled;
+        let mv = if mv.effect == Effect::RandomElement {
+            rolled = self.roll_element(user, mv, ev);
+            &rolled
+        } else {
+            mv
+        };
         let eff = if struggle {
             4
         } else {
@@ -164,6 +199,12 @@ impl Battle {
             },
             _ => 1,
         };
+        if mv.effect == Effect::StealBoosts {
+            self.steal_boosts(user, ev);
+        }
+        // Fixed damage ignores type matchups (beyond immunity), so it never reads as "super
+        // effective".
+        let shown = if mv.fixed_damage() { 4 } else { eff };
         let (mut total, mut count) = (0u16, 0u8);
         while count < hits && self.sides[foe].hp > 0 {
             let (amount, critical) = self.damage(user, mv, struggle, eff);
@@ -173,7 +214,7 @@ impl Battle {
             ev.push(BattleEvent::Damage {
                 side: foe as u8,
                 amount,
-                effectiveness: eff,
+                effectiveness: shown,
                 critical,
             });
         }
@@ -227,8 +268,17 @@ impl Battle {
         struggle: bool,
         eff: Effectiveness,
     ) -> (u16, bool) {
-        let critical = self.rng.below(if mv.high_crit { 8 } else { 24 }) == 0;
+        if mv.effect == Effect::LevelDamage {
+            let def_hp = self.sides[1 - user].hp;
+            return (
+                u16::from(self.sides[user].c.level).clamp(1, def_hp.max(1)),
+                false,
+            );
+        }
+        let critical =
+            mv.effect == Effect::SureCrit || self.rng.below(if mv.high_crit { 8 } else { 24 }) == 0;
         let roll = 85 + self.rng.below(16);
+        let power = self.power(user, mv);
         let (att, def) = (&self.sides[user], &self.sides[1 - user]);
         let (a, d) = match mv.category {
             Category::Physical => (Stat::Attack, Stat::Defense),
@@ -241,7 +291,7 @@ impl Battle {
         let attack = u64::from(staged(att.c.stats[a as usize + 1], a_stage, 2).max(1));
         let defense = u64::from(staged(def.c.stats[d as usize + 1], d_stage, 2).max(1));
         let level = u64::from(att.c.level);
-        let mut dmg = (2 * level / 5 + 2) * u64::from(mv.power) * attack / defense / 50 + 2;
+        let mut dmg = (2 * level / 5 + 2) * power * attack / defense / 50 + 2;
         if critical {
             dmg = dmg * 3 / 2;
         }
@@ -275,7 +325,12 @@ impl Battle {
     }
 
     /// Apply stage changes clamped to ±6 (delta 0 when a stage can't move further).
-    fn change_stages(&mut self, s: usize, changes: &[(Stat, i8)], ev: &mut Vec<BattleEvent>) {
+    pub(super) fn change_stages(
+        &mut self,
+        s: usize,
+        changes: &[(Stat, i8)],
+        ev: &mut Vec<BattleEvent>,
+    ) {
         for &(stat, delta) in changes {
             let stage = &mut self.sides[s].stages[stat as usize];
             let new = stage.saturating_add(delta).clamp(-6, 6);

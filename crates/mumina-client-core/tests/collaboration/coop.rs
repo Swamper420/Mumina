@@ -190,6 +190,8 @@ async fn chickens_customize_cluck_learn_and_battle_over_loopback() {
         color: 0xFF8800,
         pattern: vec![0x12; PATTERN_BYTES],
         hat: Some(6),
+        breed: 1,
+        egg_style: 2,
     }));
     let me = wait(&mut a, "customized Me", |v| {
         v.me.as_ref().is_some_and(|m| m.name == "Nugget")
@@ -220,6 +222,8 @@ async fn chickens_customize_cluck_learn_and_battle_over_loopback() {
             color: 0xFF8800,
             pattern: bad.2,
             hat: bad.0,
+            breed: 0,
+            egg_style: 0,
         }));
     }
     let offer = mumina_client_core::chicken::learn::offer(&me).expect("level 2 offer");

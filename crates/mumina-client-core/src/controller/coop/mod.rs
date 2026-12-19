@@ -2,11 +2,13 @@
 //! by one reader/writer task per stream.
 mod cluck;
 mod clucks;
+mod sfx;
 #[cfg(test)]
 mod tests;
 mod view;
 
 pub use cluck::{CLUCK_MAX, CluckRecording};
+pub use sfx::{ChickenSfx, element_sfx};
 pub use view::{CoopView, NO_COOP};
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -46,12 +48,17 @@ impl ClientController {
             .map_err(mumina_net::NetError::from)?;
         write_stream_kind(&mut send, StreamKind::Coop).await?;
         write_cbor_frame(&mut send, &CoopRequest::Hello).await?;
-        Ok(Coop::spawn(pubkey, send, recv))
+        Ok(Coop::spawn(pubkey, send, recv, sfx::CoopSfx::new(self)))
     }
 }
 
 impl Coop {
-    fn spawn(pubkey: PublicKeyBytes, send: quinn::SendStream, recv: quinn::RecvStream) -> Self {
+    fn spawn(
+        pubkey: PublicKeyBytes,
+        send: quinn::SendStream,
+        recv: quinn::RecvStream,
+        sfx: sfx::CoopSfx,
+    ) -> Self {
         let (requests, queue) = mpsc::channel(REQUEST_QUEUE);
         let (view, updates) = watch::channel(Arc::new(CoopView::default()));
         let coop = Self {
@@ -67,6 +74,7 @@ impl Coop {
             queue,
             Arc::clone(&coop.view),
             Arc::clone(&coop.clucks),
+            sfx,
         ));
         coop
     }
@@ -130,6 +138,12 @@ impl Coop {
             .send_if_modified(|view| Arc::make_mut(view).dismiss_battle())
     }
 
+    /// Close the obituary of a chicken that died of neglect. False when there is none.
+    pub fn dismiss_obituary(&self) -> bool {
+        self.view
+            .send_if_modified(|view| Arc::make_mut(view).dismiss_obituary())
+    }
+
     fn lock_clucks(&self) -> std::sync::MutexGuard<'_, Clucks> {
         self.clucks.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -142,6 +156,7 @@ async fn run(
     mut queue: mpsc::Receiver<CoopRequest>,
     view: Arc<watch::Sender<Arc<CoopView>>>,
     clucks: Arc<Mutex<Clucks>>,
+    sfx: sfx::CoopSfx,
 ) {
     // Ok(()) = every handle is gone; Err(()) = the stream broke.
     let writer = async {
@@ -171,6 +186,7 @@ async fn run(
                     _ => {}
                 }
             }
+            sfx.play(sfx::sounds_for(&view.borrow(), &event));
             view.send_modify(|v| Arc::make_mut(v).apply(event));
         }
         heard

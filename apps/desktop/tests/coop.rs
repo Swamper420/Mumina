@@ -1,5 +1,6 @@
 //! The chickens page rendered headless (no display server): the move offer sends the picked
-//! move, and the yard, battle, claim and result screens lay out in desktop and touch sizes.
+//! move, and the yard, battle, claim, result and style screens lay out in desktop and touch
+//! sizes.
 //! `MUMINA_COOP_SHOTS=<dir>` saves each screen as a PNG for a visual check.
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,7 +8,7 @@ use std::rc::Rc;
 use mumina_client_core::chicken::{Chicken, Look, SPRITE_SIDE, render};
 use mumina_desktop_ui::{
     AppWindow, CoopBattleMove, CoopChallengeRow, CoopFighter, CoopHat, CoopMove, CoopPlayerRow,
-    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, RoamStainRow, Store, Theme,
+    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, Store, Theme,
 };
 use slint::Model;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -39,6 +40,23 @@ fn sprite(color: u32, level: u8, hat: Option<u8>, facing_left: bool) -> Image {
     let side = SPRITE_SIDE as u32;
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         &render(&look),
+        side,
+        side,
+    ))
+}
+
+/// A chicken of a breed and egg style (`level` 0: still an egg).
+fn styled(color: u32, level: u8, breed: u8, egg_style: u8) -> Image {
+    let chicken = Chicken {
+        color,
+        breed,
+        egg_style,
+        online_secs: 3 * 3600 * u64::from(level),
+        ..Chicken::default()
+    };
+    let side = SPRITE_SIDE as u32;
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &render(&Look::of(&chicken)),
         side,
         side,
     ))
@@ -308,19 +326,11 @@ fn chickens_page_offers_yard_and_battle() {
         id: 1,
         x: 0.55,
         y: 0.72,
-        sprite: my_sprite.clone(),
-        charges: 4,
-    }]));
-    coop.set_roam_stains(model(vec![RoamStainRow {
-        id: 1,
-        x: 0.45,
-        y: 0.7,
         sprite: my_sprite,
-        opacity: 0.85,
+        charges: 4,
     }]));
     assert_eq!(coop.get_roam_chickens().row_count(), 1);
     assert_eq!(coop.get_roam_items().row_count(), 1);
-    assert_eq!(coop.get_roam_stains().row_count(), 1);
 
     let petted = Rc::new(RefCell::new(Vec::new()));
     let p = petted.clone();
@@ -402,4 +412,32 @@ fn chickens_page_offers_yard_and_battle() {
     // Challenge count drives the tab bar label independently of the challenges model.
     coop.set_challenge_count(2);
     assert_eq!(coop.get_challenge_count(), 2);
+
+    // Style tab: the breed and egg-style pickers step through the catalogs.
+    store.set_page(4);
+    coop.set_roam_enabled(false);
+    coop.set_battle_phase(-1);
+    coop.set_tab(1);
+    coop.set_draft_name("Nugget".into());
+    coop.set_preview(styled(0xD23C2A, 40, 6, 9));
+    coop.set_breed_preview(styled(0xD23C2A, 40, 6, 9));
+    coop.set_egg_preview(styled(0xD23C2A, 0, 6, 9));
+    coop.set_draft_breed_name("Polish".into());
+    coop.set_draft_breed_text("A huge pom-pom crest flops over the eyes.".into());
+    coop.set_draft_breed_count("7 / 12".into());
+    coop.set_draft_egg_name("Galaxy".into());
+    coop.set_draft_egg_text("Deep purple with tiny stars.".into());
+    coop.set_draft_egg_count("10 / 16".into());
+    let steps = Rc::new(RefCell::new(Vec::new()));
+    let (sb, se) = (steps.clone(), steps.clone());
+    coop.on_step_breed(move |d| sb.borrow_mut().push(("breed", d)));
+    coop.on_step_egg(move |d| se.borrow_mut().push(("egg", d)));
+    for (width, height, touch) in [(1000u32, 660u32, false), (390, 800, true)] {
+        ui.global::<Theme>().set_touch(touch);
+        window.set_size(PhysicalSize::new(width, height));
+        shot(&window, &format!("style-{width}"));
+    }
+    coop.invoke_step_breed(1);
+    coop.invoke_step_egg(-1);
+    assert_eq!(steps.take(), [("breed", 1), ("egg", -1)]);
 }

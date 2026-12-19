@@ -1,4 +1,4 @@
-// Pet chickens, "Style" tab: name, feather colour, body pattern, hat and cluck. The look is a
+// Pet chickens, "Style" tab: name, feather colour, breed and egg style, body pattern, hat and cluck. The look is a
 // draft until Save; the cluck is saved on its own.
 
 import { Theme } from "theme.slint";
@@ -95,7 +95,7 @@ component PreviewCard inherits CoopCard {
             icon: @image-url("icons/check.svg");
             primary: true;
             enabled: CoopState.draft-dirty && !CoopState.style-locked && CoopState.draft-name.character-count <= CoopState.name-max;
-            tip: "Save the name, colour, pattern and hat";
+            tip: "Save the name, colour, breed, egg, pattern and hat";
             clicked => {
                 CoopState.save-style();
             }
@@ -137,6 +137,106 @@ component FeathersCard inherits CoopCard {
             picked(c) => {
                 CoopState.set-color(c);
             }
+        }
+    }
+}
+
+/// One catalog picker row: thumbnail, previous / next arrows, name and description.
+component StylePicker inherits HorizontalLayout {
+    in property <image> thumb;
+    in property <string> label;
+    in property <string> name;
+    in property <string> description;
+    in property <string> count;
+    callback step(int);
+    spacing: 8px;
+    Rectangle {
+        width: Theme.touch ? 64px : 56px;
+        height: self.width;
+        background: Theme.input;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border-inset;
+        Sprite {
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            source: root.thumb;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        AeroButton {
+            text: "◀";
+            compact: !Theme.touch;
+            enabled: !CoopState.style-locked;
+            tip: "Previous " + root.label;
+            sound: 6;
+            clicked => {
+                root.step(-1);
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.name;
+                color: Theme.text-bright;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.count;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+        }
+        Muted {
+            text: root.description;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        AeroButton {
+            text: "▶";
+            compact: !Theme.touch;
+            enabled: !CoopState.style-locked;
+            tip: "Next " + root.label;
+            sound: 6;
+            clicked => {
+                root.step(1);
+            }
+        }
+    }
+}
+
+/// Breed (body style) and egg style.
+component BreedCard inherits CoopCard {
+    title: "Breed & egg";
+    note: "just for looks";
+    StylePicker {
+        thumb: CoopState.breed-preview;
+        label: "breed";
+        name: CoopState.draft-breed-name;
+        description: CoopState.draft-breed-text;
+        count: CoopState.draft-breed-count;
+        step(d) => {
+            CoopState.step-breed(d);
+        }
+    }
+    StylePicker {
+        thumb: CoopState.egg-preview;
+        label: "egg style";
+        name: CoopState.draft-egg-name;
+        description: CoopState.draft-egg-text;
+        count: CoopState.draft-egg-count;
+        step(d) => {
+            CoopState.step-egg(d);
         }
     }
 }
@@ -341,6 +441,7 @@ export component StyleTab inherits Rectangle {
                         spacing: 12px;
                         alignment: start;
                         FeathersCard { }
+                        BreedCard { }
                         PatternCard { }
                         HatsCard { }
                         CluckCard { }
@@ -352,6 +453,7 @@ export component StyleTab inherits Rectangle {
                         sprite-size: min(160px, root.width - 60px);
                     }
                     FeathersCard { }
+                    BreedCard { }
                     PatternCard { }
                     HatsCard { }
                     CluckCard { }

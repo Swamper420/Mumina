@@ -34,6 +34,9 @@ pub const MAX_TURNS: u16 = 200;
 pub const ROAM_SCALE: u16 = 10_000;
 /// Maximum number of active placed items in a channel's roaming world.
 pub const MAX_ROAM_ITEMS: usize = 12;
+/// A chicken whose owner stays away (not connected) this long dies of neglect; the owner
+/// gets a fresh egg and a `CoopEvent::Obituary` on their next visit.
+pub const NEGLECT_SECS: u64 = 14 * 24 * 3600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RoamItemKind {
@@ -122,6 +125,12 @@ pub struct Chicken {
     pub wins: u32,
     pub losses: u32,
     pub has_cluck: bool,
+    /// Body style, an index into `mumina_chicken::BREEDS` (0 = the classic hen).
+    #[serde(default)]
+    pub breed: u8,
+    /// Egg shell style, an index into `mumina_chicken::EGG_STYLES` (0 = speckled cream).
+    #[serde(default)]
+    pub egg_style: u8,
 }
 
 impl Chicken {
@@ -186,6 +195,12 @@ pub enum CoopRequest {
         #[serde(with = "crate::cbor_bytes")]
         pattern: Vec<u8>,
         hat: Option<HatId>,
+        /// Index into `mumina_chicken::BREEDS`.
+        #[serde(default)]
+        breed: u8,
+        /// Index into `mumina_chicken::EGG_STYLES`.
+        #[serde(default)]
+        egg_style: u8,
     },
     /// Replace the cluck (`encode_cluck` format); empty removes it.
     SetCluck {
@@ -262,6 +277,21 @@ pub enum CoopEvent {
     Error(String),
     /// Channel-synced roaming state snapshot.
     Roam(RoamSnapshot),
+    /// Sent to the owner on their first visit after their chicken died of neglect
+    /// (`NEGLECT_SECS` away). They already have a fresh egg (the next `Me`).
+    Obituary(Obituary),
+}
+
+/// The chicken that died of neglect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obituary {
+    pub name: String,
+    /// `None` when it died still an egg.
+    pub level: Option<u8>,
+    pub wins: u32,
+    pub losses: u32,
+    /// Whole days the owner was away.
+    pub days_away: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -421,6 +451,24 @@ pub enum BattleEvent {
     HatClaimed {
         side: u8,
         hat: HatId,
+    },
+    /// The side spent this turn charging a two-turn move; it strikes next turn.
+    Charging {
+        side: u8,
+    },
+    /// A one-hit-KO move knocked out `side`.
+    OneHitKo {
+        side: u8,
+    },
+    /// `side` cured its own `status`.
+    Cured {
+        side: u8,
+        status: Status,
+    },
+    /// A random-type move rolled `element` (`mumina_chicken::ELEMENTS` index) for `side`.
+    ElementRolled {
+        side: u8,
+        element: u8,
     },
 }
 

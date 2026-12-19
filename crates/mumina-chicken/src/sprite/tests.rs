@@ -9,6 +9,8 @@ fn chicken(level: u8, color: u32) -> Look<'static> {
         hat: None,
         stage: Stage::Chicken { level },
         facing_left: false,
+        breed: 0,
+        egg_style: 0,
     }
 }
 
@@ -287,4 +289,59 @@ fn dump_contact_sheet() {
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     out.extend_from_slice(&sheet);
     std::fs::write(std::path::Path::new(&dir).join("sheet.ppm"), out).expect("write sheet");
+}
+
+/// FNV-1a over a spread of classic (breed 0, egg style 0) renders. Pins the original art so
+/// new breeds and egg styles never change how existing chickens look.
+fn classic_digest() -> u64 {
+    let mut pattern = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            set_pattern_pixel(&mut pattern, x, y, ((x * 7 + y * 3) % 16) as u8);
+        }
+    }
+    let mut looks = Vec::new();
+    for progress in [0.0, 0.3, 0.5, 0.6, 0.85, 0.95, 1.0] {
+        for hat in [None, Some(5), Some(13)] {
+            looks.push(Look {
+                stage: Stage::Egg { progress },
+                hat,
+                ..chicken(1, 0x8B_5A_2B)
+            });
+        }
+    }
+    for level in [1u8, 3, 5, 8, 12, 16, 20, 25, 30, 40, 50, 60, 75, 100] {
+        for hat in (0..HATS.len() as u8).map(Some).chain([None]) {
+            looks.push(Look {
+                hat,
+                ..chicken(level, 0xC0_60_30)
+            });
+        }
+        looks.push(Look {
+            pattern: &pattern,
+            facing_left: true,
+            ..chicken(level, 0x1A_1A_1A)
+        });
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for look in &looks {
+        for b in render(look) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    let mask = crate::look::pattern_mask();
+    for m in mask {
+        h = (h ^ u64::from(m)).wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+#[test]
+fn classic_art_is_unchanged() {
+    assert_eq!(
+        classic_digest(),
+        0x9df9_3ea2_03a8_056c,
+        "digest {:#x}",
+        classic_digest()
+    );
 }

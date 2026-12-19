@@ -206,3 +206,28 @@ fn cluck_cache_asks_once_and_follows_has_cluck() {
     clucks.reconcile(&chicken(2, "Pip", false));
     assert_eq!(clucks.lookup(&key, None), (None, true));
 }
+
+#[test]
+fn obituaries_stay_up_until_dismissed() {
+    let obituary = mumina_protocol::coop::Obituary {
+        name: "Nugget".into(),
+        level: Some(4),
+        wins: 3,
+        losses: 1,
+        days_away: 15,
+    };
+    let mut view = CoopView::default();
+    assert!(!view.dismiss_obituary());
+    view.apply(CoopEvent::Me(chicken(1, "Chick", false)));
+    view.apply(CoopEvent::Obituary(obituary.clone()));
+    assert_eq!(view.obituary, Some(obituary));
+    let revision = view.revision;
+    assert!(view.dismiss_obituary());
+    assert_eq!(
+        (view.obituary.as_ref(), view.revision),
+        (None, revision + 1)
+    );
+    assert!(!view.dismiss_obituary());
+    assert_eq!(view.revision, revision + 1);
+    assert_eq!(view.me.as_ref().unwrap().name, "Chick");
+}

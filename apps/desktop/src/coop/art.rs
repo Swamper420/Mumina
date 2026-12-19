@@ -31,6 +31,8 @@ struct Key {
     hat: Option<HatId>,
     stage: StageKey,
     left: bool,
+    breed: u8,
+    egg_style: u8,
 }
 
 /// Rendered sprites and hat icons, uploaded once per distinct look.
@@ -54,6 +56,8 @@ impl Art {
             hat: c.hat,
             stage,
             left,
+            breed: c.breed,
+            egg_style: c.egg_style,
         })
     }
 
@@ -65,6 +69,8 @@ impl Art {
             hat: c.hat,
             stage: StageKey::Chicken(level),
             left,
+            breed: c.breed,
+            egg_style: c.egg_style,
         })
     }
 
@@ -87,6 +93,8 @@ impl Art {
             hat: key.hat,
             stage,
             facing_left: key.left,
+            breed: key.breed,
+            egg_style: key.egg_style,
         });
         self.sprites.insert(key, image.clone());
         image
@@ -103,6 +111,8 @@ impl Art {
                     hat,
                     stage: Stage::Chicken { level: 40 },
                     facing_left: false,
+                    breed: 0,
+                    egg_style: 0,
                 };
                 let with = chicken::render(&look(Some(hat)));
                 let without = chicken::render(&look(None));

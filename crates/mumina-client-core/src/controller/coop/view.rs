@@ -1,7 +1,8 @@
 //! The coop view: a pure fold of server events, testable without a network.
 use mumina_chicken::describe::describe;
 use mumina_protocol::coop::{
-    BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, HatId, RoamSnapshot,
+    BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, HatId, Obituary,
+    RoamSnapshot,
 };
 
 /// Shown when the server closes the stream before saying anything (it predates chickens).
@@ -27,6 +28,8 @@ pub struct CoopView {
     pub error: Option<String>,
     /// The stream ended; reopen with `ClientController::open_coop`.
     pub closed: bool,
+    /// My previous chicken, when it died of neglect; cleared by `Coop::dismiss_obituary`.
+    pub obituary: Option<Obituary>,
     /// Latest channel-synced desktop roaming snapshot.
     pub roam: RoamSnapshot,
     /// Bumped on every change, including a newly cached cluck.
@@ -66,6 +69,7 @@ impl CoopView {
             }
             CoopEvent::Error(text) => self.error = Some(text),
             CoopEvent::Roam(roam) => self.roam = roam,
+            CoopEvent::Obituary(obituary) => self.obituary = Some(obituary),
         }
         self.revision += 1;
     }
@@ -81,6 +85,15 @@ impl CoopView {
         }
         self.battle = None;
         self.battle_log.clear();
+        self.revision += 1;
+        true
+    }
+
+    /// Close the obituary of a chicken that died of neglect. False when there is none.
+    pub(super) fn dismiss_obituary(&mut self) -> bool {
+        if self.obituary.take().is_none() {
+            return false;
+        }
         self.revision += 1;
         true
     }

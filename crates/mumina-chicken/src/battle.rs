@@ -66,6 +66,8 @@ struct Side {
     protect_chain: u8,
     used_protect: bool,
     flinch: bool,
+    /// The two-turn move being charged; it strikes on the next turn without a new choice.
+    charging: Option<MoveId>,
 }
 
 impl Side {
@@ -84,6 +86,7 @@ impl Side {
             protect_chain: 0,
             used_protect: false,
             flinch: false,
+            charging: None,
         }
     }
 
@@ -229,8 +232,19 @@ impl Battle {
         (s.hp, s.max_hp(), s.status, s.stages, s.pp.clone())
     }
 
+    /// Resolve the turn. A side locked into a charged move has already "chosen" the next
+    /// turn, so when both are locked the next turn resolves at once too.
     fn resolve(&mut self) -> Vec<BattleEvent> {
         let mut ev = Vec::new();
+        loop {
+            self.resolve_turn(&mut ev);
+            if self.outcome.is_some() || self.sides.iter().any(|s| s.choice.is_none()) {
+                return ev;
+            }
+        }
+    }
+
+    fn resolve_turn(&mut self, ev: &mut Vec<BattleEvent>) {
         self.turn = self.turn.saturating_add(1);
         let moves = [0, 1].map(|s| self.pending_move(s));
         let [p0, p1] = moves.map(|(_, id)| move_info(id).priority);
@@ -240,16 +254,16 @@ impl Battle {
             Ordering::Equal => self.faster(),
         };
         for user in [first, 1 - first] {
-            self.act(user, moves[user], user == first, &mut ev);
-            if self.faint_check([1 - user, user], &mut ev) {
+            self.act(user, moves[user], user == first, ev);
+            if self.faint_check([1 - user, user], ev) {
                 break;
             }
         }
         if self.outcome.is_none() {
             let first = self.faster();
             for s in [first, 1 - first] {
-                self.residual(s, &mut ev);
-                if self.faint_check([s, 1 - s], &mut ev) {
+                self.residual(s, ev);
+                if self.faint_check([s, 1 - s], ev) {
                     break;
                 }
             }
@@ -263,12 +277,20 @@ impl Battle {
         if self.outcome.is_none() && self.turn >= MAX_TURNS {
             self.outcome = Some(Outcome::Draw);
         }
-        ev
+        if self.outcome.is_none() {
+            for s in &mut self.sides {
+                s.choice = s.charging.map(|_| 0);
+            }
+        }
     }
 
-    /// The chosen slot and move, or Struggle when no PP is left.
+    /// The chosen slot and move, the charged move (no slot: its PP is already spent), or
+    /// Struggle when no PP is left.
     fn pending_move(&self, s: usize) -> (Option<usize>, MoveId) {
         let side = &self.sides[s];
+        if let Some(id) = side.charging {
+            return (None, id);
+        }
         match side.choice.map(usize::from) {
             Some(slot) if side.pp.get(slot).is_some_and(|&p| p > 0) => {
                 (Some(slot), side.c.moves[slot])
@@ -320,5 +342,8 @@ impl Battle {
 }
 
 mod actions;
+mod effects;
+#[cfg(test)]
+mod mechanics_tests;
 #[cfg(test)]
 mod tests;

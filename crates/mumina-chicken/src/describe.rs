@@ -2,6 +2,7 @@
 
 use crate::hats::hat_name;
 use crate::moves::move_info;
+use crate::types::ELEMENTS;
 use mumina_protocol::coop::{BattleEvent, Stat, Status};
 
 /// Display name of a stat, as used in battle messages.
@@ -98,6 +99,30 @@ pub fn describe(event: &BattleEvent, names: [&str; 2]) -> String {
         E::Forfeited { side } => format!("{} forfeited!", n(side)),
         E::TimedOut { side } => format!("{} took too long, so a move was picked!", n(side)),
         E::HatClaimed { side, hat } => format!("{} claimed the {}!", n(side), hat_name(hat)),
+        E::Charging { side } => format!("{} is gathering its strength!", n(side)),
+        E::OneHitKo { .. } => "It's a one-hit KO!".into(),
+        E::Cured { side, status } => {
+            let what = match status {
+                Status::Burn => "burn",
+                Status::Poison => "poison",
+                Status::Paralysis => "paralysis",
+                Status::Sleep => "drowsiness",
+                Status::Freeze => "frost",
+                Status::None => "nothing",
+            };
+            format!("{} shook off its {what}!", n(side))
+        }
+        E::ElementRolled { side, element } => match ELEMENTS.get(usize::from(element)) {
+            Some(e) => {
+                let a = if e.name().starts_with(['A', 'E', 'I', 'O', 'U']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                format!("{}'s egg hatched {a} {}-type attack!", n(side), e.name())
+            }
+            None => format!("{}'s egg hatched a mystery attack!", n(side)),
+        },
     }
 }
 
@@ -255,6 +280,43 @@ mod tests {
             (
                 E::HatClaimed { side: 0, hat: 6 },
                 "Nugget claimed the Top Hat!",
+            ),
+            (E::Charging { side: 0 }, "Nugget is gathering its strength!"),
+            (E::OneHitKo { side: 1 }, "It's a one-hit KO!"),
+            (
+                E::Cured {
+                    side: 0,
+                    status: Status::Burn,
+                },
+                "Nugget shook off its burn!",
+            ),
+            (
+                E::Cured {
+                    side: 1,
+                    status: Status::Paralysis,
+                },
+                "Clucky shook off its paralysis!",
+            ),
+            (
+                E::ElementRolled {
+                    side: 0,
+                    element: 1,
+                },
+                "Nugget's egg hatched a Fire-type attack!",
+            ),
+            (
+                E::ElementRolled {
+                    side: 0,
+                    element: 99,
+                },
+                "Nugget's egg hatched a mystery attack!",
+            ),
+            (
+                E::ElementRolled {
+                    side: 1,
+                    element: 5,
+                },
+                "Clucky's egg hatched an Ice-type attack!",
             ),
         ];
         for (event, want) in cases {

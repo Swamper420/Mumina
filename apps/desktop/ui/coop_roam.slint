@@ -4,24 +4,79 @@
 // through to the sidebar, chat, composer, and screen-share controls underneath.
 
 import { Theme } from "theme.slint";
-import { CoopState, RoamChickenRow, RoamItemRow, RoamStainRow } from "coop_state.slint";
+import { AeroButton } from "widgets.slint";
+import { CoopState, RoamChickenRow, RoamItemRow } from "coop_state.slint";
 
-export { RoamChickenRow, RoamItemRow, RoamStainRow }
+export { RoamChickenRow, RoamItemRow }
+
+// A dropping, feather or egg; `(x, y)` is the normalized resting centre, `(dx, dy)` the current
+// animation offset (falling, swaying), `w`/`h` the squashed size and `angle` a rotation in degrees.
+export struct RoamMessRow {
+    id: int,
+    x: float,
+    y: float,
+    dx: length,
+    dy: length,
+    w: length,
+    h: length,
+    angle: float,
+    opacity: float,
+    sprite: image,
+    egg: bool,
+}
+
+// A fly buzzing over an old dropping.
+export struct RoamFlyRow {
+    x: float,
+    y: float,
+    dx: length,
+    dy: length,
+    sprite: image,
+}
+
+export global RoamMessState {
+    in property <[RoamMessRow]> mess;
+    in property <[RoamFlyRow]> flies;
+    // Droppings, feathers and intact eggs that "Hose it all off" would wash away.
+    in property <int> cleanable;
+    callback pop-egg(int);
+    callback hose();
+}
 
 export component RoamLayer inherits Rectangle {
     background: transparent;
 
-    // Droppings left behind by roaming chickens (wiped away by swiping the cursor over them).
-    for stain in CoopState.roam-stains: Image {
-        property <length> draw-w: 24px + (1.0 - stain.opacity) * 6px;
-        property <length> draw-h: 24px * (0.75 + stain.opacity * 0.25);
-        x: stain.x * root.width - self.draw-w / 2;
-        y: stain.y * root.height - self.draw-h / 2;
-        width: self.draw-w;
-        height: self.draw-h;
-        opacity: stain.opacity;
+    // Droppings, feathers and eggs left behind by roaming chickens (swipe the cursor over them to
+    // scrub them away; eggs also pop on click).
+    for m in RoamMessState.mess: Rectangle {
+        x: m.x * root.width + m.dx - m.w / 2;
+        y: m.y * root.height + m.dy - m.h / 2;
+        width: m.w;
+        height: m.h;
+        background: transparent;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            opacity: m.opacity;
+            image-rendering: pixelated;
+            transform-rotation: m.angle * 1deg;
+            source: m.sprite;
+        }
+        if m.egg: TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                RoamMessState.pop-egg(m.id);
+            }
+        }
+    }
+
+    for f in RoamMessState.flies: Image {
+        x: f.x * root.width + f.dx - 5px;
+        y: f.y * root.height + f.dy - 5px;
+        width: 10px;
+        height: 10px;
         image-rendering: pixelated;
-        source: stain.sprite;
+        source: f.sprite;
     }
 
     // Placed yard items (seeds, treat, water bowl, toy ball).
@@ -125,6 +180,18 @@ export component RoamLayer inherits Rectangle {
                     );
                 }
             }
+        }
+    }
+
+    // "Hose it all off" once the screen gets properly messy.
+    if RoamMessState.cleanable >= 6: AeroButton {
+        x: (root.width - self.width) / 2;
+        y: 6px;
+        compact: true;
+        text: "Hose it all off (" + RoamMessState.cleanable + ")";
+        tip: "Wash the droppings and feathers off your screen";
+        clicked => {
+            RoamMessState.hose();
         }
     }
 }

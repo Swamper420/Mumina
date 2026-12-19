@@ -5,8 +5,11 @@
 //! with crisp pixels. Small details (eyes, legs) are drawn in pixel space so they never vanish,
 //! then a pass adds dark lines between overlapping parts and a 1 px outline around everything.
 
+mod breed_art;
+mod breed_parts;
 mod chicken;
 mod egg;
+mod egg_styles;
 mod hat_art;
 mod shape;
 
@@ -37,6 +40,10 @@ pub struct Look<'a> {
     pub hat: Option<HatId>,
     pub stage: Stage,
     pub facing_left: bool,
+    /// Body style, an index into `crate::BREEDS` (unknown values draw the classic hen).
+    pub breed: u8,
+    /// Shell style, an index into `crate::EGG_STYLES` (unknown values draw speckled cream).
+    pub egg_style: u8,
 }
 
 impl<'a> Look<'a> {
@@ -55,6 +62,8 @@ impl<'a> Look<'a> {
             hat: c.hat,
             stage,
             facing_left: false,
+            breed: c.breed,
+            egg_style: c.egg_style,
         }
     }
 }
@@ -69,7 +78,7 @@ pub fn render(look: &Look) -> Vec<u8> {
     }
     canvas.ink_lines();
     if let Stage::Chicken { level } = look.stage {
-        chicken::effects(&mut canvas, level);
+        chicken::effects(&mut canvas, look, level);
     }
     if look.facing_left {
         canvas.flip();
@@ -314,5 +323,7 @@ fn to_px(u: f32, v: f32, s: f32) -> (i32, i32) {
     )
 }
 
+#[cfg(test)]
+mod style_tests;
 #[cfg(test)]
 mod tests;

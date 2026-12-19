@@ -51,6 +51,10 @@
 //   pattern-open: bool (in-out)      UI-local: touch screens paint in a full-tab editor
 //   hats: [CoopHat]                  owned hats, one row per hat id with its count
 //   draft-hat: int                   hat id worn in the draft, -1 none
+//   draft-breed-name/-text/-count    the draft's breed: name, description, "3 / 12"
+//   draft-egg-name/-text/-count      the draft's egg style, likewise
+//   breed-preview: image             the draft as a grown chicken (breeds show even on an egg)
+//   egg-preview: image               the draft's egg (egg styles show even after hatching)
 //   draft-dirty: bool                the draft differs from the saved chicken
 //   style-locked: bool               customizing is refused right now (in a battle)
 //   name-max: int                    MAX_CHICKEN_NAME_CHARS
@@ -100,11 +104,18 @@
 //   set-name(string), set-color(color), paint(x: float, y: float, pressed: bool)
 //       paint: normalized 0..1 canvas coords; pressed true on press and drag, false on release
 //   pick-paint(int) (0 eraser), clear-pattern(), wear(hat-id or -1), save-style(), revert-style()
+//   step-breed(delta), step-egg(delta)   previous (-1) / next (+1) breed or egg style, wrapping
 //   record(), stop-record(), play-cluck() (the take, else the saved cluck), save-cluck(), remove-cluck()
 //   challenge(session), answer(session, accept), withdraw()
 //   act(slot), forfeit(), claim(hat-id), close-battle()
 //   play-player-cluck(session)        any player's (or a fighter's) cluck
 //   dismiss-toast()
+//
+// Neglect (`CoopView.obituary`, `coop_obituary.slint`)
+//   obituary-open: bool        my previous chicken died of neglect; the tombstone dialog is up
+//   obituary-title: string     "R.I.P. Nugget"
+//   obituary-text: string      level, record, days away and the new egg
+//   dismiss-obituary()
 
 export struct CoopStat {
     name: string,
@@ -224,14 +235,6 @@ export struct RoamItemRow {
     charges: int,
 }
 
-export struct RoamStainRow {
-    id: int,
-    x: float,
-    y: float,
-    sprite: image,
-    opacity: float,
-}
-
 export global CoopState {
     // --- Page ---
     in property <bool> connected;
@@ -282,6 +285,14 @@ export global CoopState {
     in-out property <bool> pattern-open;
     in property <[CoopHat]> hats;
     in property <int> draft-hat: -1;
+    in property <string> draft-breed-name;
+    in property <string> draft-breed-text;
+    in property <string> draft-breed-count;
+    in property <string> draft-egg-name;
+    in property <string> draft-egg-text;
+    in property <string> draft-egg-count;
+    in property <image> breed-preview;
+    in property <image> egg-preview;
     in property <bool> draft-dirty;
     in property <bool> style-locked;
     in property <int> name-max: 20;
@@ -331,7 +342,6 @@ export global CoopState {
     in-out property <bool> roam-enabled: true;
     in property <[RoamChickenRow]> roam-chickens;
     in property <[RoamItemRow]> roam-items;
-    in property <[RoamStainRow]> roam-stains;
 
     callback open();
     callback back();
@@ -344,6 +354,8 @@ export global CoopState {
     callback wear(int);
     callback save-style();
     callback revert-style();
+    callback step-breed(int);
+    callback step-egg(int);
     callback record();
     callback stop-record();
     callback play-cluck();
@@ -358,6 +370,10 @@ export global CoopState {
     callback close-battle();
     callback play-player-cluck(int);
     callback dismiss-toast();
+    in property <bool> obituary-open;
+    in property <string> obituary-title;
+    in property <string> obituary-text;
+    callback dismiss-obituary();
     callback roam-place(int, float, float);
     callback roam-call(float, float);
     callback roam-scatter(float, float);
