@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mumina_crypto::random_bytes;
 use mumina_crypto::{
     cert_fingerprint_sha256, format_cert_fingerprint, verify_auth_challenge, verify_password,
 };
@@ -12,8 +13,6 @@ use mumina_net::{
     recv_voice_datagram, write_cbor_frame,
 };
 use mumina_protocol::{ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, SessionId, StreamKind};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
@@ -168,8 +167,7 @@ async fn handle_connection(
         )));
     }
 
-    let mut nonce = [0u8; 32];
-    OsRng.fill_bytes(&mut nonce);
+    let nonce = random_bytes();
 
     let hello = ControlMessage::ServerHello {
         protocol_version: PROTOCOL_VERSION,

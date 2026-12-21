@@ -106,7 +106,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 
 ### 4.4 Security & Cryptography (`mumina-crypto`)
 - Use only audited RustCrypto crates (`ed25519-dalek`, `chacha20poly1305`, `argon2`, `blake3`, `rcgen`, `rustls`). Never write custom cryptographic primitives.
-- Always generate nonces/keys with `OsRng`. Never reuse a nonce under the same key.
+- Always generate nonces/keys from the OS CSPRNG through `mumina_crypto::random_bytes` (`SysRng`). Never reuse a nonce under the same key.
 - Always bind Associated Data (AAD) for `XChaCha20-Poly1305`:
   - Chat messages: bind `channel_id`, `message_id`, `sender_pubkey`.
   - Chunked media blobs: bind `media_id`, `chunk_index`, and `is_final` flag.
