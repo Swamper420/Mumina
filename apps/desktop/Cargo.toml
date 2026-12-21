@@ -49,7 +49,7 @@ slint = { workspace = true, features = ["accessibility"] }
 # Android: Slint's native-activity backend; JNI for runtime permissions, the system file
 # picker, sharing/opening URLs and the soft keyboard (see src/android/).
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 slint = { workspace = true, features = ["backend-android-activity-06"] }
 # Fling momentum with Android animations off (src/android/motion.rs). Internal Slint API:
 # keep this pinned to the exact `slint` version.
