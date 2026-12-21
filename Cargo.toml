@@ -61,7 +61,7 @@ hex = "0.4"
 rand = "0.8"
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 # Networking & async
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
