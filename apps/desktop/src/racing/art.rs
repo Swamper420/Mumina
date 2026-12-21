@@ -1,13 +1,14 @@
 //! Pixel art drawn at the native five pixels per metre: scenery, fans, cars and previews.
-use mumina_client_core::racing::{CAR_RADIUS, angle, bridge_axes, bridge_lift};
+use super::wings;
+use mumina_client_core::racing::{CAR_WIDTH, angle, bridge_axes, bridge_lift};
 use mumina_protocol::racing::*;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// Pixels per metre of the source art.
 pub const NATIVE: i32 = 5;
-/// The car body art is drawn at its own, finer scale: 15 px from tire to tire.
-pub const BODY_PPM: f32 = 15. / (2. * CAR_RADIUS);
-// Scale the tire-to-tire span to the same diameter as the simulation.
+/// The car body art is drawn at its own, finer scale: 30 px from tire to tire, which is
+/// exactly the width that collides.
+pub const BODY_PPM: f32 = 30. / CAR_WIDTH;
 const SPRITE_PIXELS: usize = 68;
 pub const SPRITE_SIZE: f32 = SPRITE_PIXELS as f32 / BODY_PPM;
 pub const BODY_W: f32 = 56. / BODY_PPM;
@@ -484,23 +485,7 @@ fn body(paint: Paint) -> Canvas {
         c.rect(rear - 1, y, 3, 5, 0xff4526);
     }
 
-    // Spoiler / wing options.
-    match paint.spoiler {
-        Spoiler::None => {}
-        Spoiler::Lip => {
-            c.rect(rear - 1, body_y + 1, 3, body_h - 2, shade(accent, -25));
-        }
-        Spoiler::GtWing => {
-            c.rect(rear - 2, body_y - 3, 5, body_h + 6, 0x1c202a);
-            c.rect(rear - 1, body_y - 2, 3, body_h + 4, accent);
-            c.rect(rear - 2, body_y - 3, 6, 2, 0x151821);
-            c.rect(rear - 2, body_y + body_h + 1, 6, 2, 0x151821);
-        }
-        Spoiler::Ducktail => {
-            c.rect(rear - 2, body_y + 1, 4, body_h - 2, shade(ink, 28));
-            c.rect(rear - 2, body_y + 2, 2, body_h - 4, accent);
-        }
-    }
+    wings::draw(&mut c, paint, (rear, front), (body_y, body_h));
 
     c
 }

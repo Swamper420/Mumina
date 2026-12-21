@@ -2,7 +2,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroComboBox, AeroLineEdit, AeroSlider, Gloss, Label, SectionHeader, SegmentedButtons } from "widgets.slint";
 import { RaceState } from "racing_state.slint";
-import { Gauge } from "racing_instruments.slint";
+import { BalanceBar, Gauge } from "racing_instruments.slint";
 
 component StepRow inherits HorizontalLayout {
     in property <string> title;
@@ -53,14 +53,16 @@ export component RaceGarage inherits VerticalLayout {
     // Stat gauges.
     HorizontalLayout {
         spacing: 4px;
-        Gauge { label: "Spd"; value: RaceState.stat-speed; horizontal-stretch: 1; height: 18px; }
-        Gauge { label: "Acc"; value: RaceState.stat-accel; horizontal-stretch: 1; height: 18px; }
+        Gauge { readout: RaceState.speed-text; value: RaceState.stat-speed; horizontal-stretch: 1; height: 18px; }
+        Gauge { readout: RaceState.accel-text; value: RaceState.stat-accel; horizontal-stretch: 1; height: 18px; }
     }
     HorizontalLayout {
         spacing: 4px;
-        Gauge { label: "Grip"; value: RaceState.stat-grip; horizontal-stretch: 1; height: 18px; }
-        Gauge { label: "Drift"; value: RaceState.stat-drift; horizontal-stretch: 1; height: 18px; }
+        Gauge { readout: RaceState.grip-text; value: RaceState.stat-grip; horizontal-stretch: 1; height: 18px; }
+        Gauge { readout: RaceState.drift-text; value: RaceState.stat-drift; horizontal-stretch: 1; height: 18px; }
     }
+
+    BalanceBar { front: RaceState.balance; verdict: RaceState.balance-text; }
 
     SectionHeader { title: "BODY"; }
     SegmentedButtons {
@@ -112,7 +114,7 @@ export component RaceGarage inherits VerticalLayout {
         Label { text: round(RaceState.primary-b); width: 26px; horizontal-alignment: right; font-family: Theme.font-mono; }
     }
 
-    SectionHeader { title: "LIVERY & AERO"; }
+    SectionHeader { title: "LIVERY"; }
     AeroComboBox {
         model: ["Solid", "Twin Stripe", "Center Stripe", "Two-Tone", "Side Flash", "Checkered"];
         current-index <=> RaceState.livery;
@@ -129,12 +131,6 @@ export component RaceGarage inherits VerticalLayout {
             Gloss { }
             TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { RaceState.accent-index = i; RaceState.garage(); } }
         }
-    }
-    Label { text: "Spoiler"; color: Theme.text-secondary; }
-    SegmentedButtons {
-        options: ["None", "Lip", "GT", "Duck"];
-        current-index <=> RaceState.spoiler;
-        selected(i) => { RaceState.garage(); }
     }
     Label { text: "Wheels"; color: Theme.text-secondary; }
     HorizontalLayout {
@@ -154,6 +150,30 @@ export component RaceGarage inherits VerticalLayout {
         can-plus: RaceState.car-number < 99;
         changed-by(d) => { RaceState.car-number = clamp(RaceState.car-number + d, 0, 99); RaceState.garage(); }
     }
+
+    SectionHeader { title: "AERO"; }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: "Front wing"; width: 68px; color: Theme.text-secondary; vertical-alignment: center; }
+        AeroComboBox {
+            horizontal-stretch: 1;
+            model: RaceState.front-wings;
+            current-index <=> RaceState.front-wing;
+            selected(i) => { RaceState.garage(); }
+        }
+    }
+    Label { text: RaceState.front-wing-note; color: Theme.text-secondary; }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: "Rear wing"; width: 68px; color: Theme.text-secondary; vertical-alignment: center; }
+        AeroComboBox {
+            horizontal-stretch: 1;
+            model: RaceState.spoilers;
+            current-index <=> RaceState.spoiler;
+            selected(i) => { RaceState.garage(); }
+        }
+    }
+    Label { text: RaceState.spoiler-note; color: Theme.text-secondary; }
 
     property <int> points-left: 12 - (RaceState.tune-engine + RaceState.tune-handling + RaceState.tune-drift);
     SectionHeader { title: "TUNE   (" + root.points-left + " pts left)"; }

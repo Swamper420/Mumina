@@ -147,6 +147,35 @@ async fn non_host_builds_and_shares_track_then_drives_and_inherits_grid() {
     }
     drop(host);
     wait(&mut guest, |v| v.state.cars.len() == 1).await;
+
+    // Restart on a circuit whose crew waits right on the grid, and work through the stop
+    // with separate presses over the network.
+    guest.send(Request::Input(0)).unwrap();
+    guest.send(Request::Lobby).unwrap();
+    wait(&mut guest, |v| v.state.phase == Phase::Lobby).await;
+    let mut pits = pine_bay();
+    let (x, y, _) = mumina_client_core::racing::grid(&pits, 0);
+    pits.objects.push(Object {
+        at: Point {
+            x: x as u16,
+            y: y as u16,
+        },
+        kind: Prop::Pit,
+        turns: 0,
+    });
+    guest.send(Request::Circuit(pits)).unwrap();
+    guest.send(Request::Start).unwrap();
+    let v = wait(&mut guest, |v| v.state.cars[0].pit.is_some()).await;
+    for key in v.state.cars[0].pit.unwrap().keys {
+        while guest.send(Request::Input(key)).is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        while guest.send(Request::Input(0)).is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    let v = wait(&mut guest, |v| v.state.cars[0].pit.is_none()).await;
+    assert_eq!(v.state.cars[0].service, 0);
     guest.send(Request::Lobby).unwrap();
     wait(&mut guest, |v| v.state.phase == Phase::Lobby).await;
     drop(guest);
@@ -185,6 +214,7 @@ async fn multi_room_lobbies_ready_laps_kick_and_saved_garage() {
             accent: 0xffd92e,
             livery: Livery::TwinStripe,
             spoiler: Spoiler::GtWing,
+            front_wing: FrontWing::Splitter,
             wheel_rgb: 0xe3e9ee,
             number: 42,
             tune: Tune {

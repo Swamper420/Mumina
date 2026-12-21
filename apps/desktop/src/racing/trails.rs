@@ -47,9 +47,13 @@ fn ink(s: Surface, skidding: bool, stained: u16) -> Option<Rgba8Pixel> {
     Some(Rgba8Pixel::new(r, g, b, a))
 }
 
+/// The rear tires in the car art, in metres from the middle of the car.
+const AXLE: f32 = 13.5 / super::art::BODY_PPM;
+const TRACK: f32 = 12. / super::art::BODY_PPM;
+
 fn tire(c: &Car, side: f32) -> (f32, f32) {
     let (s, co) = c.heading.sin_cos();
-    (c.x - co - side * s, c.y - s + side * co)
+    (c.x - AXLE * co - side * s, c.y - AXLE * s + side * co)
 }
 
 impl Trails {
@@ -131,7 +135,7 @@ impl Trails {
             else {
                 continue;
             };
-            for side in [-0.88, 0.88] {
+            for side in [-TRACK, TRACK] {
                 let (a, b) = tire(p, side);
                 let (x, y) = tire(c, side);
                 let n = ((x - a).hypot(y - b) * scale as f32).ceil().min(48.) as usize;

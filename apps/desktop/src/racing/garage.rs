@@ -1,0 +1,333 @@
+//! The personal car creator: choices, saved builds and what a build can do.
+use super::{Game, art, color, on};
+use crate::RaceState;
+use crate::app::App;
+use mumina_client_core::racing::stats;
+use mumina_protocol::racing::*;
+use slint::{ModelRc, SharedString, VecModel};
+use std::rc::Rc;
+
+const COLORS: [u32; 10] = [
+    0xf54232, 0xff9633, 0xffd92e, 0x68db47, 0x1be0cc, 0x2989ff, 0xa96cff, 0xfe67bf, 0xe3e9ee,
+    0x34394d,
+];
+
+const ACCENT_COLORS: [u32; 8] = [
+    0xf0f4f8, 0x181c24, 0xffd92e, 0xf54232, 0x1be0cc, 0x2989ff, 0xff9633, 0xa96cff,
+];
+
+const WHEEL_COLORS: [u32; 6] = [0x2a2f3d, 0xbfc7d2, 0xf0f4f8, 0xd4a63a, 0x996540, 0xb82e2e];
+
+const LIVERIES: [Livery; 6] = [
+    Livery::Solid,
+    Livery::TwinStripe,
+    Livery::CenterStripe,
+    Livery::TwoTone,
+    Livery::SideFlash,
+    Livery::Checkered,
+];
+
+/// Each option with its name in the menu and its trade-off.
+const SPOILERS: [(Spoiler, &str, &str); 7] = [
+    (Spoiler::None, "None", "no drag, light tail"),
+    (Spoiler::Lip, "Lip", "a little rear grip, hardly any drag"),
+    (Spoiler::Ducktail, "Ducktail", "some rear grip, some drag"),
+    (
+        Spoiler::LowDrag,
+        "Low-drag blade",
+        "steady tail, made for long straights",
+    ),
+    (
+        Spoiler::GtWing,
+        "GT wing",
+        "strong rear grip, costs top speed",
+    ),
+    (
+        Spoiler::SwanNeck,
+        "Swan-neck wing",
+        "more rear grip than a GT, more drag",
+    ),
+    (Spoiler::Biplane, "Biplane", "most rear grip, most drag"),
+];
+
+const FRONT_WINGS: [(FrontWing, &str, &str); 5] = [
+    (FrontWing::None, "None", "no drag, lazy nose"),
+    (FrontWing::Splitter, "Splitter", "sharper nose, little drag"),
+    (FrontWing::Canards, "Canards", "good bite, some drag"),
+    (
+        FrontWing::LowDrag,
+        "Low-drag wing",
+        "steady nose, made for long straights",
+    ),
+    (
+        FrontWing::HighDownforce,
+        "High-downforce wing",
+        "most bite, suffers in dirty air",
+    ),
+];
+
+const MODELS: [Model; 4] = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
+
+/// The car a new driver starts with.
+pub(super) fn stock() -> Paint {
+    Paint::basic(Model::Korolla, COLORS[0])
+}
+
+fn pick<T: Copy>(options: &[T], index: i32) -> T {
+    options[index.clamp(0, options.len() as i32 - 1) as usize]
+}
+
+fn find<T>(options: &[T], matches: impl Fn(&T) -> bool) -> i32 {
+    options.iter().position(matches).unwrap_or(0) as i32
+}
+
+/// Swatches and menus.
+pub(super) fn palettes(s: &RaceState<'_>) {
+    let swatches =
+        |rgb: &[u32]| ModelRc::new(VecModel::from_iter(rgb.iter().map(|&rgb| color(rgb))));
+    s.set_palette(swatches(&COLORS));
+    s.set_accent_palette(swatches(&ACCENT_COLORS));
+    s.set_wheel_palette(swatches(&WHEEL_COLORS));
+    s.set_spoilers(ModelRc::new(VecModel::from_iter(
+        SPOILERS.iter().map(|o| SharedString::from(o.1)),
+    )));
+    s.set_front_wings(ModelRc::new(VecModel::from_iter(
+        FRONT_WINGS.iter().map(|o| SharedString::from(o.1)),
+    )));
+}
+
+pub(super) fn refresh(app: &Rc<App>, game: &Rc<Game>) {
+    let ctrl = app.ctrl();
+    let weak = Rc::downgrade(game);
+    app.spawn(async move { ctrl.saved_cars().await }, move |_, result| {
+        let Some(g) = weak.upgrade() else {
+            return;
+        };
+        if let Ok(cars) = result {
+            let names: Vec<slint::SharedString> =
+                cars.iter().map(|c| c.name.clone().into()).collect();
+            g.state()
+                .set_saved_cars(ModelRc::new(VecModel::from(names)));
+            *g.saved_cars.borrow_mut() = cars;
+        }
+    });
+}
+
+pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
+    on!(game, on_garage, |g| {
+        let paint = g.paint();
+        g.show_build(paint);
+        g.send(Request::Garage(paint));
+    });
+    on!(game, on_pick_preset_color, |g, i| {
+        let idx = i.clamp(0, COLORS.len() as i32 - 1) as usize;
+        let rgb = COLORS[idx];
+        let s = g.state();
+        s.set_paint(idx as i32);
+        s.set_primary_r(((rgb >> 16) & 255) as f32);
+        s.set_primary_g(((rgb >> 8) & 255) as f32);
+        s.set_primary_b((rgb & 255) as f32);
+        let paint = g.paint();
+        g.show_build(paint);
+        g.send(Request::Garage(paint));
+    });
+    on!(game, on_load_car, |g, idx| {
+        if let Ok(i) = usize::try_from(idx)
+            && let Some(saved) = g.saved_cars.borrow().get(i).cloned()
+        {
+            g.apply_paint_to_ui(saved.paint);
+            g.state().set_car_name(saved.name.clone().into());
+            g.state()
+                .set_message(format!("Loaded car {}.", saved.name).into());
+            g.send(Request::Garage(saved.paint));
+        }
+    });
+    let owner = Rc::downgrade(app);
+    let weak = Rc::downgrade(game);
+    game.state().on_save_car(move |name| {
+        let (Some(app), Some(g)) = (owner.upgrade(), weak.upgrade()) else {
+            return;
+        };
+        let car = SavedCar {
+            name: name.to_string(),
+            paint: g.paint(),
+        };
+        let ctrl = app.ctrl();
+        let target = weak.clone();
+        app.spawn(
+            async move { ctrl.save_car(car).await },
+            move |app, result| {
+                let Some(g) = target.upgrade() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        g.state().set_message("Saved car to your garage.".into());
+                        refresh(app, &g);
+                    }
+                    Err(e) => g.state().set_message(e.into()),
+                }
+            },
+        );
+    });
+    let owner = Rc::downgrade(app);
+    let weak = Rc::downgrade(game);
+    game.state().on_delete_car(move |idx| {
+        let (Some(app), Some(g)) = (owner.upgrade(), weak.upgrade()) else {
+            return;
+        };
+        let Ok(i) = usize::try_from(idx) else {
+            return;
+        };
+        let Some(name) = g.saved_cars.borrow().get(i).map(|c| c.name.clone()) else {
+            return;
+        };
+        let ctrl = app.ctrl();
+        let target = weak.clone();
+        app.spawn(
+            async move { ctrl.delete_car(name).await },
+            move |app, result| {
+                let Some(g) = target.upgrade() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        g.state().set_message("Deleted car from garage.".into());
+                        refresh(app, &g);
+                    }
+                    Err(e) => g.state().set_message(e.into()),
+                }
+            },
+        );
+    });
+}
+
+/// Where `value` lies between `low` and `high`, as a percentage.
+fn share(value: f32, low: f32, high: f32) -> f32 {
+    ((value - low) / (high - low) * 100.).clamp(0., 100.)
+}
+
+/// How the car behaves at speed for its front share of the downforce.
+fn balance(front: f32) -> &'static str {
+    match front {
+        f if f < 0.41 => "understeers",
+        f if f > 0.49 => "oversteers",
+        _ => "neutral",
+    }
+}
+
+impl Game {
+    pub(super) fn paint(&self) -> Paint {
+        let s = self.state();
+        let r = s.get_primary_r().round().clamp(0., 255.) as u32;
+        let g = s.get_primary_g().round().clamp(0., 255.) as u32;
+        let b = s.get_primary_b().round().clamp(0., 255.) as u32;
+        Paint {
+            model: pick(&MODELS, s.get_vehicle()),
+            rgb: (r << 16) | (g << 8) | b,
+            accent: pick(&ACCENT_COLORS, s.get_accent_index()),
+            livery: pick(&LIVERIES, s.get_livery()),
+            spoiler: pick(&SPOILERS, s.get_spoiler()).0,
+            front_wing: pick(&FRONT_WINGS, s.get_front_wing()).0,
+            wheel_rgb: pick(&WHEEL_COLORS, s.get_wheel_index()),
+            number: s.get_car_number().clamp(0, 99) as u8,
+            tune: Tune {
+                engine: s.get_tune_engine().clamp(0, TUNE_MAX as i32) as u8,
+                handling: s.get_tune_handling().clamp(0, TUNE_MAX as i32) as u8,
+                drift: s.get_tune_drift().clamp(0, TUNE_MAX as i32) as u8,
+            },
+        }
+        .normalized()
+    }
+
+    fn apply_paint_to_ui(&self, paint: Paint) {
+        let paint = paint.normalized();
+        let s = self.state();
+        s.set_vehicle(find(&MODELS, |v| *v == paint.model));
+        s.set_paint(
+            COLORS
+                .iter()
+                .position(|&c| c == paint.rgb)
+                .map_or(-1, |i| i as i32),
+        );
+        s.set_primary_r(((paint.rgb >> 16) & 255) as f32);
+        s.set_primary_g(((paint.rgb >> 8) & 255) as f32);
+        s.set_primary_b((paint.rgb & 255) as f32);
+        s.set_accent_index(find(&ACCENT_COLORS, |v| *v == paint.accent));
+        s.set_wheel_index(find(&WHEEL_COLORS, |v| *v == paint.wheel_rgb));
+        s.set_livery(find(&LIVERIES, |v| *v == paint.livery));
+        s.set_spoiler(find(&SPOILERS, |v| v.0 == paint.spoiler));
+        s.set_front_wing(find(&FRONT_WINGS, |v| v.0 == paint.front_wing));
+        s.set_car_number(paint.number as i32);
+        s.set_tune_engine(paint.tune.engine as i32);
+        s.set_tune_handling(paint.tune.handling as i32);
+        s.set_tune_drift(paint.tune.drift as i32);
+        self.show_build(paint);
+    }
+
+    /// Preview the car and measure it with the simulation's own numbers.
+    pub(super) fn show_build(&self, paint: Paint) {
+        let paint = paint.normalized();
+        self.state().set_preview(art::car(paint));
+        describe(&self.state(), paint);
+    }
+}
+
+pub(super) fn describe(s: &RaceState<'_>, paint: Paint) {
+    let now = stats(paint);
+    s.set_stat_speed(share(now.top_speed, 70., 107.));
+    s.set_speed_text(format!("Top  {:.0} km/h", now.top_speed * 3.6).into());
+    s.set_stat_accel(share(now.sprint, 2.7, 1.8));
+    s.set_accel_text(format!("0–100  {:.1} s", now.sprint).into());
+    s.set_stat_grip(share(now.cornering, 28., 54.));
+    s.set_grip_text(format!("Grip  {:.1} g", now.cornering / 9.81).into());
+    s.set_stat_drift(share(now.drift, 0.4, 1.45));
+    s.set_drift_text(format!("Drift  {:.0}%", now.drift * 100.).into());
+    s.set_balance(now.balance);
+    s.set_balance_text(balance(now.balance).into());
+    let rear = pick(&SPOILERS, find(&SPOILERS, |o| o.0 == paint.spoiler));
+    let front = pick(
+        &FRONT_WINGS,
+        find(&FRONT_WINGS, |o| o.0 == paint.front_wing),
+    );
+    s.set_spoiler_note(format!("Rear: {}", rear.2).into());
+    s.set_front_wing_note(format!("Front: {}", front.2).into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_wing_can_be_picked_and_shown_again() {
+        use FrontWing as F;
+        use Spoiler as S;
+        for v in [
+            S::None,
+            S::Lip,
+            S::GtWing,
+            S::Ducktail,
+            S::LowDrag,
+            S::SwanNeck,
+            S::Biplane,
+        ] {
+            assert_eq!(pick(&SPOILERS, find(&SPOILERS, |o| o.0 == v)).0, v);
+        }
+        for v in [
+            F::None,
+            F::Splitter,
+            F::Canards,
+            F::LowDrag,
+            F::HighDownforce,
+        ] {
+            assert_eq!(pick(&FRONT_WINGS, find(&FRONT_WINGS, |o| o.0 == v)).0, v);
+        }
+    }
+
+    #[test]
+    fn gauges_read_better_as_full() {
+        assert!(share(1.5, 4., 1.3) > share(3., 4., 1.3));
+        assert_eq!((share(200., 75., 105.), share(0., 75., 105.)), (100., 0.));
+        assert_eq!(balance(0.45), "neutral");
+    }
+}

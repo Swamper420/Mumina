@@ -242,7 +242,8 @@ fn circuit_built_from_blank_with_the_tools_is_raced_for_a_lap() {
         }
         let (tx, ty) = points[next];
         let turn = ((ty - c.y).atan2(tx - c.x) - c.heading + PI).rem_euclid(TAU) - PI;
-        let mut keys = if turn.abs() < 0.9 || c.speed < 8. {
+        // A steady pace keeps the car on this small oval; flat out it would run wide.
+        let mut keys = if c.speed < 8. || (c.speed < 24. && turn.abs() < 0.9) {
             GAS
         } else {
             0

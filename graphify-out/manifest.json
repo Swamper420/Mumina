@@ -1,20 +1,20 @@
 {
   "AGENTS.md": {
-    "mtime": 1797719630.4291604,
-    "seen": 1797719705.648609,
-    "ast_hash": "364d924f842becb8f424ca833fa297f9",
+    "mtime": 1797896545.7724168,
+    "seen": 1797897023.1027277,
+    "ast_hash": "f805f0f96ad99258ec06a27d1c449360",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
-    "mtime": 1797891720.590632,
-    "seen": 1797892070.87039,
-    "ast_hash": "dff8004f8cb16aa80d11667064e29e15",
+    "mtime": 1797896534.713502,
+    "seen": 1797897023.1027284,
+    "ast_hash": "c2bc889b07fea33db344570e0a6d9e43",
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1797719630.4278562,
-    "seen": 1797719705.6482148,
-    "ast_hash": "ad2627f84b22e43e7003c608867c7662",
+    "mtime": 1797896545.771507,
+    "seen": 1797897023.1023862,
+    "ast_hash": "3e901ce0dbf55982d732534df33e4dd2",
     "semantic_hash": ""
   },
   "crates/mumina-audio/Cargo.toml": {
@@ -54,8 +54,8 @@
     "semantic_hash": "0d0bcd774e802677ae493876ec99c2b0"
   },
   "crates/mumina-crypto/src/lib.rs": {
-    "mtime": 1797710837.5724833,
-    "seen": 1797711752.992681,
+    "mtime": 1797896534.67032,
+    "seen": 1797897023.1026218,
     "ast_hash": "fd7f50965276ac7854eed9ee6de36407",
     "semantic_hash": "fd7f50965276ac7854eed9ee6de36407"
   },
@@ -144,8 +144,8 @@
     "semantic_hash": "e6bc8179a0ab38b627eb955a0bda085e"
   },
   "crates/mumina-server/src/server.rs": {
-    "mtime": 1797710837.5747821,
-    "seen": 1797711752.9927204,
+    "mtime": 1797896534.6713202,
+    "seen": 1797897023.1026824,
     "ast_hash": "2692608c0a6b7afcadf5e627092d0656",
     "semantic_hash": "2692608c0a6b7afcadf5e627092d0656"
   },
@@ -678,8 +678,8 @@
     "semantic_hash": "dc1bdec9d5d9802e75d4dff18ceb3cc0"
   },
   "crates/mumina-bot/src/music/playlist.rs": {
-    "mtime": 1797284034.4472315,
-    "seen": 1797711752.9925883,
+    "mtime": 1797896534.668852,
+    "seen": 1797897023.1025307,
     "ast_hash": "d68593078ed56d929f854b3324bcb6f9",
     "semantic_hash": "d68593078ed56d929f854b3324bcb6f9"
   },
@@ -804,8 +804,8 @@
     "semantic_hash": "b23000ac1820d2d5da1aa9cfa3cc42ce"
   },
   "crates/mumina-server/src/draw_game/engine.rs": {
-    "mtime": 1797710837.5744176,
-    "seen": 1797711752.9927142,
+    "mtime": 1797896534.6709983,
+    "seen": 1797897023.1026764,
     "ast_hash": "8206044b2554e2e7dbe152ae3c2b081e",
     "semantic_hash": "8206044b2554e2e7dbe152ae3c2b081e"
   },
@@ -918,8 +918,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/Cargo.toml": {
-    "mtime": 1797710837.5599692,
-    "seen": 1797711752.9924414,
+    "mtime": 1797896534.668852,
+    "seen": 1797897023.102396,
     "ast_hash": "d7937ececb7e91b080e91ada70a84895",
     "semantic_hash": "d7937ececb7e91b080e91ada70a84895"
   },
@@ -1710,8 +1710,8 @@
     "semantic_hash": "6173c491828854aa9d2bcd8b6b3a5eb7"
   },
   "crates/mumina-server/src/store/blobs.rs": {
-    "mtime": 1797284034.4499059,
-    "seen": 1797711752.992726,
+    "mtime": 1797896534.6715126,
+    "seen": 1797897023.1026878,
     "ast_hash": "3ff19948cc517c502b1dad79343e814a",
     "semantic_hash": "3ff19948cc517c502b1dad79343e814a"
   },
@@ -2304,9 +2304,9 @@
     "semantic_hash": "4d7f5807fddbb3b725dfeb037b0504f7"
   },
   "README.md": {
-    "mtime": 1797891265.8944347,
-    "seen": 1797892070.870391,
-    "ast_hash": "55275a0970de5b893635f89eb298c65f",
+    "mtime": 1797896534.7135835,
+    "seen": 1797897023.1027293,
+    "ast_hash": "ef1d47f62d8492d27dd7def4952d179e",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.13.0.md": {
@@ -2442,14 +2442,14 @@
     "semantic_hash": "179c334ed0c5b1cf1abeb9093d9c26bd"
   },
   "apps/desktop/src/android/jvm.rs": {
-    "mtime": 1797710837.560052,
-    "seen": 1797711752.9924464,
+    "mtime": 1797896534.668852,
+    "seen": 1797897023.1024,
     "ast_hash": "d728f4c01cb9ec609896fb7a40827e16",
     "semantic_hash": "d728f4c01cb9ec609896fb7a40827e16"
   },
   "apps/desktop/src/android/mod.rs": {
-    "mtime": 1797719144.1178854,
-    "seen": 1797719705.6482322,
+    "mtime": 1797896534.668852,
+    "seen": 1797897023.1024008,
     "ast_hash": "ee5a090034a222ada3433537d484dc60",
     "semantic_hash": ""
   },
@@ -2520,8 +2520,8 @@
     "semantic_hash": "6c7e44f12920b12ef805eb5af5b16532"
   },
   "apps/desktop/src/android/camera.rs": {
-    "mtime": 1797710837.5599692,
-    "seen": 1797711752.9924455,
+    "mtime": 1797896534.668852,
+    "seen": 1797897023.1023989,
     "ast_hash": "99f58b3fe9bee95e26dd8f6374c3fb12",
     "semantic_hash": "99f58b3fe9bee95e26dd8f6374c3fb12"
   },
@@ -2856,8 +2856,8 @@
     "semantic_hash": "8e54df40724579f9f1464b11cba03033"
   },
   "crates/mumina-server/src/store/media_io.rs": {
-    "mtime": 1797710837.5754056,
-    "seen": 1797711752.9927316,
+    "mtime": 1797896534.6715887,
+    "seen": 1797897023.102693,
     "ast_hash": "2fc871c7cbcb15f65f6a2a9830887b26",
     "semantic_hash": "2fc871c7cbcb15f65f6a2a9830887b26"
   },
@@ -2934,9 +2934,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/mod.rs": {
-    "mtime": 1797890702.119942,
-    "seen": 1797892070.8700671,
-    "ast_hash": "f98c4ecd0e0eaf636a3a07215d479b68",
+    "mtime": 1797896946.12711,
+    "seen": 1797897023.1024685,
+    "ast_hash": "e80514766b7a490407193abbc5e36e5d",
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/render.rs": {
@@ -2952,22 +2952,22 @@
     "semantic_hash": "b477e509dfbbedf737431c95b4d7b4de"
   },
   "crates/mumina-client-core/src/controller/racing/mod.rs": {
-    "mtime": 1797891909.0757625,
-    "seen": 1797892070.8702185,
-    "ast_hash": "fa76936bbe55364f611b02c5fc82c96e",
+    "mtime": 1797896534.7143662,
+    "seen": 1797897023.102579,
+    "ast_hash": "b64521588a0f1415f6d736cf2b51e1a3",
     "semantic_hash": ""
   },
   "crates/mumina-client-core/tests/collaboration/racing.rs": {
-    "mtime": 1797710837.5721798,
-    "seen": 1797711752.9926696,
-    "ast_hash": "ec0b41df5f1b6134ca8271cbaf91be7c",
-    "semantic_hash": "ec0b41df5f1b6134ca8271cbaf91be7c"
+    "mtime": 1797896534.7146332,
+    "seen": 1797897023.1026113,
+    "ast_hash": "ba19c64d7c15cc4fb1c12f48ee9fb1d5",
+    "semantic_hash": ""
   },
   "crates/mumina-protocol/src/racing.rs": {
-    "mtime": 1797710837.5730846,
-    "seen": 1797711752.992694,
-    "ast_hash": "90e9753c66f6b0f7c9327ac2a57f5acf",
-    "semantic_hash": "90e9753c66f6b0f7c9327ac2a57f5acf"
+    "mtime": 1797896534.7147071,
+    "seen": 1797897023.102633,
+    "ast_hash": "2573b44dd46b874fb78c95b64fe8a8a7",
+    "semantic_hash": ""
   },
   "crates/mumina-racing/Cargo.toml": {
     "mtime": 1797710837.5732427,
@@ -2976,22 +2976,22 @@
     "semantic_hash": "32d7ab3726f40a85fb03c5820b24a153"
   },
   "crates/mumina-racing/src/lib.rs": {
-    "mtime": 1797710837.5735946,
-    "seen": 1797711752.9927058,
-    "ast_hash": "298b7b2dcfa78cdcf4df5fa26f6d5924",
-    "semantic_hash": "298b7b2dcfa78cdcf4df5fa26f6d5924"
+    "mtime": 1797896534.7150738,
+    "seen": 1797897023.1026614,
+    "ast_hash": "afe3f8a4fad3091d3bb7d97aa4cdb3fc",
+    "semantic_hash": ""
   },
   "crates/mumina-racing/src/tests.rs": {
-    "mtime": 1797890421.279691,
-    "seen": 1797892070.870317,
-    "ast_hash": "e74844cd4617ad2d112b5d8fa94fcdfe",
+    "mtime": 1797896534.7151399,
+    "seen": 1797897023.1026635,
+    "ast_hash": "25ad393501c5a21ca914972e597ef89c",
     "semantic_hash": ""
   },
   "crates/mumina-racing/src/track.rs": {
-    "mtime": 1797710837.5737388,
-    "seen": 1797711752.9927073,
-    "ast_hash": "5dc7cbcd0cf0e01e8d55e5475d6d743a",
-    "semantic_hash": "5dc7cbcd0cf0e01e8d55e5475d6d743a"
+    "mtime": 1797896534.7152083,
+    "seen": 1797897023.1026683,
+    "ast_hash": "60ef3dbb69d1e129e9907c001866b2f6",
+    "semantic_hash": ""
   },
   "crates/mumina-server/src/racing.rs": {
     "mtime": 1797710837.5747144,
@@ -3000,10 +3000,10 @@
     "semantic_hash": "ddedd7f43dce99e82f7d2228e3a8005c"
   },
   "crates/mumina-racing/src/collision.rs": {
-    "mtime": 1797710837.5733378,
-    "seen": 1797711752.9927008,
-    "ast_hash": "695aacbf09b70c07c66568eb3bc96fa5",
-    "semantic_hash": "695aacbf09b70c07c66568eb3bc96fa5"
+    "mtime": 1797896534.714786,
+    "seen": 1797897023.1026573,
+    "ast_hash": "da34a33a41239370c0cee08fe5353ac5",
+    "semantic_hash": ""
   },
   "docs/release-notes/v7.2.0.md": {
     "mtime": 1797710837.5788302,
@@ -3024,22 +3024,22 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/trails.rs": {
-    "mtime": 1797710837.5628994,
-    "seen": 1797711752.9925194,
-    "ast_hash": "1664de5c2f4d3ddae6ade7701f35afd2",
-    "semantic_hash": "1664de5c2f4d3ddae6ade7701f35afd2"
+    "mtime": 1797896534.7139034,
+    "seen": 1797897023.1024704,
+    "ast_hash": "060ab78ce5c5fb5009d9302fc36b560a",
+    "semantic_hash": ""
   },
   "crates/mumina-racing/src/driving.rs": {
-    "mtime": 1797710837.5734522,
-    "seen": 1797711752.9927027,
-    "ast_hash": "28f54e0edee8e9951b672762a250047a",
-    "semantic_hash": "28f54e0edee8e9951b672762a250047a"
+    "mtime": 1797896534.71494,
+    "seen": 1797897023.1026587,
+    "ast_hash": "9c93573933fc866c9bdaa0cc912048a8",
+    "semantic_hash": ""
   },
   "crates/mumina-racing/src/geometry.rs": {
-    "mtime": 1797710837.5735333,
-    "seen": 1797711752.9927049,
-    "ast_hash": "9552a74f15b0035615b0c0119a03a618",
-    "semantic_hash": "9552a74f15b0035615b0c0119a03a618"
+    "mtime": 1797896534.7150056,
+    "seen": 1797897023.10266,
+    "ast_hash": "f899e4d3a39ebe8586abc5cd3f838fcf",
+    "semantic_hash": ""
   },
   "docs/release-notes/v7.3.0.md": {
     "mtime": 1797710837.5788493,
@@ -3054,10 +3054,10 @@
     "semantic_hash": ""
   },
   "crates/mumina-client-core/src/controller/racing/sound.rs": {
-    "mtime": 1797710837.571049,
-    "seen": 1797711752.9926362,
-    "ast_hash": "a69b550f1b38c8de1590f1cf12916f99",
-    "semantic_hash": "a69b550f1b38c8de1590f1cf12916f99"
+    "mtime": 1797896534.714499,
+    "seen": 1797897023.1025808,
+    "ast_hash": "f2492fde5d075acdde8a569fde4044ec",
+    "semantic_hash": ""
   },
   "crates/mumina-server/src/store/tracks.rs": {
     "mtime": 1797710837.575585,
@@ -3078,9 +3078,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/art.rs": {
-    "mtime": 1797890702.1201706,
-    "seen": 1797892070.8700628,
-    "ast_hash": "cf01674846d7b65da638e03c5b1e4e55",
+    "mtime": 1797896534.713694,
+    "seen": 1797897023.1024618,
+    "ast_hash": "f5fb85d504fbf41b644b0dfbf521fac6",
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/course.rs": {
@@ -3090,16 +3090,16 @@
     "semantic_hash": "2c67f51c2edd3fb149595b0fbceb70a0"
   },
   "apps/desktop/src/racing/frame.rs": {
-    "mtime": 1797710837.5627644,
-    "seen": 1797711752.9925165,
-    "ast_hash": "44cd23d7a368ce314e69f06baa9fe094",
-    "semantic_hash": "44cd23d7a368ce314e69f06baa9fe094"
+    "mtime": 1797896534.7137644,
+    "seen": 1797897023.1024659,
+    "ast_hash": "791ded38bc3defe593b6602b5f9a98ee",
+    "semantic_hash": ""
   },
   "crates/mumina-client-core/src/controller/racing/editor/tests.rs": {
-    "mtime": 1797710837.5708005,
-    "seen": 1797711752.9926326,
-    "ast_hash": "37ee209957bcc723be6225d6cef95797",
-    "semantic_hash": "37ee209957bcc723be6225d6cef95797"
+    "mtime": 1797896545.769062,
+    "seen": 1797897023.1025777,
+    "ast_hash": "1a3e133be9a2402d869472d278428a47",
+    "semantic_hash": ""
   },
   "crates/mumina-client-core/src/controller/racing/library.rs": {
     "mtime": 1797891908.5937521,
@@ -3108,10 +3108,10 @@
     "semantic_hash": "94f8c98a9af1d0b4d468d14512c916e6"
   },
   "crates/mumina-client-core/src/controller/racing/smooth.rs": {
-    "mtime": 1797710837.5709999,
-    "seen": 1797711752.9926353,
-    "ast_hash": "3d12eba8c35c0824f9dfc5acb5a4154b",
-    "semantic_hash": "3d12eba8c35c0824f9dfc5acb5a4154b"
+    "mtime": 1797896534.7144265,
+    "seen": 1797897023.10258,
+    "ast_hash": "27201bb567af78adf224cb336cddc75b",
+    "semantic_hash": ""
   },
   "crates/mumina-racing/src/circuits.rs": {
     "mtime": 1797891908.6063526,
@@ -3120,10 +3120,10 @@
     "semantic_hash": ""
   },
   "crates/mumina-racing/src/crowd.rs": {
-    "mtime": 1797710837.573403,
-    "seen": 1797711752.992702,
-    "ast_hash": "277dbfe45a913243cfc4d7b5c9636e47",
-    "semantic_hash": "277dbfe45a913243cfc4d7b5c9636e47"
+    "mtime": 1797896534.7148592,
+    "seen": 1797897023.102658,
+    "ast_hash": "3a33936fc0f1dc67447d266d237d212c",
+    "semantic_hash": ""
   },
   "docs/release-notes/v7.4.0.md": {
     "mtime": 1797710837.5788748,
@@ -3144,10 +3144,10 @@
     "semantic_hash": ""
   },
   "crates/mumina-client-core/src/controller/racing/coach.rs": {
-    "mtime": 1797710837.5707667,
-    "seen": 1797711752.992631,
-    "ast_hash": "6a565682ae1287fea8b4c83299d4ed2c",
-    "semantic_hash": "6a565682ae1287fea8b4c83299d4ed2c"
+    "mtime": 1797896534.714306,
+    "seen": 1797897023.102576,
+    "ast_hash": "a41b421c22744c569716612d006c01dc",
+    "semantic_hash": ""
   },
   "docs/release-notes/v7.5.0.md": {
     "mtime": 1797710837.5788958,
@@ -3366,14 +3366,14 @@
     "semantic_hash": ""
   },
   "crates/mumina-server/src/coop/battles.rs": {
-    "mtime": 1797710837.573964,
-    "seen": 1797711752.9927106,
+    "mtime": 1797896534.6704392,
+    "seen": 1797897023.1026716,
     "ast_hash": "9247dc54f848c513596389c145790e69",
     "semantic_hash": "9247dc54f848c513596389c145790e69"
   },
   "crates/mumina-server/src/coop/mod.rs": {
-    "mtime": 1797714338.819476,
-    "seen": 1797715780.475123,
+    "mtime": 1797896534.6705496,
+    "seen": 1797897023.1026726,
     "ast_hash": "6d6274f9f8268bbb157b72ffe242d5a8",
     "semantic_hash": ""
   },
@@ -3426,8 +3426,8 @@
     "semantic_hash": "f8929a8396ed1a62e068b491012361c4"
   },
   "crates/mumina-server/src/coop/roam.rs": {
-    "mtime": 1797710837.574151,
-    "seen": 1797711752.9927125,
+    "mtime": 1797896534.6706195,
+    "seen": 1797897023.1026742,
     "ast_hash": "7a2da03c7c874f8704e393aeb85df066",
     "semantic_hash": "7a2da03c7c874f8704e393aeb85df066"
   },
@@ -3755,12 +3755,6 @@
     "ast_hash": "c8b8c8022850be480ab4b6b9246c1713",
     "semantic_hash": ""
   },
-  "crates/mumina-racing/src/surveyed_tests.rs": {
-    "mtime": 1797891656.1793053,
-    "seen": 1797892070.8703163,
-    "ast_hash": "3482f8fd6ffa0c751b3aa15388375d4d",
-    "semantic_hash": ""
-  },
   "scripts/gen_circuits.py": {
     "mtime": 1797891274.5148237,
     "seen": 1797892070.870388,
@@ -3771,6 +3765,108 @@
     "mtime": 1797890722.5030324,
     "seen": 1797892070.870474,
     "ast_hash": "690e43cb31358d40737a229ad6b7628f",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/racing/camera.rs": {
+    "mtime": 1797896534.7188218,
+    "seen": 1797897023.1024628,
+    "ast_hash": "1a0c0a0b9b8c5902ad4185a34f2da407",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/racing/garage.rs": {
+    "mtime": 1797896534.7188854,
+    "seen": 1797897023.1024666,
+    "ast_hash": "f2474132ff7d209d7203d8fee6431383",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/racing/hud.rs": {
+    "mtime": 1797896534.7189322,
+    "seen": 1797897023.102467,
+    "ast_hash": "b0c6b32564103005cc78c8b135a78f2a",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/racing/keys.rs": {
+    "mtime": 1797896534.7189686,
+    "seen": 1797897023.1024678,
+    "ast_hash": "f32c92b51bf9a8e2ec950fd7667ac9e7",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/racing/wings.rs": {
+    "mtime": 1797896534.7190168,
+    "seen": 1797897023.1024709,
+    "ast_hash": "100e4a6ef3645695376b2b67f29f0168",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/aero.rs": {
+    "mtime": 1797896534.7191346,
+    "seen": 1797897023.102638,
+    "ast_hash": "2008105d1e7f3992187d71a4df3f3529",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/geometry/body.rs": {
+    "mtime": 1797896534.7191978,
+    "seen": 1797897023.1026607,
+    "ast_hash": "784679ac24cf0fcafceb137ce82fc75a",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/pit.rs": {
+    "mtime": 1797896534.719267,
+    "seen": 1797897023.1026618,
+    "ast_hash": "527cc0d84bd81bc4a4f7c5e67449edf5",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/progress.rs": {
+    "mtime": 1797896534.7193003,
+    "seen": 1797897023.1026626,
+    "ast_hash": "a48a29f0af162dab1b60a744776e0287",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/aero.rs": {
+    "mtime": 1797896534.7193003,
+    "seen": 1797897023.1026642,
+    "ast_hash": "5ae465d0e68c7921a79ecfd72a6bc729",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/contact.rs": {
+    "mtime": 1797896534.7193902,
+    "seen": 1797897023.1026647,
+    "ast_hash": "832c478546c0791f3d024db4da367223",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/contact/impact.rs": {
+    "mtime": 1797896534.719521,
+    "seen": 1797897023.1026654,
+    "ast_hash": "9d4288cb4047f51bd456fe91b41e8a8d",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/driving.rs": {
+    "mtime": 1797896534.7195926,
+    "seen": 1797897023.1026661,
+    "ast_hash": "3db66d5d0431d5645e488126f5037079",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/pits.rs": {
+    "mtime": 1797896534.7196493,
+    "seen": 1797897023.102667,
+    "ast_hash": "6b6125c70c9025e3525e9cc2fc7672f7",
+    "semantic_hash": ""
+  },
+  "crates/mumina-racing/src/tests/surveyed.rs": {
+    "mtime": 1797896534.7197156,
+    "seen": 1797897023.1026678,
+    "ast_hash": "67e76e8e64b0e871351e78c9261b3611",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v8.1.0.md": {
+    "mtime": 1797892275.8677094,
+    "seen": 1797897023.102782,
+    "ast_hash": "bb3ec481c1c3ed26530e7a4497767864",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v8.2.0.md": {
+    "mtime": 1797896534.7197669,
+    "seen": 1797897023.1027827,
+    "ast_hash": "ef72c1b4862c56f6d1ad9788897054d8",
     "semantic_hash": ""
   }
 }

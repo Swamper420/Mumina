@@ -99,6 +99,7 @@ struct Mixer {
     countdown: u32,
     notes: Vec<f32>,
     note_time: f32,
+    note_gain: f32,
     echo: Vec<[f32; 2]>,
     cursor: usize,
 }
@@ -112,6 +113,7 @@ impl Mixer {
             countdown: 0,
             notes: vec![],
             note_time: 0.,
+            note_gain: 0.,
             echo: vec![[0.; 2]; rate as usize * 73 / 1000],
             cursor: 0,
         }
@@ -126,6 +128,7 @@ impl Mixer {
             _ => 0,
         };
         let mut cue: &[f32] = &[];
+        let mut soft = false;
         if count != self.countdown {
             cue = if count == 0 { &[1046., 1568.] } else { &[523.] };
         }
@@ -150,10 +153,22 @@ impl Mixer {
                     cue = &[659., 830., 988.];
                 } else if c.gates > old.gates {
                     cue = &[880., 1175.];
-                } else if (old.fuel > 15. && c.fuel <= 15.) || (old.tires > 15. && c.tires <= 15.) {
+                } else if (old.fuel > 6. && c.fuel <= 6.) || (old.tires > 30. && c.tires <= 30.) {
                     cue = &[392., 294., 392.];
                 } else if c.service == 0 && old.service > 0 {
                     cue = &[740., 988.];
+                } else if let (Some(now), Some(was)) = (c.pit, old.pit) {
+                    // Each pit button answers: a step up the scale, or a low buzz.
+                    if now.done > was.done {
+                        const SCALE: [f32; PIT_KEYS] = [
+                            523., 587., 659., 698., 784., 880., 988., 1046., 1175., 1318.,
+                        ];
+                        let step = usize::from(now.done).min(PIT_KEYS);
+                        cue = &SCALE[step - 1..step];
+                        soft = true;
+                    } else if now.fumble > was.fumble {
+                        cue = &[147.];
+                    }
                 }
             }
             if c.impact_tick != old.impact_tick {
@@ -169,7 +184,7 @@ impl Mixer {
                 voice.shift = 1.;
             }
             let dt = s.ticks.saturating_sub(self.ticks).max(1) as f32 / HZ as f32;
-            let radial = ((d - voice.distance) / dt).clamp(-85., 85.);
+            let radial = ((d - voice.distance) / dt).clamp(-150., 150.);
             let pan = if mine {
                 0.
             } else {
@@ -182,7 +197,7 @@ impl Mixer {
             };
             voice.target = [gain * (1. - pan).sqrt(), gain * (1. + pan).sqrt()];
             if s.ticks != self.ticks {
-                voice.load = ((c.speed - old.speed) / dt / 25.).clamp(0., 1.);
+                voice.load = ((c.speed - old.speed) / dt / 14.).clamp(0., 1.);
                 voice.doppler = 343. / (343. + radial);
                 voice.turn = ((c.heading - old.heading) / dt / 3.).clamp(-1., 1.);
             }
@@ -197,6 +212,7 @@ impl Mixer {
         if !cue.is_empty() {
             self.notes = cue.to_vec();
             self.note_time = 0.;
+            self.note_gain = if soft { 0.1 } else { 0.19 };
         }
         self.ticks = s.ticks;
     }
@@ -213,7 +229,7 @@ impl Mixer {
             if let Some(hz) = self.notes.get((t / 0.115) as usize) {
                 let age = t % 0.115;
                 let amp = (age * 400.).min(1.) * (1. - age / 0.115).powi(2);
-                let note = 0.19 * amp * (TAU * age * hz).sin();
+                let note = self.note_gain * amp * (TAU * age * hz).sin();
                 frame[0] += note;
                 frame[1] += note;
                 self.note_time += dt;
@@ -228,8 +244,13 @@ impl Mixer {
     }
 }
 
+/// Around the top speed of a quick car, in m/s.
+const FLAT_OUT: f32 = 100.;
+/// Seven gears, each good for this much speed.
+const GEAR: f32 = 14.5;
+
 fn gear(c: &Car) -> u8 {
-    (c.speed / 14.).min(4.) as u8
+    (c.speed / GEAR).min(6.) as u8
 }
 
 struct Voice {
@@ -285,7 +306,7 @@ impl Voice {
     }
     fn render(&mut self, out: &mut [f32], dt: f32) {
         let c = &self.car;
-        let pace = (c.speed / 64.).clamp(0., 1.);
+        let pace = (c.speed / FLAT_OUT).clamp(0., 1.);
         let (pitch, high) = match c.paint.model {
             Model::Brawler => (0.82, false),
             Model::Korolla => (1.00, false),
@@ -293,7 +314,7 @@ impl Voice {
             Model::Vipera => (1.32, true),
         };
         let gear = gear(c) as f32;
-        let hz = (31. + (c.speed - gear * 14.) * 5.2 + gear * 16. + self.load * 12.)
+        let hz = (31. + (c.speed - gear * GEAR) * 5.2 + gear * 12. + self.load * 12.)
             * self.doppler
             * pitch;
         let roll = if c.airborne { 0. } else { pace.sqrt() };
@@ -312,7 +333,7 @@ impl Voice {
             }
             self.rpm += (hz - self.rpm) * dt * 27.;
             self.crank = (self.crank + TAU * self.rpm * dt) % TAU;
-            self.wheel = (self.wheel + TAU * (3. + pace * 34.) * dt) % TAU;
+            self.wheel = (self.wheel + TAU * (3. + pace * 50.) * dt) % TAU;
             let x = self.crank;
             let rumble = (x + 0.38 * (2. * x).sin()).sin()
                 + 0.48 * (2. * x).sin()
@@ -454,6 +475,35 @@ mod tests {
         assert!(tap > 0.5 && crash > tap * 5.);
         assert!(difference(render(0., true, false)) > 1.);
         assert!(difference(render(0., false, true)) > 1.);
+    }
+
+    #[test]
+    fn pit_buttons_answer_and_the_release_still_chimes() {
+        let mut v = scene();
+        let mut mixer = Mixer::new(48000);
+        let mut cue = |v: &mut View, pit: Option<PitStop>| {
+            v.state.ticks += 2;
+            v.state.cars[0].pit = pit;
+            v.state.cars[0].service = u16::from(pit.is_some());
+            mixer.notes.clear();
+            mixer.update(v, 1);
+            mixer.notes.clone()
+        };
+        let stop = |done, fumble| {
+            Some(PitStop {
+                keys: [GAS; PIT_KEYS],
+                done,
+                fumble,
+            })
+        };
+        assert!(cue(&mut v, stop(0, 0)).is_empty());
+        let first = cue(&mut v, stop(1, 0));
+        let last = cue(&mut v, stop(PIT_KEYS as u8, 0));
+        assert!(first.len() == 1 && last[0] > first[0]);
+        assert!(cue(&mut v, None).len() == 2);
+        cue(&mut v, stop(3, 0));
+        assert!(cue(&mut v, stop(3, 20))[0] < first[0]);
+        assert!(cue(&mut v, stop(3, 18)).is_empty());
     }
 
     #[test]

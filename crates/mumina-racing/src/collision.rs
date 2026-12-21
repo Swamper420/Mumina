@@ -1,129 +1,223 @@
-//! Two overlapping discs cover the front and rear of each car. Resolve penetration
-//! immediately so fast impacts and stationary queues do not turn into pass-throughs.
-use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, crowd::Index, elevation, radius};
-use mumina_protocol::racing::{Car, Prop, Track};
+//! Rigid contact between car bodies, scenery and the edge of the map. Motion is replayed in
+//! short sub-steps so closing speeds of several metres per tick neither pass through nor
+//! come out on the wrong side.
+use super::body::{BODY_REACH, Body, Contact, Vec2, cross, dot};
+use super::{CAR_LENGTH, CAR_WIDTH, Motion, crowd::Index, elevation, radius};
+use mumina_protocol::racing::{Car, HZ, MAX_DRIVERS, Prop, Track};
+
+const DT: f32 = 1. / HZ as f32;
+/// Furthest a car moves between contact checks.
+const STEP: f32 = 0.25;
+/// Contacts share cars in a pack, so go round a few times per sub-step.
+const PASSES: usize = 4;
+/// Resistance to spinning of a uniform rectangle, per unit of mass.
+const INERTIA: f32 = (CAR_LENGTH * CAR_LENGTH + CAR_WIDTH * CAR_WIDTH) / 12.;
+/// Sideways grip of bodywork on bodywork, as a share of the impact.
+const SCRAPE: f32 = 0.22;
+/// Hits slower than this turn the car proportionally less, so a nudge isn't a spin.
+const FIRM: f32 = 9.;
+/// Contact never spins a car faster than this, in radians per second.
+const MAX_SPIN: f32 = 4.5;
+
+fn active(c: &Car) -> bool {
+    c.sinking == 0 && c.finished.is_none()
+}
 
 pub(super) fn resolve(t: &Track, index: &Index, cars: &mut [Car], motion: &mut [Motion]) {
-    // A second pass handles compression in a pack or against a wall.
-    for _ in 0..2 {
-        for i in 0..cars.len() {
-            let (left, right) = cars.split_at_mut(i);
-            let (before, after) = motion.split_at_mut(i);
-            let b = &mut right[0];
-            if b.sinking > 0 || b.finished.is_some() {
-                continue;
-            }
-            for (a, ma) in left.iter_mut().zip(before) {
-                if (a.z - b.z).abs() > 1.5
-                    || a.sinking > 0
-                    || a.finished.is_some()
-                    || (a.service > 0 && b.service > 0)
-                {
-                    continue;
-                }
-                pair(a, ma, b, &mut after[0]);
-            }
-        }
-        for (c, m) in cars.iter_mut().zip(motion.iter_mut()) {
-            if c.sinking == 0 && c.finished.is_none() && c.service == 0 {
-                scenery(t, index, c, m);
-            }
-        }
-    }
-}
-
-fn normal(dx: f32, dy: f32, d: f32) -> (f32, f32) {
-    if d < 0.001 {
-        (1., 0.)
-    } else {
-        (dx / d, dy / d)
-    }
-}
-
-fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) {
-    let (dx, dy) = (a.x - b.x, a.y - b.y);
-    if dx.abs().max(dy.abs()) >= 2. * (AXLE_OFFSET + CAR_RADIUS) {
-        return;
-    }
-    let mut closest = (dx, dy);
-    let mut squared = (2. * CAR_RADIUS).powi(2);
-    let mut hit = false;
-    let other = axles(b.heading);
-    for (x, y) in axles(a.heading) {
-        for (u, v) in other {
-            let (sx, sy) = (dx + x - u, dy + y - v);
-            let d2 = sx * sx + sy * sy;
-            if d2 < squared {
-                squared = d2;
-                closest = (sx, sy);
-                hit = true;
-            }
-        }
-    }
-    if !hit {
-        return;
-    }
-    let d = squared.sqrt();
-    let (nx, ny) = normal(closest.0, closest.1, d);
-    let depth = 2. * CAR_RADIUS - d;
-    let closing = ((mb.vx - ma.vx) * nx + (mb.vy - ma.vy) * ny).max(0.);
-    // Equal masses, except that a car on the jacks stays fixed.
-    let share = if a.service > 0 {
-        0.
-    } else if b.service > 0 {
-        1.
-    } else {
-        0.5
-    };
-    let impulse = 1.36 * closing;
-    for (c, m, f) in [(a, ma, share), (b, mb, share - 1.)] {
-        m.impact = m.impact.max(closing);
-        c.x += f * depth * nx;
-        c.y += f * depth * ny;
-        m.vx += f * impulse * nx;
-        m.vy += f * impulse * ny;
-    }
-}
-
-fn scenery(t: &Track, index: &Index, c: &mut Car, m: &mut Motion) {
-    let offsets = axles(c.heading);
-    for &i in index.near(c.x, c.y) {
-        let o = &t.objects[i as usize];
-        let (p, k) = (&o.at, &o.kind);
-        if matches!(k, Prop::Pit | Prop::Bridge | Prop::Spectator) {
+    // Replay only cars that have something within reach. Everyone else keeps the exact
+    // position driving gave them.
+    let mut replay = [false; MAX_DRIVERS];
+    let mut fastest = 0f32;
+    for i in 0..cars.len().min(MAX_DRIVERS) {
+        let (c, m) = (&cars[i], &motion[i]);
+        if !active(c) || c.service > 0 {
             continue;
         }
-        let r = radius(*k) + CAR_RADIUS;
-        if (c.x - p.x as f32).abs() > r + AXLE_OFFSET {
+        let speed = m.vx.hypot(m.vy);
+        let reach = BODY_REACH + speed * DT;
+        replay[i] = !index.near(c.x, c.y).is_empty()
+            || !index.near(c.x - m.vx * DT, c.y - m.vy * DT).is_empty()
+            || c.x.min(c.y) < reach
+            || c.x > t.layout.width() as f32 - reach
+            || c.y > t.layout.height() as f32 - reach
+            || cars
+                .iter()
+                .zip(motion.iter())
+                .enumerate()
+                .any(|(j, (o, n))| {
+                    let gap = reach + BODY_REACH + n.vx.hypot(n.vy) * DT;
+                    j != i && active(o) && (c.x - o.x).hypot(c.y - o.y) < gap
+                });
+        if replay[i] {
+            fastest = fastest.max(speed);
+        }
+    }
+    if !replay.contains(&true) {
+        return;
+    }
+    let steps = (fastest * DT / STEP).ceil().clamp(1., 16.);
+    let advance = |cars: &mut [Car], motion: &[Motion], dt: f32| {
+        for ((c, m), _) in cars.iter_mut().zip(motion).zip(replay).filter(|(_, r)| *r) {
+            c.x += m.vx * dt;
+            c.y += m.vy * dt;
+        }
+    };
+    advance(cars, motion, -DT);
+    for _ in 0..steps as usize {
+        advance(cars, motion, DT / steps);
+        for _ in 0..PASSES {
+            let mut touched = false;
+            for i in 1..cars.len() {
+                let (left, right) = cars.split_at_mut(i);
+                let (before, after) = motion.split_at_mut(i);
+                for (a, ma) in left.iter_mut().zip(before) {
+                    touched |= pair(a, ma, &mut right[0], &mut after[0]);
+                }
+            }
+            for (c, m) in cars.iter_mut().zip(motion.iter_mut()) {
+                if active(c) && c.service == 0 {
+                    touched |= scenery(t, index, c, m);
+                }
+            }
+            if !touched {
+                break;
+            }
+        }
+    }
+}
+
+fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) -> bool {
+    let apart = (a.x - b.x).abs().max((a.y - b.y).abs());
+    if apart >= 2. * BODY_REACH
+        || !active(a)
+        || !active(b)
+        || (a.z - b.z).abs() > 1.5
+        || (a.service > 0 && b.service > 0)
+    {
+        return false;
+    }
+    let body = |c: &Car| Body::new((c.x, c.y, c.heading));
+    let Some(hit) = body(a).body(&body(b)) else {
+        return false;
+    };
+    let (n, arm) = (hit.normal, hit.arm);
+    let other = (arm.0 + a.x - b.x, arm.1 + a.y - b.y);
+    // Equal masses, except that a car on the jacks stays fixed.
+    let (share, closing) = if a.service > 0 {
+        (0., strike(mb, other, None, (-n.0, -n.1)))
+    } else if b.service > 0 {
+        (1., strike(ma, arm, None, n))
+    } else {
+        (0.5, strike(ma, arm, Some((mb, other)), n))
+    };
+    for (c, m, f) in [(a, ma, share), (b, mb, share - 1.)] {
+        m.impact = m.impact.max(closing);
+        c.x += f * hit.depth * n.0;
+        c.y += f * hit.depth * n.1;
+    }
+    true
+}
+
+/// Exchange momentum at a contact point: bounce along the normal `n`, which points into
+/// `a`, and scrape across it. `None` is something that doesn't budge. Returns how fast the
+/// two centres were closing.
+fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) -> f32 {
+    let at = |m: &Motion, r: Vec2| (m.vx - m.yaw * r.1, m.vy + m.yaw * r.0);
+    let (mut rel, mut linear) = (at(a, arm), (a.vx, a.vy));
+    if let Some((m, r)) = &b {
+        let v = at(m, *r);
+        rel = (rel.0 - v.0, rel.1 - v.1);
+        linear = (linear.0 - m.vx, linear.1 - m.vy);
+    }
+    let closing = -dot(rel, n);
+    if closing <= 0. {
+        return 0.;
+    }
+    let spin = (closing / FIRM).min(1.) / INERTIA;
+    // How easily the contact point gives way in one direction.
+    let give = |d: Vec2| {
+        let one = |r: Vec2| 1. + cross(r, d).powi(2) * spin;
+        one(arm) + b.as_ref().map_or(0., |(_, r)| one(*r))
+    };
+    // Crumpling absorbs hard hits; resting contact shouldn't bounce at all.
+    let bounce = if closing < 1. {
+        0.
+    } else {
+        0.4 / (1. + closing / 40.)
+    };
+    let push = (1. + bounce) * closing / give(n);
+    let side = (-n.1, n.0);
+    let scrape = (-dot(rel, side) / give(side)).clamp(-SCRAPE * push, SCRAPE * push);
+    let impulse = (push * n.0 + scrape * side.0, push * n.1 + scrape * side.1);
+    let apply = |m: &mut Motion, r: Vec2, f: f32| {
+        m.vx += f * impulse.0;
+        m.vy += f * impulse.1;
+        let limit = m.yaw.abs().max(MAX_SPIN);
+        m.yaw = (m.yaw + f * cross(r, impulse) * spin).clamp(-limit, limit);
+    };
+    apply(a, arm, 1.);
+    if let Some((m, r)) = b {
+        apply(m, r, -1.);
+    }
+    (-dot(linear, n)).max(0.)
+}
+
+/// Push a car out of something solid.
+fn repel(c: &mut Car, m: &mut Motion, hit: Contact) {
+    c.x += hit.depth * hit.normal.0;
+    c.y += hit.depth * hit.normal.1;
+    m.impact = m.impact.max(strike(m, hit.arm, None, hit.normal));
+}
+
+fn scenery(t: &Track, index: &Index, c: &mut Car, m: &mut Motion) -> bool {
+    let mut touched = false;
+    for &i in index.near(c.x, c.y) {
+        let o = &t.objects[i as usize];
+        if matches!(o.kind, Prop::Pit | Prop::Bridge | Prop::Spectator) {
+            continue;
+        }
+        let (x, y) = (o.at.x as f32, o.at.y as f32);
+        let r = radius(o.kind);
+        if (c.x - x).abs().max((c.y - y).abs()) > r + BODY_REACH {
             continue;
         }
         // Low barriers can be cleared on a jump or crossed on a raised deck.
-        if *k == Prop::Barrier && c.z > elevation(t, p.x as f32, p.y as f32) + 1.2 {
+        if o.kind == Prop::Barrier && c.z > elevation(t, x, y) + 1.2 {
             continue;
         }
-        for (x, y) in offsets {
-            let (dx, dy) = (c.x + x - p.x as f32, c.y + y - p.y as f32);
-            if dx * dx + dy * dy < r * r {
-                let d = dx.hypot(dy);
-                let (nx, ny) = normal(dx, dy, d);
-                c.x += (r - d) * nx;
-                c.y += (r - d) * ny;
-                let impulse = (m.vx * nx + m.vy * ny).min(0.) * 1.35;
-                m.impact = m.impact.max(-impulse / 1.35);
-                m.vx -= impulse * nx;
-                m.vy -= impulse * ny;
-            }
+        if let Some(hit) = Body::new((c.x, c.y, c.heading)).disc((x, y), r) {
+            repel(c, m, hit);
+            touched = true;
         }
     }
-    let mut wall = |p: &mut f32, v: &mut f32, bound: usize, offset: f32| {
-        let margin = CAR_RADIUS + offset.abs();
-        let clamped = p.clamp(margin, bound as f32 - margin);
-        if *p != clamped {
-            m.impact = m.impact.max(v.abs());
-            *v *= -0.35;
-            *p = clamped;
+    let (w, h) = (t.layout.width() as f32, t.layout.height() as f32);
+    if c.x.min(c.y).min(w - c.x).min(h - c.y) >= BODY_REACH {
+        return touched;
+    }
+    // Each side of the map as an inward normal and its offset along it.
+    for (normal, edge) in [
+        ((1., 0.), 0.),
+        ((-1., 0.), -w),
+        ((0., 1.), 0.),
+        ((0., -1.), -h),
+    ] {
+        let body = Body::new((c.x, c.y, c.heading));
+        let extent = body.extent(normal);
+        let depth = edge + extent - dot((c.x, c.y), normal);
+        if depth <= 0. {
+            continue;
         }
-    };
-    wall(&mut c.x, &mut m.vx, t.layout.width(), offsets[0].0);
-    wall(&mut c.y, &mut m.vy, t.layout.height(), offsets[0].1);
+        // Every corner over the edge takes part, so a flat side stays flat.
+        let (mut arm, mut n) = ((0., 0.), 0.);
+        for p in body.corners() {
+            if dot(p, normal) + extent <= depth.max(0.02) {
+                arm = (arm.0 + p.0, arm.1 + p.1);
+                n += 1.;
+            }
+        }
+        let arm = (arm.0 / f32::max(n, 1.), arm.1 / f32::max(n, 1.));
+        repel(c, m, Contact { normal, depth, arm });
+        touched = true;
+    }
+    touched
 }

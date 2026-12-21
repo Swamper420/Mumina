@@ -208,6 +208,9 @@ mod tests {
             finished: None,
             best_lap: None,
             ready: false,
+            pit: None,
+            draft: 0.,
+            dirty_air: 0.,
         }
     }
 

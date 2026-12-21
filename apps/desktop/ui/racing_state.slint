@@ -43,7 +43,9 @@ export global RaceState {
     in-out property <bool> menu;
     in-out property <bool> chase;
     /// Chase camera scale in pixels per metre.
-    in-out property <float> chase-zoom: 9;
+    in-out property <float> chase-zoom: 10;
+    /// Draws the chase view back as the car speeds up; multiplies `chase-zoom`.
+    in property <float> chase-ease: 1;
     in-out property <float> volume: 55;
     in property <string> message;
 
@@ -58,9 +60,9 @@ export global RaceState {
     in property <string> target-line;
     in property <[RaceCar]> cars;
     in property <[RacePose]> poses;
-    in property <float> body-w: 4.1;
-    in property <float> body-h: 2.2;
-    in property <float> sprite-size: 5;
+    in property <float> body-w: 5.4;
+    in property <float> body-h: 2.9;
+    in property <float> sprite-size: 6.6;
     in property <float> focus-x: 150;
     in property <float> focus-y: 80;
 
@@ -76,6 +78,15 @@ export global RaceState {
     in property <float> speed;
     in property <float> fuel;
     in property <float> tires;
+    /// Slipstream and turbulence from cars ahead, 0–1.
+    in property <float> draft;
+    in property <float> dirty-air;
+    // Pit stop: press the buttons in order.
+    in property <bool> pit;
+    in property <[string]> pit-keys;
+    in property <int> pit-done;
+    in property <bool> pit-fumble;
+    in property <string> pit-time;
     in property <int> next;
     in property <int> held;
     in property <[RaceRow]> standings;
@@ -114,6 +125,11 @@ export global RaceState {
     in-out property <int> vehicle;
     in-out property <int> livery;
     in-out property <int> spoiler;
+    in-out property <int> front-wing;
+    in property <[string]> spoilers;
+    in property <[string]> front-wings;
+    in property <string> spoiler-note;
+    in property <string> front-wing-note;
     in-out property <int> car-number;
     in-out property <int> tune-engine: 4;
     in-out property <int> tune-handling: 4;
@@ -122,6 +138,13 @@ export global RaceState {
     in property <float> stat-accel: 65;
     in property <float> stat-grip: 65;
     in property <float> stat-drift: 65;
+    in property <string> speed-text;
+    in property <string> accel-text;
+    in property <string> grip-text;
+    in property <string> drift-text;
+    /// Front share of the downforce, 0–1.
+    in property <float> balance: 0.45;
+    in property <string> balance-text;
     in-out property <string> car-name;
     in property <[string]> saved-cars;
     in-out property <int> saved-car-index;

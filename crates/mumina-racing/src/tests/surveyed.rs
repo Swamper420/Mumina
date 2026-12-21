@@ -11,11 +11,11 @@ fn lap(mut t: Track, line: &[(f32, f32)]) -> f32 {
         (b.1 - a.1).atan2(b.0 - a.0)
     };
     let turn = |a: f32, b: f32| (b - a + PI).rem_euclid(TAU) - PI;
-    // Corner speed from the bend over the surrounding 24 m, capped for a careful lap.
+    // Corner speed from the bend over the surrounding 24 m, capped below any car's top speed.
     let pace: Vec<f32> = (0..n)
         .map(|i| {
             let bend = turn(bearing(i + n - 6), bearing(i + 6)).abs() / 24.;
-            (30. / bend.max(0.001)).sqrt().clamp(11., 48.)
+            (27. / bend.max(0.001)).sqrt().clamp(11., 90.)
         })
         .collect();
     let mut r = practice();
@@ -24,16 +24,17 @@ fn lap(mut t: Track, line: &[(f32, f32)]) -> f32 {
     r.apply(1, Request::Circuit(t)).unwrap();
     r.apply(1, Request::Start).unwrap();
     let mut i = n - 3;
+    let (mut top, mut air) = (0f32, 0);
     for _ in 0..300 * HZ {
         let c = &r.state().cars[0];
         let gap = |j: usize| (at(j).0 - c.x).hypot(at(j).1 - c.y);
         while gap(i + 1) < gap(i) {
             i += 1;
         }
-        let (x, y) = at(i + 3 + (c.speed * 0.11) as usize);
+        let (x, y) = at(i + 3 + (c.speed * 0.13) as usize);
         let delta = turn(c.heading, (y - c.y).atan2(x - c.x));
         // Brake early enough to reach the slowest point ahead at about 25 m/s².
-        let limit = (0..40)
+        let limit = (0..90)
             .map(|k| (pace[(i + k) % n].powi(2) + 50. * 2. * k as f32).sqrt())
             .fold(f32::MAX, f32::min);
         let mut keys = if c.speed < limit {
@@ -53,10 +54,17 @@ fn lap(mut t: Track, line: &[(f32, f32)]) -> f32 {
         );
         r.apply(1, Request::Input(keys)).unwrap();
         r.step();
+        top = top.max(r.state.cars[0].speed * 3.6);
+        air += u32::from(r.state.cars[0].airborne);
         if r.state.phase == Phase::Results {
             assert!(
                 r.state.downed.is_empty(),
                 "{name}: a clean lap hit the crowd"
+            );
+            let c = &r.state().cars[0];
+            eprintln!(
+                "{name}: fuel {:.0} tires {:.0} top {top:.0} km/h, {air} airborne",
+                c.fuel, c.tires
             );
             return r.state.ticks as f32 / HZ as f32;
         }
@@ -174,7 +182,7 @@ fn suzuka_carries_one_leg_over_the_other() {
                         } else {
                             0
                         };
-                    drive(&t, &mut c, &mut m, &[]);
+                    drive(&t, &mut c, &mut m);
                     if gap(&c, at) < nearest.0 {
                         nearest = (gap(&c, at), c.on_bridge || c.airborne);
                     }

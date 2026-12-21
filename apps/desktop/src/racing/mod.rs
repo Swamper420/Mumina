@@ -1,12 +1,17 @@
 //! Native race window. Slint state stays on the event loop; the simulation, networking
-//! and interpolation live in client-core. `frame.rs` turns views into the HUD, course and
-//! cars, `editor.rs` drives the track editor.
+//! and interpolation live in client-core. `frame.rs` turns views into the course and cars,
+//! `hud.rs` into the HUD; `garage.rs` builds cars and `editor.rs` drives the track editor.
 mod art;
+mod camera;
 mod course;
 mod editor;
 mod frame;
+mod garage;
+mod hud;
+mod keys;
 mod render;
 mod trails;
+mod wings;
 
 use crate::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow, UiSound, app::App};
 use mumina_client_core::racing::{CIRCUITS, Draft, Driver, RaceSound, View};
@@ -16,7 +21,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Instant;
 
 /// The large circuits take a moment to landscape, so build them side by side.
 fn built_ins() -> Vec<Track> {
@@ -28,35 +32,6 @@ fn built_ins() -> Vec<Track> {
             .collect()
     })
 }
-
-const COLORS: [u32; 10] = [
-    0xf54232, 0xff9633, 0xffd92e, 0x68db47, 0x1be0cc, 0x2989ff, 0xa96cff, 0xfe67bf, 0xe3e9ee,
-    0x34394d,
-];
-
-const ACCENT_COLORS: [u32; 8] = [
-    0xf0f4f8, 0x181c24, 0xffd92e, 0xf54232, 0x1be0cc, 0x2989ff, 0xff9633, 0xa96cff,
-];
-
-const WHEEL_COLORS: [u32; 6] = [0x2a2f3d, 0xbfc7d2, 0xf0f4f8, 0xd4a63a, 0x996540, 0xb82e2e];
-
-const LIVERIES: [Livery; 6] = [
-    Livery::Solid,
-    Livery::TwinStripe,
-    Livery::CenterStripe,
-    Livery::TwoTone,
-    Livery::SideFlash,
-    Livery::Checkered,
-];
-
-const SPOILERS: [Spoiler; 4] = [
-    Spoiler::None,
-    Spoiler::Lip,
-    Spoiler::GtWing,
-    Spoiler::Ducktail,
-];
-
-const MODELS: [Model; 4] = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
 
 /// Scenery in the editor's order.
 const PROPS: [Prop; 7] = [
@@ -113,7 +88,10 @@ pub struct Game {
     window: RaceWindow,
     driver: RefCell<Driver>,
     held: Cell<u8>,
-    sent: Cell<u8>,
+    /// Key states on their way to the simulation.
+    keys: RefCell<keys::Keys>,
+    /// The pit sequence the HUD shows.
+    pit: Cell<Option<[u8; PIT_KEYS]>>,
     view: RefCell<Option<View>>,
     /// The race circuit and fallen fans the course tiles show, when not editing.
     shown: RefCell<Option<(Arc<Track>, Vec<u16>)>>,
@@ -135,7 +113,7 @@ pub struct Game {
     poses: Rc<VecModel<RacePose>>,
     rows: Rc<VecModel<RaceRow>>,
     trails: RefCell<trails::Trails>,
-    camera: Cell<Option<(f32, f32, Instant)>>,
+    camera: Cell<Option<camera::Camera>>,
 }
 
 fn color(rgb: u32) -> Color {
@@ -190,9 +168,10 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     let game = Rc::new_cyclic(|me| Game {
         me: me.clone(),
         window: win.clone_strong(),
-        driver: RefCell::new(Driver::practice(Paint::basic(Model::Korolla, COLORS[0]))),
+        driver: RefCell::new(Driver::practice(garage::stock())),
         held: Cell::new(0),
-        sent: Cell::new(0),
+        keys: RefCell::default(),
+        pit: Cell::default(),
         view: RefCell::default(),
         shown: RefCell::default(),
         painter: RefCell::default(),
@@ -216,13 +195,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     });
     crate::sound::wire(app, &win.global::<UiSound>());
     let s = game.state();
-    s.set_palette(ModelRc::new(VecModel::from(COLORS.map(color).to_vec())));
-    s.set_accent_palette(ModelRc::new(VecModel::from(
-        ACCENT_COLORS.map(color).to_vec(),
-    )));
-    s.set_wheel_palette(ModelRc::new(VecModel::from(
-        WHEEL_COLORS.map(color).to_vec(),
-    )));
+    garage::palettes(&s);
     s.set_rooms(ModelRc::from(game.lobbies.clone()));
     s.set_surfaces(ModelRc::new(VecModel::from(
         render::SWATCH.map(color).to_vec(),
@@ -238,8 +211,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     s.set_cars(ModelRc::from(game.cars.clone()));
     s.set_poses(ModelRc::from(game.poses.clone()));
     s.set_standings(ModelRc::from(game.rows.clone()));
-    game.sync_stats(game.paint());
-    s.set_preview(art::car(game.paint()));
+    game.show_build(game.paint());
     s.set_message("Practice offline, or join/create a race lobby on your Mumina server.".into());
 
     let weak = Rc::downgrade(&game);
@@ -273,29 +245,13 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     );
     frame::install(&game);
     wire(app, &game);
+    garage::wire(app, &game);
     editor::wire(app, &game);
     game.poll();
     editor::refresh_library(app, &game);
-    refresh_garage(app, &game);
+    garage::refresh(app, &game);
     win.show()?;
     Ok(game)
-}
-
-fn refresh_garage(app: &Rc<App>, game: &Rc<Game>) {
-    let ctrl = app.ctrl();
-    let weak = Rc::downgrade(game);
-    app.spawn(async move { ctrl.saved_cars().await }, move |_, result| {
-        let Some(g) = weak.upgrade() else {
-            return;
-        };
-        if let Ok(cars) = result {
-            let names: Vec<slint::SharedString> =
-                cars.iter().map(|c| c.name.clone().into()).collect();
-            g.state()
-                .set_saved_cars(ModelRc::new(VecModel::from(names)));
-            *g.saved_cars.borrow_mut() = cars;
-        }
-    });
 }
 
 fn connect_driver(
@@ -313,6 +269,7 @@ fn connect_driver(
         };
         match result {
             Ok(driver) => {
+                g.keys.replace(keys::Keys::default());
                 *g.driver.borrow_mut() = driver;
                 g.state().set_online(true);
                 g.state().set_paused(false);
@@ -400,25 +357,6 @@ fn wire(app: &Rc<App>, game: &Rc<Game>) {
     });
     on!(game, on_pause, |g, on| g.pause(on));
     on!(game, on_toggle_fullscreen, |g| g.toggle_fullscreen());
-    on!(game, on_garage, |g| {
-        let paint = g.paint();
-        g.sync_stats(paint);
-        g.state().set_preview(art::car(paint));
-        g.send(Request::Garage(paint));
-    });
-    on!(game, on_pick_preset_color, |g, i| {
-        let idx = i.clamp(0, COLORS.len() as i32 - 1) as usize;
-        let rgb = COLORS[idx];
-        let s = g.state();
-        s.set_paint(idx as i32);
-        s.set_primary_r(((rgb >> 16) & 255) as f32);
-        s.set_primary_g(((rgb >> 8) & 255) as f32);
-        s.set_primary_b((rgb & 255) as f32);
-        let paint = g.paint();
-        g.sync_stats(paint);
-        s.set_preview(art::car(paint));
-        g.send(Request::Garage(paint));
-    });
     on!(game, on_ready, |g| {
         let next = !g.state().get_self_ready();
         g.send(Request::Ready(next));
@@ -433,75 +371,6 @@ fn wire(app: &Rc<App>, game: &Rc<Game>) {
         {
             g.send(Request::Kick(target));
         }
-    });
-    on!(game, on_load_car, |g, idx| {
-        if let Ok(i) = usize::try_from(idx)
-            && let Some(saved) = g.saved_cars.borrow().get(i).cloned()
-        {
-            g.apply_paint_to_ui(saved.paint);
-            g.state().set_car_name(saved.name.clone().into());
-            g.state()
-                .set_message(format!("Loaded car {}.", saved.name).into());
-            g.send(Request::Garage(saved.paint));
-        }
-    });
-    let owner = Rc::downgrade(app);
-    let weak = Rc::downgrade(game);
-    game.state().on_save_car(move |name| {
-        let (Some(app), Some(g)) = (owner.upgrade(), weak.upgrade()) else {
-            return;
-        };
-        let car = SavedCar {
-            name: name.to_string(),
-            paint: g.paint(),
-        };
-        let ctrl = app.ctrl();
-        let target = weak.clone();
-        app.spawn(
-            async move { ctrl.save_car(car).await },
-            move |app, result| {
-                let Some(g) = target.upgrade() else {
-                    return;
-                };
-                match result {
-                    Ok(()) => {
-                        g.state().set_message("Saved car to your garage.".into());
-                        refresh_garage(app, &g);
-                    }
-                    Err(e) => g.state().set_message(e.into()),
-                }
-            },
-        );
-    });
-    let owner = Rc::downgrade(app);
-    let weak = Rc::downgrade(game);
-    game.state().on_delete_car(move |idx| {
-        let (Some(app), Some(g)) = (owner.upgrade(), weak.upgrade()) else {
-            return;
-        };
-        let Ok(i) = usize::try_from(idx) else {
-            return;
-        };
-        let Some(name) = g.saved_cars.borrow().get(i).map(|c| c.name.clone()) else {
-            return;
-        };
-        let ctrl = app.ctrl();
-        let target = weak.clone();
-        app.spawn(
-            async move { ctrl.delete_car(name).await },
-            move |app, result| {
-                let Some(g) = target.upgrade() else {
-                    return;
-                };
-                match result {
-                    Ok(()) => {
-                        g.state().set_message("Deleted car from garage.".into());
-                        refresh_garage(app, &g);
-                    }
-                    Err(e) => g.state().set_message(e.into()),
-                }
-            },
-        );
     });
     let owner = Rc::downgrade(app);
     let weak = Rc::downgrade(game);
@@ -572,95 +441,6 @@ impl Game {
         self.window.global::<RaceState>()
     }
 
-    fn paint(&self) -> Paint {
-        let s = self.state();
-        let r = s.get_primary_r().round().clamp(0., 255.) as u32;
-        let g = s.get_primary_g().round().clamp(0., 255.) as u32;
-        let b = s.get_primary_b().round().clamp(0., 255.) as u32;
-        Paint {
-            model: MODELS[s.get_vehicle().clamp(0, MODELS.len() as i32 - 1) as usize],
-            rgb: (r << 16) | (g << 8) | b,
-            accent: ACCENT_COLORS[s
-                .get_accent_index()
-                .clamp(0, ACCENT_COLORS.len() as i32 - 1)
-                as usize],
-            livery: LIVERIES[s.get_livery().clamp(0, LIVERIES.len() as i32 - 1) as usize],
-            spoiler: SPOILERS[s.get_spoiler().clamp(0, SPOILERS.len() as i32 - 1) as usize],
-            wheel_rgb: WHEEL_COLORS
-                [s.get_wheel_index().clamp(0, WHEEL_COLORS.len() as i32 - 1) as usize],
-            number: s.get_car_number().clamp(0, 99) as u8,
-            tune: Tune {
-                engine: s.get_tune_engine().clamp(0, TUNE_MAX as i32) as u8,
-                handling: s.get_tune_handling().clamp(0, TUNE_MAX as i32) as u8,
-                drift: s.get_tune_drift().clamp(0, TUNE_MAX as i32) as u8,
-            },
-        }
-        .normalized()
-    }
-
-    fn apply_paint_to_ui(&self, paint: Paint) {
-        let paint = paint.normalized();
-        let s = self.state();
-        s.set_vehicle(MODELS.iter().position(|&m| m == paint.model).unwrap_or(0) as i32);
-        s.set_paint(
-            COLORS
-                .iter()
-                .position(|&c| c == paint.rgb)
-                .map_or(-1, |i| i as i32),
-        );
-        s.set_primary_r(((paint.rgb >> 16) & 255) as f32);
-        s.set_primary_g(((paint.rgb >> 8) & 255) as f32);
-        s.set_primary_b((paint.rgb & 255) as f32);
-        s.set_accent_index(
-            ACCENT_COLORS
-                .iter()
-                .position(|&c| c == paint.accent)
-                .unwrap_or(0) as i32,
-        );
-        s.set_wheel_index(
-            WHEEL_COLORS
-                .iter()
-                .position(|&c| c == paint.wheel_rgb)
-                .unwrap_or(0) as i32,
-        );
-        s.set_livery(
-            LIVERIES
-                .iter()
-                .position(|&l| l == paint.livery)
-                .unwrap_or(0) as i32,
-        );
-        s.set_spoiler(
-            SPOILERS
-                .iter()
-                .position(|&sp| sp == paint.spoiler)
-                .unwrap_or(0) as i32,
-        );
-        s.set_car_number(paint.number as i32);
-        s.set_tune_engine(paint.tune.engine as i32);
-        s.set_tune_handling(paint.tune.handling as i32);
-        s.set_tune_drift(paint.tune.drift as i32);
-        self.sync_stats(paint);
-        s.set_preview(art::car(paint));
-    }
-
-    fn sync_stats(&self, paint: Paint) {
-        let p = paint.normalized();
-        let (base_spd, base_acc, base_grip, base_drift) = match p.model {
-            Model::Korolla => (74., 66., 70., 68.),
-            Model::Nauris => (62., 84., 82., 72.),
-            Model::Vipera => (86., 74., 78., 62.),
-            Model::Brawler => (70., 78., 66., 86.),
-        };
-        let eng = p.tune.engine as f32 - 4.;
-        let hnd = p.tune.handling as f32 - 4.;
-        let drf = p.tune.drift as f32 - 4.;
-        let s = self.state();
-        s.set_stat_speed((base_spd + eng * 5.5).clamp(15., 100.));
-        s.set_stat_accel((base_acc + eng * 5.5).clamp(15., 100.));
-        s.set_stat_grip((base_grip + hnd * 6.).clamp(15., 100.));
-        s.set_stat_drift((base_drift + drf * 6.).clamp(15., 100.));
-    }
-
     fn send(&self, req: Request) -> bool {
         let result = self.driver.borrow_mut().send(req);
         if let Err(e) = result {
@@ -693,9 +473,10 @@ impl Game {
     fn input(&self) {
         let keys = self.held.get();
         self.state().set_held(keys.into());
-        if self.sent.get() != keys && self.driver.borrow_mut().send(Request::Input(keys)).is_ok() {
-            self.sent.set(keys);
-        }
+        let mut driver = self.driver.borrow_mut();
+        self.keys
+            .borrow_mut()
+            .flush(keys, |keys| driver.send(Request::Input(keys)).is_ok());
     }
 
     fn release(&self) {
@@ -736,6 +517,7 @@ impl Game {
         if let Some(view) = self.view.borrow().as_ref() {
             let _ = driver.send(Request::Circuit((*view.track).clone()));
         }
+        self.keys.replace(keys::Keys::default());
         *self.driver.borrow_mut() = driver;
         let s = self.state();
         s.set_online(false);

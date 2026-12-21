@@ -13,7 +13,7 @@ export component RaceStage inherits Rectangle {
     property <length> fit: min(self.width / RaceState.world-w, self.height / RaceState.world-h);
     property <bool> follow: RaceState.chase && !RaceState.editing && !RaceState.lobby;
     out property <length> unit: RaceState.editing ? self.fit * RaceState.zoom
-        : self.follow ? max(self.fit, RaceState.chase-zoom * 1px) : self.fit;
+        : self.follow ? max(self.fit, RaceState.chase-zoom * RaceState.chase-ease * 1px) : self.fit;
     property <float> focus-x: RaceState.editing ? RaceState.cx * RaceState.world-w
         : self.follow ? RaceState.focus-x : RaceState.world-w / 2;
     property <float> focus-y: RaceState.editing ? RaceState.cy * RaceState.world-h
@@ -108,7 +108,7 @@ export component RaceStage inherits Rectangle {
                 property <float> shrink: slot.at.sink > 0 ? 0.55 + 0.45 * slot.at.sink : 1;
                 // Ground shadow, left behind on the ground while the car is in the air.
                 if slot.at.airborne: Rectangle {
-                    width: 3.5 * root.unit; height: 2.2 * root.unit;
+                    width: RaceState.body-w * root.unit * 0.9; height: RaceState.body-h * root.unit * 0.9;
                     x: -self.width / 2;
                     y: (slot.at.shadow-y - slot.at.y) * root.unit - self.height / 2;
                     border-radius: self.height / 2;

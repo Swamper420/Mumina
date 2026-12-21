@@ -1,4 +1,6 @@
-//! Fixed-step arcade simulation. Offline practice and the server apply the same rules.
+//! Fixed-step racing simulation. Offline practice and the server apply the same rules.
+mod aero;
+pub use aero::{Stats, stats};
 mod circuits;
 pub use circuits::*;
 mod collision;
@@ -10,6 +12,9 @@ use driving::handling;
 use driving::{drive, road};
 mod geometry;
 pub use geometry::*;
+mod pit;
+mod progress;
+use progress::progress;
 mod track;
 use mumina_protocol::{SessionId, racing::*};
 use std::sync::Arc;
@@ -110,7 +115,12 @@ impl Race {
             .position(|c| c.id == id)
             .ok_or("Join the race first")?;
         match request {
-            Request::Input(keys) => self.motion[i].keys = keys & 31,
+            Request::Input(keys) => {
+                let m = &mut self.motion[i];
+                let pressed = keys & 31 & !m.keys;
+                m.keys = keys & 31;
+                pit::press(&mut self.state.cars[i], pressed);
+            }
             Request::Lobby | Request::Start | Request::Laps(_) | Request::Kick(_) if i != 0 => {
                 return Err("Only the host can start, configure, kick, or reset");
             }
@@ -181,9 +191,10 @@ impl Race {
                 occupied[i] = self.motion[i].serviced;
             }
         }
-        let mut previous = [(0., 0.); MAX_DRIVERS];
+        let mut previous = [(0., 0., 0.); MAX_DRIVERS];
+        aero::wakes(cars);
         for (i, c) in cars.iter_mut().enumerate() {
-            previous[i] = (c.x, c.y);
+            previous[i] = (c.x, c.y, c.heading);
             c.stained = c.stained.saturating_sub(1);
             if c.finished.is_none() {
                 let m = &mut self.motion[i];
@@ -198,11 +209,13 @@ impl Race {
                         (c.x, c.y, c.heading) = m.safe.unwrap_or_else(|| grid(&self.track, i));
                         c.on_bridge = deck(&self.track, c.x, c.y).is_some();
                         c.z = road(&self.track, c.x, c.y, c.on_bridge);
-                        previous[i] = (c.x, c.y);
+                        previous[i] = (c.x, c.y, c.heading);
                     }
                     continue;
                 }
-                drive(&self.track, c, m, &occupied);
+                if !pit::service(&self.track, c, m, &occupied, ticks) {
+                    drive(&self.track, c, m);
+                }
                 if c.service > 0 {
                     occupied[i] = self.motion[i].serviced;
                 }
@@ -231,6 +244,7 @@ impl Race {
                         c.speed = 0.;
                         c.skidding = false;
                         c.service = 0;
+                        c.pit = None;
                         *m = Motion {
                             vx: m.vx * 0.65,
                             vy: m.vy * 0.65,
@@ -288,28 +302,9 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
         finished: None,
         best_lap: None,
         ready: false,
-    }
-}
-
-fn progress(t: &Track, c: &mut Car, m: &mut Motion, tick: u32, (old_x, old_y): (f32, f32)) {
-    if let Some(p) = t.gates.get(c.gates as usize) {
-        if crosses(*p, (old_x, old_y), (c.x, c.y)) {
-            c.gates += 1;
-        }
-    } else {
-        let (s, co) = angle(t.direction).sin_cos();
-        let along = |x: f32, y: f32| (x - t.start.x as f32) * co + (y - t.start.y as f32) * s;
-        if along(old_x, old_y) < 0. && along(c.x, c.y) >= 0. && distance(t.start, c.x, c.y) <= 10. {
-            c.gates = 0;
-            c.laps += 1;
-            let lap = tick - m.lap_start;
-            c.best_lap = Some(c.best_lap.map_or(lap, |b| b.min(lap)));
-            m.lap_start = tick;
-            if c.laps == t.laps {
-                c.finished = Some(tick);
-                c.speed = 0.;
-            }
-        }
+        pit: None,
+        draft: 0.,
+        dirty_air: 0.,
     }
 }
 

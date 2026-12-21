@@ -1,17 +1,15 @@
 //! Geometry shared by the authoritative simulation, editor and course renderer.
+use crate::body::{Body, HALF_BEAM, HALF_LENGTH};
 use crate::geometry::*;
 use mumina_protocol::racing::*;
 
 pub const PIT_RADIUS: f32 = 5.;
-/// Two overlapping discs along the chassis. The sprite spans 30 source pixels across the tires.
-pub const CAR_RADIUS: f32 = 1.1;
-pub const AXLE_OFFSET: f32 = 0.85;
-
-pub(crate) fn axles(heading: f32) -> [(f32, f32); 2] {
-    let (sin, cos) = heading.sin_cos();
-    let (x, y) = (AXLE_OFFSET * cos, AXLE_OFFSET * sin);
-    [(x, y), (-x, -y)]
-}
+/// The whole drawn car, bumper to bumper and tire to tire. Contact, checkpoints and the
+/// sprite all use this rectangle.
+pub const CAR_LENGTH: f32 = 5.4;
+pub const CAR_WIDTH: f32 = 2.9;
+/// From the centre to the nearest side of the body.
+pub(crate) const CAR_RADIUS: f32 = CAR_WIDTH / 2.;
 
 pub fn distance(p: Point, x: f32, y: f32) -> f32 {
     (p.x as f32 - x).hypot(p.y as f32 - y)
@@ -71,20 +69,16 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
     if !t.objects.iter().any(|o| o.kind == Prop::Pit) {
         return Err("Place at least one pit crew");
     }
-    let blocked = |x, y| {
-        t.objects
-            .iter()
-            .any(|o| radius(o.kind) > 0. && distance(o.at, x, y) < radius(o.kind) + CAR_RADIUS)
-    };
-    let fan = |x, y| {
-        t.objects.iter().any(|o| {
-            o.kind == Prop::Spectator
-                && distance(o.at, x, y) < crate::SPECTATOR_RADIUS + CAR_RADIUS + AXLE_OFFSET
-        })
-    };
+    // Judge the grid by the middle of each car. Bumpers and tires may brush scenery, which
+    // nudges the car clear at the start, so circuits made for smaller cars stay valid.
+    let covers =
+        |car: &Body, o: &Object, r: f32| car.disc((o.at.x as f32, o.at.y as f32), r).is_some();
     for i in 0..MAX_DRIVERS {
         let (x, y, heading) = grid(t, i);
-        if fan(x, y) {
+        let car = Body::sized((x, y, heading), (HALF_LENGTH - 0.75, HALF_BEAM - 0.35));
+        let fan =
+            |o: &Object| o.kind == Prop::Spectator && covers(&car, o, crate::SPECTATOR_RADIUS);
+        if t.objects.iter().any(fan) {
             return Err("Keep spectators off the starting grid");
         }
         if x < 2.
@@ -92,9 +86,9 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
             || y < 2.
             || y > t.layout.height() as f32 - 2.
             || (surface(t, x, y) == Surface::Water && deck(t, x, y).is_none())
-            || axles(heading)
+            || t.objects
                 .iter()
-                .any(|(dx, dy)| blocked(x + dx, y + dy))
+                .any(|o| radius(o.kind) > 0. && covers(&car, o, radius(o.kind)))
         {
             return Err("Leave dry space behind the line for all 16 cars");
         }

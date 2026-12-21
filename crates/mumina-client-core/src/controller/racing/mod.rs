@@ -14,9 +14,9 @@ use mumina_net::{read_cbor_frame, write_cbor_frame, write_stream_kind};
 use mumina_protocol::{SessionId, StreamKind, racing::*};
 use mumina_racing::Race;
 pub use mumina_racing::{
-    AXLE_OFFSET, CAR_RADIUS, CIRCUITS, HALF_SPAN, HALF_WIDTH, PIT_RADIUS, SPECTATOR_RADIUS, angle,
-    bridge_axes, bridge_lift, cell, coast_run, deck, distance, elevation, gate_distance, grid,
-    harbor_loop, pine_bay, radius, surface, validate,
+    CAR_LENGTH, CAR_WIDTH, CIRCUITS, HALF_SPAN, HALF_WIDTH, PIT_RADIUS, SPECTATOR_RADIUS, Stats,
+    angle, bridge_axes, bridge_lift, cell, coast_run, deck, distance, elevation, gate_distance,
+    grid, harbor_loop, pine_bay, radius, stats, surface, validate,
 };
 pub use smooth::Pose;
 use smooth::Timeline;

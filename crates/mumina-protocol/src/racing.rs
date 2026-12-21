@@ -158,6 +158,25 @@ pub enum Spoiler {
     Lip,
     GtWing,
     Ducktail,
+    /// Shallow full-width blade for long straights.
+    LowDrag,
+    /// Top-mounted wing: nearly the bite of a biplane for less drag.
+    SwanNeck,
+    /// Two stacked planes. The most rear downforce and the most drag.
+    Biplane,
+}
+
+/// Nose aero. Together with the spoiler it sets drag, downforce and balance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FrontWing {
+    #[default]
+    None,
+    Splitter,
+    Canards,
+    /// Slim single plane for long straights.
+    LowDrag,
+    /// Multi-element wing. The most front downforce, and the most to lose in dirty air.
+    HighDownforce,
 }
 
 pub const TUNE_BUDGET: u8 = 12;
@@ -199,6 +218,8 @@ pub struct Paint {
     pub livery: Livery,
     #[serde(default)]
     pub spoiler: Spoiler,
+    #[serde(default)]
+    pub front_wing: FrontWing,
     #[serde(default = "default_wheel")]
     pub wheel_rgb: u32,
     #[serde(default)]
@@ -221,6 +242,7 @@ impl Paint {
             accent: 0xf0f4f8,
             livery: Livery::Solid,
             spoiler: Spoiler::None,
+            front_wing: FrontWing::None,
             wheel_rgb: 0x2a2f3d,
             number: 0,
             tune: Tune {
@@ -276,6 +298,20 @@ pub enum Phase {
     Results,
 }
 
+/// Buttons to press, in order, before the crew lets the car go.
+pub const PIT_KEYS: usize = 10;
+
+/// A stop in progress. The driver sees the whole sequence and may type ahead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PitStop {
+    /// Each entry is one of `GAS`, `LEFT`, `BRAKE` or `RIGHT` (W, A, S, D).
+    pub keys: [u8; PIT_KEYS],
+    /// How many of `keys` have been pressed correctly.
+    pub done: u8,
+    /// Ticks until the crew accepts buttons again after a wrong one.
+    pub fumble: u8,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Car {
     pub id: SessionId,
@@ -299,6 +335,7 @@ pub struct Car {
     pub stained: u16,
     pub fuel: f32,
     pub tires: f32,
+    /// Ticks spent in the current pit stop, or zero when not being serviced.
     pub service: u16,
     pub laps: u8,
     pub gates: u8,
@@ -306,6 +343,14 @@ pub struct Car {
     pub best_lap: Option<u32>,
     #[serde(default)]
     pub ready: bool,
+    #[serde(default)]
+    pub pit: Option<PitStop>,
+    /// Slipstream from cars ahead, 0–1. Lowers drag.
+    #[serde(default)]
+    pub draft: f32,
+    /// Turbulence from cars ahead, 0–1. Robs the wings of downforce.
+    #[serde(default)]
+    pub dirty_air: f32,
 }
 
 /// Grid order is stable. The first remaining driver is the host.

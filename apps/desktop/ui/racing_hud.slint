@@ -2,7 +2,8 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroSlider, FlatIconButton, Gloss, Label, SectionHeader } from "widgets.slint";
 import { RaceState } from "racing_state.slint";
-import { Gauge } from "racing_instruments.slint";
+import { AirBar, Gauge } from "racing_instruments.slint";
+import { RacePit } from "racing_pit.slint";
 
 component Card inherits Rectangle {
     background: #0b1018d0;
@@ -255,15 +256,32 @@ export component RaceHud inherits Rectangle {
                 border-radius: 2px;
                 Rectangle {
                     x: 0;
-                    width: clamp(RaceState.speed / 252, 0, 1) * parent.width;
-                    background: RaceState.speed > 210 ? Theme.led-danger
-                        : RaceState.speed > 168 ? Theme.led-warn : Theme.border-accent;
+                    width: clamp(RaceState.speed / 380, 0, 1) * parent.width;
+                    background: RaceState.speed > 330 ? Theme.led-danger
+                        : RaceState.speed > 260 ? Theme.led-warn : Theme.border-accent;
                     border-radius: 2px;
                 }
             }
-            Gauge { label: "Fuel"; value: RaceState.fuel; height: 16px; }
-            Gauge { label: "Tires"; value: RaceState.tires; height: 16px; }
+            Gauge { label: "Fuel"; value: RaceState.fuel; low: 6; height: 16px; }
+            Gauge { label: "Tires"; value: RaceState.tires; low: 30; height: 16px; }
+            // The air behind other cars: a tow on the straights, less grip in the bends.
+            Rectangle {
+                height: 14px;
+                AirBar {
+                    x: 0; width: (parent.width - 6px) / 2; height: parent.height;
+                    label: "SLIPSTREAM"; value: RaceState.draft; tone: Theme.text-success;
+                }
+                AirBar {
+                    x: (parent.width + 6px) / 2; width: (parent.width - 6px) / 2; height: parent.height;
+                    label: "DIRTY AIR"; value: RaceState.dirty-air; tone: Theme.led-warn;
+                }
+            }
         }
+    }
+
+    if RaceState.pit: RacePit {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.24;
     }
 
     // Esc menu. Offline practice pauses underneath it.

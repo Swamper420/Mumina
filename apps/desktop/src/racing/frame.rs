@@ -4,9 +4,9 @@
 //! With a GPU renderer the race is paced by the display: each frame polls the
 //! simulation, then asks for the next frame while a race is running. The software
 //! renderer has no frame hook, so the window's timer drives the same path instead.
-use super::{Game, course, render, time};
-use crate::{RaceCar, RaceMarker, RacePose, RaceRow};
-use mumina_client_core::racing::{View, deck, extent, order, surface};
+use super::{Game, camera, course, render};
+use crate::{RaceCar, RaceMarker, RacePose};
+use mumina_client_core::racing::{View, deck, extent, order};
 use mumina_protocol::racing::*;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
@@ -28,17 +28,6 @@ pub(super) fn install(game: &Rc<Game>) {
     game.state().set_gpu(hooked.is_ok());
 }
 
-fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
 /// One line per circuit for the lobby.
 pub(super) fn summary(t: &Track) -> String {
     let count = |k| t.objects.iter().filter(|o| o.kind == k).count();
@@ -54,7 +43,7 @@ pub(super) fn summary(t: &Track) -> String {
     )
 }
 
-fn line(t: &Track, g: Gate) -> String {
+pub(super) fn line(t: &Track, g: Gate) -> String {
     let (x, y) = (g.a.x as f32, render::project(t, g.a.x as f32, g.a.y as f32));
     let (u, v) = (g.b.x as f32, render::project(t, g.b.x as f32, g.b.y as f32));
     format!("M {x:.1} {y:.1} L {u:.1} {v:.1} ")
@@ -306,170 +295,6 @@ impl Game {
         }
     }
 
-    fn present(&self, view: &View) {
-        let s = self.state();
-        let st = &view.state;
-        let t = &view.track;
-        let id = self.driver.borrow().id;
-        let Some(me) = st.cars.iter().find(|c| c.id == id) else {
-            return;
-        };
-        let lobby = st.phase == Phase::Lobby;
-        let active = matches!(st.phase, Phase::Countdown(_) | Phase::Racing);
-        let results = st.phase == Phase::Results;
-        if active != s.get_racing() || lobby != s.get_lobby() || results != s.get_results() {
-            let message = if !lobby {
-                ""
-            } else if s.get_online() {
-                "Anyone can choose the circuit. The host starts the race."
-            } else {
-                "Practice offline, or join the race on your Mumina server."
-            };
-            s.set_message(message.into());
-            self.camera.set(None);
-            if !active {
-                self.release();
-                s.set_menu(false);
-                if s.get_paused() {
-                    self.pause(false);
-                }
-            }
-        }
-        let is_host = st.cars[0].id == id;
-        s.set_host(is_host);
-        s.set_lobby(lobby);
-        s.set_lobby_laps(t.laps as i32);
-        s.set_self_ready(me.ready);
-        if lobby && st.cars.len() > 1 {
-            let ready_count = st
-                .cars
-                .iter()
-                .enumerate()
-                .filter(|(i, c)| *i == 0 || c.ready)
-                .count();
-            s.set_ready_summary(format!("{ready_count}/{} ready", st.cars.len()).into());
-        } else {
-            s.set_ready_summary(Default::default());
-        }
-        s.set_racing(active);
-        s.set_results(results);
-
-        let cars = if lobby {
-            st.cars.iter().collect()
-        } else {
-            order(view)
-        };
-        let place = cars.iter().position(|c| c.id == id).unwrap_or_default() + 1;
-        s.set_position(format!("{place}/{}", cars.len()).into());
-        s.set_lap(format!("{}/{}", (me.laps + 1).min(t.laps), t.laps).into());
-        s.set_clock(time(me.finished.unwrap_or(st.ticks)).into());
-        s.set_best(
-            me.best_lap
-                .map(time)
-                .unwrap_or_else(|| "–:––.––".into())
-                .into(),
-        );
-        let gates = t.gates.len();
-        let ahead = (me.gates as usize) < gates && me.finished.is_none();
-        s.set_next(if ahead { me.gates as i32 } else { -1 });
-        s.set_target_line(if ahead && active {
-            line(t, t.gates[me.gates as usize]).into()
-        } else {
-            Default::default()
-        });
-        let next = if me.finished.is_some() {
-            format!("Finished {}", ordinal(place))
-        } else if ahead {
-            format!("Checkpoint {} of {gates}", me.gates + 1)
-        } else if me.laps + 1 >= t.laps {
-            "Final lap · cross the finish line".into()
-        } else {
-            "Cross the start line".into()
-        };
-        s.set_next_label(next.into());
-        let mut ground = if me.airborne {
-            "Airborne".into()
-        } else if me.on_bridge {
-            "Bridge deck".into()
-        } else {
-            format!("{:?}", surface(t, me.x, me.y))
-        };
-        if me.skidding && !me.airborne {
-            ground += "  ·  DRIFT";
-        }
-        if me.stained > 0 {
-            ground += "  ·  red tires";
-        }
-        if me.fuel < 20. || me.tires < 20. {
-            ground += "  ·  stop at a pit crew";
-        }
-        s.set_surface(ground.into());
-        s.set_speed(me.speed * 3.6);
-        s.set_fuel(me.fuel);
-        s.set_tires(me.tires);
-        let seconds = |ticks: u16| f32::from(ticks) / HZ as f32;
-        let banner = match st.phase {
-            Phase::Countdown(n) => format!("{}", u32::from(n).div_ceil(HZ)),
-            Phase::Racing if me.finished.is_some() => String::new(),
-            Phase::Racing if me.sinking > 0 => format!("Recovering  {:.1} s", seconds(me.sinking)),
-            Phase::Racing if me.service > 0 => {
-                format!("Fuel + tires  {:.1} s", seconds(me.service))
-            }
-            // A knock-down sets the full stain; rolling over a fallen fan only half.
-            Phase::Racing if me.stained + 40 > STAIN_TICKS => "Spectator down!".into(),
-            Phase::Racing if st.ticks < HZ => "GO!".into(),
-            _ => String::new(),
-        };
-        s.set_banner(banner.into());
-        let split = self.driver.borrow().split();
-        s.set_split_ahead(split.is_some_and(|p| p.delta <= 0));
-        s.set_split(
-            split
-                .map(|p| {
-                    let at = if p.gate == 0 {
-                        "Lap".to_string()
-                    } else {
-                        format!("Checkpoint {}", p.gate)
-                    };
-                    format!("{at}  {}", delta(p.delta))
-                })
-                .unwrap_or_default()
-                .into(),
-        );
-
-        let ids: Vec<_> = cars.iter().map(|c| c.id).collect();
-        *self.row_ids.borrow_mut() = ids;
-        let rows = cars
-            .iter()
-            .enumerate()
-            .map(|(i, c)| RaceRow {
-                position: i as i32 + 1,
-                name: c.name.clone().into(),
-                result: if lobby {
-                    if i == 0 {
-                        "Host".into()
-                    } else if c.ready {
-                        "Ready".into()
-                    } else {
-                        format!("{:?}", c.paint.model).into()
-                    }
-                } else if let Some(finish) = c.finished {
-                    time(finish).into()
-                } else if c.service > 0 {
-                    "PIT".into()
-                } else {
-                    format!("Lap {}", (c.laps + 1).min(t.laps)).into()
-                },
-                detail: c.best_lap.map(time).unwrap_or_else(|| "–".into()).into(),
-                color: super::color(c.paint.rgb),
-                mine: c.id == id,
-                ready: c.ready,
-                can_kick: lobby && is_host && c.id != id,
-            })
-            .collect();
-        crate::ui_util::sync_model(&self.rows, rows);
-    }
-
     /// Place every car at its pose for this frame and move the chase camera.
     pub(super) fn draw_cars(&self) {
         let view = self.view.borrow();
@@ -566,37 +391,19 @@ impl Game {
         }
         drop(sprites);
         if let Some((x, y, heading, speed)) = mine {
-            self.follow(x, y, heading, speed, now);
+            let w = self.window.window();
+            let size = w.size().to_logical(w.scale_factor());
+            let zoom = 2. * s.get_chase_zoom().max(1.);
+            let c = camera::Camera::follow(
+                self.camera.get(),
+                (x, y, heading, speed),
+                (size.width / zoom, size.height / zoom),
+                now,
+            );
+            self.camera.set(Some(c));
+            s.set_focus_x(c.x);
+            s.set_focus_y(c.y);
+            s.set_chase_ease(c.zoom());
         }
     }
-
-    /// Ease the chase camera toward a point ahead of the car.
-    fn follow(&self, x: f32, y: f32, heading: f32, speed: f32, now: Instant) {
-        let look = (speed * 0.45).min(18.);
-        let target = (x + heading.cos() * look, y + heading.sin() * look);
-        let (cx, cy) = match self.camera.get() {
-            Some((cx, cy, last)) if (cx - target.0).hypot(cy - target.1) < 60. && now >= last => {
-                let dt = now.duration_since(last).as_secs_f32().min(0.1);
-                let k = 1. - (-dt * 5.).exp();
-                (cx + (target.0 - cx) * k, cy + (target.1 - cy) * k)
-            }
-            _ => target,
-        };
-        self.camera.set(Some((cx, cy, now)));
-        let s = self.state();
-        s.set_focus_x(cx);
-        s.set_focus_y(cy);
-    }
-}
-
-/// A split as signed seconds, "+0.42" behind or "−0.42" ahead.
-fn delta(ticks: i64) -> String {
-    let sign = match ticks.signum() {
-        -1 => '−',
-        0 => '±',
-        _ => '+',
-    };
-    let a = ticks.unsigned_abs();
-    let hz = u64::from(HZ);
-    format!("{sign}{}.{:02}", a / hz, (a % hz) * 100 / hz)
 }

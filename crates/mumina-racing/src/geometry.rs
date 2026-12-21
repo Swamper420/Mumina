@@ -1,6 +1,8 @@
 //! Finite checkpoints and raised, two-way crossings.
 use mumina_protocol::racing::*;
 
+pub(crate) mod body;
+
 pub fn gate_distance(g: Gate, x: f32, y: f32) -> f32 {
     let (a, b) = (g.a.x as f32, g.a.y as f32);
     let (dx, dy) = (g.b.x as f32 - a, g.b.y as f32 - b);

@@ -3,7 +3,11 @@
 //! Every object is filed under each 16 m cell its reach overlaps, so one cell lookup
 //! returns every candidate for a car centred in that cell. Collisions and spectator
 //! checks stay constant time per car on crowded circuits.
-use super::{AXLE_OFFSET, CAR_RADIUS, Motion, axles, radius};
+use super::{
+    Motion,
+    body::{BODY_REACH, Body},
+    radius,
+};
 use mumina_protocol::racing::*;
 
 const CELL: f32 = 16.;
@@ -26,8 +30,7 @@ pub(crate) fn reach(kind: Prop) -> f32 {
         SPECTATOR_RADIUS
     } else {
         0.
-    }) + CAR_RADIUS
-        + AXLE_OFFSET
+    }) + BODY_REACH
 }
 
 impl Index {
@@ -80,18 +83,19 @@ pub(crate) fn trample(
     if c.airborne || c.sinking > 0 || c.finished.is_some() || c.service > 0 {
         return false;
     }
-    let tires = axles(c.heading);
+    // Fans can lean on a parked car.
+    if m.vx.hypot(m.vy) < 0.5 {
+        return false;
+    }
+    let body = Body::new((c.x, c.y, c.heading));
     let mut knocked = false;
     for &i in index.near(c.x, c.y) {
         let o = t.objects[i as usize];
         if o.kind != Prop::Spectator || c.on_bridge {
             continue;
         }
-        let r = SPECTATOR_RADIUS + CAR_RADIUS;
-        let touching = tires.iter().any(|(dx, dy)| {
-            (c.x + dx - o.at.x as f32).powi(2) + (c.y + dy - o.at.y as f32).powi(2) < r * r
-        });
-        if !touching {
+        let at = (o.at.x as f32, o.at.y as f32);
+        if body.disc(at, SPECTATOR_RADIUS).is_none() {
             continue;
         }
         if downed.contains(&i) {

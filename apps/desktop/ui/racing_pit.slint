@@ -1,0 +1,72 @@
+// Pit stop card: ten random buttons, pressed in order, send the car on its way.
+import { Theme } from "theme.slint";
+import { Gloss, Label } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+
+component PitKey inherits Rectangle {
+    in property <string> letter;
+    in property <bool> done;
+    in property <bool> next;
+    in property <bool> wrong;
+    width: 38px; height: 38px;
+    background: root.done ? Theme.text-success.with-alpha(0.25)
+        : root.next && root.wrong ? Theme.led-danger.with-alpha(0.7)
+        : root.next ? Theme.btn-primary : Theme.btn;
+    border-radius: Theme.radius-md;
+    border-width: root.next ? 2px : 1px;
+    border-color: root.done ? Theme.text-success
+        : root.next && root.wrong ? Theme.text-danger
+        : root.next ? Theme.text-warn : Theme.border-control;
+    Gloss { }
+    Label {
+        text: root.letter;
+        font-size: root.next ? 22px : 17px; font-weight: 800;
+        color: root.done ? Theme.text-success : root.next ? Theme.text-bright : Theme.text-secondary;
+        horizontal-alignment: center;
+    }
+    // The next button can be clicked too, as a tap of the same key.
+    if root.next: TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                let bit = root.letter == "W" ? 1 : root.letter == "S" ? 2 : root.letter == "A" ? 4 : 8;
+                RaceState.drive(bit, true);
+                RaceState.drive(bit, false);
+            }
+        }
+    }
+}
+
+export component RacePit inherits Rectangle {
+    width: 10 * 38px + 9 * 6px + 32px;
+    height: 116px;
+    background: #0b1018e0;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: RaceState.pit-fumble ? Theme.text-danger : Theme.text-warn.with-alpha(0.6);
+    // Fixed boxes: the time changes every tick.
+    Label {
+        x: 16px; y: 10px; width: 270px; height: 24px;
+        text: RaceState.pit-fumble ? "WRONG BUTTON!" : "PIT STOP  ·  press the buttons";
+        color: RaceState.pit-fumble ? Theme.text-danger : Theme.text-warn;
+        font-size: Theme.font-size-title; font-weight: 700;
+    }
+    Label {
+        x: root.width - self.width - 16px; y: 10px; width: 150px; height: 24px;
+        text: RaceState.pit-done + "/" + RaceState.pit-keys.length + "   " + RaceState.pit-time;
+        font-size: Theme.font-size-title; font-weight: 700; font-family: Theme.font-mono;
+        horizontal-alignment: right;
+    }
+    for key[i] in RaceState.pit-keys: PitKey {
+        x: 16px + i * 44px; y: 42px;
+        letter: key;
+        done: i < RaceState.pit-done;
+        next: i == RaceState.pit-done;
+        wrong: RaceState.pit-fumble;
+    }
+    Label {
+        x: 16px; y: 88px; width: root.width - 32px; height: 18px;
+        text: "Fresh tires and a full tank. A wrong button costs time.";
+        color: Theme.text-secondary; horizontal-alignment: center;
+    }
+}
