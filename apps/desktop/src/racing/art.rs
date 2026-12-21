@@ -231,8 +231,15 @@ impl Canvas {
         }
     }
 
-    /// Draw a bridge deck. `place` maps a world point to its canvas pixel.
-    pub fn bridge(&mut self, o: Object, scale: i32, place: impl Fn(f32, f32) -> (i32, i32)) {
+    /// Draw a bridge deck. `place` maps a world point to its canvas pixel. `joined` is true
+    /// where a neighbouring deck carries on, so side by side bridges share one roadway.
+    pub fn bridge(
+        &mut self,
+        o: Object,
+        scale: i32,
+        place: impl Fn(f32, f32) -> (i32, i32),
+        joined: impl Fn(f32, f32) -> bool,
+    ) {
         let half = 20 * scale;
         for j in -half..=half {
             for i in -half..=half {
@@ -244,9 +251,10 @@ impl Canvas {
                 let (a, b) = bridge_axes(o, x, y);
                 let (px, py) = place(x, y);
                 let top = py - (lift * 0.48 * scale as f32).round() as i32;
-                let ink = if b > 5.3 {
+                let edge = b > 4.6 && !joined(x, y);
+                let ink = if edge && b > 5.3 {
                     if a % 4. < 0.8 { 0xffb74b } else { 0x283748 }
-                } else if b > 4.6 {
+                } else if edge {
                     0xece7cc
                 } else if b < 0.35 && a % 5. < 3. {
                     0xffdc7a
@@ -546,6 +554,7 @@ pub fn preview(kind: Prop, turns: u8) -> Image {
                         ((y - 50.) * NATIVE as f32).round() as i32 + 100,
                     )
                 },
+                |_, _| false,
             );
             tile
         }

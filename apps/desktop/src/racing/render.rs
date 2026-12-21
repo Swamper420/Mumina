@@ -2,7 +2,9 @@
 //! so edits and fallen fans repaint only the area they touch. The whole course is the
 //! same call with the full rectangle.
 use super::art::{Canvas, NATIVE, grain, pixel, shade, tile};
-use mumina_client_core::racing::{Area, cell, elevation, grid, surface};
+use mumina_client_core::racing::{
+    Area, HALF_SPAN, HALF_WIDTH, bridge_axes, cell, elevation, grid, surface,
+};
 use mumina_protocol::racing::*;
 
 /// Rows of headroom above the circuit so raised scenery at the top edge stays visible.
@@ -152,7 +154,18 @@ pub fn paint(t: &Track, downed: &[u16], area: Rect) -> Canvas {
         match o.kind {
             Prop::Bridge => {
                 if visible(at, (22. * s) as i32) {
-                    canvas.bridge(o, scale as i32, place);
+                    // Positions are whole metres, so parallel decks may be a little apart.
+                    let joined = |x, y| {
+                        t.objects.iter().any(|q| {
+                            let (a, b) = bridge_axes(*q, x, y);
+                            q.kind == Prop::Bridge
+                                && q.at != o.at
+                                && q.turns % 12 == o.turns % 12
+                                && a <= HALF_SPAN + 1.5
+                                && b <= HALF_WIDTH + 1.5
+                        })
+                    };
+                    canvas.bridge(o, scale as i32, place, joined);
                 }
             }
             Prop::Spectator => {

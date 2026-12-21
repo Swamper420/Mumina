@@ -2,6 +2,9 @@ use super::*;
 
 const RED: Paint = Paint::basic(Model::Korolla, 0xe32928);
 
+#[path = "surveyed_tests.rs"]
+mod surveyed;
+
 fn practice() -> Race {
     let mut r = Race {
         track: Arc::new(pine_bay()),
@@ -147,14 +150,7 @@ fn surfaces_and_models_change_handling() {
 
 #[test]
 fn starting_surfaces_and_clearance_for_all_circuits() {
-    for t in [
-        harbor_loop(),
-        pine_bay(),
-        north_pass(),
-        coast_run(),
-        laguna_seca(),
-        spa_circuit(),
-    ] {
+    for t in CIRCUITS.iter().map(|build| build()) {
         validate(&t).unwrap();
         for i in 0..MAX_DRIVERS {
             let (x, y, _) = grid(&t, i);
@@ -165,14 +161,7 @@ fn starting_surfaces_and_clearance_for_all_circuits() {
 
 #[test]
 fn built_in_circuits_line_their_bends_with_fans() {
-    for t in [
-        harbor_loop(),
-        pine_bay(),
-        north_pass(),
-        coast_run(),
-        laguna_seca(),
-        spa_circuit(),
-    ] {
+    for t in CIRCUITS.iter().map(|build| build()) {
         let fans = t
             .objects
             .iter()
@@ -336,22 +325,6 @@ fn coast_run_can_be_finished_with_driver_input_alone() {
         .map(|k| centerline(COAST, k / 20, (k % 20) as f32 / 20.))
         .collect();
     drive_lap(coast_run(), &path, 33., 16., 180);
-}
-
-#[test]
-fn laguna_seca_can_be_finished_with_driver_input_alone() {
-    let path: Vec<_> = (22..=20 * LAGUNA_SECA.len() + 22)
-        .map(|k| centerline(LAGUNA_SECA, k / 20, (k % 20) as f32 / 20.))
-        .collect();
-    drive_lap(laguna_seca(), &path, 33., 16., 180);
-}
-
-#[test]
-fn spa_circuit_can_be_finished_with_driver_input_alone() {
-    let path: Vec<_> = (22..=20 * SPA_CIRCUIT.len() + 22)
-        .map(|k| centerline(SPA_CIRCUIT, k / 20, (k % 20) as f32 / 20.))
-        .collect();
-    drive_lap(spa_circuit(), &path, 33., 16., 180);
 }
 
 #[test]

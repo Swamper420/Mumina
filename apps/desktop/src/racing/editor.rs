@@ -2,7 +2,7 @@
 //! part of the course an edit touched, and handles the local and server libraries.
 use super::{App, Draft, Game, PROPS, art, on, render};
 use crate::ui_util::string_model;
-use mumina_client_core::racing::{Damage, Tool, elevation, problems, surface, validate};
+use mumina_client_core::racing::{CIRCUITS, Damage, Tool, elevation, problems, surface, validate};
 use mumina_protocol::racing::*;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
             };
             match result {
                 Ok(tracks) => {
-                    g.saved.borrow_mut().truncate(super::BUILT_INS.len());
+                    g.saved.borrow_mut().truncate(CIRCUITS.len());
                     g.saved.borrow_mut().extend(tracks);
                     g.labels();
                 }
@@ -69,7 +69,7 @@ impl Game {
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
-                        if i < super::BUILT_INS.len() {
+                        if i < CIRCUITS.len() {
                             t.name.clone()
                         } else {
                             format!("{}   (this device)", t.name)

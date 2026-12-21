@@ -9,10 +9,7 @@ mod render;
 mod trails;
 
 use crate::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow, UiSound, app::App};
-use mumina_client_core::racing::{
-    Draft, Driver, RaceSound, View, coast_run, harbor_loop, laguna_seca, north_pass, pine_bay,
-    spa_circuit,
-};
+use mumina_client_core::racing::{CIRCUITS, Draft, Driver, RaceSound, View};
 use mumina_protocol::{SessionId, racing::*};
 use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
@@ -21,14 +18,16 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Instant;
 
-const BUILT_INS: [fn() -> Track; 6] = [
-    harbor_loop,
-    pine_bay,
-    north_pass,
-    coast_run,
-    laguna_seca,
-    spa_circuit,
-];
+/// The large circuits take a moment to landscape, so build them side by side.
+fn built_ins() -> Vec<Track> {
+    std::thread::scope(|s| {
+        let builds: Vec<_> = CIRCUITS.iter().map(|build| s.spawn(build)).collect();
+        builds
+            .into_iter()
+            .map(|b| b.join().expect("built-in circuits are tested"))
+            .collect()
+    })
+}
 
 const COLORS: [u32; 10] = [
     0xf54232, 0xff9633, 0xffd92e, 0x68db47, 0x1be0cc, 0x2989ff, 0xa96cff, 0xfe67bf, 0xe3e9ee,
@@ -201,7 +200,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         draft: RefCell::default(),
         baseline: RefCell::default(),
         discard: Cell::default(),
-        saved: RefCell::new(BUILT_INS.iter().map(|build| build()).collect()),
+        saved: RefCell::new(built_ins()),
         shared: RefCell::default(),
         saved_cars: RefCell::default(),
         row_ids: RefCell::default(),

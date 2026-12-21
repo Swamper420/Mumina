@@ -1,12 +1,68 @@
-//! The built-in circuits: spline roads, fans along the bends and generated forest.
+//! The built-in circuits. The fantasy ones are hand-drawn splines below. The real ones
+//! live in `circuits/`, one file each, built from survey data with the landscaping kit.
 use crate::track::*;
 use mumina_protocol::racing::*;
 
-#[path = "famous_circuits.rs"]
-mod famous;
+mod bathurst;
+mod interlagos;
+mod kit;
+mod laguna_seca;
+mod le_mans;
+mod monaco;
+mod monza;
+mod nordschleife;
+mod silverstone;
+mod spa;
+mod survey;
+mod suzuka;
+pub use bathurst::bathurst;
+pub use interlagos::interlagos;
 #[cfg(test)]
-pub(crate) use famous::{LAGUNA_SECA, SPA_CIRCUIT};
-pub use famous::{laguna_seca, spa_circuit};
+pub(crate) use kit::Kit;
+pub use laguna_seca::laguna_seca;
+pub use le_mans::le_mans;
+pub use monaco::monaco;
+pub use monza::monza;
+pub use nordschleife::nordschleife;
+pub use silverstone::silverstone;
+pub use spa::spa;
+pub use suzuka::suzuka;
+
+/// Every built-in circuit in menu order. The first is the default.
+pub const CIRCUITS: &[fn() -> Track] = &[
+    harbor_loop,
+    pine_bay,
+    north_pass,
+    coast_run,
+    spa,
+    nordschleife,
+    monza,
+    le_mans,
+    monaco,
+    suzuka,
+    silverstone,
+    interlagos,
+    bathurst,
+    laguna_seca,
+];
+
+#[cfg(test)]
+type Surveyed = (fn() -> Track, &'static survey::Survey);
+
+/// The surveyed circuits with their driving line data.
+#[cfg(test)]
+pub(crate) const SURVEYED: &[Surveyed] = &[
+    (spa, &survey::spa::DATA),
+    (nordschleife, &survey::nordschleife::DATA),
+    (monza, &survey::monza::DATA),
+    (le_mans, &survey::le_mans::DATA),
+    (monaco, &survey::monaco::DATA),
+    (suzuka, &survey::suzuka::DATA),
+    (silverstone, &survey::silverstone::DATA),
+    (interlagos, &survey::interlagos::DATA),
+    (bathurst, &survey::bathurst::DATA),
+    (laguna_seca, &survey::laguna_seca::DATA),
+];
 
 pub(crate) fn gate(x: u16, y: u16, u: u16, v: u16) -> Gate {
     Gate {
