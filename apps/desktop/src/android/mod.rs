@@ -16,6 +16,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Mutex;
 
 use jni::objects::JValue;
+use jni::{jni_sig, jni_str};
 use mumina_client_core::ClientSnapshot;
 use slint::ComponentHandle;
 use slint::android::AndroidApp;
@@ -75,7 +76,7 @@ pub fn init(app: &AndroidApp) {
         .or_else(|| downloads.clone());
     write_user_dirs(&config, downloads.as_deref(), pictures.as_deref());
 
-    if let Err(e) = jvm::call_void("requestStartupPermissions", "()V", &[]) {
+    if let Err(e) = jvm::call_void(jni_str!("requestStartupPermissions"), jni_sig!("()V"), &[]) {
         eprintln!("mumina: cannot request permissions: {e}");
     }
 }
@@ -102,7 +103,7 @@ pub fn attach(app: &Rc<App>) {
     APP.with(|a| *a.borrow_mut() = Rc::downgrade(app));
     motion::keep_flinging(app.ui.window());
     app.store().set_focused(true);
-    if let Err(e) = jvm::call_void("nativeReady", "()V", &[]) {
+    if let Err(e) = jvm::call_void(jni_str!("nativeReady"), jni_sig!("()V"), &[]) {
         tracing::warn!("cannot receive links and shared files: {e}");
     }
 }
@@ -158,7 +159,11 @@ pub async fn pick_files(multiple: bool) -> Vec<PathBuf> {
         // A newer request replaces an abandoned one; its receiver gets an empty list.
         *pending = Some(tx);
     }
-    if let Err(e) = jvm::call_void("pickFiles", "(Z)V", &[JValue::Bool(multiple.into())]) {
+    if let Err(e) = jvm::call_void(
+        jni_str!("pickFiles"),
+        jni_sig!("(Z)V"),
+        &[JValue::Bool(multiple)],
+    ) {
         tracing::warn!("cannot open the file picker: {e}");
         return Vec::new();
     }
@@ -173,22 +178,24 @@ fn on_files_picked(paths: Vec<PathBuf>) {
 
 /// Open a web link in the default browser.
 pub fn open_url(url: &str) -> std::io::Result<()> {
-    jvm::call_with_string("openUrl", url).map_err(std::io::Error::other)
+    jvm::call_with_string(jni_str!("openUrl"), url).map_err(std::io::Error::other)
 }
 
 /// Open a downloaded file (or folder) with whatever app handles its type.
 pub fn open_path(path: &Path) -> std::io::Result<()> {
-    jvm::call_with_string("openPath", &path.to_string_lossy()).map_err(std::io::Error::other)
+    jvm::call_with_string(jni_str!("openPath"), &path.to_string_lossy())
+        .map_err(std::io::Error::other)
 }
 
 /// Open the system package installer for a verified update APK.
 pub fn install_apk(path: &Path) -> std::io::Result<()> {
-    jvm::call_with_string("installApk", &path.to_string_lossy()).map_err(std::io::Error::other)
+    jvm::call_with_string(jni_str!("installApk"), &path.to_string_lossy())
+        .map_err(std::io::Error::other)
 }
 
 /// Post a chat notification.
 pub fn notify(title: &str, body: &str) {
-    if let Err(e) = jvm::call_with_strings("notifyMessage", title, body) {
+    if let Err(e) = jvm::call_with_strings(jni_str!("notifyMessage"), title, body) {
         tracing::warn!("cannot post a notification: {e}");
     }
 }
@@ -196,13 +203,17 @@ pub fn notify(title: &str, body: &str) {
 /// Send the app to the background (the title bar's minimize button).
 /// Hide (or bring back) the status and navigation bars, for a fullscreen screen share.
 pub fn set_immersive(on: bool) {
-    if let Err(e) = jvm::call_void("setImmersive", "(Z)V", &[JValue::Bool(u8::from(on))]) {
+    if let Err(e) = jvm::call_void(
+        jni_str!("setImmersive"),
+        jni_sig!("(Z)V"),
+        &[JValue::Bool(on)],
+    ) {
         tracing::warn!("cannot change the system bars: {e}");
     }
 }
 
 pub fn move_to_background() {
-    if let Err(e) = jvm::call_void("moveToBackground", "()V", &[]) {
+    if let Err(e) = jvm::call_void(jni_str!("moveToBackground"), jni_sig!("()V"), &[]) {
         tracing::warn!("cannot move the app to the background: {e}");
     }
 }
@@ -210,7 +221,7 @@ pub fn move_to_background() {
 /// Keep the microphone and network alive while the app is in the background: runs a
 /// foreground service (with its ongoing notification) while connected to a voice channel.
 pub fn set_voice_active(active: bool, label: &str) {
-    if let Err(e) = jvm::call_with_bool_string("setVoiceActive", active, label) {
+    if let Err(e) = jvm::call_with_bool_string(jni_str!("setVoiceActive"), active, label) {
         tracing::warn!("cannot update the voice service: {e}");
     }
 }

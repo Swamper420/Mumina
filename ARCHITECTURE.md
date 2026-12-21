@@ -374,7 +374,7 @@ SQLite stores `chat_receipts` keyed by sender and client ID in the same transact
 ### Encryption at Rest Design (`mumina-crypto`)
 - **Why App-Level AEAD instead of SQLCipher:** Zero C/OpenSSL build dependencies, deterministic Rust cross-compilation, fast indexed queries on metadata, and unified encryption for both database text and filesystem media blobs.
 - **Message Body Encryption:**
-  - Algorithm: **`XChaCha20-Poly1305`** (random 192-bit nonce per message, generated via `OsRng`).
+  - Algorithm: **`XChaCha20-Poly1305`** (random 192-bit nonce per message from the OS CSPRNG, `mumina_crypto::random_bytes`).
   - Associated Data (AAD): `b"mumina-msg-v1" || channel_id || message_id || sender_pubkey` (prevents ciphertext swapping across channels or messages).
   - SQLite stores persisted channels (`channels` table, seeded with default `Lobby` + `Voice 1`), `known_peers`, plaintext operational message metadata (`id`, `channel_id`, `sender_pubkey`, `created_at`, `edited_at`, `deleted_at`, `attachment_id`), and encrypted `body_nonce` + `body_ciphertext`.
 - **Media Blob Encryption & Content Deduplication:**

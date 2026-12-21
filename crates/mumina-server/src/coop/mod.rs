@@ -21,14 +21,13 @@ use mumina_chicken::breeds::{BREEDS, EGG_STYLES};
 use mumina_chicken::hats::roll_hat;
 use mumina_chicken::learn::{hatch, learn};
 use mumina_chicken::rng::Rng;
+use mumina_crypto::random_bytes;
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::coop::{
     Chicken, CoopEvent, CoopPlayer, CoopRequest, HatId, MAX_CHICKEN_NAME_CHARS, MAX_HATS, Obituary,
     PATTERN_BYTES, cluck_packets,
 };
 use mumina_protocol::{PublicKeyBytes, SessionId};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use tokio::sync::{Mutex, Notify, mpsc};
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -186,7 +185,7 @@ impl Coop {
 
     /// A correct Draw & Guess guess: maybe find a hat. Returns the hat found.
     pub async fn hat_drop(&self, pubkey: PublicKeyBytes) -> Option<HatId> {
-        let hat = roll_hat(&mut Rng::new(OsRng.next_u64()))?;
+        let hat = roll_hat(&mut Rng::new(u64::from_ne_bytes(random_bytes())))?;
         self.hub
             .lock()
             .await

@@ -54,14 +54,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Crypto & TLS
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
+argon2 = "0.6"
+# `zeroize` wipes keys from memory on drop; it became opt-in in 0.11.
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 hex = "0.4"
-rand = "0.8"
+rand = "0.10"
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 # Networking & async
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

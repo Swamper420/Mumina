@@ -4,13 +4,12 @@ use std::time::{Duration, Instant};
 
 use mumina_chicken::battle::{Battle, Combatant, Outcome};
 use mumina_chicken::rng::Rng;
+use mumina_crypto::random_bytes;
 use mumina_protocol::coop::{
     BattleAction, BattleEvent, BattlePhase, BattleView, CHALLENGE_SECS, CLAIM_SECS, Challenge,
     Chicken, CoopEvent, Fighter, HatId, MAX_HATS, TURN_SECS,
 };
 use mumina_protocol::{PublicKeyBytes, SessionId};
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use super::{Hub, Reply, UNAVAILABLE};
 
@@ -259,7 +258,7 @@ impl Hub {
             !drop
         });
         let battle_id = loop {
-            let candidate = OsRng.next_u32();
+            let candidate = u32::from_ne_bytes(random_bytes());
             if candidate != 0 && !self.battles.iter().any(|b| b.id == candidate) {
                 break candidate;
             }
@@ -277,7 +276,7 @@ impl Hub {
         let fight = Fight {
             id: battle_id,
             sides: [side(from, theirs), side(id, pubkey)],
-            engine: Battle::new(OsRng.next_u64(), a, b),
+            engine: Battle::new(u64::from_ne_bytes(random_bytes()), a, b),
             phase: Phase::Choose,
             deadline: now + secs(TURN_SECS),
         };
@@ -400,7 +399,10 @@ impl Hub {
             let pos = match hat {
                 Some(hat) => l.hats.iter().position(|&h| h == hat),
                 None if l.hats.is_empty() => None,
-                None => usize::try_from(Rng::new(OsRng.next_u64()).below(l.hats.len() as u64)).ok(),
+                None => usize::try_from(
+                    Rng::new(u64::from_ne_bytes(random_bytes())).below(l.hats.len() as u64),
+                )
+                .ok(),
             };
             if let Some(pos) = pos
                 && w.hats.len() < MAX_HATS

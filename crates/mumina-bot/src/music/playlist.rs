@@ -360,7 +360,7 @@ impl Playlist {
         };
         self.revision += 1;
         let slice = &mut self.items[start..];
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         slice.shuffle(&mut rng);
         slice.len()
     }

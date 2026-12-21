@@ -13,7 +13,7 @@ use mumina_protocol::{
 };
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 use super::words::{
     GuessMatch, builtin_words, clean_custom_word, compact, hint_mask, hintable_positions,
@@ -550,7 +550,7 @@ impl DrawGame {
             let unused: Vec<usize> = (0..builtin.len())
                 .filter(|&i| !self.used_builtin[i])
                 .collect();
-            let i = unused[self.rng.gen_range(0..unused.len())];
+            let i = unused[self.rng.random_range(0..unused.len())];
             self.used_builtin[i] = true;
             let key = compact(builtin[i]);
             if !seen.contains(&key) {
@@ -903,7 +903,7 @@ impl DrawGame {
                 if choices.is_empty() {
                     self.begin_next_turn(now, &mut fx);
                 } else {
-                    let pick = choices[self.rng.gen_range(0..choices.len())].clone();
+                    let pick = choices[self.rng.random_range(0..choices.len())].clone();
                     self.start_drawing(drawer, pick, now, &mut fx);
                 }
             }

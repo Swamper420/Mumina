@@ -9,23 +9,33 @@
 use std::fs;
 use std::path::Path;
 
-use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::{SaltString, rand_core::OsRng as ArgonOsRng},
-};
+use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash::phc::PasswordHash};
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
+
+/// `N` random bytes straight from the operating system's CSPRNG.
+///
+/// Every key, nonce and secret ID comes from here.
+///
+/// # Panics
+/// If the OS cannot supply randomness: carrying on without it would mean predictable keys.
+#[must_use]
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("the operating system's random number generator failed");
+    bytes
+}
 
 /// An opaque idempotency key for one outgoing message.
 pub fn new_message_id() -> [u8; 16] {
-    let mut id = [0; 16];
-    OsRng.fill_bytes(&mut id);
-    id
+    random_bytes()
 }
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -68,10 +78,8 @@ impl IdentityKeypair {
     /// Generate a fresh random Ed25519 keypair using OS CSPRNG.
     #[must_use]
     pub fn generate() -> Self {
-        let mut secret = [0u8; 32];
-        OsRng.fill_bytes(&mut secret);
         Self {
-            signing: SigningKey::from_bytes(&secret),
+            signing: SigningKey::from_bytes(&random_bytes()),
         }
     }
 
@@ -237,9 +245,9 @@ pub struct StorageKey {
 impl StorageKey {
     #[must_use]
     pub fn generate() -> Self {
-        let mut bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut bytes);
-        Self { bytes }
+        Self {
+            bytes: random_bytes(),
+        }
     }
 
     #[must_use]
@@ -272,12 +280,11 @@ impl StorageKey {
         plaintext: &[u8],
     ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
-        let mut nonce_bytes = [0u8; 24];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        let nonce_bytes = random_bytes();
         let aad = message_aad(channel_id, message_id, sender_pubkey);
         let ciphertext = cipher
             .encrypt(
-                XNonce::from_slice(&nonce_bytes),
+                &XNonce::from(nonce_bytes),
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -300,7 +307,7 @@ impl StorageKey {
         let aad = message_aad(channel_id, message_id, sender_pubkey);
         cipher
             .decrypt(
-                XNonce::from_slice(nonce_bytes),
+                &XNonce::from(*nonce_bytes),
                 Payload {
                     msg: ciphertext,
                     aad: &aad,
@@ -323,7 +330,7 @@ impl StorageKey {
         let aad = media_chunk_aad(media_id, chunk_index, is_final);
         cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -346,7 +353,7 @@ impl StorageKey {
         let aad = media_chunk_aad(media_id, chunk_index, is_final);
         cipher
             .decrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: ciphertext,
                     aad: &aad,
@@ -590,11 +597,10 @@ impl StorageKey {
         plaintext: &[u8],
     ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
-        let mut nonce_bytes = [0u8; 24];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        let nonce_bytes = random_bytes();
         let ciphertext = cipher
             .encrypt(
-                XNonce::from_slice(&nonce_bytes),
+                &XNonce::from(nonce_bytes),
                 Payload {
                     msg: plaintext,
                     aad,
@@ -613,7 +619,7 @@ impl StorageKey {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
         cipher
             .decrypt(
-                XNonce::from_slice(nonce_bytes),
+                &XNonce::from(*nonce_bytes),
                 Payload {
                     msg: ciphertext,
                     aad,
@@ -682,10 +688,8 @@ fn media_chunk_aad(media_id: &str, chunk_index: u64, is_final: bool) -> Vec<u8> 
 
 /// Hash a shared server password using Argon2id (must be called off async executor threads).
 pub fn hash_password(password: &str) -> Result<String, CryptoError> {
-    let salt = SaltString::generate(&mut ArgonOsRng);
-    let argon2 = Argon2::default();
-    argon2
-        .hash_password(password.as_bytes(), &salt)
+    Argon2::default()
+        .hash_password(password.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| CryptoError::PasswordHash(e.to_string()))
 }
@@ -712,6 +716,46 @@ fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), CryptoError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Values written by v8.1.0 (argon2 0.5, chacha20poly1305 0.10). Servers upgrade in
+    /// place, so a dependency bump must keep reading what an older release stored.
+    #[test]
+    fn reads_data_stored_by_older_releases() {
+        let key = StorageKey::from_bytes([7; 32]);
+
+        let nonce = hex::decode("efa2928818bf3ff910d14a1e21da72847b74f02fddf3081a").unwrap();
+        let body =
+            hex::decode("962e78ab98709ce03fb601123489c597b0fabdb30ecd847af305e13b243b58").unwrap();
+        assert_eq!(
+            key.decrypt_message(3, 41, &[9; 32], &nonce.try_into().unwrap(), &body)
+                .expect("old message"),
+            b"written by v8.1"
+        );
+
+        let chunk = hex::decode("65726f9ec85cee921ba11e61490cd773f9cb5bccdb").unwrap();
+        assert_eq!(
+            key.decrypt_media_chunk("media-1", &[5; 15], 2, true, &chunk)
+                .expect("old media chunk"),
+            b"chunk"
+        );
+        assert_eq!(
+            key.encrypt_media_chunk("media-1", &[5; 15], 2, true, b"chunk")
+                .expect("encrypt"),
+            chunk
+        );
+
+        let hash = "$argon2id$v=19$m=19456,t=2,p=1$Q/iSVqwmQ1FclkWjzlceLA$5Wl2ljW6DH6ZwhzQepPJlR5tEMZq+OEKwDr8/8AHaSQ";
+        assert!(verify_password("correct horse", hash).expect("old hash"));
+        assert!(!verify_password("wrong horse", hash).expect("old hash"));
+    }
+
+    #[test]
+    fn new_password_hashes_keep_their_parameters_and_differ_by_salt() {
+        let a = hash_password("same password").expect("hash");
+        let b = hash_password("same password").expect("hash");
+        assert!(a.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{a}");
+        assert_ne!(a, b);
+    }
 
     #[test]
     fn auth_challenge_binds_nonce_and_cert() {
