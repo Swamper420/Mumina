@@ -256,9 +256,9 @@ export component RaceHud inherits Rectangle {
                 border-radius: 2px;
                 Rectangle {
                     x: 0;
-                    width: clamp(RaceState.speed / 380, 0, 1) * parent.width;
-                    background: RaceState.speed > 330 ? Theme.led-danger
-                        : RaceState.speed > 260 ? Theme.led-warn : Theme.border-accent;
+                    width: clamp(RaceState.speed / 520, 0, 1) * parent.width;
+                    background: RaceState.speed > 450 ? Theme.led-danger
+                        : RaceState.speed > 350 ? Theme.led-warn : Theme.border-accent;
                     border-radius: 2px;
                 }
             }

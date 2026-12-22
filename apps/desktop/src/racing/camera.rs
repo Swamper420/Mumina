@@ -8,7 +8,7 @@ const BREATHE: f32 = 1.2;
 /// Share of the chosen zoom given up at `FAST`.
 const WIDEN: f32 = 0.32;
 /// Around the top speed of a quick car, in m/s.
-const FAST: f32 = 95.;
+const FAST: f32 = 135.;
 /// A target further off than this is a restart or a recovery, never motion.
 const JUMP: f32 = 120.;
 
@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn a_fast_car_stays_in_view_with_more_road_ahead_than_behind() {
         let start = Instant::now();
-        for (zoom, speed) in [(10., 95.), (24., 95.), (10., 20.)] {
+        for (zoom, speed) in [(10., 140.), (24., 140.), (10., 20.)] {
             let half = (640. / zoom, 360. / zoom);
             let mut camera = None;
             let mut y = 0.;

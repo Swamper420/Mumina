@@ -249,53 +249,138 @@ fn moving(paint: Paint, speed: f32) -> (Track, Car, Motion) {
     (t, c, m)
 }
 
+const MODELS: [Model; 4] = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
+
+fn build(model: Model, spoiler: Spoiler, front_wing: FrontWing) -> Paint {
+    Paint {
+        spoiler,
+        front_wing,
+        ..Paint::basic(model, 0)
+    }
+}
+
 #[test]
-fn full_lock_stays_controllable_at_any_speed_and_braking_rotates_the_rear() {
-    for model in [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler] {
-        for front_wing in [FrontWing::None, FrontWing::HighDownforce] {
-            for speed in [25., 48., 70., 90.] {
-                let paint = Paint {
-                    front_wing,
-                    ..Paint::basic(model, 0)
-                };
-                let (t, mut c, mut m) = moving(paint, speed);
+fn balanced_cars_take_full_lock_at_any_speed_and_braking_swings_the_tail() {
+    for model in MODELS {
+        for (spoiler, front_wing) in [
+            (Spoiler::None, FrontWing::None),
+            (Spoiler::GtWing, FrontWing::Canards),
+            (Spoiler::Biplane, FrontWing::HighDownforce),
+        ] {
+            for speed in [25., 48., 70., 90., 120.] {
+                let (t, mut c, mut m) = moving(build(model, spoiler, front_wing), speed);
+                let name = format!("{model:?} {spoiler:?} {speed}");
+                hold(&t, &mut c, &mut m, GAS | RIGHT, 60);
+                assert!(c.heading > 0.6, "{name}: turned only {}", c.heading);
+                assert!(slip(&c, &m).abs() < 0.2, "{name}: {}", slip(&c, &m));
                 let (mut b, mut n) = (c.clone(), m);
                 let (mut g, mut k) = (c.clone(), m);
-                hold(&t, &mut c, &mut m, GAS | RIGHT, 90);
-                let angle = slip(&c, &m).abs();
-                assert!(
-                    m.yaw > 0.3 && angle < 0.45,
-                    "{model:?} {front_wing:?} {speed}: {angle} {}",
-                    m.yaw
-                );
+                hold(&t, &mut b, &mut n, BRAKE | RIGHT, 12);
+                hold(&t, &mut g, &mut k, GAS | RIGHT, 12);
+                // Big wings keep the fastest cars planted, and slow ones have stopped already.
+                if (40. ..80.).contains(&speed) {
+                    assert!(
+                        b.skidding && b.heading > g.heading,
+                        "{name}: the tail stayed put"
+                    );
+                }
                 // Letting go of the wheel straightens the car within half a second.
                 hold(&t, &mut c, &mut m, GAS, 30);
-                assert!(slip(&c, &m).abs() < 0.03 && m.yaw.abs() < 0.05);
-                hold(&t, &mut b, &mut n, BRAKE | RIGHT, 14);
-                hold(&t, &mut g, &mut k, GAS | RIGHT, 14);
-                assert!(b.heading > g.heading && b.skidding && !g.skidding);
+                assert!(slip(&c, &m).abs() < 0.03 && m.yaw.abs() < 0.08, "{name}");
             }
         }
     }
 }
 
+/// Deepest slide and total rotation over `ticks` of held keys.
+fn sweep(paint: Paint, speed: f32, keys: u8, ticks: u32) -> (f32, f32, f32) {
+    let (t, mut c, mut m) = moving(paint, speed);
+    let (mut deepest, mut fastest) = (0f32, 0f32);
+    for _ in 0..ticks {
+        hold(&t, &mut c, &mut m, keys, 1);
+        deepest = deepest.max(slip(&c, &m).abs());
+        fastest = fastest.max(m.yaw.abs());
+    }
+    (deepest, c.heading, fastest)
+}
+
 #[test]
-fn a_handbrake_flick_starts_a_drift_that_power_holds_and_release_ends() {
-    let (t, mut c, mut m) = moving(RED, 45.);
-    hold(&t, &mut c, &mut m, GAS | HANDBRAKE | RIGHT, 14);
-    hold(&t, &mut c, &mut m, GAS | RIGHT, 45);
-    let angle = slip(&c, &m).abs();
-    assert!(
-        (0.2..0.9).contains(&angle) && c.skidding,
-        "drifting at {angle}"
-    );
-    assert!(
-        c.speed > 25.,
-        "the drift scrubbed off too much: {}",
-        c.speed
-    );
-    hold(&t, &mut c, &mut m, GAS, 40);
-    assert!(slip(&c, &m).abs() < 0.05 && !c.skidding);
+fn a_big_front_wing_alone_spins_the_car_at_speed_but_not_in_slow_bends() {
+    for model in MODELS {
+        let paint = build(model, Spoiler::None, FrontWing::HighDownforce);
+        for speed in [60., 80., 110.] {
+            let (angle, _, yaw) = sweep(paint, speed, GAS | RIGHT, 120);
+            // Rear-drive cars go right round. Driven front wheels hold the Nauris sideways
+            // until the wings overpower them too.
+            let spun = match (model, speed) {
+                (_, 110.) => 1.8,
+                (Model::Nauris, _) => 1.1,
+                (_, 80.) => 1.8,
+                _ => 1.4,
+            };
+            assert!(angle > spun, "{model:?} at {speed} only slid {angle}");
+            // The tail comes round once and heavily. It is no spinning top.
+            assert!(yaw < 7., "{model:?} at {speed} span at {yaw} rad/s");
+            // It still runs straight, so the driver can choose when to turn.
+            assert!(sweep(paint, speed, GAS, 60).0 < 0.01);
+        }
+        let (angle, ..) = sweep(paint, 20., RIGHT, 60);
+        assert!(angle < 0.5, "{model:?} spun in a slow bend: {angle}");
+    }
+}
+
+#[test]
+fn a_big_rear_wing_alone_barely_turns_at_speed() {
+    for model in MODELS {
+        let rear = build(model, Spoiler::Biplane, FrontWing::None);
+        let both = build(model, Spoiler::Biplane, FrontWing::HighDownforce);
+        let turned = |paint, speed| sweep(paint, speed, GAS | RIGHT, 60).1;
+        assert!(turned(rear, 25.) > 1.2, "slow bends are still fine");
+        assert!(turned(rear, 83.) < 0.4 * turned(both, 83.));
+        let fast = turned(rear, 115.);
+        assert!(fast < 0.12, "{model:?} still turned {fast} rad in a second");
+        assert!(turned(both, 115.) > 1.2);
+    }
+}
+
+#[test]
+fn a_flick_and_the_handbrake_start_a_drift_that_power_holds_and_release_ends() {
+    for model in MODELS {
+        for speed in [40., 55., 75.] {
+            let name = format!("{model:?} {speed}");
+            let (t, mut c, mut m) = moving(Paint::basic(model, 0), speed);
+            hold(&t, &mut c, &mut m, GAS | LEFT, 18);
+            hold(&t, &mut c, &mut m, GAS | HANDBRAKE | RIGHT, 20);
+            hold(&t, &mut c, &mut m, GAS | RIGHT, 20);
+            let early = slip(&c, &m).abs();
+            hold(&t, &mut c, &mut m, GAS | RIGHT, 60);
+            let late = slip(&c, &m).abs();
+            for angle in [early, late] {
+                assert!((0.25..0.85).contains(&angle), "{name}: {angle}");
+            }
+            assert!(c.skidding && m.yaw > 0.8, "{name}: {}", m.yaw);
+            assert!(c.speed > 0.7 * speed, "{name}: scrubbed to {}", c.speed);
+            hold(&t, &mut c, &mut m, GAS, 40);
+            assert!(slip(&c, &m).abs() < 0.08 && !c.skidding, "{name}: stuck");
+        }
+    }
+}
+
+#[test]
+fn throwing_the_weight_across_brings_the_tail_out_further() {
+    let swung = |flick: u32| {
+        let (t, mut c, mut m) = moving(RED, 60.);
+        hold(&t, &mut c, &mut m, GAS | LEFT, flick);
+        // Measure from the moment the car starts to turn in.
+        while m.yaw <= 0. {
+            hold(&t, &mut c, &mut m, HANDBRAKE | RIGHT, 1);
+        }
+        let from = c.heading;
+        hold(&t, &mut c, &mut m, HANDBRAKE | RIGHT, 12);
+        c.heading - from
+    };
+    let (flicked, straight) = (swung(18), swung(0));
+    assert!(flicked > 1.25 * straight, "{flicked} {straight}");
 }
 
 #[test]
@@ -303,6 +388,7 @@ fn a_crash_spin_lasts_and_counter_steering_catches_it_sooner() {
     let spin = |keys| {
         let (t, mut c, mut m) = moving(RED, 45.);
         m.yaw = 4.5;
+        m.shake(4.5);
         hold(&t, &mut c, &mut m, keys, 15);
         let turned = c.heading;
         hold(&t, &mut c, &mut m, GAS, 120);
@@ -327,7 +413,7 @@ fn speed_keeps_building_for_a_long_time() {
                     *time = time.min(tick as f32 / HZ as f32);
                 }
             }
-            if tick == 20 * HZ {
+            if tick == 12 * HZ {
                 late = c.speed;
             }
         }
@@ -335,11 +421,11 @@ fn speed_keeps_building_for_a_long_time() {
         (at, late * 3.6, c.speed * 3.6)
     };
     let (at, late, top) = run(RED);
-    assert!((1.8..2.6).contains(&at[0]), "{at:?}");
-    assert!((5. ..6.6).contains(&at[1]), "{at:?}");
-    assert!((12.5..16.).contains(&at[2]), "{at:?}");
+    assert!((0.7..1.2).contains(&at[0]), "{at:?}");
+    assert!((1.8..2.8).contains(&at[1]), "{at:?}");
+    assert!((4. ..5.5).contains(&at[2]), "{at:?}");
     assert!(
-        (320. ..355.).contains(&top) && late < top - 8.,
+        (465. ..490.).contains(&top) && late < top - 1.,
         "{late} {top}"
     );
     let nauris = run(Paint::basic(Model::Nauris, 0));
@@ -348,14 +434,18 @@ fn speed_keeps_building_for_a_long_time() {
     assert!(nauris.0[0] < at[0] && nauris.2 < top);
     assert!(vipera.2 > top && vipera.2 > brawler.2);
     assert!(brawler.0[1] < at[1] && brawler.2 < top);
-    let mut tuned = RED;
-    tuned.tune = Tune {
+    let tuned_for_speed = Tune {
         engine: 6,
         handling: 3,
         drift: 3,
     };
+    let mut tuned = RED;
+    tuned.tune = tuned_for_speed;
     let tuned = run(tuned);
-    assert!(tuned.0[2] < at[2] - 1. && tuned.2 > top);
+    let mut quickest = Paint::basic(Model::Vipera, 0);
+    quickest.tune = tuned_for_speed;
+    assert!((500. ..520.).contains(&run(quickest).2));
+    assert!(tuned.0[2] < at[2] - 0.3 && tuned.2 > top);
 }
 
 /// Distance from 60 m/s to a stop.
@@ -448,7 +538,17 @@ fn braking_and_cornering_share_the_same_tires() {
         hold(&t, &mut c, &mut m, keys, 10);
         v - c.speed
     };
-    assert!(shed(BRAKE) > 1.1 * shed(BRAKE | RIGHT));
+    // Cornering scrubs off speed by itself, so compare what the brakes add.
+    assert!(shed(BRAKE) - shed(0) > 1.1 * (shed(BRAKE | RIGHT) - shed(RIGHT)));
+    // And the car runs wider while it brakes than it would at the same speed off the brakes.
+    let bend = |keys| {
+        let (t, mut c, mut m) = moving(RED, 60.);
+        hold(&t, &mut c, &mut m, RIGHT, 40);
+        let before = m.vy.atan2(m.vx);
+        hold(&t, &mut c, &mut m, keys, 6);
+        m.vy.atan2(m.vx) - before
+    };
+    assert!(bend(BRAKE | RIGHT) < 0.95 * bend(RIGHT));
 }
 
 #[test]

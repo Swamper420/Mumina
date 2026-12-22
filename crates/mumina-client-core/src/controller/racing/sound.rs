@@ -197,7 +197,7 @@ impl Mixer {
             };
             voice.target = [gain * (1. - pan).sqrt(), gain * (1. + pan).sqrt()];
             if s.ticks != self.ticks {
-                voice.load = ((c.speed - old.speed) / dt / 14.).clamp(0., 1.);
+                voice.load = ((c.speed - old.speed) / dt / 26.).clamp(0., 1.);
                 voice.doppler = 343. / (343. + radial);
                 voice.turn = ((c.heading - old.heading) / dt / 3.).clamp(-1., 1.);
             }
@@ -245,9 +245,9 @@ impl Mixer {
 }
 
 /// Around the top speed of a quick car, in m/s.
-const FLAT_OUT: f32 = 100.;
+const FLAT_OUT: f32 = 138.;
 /// Seven gears, each good for this much speed.
-const GEAR: f32 = 14.5;
+const GEAR: f32 = 19.5;
 
 fn gear(c: &Car) -> u8 {
     (c.speed / GEAR).min(6.) as u8
@@ -314,7 +314,7 @@ impl Voice {
             Model::Vipera => (1.32, true),
         };
         let gear = gear(c) as f32;
-        let hz = (31. + (c.speed - gear * GEAR) * 5.2 + gear * 12. + self.load * 12.)
+        let hz = (31. + (c.speed - gear * GEAR) * 3.9 + gear * 12. + self.load * 12.)
             * self.doppler
             * pitch;
         let roll = if c.airborne { 0. } else { pace.sqrt() };

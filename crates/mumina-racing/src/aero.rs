@@ -23,43 +23,47 @@ pub(super) struct Aero {
     pub rear: f32,
 }
 
+/// A wing hangs outside the wheelbase, so it works as a lever: this share of its downforce
+/// comes off the axle at the other end. One big wing alone lifts the far axle at speed.
+const LEVER: f32 = 0.55;
+
 /// (drag, downforce). More bite always costs more drag, and the last bit costs the most.
 fn spoiler(s: Spoiler) -> (f32, f32) {
     match s {
         Spoiler::None => (0., 0.),
-        Spoiler::Lip => (0.8e-5, 0.32e-3),
-        Spoiler::LowDrag => (1.6e-5, 0.60e-3),
-        Spoiler::Ducktail => (2.6e-5, 0.88e-3),
-        Spoiler::GtWing => (5.4e-5, 1.50e-3),
-        Spoiler::SwanNeck => (7.4e-5, 1.85e-3),
-        Spoiler::Biplane => (11.5e-5, 2.25e-3),
+        Spoiler::Lip => (0.8e-5, 0.45e-3),
+        Spoiler::LowDrag => (1.6e-5, 0.90e-3),
+        Spoiler::Ducktail => (2.6e-5, 1.30e-3),
+        Spoiler::GtWing => (5.4e-5, 2.40e-3),
+        Spoiler::SwanNeck => (7.4e-5, 3.05e-3),
+        Spoiler::Biplane => (11.5e-5, 3.90e-3),
     }
 }
 
 fn front_wing(w: FrontWing) -> (f32, f32) {
     match w {
         FrontWing::None => (0., 0.),
-        FrontWing::LowDrag => (0.9e-5, 0.42e-3),
-        FrontWing::Splitter => (1.9e-5, 0.72e-3),
-        FrontWing::Canards => (3.3e-5, 1.02e-3),
-        FrontWing::HighDownforce => (6.8e-5, 1.75e-3),
+        FrontWing::LowDrag => (0.9e-5, 0.60e-3),
+        FrontWing::Splitter => (1.9e-5, 1.15e-3),
+        FrontWing::Canards => (3.3e-5, 1.85e-3),
+        FrontWing::HighDownforce => (6.8e-5, 3.60e-3),
     }
 }
 
 pub(super) fn package(paint: &Paint) -> Aero {
     // Bodywork alone: drag, front and rear downforce.
     let (drag, front, rear) = match paint.model {
-        Model::Korolla => (42.5e-5, 0.36e-3, 0.44e-3),
-        Model::Nauris => (44.5e-5, 0.42e-3, 0.52e-3),
-        Model::Vipera => (40.5e-5, 0.44e-3, 0.53e-3),
-        Model::Brawler => (49.0e-5, 0.36e-3, 0.40e-3),
+        Model::Korolla => (42.5e-5, 0.40e-3, 0.44e-3),
+        Model::Nauris => (44.5e-5, 0.46e-3, 0.52e-3),
+        Model::Vipera => (40.5e-5, 0.50e-3, 0.56e-3),
+        Model::Brawler => (49.0e-5, 0.38e-3, 0.40e-3),
     };
-    let (rear_drag, rear_bite) = spoiler(paint.spoiler);
-    let (front_drag, front_bite) = front_wing(paint.front_wing);
+    let (rear_drag, tail) = spoiler(paint.spoiler);
+    let (front_drag, nose) = front_wing(paint.front_wing);
     Aero {
         drag: drag + rear_drag + front_drag,
-        front: front + front_bite,
-        rear: rear + rear_bite,
+        front: front + (1. + LEVER) * nose - LEVER * tail,
+        rear: rear + (1. + LEVER) * tail - LEVER * nose,
     }
 }
 
@@ -72,20 +76,25 @@ pub struct Stats {
     pub sprint: f32,
     /// Peak cornering at 180 km/h in clean air on fresh tires, in m/s².
     pub cornering: f32,
-    /// Share of downforce on the front axle, 0–1. Around 0.45 is neutral.
+    /// Share of the grip on the front axle at `FAST`, 0–1. Around 0.48 is neutral.
     pub balance: f32,
     /// How readily the tail comes round, 1 being an average car.
     pub drift: f32,
 }
 
+/// Speed at which the wings settle whether a car understeers or oversteers, in m/s.
+const FAST: f32 = 300. / 3.6;
+
 pub fn stats(paint: Paint) -> Stats {
     let paint = paint.normalized();
-    let a = package(&paint);
+    let (front, rear) = driving::grip_at(&paint, 50.);
+    let (nose, tail) = driving::grip_at(&paint, FAST);
     Stats {
         top_speed: driving::top_speed(&paint),
         sprint: driving::sprint(&paint, 100. / 3.6),
-        cornering: driving::cornering(&paint, 50.),
-        balance: a.front / (a.front + a.rear),
+        // The weaker axle sets the limit.
+        cornering: 2. * front.min(rear),
+        balance: nose / (nose + tail),
         drift: driving::spec(&paint).drift,
     }
 }
@@ -108,7 +117,7 @@ fn wake(follower: &Car, leader: &Car) -> (f32, f32) {
     let fade = |length: f32| (1. - ((gap - 6.) / (length - 6.)).max(0.)).max(0.);
     let a = package(&leader.paint);
     // Bodywork alone stirs up half as much air as the largest wings.
-    let wings = 0.5 + 0.5 * ((a.front + a.rear - 0.8e-3) / 4e-3).clamp(0., 1.);
+    let wings = 0.5 + 0.5 * ((a.front + a.rear - 0.8e-3) / 7.5e-3).clamp(0., 1.);
     (
         moving * within(2.4 + 0.035 * gap) * fade(TOW_LENGTH),
         moving * wings * within(3.2 + 0.10 * gap) * fade(DIRTY_LENGTH),

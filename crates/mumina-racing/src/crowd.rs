@@ -112,7 +112,9 @@ pub(crate) fn trample(
         // A glancing blow twists the chassis away from the side that hit.
         let (s, co) = c.heading.sin_cos();
         let side = (o.at.y as f32 - c.y) * co - (o.at.x as f32 - c.x) * s;
-        m.yaw -= side.signum() * (speed * 0.04).min(1.4);
+        let kick = -side.signum() * (speed * 0.04).min(1.4);
+        m.yaw += kick;
+        m.shake(kick);
         m.impact = m.impact.max(speed * 0.3);
         c.stained = STAIN_TICKS;
     }

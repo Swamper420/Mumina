@@ -1,6 +1,7 @@
 //! Fixed-step racing simulation. Offline practice and the server apply the same rules.
 mod aero;
 pub use aero::{Stats, stats};
+mod chassis;
 mod circuits;
 pub use circuits::*;
 mod collision;
@@ -26,11 +27,28 @@ struct Motion {
     vy: f32,
     vz: f32,
     yaw: f32,
+    /// Angle of the front wheels, positive to the right.
+    wheel: f32,
+    /// Load moved to the rear axle by acceleration.
+    squat: f32,
+    /// Sideways acceleration right now, and what the leaning body still remembers of it.
+    swing: f32,
+    roll: f32,
+    /// How badly a hit has shaken the tires off the road, 1 down to 0.
+    loose: f32,
     keys: u8,
     serviced: Option<Point>,
     lap_start: u32,
     safe: Option<(f32, f32, f32)>,
     impact: f32,
+}
+
+impl Motion {
+    /// A blow that turns the car by `kick` rad/s also knocks the tires loose, so the spin
+    /// lasts until they bite again. Nudges don't.
+    fn shake(&mut self, kick: f32) {
+        self.loose = self.loose.max(((kick.abs() - 0.6) / 2.4).clamp(0., 1.));
+    }
 }
 
 pub struct Race {

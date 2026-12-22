@@ -27,7 +27,7 @@ export component Gauge inherits Rectangle {
     }
 }
 
-/// Where the downforce sits between the axles. The middle is neutral.
+/// Where the grip sits between the axles at speed. The middle is neutral.
 export component BalanceBar inherits Rectangle {
     in property <float> front;
     in property <string> verdict;
@@ -44,9 +44,9 @@ export component BalanceBar inherits Rectangle {
         border-radius: 2px;
         Rectangle { x: (parent.width - self.width) / 2; width: 1px; height: 10px; background: Theme.text-secondary; }
         Rectangle {
-            x: clamp((root.front - 0.25) / 0.4, 0, 1) * (parent.width - self.width);
+            x: clamp((root.front - 0.16) / 0.6, 0, 1) * (parent.width - self.width);
             width: 8px; height: 8px; border-radius: 4px;
-            background: abs(root.front - 0.45) <= 0.04 ? Theme.text-success : Theme.text-warn;
+            background: abs(root.front - 0.46) <= 0.04 ? Theme.text-success : Theme.text-warn;
         }
     }
 }

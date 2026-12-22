@@ -207,11 +207,13 @@ fn share(value: f32, low: f32, high: f32) -> f32 {
     ((value - low) / (high - low) * 100.).clamp(0., 100.)
 }
 
-/// How the car behaves at speed for its front share of the downforce.
+/// How the car behaves at speed for the front axle's share of the grip there.
 fn balance(front: f32) -> &'static str {
     match front {
-        f if f < 0.41 => "understeers",
-        f if f > 0.49 => "oversteers",
+        f if f < 0.3 => "won't turn at speed",
+        f if f < 0.42 => "understeers",
+        f if f > 0.6 => "spins at speed",
+        f if f > 0.5 => "oversteers",
         _ => "neutral",
     }
 }
@@ -275,11 +277,11 @@ impl Game {
 
 pub(super) fn describe(s: &RaceState<'_>, paint: Paint) {
     let now = stats(paint);
-    s.set_stat_speed(share(now.top_speed, 70., 107.));
+    s.set_stat_speed(share(now.top_speed, 112., 142.));
     s.set_speed_text(format!("Top  {:.0} km/h", now.top_speed * 3.6).into());
-    s.set_stat_accel(share(now.sprint, 2.7, 1.8));
+    s.set_stat_accel(share(now.sprint, 1.3, 0.6));
     s.set_accel_text(format!("0–100  {:.1} s", now.sprint).into());
-    s.set_stat_grip(share(now.cornering, 28., 54.));
+    s.set_stat_grip(share(now.cornering, 60., 135.));
     s.set_grip_text(format!("Grip  {:.1} g", now.cornering / 9.81).into());
     s.set_stat_drift(share(now.drift, 0.4, 1.45));
     s.set_drift_text(format!("Drift  {:.0}%", now.drift * 100.).into());
@@ -329,5 +331,20 @@ mod tests {
         assert!(share(1.5, 4., 1.3) > share(3., 4., 1.3));
         assert_eq!((share(200., 75., 105.), share(0., 75., 105.)), (100., 0.));
         assert_eq!(balance(0.45), "neutral");
+        let verdict = |spoiler, front_wing| {
+            balance(
+                stats(Paint {
+                    spoiler,
+                    front_wing,
+                    ..stock()
+                })
+                .balance,
+            )
+        };
+        use {FrontWing as F, Spoiler as S};
+        assert_eq!(verdict(S::None, F::None), "neutral");
+        assert_eq!(verdict(S::Biplane, F::HighDownforce), "neutral");
+        assert_eq!(verdict(S::None, F::HighDownforce), "spins at speed");
+        assert_eq!(verdict(S::Biplane, F::None), "won't turn at speed");
     }
 }

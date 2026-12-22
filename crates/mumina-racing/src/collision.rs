@@ -153,7 +153,9 @@ fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) ->
         m.vx += f * impulse.0;
         m.vy += f * impulse.1;
         let limit = m.yaw.abs().max(MAX_SPIN);
-        m.yaw = (m.yaw + f * cross(r, impulse) * spin).clamp(-limit, limit);
+        let kick = f * cross(r, impulse) * spin;
+        m.yaw = (m.yaw + kick).clamp(-limit, limit);
+        m.shake(kick);
     };
     apply(a, arm, 1.);
     if let Some((m, r)) = b {
