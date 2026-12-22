@@ -432,7 +432,7 @@ export global EditHistoryState {
 }
 
 export global MenuState {
-    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 roaming chickens
+    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 a chicken on the ledge
     in-out property <int> kind;
     in-out property <length> x;
     in-out property <length> y;
@@ -450,12 +450,9 @@ export global MenuState {
     in property <bool> channel-default;
     in property <bool> can-move-up;
     in property <bool> can-move-down;
-    in-out property <float> roam-x;
-    in-out property <float> roam-y;
-    in-out property <int> roam-session: -1;
-    in-out property <string> roam-chicken-name;
-    in-out property <bool> roam-can-cluck;
-    in-out property <bool> roam-can-challenge;
+    in property <int> roam-session: -1;
+    in property <bool> roam-can-cluck;
+    in property <bool> roam-can-challenge;
     callback set-volume(float, bool);
 }
 

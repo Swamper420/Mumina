@@ -8,9 +8,12 @@ pub type MoveId = u8;
 /// Index into `mumina_chicken::HATS` (append-only catalog).
 pub type HatId = u8;
 
-/// Online seconds until the egg hatches, and per level after that.
+/// Chickens without a [`Career`] (older servers) hatch after this much online time and gain a
+/// level per `LEVEL_SECS`. With a career the egg takes `EGG_SECS` and levels come from XP.
 pub const HATCH_SECS: u64 = 3 * 3600;
 pub const LEVEL_SECS: u64 = 3 * 3600;
+/// Online seconds until the egg of a chicken with a [`Career`] hatches.
+pub const EGG_SECS: u64 = 10 * 60;
 pub const MAX_LEVEL: u8 = 100;
 pub const MAX_MOVES: usize = 4;
 pub const MAX_HATS: usize = 64;
@@ -131,14 +134,73 @@ pub struct Chicken {
     /// Egg shell style, an index into `mumina_chicken::EGG_STYLES` (0 = speckled cream).
     #[serde(default)]
     pub egg_style: u8,
+    /// Battle progress. `None` from servers without solo battles and XP (and in rows such a
+    /// server saved); the level then follows `online_secs` alone.
+    #[serde(default)]
+    pub career: Option<Career>,
 }
 
 impl Chicken {
     /// `None` while still an egg.
     #[must_use]
     pub fn level(&self) -> Option<u8> {
-        level_for(self.online_secs)
+        match &self.career {
+            Some(career) => (self.online_secs >= EGG_SECS).then(|| level_for_xp(career.xp)),
+            None => level_for(self.online_secs),
+        }
     }
+
+    /// Online seconds this chicken's egg takes to hatch.
+    #[must_use]
+    pub fn hatch_secs(&self) -> u64 {
+        if self.career.is_some() {
+            EGG_SECS
+        } else {
+            HATCH_SECS
+        }
+    }
+}
+
+/// Progress earned by battling (rules in `mumina_chicken::career`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Career {
+    /// Total experience; sets the level through [`level_for_xp`].
+    pub xp: u32,
+    /// Beaten league trainers, one bit per `mumina_chicken::TRAINERS` index.
+    pub badges: u32,
+    /// Battles won in a row (any opponent), and the best such run.
+    pub streak: u16,
+    pub best_streak: u16,
+    /// Record against wild chickens and trainers (`Chicken::wins`/`losses` count players only).
+    pub solo_wins: u32,
+    pub solo_losses: u32,
+    /// Finished solo battles; rolls the next set of wild chickens.
+    pub solo_battles: u32,
+    /// Unix day (UTC) whose first-win bonus was taken.
+    pub bonus_day: u32,
+}
+
+/// XP from `level` to the next one.
+#[must_use]
+pub const fn xp_to_next(level: u8) -> u32 {
+    40 + 8 * level as u32
+}
+
+/// Total XP at which `level` starts (level 1 starts at 0).
+#[must_use]
+pub const fn xp_at_level(level: u8) -> u32 {
+    let l = if level > MAX_LEVEL { MAX_LEVEL } else { level } as u32;
+    let below = l.saturating_sub(1);
+    40 * below + 4 * below * l
+}
+
+#[must_use]
+pub fn level_for_xp(xp: u32) -> u8 {
+    (1..=MAX_LEVEL)
+        .rev()
+        .find(|&l| xp_at_level(l) <= xp)
+        .unwrap_or(1)
 }
 
 /// `None` while still an egg.
@@ -241,6 +303,18 @@ pub enum CoopRequest {
     },
     /// Trigger a roaming yard action in the user's current channel.
     RoamAct(RoamAction),
+    /// Start a solo battle. Only for servers whose `Me` carries a [`Career`]: older ones close
+    /// the stream on requests they don't know.
+    Fight(Encounter),
+}
+
+/// A solo battle against a server-played chicken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Encounter {
+    /// Index into `mumina_chicken::wild_foes(me)`.
+    Wild { slot: u8 },
+    /// Index into `mumina_chicken::TRAINERS`.
+    League { trainer: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +441,41 @@ pub struct BattleView {
     pub fighters: [Fighter; 2],
     pub phase: BattlePhase,
     pub log: Vec<BattleEvent>,
+    #[serde(default)]
+    pub opponent: Opponent,
+    /// What this battle earned me, from the view that decides it onwards.
+    #[serde(default)]
+    pub reward: Option<BattleReward>,
+}
+
+/// Who controls the other side. Solo foes fight as side 1 with session id 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Opponent {
+    #[default]
+    Player,
+    Wild,
+    League {
+        trainer: u8,
+    },
+}
+
+/// My side's gains from a finished battle (`mumina_chicken::career::settle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BattleReward {
+    /// XP gained in total, bonuses included.
+    pub xp: u32,
+    /// The parts of `xp` from the day's first win and from the win streak.
+    pub daily_xp: u32,
+    pub streak_xp: u32,
+    /// Total XP before the battle (after = `xp_before + xp`).
+    pub xp_before: u32,
+    /// Win streak after the battle.
+    pub streak: u16,
+    /// A hat dropped by a solo foe.
+    pub hat: Option<HatId>,
+    /// League trainer beaten for the first time.
+    pub badge: Option<u8>,
 }
 
 /// Effectiveness in quarters: 0 immune, 1 = ¼, 2 = ½, 4 = neutral, 8 = 2×, 16 = 4×.
@@ -485,6 +594,62 @@ mod tests {
         assert_eq!(level_for(HATCH_SECS + LEVEL_SECS - 1), Some(1));
         assert_eq!(level_for(HATCH_SECS + LEVEL_SECS), Some(2));
         assert_eq!(level_for(u64::MAX), Some(MAX_LEVEL));
+    }
+
+    #[test]
+    fn careers_level_by_xp() {
+        assert_eq!((xp_at_level(1), xp_at_level(2)), (0, 48));
+        for l in 1..MAX_LEVEL {
+            assert_eq!(xp_at_level(l) + xp_to_next(l), xp_at_level(l + 1));
+            assert_eq!(level_for_xp(xp_at_level(l)), l);
+            assert_eq!(level_for_xp(xp_at_level(l + 1) - 1), l);
+        }
+        assert_eq!(level_for_xp(u32::MAX), MAX_LEVEL);
+        let mut c = Chicken {
+            online_secs: EGG_SECS - 1,
+            career: Some(Career {
+                xp: xp_at_level(7),
+                ..Career::default()
+            }),
+            ..Chicken::default()
+        };
+        assert_eq!(c.level(), None);
+        c.online_secs += 1;
+        assert_eq!(c.level(), Some(7));
+        c.career = None;
+        assert_eq!(c.level(), None, "older servers hatch by HATCH_SECS");
+    }
+
+    /// The wire shape from before careers, both ways.
+    #[test]
+    fn careers_are_optional_on_the_wire() {
+        #[derive(Serialize, Deserialize)]
+        struct OldChicken {
+            pubkey: PublicKeyBytes,
+            name: String,
+            online_secs: u64,
+            color: u32,
+            #[serde(with = "crate::cbor_bytes")]
+            pattern: Vec<u8>,
+            hat: Option<HatId>,
+            hats: Vec<HatId>,
+            moves: Vec<MoveId>,
+            learned_level: u8,
+            wins: u32,
+            losses: u32,
+            has_cluck: bool,
+        }
+        let new = Chicken {
+            name: "Nugget".into(),
+            career: Some(Career::default()),
+            ..Chicken::default()
+        };
+        let frame = encode_cbor_frame(&new).unwrap();
+        let old: OldChicken = decode_cbor_payload(&frame[4..]).unwrap();
+        assert_eq!(old.name, "Nugget");
+        let frame = encode_cbor_frame(&old).unwrap();
+        let back: Chicken = decode_cbor_payload(&frame[4..]).unwrap();
+        assert_eq!((back.name.as_str(), back.career), ("Nugget", None));
     }
 
     #[test]

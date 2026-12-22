@@ -1,182 +1,66 @@
-// Channel-synced roaming pet chickens overlay for the desktop main window.
-//
-// Deliberately has NO full-area TouchArea so clicks outside individual chickens pass straight
-// through to the sidebar, chat, composer, and screen-share controls underneath.
+// A few small chickens standing on the voice dock's top edge, in the empty space under the
+// channel list. Only the chickens themselves react to the pointer.
 
 import { Theme } from "theme.slint";
-import { CoopState, RoamChickenRow, RoamItemRow } from "coop_state.slint";
+import { TipArea } from "widgets.slint";
+import { Store } from "store.slint";
+import { CoopState } from "coop_state.slint";
 
-export { RoamChickenRow, RoamItemRow }
-
-// A dropping, feather or egg; `(x, y)` is the normalized resting centre, `(dx, dy)` the current
-// animation offset (falling, swaying), `w`/`h` the squashed size and `angle` a rotation in degrees.
-export struct RoamMessRow {
-    id: int,
-    x: float,
-    y: float,
-    dx: length,
-    dy: length,
-    w: length,
-    h: length,
-    angle: float,
-    opacity: float,
-    sprite: image,
-    egg: bool,
-}
-
-// A fly buzzing over an old dropping.
-export struct RoamFlyRow {
-    x: float,
-    y: float,
-    dx: length,
-    dy: length,
-    sprite: image,
-}
-
-export global RoamMessState {
-    in property <[RoamMessRow]> mess;
-    in property <[RoamFlyRow]> flies;
-    // Droppings, feathers and intact eggs that "Hose it all off" would wash away.
-    in property <int> cleanable;
-    callback pop-egg(int);
-    callback hose();
-}
-
-export component RoamLayer inherits Rectangle {
-    background: transparent;
-
-    // Droppings, feathers and eggs left behind by roaming chickens (swipe the cursor over them to
-    // scrub them away; eggs also pop on click).
-    for m in RoamMessState.mess: Rectangle {
-        x: m.x * root.width + m.dx - m.w / 2;
-        y: m.y * root.height + m.dy - m.h / 2;
-        width: m.w;
-        height: m.h;
-        background: transparent;
-        Image {
-            width: parent.width;
-            height: parent.height;
-            opacity: m.opacity;
-            image-rendering: pixelated;
-            transform-rotation: m.angle * 1deg;
-            source: m.sprite;
-        }
-        if m.egg: TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                RoamMessState.pop-egg(m.id);
-            }
-        }
+export component RoamLedge inherits Rectangle {
+    // Whether the channel list leaves enough room.
+    in property <bool> fits;
+    property <length> room: root.fits && Store.page == 0 && !Store.share-fullscreen ? root.width : 0px;
+    height: 44px;
+    visible: root.room > 0px;
+    init => {
+        CoopState.roam-room(root.room);
+    }
+    changed room => {
+        CoopState.roam-room(root.room);
     }
 
-    for f in RoamMessState.flies: Image {
-        x: f.x * root.width + f.dx - 5px;
-        y: f.y * root.height + f.dy - 5px;
-        width: 10px;
-        height: 10px;
-        image-rendering: pixelated;
-        source: f.sprite;
-    }
-
-    // Placed yard items (seeds, treat, water bowl, toy ball).
-    for item in CoopState.roam-items: Image {
-        x: item.x * root.width - 12px;
-        y: item.y * root.height - 12px;
-        width: 24px;
-        height: 24px;
-        image-rendering: pixelated;
-        source: item.sprite;
-    }
-
-    // Roaming chickens (feet anchored at `(c.x * width, c.y * height)`).
     for c in CoopState.roam-chickens: Rectangle {
-        x: c.x * root.width - 28px;
-        y: c.y * root.height - 54px;
-        width: 56px;
-        height: 60px;
-        background: transparent;
-
-        // Soft elliptical ground shadow beneath the feet.
-        Rectangle {
-            x: 13px;
-            y: 50px;
-            width: 30px;
-            height: 8px;
-            border-radius: 4px;
-            background: #00000044;
-        }
-
-        // Pixel-art chicken sprite shifted by animation bob.
+        x: c.x;
+        y: root.height - self.height;
+        width: 32px;
+        height: 32px;
         Image {
-            x: 0px;
             y: c.bob;
-            width: 56px;
-            height: 56px;
+            width: 32px;
+            height: 32px;
+            opacity: c.dozing ? 0.7 : 1;
             image-rendering: pixelated;
             source: c.sprite;
         }
-
-        // Floating emote bubble when reacting to cursor, food, toys, or sleep.
-        if c.emote != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: -18px + c.bob * 0.6;
-            width: max(20px, emote-text.preferred-width + 8px);
-            height: 17px;
-            border-radius: 8px;
-            background: #101722d8;
-            border-width: 1px;
-            border-color: #ffffff40;
-            emote-text := Text {
-                x: 4px;
-                y: 0px;
-                width: parent.width - 8px;
-                height: parent.height;
-                text: c.emote;
-                color: c.emote-color;
-                font-size: 10px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+        if c.eating: Rectangle {
+            x: c.facing-left ? -3px : parent.width - 5px;
+            y: parent.height - self.height;
+            width: 8px;
+            height: 4px;
+            for seed in [{ x: 0px, y: 2px }, { x: 3px, y: 0px }, { x: 3px, y: 2px }, { x: 6px, y: 2px }]: Rectangle {
+                x: seed.x;
+                y: seed.y;
+                width: 2px;
+                height: 2px;
+                background: #e2b248;
             }
         }
-
-        // Name pill shown only on hover.
-        if ta.has-hover: Rectangle {
+        if c.heart || c.dozing: Text {
             x: (parent.width - self.width) / 2;
-            y: c.emote != "" ? -36px : -19px;
-            width: tag-text.preferred-width + 10px;
-            height: 16px;
-            border-radius: 3px;
-            background: #0d1520e6;
-            border-width: 1px;
-            border-color: Theme.border-control;
-            tag-text := Text {
-                x: 5px;
-                y: 0px;
-                height: parent.height;
-                text: c.name + (c.owner != "" ? " · " + c.owner : "");
-                color: Theme.text;
-                font-size: 10px;
-                vertical-alignment: center;
-            }
+            y: -8px;
+            text: c.heart ? "♥" : "z";
+            color: c.heart ? #ff6e92 : Theme.text-muted;
+            font-size: Theme.font-size-small;
         }
-
-        ta := TouchArea {
-            x: 6px;
-            y: 6px;
-            width: 44px;
-            height: 48px;
+        TipArea {
+            tip: c.name + " · " + c.owner + "\nClick to pet · Right-click for more";
             mouse-cursor: pointer;
             clicked => {
                 CoopState.roam-pet(c.session-id);
             }
             pointer-event(e) => {
                 if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                    CoopState.roam-open-menu(
-                        c.session-id,
-                        self.absolute-position.x + self.mouse-x,
-                        self.absolute-position.y + self.mouse-y,
-                    );
+                    CoopState.roam-open-menu(c.session-id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
         }

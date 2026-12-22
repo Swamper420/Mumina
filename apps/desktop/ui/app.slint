@@ -3,7 +3,6 @@
 
 import { Theme } from "theme.slint";
 export { RaceWindow, RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RaceMarker } from "racing.slint";
-export { RoamMessState, RoamMessRow, RoamFlyRow } from "coop_roam.slint";
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
 import { Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
@@ -18,10 +17,10 @@ import { StatsPanel } from "stats.slint";
 import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
-import { CoopView, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove } from "coop.slint";
-import { RoamLayer, RoamChickenRow, RoamItemRow } from "coop_roam.slint";
+import { CoopView, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward } from "coop.slint";
+import { CoopBeat, RoamChickenRow } from "coop_state.slint";
 
-export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, RoamChickenRow, RoamItemRow, Tip, UiSound }
+export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward, CoopBeat, RoamChickenRow, Tip, UiSound }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -338,14 +337,6 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-        }
-
-        // Channel-synced roaming pet chickens over the main window (click-through outside sprites).
-        if !Theme.touch && Store.connected && Store.page == 0 && !Store.share-fullscreen && CoopState.roam-enabled: RoamLayer {
-            x: root.edge;
-            y: titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
-            width: root.width - 2 * root.edge;
-            height: root.height - self.y - root.edge;
         }
 
         // Music, Files, Draw & Guess or Chickens as a page: covers everything below the title bar on desktop,

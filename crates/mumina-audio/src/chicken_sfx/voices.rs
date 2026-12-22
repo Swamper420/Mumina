@@ -1,11 +1,11 @@
-//! Chicken voices and body sounds: clucks, crow, peeps, squawks, trills, flaps, roaming.
+//! Chicken voices and body sounds: clucks, crow, peeps, squawks, flaps, snores.
 
 use std::f32::consts::TAU;
 
 use super::Ctx;
 use super::dsp::{
-    Mode, Wave, bandpass, bell, burst, drive, fade, highpass, lowpass, mix, noise, osc, perc,
-    shape, thump,
+    Mode, Wave, bandpass, bell, burst, drive, fade, highpass, lowpass, mix, noise, osc, shape,
+    thump,
 };
 
 /// One vocal syllable: a buzzy glottal source gliding from `f0` to `f1`, shaped by two
@@ -44,24 +44,6 @@ fn formant_track(u: f32, f0: f32, f1: f32) -> f32 {
 
 pub(super) fn cluck(c: &mut Ctx) -> Vec<f32> {
     syllable(c, 0.13, 520.0, 380.0, 950.0, 2400.0)
-}
-
-pub(super) fn cluck_double(c: &mut Ctx) -> Vec<f32> {
-    let mut out = Vec::new();
-    let a = syllable(c, 0.09, 480.0, 400.0, 900.0, 2300.0);
-    let b = syllable(c, 0.12, 560.0, 380.0, 1000.0, 2500.0);
-    mix(&mut out, 0.0, &a, 0.9);
-    mix(&mut out, 0.16 * c.tempo, &b, 1.0);
-    out
-}
-
-pub(super) fn cluck_curious(c: &mut Ctx) -> Vec<f32> {
-    let mut out = Vec::new();
-    let a = syllable(c, 0.08, 450.0, 420.0, 850.0, 2200.0);
-    let b = syllable(c, 0.22, 420.0, 760.0, 1000.0, 2600.0);
-    mix(&mut out, 0.0, &a, 0.8);
-    mix(&mut out, 0.14 * c.tempo, &b, 1.0);
-    out
 }
 
 /// "Buk buk buk ba-GAWK!"
@@ -164,36 +146,6 @@ pub(super) fn squawk(c: &mut Ctx) -> Vec<f32> {
     s
 }
 
-/// A happy warbling trill.
-pub(super) fn trill(c: &mut Ctx) -> Vec<f32> {
-    let secs = 0.45 * c.tempo;
-    let f = 2100.0 * c.pitch;
-    let rate = c.rng.range(18.0, 24.0);
-    let mut t = osc(secs, Wave::Sine, |u| {
-        f * (1.0 + 0.15 * u) * (1.0 + 0.08 * (u * secs * rate * TAU).sin())
-    });
-    shape(&mut t, |u| {
-        bell(u) * (0.6 + 0.4 * (u * secs * rate * TAU).cos().abs())
-    });
-    t
-}
-
-/// A contented low purr (yes, hens purr).
-pub(super) fn purr(c: &mut Ctx) -> Vec<f32> {
-    let secs = 0.7 * c.tempo;
-    let f = 170.0 * c.pitch;
-    let mut p = osc(secs, Wave::Saw, |u| f * (1.0 - 0.1 * u));
-    let mut n = noise(secs, &mut c.rng);
-    lowpass(&mut n, 600.0);
-    mix(&mut p, 0.0, &n, 0.6);
-    bandpass(&mut p, 2.0, |_| 520.0);
-    let rate = c.rng.range(24.0, 30.0);
-    shape(&mut p, |u| {
-        bell(u) * (0.5 + 0.5 * (u * secs * rate * TAU).sin().max(0.0))
-    });
-    p
-}
-
 /// A few feathery whumps.
 pub(super) fn wing_flap(c: &mut Ctx) -> Vec<f32> {
     let mut out = Vec::new();
@@ -275,18 +227,4 @@ pub(super) fn hatch(c: &mut Ctx) -> Vec<f32> {
     let chirp = peep(c);
     mix(&mut out, at + 0.15, &chirp, 0.9);
     out
-}
-
-/// A cork-like "pop" of an egg being laid.
-pub(super) fn egg_pop(c: &mut Ctx) -> Vec<f32> {
-    let secs = 0.14 * c.tempo;
-    let f = 700.0 * c.pitch;
-    let mut p = osc(secs, Wave::Sine, |u| {
-        f * (1.0 + 1.2 * (-u * 8.0).exp()) * (1.0 - 0.4 * u)
-    });
-    perc(&mut p, 0.001, 0.035);
-    let click = burst(0.02, &mut c.rng, Mode::Band, 2200.0, 0.003);
-    mix(&mut p, 0.0, &click, 0.7);
-    fade(&mut p, 0.0, 0.01);
-    p
 }

@@ -1,6 +1,6 @@
 //! End-to-end pet chickens over a real loopback server: Hello/Me, the player list, customizing
 //! (and refusals), clucks, move offers, eggs refused from battles, a battle that ends in a hat
-//! claim, and a disconnect that forfeits.
+//! claim, a disconnect that forfeits, and a solo league battle played for XP and a badge.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -9,8 +9,9 @@ use std::time::Duration;
 use super::connect;
 use mumina_client_core::chicken::describe::describe;
 use mumina_client_core::chicken::{
-    BattleAction, BattleEvent, BattlePhase, BattleView, Chicken, CoopRequest, HATCH_SECS,
-    LEVEL_SECS, PATTERN_BYTES, RoamAction, RoamItemKind, encode_cluck,
+    BattleAction, BattleEvent, BattlePhase, BattleView, Career, Chicken, CoopRequest, Encounter,
+    HATCH_SECS, LEVEL_SECS, Opponent, PATTERN_BYTES, RoamAction, RoamItemKind, TRAINERS,
+    encode_cluck, xp_at_level,
 };
 use mumina_client_core::{ClientController, Coop, CoopView};
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint, hash_password};
@@ -461,14 +462,14 @@ async fn roaming_chickens_sync_in_same_channel_end_to_end() {
         v.roam
             .items
             .iter()
-            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000 && it.y == 7000)
+            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000)
     })
     .await;
     let vb = wait(&mut b, "seeds for Bo", |v| {
         v.roam
             .items
             .iter()
-            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000 && it.y == 7000)
+            .any(|it| it.kind == RoamItemKind::Seeds && it.x == 5000)
     })
     .await;
     assert_eq!(va.roam.items[0].kind, vb.roam.items[0].kind);
@@ -481,6 +482,134 @@ async fn roaming_chickens_sync_in_same_channel_end_to_end() {
         .expect("server task")
         .expect("server run");
     for tag in ["roam-server", "roam-ann", "roam-bo"] {
+        let _ = std::fs::remove_dir_all(temp_dir(tag));
+    }
+}
+
+#[tokio::test]
+async fn a_solo_league_battle_pays_xp_end_to_end() {
+    let password = "solo-secret";
+    let pw_hash = tokio::task::spawn_blocking(move || hash_password(password))
+        .await
+        .expect("hash task")
+        .expect("argon2 hash");
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let dir = temp_dir("solo-server");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.clone(), pw_hash);
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let (ann, ann_key) = controller("solo-ann", "Ann").await;
+    let (bo, _) = controller("solo-bo", "Bo").await;
+    // Far above the first trainer, and one XP short of level 61.
+    let seeded_xp = xp_at_level(61) - 1;
+    {
+        let store = ServerStore::open(
+            &cfg.data_dir,
+            cfg.max_upload_bytes,
+            cfg.max_media_storage_bytes,
+        )
+        .expect("store");
+        let mut hen = hatched(ann_key, "Hen", vec![], 60);
+        hen.career = Some(Career {
+            xp: seeded_xp,
+            ..Career::default()
+        });
+        store.save_chicken(&hen).await.expect("seed chicken");
+    }
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let port = server.local_addr().expect("addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+    connect(&ann, port, password, &fp).await;
+    connect(&bo, port, password, &fp).await;
+    let ann_sid = session_id(&ann).await;
+    let mut a = ann.open_coop().await.expect("ann coop");
+    let mut b = bo.open_coop().await.expect("bo coop");
+    let me = wait(&mut a, "Ann's chicken", |v| v.me.is_some())
+        .await
+        .me
+        .unwrap();
+    assert_eq!(me.level(), Some(60));
+
+    // The second trainer is locked; the first one fights.
+    let league = |trainer| CoopRequest::Fight(Encounter::League { trainer });
+    assert!(a.send(league(1)));
+    let view = wait(&mut a, "the locked trainer's refusal", |v| {
+        v.error.is_some()
+    })
+    .await;
+    assert!(view.battle.is_none());
+    assert!(a.send(league(0)));
+    let battle = wait(&mut a, "the league battle", |v| v.battle.is_some())
+        .await
+        .battle
+        .unwrap();
+    assert_eq!(
+        (battle.you, battle.opponent, battle.reward),
+        (0, Opponent::League { trainer: 0 }, None)
+    );
+    let foe = &battle.fighters[1];
+    assert_eq!(
+        (foe.session_id, foe.nickname.as_str()),
+        (0, TRAINERS[0].name)
+    );
+    wait(&mut b, "Ann busy in Bo's list", |v| {
+        v.players.len() == 1 && v.players[0].session_id == ann_sid && v.players[0].busy
+    })
+    .await;
+
+    // Each move resolves a turn without anyone else acting.
+    let over = |b: &BattleView| matches!(b.phase, BattlePhase::Over { .. });
+    let mut battle = battle;
+    while !over(&battle) {
+        let slot = battle.fighters[0].pp.iter().position(|&pp| pp > 0);
+        let slot = slot.unwrap_or(0) as u8;
+        assert!(a.send(CoopRequest::Act(BattleAction::Move(slot))));
+        let turn = battle.turn;
+        battle = wait(&mut a, "the turn to resolve", |v| {
+            v.battle.as_ref().is_some_and(|b| b.turn > turn || over(b))
+        })
+        .await
+        .battle
+        .unwrap();
+    }
+    assert_eq!(battle.phase, BattlePhase::Over { winner: Some(0) });
+    let reward = battle.reward.expect("a reward with the deciding view");
+    assert!(reward.xp > 0 && reward.daily_xp > 0);
+    assert_eq!((reward.xp_before, reward.badge), (seeded_xp, Some(0)));
+    let view = wait(&mut a, "the new XP", |v| {
+        v.me.as_ref()
+            .and_then(|m| m.career)
+            .is_some_and(|c| c.xp == seeded_xp + reward.xp)
+    })
+    .await;
+    assert!(
+        view.battle_log
+            .contains(&line(&battle, BattleEvent::Fainted { side: 1 }))
+    );
+    let me = view.me.unwrap();
+    let career = me.career.unwrap();
+    assert!(me.level() > Some(60));
+    assert_eq!((career.solo_wins, career.badges, me.wins), (1, 1, 0));
+    assert_eq!(me.hats, reward.hat.into_iter().collect::<Vec<_>>());
+    wait(&mut b, "Ann's level and badge at Bo", |v| {
+        v.players.len() == 1
+            && !v.players[0].busy
+            && v.players[0].chicken.level() == me.level()
+            && v.players[0].chicken.career.is_some_and(|c| c.badges == 1)
+    })
+    .await;
+    assert!(a.dismiss_battle());
+
+    ann.disconnect().await;
+    bo.disconnect().await;
+    shutdown_tx.send(true).expect("shutdown");
+    server_handle
+        .await
+        .expect("server task")
+        .expect("server run");
+    for tag in ["solo-server", "solo-ann", "solo-bo"] {
         let _ = std::fs::remove_dir_all(temp_dir(tag));
     }
 }

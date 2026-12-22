@@ -1,4 +1,4 @@
-//! Pet chickens (`StreamKind::Coop`): growth by online time, looks, clucks, hats and battles.
+//! Pet chickens (`StreamKind::Coop`): hatching, XP, looks, clucks, hats and battles.
 //!
 //! One [`Hub`] per server behind a Tokio mutex. Chickens loaded during a run are never evicted,
 //! so departed players stay consistent (forfeits, claims, reconnects). Store writes are awaited
@@ -8,7 +8,9 @@
 
 mod battles;
 mod neglect;
+mod results;
 mod roam;
+mod solo;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use mumina_chicken::RoamWorld;
 use mumina_chicken::breeds::{BREEDS, EGG_STYLES};
+use mumina_chicken::career::{credit_online, ensure_career};
 use mumina_chicken::hats::roll_hat;
 use mumina_chicken::learn::{hatch, learn};
 use mumina_chicken::rng::Rng;
@@ -261,12 +264,15 @@ impl Coop {
     }
 }
 
-/// Fields other players see (online time only matters through the level).
+/// Fields other players see. Online time and XP only matter through the level: both tick up
+/// every minute and must not cost a broadcast.
 fn same_look(a: &Chicken, b: &Chicken) -> bool {
+    let badges = |c: &Chicken| c.career.map_or(0, |c| c.badges);
     (a.name == b.name)
         && (a.color, a.hat, a.level(), a.has_cluck, a.wins, a.losses)
             == (b.color, b.hat, b.level(), b.has_cluck, b.wins, b.losses)
         && (a.breed, a.egg_style) == (b.breed, b.egg_style)
+        && badges(a) == badges(b)
         && a.pattern == b.pattern
 }
 
@@ -297,7 +303,9 @@ impl Hub {
                 return false;
             }
         };
-        if hatch(&mut chicken) || new {
+        // Rows from before careers keep their level; an old egg may hatch right away.
+        let migrated = ensure_career(&mut chicken);
+        if hatch(&mut chicken) || migrated || new {
             self.save(&chicken).await;
         }
         self.chickens.insert(pubkey, chicken);
@@ -449,7 +457,7 @@ impl Hub {
         }
     }
 
-    /// `Me` keeps the egg's progress live; `Players` follows only level changes.
+    /// `Me` keeps the egg's progress and XP live; `Players` follows only level changes.
     async fn add_time(&mut self, pubkey: PublicKeyBytes, secs: u64) {
         if secs == 0 {
             return;
@@ -457,7 +465,7 @@ impl Hub {
         let Some(mut chicken) = self.chickens.get(&pubkey).cloned() else {
             return;
         };
-        chicken.online_secs = chicken.online_secs.saturating_add(secs);
+        credit_online(&mut chicken, secs);
         hatch(&mut chicken);
         self.commit(chicken).await;
     }
@@ -465,11 +473,22 @@ impl Hub {
     async fn tick(&mut self, now: Instant) {
         self.expire_challenges(now);
         self.battle_deadlines(now).await;
-        if now.saturating_duration_since(self.last_credit) >= CREDIT_EVERY {
+        let minute = now.saturating_duration_since(self.last_credit) >= CREDIT_EVERY;
+        if minute || self.egg_due(now) {
             self.last_credit = now;
             self.credit(now).await;
         }
         self.touch_online(now).await;
+    }
+
+    /// Whether a connected owner's egg hatches now, so that it doesn't wait for the next credit.
+    fn egg_due(&self, now: Instant) -> bool {
+        self.online.iter().any(|(pubkey, online)| {
+            let secs = now.saturating_duration_since(online.since).as_secs();
+            self.chickens.get(pubkey).is_some_and(|c| {
+                c.level().is_none() && c.online_secs.saturating_add(secs) >= c.hatch_secs()
+            })
+        })
     }
 
     /// Add `hat` unless the hat box is full. True when it was added.
@@ -540,7 +559,6 @@ impl Hub {
         }
         let ch = self.channel_of(id);
         self.streams.remove(&id);
-        self.clear_roam_cursor(id, ch);
         self.depart(id, now).await;
         self.broadcast_players();
         self.sync_room(ch, true);
@@ -593,14 +611,13 @@ impl Hub {
                 self.set_roaming(id, enabled);
                 Ok(())
             }
-            CoopRequest::RoamCursor { pos } => {
-                self.roam_cursor(id, pos);
-                Ok(())
-            }
+            // Older clients still report their cursor; chickens no longer react to it.
+            CoopRequest::RoamCursor { .. } => Ok(()),
             CoopRequest::RoamAct(action) => {
                 self.roam_act(id, action, now);
                 Ok(())
             }
+            CoopRequest::Fight(encounter) => self.fight(id, pubkey, encounter, now),
         };
         if let Err(text) = reply {
             self.to_session(id, CoopEvent::Error(text.into()));

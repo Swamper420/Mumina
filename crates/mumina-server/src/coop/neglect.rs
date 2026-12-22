@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mumina_protocol::PublicKeyBytes;
-use mumina_protocol::coop::{Chicken, CoopEvent, NEGLECT_SECS, Obituary};
+use mumina_protocol::coop::{Career, Chicken, CoopEvent, NEGLECT_SECS, Obituary};
 use tracing::warn;
 
 use super::Hub;
@@ -34,6 +34,7 @@ pub(super) fn new_egg(pubkey: PublicKeyBytes) -> Chicken {
         pubkey,
         name: "Chick".into(),
         color: 0xF2_E8_D5,
+        career: Some(Career::default()),
         ..Chicken::default()
     }
 }

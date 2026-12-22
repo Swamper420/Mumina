@@ -2,16 +2,16 @@
 //! that renders (and caches) the procedural PCM off the caller's thread.
 //!
 //! These are game sounds, so they follow `ClientSettings::sound_cues` and stay silent while
-//! deafened, like other cues.
+//! deafened, like other cues. Coop events are only heard while the Chickens page is open; the
+//! rest of the app makes no chicken sound I didn't click for.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use mumina_chicken::{Element, move_info};
 use mumina_protocol::coop::{
-    BattleEvent, BattlePhase, BattleView, Chicken, CoopEvent, RoamEmote, RoamSnapshot, Status,
+    BattleEvent, BattlePhase, BattleReward, BattleView, Chicken, CoopEvent, Status, level_for_xp,
 };
 use tokio::sync::RwLock;
 
@@ -21,27 +21,19 @@ use super::view::CoopView;
 use crate::controller::cues::CueRouter;
 use crate::controller::{ClientController, ControllerState};
 
-/// At most this many sounds per battle update (a turn can log a dozen events).
-const MAX_TURN_SOUNDS: usize = 5;
 /// Gap between the starts of queued sounds, beyond which they overlap.
 const SOUND_SPACING: f32 = 0.38;
-/// Roaming chickens chatter at most this often.
-const AMBIENT_GAP: Duration = Duration::from_millis(2500);
+/// Loudness of the sound a click on a chicken makes outside the Chickens page.
+const CLICK_GAIN: f32 = 0.4;
 /// Renders per sound kept in the cache; playback cycles through them.
 const VARIANTS: u32 = 3;
 const SAMPLE_RATE: f32 = 48_000.0;
 
-/// Sounds for one server event.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Batch {
-    pub(super) sounds: Vec<ChickenSfx>,
-    /// Background chatter (roaming): throttled and cut to one sound.
-    pub(super) ambient: bool,
-}
-
 /// What `event` should sound like, given the view before it is applied.
-pub(super) fn sounds_for(old: &CoopView, event: &CoopEvent) -> Batch {
-    let sounds = match event {
+pub(super) fn sounds_for(old: &CoopView, event: &CoopEvent) -> Vec<ChickenSfx> {
+    match event {
+        // A level won in battle is announced by the result screen, after the last turn.
+        CoopEvent::Me(_) if old.battle.is_some() => Vec::new(),
         CoopEvent::Me(me) => old
             .me
             .as_ref()
@@ -56,20 +48,16 @@ pub(super) fn sounds_for(old: &CoopView, event: &CoopEvent) -> Batch {
                 Vec::new()
             }
         }
-        CoopEvent::Battle(view) => battle_sounds(old.battle.as_ref(), view),
+        // A fresh battle: the rooster calls it. Turns and results sound as the UI plays them.
+        CoopEvent::Battle(view)
+            if view.log.is_empty()
+                && old.battle.as_ref().map(|b| b.battle_id) != Some(view.battle_id) =>
+        {
+            vec![ChickenSfx::Crow]
+        }
         CoopEvent::HatFound { .. } => vec![ChickenSfx::HatFound],
         CoopEvent::Obituary(_) => vec![ChickenSfx::Dirge],
-        CoopEvent::Roam(roam) => {
-            return Batch {
-                sounds: roam_sounds(&old.roam, roam),
-                ambient: true,
-            };
-        }
         _ => Vec::new(),
-    };
-    Batch {
-        sounds,
-        ambient: false,
     }
 }
 
@@ -85,64 +73,14 @@ fn me_sounds(was: &Chicken, now: &Chicken) -> Vec<ChickenSfx> {
     }
 }
 
-fn battle_sounds(old: Option<&BattleView>, view: &BattleView) -> Vec<ChickenSfx> {
-    let same = old.filter(|b| b.battle_id == view.battle_id);
-    let mut sounds = Vec::new();
-    if same.is_none() && view.log.is_empty() {
-        // A fresh battle: the rooster calls it.
-        sounds.push(ChickenSfx::Crow);
-    }
-    sounds.extend(turn_sounds(view, &view.log));
-    sounds.truncate(MAX_TURN_SOUNDS);
-    let was_over = same.is_some_and(|b| matches!(b.phase, BattlePhase::Over { .. }));
-    if let BattlePhase::Over { winner } = view.phase
-        && !was_over
-    {
-        sounds.push(match winner {
-            Some(w) if w == view.you => ChickenSfx::Victory,
-            Some(_) => ChickenSfx::Defeat,
-            None => ChickenSfx::Squawk,
-        });
-    }
-    sounds
-}
-
-/// One turn's log: each move's type sound followed by its most notable outcome.
-pub(super) fn turn_sounds(view: &BattleView, log: &[BattleEvent]) -> Vec<ChickenSfx> {
-    let mut sounds = Vec::new();
-    let mut best: Option<(u8, ChickenSfx)> = None;
-    let flush = |sounds: &mut Vec<ChickenSfx>, best: &mut Option<(u8, ChickenSfx)>| {
-        if let Some((_, sfx)) = best.take() {
-            sounds.push(sfx);
-        }
-    };
-    for event in log {
-        match *event {
-            BattleEvent::Used { mv, .. } => {
-                flush(&mut sounds, &mut best);
-                sounds.push(element_sfx(move_info(mv).element));
-            }
-            BattleEvent::Fainted { .. } => {
-                flush(&mut sounds, &mut best);
-                sounds.push(ChickenSfx::Faint);
-            }
-            ref other => {
-                if let Some((prio, sfx)) = outcome(view, other)
-                    && best.is_none_or(|(p, _)| prio > p)
-                {
-                    best = Some((prio, sfx));
-                }
-            }
-        }
-    }
-    flush(&mut sounds, &mut best);
-    sounds
-}
-
-/// A non-move event's sound and how much it matters (higher wins within one move).
-fn outcome(view: &BattleView, event: &BattleEvent) -> Option<(u8, ChickenSfx)> {
+/// The sound of one battle event. The UI plays it with the event's step of the turn, so a turn
+/// is never heard before it is seen.
+#[must_use]
+pub fn battle_event_sfx(view: &BattleView, event: &BattleEvent) -> Option<ChickenSfx> {
     use ChickenSfx as S;
     Some(match *event {
+        BattleEvent::Used { mv, .. } => element_sfx(move_info(mv).element),
+        BattleEvent::Fainted { .. } => S::Faint,
         BattleEvent::Damage {
             side,
             amount,
@@ -151,47 +89,64 @@ fn outcome(view: &BattleView, event: &BattleEvent) -> Option<(u8, ChickenSfx)> {
         } => {
             let max_hp = view.fighters[usize::from(side.min(1))].max_hp.max(1);
             if critical {
-                (5, S::CriticalHit)
+                S::CriticalHit
             } else if effectiveness > 4 {
-                (4, S::SuperEffective)
+                S::SuperEffective
             } else if effectiveness < 4 {
-                (3, S::NotVeryEffective)
+                S::NotVeryEffective
             } else if u32::from(amount) * 100 >= u32::from(max_hp) * 35 {
-                (2, S::BigHit)
+                S::BigHit
             } else {
-                (2, S::Peck)
+                S::Peck
             }
         }
-        BattleEvent::Missed { .. } => (3, S::Miss),
-        BattleEvent::Protected { .. } => (3, S::Protect),
-        BattleEvent::Failed { .. } => (3, S::Fizzle),
-        BattleEvent::Healed { .. } => (2, S::Heal),
-        BattleEvent::Afflicted { status, .. } if status != Status::None => (2, S::StatusAfflicted),
-        BattleEvent::HatClaimed { side, .. } if side == view.you => (4, S::HatFound),
-        BattleEvent::HatClaimed { .. } => (4, S::Squawk),
-        BattleEvent::StatChange { delta, .. } if delta > 0 => (1, S::StatUp),
-        BattleEvent::StatChange { delta, .. } if delta < 0 => (1, S::StatDown),
-        BattleEvent::Recoil { .. } => (1, S::Peck),
-        BattleEvent::Hurt { .. } => (1, S::StatusAfflicted),
+        BattleEvent::Missed { .. } => S::Miss,
+        BattleEvent::Protected { .. } => S::Protect,
+        BattleEvent::Failed { .. } => S::Fizzle,
+        BattleEvent::Healed { .. } => S::Heal,
+        BattleEvent::Afflicted { status, .. } if status != Status::None => S::StatusAfflicted,
+        BattleEvent::HatClaimed { side, .. } if side == view.you => S::HatFound,
+        BattleEvent::HatClaimed { .. } => S::Squawk,
+        BattleEvent::StatChange { delta, .. } if delta > 0 => S::StatUp,
+        BattleEvent::StatChange { delta, .. } if delta < 0 => S::StatDown,
+        BattleEvent::Recoil { .. } => S::Peck,
+        BattleEvent::Hurt { .. } => S::StatusAfflicted,
         BattleEvent::CantMove {
             status: Status::Sleep,
             ..
-        } => (1, S::Snore),
-        BattleEvent::CantMove { .. } => (1, S::StatusAfflicted),
-        BattleEvent::Woke { .. } => (1, S::Peep),
-        BattleEvent::Flinched { .. } => (1, S::Squawk),
-        BattleEvent::Thawed { .. } => (1, S::TypeIce),
-        BattleEvent::OneHitKo { .. } => (5, S::CriticalHit),
-        BattleEvent::Charging { .. } => (2, S::WingFlap),
-        BattleEvent::Cured { .. } => (2, S::Heal),
-        BattleEvent::ElementRolled { element, .. } => (
-            1,
-            mumina_chicken::ELEMENTS
-                .get(usize::from(element))
-                .map_or(S::TypeNormal, |e| element_sfx(*e)),
-        ),
+        } => S::Snore,
+        BattleEvent::CantMove { .. } => S::StatusAfflicted,
+        BattleEvent::Woke { .. } => S::Peep,
+        BattleEvent::Flinched { .. } => S::Squawk,
+        BattleEvent::Thawed { .. } => S::TypeIce,
+        BattleEvent::OneHitKo { .. } => S::CriticalHit,
+        BattleEvent::Charging { .. } => S::WingFlap,
+        BattleEvent::Cured { .. } => S::Heal,
+        BattleEvent::ElementRolled { element, .. } => mumina_chicken::ELEMENTS
+            .get(usize::from(element))
+            .map_or(S::TypeNormal, |e| element_sfx(*e)),
         _ => return None,
     })
+}
+
+/// The sounds of a finished battle's result screen (none while it still runs).
+#[must_use]
+pub fn battle_result_sfx(view: &BattleView) -> Vec<ChickenSfx> {
+    let BattlePhase::Over { winner } = view.phase else {
+        return Vec::new();
+    };
+    let mut sounds = vec![match winner {
+        Some(w) if w == view.you => ChickenSfx::Victory,
+        Some(_) => ChickenSfx::Defeat,
+        None => ChickenSfx::Squawk,
+    }];
+    let levelled = |r: BattleReward| {
+        level_for_xp(r.xp_before.saturating_add(r.xp)) > level_for_xp(r.xp_before)
+    };
+    if view.reward.is_some_and(levelled) {
+        sounds.push(ChickenSfx::LevelUp);
+    }
+    sounds
 }
 
 /// The signature sound of a battle type.
@@ -220,37 +175,10 @@ pub fn element_sfx(element: Element) -> ChickenSfx {
     }
 }
 
-/// Roaming chickens react audibly when their emote changes.
-fn roam_sounds(old: &RoamSnapshot, new: &RoamSnapshot) -> Vec<ChickenSfx> {
-    new.chickens
-        .iter()
-        .filter_map(|c| {
-            let before = old
-                .chickens
-                .iter()
-                .find(|o| o.session_id == c.session_id)
-                .map(|o| o.emote);
-            if before == Some(c.emote) {
-                return None;
-            }
-            Some(match c.emote {
-                RoamEmote::Heart => ChickenSfx::Purr,
-                RoamEmote::Music => ChickenSfx::Trill,
-                RoamEmote::Crumb => ChickenSfx::Nibble,
-                RoamEmote::Exclaim => ChickenSfx::Cluck,
-                RoamEmote::Question => ChickenSfx::CluckCurious,
-                RoamEmote::Zzz => ChickenSfx::Snore,
-                RoamEmote::None => return None,
-            })
-        })
-        .collect()
-}
-
-/// Plays coop batches for one stream; remembers when roaming chatter last played.
+/// Plays one stream's event sounds.
 pub(super) struct CoopSfx {
     router: Arc<CueRouter>,
     state: Arc<RwLock<ControllerState>>,
-    last_ambient: Mutex<Option<Instant>>,
 }
 
 impl CoopSfx {
@@ -258,40 +186,33 @@ impl CoopSfx {
         Self {
             router: Arc::clone(&controller.cue_router),
             state: Arc::clone(&controller.state),
-            last_ambient: Mutex::new(None),
         }
     }
 
-    pub(super) fn play(&self, batch: Batch) {
-        let mut sounds = batch.sounds;
-        if sounds.is_empty() || !self.router.sfx_enabled() {
-            return;
+    pub(super) fn play(&self, sounds: Vec<ChickenSfx>) {
+        if !sounds.is_empty() && self.router.coop_events_enabled() {
+            play_sounds(&self.router, &self.state, sounds, 1.0);
         }
-        if batch.ambient {
-            let mut last = self
-                .last_ambient
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let now = Instant::now();
-            if last.is_some_and(|t| now.duration_since(t) < AMBIENT_GAP) {
-                return;
-            }
-            *last = Some(now);
-            sounds.truncate(1);
-        }
-        play_sounds(&self.router, &self.state, sounds);
     }
 }
 
 impl ClientController {
-    /// Play a chicken sound effect (e.g. a dropping's `Plop` from the roaming overlay).
+    /// Softly play a chicken sound as the answer to my own click (petting, tossing seeds).
     ///
     /// Never blocks: rendering runs on a short-lived thread. Respects
     /// `ClientSettings::sound_cues`, stays silent while deafened and while the window is
     /// unfocused (see [`Self::set_window_focused`]).
     pub fn play_chicken_sfx(&self, sfx: ChickenSfx) {
         if self.cue_router.sfx_enabled() {
-            play_sounds(&self.cue_router, &self.state, vec![sfx]);
+            play_sounds(&self.cue_router, &self.state, vec![sfx], CLICK_GAIN);
+        }
+    }
+
+    /// Play battle sounds one after another ([`battle_event_sfx`], [`battle_result_sfx`]), only
+    /// while the Chickens page is open.
+    pub fn play_battle_sfx(&self, sounds: Vec<ChickenSfx>) {
+        if !sounds.is_empty() && self.cue_router.coop_events_enabled() {
+            play_sounds(&self.cue_router, &self.state, sounds, 1.0);
         }
     }
 
@@ -300,6 +221,12 @@ impl ClientController {
     pub fn set_window_focused(&self, focused: bool) {
         self.cue_router.set_window_focused(focused);
     }
+
+    /// Tell the client whether the Chickens page is open. Coop events (battles, hatching,
+    /// level-ups, challenges...) are only heard while it is; the default is closed.
+    pub fn set_coop_page_open(&self, open: bool) {
+        self.cue_router.set_coop_page_open(open);
+    }
 }
 
 /// Render `sounds` one after another (staggered) into one buffer and play it.
@@ -307,6 +234,7 @@ fn play_sounds(
     router: &Arc<CueRouter>,
     state: &Arc<RwLock<ControllerState>>,
     sounds: Vec<ChickenSfx>,
+    gain: f32,
 ) {
     let router = Arc::clone(router);
     let state = Arc::clone(state);
@@ -316,7 +244,10 @@ fn play_sounds(
             if state.blocking_read().self_deafened {
                 return;
             }
-            let pcm = sequence(&sounds);
+            let mut pcm = sequence(&sounds);
+            for x in &mut pcm {
+                *x *= gain;
+            }
             if !pcm.is_empty() {
                 router.play_sfx_pcm(pcm.into());
             }

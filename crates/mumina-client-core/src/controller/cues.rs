@@ -16,6 +16,8 @@ pub(crate) struct CueRouter {
     enabled: AtomicBool,
     /// Whether the app window has focus (set by the UI); game sound effects stay quiet without it.
     window_focused: AtomicBool,
+    /// Whether the Chickens page is open (set by the UI); coop events are only heard there.
+    coop_page_open: AtomicBool,
     classic: AtomicBool,
     output_volume_pct: AtomicU16,
     output_device_id: RwLock<Option<String>>,
@@ -28,6 +30,7 @@ impl CueRouter {
         Self {
             enabled: AtomicBool::new(settings.sound_cues),
             window_focused: AtomicBool::new(true),
+            coop_page_open: AtomicBool::new(false),
             classic: AtomicBool::new(settings.classic_sounds),
             output_volume_pct: AtomicU16::new(settings.output_volume_pct),
             output_device_id: RwLock::new(settings.output_device_id.clone()),
@@ -104,6 +107,17 @@ impl CueRouter {
         self.window_focused.store(focused, Ordering::Relaxed);
     }
 
+    /// Whether coop events (battles, hatching, challenges...) should be heard: like
+    /// [`Self::sfx_enabled`], and only while the Chickens page is open.
+    pub(crate) fn coop_events_enabled(&self) -> bool {
+        self.sfx_enabled() && self.coop_page_open.load(Ordering::Relaxed)
+    }
+
+    /// The UI reports whether the Chickens page is open.
+    pub(crate) fn set_coop_page_open(&self, open: bool) {
+        self.coop_page_open.store(open, Ordering::Relaxed);
+    }
+
     /// Play synthesised game sound effects (48 kHz mono PCM) without blocking.
     /// Unlike [`Self::play_pcm`], this respects `ClientSettings::sound_cues` and window focus;
     /// callers check
@@ -136,6 +150,20 @@ mod tests {
         assert!(!router.sfx_enabled(), "silent in the background");
         router.set_window_focused(true);
         assert!(router.sfx_enabled());
+    }
+
+    #[test]
+    fn coop_events_are_only_heard_on_the_open_chickens_page() {
+        let router = CueRouter::new(&ClientSettings::default());
+        assert!(!router.coop_events_enabled(), "silent by default");
+        router.set_coop_page_open(true);
+        assert!(router.coop_events_enabled());
+        router.set_window_focused(false);
+        assert!(!router.coop_events_enabled(), "silent in the background");
+        router.set_window_focused(true);
+        router.set_coop_page_open(false);
+        assert!(!router.coop_events_enabled(), "silent once the page closes");
+        assert!(router.sfx_enabled(), "my own clicks still sound");
     }
 
     #[test]

@@ -345,3 +345,20 @@ fn classic_art_is_unchanged() {
         classic_digest()
     );
 }
+
+#[test]
+fn lone_hats_fit_the_canvas() {
+    for id in 0..crate::hats::HATS.len() as u8 {
+        let rgba = render_hat(id);
+        let solid = |x: usize, y: usize| rgba[(y * SPRITE_SIDE + x) * 4 + 3] != 0;
+        let count = (0..SPRITE_SIDE * SPRITE_SIDE)
+            .filter(|i| solid(i % SPRITE_SIDE, i / SPRITE_SIDE))
+            .count();
+        assert!(count > 40, "hat {id}: {count} pixels");
+        for i in 0..SPRITE_SIDE {
+            let edge = solid(i, 0) || solid(0, i) || solid(i, 63) || solid(63, i);
+            assert!(!edge, "hat {id} is cut off");
+        }
+    }
+    assert!(render_hat(255).iter().all(|&b| b == 0));
+}

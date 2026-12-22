@@ -19,7 +19,7 @@ turn-based fights inspired by classic handheld monster games.
   the stream simply leaves the feature unavailable, so `PROTOCOL_VERSION` stays 7.
 - **Server-owned progression.** The server credits each identity's connected time (bots
   excluded). The egg hatches after 3 hours, then the chicken gains one level every 3 hours, up to
-  100. Levels are derived from `online_secs` and never stored separately. At each new level the
+  100 (superseded, see the update below). At each new level the
   owner picks one of two offered moves, replacing one when four are known, or skips.
   Offers are deterministic per identity and level.
 - **Persistence.** `chickens` stores the public key, online time and battle record as plain
@@ -37,6 +37,28 @@ turn-based fights inspired by classic handheld monster games.
   also handles stat stages, accuracy and evasion, burn, poison, paralysis, sleep and freeze,
   flinching, protect, drain, recoil, multi-hit moves, PP and Struggle. Forfeiting or
   disconnecting loses. The winner claims one of the loser's hats (60 s, random on timeout).
+
+## Update: battles are the core (after v8.3)
+
+Levelling by online time made the pet something to wait for rather than play, and the chickens
+roaming the main window were noisy and left droppings. This replaces the progression above:
+
+- **XP from battles.** `Chicken.career: Option<Career>` holds XP, streaks, badges and the solo
+  record inside the encrypted profile. Level `l` needs `40 + 8l` XP to the next. The egg hatches
+  after 10 minutes, and connected time gives only 20 XP an hour. Old rows are given a career that
+  keeps their level. The rewards live in `mumina-chicken::career`, not in the server.
+- **Solo battles.** `CoopRequest::Fight` starts a fight with one of three wild chickens or a
+  league trainer, played by the server. A foe is a pure function of the player's chicken, so the
+  request is only an index and the client can preview it. `balance_tests.rs` plays simulated
+  battles to keep the difficulty in bounds.
+- **No win trading.** XP is capped for far stronger foes, forfeits pay half and quick ones
+  nothing, and quitting pays the quitter nothing.
+- **Compatible.** All new fields are optional and `PROTOCOL_VERSION` is unchanged. A client never
+  sends `Fight` to a server that reports no career, because an older server would close the
+  stream.
+- **Calm main window.** Droppings, chasing and unprompted emotes and sounds are gone. Up to five
+  chickens rest on a ledge under the channel list, and only my own click makes one cluck. All other
+  chicken sounds need the Chickens page to be open.
 
 ## Consequences
 

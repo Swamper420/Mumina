@@ -1,18 +1,18 @@
-// Pet chickens page: my chicken, its style and the yard of other players' chickens, with the
-// battle overlay on top. Sprites, hat icons and the pattern canvas are rendered in Rust
+// Pet chickens page: battles (wild chickens, the league, other players), my chicken and its
+// style, with the battle overlay on top. Sprites, hat icons and the pattern canvas are rendered in Rust
 // (`mumina-chicken`); these files only lay out panels and forward input.
 
 import { Theme } from "theme.slint";
-import { EmptyState, FlatIconButton, PageHeader, SegmentedButtons, ToolBar, Tag } from "widgets.slint";
-import { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove } from "coop_state.slint";
+import { EmptyState, FlatIconButton, PageHeader, SegmentedButtons, ToolBar } from "widgets.slint";
+import { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward } from "coop_state.slint";
 import { ChickenTab } from "coop_chicken.slint";
 import { StyleTab } from "coop_style.slint";
-import { YardTab } from "coop_yard.slint";
+import { ArenaTab } from "coop_arena.slint";
 import { BattleOverlay } from "coop_battle.slint";
-import { Sprite } from "coop_parts.slint";
+import { ActionStrip, Sprite } from "coop_parts.slint";
 import { NeglectHint, ObituaryDialog } from "coop_obituary.slint";
 
-export { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove }
+export { CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward }
 
 /// One-line notice under the page: hat drops (with the hat) and errors.
 component Toast inherits Rectangle {
@@ -85,9 +85,9 @@ export component CoopView inherits Rectangle {
                         alignment: center;
                         SegmentedButtons {
                             options: [
+                                CoopState.challenge-count > 0 ? "Battle (" + CoopState.challenge-count + ")" : "Battle",
                                 CoopState.offer-open ? "My Chicken •" : "My Chicken",
                                 "Style",
-                                CoopState.challenge-count > 0 ? "Yard (" + CoopState.challenge-count + ")" : "Yard",
                             ];
                             current-index <=> CoopState.tab;
                         }
@@ -95,23 +95,29 @@ export component CoopView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                     }
-                    if CoopState.challenge-count > 0 && CoopState.tab != 2: Tag {
-                        text: CoopState.challenge-count == 1 ? "1 CHALLENGE" : CoopState.challenge-count + " CHALLENGES";
-                        tone: Theme.text-warn;
-                        clickable: true;
-                        tip: "Open the yard to answer";
-                        clicked => {
-                            CoopState.tab = 2;
-                        }
+                }
+                if CoopState.challenge-count > 0 && CoopState.tab != 0: ActionStrip {
+                    text: CoopState.challenge-count == 1 ? CoopState.challenges[0].nickname + " challenges you to a battle!" : CoopState.challenge-count + " players challenge you to a battle!";
+                    action: "Answer";
+                    tone: Theme.text-warn;
+                    clicked => {
+                        CoopState.tab = 0;
+                    }
+                }
+                if CoopState.offer-open && CoopState.tab != 1: ActionStrip {
+                    text: CoopState.offer-title;
+                    action: "Choose a move";
+                    clicked => {
+                        CoopState.tab = 1;
                     }
                 }
                 Rectangle {
                     vertical-stretch: 1;
-                    if CoopState.tab == 0: ChickenTab { }
-                    if CoopState.tab == 1: StyleTab { }
-                    if CoopState.tab == 2: YardTab { }
+                    if CoopState.tab == 0: ArenaTab { }
+                    if CoopState.tab == 1: ChickenTab { }
+                    if CoopState.tab == 2: StyleTab { }
                 }
-                if CoopState.tab == 0: NeglectHint { }
+                if CoopState.tab == 1: NeglectHint { }
             }
             if CoopState.ready && CoopState.battle-phase >= 0: BattleOverlay { }
             if CoopState.ready && CoopState.obituary-open: ObituaryDialog { }

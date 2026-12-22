@@ -1,10 +1,12 @@
-use super::{ChickenSfx as S, element_sfx, sequence, sounds_for};
+use super::{
+    ChickenSfx as S, battle_event_sfx, battle_result_sfx, element_sfx, sequence, sounds_for,
+};
 use crate::controller::coop::view::CoopView;
 use mumina_chicken::{ELEMENTS, move_info};
 use mumina_protocol::coop::{
-    BattleEvent, BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, Fighter,
-    HATCH_SECS, LEVEL_SECS, MoveId, Obituary, RoamChicken, RoamEmote, RoamPose, RoamSnapshot, Stat,
-    Status,
+    BattleEvent, BattlePhase, BattleReward, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer,
+    Fighter, HATCH_SECS, LEVEL_SECS, MoveId, Obituary, Opponent, RoamChicken, RoamEmote, RoamPose,
+    RoamSnapshot, Stat, Status, xp_to_next,
 };
 
 /// Move 0 (Peck, Flying) and move 1 (Growl, Normal status move).
@@ -42,6 +44,8 @@ fn battle_view(battle_id: u32, phase: BattlePhase, log: Vec<BattleEvent>) -> Bat
         fighters: [fighter(1), fighter(2)],
         phase,
         log,
+        opponent: Opponent::Player,
+        reward: None,
     }
 }
 
@@ -58,7 +62,7 @@ fn in_battle(battle_id: u32) -> CoopView {
 }
 
 fn battle_sounds(old: &CoopView, view: BattleView) -> Vec<S> {
-    sounds_for(old, &CoopEvent::Battle(Box::new(view))).sounds
+    sounds_for(old, &CoopEvent::Battle(Box::new(view)))
 }
 
 fn damage(side: u8, amount: u16, effectiveness: u8, critical: bool) -> BattleEvent {
@@ -71,92 +75,72 @@ fn damage(side: u8, amount: u16, effectiveness: u8, critical: bool) -> BattleEve
 }
 
 #[test]
-fn a_turn_plays_each_moves_type_then_its_most_notable_outcome() {
+fn battle_events_have_their_own_sounds() {
     assert_eq!(move_info(PECK).element, mumina_chicken::Element::Flying);
-    let log = vec![
-        BattleEvent::Used { side: 0, mv: PECK },
-        damage(1, 10, 4, true),
-        BattleEvent::StatChange {
-            side: 1,
-            stat: Stat::Attack,
-            delta: -1,
-        },
-        BattleEvent::Used { side: 1, mv: GROWL },
-        BattleEvent::StatChange {
-            side: 0,
-            stat: Stat::Attack,
-            delta: -1,
-        },
-    ];
-    let sounds = battle_sounds(&in_battle(7), battle_view(7, CHOOSE, log));
-    assert_eq!(
-        sounds,
-        vec![S::TypeFlying, S::CriticalHit, S::TypeNormal, S::StatDown]
-    );
-}
-
-#[test]
-fn damage_sounds_follow_effectiveness_and_size() {
+    let stat = |delta| BattleEvent::StatChange {
+        side: 1,
+        stat: Stat::Attack,
+        delta,
+    };
     let cases = [
-        (damage(1, 10, 8, false), S::SuperEffective),
-        (damage(1, 10, 2, false), S::NotVeryEffective),
-        (damage(1, 50, 4, false), S::BigHit),
-        (damage(1, 5, 4, false), S::Peck),
-        (BattleEvent::Missed { side: 0 }, S::Miss),
-        (BattleEvent::Protected { side: 1 }, S::Protect),
-        (BattleEvent::Healed { side: 0, amount: 9 }, S::Heal),
+        (BattleEvent::Used { side: 0, mv: PECK }, Some(S::TypeFlying)),
+        (
+            BattleEvent::Used { side: 1, mv: GROWL },
+            Some(S::TypeNormal),
+        ),
+        (damage(1, 10, 4, true), Some(S::CriticalHit)),
+        (damage(1, 10, 8, false), Some(S::SuperEffective)),
+        (damage(1, 10, 2, false), Some(S::NotVeryEffective)),
+        (damage(1, 50, 4, false), Some(S::BigHit)),
+        (damage(1, 5, 4, false), Some(S::Peck)),
+        (BattleEvent::Missed { side: 0 }, Some(S::Miss)),
+        (BattleEvent::Protected { side: 1 }, Some(S::Protect)),
+        (BattleEvent::Healed { side: 0, amount: 9 }, Some(S::Heal)),
+        (stat(1), Some(S::StatUp)),
+        (stat(-1), Some(S::StatDown)),
+        (stat(0), None),
+        (BattleEvent::Fainted { side: 1 }, Some(S::Faint)),
     ];
+    let view = battle_view(1, CHOOSE, Vec::new());
     for (event, want) in cases {
-        let log = vec![BattleEvent::Used { side: 0, mv: PECK }, event];
-        let sounds = battle_sounds(&in_battle(1), battle_view(1, CHOOSE, log));
-        assert_eq!(sounds, vec![S::TypeFlying, want], "{event:?}");
+        assert_eq!(battle_event_sfx(&view, &event), want, "{event:?}");
     }
 }
 
 #[test]
-fn battles_open_with_a_crow_and_end_with_the_result() {
-    let fresh = battle_sounds(&CoopView::default(), battle_view(3, CHOOSE, Vec::new()));
-    assert_eq!(fresh, vec![S::Crow]);
-
+fn battles_open_with_a_crow_and_never_spoil_the_turn() {
+    let crow = battle_sounds(&CoopView::default(), battle_view(3, CHOOSE, Vec::new()));
+    assert_eq!(crow, vec![S::Crow]);
+    // The deciding view arrives before the UI has played its turn.
     let ko = vec![
         BattleEvent::Used { side: 0, mv: PECK },
-        damage(1, 100, 4, false),
         BattleEvent::Fainted { side: 1 },
     ];
-    let won = battle_view(3, BattlePhase::Over { winner: Some(0) }, ko.clone());
-    assert_eq!(
-        battle_sounds(&in_battle(3), won.clone()),
-        vec![S::TypeFlying, S::BigHit, S::Faint, S::Victory]
-    );
-    // The result plays once: a repeated `Over` view of the same battle stays quiet.
-    let over = CoopView {
-        battle: Some(battle_view(
-            3,
-            BattlePhase::Over { winner: Some(0) },
-            Vec::new(),
-        )),
-        ..CoopView::default()
+    let won = battle_view(3, BattlePhase::Over { winner: Some(0) }, ko);
+    assert!(battle_sounds(&in_battle(3), won).is_empty());
+    // So does the level it won me.
+    let old = CoopView {
+        me: Some(chicken(1, HATCH_SECS)),
+        ..in_battle(3)
     };
-    assert_eq!(
-        battle_sounds(
-            &over,
-            battle_view(3, BattlePhase::Over { winner: Some(0) }, Vec::new())
-        ),
-        Vec::<S>::new()
-    );
-    let lost = battle_view(3, BattlePhase::Over { winner: Some(1) }, Vec::new());
-    assert_eq!(battle_sounds(&in_battle(3), lost), vec![S::Defeat]);
+    let me = CoopEvent::Me(chicken(1, HATCH_SECS + LEVEL_SECS));
+    assert!(sounds_for(&old, &me).is_empty());
 }
 
 #[test]
-fn long_turns_are_capped() {
-    let mut log = Vec::new();
-    for _ in 0..6 {
-        log.push(BattleEvent::Used { side: 0, mv: PECK });
-        log.push(damage(1, 1, 4, false));
-    }
-    let sounds = battle_sounds(&in_battle(2), battle_view(2, CHOOSE, log));
-    assert_eq!(sounds.len(), super::MAX_TURN_SOUNDS);
+fn results_sound_by_outcome_and_level_up() {
+    let over = |winner| battle_view(3, BattlePhase::Over { winner }, Vec::new());
+    assert!(battle_result_sfx(&battle_view(3, CHOOSE, Vec::new())).is_empty());
+    assert_eq!(battle_result_sfx(&over(Some(1))), vec![S::Defeat]);
+    assert_eq!(battle_result_sfx(&over(None)), vec![S::Squawk]);
+    let mut won = over(Some(0));
+    won.reward = Some(BattleReward {
+        xp: xp_to_next(1) - 1,
+        ..BattleReward::default()
+    });
+    assert_eq!(battle_result_sfx(&won), vec![S::Victory]);
+    won.reward = won.reward.map(|r| BattleReward { xp: r.xp + 1, ..r });
+    assert_eq!(battle_result_sfx(&won), vec![S::Victory, S::LevelUp]);
 }
 
 #[test]
@@ -166,22 +150,18 @@ fn my_chicken_hatching_and_levelling_up_are_heard() {
         ..CoopView::default()
     };
     let hatched = CoopEvent::Me(chicken(1, HATCH_SECS));
-    assert_eq!(sounds_for(&egg, &hatched).sounds, vec![S::Hatch]);
+    assert_eq!(sounds_for(&egg, &hatched), vec![S::Hatch]);
 
     let level1 = CoopView {
         me: Some(chicken(1, HATCH_SECS)),
         ..CoopView::default()
     };
     let level2 = CoopEvent::Me(chicken(1, HATCH_SECS + LEVEL_SECS));
-    assert_eq!(sounds_for(&level1, &level2).sounds, vec![S::LevelUp]);
+    assert_eq!(sounds_for(&level1, &level2), vec![S::LevelUp]);
 
     // The first `Me` and plain refreshes are silent.
-    assert!(sounds_for(&CoopView::default(), &level2).sounds.is_empty());
-    assert!(
-        sounds_for(&level1, &CoopEvent::Me(chicken(1, HATCH_SECS + 5)))
-            .sounds
-            .is_empty()
-    );
+    assert!(sounds_for(&CoopView::default(), &level2).is_empty());
+    assert!(sounds_for(&level1, &CoopEvent::Me(chicken(1, HATCH_SECS + 5))).is_empty());
 }
 
 #[test]
@@ -200,17 +180,17 @@ fn incoming_challenges_hats_and_obituaries_have_sounds() {
         to: 1,
         expires_in_ms: 30_000,
     }]);
-    assert_eq!(sounds_for(&view, &incoming).sounds, vec![S::Challenge]);
+    assert_eq!(sounds_for(&view, &incoming), vec![S::Challenge]);
     // My own outgoing challenge is silent.
     let outgoing = CoopEvent::Challenges(vec![Challenge {
         from: 1,
         to: 9,
         expires_in_ms: 30_000,
     }]);
-    assert!(sounds_for(&view, &outgoing).sounds.is_empty());
+    assert!(sounds_for(&view, &outgoing).is_empty());
 
     assert_eq!(
-        sounds_for(&view, &CoopEvent::HatFound { hat: 3 }).sounds,
+        sounds_for(&view, &CoopEvent::HatFound { hat: 3 }),
         vec![S::HatFound]
     );
     let obituary = CoopEvent::Obituary(Obituary {
@@ -220,43 +200,28 @@ fn incoming_challenges_hats_and_obituaries_have_sounds() {
         losses: 1,
         days_away: 15,
     });
-    assert_eq!(sounds_for(&view, &obituary).sounds, vec![S::Dirge]);
-}
-
-fn roaming(emote: RoamEmote) -> RoamSnapshot {
-    RoamSnapshot {
-        tick: 1,
-        chickens: vec![RoamChicken {
-            session_id: 4,
-            x: 10,
-            y: 10,
-            facing_left: false,
-            pose: RoamPose::Idle,
-            emote,
-        }],
-        items: Vec::new(),
-    }
+    assert_eq!(sounds_for(&view, &obituary), vec![S::Dirge]);
 }
 
 #[test]
-fn roaming_emote_changes_are_ambient_chatter() {
-    let old = CoopView {
-        roam: roaming(RoamEmote::None),
-        ..CoopView::default()
+fn roaming_chickens_are_silent() {
+    let roam = |emote| {
+        CoopEvent::Roam(RoamSnapshot {
+            tick: 1,
+            chickens: vec![RoamChicken {
+                session_id: 4,
+                x: 10,
+                y: 10,
+                facing_left: false,
+                pose: RoamPose::Hop,
+                emote,
+            }],
+            items: Vec::new(),
+        })
     };
-    let petted = sounds_for(&old, &CoopEvent::Roam(roaming(RoamEmote::Heart)));
-    assert!(petted.ambient);
-    assert_eq!(petted.sounds, vec![S::Purr]);
-    // No change, no sound.
-    let same = CoopView {
-        roam: roaming(RoamEmote::Heart),
-        ..CoopView::default()
-    };
-    assert!(
-        sounds_for(&same, &CoopEvent::Roam(roaming(RoamEmote::Heart)))
-            .sounds
-            .is_empty()
-    );
+    for emote in [RoamEmote::Heart, RoamEmote::Exclaim, RoamEmote::Zzz] {
+        assert!(sounds_for(&CoopView::default(), &roam(emote)).is_empty());
+    }
 }
 
 #[test]

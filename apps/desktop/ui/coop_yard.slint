@@ -1,25 +1,10 @@
-// Pet chickens, "Yard" tab: everyone else's chickens, challenges to and from them.
+// Pet chickens, the players' part of the Battle tab: everyone else's chickens, challenges to and
+// from them.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Muted, ScrollView, Tag } from "widgets.slint";
+import { AeroButton, FlatIconButton, Muted, Tag } from "widgets.slint";
 import { CoopState, CoopPlayerRow, CoopChallengeRow } from "coop_state.slint";
-import { CoopCard, Countdown, Sprite, TypeBadge } from "coop_parts.slint";
-
-/// Small sprite on a recessed tile.
-component Pen inherits Rectangle {
-    in property <image> source;
-    width: Theme.touch ? 48px : 44px;
-    height: self.width;
-    background: Theme.input;
-    border-radius: Theme.radius-sm;
-    border-width: 1px;
-    border-color: Theme.border-inset;
-    Sprite {
-        width: parent.width - 4px;
-        height: parent.height - 4px;
-        source: root.source;
-    }
-}
+import { CoopCard, Countdown, SpriteTile, TypeBadge } from "coop_parts.slint";
 
 component ChallengeRow inherits Rectangle {
     in property <CoopChallengeRow> data;
@@ -30,7 +15,7 @@ component ChallengeRow inherits Rectangle {
     HorizontalLayout {
         padding: 6px;
         spacing: 8px;
-        Pen {
+        SpriteTile {
             source: root.data.sprite;
         }
         VerticalLayout {
@@ -38,7 +23,7 @@ component ChallengeRow inherits Rectangle {
             spacing: 2px;
             horizontal-stretch: 1;
             Text {
-                text: root.data.nickname + " challenges you!";
+                text: Theme.touch ? root.data.nickname : root.data.nickname + " challenges you!";
                 color: Theme.text-bright;
                 font-weight: 700;
                 overflow: elide;
@@ -46,18 +31,25 @@ component ChallengeRow inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 Text {
-                    text: root.data.chicken-name + "  " + root.data.level;
-                    color: Theme.text-secondary;
+                    text: root.data.level;
+                    color: Theme.text;
                     font-size: Theme.font-size-small;
                     vertical-alignment: center;
-                    overflow: elide;
                 }
                 TypeBadge {
                     text: root.data.type-name;
                     tone: root.data.type-color;
                 }
-                Rectangle {
+                if !Theme.touch: Text {
+                    text: root.data.chicken-name;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
                     horizontal-stretch: 1;
+                }
+                Rectangle {
+                    horizontal-stretch: Theme.touch ? 1 : 0;
                 }
             }
         }
@@ -91,6 +83,8 @@ component ChallengeRow inherits Rectangle {
 }
 
 component PlayerRow inherits Rectangle {
+    // Wide enough for the chicken's own name.
+    in property <bool> roomy;
     in property <CoopPlayerRow> data;
     in property <bool> odd;
     height: Theme.touch ? 60px : 54px;
@@ -101,7 +95,7 @@ component PlayerRow inherits Rectangle {
         spacing: 8px;
         VerticalLayout {
             alignment: center;
-            Pen {
+            SpriteTile {
                 source: root.data.sprite;
             }
         }
@@ -139,27 +133,43 @@ component PlayerRow inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 Text {
-                    text: root.data.chicken-name + "  " + root.data.level;
-                    color: Theme.text-secondary;
+                    text: root.data.level;
+                    color: Theme.text;
                     font-size: Theme.font-size-small;
                     vertical-alignment: center;
-                    overflow: elide;
-                    max-width: self.preferred-width;
-                    horizontal-stretch: 1;
                 }
                 if !root.data.egg: TypeBadge {
                     text: root.data.type-name;
                     tone: root.data.type-color;
                 }
-                if !root.data.egg: Text {
-                    text: root.data.record;
-                    color: Theme.text-muted;
-                    font-family: Theme.font-mono;
+                if root.data.badges > 0: HorizontalLayout {
+                    spacing: 2px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: Theme.font-size-caption;
+                            height: self.width;
+                            source: @image-url("icons/star.svg");
+                            colorize: Theme.text-warn;
+                        }
+                    }
+                    Text {
+                        text: root.data.badges;
+                        color: Theme.text-warn;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.roomy: Text {
+                    text: root.data.chicken-name;
+                    color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
                     vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
                 }
                 Rectangle {
-                    horizontal-stretch: 1;
+                    horizontal-stretch: root.roomy ? 0 : 1;
                 }
             }
         }
@@ -179,7 +189,7 @@ component PlayerRow inherits Rectangle {
                 text: "Challenge";
                 compact: Theme.touch;
                 enabled: CoopState.can-challenge && !CoopState.outgoing && !root.data.busy && !root.data.egg && !root.data.challenging-me;
-                tip: root.data.egg ? "Eggs can't battle yet" : root.data.busy ? "Already in a battle" : CoopState.can-challenge ? "Challenge " + root.data.nickname + " to a battle" : CoopState.challenge-hint;
+                tip: root.data.egg ? "Eggs can't battle yet" : root.data.busy ? "Already in a battle" : CoopState.can-challenge ? "Challenge " + root.data.nickname + " and " + root.data.chicken-name + (root.data.record != "" ? " (" + root.data.record + " against players)" : "") + (root.data.xp != "" ? ". A win pays " + root.data.xp : "") : CoopState.challenge-hint;
                 clicked => {
                     CoopState.challenge(root.data.session-id);
                 }
@@ -188,63 +198,55 @@ component PlayerRow inherits Rectangle {
     }
 }
 
-export component YardTab inherits ScrollView {
-    HorizontalLayout {
-        alignment: center;
-        padding: Theme.touch ? 6px : 14px;
+/// Challenges to me, and mine while it waits for an answer.
+export component ChallengesCard inherits CoopCard {
+    title: CoopState.challenges.length > 0 ? "Challenges" : "Your challenge";
+    for c in CoopState.challenges: ChallengeRow {
+        data: c;
+    }
+    if CoopState.outgoing: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: CoopState.outgoing-text;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        Countdown {
+            text: CoopState.outgoing-time;
+            fraction: CoopState.outgoing-fraction;
+            low: CoopState.outgoing-fraction < 0.25;
+        }
         VerticalLayout {
-            max-width: 760px;
-            spacing: 12px;
-            alignment: start;
-            if CoopState.challenges.length > 0: CoopCard {
-                title: "Challenges";
-                for c in CoopState.challenges: ChallengeRow {
-                    data: c;
+            alignment: center;
+            AeroButton {
+                text: "Cancel";
+                tip: "Withdraw the challenge";
+                clicked => {
+                    CoopState.withdraw();
                 }
             }
-            if CoopState.outgoing: CoopCard {
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: CoopState.outgoing-text;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        wrap: word-wrap;
-                    }
-                    Countdown {
-                        text: CoopState.outgoing-time;
-                        fraction: CoopState.outgoing-fraction;
-                        low: CoopState.outgoing-fraction < 0.25;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        AeroButton {
-                            text: "Cancel";
-                            tip: "Withdraw the challenge";
-                            clicked => {
-                                CoopState.withdraw();
-                            }
-                        }
-                    }
-                }
-            }
-            CoopCard {
-                title: "In the yard";
-                note: CoopState.players.length > 0 ? "(" + CoopState.players.length + ")" : "";
-                if !CoopState.can-challenge && CoopState.challenge-hint != "" && CoopState.players.length > 0: Muted {
-                    text: CoopState.challenge-hint;
-                }
-                if CoopState.players.length == 0: Muted {
-                    text: "Nobody else has the coop open right now. Chickens of players who open it show up here.";
-                }
-                if CoopState.players.length > 0: VerticalLayout {
-                    for p[i] in CoopState.players: PlayerRow {
-                        data: p;
-                        odd: Math.mod(i, 2) == 1;
-                    }
-                }
-            }
+        }
+    }
+}
+
+/// Everyone else with the coop open, strongest first.
+export component PlayersCard inherits CoopCard {
+    in property <bool> roomy;
+    title: "Players";
+    note: CoopState.players.length > 0 ? CoopState.players.length + " here · the winner takes a hat" : "";
+    if !CoopState.can-challenge && CoopState.challenge-hint != "" && CoopState.players.length > 0: Muted {
+        text: CoopState.challenge-hint;
+    }
+    if CoopState.players.length == 0: Muted {
+        text: "Nobody else is here right now. Players who open Chickens show up here, and you can challenge them.";
+    }
+    if CoopState.players.length > 0: VerticalLayout {
+        for p[i] in CoopState.players: PlayerRow {
+            data: p;
+            roomy: root.roomy;
+            odd: Math.mod(i, 2) == 1;
         }
     }
 }

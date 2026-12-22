@@ -43,8 +43,8 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         if !Theme.touch: SettingsCheckBox {
-            text: "Show roaming chickens in the main window";
-            tip: "Let everyone's chickens in your current channel wander around the main window. Right-click to drop seeds, treats, water or toys.";
+            text: "Show chickens in the sidebar";
+            tip: "A few small chickens from your current channel stand or doze at the bottom of the channel list when there is room. They are silent and stay out of the way. Click one to pet it, right-click it for more.";
             checked: SettingsState.draft.roaming-chickens;
             toggled(v) => {
                 SettingsState.draft.roaming-chickens = v;

@@ -22,14 +22,10 @@ use dsp::Rng;
 pub enum ChickenSfx {
     // Voices and body sounds.
     Cluck,
-    CluckDouble,
-    CluckCurious,
     Bagawk,
     Crow,
     Peep,
     Squawk,
-    Trill,
-    Purr,
     WingFlap,
     Nibble,
     Snore,
@@ -75,27 +71,18 @@ pub enum ChickenSfx {
     HatFound,
     Challenge,
     Dirge,
-    // Roaming mess.
-    Plop,
-    Splat,
-    Scrub,
-    EggPop,
 }
 
 impl ChickenSfx {
     /// Every sound, in declaration order.
-    pub const ALL: [ChickenSfx; 54] = {
+    pub const ALL: [ChickenSfx; 46] = {
         use ChickenSfx::*;
         [
             Cluck,
-            CluckDouble,
-            CluckCurious,
             Bagawk,
             Crow,
             Peep,
             Squawk,
-            Trill,
-            Purr,
             WingFlap,
             Nibble,
             Snore,
@@ -137,10 +124,6 @@ impl ChickenSfx {
             HatFound,
             Challenge,
             Dirge,
-            Plop,
-            Splat,
-            Scrub,
-            EggPop,
         ]
     };
 
@@ -188,14 +171,10 @@ fn render(sfx: ChickenSfx, c: &mut Ctx) -> Vec<f32> {
     use ChickenSfx::*;
     match sfx {
         Cluck => voices::cluck(c),
-        CluckDouble => voices::cluck_double(c),
-        CluckCurious => voices::cluck_curious(c),
         Bagawk => voices::bagawk(c),
         Crow => voices::crow(c),
         Peep => voices::peep(c),
         Squawk => voices::squawk(c),
-        Trill => voices::trill(c),
-        Purr => voices::purr(c),
         WingFlap => voices::wing_flap(c),
         Nibble => voices::nibble(c),
         Snore => voices::snore(c),
@@ -237,10 +216,6 @@ fn render(sfx: ChickenSfx, c: &mut Ctx) -> Vec<f32> {
         HatFound => music::hat_found(c),
         Challenge => music::challenge(c),
         Dirge => music::dirge(c),
-        Plop => music::plop(c),
-        Splat => music::splat(c),
-        Scrub => music::scrub(c),
-        EggPop => voices::egg_pop(c),
     }
 }
 

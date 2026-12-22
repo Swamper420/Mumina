@@ -201,6 +201,63 @@ impl ServerStore {
         .unwrap();
     }
 
+    /// Save `chicken` the way a server from before careers did: its CBOR has no such field.
+    #[cfg(test)]
+    pub(crate) async fn save_chicken_without_career(&self, chicken: &Chicken) {
+        fn bytes<S: serde::Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_bytes(v)
+        }
+        #[derive(serde::Serialize)]
+        struct Old {
+            pubkey: PublicKeyBytes,
+            name: String,
+            online_secs: u64,
+            color: u32,
+            #[serde(serialize_with = "bytes")]
+            pattern: Vec<u8>,
+            hat: Option<u8>,
+            hats: Vec<u8>,
+            moves: Vec<u8>,
+            learned_level: u8,
+            wins: u32,
+            losses: u32,
+            has_cluck: bool,
+            breed: u8,
+            egg_style: u8,
+        }
+        self.save_chicken(chicken).await.unwrap();
+        let c = chicken.clone();
+        let old = Old {
+            pubkey: c.pubkey,
+            name: c.name,
+            online_secs: c.online_secs,
+            color: c.color,
+            pattern: c.pattern,
+            hat: c.hat,
+            hats: c.hats,
+            moves: c.moves,
+            learned_level: c.learned_level,
+            wins: c.wins,
+            losses: c.losses,
+            has_cluck: c.has_cluck,
+            breed: c.breed,
+            egg_style: c.egg_style,
+        };
+        self.coop_db(move |conn, inner| {
+            let frame = encode_cbor_frame(&old)?;
+            let (nonce, encrypted) = inner
+                .storage_key
+                .encrypt_chicken(&old.pubkey, &frame[4..])?;
+            conn.execute(
+                "UPDATE chickens SET nonce=?2,ciphertext=?3 WHERE pubkey=?1",
+                params![old.pubkey, nonce, encrypted],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
     /// The recorded cluck of `pubkey` (`encode_cluck` bytes), if any.
     ///
     /// # Errors
@@ -282,6 +339,11 @@ mod tests {
             has_cluck: true,
             breed: 2,
             egg_style: 3,
+            career: Some(mumina_protocol::coop::Career {
+                xp: 321,
+                badges: 0b101,
+                ..Default::default()
+            }),
         };
         assert!(db.load_chicken([4; 32]).await.unwrap().is_none());
         assert!(db.save_cluck([4; 32], Some(vec![0, 1, 9])).await.is_err());

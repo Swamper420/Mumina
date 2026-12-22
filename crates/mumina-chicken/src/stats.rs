@@ -77,6 +77,16 @@ pub fn nature(pubkey: &PublicKeyBytes) -> Nature {
     Nature::from_index(Rng::new(seed_from(pubkey, NATURE_SALT)).below(25) as usize)
 }
 
+/// Extra HP that keeps fights between equals at several turns once moves get strong.
+const fn stamina(level: u32) -> u32 {
+    let ramp = if level < 16 {
+        level.saturating_sub(4)
+    } else {
+        12
+    };
+    level * ramp / 6
+}
+
 /// Stats at `level` for these IVs and nature (integer floors throughout).
 #[must_use]
 pub fn stats_at(level: u8, ivs: [u8; 6], nature: &Nature) -> [u16; 6] {
@@ -84,7 +94,7 @@ pub fn stats_at(level: u8, ivs: [u8; 6], nature: &Nature) -> [u16; 6] {
     let core = |i: usize| (2 * u32::from(BASE[i]) + u32::from(ivs[i].min(31))) * level / 100;
     std::array::from_fn(|i| {
         let value = match i.checked_sub(1) {
-            None => core(0) + level + 10,
+            None => core(0) + level + 10 + stamina(level),
             Some(s) => (core(i) + 5) * nature.percent(NATURE_STATS[s]) / 100,
         };
         value as u16
@@ -112,17 +122,17 @@ mod tests {
         let adamant_like = Nature::from_index(2); // +Attack -Sp. Atk
         assert_eq!(adamant_like.up, Some(Stat::Attack));
         assert_eq!(adamant_like.down, Some(Stat::SpAttack));
-        // HP (120+31)*50/100 = 75, +60; Atk (85+5)*1.1 = 99; Def (70+5) = 75;
+        // HP (120+31)*50/100 = 75, +60 +100; Atk (85+5)*1.1 = 99; Def (70+5) = 75;
         // SpA 75*0.9 = 67.5 -> 67; Spe (181*50/100 = 90) + 5 = 95.
         assert_eq!(
             stats_at(50, [31; 6], &adamant_like),
-            [135, 99, 75, 67, 75, 95]
+            [235, 99, 75, 67, 75, 95]
         );
         let neutral = Nature::from_index(0);
         assert_eq!(neutral.up, None);
         assert_eq!(
             stats_at(100, [31; 6], &neutral),
-            [261, 176, 146, 146, 146, 186]
+            [461, 176, 146, 146, 146, 186]
         );
         assert_eq!(stats_at(1, [0; 6], &neutral), [12, 6, 6, 6, 6, 6]);
         let slow = Nature::from_index(4); // +Atk -Spe

@@ -1,5 +1,5 @@
-//! `CoopView` -> `CoopState`: my chicken, the move offer, owned hats, the yard and the toasts
-//! for news (hat drops, level-ups, challenges, errors).
+//! `CoopView` -> `CoopState`: my chicken, the move offer, owned hats, challenges and the toasts
+//! for news (hat drops, level-ups, errors).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,11 +12,11 @@ use mumina_client_core::chicken::{
 use mumina_client_core::controller::coop::NO_COOP;
 use slint::SharedString;
 
-use super::{art::Art, state, text, toast};
+use super::{arena, art::Art, state, text, toast};
 use crate::app::App;
 use crate::pages;
 use crate::ui_util::sync_model_prop;
-use crate::{CoopChallengeRow, CoopHat, CoopMove, CoopPlayerRow, CoopStat};
+use crate::{CoopChallengeRow, CoopHat, CoopMove, CoopStat};
 
 /// News already shown, so each toast appears once.
 #[derive(Default)]
@@ -175,6 +175,7 @@ pub fn apply(app: &Rc<App>) {
             }
             if let Some(me) = &view.me {
                 show_me(app, l, me, &mut news);
+                arena::show(app, l, me);
                 super::style::sync(l, me);
                 super::style::show(app, l);
             }
@@ -185,7 +186,8 @@ pub fn apply(app: &Rc<App>) {
                 news.push((format!("You found a {}!", hat_name(hat)), 1));
             }
             l.seen.hats = Some(found);
-            show_yard(app, l, me_session, page_shown, &mut notices);
+            arena::show_players(app, l, me_session);
+            challengers(l, me_session, page_shown, &mut notices);
             super::battle::show(app, l);
             true
         }
@@ -211,8 +213,10 @@ pub fn apply(app: &Rc<App>) {
 fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(String, i32)>) {
     let st = state(app);
     let level = me.level();
+    // A battle's result screen shows its level-up itself.
     if let Some(prev) = l.seen.level
         && prev != level
+        && l.view.battle.is_none()
     {
         match (prev, level) {
             (None, Some(_)) => news.push((format!("{} hatched!", me.name), 0)),
@@ -229,6 +233,7 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
     let element = element_of(me.color);
     st.set_name(me.name.as_str().into());
     st.set_sprite(l.art.chicken(me, false));
+    st.set_portrait(l.art.portrait(me, false));
     st.set_is_egg(level.is_none());
     st.set_level_text(
         level
@@ -259,7 +264,8 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
             .map(|((&value, name), stat)| CoopStat {
                 name: name.into(),
                 value: value.into(),
-                fraction: f32::from(value) / 255.0,
+                // HP (the one without a stat of its own) grows much larger than the rest.
+                fraction: f32::from(value) / stat.map_or(470.0, |_| 255.0),
                 nature: stat.map_or(0, |s| match n.percent(s) {
                     110 => 1,
                     90 => -1,
@@ -312,14 +318,14 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
     progress_with(app, l);
 }
 
-/// Refresh the online-time progress, running on from the last report while connected.
+/// Refresh what moves with time, running on from the last report while connected.
 pub fn progress(app: &Rc<App>) {
     let mut l = app.coop.local.borrow_mut();
     progress_with(app, &mut l);
 }
 
 fn progress_with(app: &Rc<App>, l: &mut super::Local) {
-    let Some((secs, at)) = l.seen.online else {
+    let (Some((secs, at)), Some(me)) = (l.seen.online, &l.view.me) else {
         return;
     };
     let now = if app.session_id().is_some() {
@@ -327,10 +333,11 @@ fn progress_with(app: &Rc<App>, l: &mut super::Local) {
     } else {
         secs
     };
-    let (fraction, text) = text::progress(now);
+    let (fraction, text) = text::progress(me, now);
     let st = state(app);
     st.set_progress(fraction);
     st.set_progress_text(text.into());
+    arena::on_time(app, l, now);
 }
 
 fn nickname(view: &mumina_client_core::CoopView, session: u16) -> String {
@@ -340,82 +347,29 @@ fn nickname(view: &mumina_client_core::CoopView, session: u16) -> String {
         .map_or_else(|| "Someone".into(), |p| p.nickname.clone())
 }
 
-fn show_yard(
-    app: &Rc<App>,
+/// Notices for challenges I haven't been told about yet, while the page is closed.
+fn challengers(
     l: &mut super::Local,
     me_session: Option<u16>,
     page_shown: bool,
     notices: &mut Vec<String>,
 ) {
-    let st = state(app);
-    let view = Arc::clone(&l.view);
-    let mine = |c: &&Challenge| Some(c.from) == me_session;
-    let incoming = |c: &&Challenge| Some(c.to) == me_session;
-    let rows: Vec<CoopPlayerRow> = view
-        .players
-        .iter()
-        .map(|p| {
-            let level = p.chicken.level();
-            let element = element_of(p.chicken.color);
-            CoopPlayerRow {
-                session_id: p.session_id.into(),
-                nickname: p.nickname.as_str().into(),
-                chicken_name: p.chicken.name.as_str().into(),
-                sprite: l.art.chicken(&p.chicken, false),
-                level: text::level_label(level).into(),
-                egg: level.is_none(),
-                type_name: element.name().into(),
-                type_color: text::color(element.color()),
-                record: text::record(p.chicken.wins, p.chicken.losses).into(),
-                busy: p.busy,
-                challenged: view
-                    .challenges
-                    .iter()
-                    .filter(mine)
-                    .any(|c| c.to == p.session_id),
-                challenging_me: view
-                    .challenges
-                    .iter()
-                    .filter(incoming)
-                    .any(|c| c.from == p.session_id),
-                has_cluck: p.chicken.has_cluck,
-            }
-        })
-        .collect();
-    sync_model_prop(st.get_players(), |m| st.set_players(m), rows);
-    // Challenges from people I haven't been told about yet.
+    let view = &l.view;
     let from: Vec<u16> = view
         .challenges
         .iter()
-        .filter(incoming)
+        .filter(|c| Some(c.to) == me_session)
         .map(|c| c.from)
         .collect();
-    for &s in from.iter().filter(|s| !l.seen.challengers.contains(s)) {
-        let who = nickname(&view, s);
-        if page_shown {
-            continue;
+    if !page_shown {
+        for &s in from.iter().filter(|s| !l.seen.challengers.contains(s)) {
+            notices.push(format!(
+                "{} challenges your chicken to a battle! Open Chickens to answer.",
+                nickname(view, s)
+            ));
         }
-        notices.push(format!(
-            "{who} challenges your chicken to a battle! Open Chickens to answer."
-        ));
     }
     l.seen.challengers = from;
-    let me = view.me.as_ref();
-    let hatched = me.is_some_and(|c| c.level().is_some() && !c.moves.is_empty());
-    let fighting = view.battle.is_some();
-    let outgoing = view.challenges.iter().any(|c| mine(&c));
-    st.set_outgoing(outgoing);
-    st.set_can_challenge(hatched && !fighting && !outgoing);
-    st.set_challenge_hint(
-        if me.is_some_and(|c| c.level().is_none()) {
-            "Your egg has to hatch before it can battle."
-        } else if fighting {
-            "You are in a battle."
-        } else {
-            ""
-        }
-        .into(),
-    );
 }
 
 /// Challenge rows, my outgoing challenge and the battle timer, against the local clock; the
@@ -451,7 +405,7 @@ pub fn countdowns(app: &Rc<App>) {
                     session_id: c.from.into(),
                     nickname: p.nickname.as_str().into(),
                     chicken_name: p.chicken.name.as_str().into(),
-                    sprite: l.art.chicken(&p.chicken, false),
+                    sprite: l.art.portrait(&p.chicken, false),
                     level: text::level_label(p.chicken.level()).into(),
                     type_name: element.name().into(),
                     type_color: text::color(element.color()),

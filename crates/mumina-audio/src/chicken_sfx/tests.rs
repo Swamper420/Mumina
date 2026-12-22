@@ -55,7 +55,7 @@ fn all_lists_every_chicken_sfx_once() {
             "ALL is out of declaration order at {sfx:?}"
         );
     }
-    assert_eq!(ChickenSfx::ALL.len(), ChickenSfx::EggPop as usize + 1);
+    assert_eq!(ChickenSfx::ALL.len(), ChickenSfx::Dirge as usize + 1);
 }
 
 /// Renders every sound to `$MUMINA_SFX_WAV_DIR/<name>.wav` for listening tests.

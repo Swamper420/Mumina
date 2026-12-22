@@ -9,22 +9,24 @@
 //   ready: bool                my chicken arrived (`CoopView.me` is Some)
 //   status-text: string        shown instead of the tabs while !ready ("Connecting to the coop…")
 //   subtitle: string           page header subtitle ("Nugget · Level 12")
-//   tab: int (in-out)          0 My Chicken, 1 Style, 2 Yard
+//   tab: int (in-out)          0 Battle (opens first), 1 My Chicken, 2 Style
 //   toast: string              one-line notice ("You found a Top Hat!"), "" hides; Rust clears it
 //   toast-kind: int            0 info, 1 hat drop (shows `toast-icon`), 2 error
 //   toast-icon: image          hat icon for a drop
 //
 // My chicken (saved look and progress)
 //   sprite: image              my chicken (64×64 RGBA, drawn pixelated)
+//   portrait: image            the same, cropped to the bird for small tiles (all rows use such crops)
 //   name: string               chicken name
 //   is-egg: bool
 //   level-text: string         "Level 12" / "Egg"
 //   progress: float            0..1 towards hatching or the next level
-//   progress-text: string      "Hatches after 1 h 12 min more online" / "Level 13 after 2 h 5 min more online"
+//   progress-text: string      "Hatches after 8 min more online" / "120 / 240 XP to level 13"; servers without XP:
+//                              "Level 13 after 2 h 5 min more online"
 //   type-name: string, type-color: color     battle type from the feather colour ("Fire")
 //   nature: string             "Plucky (+Attack, −Sp. Atk)"; "" for eggs
 //   stats: [CoopStat]          six stats (empty for eggs)
-//   wins: int, losses: int
+//   wins: int, losses: int     against other players
 //   moves: [CoopMove]          known moves (≤ 4)
 //   features: [string]         unlocked cosmetic features ("Lv 3  Comb")
 //   next-feature: string       "Next: tail feathers at level 8", "" when all are unlocked
@@ -67,8 +69,22 @@
 //   has-cluck: bool                  a cluck is saved on the server
 //   cluck-text: string               status line ("New take, 1.4 s. Save to keep it.")
 //
-// Yard
-//   players: [CoopPlayerRow]          everyone else with the coop open
+// Battle tab: solo fights (`mumina_chicken::{wild_foes, TRAINERS}`), then the other players
+//   solo-ready: bool           this server has solo battles and XP (`Chicken.career` is Some)
+//   can-fight: bool            my chicken can start a solo battle now
+//   fight-hint: string         why not ("Your egg hatches in 8 min"), "" when it can
+//   xp-text: string            "120 / 240 XP"; `progress` is the bar
+//   daily-ready: bool          the day's first win still pays double XP
+//   streak: int, best-streak: int     wins in a row
+//   solo-record: string        "12W 3L" against wild chickens and trainers
+//   wild: [CoopFoeCard]        three wild chickens (easy, even, hard)
+//   league: [CoopTrainerRow]   the Coop League in ladder order
+//   next-trainer: int          index into `league` of the first trainer not beaten yet, -1 when all are
+//   badge-count: int
+//   fight-wild(slot), fight-trainer(id)
+//
+// Other players (on the Battle tab)
+//   players: [CoopPlayerRow]          everyone else with the coop open, strongest first
 //   challenges: [CoopChallengeRow]    incoming challenges
 //   outgoing: bool                    my open challenge
 //   outgoing-text: string             "Waiting for Alice to accept…"
@@ -78,10 +94,17 @@
 //   challenge-hint: string            why not, e.g. "Your egg has to hatch before it can battle"
 //
 // Battle (`CoopView.battle`)
-//   battle-phase: int          -1 none, 0 choose moves, 1 claim a hat, 2 over
-//   foe: CoopFighter, mine: CoopFighter
+//   battle-phase: int          -1 none, 0 choose moves (or a turn is playing), 1 claim a hat, 2 over
+//   battle-kind: int           0 another player, 1 wild chicken, 2 league trainer
+//   battle-trainer: int        league trainer id, -1 none (for "Try again")
+//   battle-title: string       the trainer's title, "" for other opponents
+//   battle-scene: image        pixel-art backdrop, tinted by the foe's type
+//   battle-pad: image          the patch of ground under each fighter
+//   foe: CoopFighter, mine: CoopFighter     during playback: as of the step on screen
+//   battle-playing: bool       a resolved turn plays step by step; moves, claim and result wait
+//   battle-beat: CoopBeat      the step on screen; a new `tick` starts its one-shot animation
 //   battle-turn: string        "Turn 3"
-//   battle-log: [string]       every line of this battle, oldest first
+//   battle-log: [string]       every line shown so far, oldest first (the first introduces the foe)
 //   battle-log-tick: int       bumped when lines are added (keeps the log scrolled down)
 //   battle-moves: [CoopBattleMove]    my moves with PP left
 //   struggle: bool             every move is out of PP (any button uses Struggle)
@@ -96,7 +119,9 @@
 //   result-title: string       "You won!" / "You lost" / "Draw"
 //   result-detail: string      "Nugget claimed the Top Hat!"
 //   result-kind: int           1 win, -1 loss, 0 draw
+//   reward: CoopReward         XP, level, hat and badge earned; `shown` false on older servers
 //   confirm-forfeit: bool (in-out)  UI-local forfeit confirmation
+//   forfeit-text: string       what forfeiting costs against this opponent
 //
 // Callbacks
 //   open(), back()
@@ -108,6 +133,7 @@
 //   record(), stop-record(), play-cluck() (the take, else the saved cluck), save-cluck(), remove-cluck()
 //   challenge(session), answer(session, accept), withdraw()
 //   act(slot), forfeit(), claim(hat-id), close-battle()
+//   skip-playback()                   show the turn's outcome at once
 //   play-player-cluck(session)        any player's (or a fighter's) cluck
 //   dismiss-toast()
 //
@@ -151,6 +177,67 @@ export struct CoopHat {
     rarity-color: color,
 }
 
+export struct CoopFoeCard {
+    slot: int,
+    name: string,
+    sprite: image,
+    // "Lv 12".
+    level: string,
+    type-name: string,
+    type-color: color,
+    // "Easy", "Even" or "Hard", and 0..2.
+    tier: string,
+    tier-index: int,
+    // "+48 XP".
+    xp: string,
+    // "Your Fire moves hit hard", "Resists your type", "": and its tone (+1 good, -1 bad, 0).
+    matchup: string,
+    matchup-tone: int,
+}
+
+export struct CoopTrainerRow {
+    id: int,
+    name: string,
+    title: string,
+    quote: string,
+    chicken-name: string,
+    sprite: image,
+    level: string,
+    type-name: string,
+    type-color: color,
+    badge: string,
+    beaten: bool,
+    unlocked: bool,
+    // The first trainer not beaten yet.
+    next: bool,
+    // "+210 XP".
+    xp: string,
+    matchup: string,
+    matchup-tone: int,
+}
+
+// What a finished battle earned (`BattleReward`), for the result screen.
+export struct CoopReward {
+    shown: bool,
+    // "+96 XP".
+    xp: string,
+    // One line per part: "First win of the day +48", "3-win streak +4".
+    bonuses: [string],
+    // The bar runs from `from` to `to` (0..1 of a level); with `level-up` it fills up first.
+    from: float,
+    to: float,
+    level-up: bool,
+    // "Lv 12" before and "Lv 13" after the battle.
+    level-before: string,
+    level: string,
+    // "36 XP to level 14".
+    next: string,
+    // A dropped hat ("" none) and a new badge ("" none).
+    hat: string,
+    hat-icon: image,
+    badge: string,
+}
+
 export struct CoopPlayerRow {
     session-id: int,
     nickname: string,
@@ -168,6 +255,9 @@ export struct CoopPlayerRow {
     challenged: bool,
     challenging-me: bool,
     has-cluck: bool,
+    // League badges, and what beating them pays ("+48 XP", "" without XP).
+    badges: int,
+    xp: string,
 }
 
 export struct CoopChallengeRow {
@@ -200,6 +290,22 @@ export struct CoopFighter {
     // Changed stages, e.g. "Atk +2  Spe −1"; "" when none.
     stages: string,
     has-cluck: bool,
+    // Fainted (or called back): off the field.
+    down: bool,
+}
+
+// One playback step. Seats: 0 my chicken, 1 the foe, -1 nobody.
+export struct CoopBeat {
+    tick: int,
+    // How long the step stays on screen.
+    ms: int,
+    lunge: int,
+    hit: int,
+    // Text floating up over a fighter ("−12", "Miss").
+    float-side: int,
+    text: string,
+    // 0 note, 1 hit, 2 not very effective, 3 super effective, 4 critical, 5 heal, 6 bad, 7 good.
+    tone: int,
 }
 
 export struct CoopBattleMove {
@@ -212,27 +318,23 @@ export struct CoopBattleMove {
     description: string,
     pp: int,
     max-pp: int,
+    // Against this foe: "Super effective" (1), "Not very effective" (-1), "No effect" (-2),
+    // a neutral note (0), or "" for status moves.
+    effect: string,
+    effect-tone: int,
 }
 
 export struct RoamChickenRow {
     session-id: int,
     name: string,
     owner: string,
-    x: float,
-    y: float,
+    x: length,
     bob: length,
     sprite: image,
-    emote: string,
-    emote-color: color,
-    sleeping: bool,
-}
-
-export struct RoamItemRow {
-    id: int,
-    x: float,
-    y: float,
-    sprite: image,
-    charges: int,
+    facing-left: bool,
+    heart: bool,
+    eating: bool,
+    dozing: bool,
 }
 
 export global CoopState {
@@ -248,6 +350,7 @@ export global CoopState {
 
     // --- My chicken ---
     in property <image> sprite;
+    in property <image> portrait;
     in property <string> name;
     in property <bool> is-egg: true;
     in property <string> level-text: "Egg";
@@ -304,7 +407,21 @@ export global CoopState {
     in property <bool> has-cluck;
     in property <string> cluck-text;
 
-    // --- Yard ---
+    // --- Battle tab: solo ---
+    in property <bool> solo-ready;
+    in property <bool> can-fight;
+    in property <string> fight-hint;
+    in property <string> xp-text;
+    in property <bool> daily-ready;
+    in property <int> streak;
+    in property <int> best-streak;
+    in property <string> solo-record;
+    in property <[CoopFoeCard]> wild;
+    in property <[CoopTrainerRow]> league;
+    in property <int> next-trainer: -1;
+    in property <int> badge-count;
+
+    // --- Battle tab: players ---
     in property <[CoopPlayerRow]> players;
     in property <[CoopChallengeRow]> challenges;
     in property <int> challenge-count;
@@ -317,6 +434,13 @@ export global CoopState {
 
     // --- Battle ---
     in property <int> battle-phase: -1;
+    in property <int> battle-kind;
+    in property <int> battle-trainer: -1;
+    in property <string> battle-title;
+    in property <image> battle-scene;
+    in property <image> battle-pad;
+    in property <bool> battle-playing;
+    in property <CoopBeat> battle-beat;
     in property <CoopFighter> foe;
     in property <CoopFighter> mine;
     in property <string> battle-turn;
@@ -337,11 +461,12 @@ export global CoopState {
     in property <string> result-detail;
     in property <int> result-kind;
     in-out property <bool> confirm-forfeit;
+    in property <string> forfeit-text;
+    in property <CoopReward> reward;
 
     // --- Roaming ---
-    in-out property <bool> roam-enabled: true;
+    // The chickens on the sidebar ledge, already capped to its width.
     in property <[RoamChickenRow]> roam-chickens;
-    in property <[RoamItemRow]> roam-items;
 
     callback open();
     callback back();
@@ -364,7 +489,10 @@ export global CoopState {
     callback challenge(int);
     callback answer(int, bool);
     callback withdraw();
+    callback fight-wild(int);
+    callback fight-trainer(int);
     callback act(int);
+    callback skip-playback();
     callback forfeit();
     callback claim(int);
     callback close-battle();
@@ -374,16 +502,15 @@ export global CoopState {
     in property <string> obituary-title;
     in property <string> obituary-text;
     callback dismiss-obituary();
-    callback roam-place(int, float, float);
-    callback roam-call(float, float);
-    callback roam-scatter(float, float);
+    // The ledge's width, 0 while it is hidden.
+    callback roam-room(length);
     callback roam-pet(int);
-    callback roam-clear();
+    callback roam-feed(int);
     callback roam-open-menu(int, length, length);
-    callback set-roam-enabled(bool);
+    callback roam-hide();
 
     // Esc / mouse back: close the touch pattern editor or the forfeit confirmation, step back out of "which move to
-    // forget", or close a finished battle; false when nothing was open.
+    // forget", skip to the end of a playing turn, or close a finished battle; false when nothing was open.
     public function escape() -> bool {
         if self.pattern-open && self.battle-phase < 0 {
             self.pattern-open = false;
@@ -391,6 +518,10 @@ export global CoopState {
         }
         if self.confirm-forfeit {
             self.confirm-forfeit = false;
+            return true;
+        }
+        if self.battle-phase >= 0 && self.battle-playing {
+            self.skip-playback();
             return true;
         }
         if self.battle-phase == 2 {

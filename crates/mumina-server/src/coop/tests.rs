@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mumina_protocol::coop::{
-    BattleAction, BattleEvent, BattlePhase, BattleView, Chicken, CoopEvent, CoopRequest,
+    BattleAction, BattleEvent, BattlePhase, BattleView, Chicken, CoopEvent, CoopRequest, EGG_SECS,
     HATCH_SECS, HatId, LEVEL_SECS, MAX_HATS, PATTERN_BYTES, encode_cluck,
 };
 use mumina_protocol::{PublicKeyBytes, SessionId};
@@ -93,6 +93,7 @@ fn drain(rx: &mut mpsc::Receiver<CoopEvent>) -> Vec<CoopEvent> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
 }
 
+/// A chicken from before careers (level by online time); loading it adds one.
 fn hatched(pubkey: PublicKeyBytes, level: u8, hats: Vec<HatId>) -> Chicken {
     Chicken {
         pubkey,
@@ -171,7 +172,7 @@ async fn start_battle(
 }
 
 #[tokio::test]
-async fn online_time_hatches_levels_and_counts_identities_once() {
+async fn online_time_hatches_and_counts_identities_once() {
     let rig = Rig::new("online", &[]).await;
     let (_, mut ra) = rig.join(1, A).await;
     let first = drain(&mut ra);
@@ -185,19 +186,13 @@ async fn online_time_hatches_levels_and_counts_identities_once() {
     let (_, mut rc) = rig.join(3, C).await;
     drain(&mut ra);
 
-    rig.hub()
-        .await
-        .credit(rig.at(HATCH_SECS as f64 - 1.0))
-        .await;
+    rig.hub().await.credit(rig.at(EGG_SECS as f64 - 1.0)).await;
     let got = drain(&mut ra);
-    assert_eq!(me(&got).unwrap().online_secs, HATCH_SECS - 1);
+    assert_eq!(me(&got).unwrap().online_secs, EGG_SECS - 1);
     assert!(!got.iter().any(|e| matches!(e, CoopEvent::Players(_))));
     drain(&mut rc);
 
-    rig.hub()
-        .await
-        .credit(rig.at(HATCH_SECS as f64 + 0.5))
-        .await;
+    rig.hub().await.credit(rig.at(EGG_SECS as f64 + 0.5)).await;
     let got = drain(&mut ra);
     let hatched = me(&got).unwrap();
     assert_eq!((hatched.level(), hatched.learned_level), (Some(1), 1));
@@ -210,24 +205,24 @@ async fn online_time_hatches_levels_and_counts_identities_once() {
     );
 
     // The 1 s ticker credits once a minute.
-    rig.hub().await.last_credit = rig.at(HATCH_SECS as f64 + 0.5);
-    rig.hub().await.tick(rig.at(HATCH_SECS as f64 + 30.0)).await;
+    rig.hub().await.last_credit = rig.at(EGG_SECS as f64 + 0.5);
+    rig.hub().await.tick(rig.at(EGG_SECS as f64 + 30.0)).await;
     assert!(me(&drain(&mut ra)).is_none());
-    rig.hub().await.tick(rig.at(HATCH_SECS as f64 + 61.0)).await;
-    assert_eq!(me(&drain(&mut ra)).unwrap().online_secs, HATCH_SECS + 61);
+    rig.hub().await.tick(rig.at(EGG_SECS as f64 + 61.0)).await;
+    assert_eq!(me(&drain(&mut ra)).unwrap().online_secs, EGG_SECS + 61);
 
     // Session 5 leaving credits nothing; the last session credits whole seconds and saves.
     rig.hub()
         .await
-        .disconnect(5, A, rig.at(HATCH_SECS as f64 + 70.0))
+        .disconnect(5, A, rig.at(EGG_SECS as f64 + 70.0))
         .await;
-    assert_eq!(rig.stored(A).await.online_secs, HATCH_SECS + 61);
+    assert_eq!(rig.stored(A).await.online_secs, EGG_SECS + 61);
     rig.hub()
         .await
-        .disconnect(1, A, rig.at(HATCH_SECS as f64 + 72.9))
+        .disconnect(1, A, rig.at(EGG_SECS as f64 + 72.9))
         .await;
     let saved = rig.stored(A).await;
-    assert_eq!(saved.online_secs, HATCH_SECS + 72);
+    assert_eq!(saved.online_secs, EGG_SECS + 72);
     assert_eq!(saved.moves, vec![0, 1]);
     assert!(!rig.hub().await.online.contains_key(&A));
     rig.done().await;
@@ -622,25 +617,30 @@ async fn roaming_rooms_sync_per_channel_and_follow_channel_moves() {
         "C in channel 20 must not receive ch 10 event"
     );
 
-    // Step rooms: C sees only its own chicken and no seeds.
-    rig.hub().await.step_rooms();
-    let sc = last_roam(drain(&mut rc)).expect("C should get its own room snapshot");
-    assert_eq!(sc.chickens.len(), 1);
-    assert_eq!(sc.chickens[0].session_id, 3);
-    assert!(sc.items.is_empty());
+    // Only eggs around, so the seeds just expire, and that is all there is to tell.
+    for _ in 0..240 {
+        rig.hub().await.step_rooms();
+    }
+    let news = drain(&mut ra);
+    assert_eq!(news.len(), 1);
+    assert_eq!(news, drain(&mut rb));
+    assert!(last_roam(news).is_some_and(|s| s.items.is_empty()));
+    assert!(drain(&mut rc).is_empty(), "an idle room is silent");
 
     // Move B from channel 10 to channel 20.
-    drain(&mut ra);
-    drain(&mut rb);
-    drain(&mut rc);
     rig.hub().await.set_channel(2, Some(20));
     let sa2 = last_roam(drain(&mut ra)).expect("A updated after B left");
     let sc2 = last_roam(drain(&mut rc)).expect("C updated after B arrived");
     assert_eq!(sa2.chickens.len(), 1);
     assert_eq!(sa2.chickens[0].session_id, 1);
     assert_eq!(sc2.chickens.len(), 2);
+    assert!(sc2.items.is_empty(), "the seeds are in the other room");
     rig.done().await;
 }
 
+#[path = "tests_career.rs"]
+mod career;
 #[path = "tests_neglect.rs"]
 mod neglect;
+#[path = "tests_solo.rs"]
+mod solo;

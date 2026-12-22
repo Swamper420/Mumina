@@ -251,55 +251,55 @@ pub static MOVES: &[Move] = &[
     m("Preen", Normal, STA, [0, 0, 10], 26, Cure, "Preens its feathers spotless, curing its own status condition."),
     m("Seniority Peck", Fighting, PHY, [0, 100, 15], 27, LevelDamage, "Pecks with the full weight of the pecking order. Deals damage equal to the user's level."),
     m("Midnight Crow", Ghost, SPE, [0, 100, 15], 29, LevelDamage, "A haunting crow at the witching hour. Deals damage equal to the user's level."),
-    // 65
+    // 66
     m("Fence Phase", Ghost, PHY, [70, 100, 15], 31, PierceProtect, "Phases straight through the coop fence. Hits even a protected foe."),
     m("Cornered Critter", Bug, PHY, [50, 100, 15], 33, Comeback, "A cornered bug bites back hardest. Stronger the lower the user's HP."),
     m("Fowl Play", Dark, PHY, [70, 100, 15], 35, SureCrit, "A dirty barnyard trick that always lands a critical hit."),
     m("Egg Bomb", Normal, SPE, [100, 75, 10], 37, Effect::None, "Lobs a hard-boiled egg that bursts on impact."),
     m("Grit Avalanche", Rock, PHY, [25, 90, 10], 38, MultiHit, "Spits a torrent of gizzard gravel 2 to 5 times."),
-    // 70
+    // 71
     m("Dew Bath", Water, STA, [0, 0, 10], 39, Cure, "Splashes about in the morning dew, curing its own status condition."),
     m("Mystery Egg", Normal, SPE, [90, 100, 10], 40, RandomElement, "Cracks open an egg of unknown type. Its element is a surprise every time."),
     m("Coop Breaker", Fighting, PHY, [80, 100, 10], 41, PierceProtect, "Smashes through any barricade. Hits even a protected foe."),
     m("Gizzard Acid", Poison, PHY, [85, 100, 10], 41, Foe(&[(Defense, -1)], 30), "Spits sour gizzard acid. May lower the foe's Defense."),
     m("Last Cluck Stand", Fighting, PHY, [50, 100, 10], 42, Comeback, "Fights hardest when cornered: up to triple power at low HP."),
-    // 75
+    // 76
     m("Scrambled Brain", Psychic, SPE, [90, 100, 10], 43, Foe(&[(Accuracy, -1)], 30), "Scrambles the foe's thoughts like breakfast eggs. May lower its accuracy."),
     m("Icicle Spurs", Ice, PHY, [25, 100, 15], 44, MultiHit, "Rakes the foe with frozen spurs 2 to 5 times."),
     m("Nest Robbery", Dark, STA, [0, 100, 10], 45, StealBoosts, "Raids the foe's nest and steals all of its stat boosts."),
     m("Omelette Slam", Normal, PHY, [100, 95, 10], 45, Flinch(20), "Body-slams the foe flat as an omelette. May make it flinch."),
     m("Tin Can Clang", Steel, SPE, [95, 100, 10], 46, Foe(&[(SpDefense, -1)], 20), "Clangs the feed tins together. May lower the foe's Sp. Def."),
-    // 80
+    // 81
     m("Scarecrow Smash", Grass, PHY, [100, 95, 10], 48, Flinch(20), "Topples the scarecrow onto the foe. May make it flinch."),
     m("Wishbone Snap", Fairy, PHY, [75, 100, 10], 50, SureCrit, "Snaps a lucky wishbone. Always a critical hit."),
     m("Weathervane Pose", Steel, STA, [0, 0, 10], 50, User(&[(Defense, 2), (SpDefense, 1)]), "Holds still as a rooster weathervane. Sharply raises Defense and raises Sp. Def."),
     m("Wet Hen Fury", Water, PHY, [90, 100, 10], 52, User(&[(Attack, 1)]), "Nothing is angrier than a soaked hen. Raises the user's Attack."),
     m("Shell Shock", Electric, SPE, [100, 100, 10], 54, paralyze(20), "A shocking crack of eggshell lightning. May paralyze the foe."),
-    // 85
+    // 86
     m("Corn Cannon", Grass, SPE, [130, 100, 5], 55, Charge, "Loads its crop with corn on the first turn, then fires it on the second."),
     m("Fossil Breath", Dragon, SPE, [100, 100, 10], 56, Foe(&[(SpAttack, -1)], 20), "Exhales the dust of ages. May lower the foe's Sp. Atk."),
     m("Fox Raid", Dark, PHY, [90, 100, 10], 58, StealBoosts, "A sly henhouse raid that steals the foe's stat boosts before striking."),
     m("Worm Tunnel", Ground, PHY, [130, 100, 5], 60, Charge, "Tunnels underground after worms on the first turn, then bursts up beneath the foe."),
     m("Freezer Burn", Ice, SPE, [110, 90, 5], 62, freeze(20), "A blast from the back of the farmhouse freezer. May freeze the foe."),
-    // 90
+    // 91
     m("Rooster Roar", Normal, SPE, [140, 100, 5], 64, HpPower, "A full-throated rooster roar. Weaker the more hurt the user is."),
     m("Toxic Compost", Poison, SPE, [120, 90, 5], 66, poison(40), "Dumps a steaming compost heap on the foe. May poison it."),
     m("Boulder Brood", Rock, PHY, [130, 90, 5], 68, User(&[(Speed, -1)]), "Sits on the foe like a boulder-sized egg. Lowers the user's Speed."),
     m("Featherstorm", Flying, SPE, [140, 100, 5], 70, Charge, "Whips up a storm of loose feathers on the first turn, unleashes it on the second."),
     m("Molten Yolk", Fire, SPE, [140, 100, 5], 72, HpPower, "Erupts in a torrent of molten yolk. Weaker the more hurt the user is."),
-    // 95
+    // 96
     m("Pond Deluge", Water, SPE, [130, 90, 5], 74, Effect::None, "Dumps the entire duck pond onto the foe."),
     m("Chopping Block", Steel, PHY, [0, 30, 5], 75, Ohko, "The dreaded farmhouse axe. Knocks the foe out in one hit if it lands."),
     m("Grasshopper Stampede", Bug, PHY, [120, 100, 5], 76, Recoil, "Charges with a plague of grasshoppers. The user takes a third of the damage."),
     m("Thunder Roost", Electric, SPE, [140, 100, 5], 78, Charge, "Charges up on the metal weathervane, then calls down the lightning."),
     m("Final Clutch", Normal, PHY, [140, 100, 5], 80, Sacrifice, "Gives everything in one last glorious blow. The user faints."),
-    // 100
+    // 101
     m("Third Eye Crow", Psychic, SPE, [130, 90, 5], 82, Foe(&[(SpDefense, -1)], 30), "A prophetic crow from the third eye. May lower the foe's Sp. Def."),
     m("Haunted Henhouse", Ghost, SPE, [120, 100, 5], 84, Foe(&[(SpDefense, -1)], 20), "Unleashes every spirit of the old henhouse. May lower the foe's Sp. Def."),
     m("Coop Quake", Ground, PHY, [0, 30, 5], 86, Ohko, "Brings the whole coop down on the foe. A one-hit KO if it lands."),
     m("Pterodactyl Plunge", Dragon, PHY, [140, 90, 5], 88, Charge, "Soars sky-high on the first turn, then plunges like its ancestors on the second."),
     m("Nugget Nova", Fire, SPE, [130, 90, 5], 90, burn(30), "Explodes in a golden blast of crispy batter. May burn the foe."),
-    // 105
+    // 106
     m("Golden Egg Blessing", Fairy, SPE, [120, 100, 5], 93, Drain, "Lays a shimmering golden egg of light. Heals half the damage dealt."),
     m("Hive Mind Swarm", Bug, SPE, [130, 90, 5], 95, Foe(&[(SpDefense, -1)], 30), "Every insect in the yard swarms as one. May lower the foe's Sp. Def."),
     m("Mother Hen's Wrath", Fighting, PHY, [140, 90, 5], 97, Flinch(30), "Nothing stands before a hen defending her chicks. May make the foe flinch."),

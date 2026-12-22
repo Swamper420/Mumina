@@ -5,6 +5,7 @@ import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeade
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
+import { RoamLedge } from "coop_roam.slint";
 
 export component TitleBar inherits WindowTitleBar {
     subtitle: Store.window-subtitle;
@@ -382,30 +383,39 @@ export component Sidebar inherits Rectangle {
                 width: parent.width - 20px;
                 text: Theme.touch ? "Not connected. Tap Connect... above to join a Mumina server." : "Not connected. Click Connect... above to join a Mumina server.";
             }
-            if Store.connected: ScrollView {
-                VerticalLayout {
-                    padding-top: Theme.touch ? 4px : 2px;
-                    padding-bottom: Theme.touch ? 8px : 4px;
-                    spacing: Theme.touch ? 1px : 0px;
-                    for row in Store.tree: Rectangle {
-                        height: row.kind == 0 ? (Theme.touch ? 38px : 24px) : row.kind == 1 ? (Theme.touch ? 34px : 21px) : (Theme.touch ? 28px : 22px);
-                        if row.kind == 0: ChannelRowView {
-                            width: parent.width;
-                            data: row;
-                        }
-                        if row.kind == 1: PeerRowView {
-                            width: parent.width;
-                            data: row;
-                        }
-                        if row.kind == 2: Text {
-                            x: Theme.touch ? 10px : 8px;
-                            text: "In Lobby (No Voice)";
-                            color: Theme.text-muted;
-                            font-size: Theme.font-size-small;
-                            font-weight: 700;
-                            vertical-alignment: center;
+            if Store.connected: Rectangle {
+                ScrollView {
+                    rows := VerticalLayout {
+                        padding-top: Theme.touch ? 4px : 2px;
+                        padding-bottom: Theme.touch ? 8px : 4px;
+                        spacing: Theme.touch ? 1px : 0px;
+                        for row in Store.tree: Rectangle {
+                            height: row.kind == 0 ? (Theme.touch ? 38px : 24px) : row.kind == 1 ? (Theme.touch ? 34px : 21px) : (Theme.touch ? 28px : 22px);
+                            if row.kind == 0: ChannelRowView {
+                                width: parent.width;
+                                data: row;
+                            }
+                            if row.kind == 1: PeerRowView {
+                                width: parent.width;
+                                data: row;
+                            }
+                            if row.kind == 2: Text {
+                                x: Theme.touch ? 10px : 8px;
+                                text: "In Lobby (No Voice)";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
                         }
                     }
+                }
+                // Chickens stand on the dock's top edge, and leave when the channels need the room.
+                if !Theme.touch: RoamLedge {
+                    x: 8px;
+                    y: parent.height - self.height;
+                    width: parent.width - 16px;
+                    fits: rows.preferred-height + self.height <= parent.height;
                 }
             }
         }

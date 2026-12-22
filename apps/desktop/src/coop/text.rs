@@ -1,8 +1,8 @@
 //! Pure text and colour formatting for the chickens page.
 
 use mumina_client_core::chicken::{
-    Category, Element, HATCH_SECS, LEVEL_SECS, MAX_LEVEL, Nature, Stat, Status, element_of,
-    level_for, stat_name,
+    Category, Chicken, Element, HATCH_SECS, LEVEL_SECS, MAX_LEVEL, Nature, Stat, Status,
+    element_of, level_for_xp, stat_name, xp_at_level, xp_to_next,
 };
 
 /// Preset feather colours, one per type a chicken can have.
@@ -46,26 +46,50 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
-/// Progress (0..=1) towards hatching or the next level, with its explanation.
-pub fn progress(online_secs: u64) -> (f32, String) {
-    match level_for(online_secs) {
-        None => (
-            online_secs as f32 / HATCH_SECS as f32,
-            format!(
-                "Hatches after {} more online",
-                duration(HATCH_SECS - online_secs)
-            ),
+/// Progress (0..=1) towards hatching or the next level, with its explanation. `online` is the
+/// online time by now, which may run ahead of the chicken as last sent.
+pub fn progress(me: &Chicken, online: u64) -> (f32, String) {
+    match (me.level(), &me.career) {
+        (None, _) => {
+            let hatch = me.hatch_secs();
+            let left = hatch.saturating_sub(online);
+            let text = if left == 0 {
+                "About to hatch".into()
+            } else {
+                format!("Hatches after {} more online", duration(left))
+            };
+            (1.0 - left as f32 / hatch as f32, text)
+        }
+        (Some(level), _) if level >= MAX_LEVEL => (1.0, "Highest level reached".into()),
+        (Some(level), Some(career)) => (
+            xp_into(career.xp, level) as f32 / xp_to_next(level) as f32,
+            format!("{} to level {}", xp(career.xp), level + 1),
         ),
-        Some(level) if level >= MAX_LEVEL => (1.0, "Highest level reached".into()),
-        Some(level) => {
+        // Servers without XP: levels come with online time.
+        (Some(level), None) => {
             let next = HATCH_SECS + u64::from(level) * LEVEL_SECS;
-            let left = next.saturating_sub(online_secs);
-            (
-                1.0 - left as f32 / LEVEL_SECS as f32,
-                format!("Level {} after {} more online", level + 1, duration(left)),
-            )
+            let left = next.saturating_sub(online);
+            let text = if left == 0 {
+                format!("About to reach level {}", level + 1)
+            } else {
+                format!("Level {} after {} more online", level + 1, duration(left))
+            };
+            (1.0 - left as f32 / LEVEL_SECS as f32, text)
         }
     }
+}
+
+fn xp_into(total: u32, level: u8) -> u32 {
+    total.saturating_sub(xp_at_level(level))
+}
+
+/// "120 / 240 XP" within the level that `total` XP has reached.
+pub fn xp(total: u32) -> String {
+    let level = level_for_xp(total);
+    if level >= MAX_LEVEL {
+        return "Highest level reached".into();
+    }
+    format!("{} / {} XP", xp_into(total, level), xp_to_next(level))
 }
 
 /// "0:42" for a countdown in milliseconds (rounded up to whole seconds).
@@ -155,12 +179,14 @@ pub fn status(s: Status) -> (&'static str, u32) {
     }
 }
 
+/// Short battle stage names, indexed like `Stat`.
+pub const STAGE_NAMES: [&str; 7] = ["Atk", "Def", "SpA", "SpD", "Spe", "Acc", "Eva"];
+
 /// Changed battle stages, e.g. "Atk +2  Spe −1" (indexed like `Stat`).
 pub fn stages(stages: &[i8; 7]) -> String {
-    const SHORT: [&str; 7] = ["Atk", "Def", "SpA", "SpD", "Spe", "Acc", "Eva"];
     stages
         .iter()
-        .zip(SHORT)
+        .zip(STAGE_NAMES)
         .filter(|(s, _)| **s != 0)
         .map(|(s, name)| {
             if *s > 0 {
@@ -176,6 +202,7 @@ pub fn stages(stages: &[i8; 7]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mumina_client_core::chicken::{Career, EGG_SECS};
     use std::collections::HashSet;
 
     #[test]
@@ -188,24 +215,58 @@ mod tests {
         assert_eq!(duration(3600 + 12 * 60 - 30), "1 h 12 min");
     }
 
+    /// Progress of a chicken without a career (an older server) after `secs` online.
+    fn by_time(secs: u64) -> (f32, String) {
+        let me = Chicken {
+            online_secs: secs,
+            ..Chicken::default()
+        };
+        progress(&me, secs)
+    }
+
     #[test]
-    fn progress_counts_towards_hatching_then_levels() {
-        let (p, text) = progress(0);
-        assert_eq!(p, 0.0);
-        assert_eq!(text, "Hatches after 3 h more online");
-        let (p, text) = progress(HATCH_SECS - 72 * 60);
+    fn without_xp_progress_follows_online_time() {
+        assert_eq!(by_time(0), (0.0, "Hatches after 3 h more online".into()));
+        let (p, text) = by_time(HATCH_SECS - 72 * 60);
         assert!(p > 0.5 && p < 1.0);
         assert_eq!(text, "Hatches after 1 h 12 min more online");
-        let (p, text) = progress(HATCH_SECS);
+        let (p, text) = by_time(HATCH_SECS);
         assert_eq!(p, 0.0);
         assert_eq!(text, "Level 2 after 3 h more online");
-        let (p, text) = progress(HATCH_SECS + LEVEL_SECS + LEVEL_SECS / 2);
+        let (p, text) = by_time(HATCH_SECS + LEVEL_SECS + LEVEL_SECS / 2);
         assert!((p - 0.5).abs() < 1e-6);
         assert_eq!(text, "Level 3 after 1 h 30 min more online");
-        assert_eq!(
-            progress(u64::MAX / 2),
-            (1.0, "Highest level reached".into())
-        );
+        assert_eq!(by_time(u64::MAX / 2), (1.0, "Highest level reached".into()));
+        // The local clock runs past the level before the server says so.
+        let me = Chicken {
+            online_secs: HATCH_SECS,
+            ..Chicken::default()
+        };
+        let (p, text) = progress(&me, HATCH_SECS + LEVEL_SECS + 9);
+        assert_eq!((p, text.as_str()), (1.0, "About to reach level 2"));
+    }
+
+    #[test]
+    fn with_a_career_progress_is_xp() {
+        let mut me = Chicken {
+            online_secs: 60,
+            career: Some(Career::default()),
+            ..Chicken::default()
+        };
+        assert_eq!(progress(&me, 120).1, "Hatches after 8 min more online");
+        assert_eq!(progress(&me, EGG_SECS + 1), (1.0, "About to hatch".into()));
+        me.online_secs = EGG_SECS;
+        let at = |me: &mut Chicken, xp| {
+            me.career.as_mut().unwrap().xp = xp;
+            progress(me, u64::MAX / 2)
+        };
+        assert_eq!(at(&mut me, 0), (0.0, "0 / 48 XP to level 2".into()));
+        let half = xp_at_level(12) + xp_to_next(12) / 2;
+        assert_eq!(at(&mut me, half), (0.5, "68 / 136 XP to level 13".into()));
+        assert_eq!(xp(half), "68 / 136 XP");
+        let top = xp_at_level(MAX_LEVEL);
+        assert_eq!(at(&mut me, top), (1.0, "Highest level reached".into()));
+        assert_eq!(xp(top), "Highest level reached");
     }
 
     #[test]

@@ -1,10 +1,10 @@
-// Pet chickens, "My Chicken" tab: the chicken's profile, stats, moves, features and the
-// level-up move offer.
+// Pet chickens, "My Chicken" tab: the chicken's profile, battle record, stats, moves, badges,
+// features and the level-up move offer.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Muted, ScrollView } from "widgets.slint";
+import { AeroButton, Muted, ScrollView, TipArea } from "widgets.slint";
 import { CoopState } from "coop_state.slint";
-import { CoopCard, MoveCard, Sprite, StatBar, TypeBadge } from "coop_parts.slint";
+import { CoopCard, Figure, Medal, MoveCard, SpriteTile, StatBar, TypeBadge, XpBar } from "coop_parts.slint";
 
 /// "Level 5! Nugget can learn one move": pick one of the offered moves (and, with four known,
 /// the move to forget), or skip.
@@ -118,117 +118,175 @@ component OfferCard inherits Rectangle {
     }
 }
 
-/// Sprite, name, type, level progress, nature and record.
-component ProfileCard inherits CoopCard {
-    in property <length> sprite-size: 192px;
-    HorizontalLayout {
+component NameLine inherits HorizontalLayout {
+    spacing: 8px;
+    Text {
+        text: CoopState.name;
+        color: Theme.text-bright;
+        font-size: Theme.font-size-heading;
+        font-weight: 700;
+        overflow: elide;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+    if CoopState.has-cluck: VerticalLayout {
         alignment: center;
-        Rectangle {
-            width: root.sprite-size;
-            height: root.sprite-size;
-            background: Theme.input;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.border-inset;
-            Rectangle {
-                y: parent.height * 0.82;
-                width: parent.width * 0.7;
-                height: parent.height * 0.1;
-                border-radius: self.height / 2;
-                background: Theme.track-subtle;
-            }
-            Sprite {
-                width: parent.width - 8px;
-                height: parent.height - 8px;
-                source: CoopState.sprite;
+        AeroButton {
+            compact: true;
+            icon: @image-url("icons/speaker.svg");
+            tip: "Play the cluck";
+            clicked => {
+                CoopState.play-cluck();
             }
         }
     }
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: CoopState.name;
-            color: Theme.text-bright;
-            font-size: Theme.font-size-heading;
-            font-weight: 700;
-            overflow: elide;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
+}
+
+component LevelLine inherits HorizontalLayout {
+    spacing: 8px;
+    Text {
+        text: CoopState.level-text;
+        color: Theme.text;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    if !CoopState.is-egg: TypeBadge {
+        text: CoopState.type-name;
+        tone: CoopState.type-color;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+component NatureLine inherits HorizontalLayout {
+    spacing: 6px;
+    Text {
+        text: "Nature";
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+    }
+    Text {
+        text: CoopState.nature;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: word-wrap;
+    }
+}
+
+/// Sprite, name, type, level progress and nature, and how a chicken gets on.
+component ProfileCard inherits CoopCard {
+    // The sprite beside the text instead of above it.
+    in property <bool> narrow;
+    if root.narrow: HorizontalLayout {
+        spacing: 12px;
+        SpriteTile {
+            width: 128px;
+            source: CoopState.sprite;
         }
-        if CoopState.has-cluck: VerticalLayout {
+        VerticalLayout {
             alignment: center;
-            AeroButton {
-                compact: true;
-                icon: @image-url("icons/speaker.svg");
-                tip: "Play the cluck";
-                clicked => {
-                    CoopState.play-cluck();
+            spacing: 6px;
+            NameLine { }
+            LevelLine { }
+            if CoopState.nature != "": NatureLine { }
+        }
+    }
+    if !root.narrow: HorizontalLayout {
+        alignment: center;
+        SpriteTile {
+            width: 192px;
+            source: CoopState.sprite;
+        }
+    }
+    if !root.narrow: NameLine { }
+    if !root.narrow: LevelLine { }
+    VerticalLayout {
+        spacing: 3px;
+        XpBar {
+            fraction: CoopState.progress;
+        }
+        Text {
+            text: CoopState.progress-text;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
+    }
+    if !root.narrow && CoopState.nature != "": NatureLine { }
+    Muted {
+        text: CoopState.is-egg ? (CoopState.solo-ready ? "The egg hatches while you are connected to the server." : "The egg hatches, and your chicken grows, while you are connected to the server.")
+            : CoopState.solo-ready ? "Win battles for XP. Tougher foes, win streaks and the first win of the day pay more. Even a loss pays a little, and so does time on the server."
+            : "Your chicken gains levels while you are connected to the server.";
+    }
+}
+
+/// Streaks and records.
+component RecordCard inherits CoopCard {
+    title: "Battle record";
+    if CoopState.solo-ready: HorizontalLayout {
+        spacing: 6px;
+        Figure {
+            value: CoopState.streak;
+            label: "Win streak";
+            tone: CoopState.streak > 1 ? Theme.text-warn : Theme.text-bright;
+        }
+        Figure {
+            value: CoopState.best-streak;
+            label: "Best streak";
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        if CoopState.solo-ready: Figure {
+            value: CoopState.solo-record;
+            label: "Solo";
+            tip: "Against wild chickens and trainers";
+        }
+        Figure {
+            value: CoopState.wins + "W " + CoopState.losses + "L";
+            label: "Against players";
+        }
+    }
+}
+
+/// The Coop League badges: earned ones in colour.
+component BadgesCard inherits CoopCard {
+    title: "Badges";
+    note: CoopState.badge-count + " / " + CoopState.league.length;
+    FlexboxLayout {
+        spacing: 6px;
+        for t in CoopState.league: Rectangle {
+            width: Theme.touch ? 78px : 76px;
+            height: Theme.touch ? 62px : 56px;
+            accessible-role: list-item;
+            accessible-label: t.badge + (t.beaten ? ", earned" : ", not earned yet");
+            TipArea {
+                tip: t.beaten ? t.badge + " badge, from " + t.name : t.next ? "Beat " + t.name + " to earn it" : "Beat the trainers before " + t.name + " first";
+            }
+            VerticalLayout {
+                spacing: 3px;
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    Medal {
+                        tone: t.type-color;
+                        earned: t.beaten;
+                        next: t.next;
+                    }
+                }
+                Text {
+                    text: t.badge;
+                    color: t.beaten ? Theme.text : t.next ? Theme.text-accent : Theme.text-muted;
+                    font-size: Theme.font-size-caption;
+                    horizontal-alignment: center;
+                    overflow: elide;
                 }
             }
         }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: CoopState.level-text;
-            color: Theme.text;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        if !CoopState.is-egg: TypeBadge {
-            text: CoopState.type-name;
-            tone: CoopState.type-color;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        if !CoopState.is-egg: Text {
-            text: CoopState.wins + "W  " + CoopState.losses + "L";
-            color: Theme.text-secondary;
-            font-family: Theme.font-mono;
-            vertical-alignment: center;
-        }
-    }
-    VerticalLayout {
-        spacing: 3px;
-        Rectangle {
-            height: 8px;
-            border-width: 1px;
-            border-color: Theme.border-inset;
-            background: Theme.panel;
-            Rectangle {
-                x: 1px;
-                y: 1px;
-                height: parent.height - 2px;
-                width: (parent.width - 2px) * clamp(CoopState.progress, 0, 1);
-                background: Theme.meter-fill;
-            }
-        }
-        Muted {
-            text: CoopState.progress-text;
-        }
-    }
-    if CoopState.nature != "": HorizontalLayout {
-        spacing: 6px;
-        Text {
-            text: "Nature";
-            color: Theme.text-secondary;
-            font-size: Theme.font-size-small;
-            vertical-alignment: center;
-        }
-        Text {
-            text: CoopState.nature;
-            color: Theme.text;
-            font-size: Theme.font-size-small;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-    }
-    Text {
-        text: CoopState.hat-count == 1 ? "1 hat in the wardrobe" : CoopState.hat-count + " hats in the wardrobe";
-        color: Theme.text-muted;
-        font-size: Theme.font-size-small;
     }
 }
 
@@ -257,8 +315,8 @@ component MovesCard inherits CoopCard {
 }
 
 component FeaturesCard inherits CoopCard {
-    title: "Features";
-    note: CoopState.features.length > 0 ? "unlocked by levelling up" : "";
+    title: "Looks and wardrobe";
+    note: CoopState.features.length > 0 ? "grows with its level" : "";
     if CoopState.features.length == 0: Muted {
         text: "Your chicken grows and gains new feathers as it levels up.";
     }
@@ -281,6 +339,9 @@ component FeaturesCard inherits CoopCard {
     if CoopState.next-feature != "": Muted {
         text: CoopState.next-feature;
     }
+    Muted {
+        text: CoopState.hat-count == 0 ? "No hats yet" : CoopState.hat-count == 1 ? "1 hat in the wardrobe" : CoopState.hat-count + " hats in the wardrobe";
+    }
 }
 
 export component ChickenTab inherits ScrollView {
@@ -289,17 +350,18 @@ export component ChickenTab inherits ScrollView {
         alignment: center;
         padding: Theme.touch ? 6px : 14px;
         VerticalLayout {
-            max-width: 900px;
+            width: min(960px, root.visible-width - (Theme.touch ? 12px : 28px));
             spacing: 12px;
             alignment: start;
             if CoopState.offer-open: OfferCard { }
             if root.wide: HorizontalLayout {
                 spacing: 12px;
                 VerticalLayout {
-                    width: 280px;
+                    width: 290px;
                     spacing: 12px;
                     alignment: start;
                     ProfileCard { }
+                    if !CoopState.is-egg: RecordCard { }
                     FeaturesCard { }
                 }
                 VerticalLayout {
@@ -308,15 +370,18 @@ export component ChickenTab inherits ScrollView {
                     alignment: start;
                     StatsCard { }
                     MovesCard { }
+                    if CoopState.solo-ready: BadgesCard { }
                 }
             }
             if !root.wide: VerticalLayout {
                 spacing: Theme.touch ? 8px : 12px;
                 ProfileCard {
-                    sprite-size: min(192px, root.width - 60px);
+                    narrow: true;
                 }
+                if !CoopState.is-egg: RecordCard { }
                 StatsCard { }
                 MovesCard { }
+                if CoopState.solo-ready: BadgesCard { }
                 FeaturesCard { }
             }
         }

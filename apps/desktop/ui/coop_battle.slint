@@ -1,170 +1,82 @@
 // Pet chickens, battle overlay laid out like a classic handheld monster battle: the foe top
-// right with its status box, mine bottom left with HP numbers, the log and the four moves below.
+// right with its status box, mine bottom left (`coop_battle_stage.slint`), the log and the four
+// moves below, and the result over it all (`coop_battle_result.slint`).
 
 import { Theme } from "theme.slint";
-import { AeroButton, ConfirmDialog, FlatIconButton, Gloss, ListView, ScrollView, Tag, TipArea, UiSound } from "widgets.slint";
-import { CoopState, CoopFighter, CoopBattleMove } from "coop_state.slint";
-import { Countdown, HatTile, HpBar, Sprite, TypeBadge } from "coop_parts.slint";
+import { AeroButton, ConfirmDialog, Gloss, ListView, ScrollView, Tag, TipArea, UiSound } from "widgets.slint";
+import { CoopState, CoopBattleMove } from "coop_state.slint";
+import { Countdown, HatTile } from "coop_parts.slint";
+import { BattleField } from "coop_battle_stage.slint";
+import { BattleResult } from "coop_battle_result.slint";
 
-/// Name, level, type, status, HP bar (and HP numbers for my chicken) and stage changes.
-component FighterBox inherits Rectangle {
-    in property <CoopFighter> data;
-    in property <bool> numbers;
-    background: Theme.glass-dialog;
-    border-width: 1px;
-    border-color: Theme.border-control;
-    border-radius: Theme.radius-md;
-    drop-shadow-blur: 6px;
-    drop-shadow-color: Theme.popup-shadow;
-    Gloss {
-        tone: Theme.inner-highlight;
-    }
-    VerticalLayout {
-        padding: 6px;
-        padding-left: 8px;
-        spacing: 3px;
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: root.data.name;
-                color: Theme.text-bright;
-                font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            if root.data.has-cluck: FlatIconButton {
-                icon: @image-url("icons/speaker.svg");
-                height: Theme.touch ? 24px : 16px;
-                width: Theme.touch ? 28px : 20px;
-                icon-size: Theme.touch ? 13px : 10px;
-                tip: "Play " + root.data.name + "'s cluck";
-                clicked => {
-                    CoopState.play-player-cluck(root.data.session-id);
-                }
-            }
-            Text {
-                text: root.data.level;
-                color: Theme.text;
-                font-size: Theme.font-size-small;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            TypeBadge {
-                text: root.data.type-name;
-                tone: root.data.type-color;
-            }
-            if root.data.status != "": Tag {
-                text: root.data.status;
-                tone: root.data.status-color;
-            }
-            Text {
-                text: root.data.stages;
-                color: Theme.text-muted;
-                font-size: Theme.font-size-caption;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            Text {
-                text: "HP";
-                color: Theme.text-warn;
-                font-size: Theme.font-size-micro;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                HpBar {
-                    hp: root.data.hp;
-                    max-hp: root.data.max-hp;
-                }
-            }
-        }
-        if root.numbers: Text {
-            text: root.data.hp + " / " + root.data.max-hp;
-            color: Theme.text;
-            font-family: Theme.font-mono;
-            font-size: Theme.font-size-small;
-            horizontal-alignment: right;
-        }
-        if !root.numbers: Text {
-            text: root.data.nickname;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-caption;
-            overflow: elide;
-        }
-    }
-}
-
-/// A chicken standing on its patch of ground.
-component Standing inherits Rectangle {
-    in property <image> source;
-    Rectangle {
-        y: parent.height * 0.8;
-        width: parent.width * 0.9;
-        height: parent.height * 0.16;
-        border-radius: self.height / 2;
-        background: Theme.track-subtle;
-        border-width: 1px;
-        border-color: Theme.gloss-soft;
-    }
-    Sprite {
-        width: parent.width;
-        height: parent.height;
-        source: root.source;
-    }
-}
-
+/// A move: name and PP, type with power and accuracy, and how it does against this foe.
 component MoveButton inherits Rectangle {
     in property <CoopBattleMove> data;
+    // The key that picks it, 1..4.
+    in property <int> key;
     in property <bool> present;
     in property <bool> enabled;
-    in property <bool> picked;
     callback clicked();
     property <bool> hot: root.enabled && ta.has-hover;
+    property <bool> status-move: root.data.effect == "";
+    property <string> figures: (root.data.power == "—" ? root.data.category : "Pow " + root.data.power) + "  Acc " + root.data.accuracy;
     accessible-role: button;
     accessible-label: root.data.name;
+    accessible-description: root.data.type-name + ", " + root.figures + (root.status-move ? "" : ", " + root.data.effect);
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     visible: root.present;
     horizontal-stretch: 1;
-    min-height: Theme.touch ? 48px : 40px;
+    vertical-stretch: 1;
+    min-height: Theme.touch ? 60px : 52px;
     border-radius: Theme.radius-sm;
     border-width: 1px;
-    border-color: root.picked ? Theme.border-pressed : root.hot ? Theme.border-accent : root.enabled ? Theme.border-control : Theme.border-subtle;
-    background: root.picked ? Theme.btn-active : !root.enabled ? Theme.btn-disabled : ta.pressed ? Theme.btn-active : root.hot ? Theme.btn-hover : Theme.btn;
-    drop-shadow-offset-y: root.enabled && !root.picked ? 1px : 0px;
+    border-color: root.hot ? Theme.border-accent : root.enabled ? Theme.border-control : Theme.border-subtle;
+    background: !root.enabled ? Theme.btn-disabled : ta.pressed ? Theme.btn-active : root.hot ? Theme.btn-hover : Theme.btn;
+    drop-shadow-offset-y: root.enabled ? 1px : 0px;
     drop-shadow-color: Theme.btn-shadow;
     Gloss {
-        tone: !root.enabled ? Theme.gloss-soft : ta.pressed || root.picked ? Theme.gloss-pressed : Theme.gloss;
+        tone: !root.enabled ? Theme.gloss-soft : ta.pressed ? Theme.gloss-pressed : Theme.gloss;
     }
-    Rectangle {
+    strip := Rectangle {
         x: 1px;
         y: 1px;
-        width: 4px;
+        width: Theme.touch ? 5px : 15px;
         height: parent.height - 2px;
         border-top-left-radius: Theme.radius-xs;
         border-bottom-left-radius: Theme.radius-xs;
-        background: root.enabled ? root.data.type-color : root.data.type-color.with-alpha(0.35);
+        background: root.enabled ? root.data.type-color.darker(25%) : root.data.type-color.with-alpha(0.3);
+        if !Theme.touch: Text {
+            text: root.key;
+            color: root.enabled ? Theme.text-bright : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     VerticalLayout {
-        padding-left: 11px;
-        padding-right: 6px;
+        padding-left: strip.width + 7px;
+        padding-right: 7px;
         alignment: center;
-        spacing: 1px;
-        Text {
-            text: root.data.name;
-            color: !root.enabled && !root.picked ? Theme.text-muted : root.hot ? Theme.text-bright : Theme.text;
-            font-weight: 700;
-            overflow: elide;
+        spacing: Theme.touch ? 2px : 1px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.data.name;
+                color: !root.enabled ? Theme.text-muted : root.hot ? Theme.text-bright : Theme.text;
+                font-weight: 700;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.data.pp + "/" + root.data.max-pp;
+                color: root.data.pp == 0 ? Theme.text-danger : root.data.pp * 4 <= root.data.max-pp ? Theme.text-warn : Theme.text-secondary;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-size-caption;
+                vertical-alignment: center;
+            }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -173,19 +85,33 @@ component MoveButton inherits Rectangle {
                 color: root.enabled ? root.data.type-color.brighter(30%) : Theme.text-muted;
                 font-size: Theme.font-size-caption;
                 font-weight: 700;
-                horizontal-stretch: 1;
-                overflow: elide;
+                horizontal-stretch: 0;
             }
             Text {
-                text: "PP " + root.data.pp + "/" + root.data.max-pp;
-                color: root.data.pp == 0 ? Theme.text-danger : root.data.pp * 4 <= root.data.max-pp ? Theme.text-warn : Theme.text-secondary;
-                font-family: Theme.font-mono;
+                text: root.figures;
+                color: root.enabled ? Theme.text-secondary : Theme.text-muted;
                 font-size: Theme.font-size-caption;
+                overflow: elide;
+                horizontal-stretch: 1;
             }
+        }
+        Text {
+            text: root.status-move ? root.data.description
+                : root.data.effect-tone > 0 ? "▲ " + root.data.effect
+                : root.data.effect-tone == -1 ? "▼ " + root.data.effect
+                : root.data.effect-tone < -1 ? "✕ " + root.data.effect
+                : root.data.effect;
+            color: !root.enabled || root.data.effect-tone == 0 ? Theme.text-muted
+                : root.data.effect-tone > 0 ? Theme.text-success
+                : root.data.effect-tone == -1 ? Theme.text-warn
+                : Theme.text-danger;
+            font-size: Theme.font-size-caption;
+            font-weight: root.data.effect-tone == 0 ? 400 : 700;
+            overflow: elide;
         }
     }
     ta := TipArea {
-        tip: root.present ? root.data.category + "  Pow " + root.data.power + "  Acc " + root.data.accuracy + "\n" + root.data.description : "";
+        tip: root.present ? root.data.category + ", " + root.data.pp + " of " + root.data.max-pp + " PP left\n" + root.data.description : "";
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
@@ -238,30 +164,59 @@ component BattleLog inherits Rectangle {
     }
 }
 
-/// Moves while choosing, the hat claim, or the result.
+global BattleMoves {
+    // Out of PP moves can't be picked, unless all are (any pick is then Struggle).
+    pure public function usable(slot: int) -> bool {
+        slot < CoopState.battle-moves.length && (CoopState.struggle || CoopState.battle-moves[slot].pp > 0)
+    }
+}
+
+/// A line of text in the middle of the action panel.
+component PanelNote inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-size-title;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+/// Moves while choosing, or the hat claim; quiet while a turn plays.
 component ActionPanel inherits Rectangle {
-    if CoopState.battle-phase == 0 && !CoopState.chosen: VerticalLayout {
+    in property <bool> choosing;
+    callback skip();
+    if CoopState.battle-playing: Rectangle {
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.skip();
+            }
+        }
+        PanelNote {
+            text: Theme.touch ? "Tap to skip" : "Click or press Space to skip";
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+        }
+    }
+    if root.choosing: VerticalLayout {
         spacing: 6px;
         for r in 2: HorizontalLayout {
             spacing: 6px;
             for c in 2: MoveButton {
                 property <int> slot: r * 2 + c;
+                // Both columns are equally wide whatever they say.
+                width: (root.width - 6px) / 2;
+                key: self.slot + 1;
                 present: self.slot < CoopState.battle-moves.length;
                 data: CoopState.battle-moves[self.slot];
-                enabled: self.present && (CoopState.struggle || CoopState.battle-moves[self.slot].pp > 0);
+                enabled: BattleMoves.usable(self.slot);
                 clicked => {
                     CoopState.act(self.slot);
                 }
             }
         }
     }
-    if CoopState.battle-phase == 0 && CoopState.chosen: Text {
+    if CoopState.battle-phase == 0 && CoopState.chosen && !CoopState.battle-playing: PanelNote {
         text: CoopState.waiting-text;
-        color: Theme.text-secondary;
-        font-size: Theme.font-size-title;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: word-wrap;
     }
     if CoopState.battle-phase == 1 && CoopState.claim-mine: VerticalLayout {
         spacing: 6px;
@@ -284,46 +239,62 @@ component ActionPanel inherits Rectangle {
             }
         }
     }
-    if CoopState.battle-phase == 1 && !CoopState.claim-mine: Text {
+    if CoopState.battle-phase == 1 && !CoopState.claim-mine: PanelNote {
         text: CoopState.claim-text;
-        color: Theme.text-secondary;
-        font-size: Theme.font-size-title;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: word-wrap;
     }
-    if CoopState.battle-phase == 2: VerticalLayout {
+}
+
+/// Opponent, turn, countdown and Forfeit.
+component BattleStrip inherits Rectangle {
+    height: Theme.toolbar-height;
+    background: Theme.toolbar;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
         spacing: 8px;
-        alignment: center;
-        Rectangle {
-            height: Theme.touch ? 44px : 38px;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            property <color> tone: CoopState.result-kind > 0 ? Theme.text-success : CoopState.result-kind < 0 ? Theme.text-danger : Theme.text-accent;
-            border-color: self.tone.with-alpha(0.6);
-            background: self.tone.with-alpha(0.14);
-            Text {
-                text: CoopState.result-title;
-                color: parent.tone;
-                font-size: Theme.font-size-heading;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        Tag {
+            text: CoopState.battle-kind == 2 ? "LEAGUE" : CoopState.battle-kind == 1 ? "WILD" : "DUEL";
+            tone: CoopState.battle-kind == 2 ? Theme.text-warn : CoopState.battle-kind == 1 ? Theme.text-success : Theme.text-accent;
         }
-        if CoopState.result-detail != "": Text {
-            text: CoopState.result-detail;
-            color: Theme.text;
-            horizontal-alignment: center;
-            wrap: word-wrap;
+        Text {
+            text: CoopState.battle-kind == 1 ? CoopState.foe.name : CoopState.foe.nickname;
+            color: Theme.text-bright;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
         }
-        HorizontalLayout {
+        Text {
+            // Phones show the title's trainer by name only.
+            text: root.width >= 520px ? CoopState.battle-title : "";
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if CoopState.battle-phase == 0: Text {
+            text: CoopState.battle-turn;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        if CoopState.battle-timer != "" && !CoopState.battle-playing: Countdown {
+            text: CoopState.battle-timer;
+            fraction: CoopState.battle-timer-fraction;
+            low: CoopState.battle-timer-low;
+        }
+        if CoopState.battle-phase == 0: VerticalLayout {
             alignment: center;
             AeroButton {
-                text: "Close";
-                primary: true;
+                compact: true;
+                danger: true;
+                text: "Forfeit";
+                enabled: !CoopState.battle-playing;
+                tip: "Give up this battle (counts as a loss)";
                 clicked => {
-                    CoopState.close-battle();
+                    CoopState.confirm-forfeit = true;
                 }
             }
         }
@@ -332,129 +303,117 @@ component ActionPanel inherits Rectangle {
 
 export component BattleOverlay inherits Rectangle {
     property <bool> wide: root.width >= 640px;
+    property <bool> choosing: CoopState.battle-phase == 0 && !CoopState.chosen && !CoopState.battle-playing;
     background: Theme.surface;
+    init => {
+        keys.focus();
+    }
+    function pick(slot: int) {
+        if root.choosing && BattleMoves.usable(slot) {
+            UiSound.play(1);
+            CoopState.act(slot);
+        }
+    }
+    // On from the result: a rematch with the trainer who won, else back to the Battle tab.
+    function go-on() {
+        if CoopState.battle-kind == 2 && CoopState.result-kind < 0 {
+            let trainer = CoopState.battle-trainer;
+            CoopState.close-battle();
+            CoopState.fight-trainer(trainer);
+        } else {
+            if CoopState.battle-kind != 0 {
+                CoopState.tab = 0;
+            }
+            CoopState.close-battle();
+        }
+    }
     TouchArea {
         scroll-event(e) => {
             accept
         }
     }
-    VerticalLayout {
-        // Top strip: opponent, turn, countdown and Forfeit.
-        Rectangle {
-            height: Theme.toolbar-height;
-            background: Theme.toolbar;
-            border-width: 1px;
-            border-color: Theme.border-dark;
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 8px;
-                Text {
-                    text: "Battle vs " + CoopState.foe.nickname;
-                    color: Theme.text;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    overflow: elide;
+    // 1-4 pick a move, Space skips a playing turn, Enter goes on from the result.
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.repeat || CoopState.confirm-forfeit || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+                return reject;
+            }
+            if e.text == " " && CoopState.battle-playing {
+                CoopState.skip-playback();
+                return accept;
+            }
+            if e.text == "1" { root.pick(0); return accept; }
+            if e.text == "2" { root.pick(1); return accept; }
+            if e.text == "3" { root.pick(2); return accept; }
+            if e.text == "4" { root.pick(3); return accept; }
+            if e.text == Key.Return && CoopState.battle-phase == 2 {
+                root.go-on();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            BattleStrip { }
+            BattleField {
+                vertical-stretch: 1;
+                min-height: Theme.touch ? 200px : 180px;
+                clicked => {
+                    keys.focus();
+                    if CoopState.battle-playing {
+                        CoopState.skip-playback();
+                    }
                 }
-                Text {
-                    text: CoopState.battle-turn;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+            }
+            bottom := Rectangle {
+                // Taller while the winner picks a hat from the loser's (up to 64).
+                property <bool> claiming: CoopState.battle-phase == 1 && CoopState.claim-mine;
+                height: root.wide ? (self.claiming ? 190px : Theme.touch ? 144px : 128px) : (Theme.touch ? 236px : 216px) + (self.claiming ? 90px : 0px);
+                background: Theme.toolbar;
+                border-width: 1px;
+                border-color: Theme.border-dark;
+                if root.wide: HorizontalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    BattleLog {
+                        horizontal-stretch: 2;
+                        preferred-width: 0px;
+                    }
+                    ActionPanel {
+                        horizontal-stretch: 3;
+                        preferred-width: 0px;
+                        choosing: root.choosing;
+                        skip => {
+                            CoopState.skip-playback();
+                        }
+                    }
                 }
-                if CoopState.battle-timer != "": Countdown {
-                    text: CoopState.battle-timer;
-                    fraction: CoopState.battle-timer-fraction;
-                    low: CoopState.battle-timer-low;
-                }
-                if CoopState.battle-phase == 0: VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        danger: true;
-                        text: "Forfeit";
-                        tip: "Give up this battle (counts as a loss)";
-                        clicked => {
-                            CoopState.confirm-forfeit = true;
+                if !root.wide: VerticalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    BattleLog {
+                        vertical-stretch: 1;
+                    }
+                    ActionPanel {
+                        height: (Theme.touch ? 128px : 112px) + (bottom.claiming ? 90px : 0px);
+                        choosing: root.choosing;
+                        skip => {
+                            CoopState.skip-playback();
                         }
                     }
                 }
             }
         }
-        // The field.
-        field := Rectangle {
-            property <length> foe-size: min(self.height * 0.5, self.width * 0.3);
-            property <length> my-size: min(self.height * 0.58, self.width * 0.36);
-            property <length> box-w: min(260px, self.width * 0.5 - 16px);
-            vertical-stretch: 1;
-            min-height: Theme.touch ? 200px : 180px;
-            clip: true;
-            // Domain colours: dusk sky over a dark meadow.
-            background: @linear-gradient(180deg, #101b26 0%, #0b1118 55%, #10180e 56%, #0c130b 100%);
-            Standing {
-                x: parent.width - self.width - parent.width * 0.08;
-                y: parent.height * 0.06;
-                width: field.foe-size;
-                height: field.foe-size;
-                source: CoopState.foe.sprite;
-            }
-            FighterBox {
-                x: 10px;
-                y: 10px;
-                width: field.box-w;
-                height: self.preferred-height;
-                data: CoopState.foe;
-            }
-            Standing {
-                x: parent.width * 0.06;
-                y: parent.height - self.height - 2px;
-                width: field.my-size;
-                height: field.my-size;
-                source: CoopState.mine.sprite;
-            }
-            FighterBox {
-                x: parent.width - self.width - 10px;
-                y: parent.height - self.height - 10px;
-                width: field.box-w;
-                height: self.preferred-height;
-                data: CoopState.mine;
-                numbers: true;
-            }
-        }
-        // Log and actions.
-        bottom := Rectangle {
-            // Taller while the winner picks a hat from the loser's (up to 64).
-            property <bool> claiming: CoopState.battle-phase == 1 && CoopState.claim-mine;
-            height: root.wide ? (self.claiming ? 190px : Theme.touch ? 124px : 108px) : (Theme.touch ? 220px : 200px) + (self.claiming ? 90px : 0px);
-            background: Theme.toolbar;
-            border-width: 1px;
-            border-color: Theme.border-dark;
-            if root.wide: HorizontalLayout {
-                padding: 8px;
-                spacing: 8px;
-                BattleLog {
-                    horizontal-stretch: 1;
-                }
-                ActionPanel {
-                    horizontal-stretch: 1;
-                }
-            }
-            if !root.wide: VerticalLayout {
-                padding: 6px;
-                spacing: 6px;
-                BattleLog {
-                    vertical-stretch: 1;
-                }
-                ActionPanel {
-                    height: (Theme.touch ? 102px : 86px) + (bottom.claiming ? 90px : 0px);
-                }
+        if CoopState.battle-phase == 2 && !CoopState.battle-playing: BattleResult {
+            y: Theme.toolbar-height;
+            height: parent.height - Theme.toolbar-height;
+            go-on => {
+                root.go-on();
             }
         }
     }
     if CoopState.confirm-forfeit: ConfirmDialog {
         title: "Forfeit the battle?";
-        body: "Forfeiting counts as a loss, and " + CoopState.foe.nickname + " may take one of your hats.";
+        body: CoopState.forfeit-text;
         confirm-text: "Forfeit";
         confirm => {
             CoopState.confirm-forfeit = false;

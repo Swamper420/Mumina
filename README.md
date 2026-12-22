@@ -22,7 +22,7 @@
 - **Persistent chat & shared files** stored on the server in SQLite with XChaCha20-Poly1305 encryption at rest, replies, pins, mentions, custom static/video emojis, multi-file attachments, and resumable chunked transfers with SHA-256 deduplication.
 - **Watch parties, bots & Draw & Guess** — synchronized channel video playback, a `yt-dlp` stereo music bot with an in-app player, a JSON-lines bot bridge, and a built-in drawing game.
 - **[Desktop racing](#desktop-racing)** — offline practice, a shared 16-car grid, and a track editor.
-- **[Pet chickens](#pet-chickens)** — an egg that hatches and levels up with your time on the server, cosmetics, a recorded cluck, hats from Draw & Guess, and turn-based battles.
+- **[Pet chickens](#pet-chickens)** — an egg that hatches into a battling chicken: turn-based fights against wild chickens, a league of 12 trainers and your friends, with XP, levels, badges and hats to win.
 - **Simple self-hosting** — one binary, one UDP port, Ed25519 + shared-password auth with TOFU certificate pinning, and signed auto-updates for server, bots, and clients.
 
 ## Desktop racing
@@ -51,13 +51,21 @@ Under **Course**, click a road with **Checkpoint** to span it, or drag to draw y
 
 ## Pet chickens
 
-Open **Chickens** in the chat header (or the dock on a phone). Everyone gets an egg on each server. It hatches after 3 hours connected to the server, then the chicken gains a level every 3 hours, up to level 100. It grows as it levels and gains features such as a comb, tail feathers, spurs and a crest.
+Open **Chickens** in the chat header (or the dock on a phone). Everyone gets an egg on each server. It hatches after 10 minutes connected to the server. From then on it levels up by battling, up to level 100, and grows features such as a comb, tail feathers, spurs and a crest along the way.
+
+**Battle** is where it happens:
+
+- **Wild chickens.** Three are always waiting: an easy one, an even one and a tough one. New ones turn up after every solo battle, and a beaten one sometimes drops a hat.
+- **Coop League.** Twelve trainers, each stronger than the last. The first win against each gives a badge, a hat and extra XP, and unlocks the next.
+- **Other players.** Challenge anyone on the server. The winner also takes one hat of their choice from the loser.
+
+Every win gives XP, more for stronger opponents. The first win of the day counts double, and winning streaks add up to 25 %. Losing still gives a little XP, but forfeiting gives none. Being connected earns a slow trickle too. Chickens from before battles gave XP keep their level.
 
 At every new level, pick one of two offered moves or skip. A chicken knows up to four moves; learning a fifth replaces one you choose. Under **Style**, name it, choose any feather colour and paint a pattern on it. You can also wear a hat and record a cluck of up to 2 seconds, then select **Save**. The feather colour also sets the chicken's battle type, for example red for Fire and blue for Water. Every correct guess in Draw & Guess has a one in four chance to drop a hat, from common party hats to legendary crowns.
 
-In **Yard**, challenge another player's chicken. Each turn, both players pick a move within 45 seconds. Speed and priority decide who goes first. Types, critical hits, stat changes, burns, sleep and the other status effects work much like in classic handheld monster games. Forfeiting or disconnecting loses. The winner takes one hat of their choice from the loser.
+Each turn, both sides pick a move, and against other players you have 45 seconds. Speed and priority decide who goes first. Types, critical hits, stat changes, burns, sleep and the other status effects work much like in classic handheld monster games. Forfeiting or disconnecting loses.
 
-On desktop, everyone's chickens in your current channel roam around the main window in sync. They react to your cursor, and right-clicking opens a menu to drop seeds, treats, a water bowl or a toy ball, call or shoo the chickens, pet them (and hear their cluck), or hide the overlay. You can also toggle roaming in **Settings → General**.
+On desktop, up to five chickens from your current channel (yours first) stand or doze at the bottom of the channel list when there is room for them. They make no sound on their own: click one to pet it and hear its cluck, or right-click it to toss it seeds, challenge it or hide the chickens. You can also turn them off in **Settings → General**. Battles, hatching and level-ups are only heard while the Chickens page is open.
 
 ## Documentation
 

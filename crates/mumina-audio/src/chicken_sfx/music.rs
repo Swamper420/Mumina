@@ -3,10 +3,7 @@
 use std::f32::consts::TAU;
 
 use super::Ctx;
-use super::dsp::{
-    Mode, Wave, bandpass, bell, blip, burst, chime, echo, fade, lowpass, midi, mix, note, osc,
-    shape,
-};
+use super::dsp::{Wave, bell, blip, chime, echo, fade, lowpass, midi, mix, note, osc, shape};
 
 /// Semitone offset applied to every tune so variants sit slightly higher or lower.
 fn transpose(c: &Ctx) -> f32 {
@@ -217,47 +214,5 @@ pub(super) fn dirge(c: &mut Ctx) -> Vec<f32> {
     shape(&mut drone, |u| (u / 0.1).min(1.0) * (1.0 - u));
     mix(&mut out, 0.0, &drone, 0.4);
     echo(&mut out, 0.18, 0.25, 1);
-    out
-}
-
-/// A wet "plop" (something small dropping).
-pub(super) fn plop(c: &mut Ctx) -> Vec<f32> {
-    let f = 240.0 * c.pitch;
-    let mut p = osc(0.16 * c.tempo, Wave::Sine, |u| f * (1.0 + 2.0 * u * u));
-    shape(&mut p, |u| (u / 0.05).min(1.0) * (1.0 - u).powf(2.0));
-    let mut body = burst(0.08, &mut c.rng, Mode::Low, 500.0, 0.02);
-    lowpass(&mut body, 400.0);
-    mix(&mut p, 0.0, &body, 0.5);
-    p
-}
-
-/// A gloopy "splat".
-pub(super) fn splat(c: &mut Ctx) -> Vec<f32> {
-    let mut s = burst(0.3 * c.tempo, &mut c.rng, Mode::Low, 1400.0 * c.pitch, 0.06);
-    let thud = super::dsp::thump(0.15, 140.0, 60.0);
-    mix(&mut s, 0.0, &thud, 0.7);
-    for _ in 0..4 {
-        let at = c.rng.range(0.05, 0.25);
-        let hz = c.rng.range(800.0, 2000.0);
-        let drop = burst(0.03, &mut c.rng, Mode::Band, hz, 0.006);
-        mix(&mut s, at, &drop, 0.5);
-    }
-    s
-}
-
-/// Back-and-forth scrubbing strokes.
-pub(super) fn scrub(c: &mut Ctx) -> Vec<f32> {
-    let mut out = Vec::new();
-    for i in 0..3 {
-        let secs = 0.14 * c.tempo;
-        let mut s = super::dsp::noise(secs, &mut c.rng);
-        let up = i % 2 == 0;
-        bandpass(&mut s, 1.4, |u| {
-            let u = if up { u } else { 1.0 - u };
-            1500.0 + 2500.0 * u
-        });
-        shape(&mut s, bell);
-        mix(&mut out, i as f32 * 0.15 * c.tempo, &s, 1.0);
-    }
     out
 }

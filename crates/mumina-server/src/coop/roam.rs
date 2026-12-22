@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use mumina_chicken::RoamWorld;
 use mumina_protocol::SessionId;
-use mumina_protocol::coop::{CoopEvent, RoamAction};
+use mumina_protocol::coop::{CoopEvent, RoamAction, RoamSnapshot};
 use rand::RngCore;
 use rand::rngs::OsRng;
 
@@ -47,15 +47,21 @@ impl Hub {
         out
     }
 
-    /// Send the latest snapshot of `channel`'s room to every roamer inside it.
-    pub(super) fn broadcast_roam(&self, channel: Option<u16>) {
-        let Some(world) = self.rooms.get(&channel) else {
-            return;
-        };
-        let event = CoopEvent::Roam(world.snapshot());
+    /// Send `channel`'s room to every roamer inside it, if it changed since the last time.
+    fn broadcast_changes(&mut self, channel: Option<u16>) {
+        let update = self
+            .rooms
+            .get_mut(&channel)
+            .and_then(RoamWorld::take_update);
+        if let Some(update) = update {
+            self.broadcast_roam(channel, &update);
+        }
+    }
+
+    fn broadcast_roam(&self, channel: Option<u16>, snapshot: &RoamSnapshot) {
         for (&id, stream) in &self.streams {
             if stream.roaming && self.channel_of(id) == channel {
-                stream.link.send(event.clone());
+                stream.link.send(CoopEvent::Roam(snapshot.clone()));
             }
         }
     }
@@ -74,14 +80,10 @@ impl Hub {
             .or_insert_with(|| RoamWorld::new(OsRng.next_u64()));
         world.sync_chickens(&roster);
         if broadcast {
-            self.broadcast_roam(channel);
-        }
-    }
-
-    /// Remove `id`'s cursor from `channel`'s room, if present.
-    pub(super) fn clear_roam_cursor(&mut self, id: SessionId, channel: Option<u16>) {
-        if let Some(world) = self.rooms.get_mut(&channel) {
-            world.set_cursor(id, None);
+            // Someone may have just come in, so everyone gets the current state.
+            let _ = world.take_update();
+            let snapshot = world.snapshot();
+            self.broadcast_roam(channel, &snapshot);
         }
     }
 
@@ -92,7 +94,6 @@ impl Hub {
             return;
         }
         if self.streams.contains_key(&id) {
-            self.clear_roam_cursor(id, old);
             self.sync_room(old, true);
             self.sync_room(channel, true);
         }
@@ -107,21 +108,7 @@ impl Hub {
         }
         stream.roaming = enabled;
         let channel = self.channel_of(id);
-        if !enabled {
-            self.clear_roam_cursor(id, channel);
-        }
         self.sync_room(channel, true);
-    }
-
-    pub(super) fn roam_cursor(&mut self, id: SessionId, pos: Option<(u16, u16)>) {
-        let is_roaming = self.streams.get(&id).is_some_and(|s| s.roaming);
-        if !is_roaming {
-            return;
-        }
-        let channel = self.channel_of(id);
-        if let Some(world) = self.rooms.get_mut(&channel) {
-            world.set_cursor(id, pos);
-        }
     }
 
     pub(super) fn roam_act(&mut self, id: SessionId, action: RoamAction, now: Instant) {
@@ -142,19 +129,19 @@ impl Hub {
             self.sync_room(channel, false);
         }
         if let Some(world) = self.rooms.get_mut(&channel) {
-            world.apply_action(id, action);
+            world.apply_action(action);
         }
-        self.broadcast_roam(channel);
+        self.broadcast_changes(channel);
     }
 
-    /// Advance every active room by one roaming tick and broadcast snapshots.
+    /// Advance every active room by one roaming tick and broadcast the ones that changed.
     pub(super) fn step_rooms(&mut self) {
         let channels: Vec<Option<u16>> = self.rooms.keys().copied().collect();
         for channel in channels {
             if let Some(world) = self.rooms.get_mut(&channel) {
                 world.step(ROAM_DT_SECS);
             }
-            self.broadcast_roam(channel);
+            self.broadcast_changes(channel);
         }
     }
 }

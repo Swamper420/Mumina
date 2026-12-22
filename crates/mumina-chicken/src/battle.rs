@@ -110,12 +110,12 @@ impl Side {
 
 /// `value` scaled by stage `s`: `max(base, base+s) / max(base, base-s)` (base 2 for stats,
 /// 3 for accuracy).
-fn staged(value: u16, stage: i8, base: u32) -> u32 {
+pub(crate) fn staged(value: u16, stage: i8, base: u32) -> u32 {
     let s = i32::from(stage.clamp(-6, 6));
     u32::from(value) * (base + s.max(0).unsigned_abs()) / (base + s.min(0).unsigned_abs())
 }
 
-fn immune(element: Element, status: Status) -> bool {
+pub(crate) fn immune(element: Element, status: Status) -> bool {
     use Element as E;
     matches!(
         (status, element),
@@ -230,6 +230,13 @@ impl Battle {
     pub fn state(&self, side: u8) -> (u16, u16, Status, [i8; 7], Vec<u8>) {
         let s = &self.sides[usize::from(side.min(1))];
         (s.hp, s.max_hp(), s.status, s.stages, s.pp.clone())
+    }
+
+    /// What both players have seen of `side` beyond [`Self::state`]: the move it is charging and
+    /// its run of successful protects. Never the pending choice.
+    pub(crate) fn telegraphed(&self, side: u8) -> (Option<MoveId>, u8) {
+        let s = &self.sides[usize::from(side.min(1))];
+        (s.charging, s.protect_chain)
     }
 
     /// Resolve the turn. A side locked into a charged move has already "chosen" the next

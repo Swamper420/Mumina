@@ -3,21 +3,18 @@
 //!
 //! The coop stream opens the first time the page is shown and stays open while the session
 //! lasts, so challenges and hat drops arrive with the page closed too. Updates are driven by
-//! `Coop::changed`; the only timers run while a countdown, the page's online-time progress or a
+//! `Coop::changed`; the only timers run while a countdown, the page's progress or a
 //! cluck recording is on screen.
 
+mod arena;
 mod art;
 mod battle;
+mod battle_art;
+mod battle_playback;
+mod battle_view;
 mod obituary;
 pub mod roam;
-mod roam_art;
-mod roam_canvas;
-mod roam_critter_art;
-mod roam_mess;
-mod roam_mess_art;
-mod roam_mess_spawn;
-mod roam_mess_ui;
-mod roam_swipe;
+mod roam_ledge;
 mod style;
 mod text;
 mod view;
@@ -27,7 +24,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mumina_client_core::chicken::{BattleAction, CoopRequest};
+use mumina_client_core::chicken::{BattleAction, CoopRequest, Encounter};
 use mumina_client_core::{ClientSnapshot, Coop, CoopView};
 use mumina_protocol::PublicKeyBytes;
 use slint::ComponentHandle;
@@ -45,7 +42,7 @@ pub struct CoopUi {
     local: RefCell<Local>,
     /// Countdowns (challenges, turns, hat claim), once a second while one is shown.
     tick: slint::Timer,
-    /// Online-time progress while the page is shown.
+    /// Hatching progress and the daily bonus while the page is shown.
     slow: slint::Timer,
     /// The level meter while a cluck is being recorded.
     meter: slint::Timer,
@@ -71,6 +68,7 @@ struct Local {
     seen: view::Seen,
     clock: view::Clock,
     art: art::Art,
+    arena: arena::Local,
     draft: style::Draft,
     cluck: style::Cluck,
     battle: battle::Local,
@@ -110,7 +108,7 @@ pub fn install(app: &Rc<App>) {
     st.set_name_max(mumina_client_core::chicken::MAX_CHICKEN_NAME_CHARS as i32);
     on!(app, on_open, |app| {
         // Defer past the current pointer dispatch (e.g. context menu `clicked`) before tearing
-        // down `RoamLayer` and constructing `CoopView`.
+        // down the menu and constructing `CoopView`.
         let weak = Rc::downgrade(&app);
         slint::Timer::single_shot(Duration::ZERO, move || {
             if let Some(app) = weak.upgrade() {
@@ -136,7 +134,16 @@ pub fn install(app: &Rc<App>) {
         }
     ));
     on!(app, on_withdraw, |app| send(&app, CoopRequest::Withdraw));
+    on!(app, on_fight_wild, |app, slot| arena::fight(
+        &app,
+        Encounter::Wild { slot: slot as u8 }
+    ));
+    on!(app, on_fight_trainer, |app, id| arena::fight(
+        &app,
+        Encounter::League { trainer: id as u8 }
+    ));
     on!(app, on_act, |app, slot| battle::act(&app, slot));
+    on!(app, on_skip_playback, |app| battle::skip(&app));
     on!(app, on_forfeit, |app| send(
         &app,
         CoopRequest::Act(BattleAction::Forfeit)
@@ -168,9 +175,13 @@ pub fn install(app: &Rc<App>) {
 /// Show the page and make sure the stream is open.
 fn open(app: &Rc<App>) {
     pages::show(app, pages::COOP);
-    roam::sync_timer(app);
     ensure(app, true);
     view::apply(app);
+    view::progress(app);
+    // Someone is waiting for an answer: show it whatever tab was open last.
+    if state(app).get_challenge_count() > 0 {
+        state(app).set_tab(0);
+    }
     let weak = Rc::downgrade(app);
     app.coop.slow.start(
         slint::TimerMode::Repeated,
@@ -186,9 +197,9 @@ fn open(app: &Rc<App>) {
 /// Leaving the page (Back, Esc, or another page): stop recording and the page-only timer.
 pub fn back(app: &Rc<App>) {
     app.coop.slow.stop();
+    battle::skip(app);
     style::cancel_recording(app);
     pages::hide(app, pages::COOP);
-    roam::sync_timer(app);
 }
 
 /// Follow the connection: a new or lost session drops the stream; the page reopens it.
@@ -216,7 +227,6 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         ensure(app, false);
     }
     state(app).set_connected(session.is_some());
-    roam::sync_timer(app);
 }
 
 /// Drop the stream and everything learned from it.

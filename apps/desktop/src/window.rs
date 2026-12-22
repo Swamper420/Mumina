@@ -17,10 +17,7 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::app::App;
-use crate::{
-    ChannelDialogState, ConnectState, EditHistoryState, MediaState, MenuState, SettingsState,
-    ShareDialogState,
-};
+use crate::{ChannelDialogState, ConnectState, EditHistoryState, SettingsState, ShareDialogState};
 
 #[derive(Default)]
 pub struct KeyState {
@@ -91,8 +88,6 @@ fn install_native_events(_app: &Rc<App>) {}
 #[cfg(not(target_os = "android"))]
 fn install_native_events(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
-    let last_cursor = std::cell::Cell::new(None::<(f32, f32)>);
-    let right_down_clean = std::cell::Cell::new(false);
     app.ui.window().on_winit_window_event(move |window, event| {
         let Some(app) = weak.upgrade() else {
             return EventResult::Propagate;
@@ -114,58 +109,6 @@ fn install_native_events(app: &Rc<App>) {
                     sync_fullscreen_later(&app);
                 }
                 let _ = size;
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                let sf = window.scale_factor().max(0.01);
-                let pos = (position.x as f32 / sf, position.y as f32 / sf);
-                last_cursor.set(Some(pos));
-                crate::coop::roam::on_cursor(&app, Some(pos));
-            }
-            WindowEvent::CursorLeft { .. } => {
-                last_cursor.set(None);
-                crate::coop::roam::on_cursor(&app, None);
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } => {
-                right_down_clean.set(app.ui.global::<MenuState>().get_kind() == 0);
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Right,
-                ..
-            } => {
-                if right_down_clean.replace(false)
-                    && let Some((lx, ly)) = last_cursor.get()
-                {
-                    let weak_app = Rc::downgrade(&app);
-                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                        let Some(app) = weak_app.upgrade() else {
-                            return;
-                        };
-                        let store = app.store();
-                        let menu_open = app.ui.global::<MenuState>().get_kind() != 0;
-                        let media = app.ui.global::<MediaState>();
-                        let dialog_open = app.ui.global::<SettingsState>().get_open()
-                            || app.ui.global::<ConnectState>().get_open()
-                            || media.get_lightbox_open()
-                            || media.get_player_open()
-                            || app.ui.global::<ShareDialogState>().get_open()
-                            || app.ui.global::<EditHistoryState>().get_open()
-                            || app.ui.global::<ChannelDialogState>().get_mode() != 0;
-                        if !menu_open
-                            && !dialog_open
-                            && store.get_connected()
-                            && store.get_page() == 0
-                            && !store.get_share_fullscreen()
-                            && ly > 30.0
-                        {
-                            crate::coop::roam::open_context_menu(&app, -1, lx, ly);
-                        }
-                    });
-                }
             }
             // Leaves a Music / Files / Draw & Guess page (wherever the pointer is: list rows
             // would swallow it as a Slint pointer event).

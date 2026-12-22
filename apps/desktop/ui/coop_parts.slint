@@ -1,7 +1,7 @@
 // Pet chickens: small shared pieces (cards, type badges, sprites, stat/HP bars, move and hat tiles).
 
 import { Theme } from "theme.slint";
-import { Gloss, TipArea, UiSound } from "widgets.slint";
+import { AeroButton, Gloss, TipArea, UiSound } from "widgets.slint";
 import { CoopMove, CoopHat } from "coop_state.slint";
 
 /// Glass card with an accent title, an optional muted note and its content below.
@@ -82,6 +82,158 @@ export component Sprite inherits Image {
     image-rendering: pixelated;
 }
 
+/// A sprite standing on a recessed tile.
+export component SpriteTile inherits Rectangle {
+    in property <image> source;
+    // Dimmed, for foes that can't be fought yet.
+    in property <bool> dim;
+    width: Theme.touch ? 48px : 44px;
+    height: self.width;
+    background: Theme.input;
+    border-radius: root.width > 100px ? Theme.radius-md : Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    Rectangle {
+        y: parent.height * 0.82;
+        width: parent.width * 0.7;
+        height: parent.height * 0.1;
+        border-radius: self.height / 2;
+        background: Theme.track-subtle;
+    }
+    Sprite {
+        width: parent.width - (root.width > 100px ? 8px : 4px);
+        height: self.width;
+        source: root.source;
+        opacity: root.dim ? 0.35 : 1;
+    }
+}
+
+/// XP towards the next level, or an egg's way to hatching. Glides only when the value changes.
+export component XpBar inherits Rectangle {
+    in property <float> fraction;
+    property <float> frac: clamp(root.fraction, 0, 1);
+    animate frac {
+        duration: 280ms;
+        easing: ease-out;
+    }
+    accessible-role: progress-indicator;
+    accessible-value: round(root.fraction * 100) + "%";
+    height: Theme.touch ? 12px : 10px;
+    border-radius: Theme.radius-xs;
+    border-width: 1px;
+    border-color: Theme.border-black;
+    background: Theme.panel;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        height: parent.height - 2px;
+        width: (parent.width - 2px) * root.frac;
+        border-radius: 1px;
+        background: @linear-gradient(180deg, Theme.border-accent 0%, Theme.slider-fill 100%);
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.gloss;
+        }
+    }
+}
+
+/// A figure with a caption under it ("4" / "Win streak").
+export component Figure inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    in property <color> tone: Theme.text-bright;
+    in property <string> tip;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.card-tint;
+    // Figures in a row share its width evenly.
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 1px;
+        alignment: center;
+        Text {
+            text: root.value;
+            color: root.tone;
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-caption;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    TipArea {
+        tip: root.tip;
+    }
+}
+
+/// A league badge: a coloured medal once earned, a dark one with a lock before.
+export component Medal inherits Rectangle {
+    in property <color> tone;
+    in property <bool> earned;
+    in property <bool> next;
+    width: Theme.touch ? 30px : 26px;
+    height: self.width;
+    border-radius: self.width / 2;
+    border-width: root.earned || root.next ? 2px : 1px;
+    border-color: root.earned ? root.tone.brighter(50%) : root.next ? Theme.border-accent : Theme.border-control;
+    background: root.earned ? root.tone.darker(15%) : Theme.panel;
+    Image {
+        width: parent.width * (root.earned || root.next ? 0.56 : 0.46);
+        height: self.width;
+        source: root.earned || root.next ? @image-url("icons/star.svg") : @image-url("icons/lock.svg");
+        colorize: root.earned ? Theme.text-bright : root.next ? Theme.text-accent : Theme.text-muted;
+    }
+}
+
+/// A one-line call to action under the toolbar ("Alice challenges you!" [Answer]).
+export component ActionStrip inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    in property <color> tone: Theme.text-accent;
+    callback clicked();
+    min-height: Theme.touch ? 42px : 32px;
+    background: root.tone.with-alpha(0.14);
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.45);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 8px;
+        Text {
+            text: root.text;
+            color: root.tone;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: root.action;
+                primary: true;
+                clicked => {
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
 /// Named stat with its value and a short bar; nature-raised stats show red, lowered blue.
 export component StatBar inherits HorizontalLayout {
     in property <string> label;
@@ -160,6 +312,7 @@ export component MoveCard inherits Rectangle {
     accessible-role: button;
     accessible-label: root.data.name;
     accessible-description: root.data.description;
+    accessible-action-default => { if root.clickable { root.clicked(); } }
     border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: root.selected ? (root.danger ? Theme.border-danger : Theme.row-selected-border)

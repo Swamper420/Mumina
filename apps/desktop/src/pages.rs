@@ -100,6 +100,7 @@ pub fn show(app: &Rc<App>, page: i32) {
         leave(app, current);
     }
     app.store().set_page(page);
+    app.ctrl.set_coop_page_open(page == COOP);
     if !app.store().get_focused() {
         let _ = app.ui.show();
         // Defer Win32 focus so `WM_ACTIVATE`/`WM_SETFOCUS` does not re-enter inside a click.
@@ -116,6 +117,7 @@ pub fn show(app: &Rc<App>, page: i32) {
 pub fn hide(app: &App, page: i32) {
     if app.store().get_page() == page {
         app.store().set_page(NONE);
+        app.ctrl.set_coop_page_open(false);
         app.ui.invoke_focus_composer();
     }
 }

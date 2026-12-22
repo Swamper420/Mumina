@@ -1,20 +1,21 @@
-//! Challenges and 1v1 battles. Side 0 is the challenger. Battles belong to sessions; a side
-//! whose stream closes forfeits, and a winner who leaves while picking gets a random hat.
+//! Challenges and running battles. Side 0 is the challenger (or the player of a solo battle,
+//! see `solo`). Battles belong to sessions; a side whose stream closes forfeits, and a winner
+//! who leaves while picking gets a random hat. How battles end is in `results`.
 use std::time::{Duration, Instant};
 
 use mumina_chicken::battle::{Battle, Combatant, Outcome};
-use mumina_chicken::rng::Rng;
 use mumina_protocol::coop::{
-    BattleAction, BattleEvent, BattlePhase, BattleView, CHALLENGE_SECS, CLAIM_SECS, Challenge,
-    Chicken, CoopEvent, Fighter, HatId, MAX_HATS, TURN_SECS,
+    BattleAction, BattleEvent, BattlePhase, BattleReward, BattleView, CHALLENGE_SECS, Challenge,
+    Chicken, CoopEvent, Fighter, Opponent, TURN_SECS,
 };
 use mumina_protocol::{PublicKeyBytes, SessionId};
 use rand::RngCore;
 use rand::rngs::OsRng;
 
+use super::solo::Npc;
 use super::{Hub, Reply, UNAVAILABLE};
 
-fn secs(s: u32) -> Duration {
+pub(super) fn secs(s: u32) -> Duration {
     Duration::from_secs(u64::from(s))
 }
 
@@ -24,28 +25,40 @@ pub(super) struct Pending {
     expires: Instant,
 }
 
-struct Side {
-    session: SessionId,
-    pubkey: PublicKeyBytes,
-    nickname: String,
+pub(super) struct Side {
+    /// 0 for a server-played side; no real session has that id.
+    pub(super) session: SessionId,
+    pub(super) pubkey: PublicKeyBytes,
+    pub(super) nickname: String,
     /// Snapshot taken at the start.
-    chicken: Chicken,
-    level: u8,
+    pub(super) chicken: Chicken,
+    pub(super) level: u8,
+    /// Set when the server plays this side: it is nobody's identity and gets no events.
+    pub(super) npc: Option<Npc>,
+    /// What the battle earned this side, once decided.
+    pub(super) reward: Option<BattleReward>,
+}
+
+impl Side {
+    fn is_player(&self, pubkey: &PublicKeyBytes) -> bool {
+        self.npc.is_none() && self.pubkey == *pubkey
+    }
 }
 
 #[derive(Clone, Copy)]
-enum Phase {
+pub(super) enum Phase {
     Choose,
     Claim { winner: u8 },
     Over { winner: Option<u8> },
 }
 
 pub(super) struct Fight {
-    id: u32,
-    sides: [Side; 2],
-    engine: Battle,
-    phase: Phase,
-    deadline: Instant,
+    pub(super) id: u32,
+    pub(super) opponent: Opponent,
+    pub(super) sides: [Side; 2],
+    pub(super) engine: Battle,
+    pub(super) phase: Phase,
+    pub(super) deadline: Instant,
 }
 
 impl Fight {
@@ -85,6 +98,8 @@ impl Fight {
             fighters: [fighter(0), fighter(1)],
             phase,
             log: log.to_vec(),
+            opponent: self.opponent,
+            reward: self.sides[usize::from(you.min(1))].reward,
         }
     }
 }
@@ -93,19 +108,20 @@ impl Hub {
     pub(super) fn busy(&self, pubkey: &PublicKeyBytes) -> bool {
         self.battles
             .iter()
-            .any(|b| b.sides.iter().any(|s| s.pubkey == *pubkey))
+            .any(|b| b.sides.iter().any(|s| s.is_player(pubkey)))
     }
 
     /// Index and side of the battle of session `id`.
     pub(super) fn battle_of(&self, id: SessionId) -> Option<(usize, u8)> {
         self.battles.iter().enumerate().find_map(|(i, b)| {
-            let side = b.sides.iter().position(|s| s.session == id)?;
+            let mine = |s: &Side| s.npc.is_none() && s.session == id;
+            let side = b.sides.iter().position(mine)?;
             Some((i, u8::from(side == 1)))
         })
     }
 
     pub(super) fn send_views(&self, fight: &Fight, log: &[BattleEvent], now: Instant) {
-        for (you, side) in (0..).zip(&fight.sides) {
+        for (you, side) in (0..).zip(&fight.sides).filter(|(_, s)| s.npc.is_none()) {
             let view = fight.view(you, log, now);
             self.to_session(side.session, CoopEvent::Battle(Box::new(view)));
         }
@@ -133,7 +149,7 @@ impl Hub {
         }
     }
 
-    fn ready(&self, pubkey: PublicKeyBytes, mine: bool) -> Reply {
+    pub(super) fn ready(&self, pubkey: PublicKeyBytes, mine: bool) -> Reply {
         let chicken = self.chicken(pubkey)?;
         if chicken.level().is_none() || chicken.moves.is_empty() {
             return Err(if mine {
@@ -246,10 +262,42 @@ impl Hub {
                 return Err(text);
             }
         };
-        // Neither identity has open challenges once it fights.
-        let pubkeys = [theirs, pubkey];
+        self.start(
+            Opponent::Player,
+            [self.player_side(from, theirs), self.player_side(id, pubkey)],
+            [a, b],
+            now,
+        );
+        Ok(())
+    }
+
+    pub(super) fn player_side(&self, session: SessionId, pubkey: PublicKeyBytes) -> Side {
+        let chicken = self.chickens.get(&pubkey).cloned().unwrap_or_default();
+        Side {
+            session,
+            pubkey,
+            nickname: self.nick(session),
+            level: chicken.level().unwrap_or(1),
+            chicken,
+            npc: None,
+            reward: None,
+        }
+    }
+
+    /// Begin a battle between checked sides. Its players' open challenges are dropped.
+    pub(super) fn start(
+        &mut self,
+        opponent: Opponent,
+        sides: [Side; 2],
+        [a, b]: [Combatant; 2],
+        now: Instant,
+    ) {
         let streams = &self.streams;
-        let in_fight = |s: &SessionId| streams.get(s).is_none_or(|s| pubkeys.contains(&s.pubkey));
+        let in_fight = |s: &SessionId| {
+            streams
+                .get(s)
+                .is_none_or(|s| sides.iter().any(|side| side.is_player(&s.pubkey)))
+        };
         let mut notify = Vec::new();
         self.challenges.retain(|c| {
             let drop = in_fight(&c.from) || in_fight(&c.to);
@@ -258,25 +306,16 @@ impl Hub {
             }
             !drop
         });
-        let battle_id = loop {
+        let id = loop {
             let candidate = OsRng.next_u32();
             if candidate != 0 && !self.battles.iter().any(|b| b.id == candidate) {
                 break candidate;
             }
         };
-        let side = |session, pk| {
-            let chicken = self.chickens.get(&pk).cloned().unwrap_or_default();
-            Side {
-                session,
-                pubkey: pk,
-                nickname: self.nick(session),
-                level: chicken.level().unwrap_or(1),
-                chicken,
-            }
-        };
         let fight = Fight {
-            id: battle_id,
-            sides: [side(from, theirs), side(id, pubkey)],
+            id,
+            opponent,
+            sides,
             engine: Battle::new(OsRng.next_u64(), a, b),
             phase: Phase::Choose,
             deadline: now + secs(TURN_SECS),
@@ -285,7 +324,6 @@ impl Hub {
         self.send_views(&fight, &[], now);
         self.battles.push(fight);
         self.broadcast_players();
-        Ok(())
     }
 
     pub(super) async fn act(&mut self, id: SessionId, action: BattleAction, now: Instant) -> Reply {
@@ -297,7 +335,12 @@ impl Hub {
             self.forfeit(i, side, now).await;
             return Ok(());
         }
-        match self.battles[i].engine.choose(side, action)? {
+        let fight = &mut self.battles[i];
+        let mut log = fight.engine.choose(side, action)?;
+        if let Some(events) = fight.npc_turn() {
+            log.get_or_insert_default().extend(events);
+        }
+        match log {
             None => self.send_views(&self.battles[i], &[], now),
             Some(log) => self.resolved(i, log, now).await,
         }
@@ -318,117 +361,22 @@ impl Hub {
         }
     }
 
-    /// Pick moves for the sides that have not chosen by the deadline.
+    /// Pick moves for the players that have not chosen by the deadline.
     async fn time_out(&mut self, i: usize, now: Instant) {
         let fight = &mut self.battles[i];
         let chosen = fight.engine.chosen();
         let mut log = Vec::new();
         for side in [0u8, 1] {
             if !chosen[usize::from(side)]
+                && fight.sides[usize::from(side)].npc.is_none()
                 && fight.engine.outcome().is_none()
                 && let Some(events) = fight.engine.time_out(side)
             {
                 log.extend(events);
             }
         }
+        log.extend(fight.npc_turn().unwrap_or_default());
         self.resolved(i, log, now).await;
-    }
-
-    async fn finish(&mut self, i: usize, log: Vec<BattleEvent>, outcome: Outcome, now: Instant) {
-        let Outcome::Winner(winner) = outcome else {
-            self.close(i, log, None, now);
-            return;
-        };
-        let winner = winner.min(1);
-        let fight = &self.battles[i];
-        let (won, lost) = (
-            fight.sides[usize::from(winner)].pubkey,
-            fight.sides[usize::from(1 - winner)].pubkey,
-        );
-        for (pubkey, victory) in [(won, true), (lost, false)] {
-            if let Some(mut chicken) = self.chickens.get(&pubkey).cloned() {
-                if victory {
-                    chicken.wins = chicken.wins.saturating_add(1);
-                } else {
-                    chicken.losses = chicken.losses.saturating_add(1);
-                }
-                self.commit(chicken).await;
-            }
-        }
-        let hats = |pk| self.chickens.get(&pk).map_or(0, |c: &Chicken| c.hats.len());
-        if hats(lost) > 0 && hats(won) < MAX_HATS {
-            let fight = &mut self.battles[i];
-            fight.phase = Phase::Claim { winner };
-            fight.deadline = now + secs(CLAIM_SECS);
-            self.send_views(&self.battles[i], &log, now);
-        } else {
-            self.close(i, log, Some(winner), now);
-        }
-    }
-
-    pub(super) async fn claim(&mut self, id: SessionId, hat: HatId, now: Instant) -> Reply {
-        let (i, side) = self.battle_of(id).ok_or("You are not in a battle")?;
-        let Phase::Claim { winner } = self.battles[i].phase else {
-            return Err("There is no hat to claim");
-        };
-        if side != winner {
-            return Err("Only the winner picks a hat");
-        }
-        let loser = self.battles[i].sides[usize::from(1 - winner)].pubkey;
-        if !self.chicken(loser)?.hats.contains(&hat) {
-            return Err("They don't have that hat");
-        }
-        self.award(i, Some(hat), now).await;
-        Ok(())
-    }
-
-    /// Move one copy of `hat` (random when `None`) from the loser to the winner, then close.
-    async fn award(&mut self, i: usize, hat: Option<HatId>, now: Instant) {
-        let fight = &self.battles[i];
-        let Phase::Claim { winner } = fight.phase else {
-            return;
-        };
-        let (won, lost) = (
-            fight.sides[usize::from(winner)].pubkey,
-            fight.sides[usize::from(1 - winner)].pubkey,
-        );
-        let mut log = Vec::new();
-        if let (Some(mut w), Some(mut l)) = (
-            self.chickens.get(&won).cloned(),
-            self.chickens.get(&lost).cloned(),
-        ) {
-            let pos = match hat {
-                Some(hat) => l.hats.iter().position(|&h| h == hat),
-                None if l.hats.is_empty() => None,
-                None => usize::try_from(Rng::new(OsRng.next_u64()).below(l.hats.len() as u64)).ok(),
-            };
-            if let Some(pos) = pos
-                && w.hats.len() < MAX_HATS
-            {
-                let hat = l.hats.remove(pos);
-                if l.hat == Some(hat) && !l.hats.contains(&hat) {
-                    l.hat = None;
-                }
-                w.hats.push(hat);
-                self.commit(l).await;
-                self.commit(w).await;
-                log.push(BattleEvent::HatClaimed { side: winner, hat });
-            }
-        }
-        self.close(i, log, Some(winner), now);
-    }
-
-    fn close(&mut self, i: usize, log: Vec<BattleEvent>, winner: Option<u8>, now: Instant) {
-        let mut fight = self.battles.remove(i);
-        fight.phase = Phase::Over { winner };
-        self.send_views(&fight, &log, now);
-        for side in &fight.sides {
-            let closed = CoopEvent::BattleClosed {
-                battle_id: fight.id,
-            };
-            self.to_session(side.session, closed);
-        }
-        self.broadcast_players();
     }
 
     pub(super) async fn battle_deadlines(&mut self, now: Instant) {

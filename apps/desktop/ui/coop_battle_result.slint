@@ -1,0 +1,279 @@
+// Pet chickens, the end of a battle: who won, the XP earned running into the level bar (with
+// the level-up moment), a dropped hat, a new badge, and where to go next.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Gloss } from "widgets.slint";
+import { CoopState } from "coop_state.slint";
+import { Sprite } from "coop_parts.slint";
+
+/// One thing won: an icon and a line of text.
+component Loot inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in property <color> tone;
+    min-height: Theme.touch ? 48px : 42px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.55);
+    background: root.tone.with-alpha(0.12);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                @children
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.text;
+                color: Theme.text-bright;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.note;
+                color: root.tone;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component BattleResult inherits Rectangle {
+    // The primary button.
+    callback go-on();
+    property <color> tone: CoopState.result-kind > 0 ? Theme.text-success : CoopState.result-kind < 0 ? Theme.text-danger : Theme.text-accent;
+    property <bool> level-up: CoopState.reward.level-up;
+    // The show runs once, then the clock is never read again.
+    property <duration> since;
+    property <bool> done: !CoopState.reward.shown;
+    property <float> t: root.done ? 1000000 : (animation-tick() - root.since) / 1ms;
+    init => {
+        root.since = animation-tick();
+    }
+    Timer {
+        interval: 2600ms;
+        running: !root.done;
+        triggered => {
+            root.done = true;
+        }
+    }
+    pure function ease(from: float, to: float) -> float {
+        let x = clamp((root.t - from) / (to - from), 0, 1);
+        1 - (1 - x) * (1 - x) * (1 - x)
+    }
+    property <bool> leveled: root.level-up && root.t >= 1200;
+    property <float> fill: !root.level-up ? CoopState.reward.from + (CoopState.reward.to - CoopState.reward.from) * root.ease(400, 1400)
+        : root.t < 1400 ? CoopState.reward.from + (1 - CoopState.reward.from) * root.ease(400, 1200)
+        : CoopState.reward.to * root.ease(1400, 2200);
+    // A burst of light when the level goes up, fading out.
+    property <float> burst: root.leveled ? clamp(1 - (root.t - 1200) / 900, 0, 1) : 0;
+    property <length> hop: root.burst > 0 ? abs(sin((1 - root.burst) * 540deg)) * root.burst * 16px : 0px;
+
+    background: Theme.overlay-scrim;
+    TouchArea {
+        scroll-event(e) => {
+            accept
+        }
+    }
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(6px, (parent.height - self.height) / 2);
+        width: min(parent.width - 24px, 400px);
+        height: content.preferred-height;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: root.tone.with-alpha(0.6);
+        border-radius: Theme.radius-lg;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: Theme.dialog-shadow;
+        clip: true;
+        content := VerticalLayout {
+            Rectangle {
+                height: Theme.touch ? 46px : 40px;
+                background: @linear-gradient(180deg, root.tone.with-alpha(0.34) 0%, root.tone.with-alpha(0.10) 100%);
+                Gloss { }
+                Text {
+                    text: CoopState.result-title;
+                    color: root.tone;
+                    font-size: Theme.font-size-heading * 1.15;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: root.tone.with-alpha(0.4);
+                }
+            }
+            VerticalLayout {
+                padding: Theme.touch ? 14px : 12px;
+                spacing: Theme.touch ? 12px : 10px;
+                if CoopState.result-detail != "": Text {
+                    text: CoopState.result-detail;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    Rectangle {
+                        // The sprite is mostly air around young chickens.
+                        width: 92px;
+                        height: 104px;
+                        // Light behind the chicken as it levels up.
+                        Rectangle {
+                            width: 116px;
+                            height: 116px;
+                            opacity: root.burst;
+                            background: @radial-gradient(circle, Theme.text-warn.with-alpha(0.7) 0%, Theme.text-warn.with-alpha(0) 65%);
+                        }
+                        Sprite {
+                            y: parent.height - self.height + 4px - root.hop;
+                            width: 124px;
+                            height: 124px;
+                            source: CoopState.mine.sprite;
+                        }
+                    }
+                    if CoopState.reward.shown: VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: CoopState.reward.xp;
+                            color: Theme.text-warn;
+                            font-size: Theme.font-size-heading * 1.5;
+                            font-weight: 800;
+                        }
+                        for line in CoopState.reward.bonuses: Text {
+                            text: line;
+                            color: Theme.text-success;
+                            font-size: Theme.font-size-small;
+                        }
+                    }
+                }
+                if CoopState.reward.shown: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.level-up && !root.leveled ? CoopState.reward.level-before : CoopState.reward.level;
+                            color: root.leveled ? Theme.text-warn : Theme.text-bright;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.leveled: Text {
+                            text: "LEVEL UP!";
+                            color: Theme.text-warn;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                        }
+                        if !root.leveled: Text {
+                            text: root.level-up ? "" : CoopState.reward.next;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        height: Theme.touch ? 14px : 12px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.border-black;
+                        background: Theme.panel;
+                        accessible-role: progress-indicator;
+                        accessible-label: "Experience";
+                        accessible-value: round(CoopState.reward.to * 100);
+                        accessible-value-maximum: 100;
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: (parent.width - 2px) * clamp(root.fill, 0, 1);
+                            height: parent.height - 2px;
+                            border-radius: Theme.radius-xs;
+                            background: Theme.btn-primary;
+                            Rectangle {
+                                border-radius: parent.border-radius;
+                                background: Theme.border-accent.with-alpha(0.55);
+                            }
+                            Rectangle {
+                                border-radius: parent.border-radius;
+                                background: Theme.text-bright;
+                                opacity: root.burst;
+                            }
+                        }
+                    }
+                    if root.leveled: Text {
+                        text: CoopState.reward.next;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: right;
+                    }
+                    if root.level-up && !root.leveled: Text {
+                        text: " ";
+                        font-size: Theme.font-size-small;
+                    }
+                }
+                if CoopState.reward.badge != "": Loot {
+                    text: CoopState.reward.badge;
+                    note: "New league badge";
+                    tone: Theme.text-accent;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        border-width: 2px;
+                        border-color: Theme.text-warn;
+                        background: @radial-gradient(circle, #f4d880 0%, #a8741c 100%);
+                        Text {
+                            text: "★";
+                            color: Theme.text-bright;
+                            font-size: 15px;
+                        }
+                    }
+                }
+                if CoopState.reward.hat != "": Loot {
+                    text: CoopState.reward.hat;
+                    note: CoopState.battle-kind == 1 ? "Dropped by the wild chicken" : "A prize for your chicken";
+                    tone: Theme.text-warn;
+                    Sprite {
+                        width: 32px;
+                        height: 32px;
+                        source: CoopState.reward.hat-icon;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    if CoopState.battle-kind != 0: AeroButton {
+                        min-width: 110px;
+                        text: CoopState.battle-kind == 2 && CoopState.result-kind < 0 ? "Try again" : "Next fight";
+                        primary: true;
+                        clicked => {
+                            root.go-on();
+                        }
+                    }
+                    AeroButton {
+                        min-width: 90px;
+                        text: "Close";
+                        primary: CoopState.battle-kind == 0;
+                        sound: 7;
+                        clicked => {
+                            CoopState.close-battle();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

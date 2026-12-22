@@ -1,16 +1,15 @@
 //! The chickens page rendered headless (no display server): the move offer sends the picked
-//! move, and the yard, battle, claim, result and style screens lay out in desktop and touch
-//! sizes.
+//! move, and the yard and style screens lay out in desktop and touch sizes (battles:
+//! `coop_battle.rs`).
 //! `MUMINA_COOP_SHOTS=<dir>` saves each screen as a PNG for a visual check.
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use mumina_client_core::chicken::{Chicken, Look, SPRITE_SIDE, render};
 use mumina_desktop_ui::{
-    AppWindow, CoopBattleMove, CoopChallengeRow, CoopFighter, CoopHat, CoopMove, CoopPlayerRow,
-    CoopStat, CoopState, MenuState, RoamChickenRow, RoamItemRow, Store, Theme,
+    AppWindow, CoopChallengeRow, CoopHat, CoopMove, CoopPlayerRow, CoopStat, CoopState, Store,
+    Theme,
 };
-use slint::Model;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{
@@ -83,24 +82,6 @@ fn offered(name: &str, type_name: &str, color: u32) -> CoopMove {
     }
 }
 
-fn fighter(name: &str, color: u32, hp: i32, facing_left: bool) -> CoopFighter {
-    CoopFighter {
-        session_id: 2,
-        nickname: format!("{name}'s owner").into(),
-        name: name.into(),
-        sprite: sprite(color, 20, Some(6), facing_left),
-        level: "Lv 20".into(),
-        type_name: "Water".into(),
-        type_color: rgb(0x4A7DDB),
-        hp,
-        max_hp: 64,
-        status: if hp < 30 { "BRN".into() } else { "".into() },
-        status_color: rgb(0xE0703A),
-        stages: "Atk +2".into(),
-        has_cluck: true,
-    }
-}
-
 fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
     let button = PointerEventButton::Left;
@@ -127,7 +108,7 @@ fn shot(window: &MinimalSoftwareWindow, name: &str) {
 }
 
 #[test]
-fn chickens_page_offers_yard_and_battle() {
+fn chickens_page_offers_yard_and_style() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
@@ -167,6 +148,7 @@ fn chickens_page_offers_yard_and_battle() {
     ]));
     coop.set_offer_queued(3);
     coop.set_offer_pick(-1);
+    coop.set_tab(1);
     let learned = Rc::new(RefCell::new(Vec::new()));
     let l = learned.clone();
     coop.on_learn(move |pick, replace| l.borrow_mut().push((pick, replace)));
@@ -177,19 +159,11 @@ fn chickens_page_offers_yard_and_battle() {
     shot(&window, "offer");
     click(&window, 493., 230.);
     assert_eq!(coop.get_offer_pick(), 1);
-    click(&window, 720., 279.);
+    click(&window, 910., 279.);
     assert_eq!(learned.take(), [(1, -1)]);
 
-    let hat = |id: i32, name: &str, rarity: &str| CoopHat {
-        hat_id: id,
-        name: name.into(),
-        icon: sprite(0xFFFFFF, 40, Some(id as u8), false),
-        count: 1,
-        rarity: rarity.into(),
-        rarity_color: rgb(0x5FAE5F),
-    };
     coop.set_offer_open(false);
-    coop.set_tab(2);
+    coop.set_tab(0);
     coop.set_can_challenge(true);
     coop.set_players(model(vec![
         CoopPlayerRow {
@@ -226,188 +200,11 @@ fn chickens_page_offers_yard_and_battle() {
         fraction: 0.7,
     }]));
 
-    let moves = model(
-        [
-            ("Peck", "Flying", 0x9C8CE0, 35),
-            ("Cinder Peck", "Fire", 0xE0703A, 0),
-            ("Growl", "Normal", 0xA8A878, 12),
-            ("Hunker Down", "Normal", 0xA8A878, 4),
-        ]
-        .iter()
-        .map(|&(name, t, c, pp)| CoopBattleMove {
-            name: name.into(),
-            type_name: t.into(),
-            type_color: rgb(c),
-            category: "Physical".into(),
-            power: "35".into(),
-            accuracy: "100%".into(),
-            description: "A test move.".into(),
-            pp,
-            max_pp: 35,
-        })
-        .collect(),
-    );
-    let acted = Rc::new(RefCell::new(Vec::new()));
-    let a = acted.clone();
-    coop.on_act(move |slot| a.borrow_mut().push(slot));
     for (width, height, touch) in [(1000u32, 660u32, false), (390, 800, true)] {
         ui.global::<Theme>().set_touch(touch);
         window.set_size(PhysicalSize::new(width, height));
-        coop.set_battle_phase(-1);
         shot(&window, &format!("yard-{width}"));
-
-        coop.set_battle_phase(0);
-        coop.set_foe(fighter("Blue Bea", 0x3B6FD6, 22, true));
-        coop.set_mine(fighter("Nugget", 0xD23C2A, 51, false));
-        coop.set_battle_turn("Turn 4".into());
-        coop.set_battle_log(model(
-            [
-                "Nugget used Cinder Peck!",
-                "It's super effective!",
-                "Blue Bea took 19 damage.",
-                "Blue Bea was burned!",
-                "Blue Bea used Puddle Splash!",
-                "It's not very effective…",
-                "Nugget took 6 damage.",
-            ]
-            .iter()
-            .map(|s| (*s).into())
-            .collect(),
-        ));
-        coop.set_battle_moves(moves.clone());
-        coop.set_chosen(false);
-        coop.set_battle_timer("0:32".into());
-        coop.set_battle_timer_fraction(0.7);
-        shot(&window, &format!("battle-{width}"));
-
-        coop.set_chosen(true);
-        coop.set_chosen_slot(0);
-        coop.set_waiting_text("Waiting for Alice…".into());
-        shot(&window, &format!("battle-waiting-{width}"));
-
-        coop.set_battle_phase(1);
-        coop.set_claim_mine(true);
-        coop.set_claim_hats(model(vec![
-            hat(6, "Top Hat", "Uncommon"),
-            hat(18, "Crown", "Legendary"),
-            hat(0, "Party Hat", "Common"),
-        ]));
-        shot(&window, &format!("claim-{width}"));
-
-        coop.set_battle_phase(2);
-        coop.set_result_title("You won!".into());
-        coop.set_result_detail("Nugget claimed the Crown!".into());
-        coop.set_result_kind(1);
-        coop.set_battle_timer("".into());
-        shot(&window, &format!("over-{width}"));
     }
-    assert!(acted.borrow().is_empty());
-
-    // Roaming overlay on the main desktop window.
-    ui.global::<Theme>().set_touch(false);
-    window.set_size(PhysicalSize::new(1000, 660));
-    store.set_page(0);
-    store.set_share_fullscreen(false);
-    coop.set_roam_enabled(true);
-    let my_sprite = sprite(0xD23C2A, 30, Some(6), false);
-    coop.set_roam_chickens(model(vec![RoamChickenRow {
-        session_id: 1,
-        name: "Nugget".into(),
-        owner: "You".into(),
-        x: 0.5,
-        y: 0.7,
-        bob: -2.0,
-        sprite: my_sprite.clone(),
-        emote: "♥".into(),
-        emote_color: rgb(0xFF6E92),
-        sleeping: false,
-    }]));
-    coop.set_roam_items(model(vec![RoamItemRow {
-        id: 1,
-        x: 0.55,
-        y: 0.72,
-        sprite: my_sprite,
-        charges: 4,
-    }]));
-    assert_eq!(coop.get_roam_chickens().row_count(), 1);
-    assert_eq!(coop.get_roam_items().row_count(), 1);
-
-    let petted = Rc::new(RefCell::new(Vec::new()));
-    let p = petted.clone();
-    coop.on_roam_pet(move |sid| p.borrow_mut().push(sid));
-    let placed = Rc::new(RefCell::new(Vec::new()));
-    let pl = placed.clone();
-    coop.on_roam_place(move |kind, x, y| pl.borrow_mut().push((kind, x, y)));
-    let called = Rc::new(RefCell::new(0));
-    let ca = called.clone();
-    coop.on_roam_call(move |_, _| *ca.borrow_mut() += 1);
-    let scattered = Rc::new(RefCell::new(0));
-    let sc = scattered.clone();
-    coop.on_roam_scatter(move |_, _| *sc.borrow_mut() += 1);
-    let cleared = Rc::new(RefCell::new(0));
-    let cl = cleared.clone();
-    coop.on_roam_clear(move || *cl.borrow_mut() += 1);
-    let toggles = Rc::new(RefCell::new(Vec::new()));
-    let tg = toggles.clone();
-    coop.on_set_roam_enabled(move |on| tg.borrow_mut().push(on));
-
-    let menu = ui.global::<MenuState>();
-    let menu_ui = ui.as_weak();
-    coop.on_roam_open_menu(move |sid, lx, ly| {
-        let ui = menu_ui.unwrap();
-        let m = ui.global::<MenuState>();
-        m.set_title("Nugget".into());
-        m.set_x(lx);
-        m.set_y(ly);
-        m.set_roam_x(0.5);
-        m.set_roam_y(0.7);
-        m.set_roam_session(sid);
-        m.set_roam_chicken_name("Nugget".into());
-        m.set_kind(4);
-    });
-
-    // RoamLayer sits below the 30px titlebar (height 628px); chicken at (0.5, 0.7) -> (500, 470).
-    click(&window, 500.0, 450.0);
-    assert_eq!(petted.take(), vec![1]);
-
-    // Trigger right-click menu programmatically and verify MenuState.kind == 4.
-    coop.invoke_roam_open_menu(1, 500.0, 450.0);
-    assert_eq!(menu.get_kind(), 4);
-    assert_eq!(menu.get_roam_session(), 1);
-    assert_eq!(menu.get_title(), "Nugget");
-    assert_eq!(menu.get_roam_x(), 0.5);
-    assert_eq!(menu.get_roam_y(), 0.7);
-    shot(&window, "roam-menu");
-
-    coop.invoke_roam_place(0, 0.5, 0.7);
-    coop.invoke_roam_call(0.5, 0.7);
-    coop.invoke_roam_scatter(0.5, 0.7);
-    coop.invoke_roam_clear();
-    coop.invoke_set_roam_enabled(false);
-    assert_eq!(placed.take(), vec![(0, 0.5, 0.7)]);
-    assert_eq!(*called.borrow(), 1);
-    assert_eq!(*scattered.borrow(), 1);
-    assert_eq!(*cleared.borrow(), 1);
-    assert_eq!(toggles.take(), vec![false]);
-
-    // Opening Chickens from the roaming context menu clears the menu and opens page 4.
-    let opened = Rc::new(RefCell::new(false));
-    let op = opened.clone();
-    let op_ui = ui.as_weak();
-    coop.on_open(move || {
-        *op.borrow_mut() = true;
-        if let Some(ui) = op_ui.upgrade() {
-            ui.global::<Store>().set_page(4);
-        }
-    });
-    coop.set_roam_enabled(true);
-    coop.invoke_roam_open_menu(1, 500.0, 450.0);
-    assert_eq!(menu.get_kind(), 4);
-    menu.set_kind(0);
-    coop.invoke_open();
-    assert!(*opened.borrow());
-    assert_eq!(store.get_page(), 4);
-    assert_eq!(menu.get_kind(), 0);
 
     // Challenge count drives the tab bar label independently of the challenges model.
     coop.set_challenge_count(2);
@@ -415,9 +212,8 @@ fn chickens_page_offers_yard_and_battle() {
 
     // Style tab: the breed and egg-style pickers step through the catalogs.
     store.set_page(4);
-    coop.set_roam_enabled(false);
     coop.set_battle_phase(-1);
-    coop.set_tab(1);
+    coop.set_tab(2);
     coop.set_draft_name("Nugget".into());
     coop.set_preview(styled(0xD23C2A, 40, 6, 9));
     coop.set_breed_preview(styled(0xD23C2A, 40, 6, 9));
@@ -428,14 +224,48 @@ fn chickens_page_offers_yard_and_battle() {
     coop.set_draft_egg_name("Galaxy".into());
     coop.set_draft_egg_text("Deep purple with tiny stars.".into());
     coop.set_draft_egg_count("10 / 16".into());
+    coop.set_challenge_count(0);
+    let colours = [
+        0xF4F1EA, 0x8C8C96, 0x26222A, 0xD8352A, 0x8B5A2B, 0xF08A24, 0xF2C230, 0x4FA83D, 0x3FC1C9,
+        0x3A6FD8, 0x50307A, 0xA45BD6, 0xC94FC0, 0xF07AAE,
+    ];
+    let colours: Vec<_> = colours.into_iter().map(rgb).collect();
+    coop.set_swatches(model(colours.clone()));
+    coop.set_pattern_palette(model(colours));
+    coop.set_draft_color(rgb(0xD8352A));
+    coop.set_draft_type_color(rgb(0xE0703A));
+    coop.set_draft_type_text("Red feathers: Fire type".into());
+    coop.set_draft_dirty(true);
+    let hat = |id: i32, name: &str, rarity: &str| CoopHat {
+        hat_id: id,
+        name: name.into(),
+        icon: sprite(0xFFFFFF, 40, Some(id as u8), false),
+        count: 1,
+        rarity: rarity.into(),
+        rarity_color: rgb(0x5FAE5F),
+    };
+    coop.set_hats(model(vec![
+        hat(6, "Top Hat", "Uncommon"),
+        hat(18, "Crown", "Legendary"),
+        hat(0, "Party Hat", "Common"),
+    ]));
+    coop.set_hat_count(3);
+    coop.set_draft_hat(18);
+    coop.set_record_time("0.0 s / 2.0 s".into());
     let steps = Rc::new(RefCell::new(Vec::new()));
     let (sb, se) = (steps.clone(), steps.clone());
     coop.on_step_breed(move |d| sb.borrow_mut().push(("breed", d)));
     coop.on_step_egg(move |d| se.borrow_mut().push(("egg", d)));
-    for (width, height, touch) in [(1000u32, 660u32, false), (390, 800, true)] {
+    for (width, height, touch) in [
+        (1000u32, 660u32, false),
+        (760, 520, false),
+        (390, 800, true),
+    ] {
         ui.global::<Theme>().set_touch(touch);
         window.set_size(PhysicalSize::new(width, height));
         shot(&window, &format!("style-{width}"));
+        window.set_size(PhysicalSize::new(width, 1500));
+        shot(&window, &format!("style-{width}-all"));
     }
     coop.invoke_step_breed(1);
     coop.invoke_step_egg(-1);

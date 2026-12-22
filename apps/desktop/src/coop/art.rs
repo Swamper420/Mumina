@@ -14,8 +14,8 @@ const CELL: usize = 8;
 const CANVAS: usize = PATTERN_SIDE * CELL;
 /// Forget every cached sprite past this many looks.
 const MAX_CACHED: usize = 256;
-/// Feather colour of the chicken hat icons are cut from.
-const ICON_FEATHERS: u32 = 0xF4F1EA;
+/// Smallest crop side of a portrait: a chick still looks smaller than a grown chicken.
+const PORTRAIT_MIN: usize = 36;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum StageKey {
@@ -33,6 +33,8 @@ struct Key {
     left: bool,
     breed: u8,
     egg_style: u8,
+    /// Cropped to the bird, for small tiles.
+    portrait: bool,
 }
 
 /// Rendered sprites and hat icons, uploaded once per distinct look.
@@ -45,12 +47,25 @@ pub struct Art {
 impl Art {
     /// A chicken as it looks now (`left`: facing left).
     pub fn chicken(&mut self, c: &Chicken, left: bool) -> Image {
+        let key = Self::key(c, left);
+        self.cached(key)
+    }
+
+    /// The same, cropped to the bird so that small tiles show it as large as they can.
+    pub fn portrait(&mut self, c: &Chicken, left: bool) -> Image {
+        self.cached(Key {
+            portrait: true,
+            ..Self::key(c, left)
+        })
+    }
+
+    fn key(c: &Chicken, left: bool) -> Key {
         let look = Look::of(c);
         let stage = match look.stage {
             Stage::Egg { progress } => StageKey::Egg((progress * 100.0).round() as u8),
             Stage::Chicken { level } => StageKey::Chicken(level),
         };
-        self.cached(Key {
+        Key {
             color: look.color,
             pattern: c.pattern.clone(),
             hat: c.hat,
@@ -58,7 +73,8 @@ impl Art {
             left,
             breed: c.breed,
             egg_style: c.egg_style,
-        })
+            portrait: false,
+        }
     }
 
     /// A chicken snapshot at a fixed level (battles).
@@ -71,6 +87,7 @@ impl Art {
             left,
             breed: c.breed,
             egg_style: c.egg_style,
+            portrait: false,
         })
     }
 
@@ -87,7 +104,7 @@ impl Art {
             },
             StageKey::Chicken(level) => Stage::Chicken { level },
         };
-        let image = sprite(&Look {
+        let look = Look {
             color: key.color,
             pattern: &key.pattern,
             hat: key.hat,
@@ -95,30 +112,27 @@ impl Art {
             facing_left: key.left,
             breed: key.breed,
             egg_style: key.egg_style,
-        });
+        };
+        let image = if key.portrait {
+            let rgba = chicken::render(&look);
+            let (x, y, side) = portrait_box(&rgba);
+            crop(&rgba, x, y, side)
+        } else {
+            sprite(&look)
+        };
         self.sprites.insert(key, image.clone());
         image
     }
 
-    /// A hat on its own: the part of a chicken's sprite that the hat changes.
+    /// A hat on its own.
     pub fn hat(&mut self, hat: HatId) -> Image {
         self.hats
             .entry(hat)
             .or_insert_with(|| {
-                let look = |hat| Look {
-                    color: ICON_FEATHERS,
-                    pattern: &[],
-                    hat,
-                    stage: Stage::Chicken { level: 40 },
-                    facing_left: false,
-                    breed: 0,
-                    egg_style: 0,
-                };
-                let with = chicken::render(&look(Some(hat)));
-                let without = chicken::render(&look(None));
-                diff_box(&with, &without).map_or_else(Image::default, |b| {
-                    let (x, y, side) = square_around(b, SPRITE_SIDE, 3);
-                    crop(&with, x, y, side)
+                let rgba = chicken::render_hat(hat);
+                diff_box(&rgba, &vec![0; rgba.len()]).map_or_else(Image::default, |b| {
+                    let (x, y, side) = square_around(b, SPRITE_SIDE, 1);
+                    crop(&rgba, x, y, side)
                 })
             })
             .clone()
@@ -133,6 +147,22 @@ pub fn sprite(look: &Look) -> Image {
         SPRITE_SIDE as u32,
         SPRITE_SIDE as u32,
     ))
+}
+
+/// The square `(x, y, side)` that shows a whole sprite with its feet a tenth above the lower
+/// edge, where `SpriteTile` draws the ground.
+fn portrait_box(rgba: &[u8]) -> (usize, usize, usize) {
+    let Some((x0, y0, x1, y1)) = diff_box(rgba, &vec![0; rgba.len()]) else {
+        return (0, 0, SPRITE_SIDE);
+    };
+    let (w, h) = (x1 + 1 - x0, y1 + 1 - y0);
+    let side = (w + 2)
+        .max((h + 1) * 10 / 9)
+        .clamp(PORTRAIT_MIN, SPRITE_SIDE);
+    let max = SPRITE_SIDE - side;
+    let x = (x0 + x1).div_ceil(2).saturating_sub(side / 2).min(max);
+    let y = (y1 + 1).saturating_sub(side * 9 / 10).min(max);
+    (x, y, side)
 }
 
 /// Bounding box `(x0, y0, x1, y1)` (inclusive) of the pixels that differ between two sprites.
@@ -315,6 +345,33 @@ mod tests {
         assert!(!paint(&mut pattern, None, cell(on), 3));
         assert!(paint(&mut pattern, None, cell(on), 0));
         assert!(pattern.is_empty());
+    }
+
+    #[test]
+    fn portraits_keep_the_whole_bird() {
+        for level in [1, 5, 12, 30, 60, 100] {
+            for breed in 0..chicken::BREEDS.len() as u8 {
+                let look = Look {
+                    color: 0xD8352A,
+                    pattern: &[],
+                    hat: Some(6),
+                    stage: Stage::Chicken { level },
+                    facing_left: true,
+                    breed,
+                    egg_style: 0,
+                };
+                let rgba = chicken::render(&look);
+                let (x, y, side) = portrait_box(&rgba);
+                assert!((PORTRAIT_MIN..=SPRITE_SIDE).contains(&side));
+                let (x0, y0, x1, y1) = diff_box(&rgba, &vec![0; rgba.len()]).unwrap();
+                assert!(x <= x0 && x1 < x + side, "level {level}, breed {breed}");
+                assert!(y <= y0 && y1 < y + side, "level {level}, breed {breed}");
+            }
+        }
+        assert_eq!(
+            portrait_box(&[0; SPRITE_SIDE * SPRITE_SIDE * 4]),
+            (0, 0, SPRITE_SIDE)
+        );
     }
 
     #[test]

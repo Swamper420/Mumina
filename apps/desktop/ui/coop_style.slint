@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroLineEdit, Banner, Gloss, Meter, Muted, ScrollView, UiSound } from "widgets.slint";
 import { CoopState } from "coop_state.slint";
-import { CoopCard, HatTile, Sprite } from "coop_parts.slint";
+import { CoopCard, HatTile, SpriteTile } from "coop_parts.slint";
 import { CoopColourPicker, PatternCanvas, PatternOverlay, PatternPalette } from "coop_paint.slint";
 
 /// Live preview of the draft with its name, type and Save / Revert.
@@ -14,25 +14,9 @@ component PreviewCard inherits CoopCard {
     note: CoopState.draft-dirty ? "unsaved changes" : "";
     HorizontalLayout {
         alignment: center;
-        Rectangle {
+        SpriteTile {
             width: root.sprite-size;
-            height: root.sprite-size;
-            background: Theme.input;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.border-inset;
-            Rectangle {
-                y: parent.height * 0.82;
-                width: parent.width * 0.7;
-                height: parent.height * 0.1;
-                border-radius: self.height / 2;
-                background: Theme.track-subtle;
-            }
-            Sprite {
-                width: parent.width - 8px;
-                height: parent.height - 8px;
-                source: CoopState.preview;
-            }
+            source: CoopState.preview;
         }
     }
     HorizontalLayout {
@@ -150,18 +134,9 @@ component StylePicker inherits HorizontalLayout {
     in property <string> count;
     callback step(int);
     spacing: 8px;
-    Rectangle {
+    SpriteTile {
         width: Theme.touch ? 64px : 56px;
-        height: self.width;
-        background: Theme.input;
-        border-radius: Theme.radius-sm;
-        border-width: 1px;
-        border-color: Theme.border-inset;
-        Sprite {
-            width: parent.width - 4px;
-            height: parent.height - 4px;
-            source: root.thumb;
-        }
+        source: root.thumb;
     }
     VerticalLayout {
         alignment: center;
@@ -329,7 +304,7 @@ component HatsCard inherits CoopCard {
         }
     }
     if CoopState.hats.length == 0: Muted {
-        text: "No hats yet. Every correct Draw & Guess guess has a chance to find one, and battle winners take one from the loser.";
+        text: "No hats yet. Every correct Draw & Guess guess has a chance to find one. Wild chickens sometimes drop one, new league badges bring one, and whoever wins against another player takes one of theirs.";
     }
 }
 
@@ -420,13 +395,13 @@ component CluckCard inherits CoopCard {
 }
 
 export component StyleTab inherits Rectangle {
-    property <bool> wide: root.width >= 760px;
-    ScrollView {
+    property <bool> wide: root.width >= 740px;
+    scroll := ScrollView {
         HorizontalLayout {
             alignment: center;
             padding: Theme.touch ? 6px : 14px;
             VerticalLayout {
-                max-width: 960px;
+                width: min(960px, scroll.visible-width - (Theme.touch ? 12px : 28px));
                 spacing: 12px;
                 alignment: start;
                 if root.wide: HorizontalLayout {

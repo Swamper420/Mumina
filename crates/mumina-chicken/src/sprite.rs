@@ -13,7 +13,7 @@ mod egg_styles;
 mod hat_art;
 mod shape;
 
-use mumina_protocol::coop::{Chicken, HATCH_SECS, HatId};
+use mumina_protocol::coop::{Chicken, HatId};
 
 pub const SPRITE_SIDE: usize = 64;
 const SIDE: i32 = SPRITE_SIDE as i32;
@@ -53,7 +53,7 @@ impl<'a> Look<'a> {
         let stage = match c.level() {
             Some(level) => Stage::Chicken { level },
             None => Stage::Egg {
-                progress: (c.online_secs as f32 / HATCH_SECS as f32).min(1.0),
+                progress: (c.online_secs as f32 / c.hatch_secs() as f32).min(1.0),
             },
         };
         Self {
@@ -83,6 +83,20 @@ pub fn render(look: &Look) -> Vec<u8> {
     if look.facing_left {
         canvas.flip();
     }
+    canvas.rgba
+}
+
+/// Render a hat on its own, in the same format (empty for an unknown hat).
+#[must_use]
+pub fn render_hat(id: HatId) -> Vec<u8> {
+    /// Where the top of the head would be: the brims reach below it, tall crowns far above.
+    const HEAD: (f32, f32) = (32.0, 40.0);
+    let mut canvas = Canvas::new();
+    canvas.fill(1.0, |u, v| {
+        let (color, tone) = hat_art::sample(id, u - HEAD.0, v - HEAD.1)?;
+        px(color, tone, part::HAT)
+    });
+    canvas.ink_lines();
     canvas.rgba
 }
 

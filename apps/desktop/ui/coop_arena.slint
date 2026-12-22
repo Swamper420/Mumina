@@ -1,0 +1,368 @@
+// Pet chickens, "Battle" tab: my chicken's standing, challenges, wild chickens, the Coop League
+// (`coop_league.slint`) and the other players (`coop_yard.slint`). Foes, XP and matchups are
+// worked out in Rust (`src/coop/arena.rs`).
+
+import { Theme } from "theme.slint";
+import { Banner, Muted, ScrollView } from "widgets.slint";
+import { CoopState, CoopFoeCard } from "coop_state.slint";
+import { CoopCard, Figure, SpriteTile, TypeBadge, XpBar } from "coop_parts.slint";
+import { FightButton, LeagueSection, Matchup, Pay } from "coop_league.slint";
+import { ChallengesCard, PlayersCard } from "coop_yard.slint";
+
+/// "First win today: double XP", while it lasts.
+component DailyCue inherits Rectangle {
+    accessible-role: text;
+    accessible-label: cue.text;
+    min-width: line.preferred-width;
+    min-height: Theme.touch ? 24px : 20px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.text-warn.with-alpha(0.5);
+    background: Theme.text-warn.with-alpha(0.12);
+    line := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 12px;
+                height: 12px;
+                source: @image-url("icons/star.svg");
+                colorize: Theme.text-warn;
+            }
+        }
+        cue := Text {
+            text: "First win today: double XP";
+            color: Theme.text-warn;
+            font-size: Theme.font-size-small;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Figures inherits HorizontalLayout {
+    spacing: 6px;
+    if CoopState.solo-ready: Figure {
+        value: CoopState.streak;
+        label: "Win streak";
+        tone: CoopState.streak > 1 ? Theme.text-warn : Theme.text-bright;
+        tip: "Wins in a row pay bonus XP. Best streak: " + CoopState.best-streak;
+    }
+    if CoopState.solo-ready: Figure {
+        value: CoopState.solo-record;
+        label: "Solo";
+        tip: "Against wild chickens and trainers";
+    }
+    Figure {
+        value: CoopState.wins + "W " + CoopState.losses + "L";
+        label: "Players";
+        tip: "Against other players";
+    }
+    if CoopState.solo-ready: Figure {
+        value: CoopState.badge-count + " / " + CoopState.league.length;
+        label: "Badges";
+        tip: "Beaten trainers of the Coop League";
+    }
+}
+
+/// My chicken's standing: sprite, level, XP and records.
+component StandingCard inherits CoopCard {
+    in property <bool> wide;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            SpriteTile {
+                width: Theme.touch ? 68px : 72px;
+                source: CoopState.portrait;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: CoopState.name;
+                    color: Theme.text-bright;
+                    font-size: Theme.font-size-heading;
+                    font-weight: 700;
+                    overflow: elide;
+                    max-width: self.preferred-width;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: CoopState.level-text;
+                    color: Theme.text;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                if !CoopState.is-egg: TypeBadge {
+                    text: CoopState.type-name;
+                    tone: CoopState.type-color;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            XpBar {
+                fraction: CoopState.progress;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: CoopState.solo-ready && !CoopState.is-egg ? CoopState.xp-text : CoopState.progress-text;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.wide && CoopState.daily-ready && !CoopState.is-egg: DailyCue { }
+            }
+        }
+        if root.wide && !CoopState.is-egg: VerticalLayout {
+            width: CoopState.solo-ready ? 330px : 110px;
+            alignment: center;
+            Figures {
+                height: 50px;
+            }
+        }
+    }
+    if !root.wide && !CoopState.is-egg: Figures { }
+    if !root.wide && CoopState.daily-ready && !CoopState.is-egg: DailyCue { }
+}
+
+/// Why there is nothing to fight yet.
+component EggCard inherits CoopCard {
+    title: "Your egg is warming up";
+    Text {
+        text: CoopState.solo-ready ? CoopState.fight-hint + ". Stay connected to the server; this page doesn't have to stay open." : CoopState.progress-text + ".";
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    Muted {
+        text: CoopState.solo-ready ? "Then your chicken can battle. Every win earns XP, and XP brings levels, new moves and new feathers. Meanwhile, pick its colour under Style: the feathers decide its type." : "Then your chicken can battle other players.";
+    }
+}
+
+component WildCard inherits Rectangle {
+    in property <CoopFoeCard> data;
+    // One line per foe on narrow pages, else a card.
+    in property <bool> flat;
+    property <color> tone: root.data.tier-index == 0 ? Theme.led-online : root.data.tier-index == 1 ? Theme.led-warn : Theme.led-danger;
+    property <color> tier-text: root.data.tier-index == 0 ? Theme.text-success : root.data.tier-index == 1 ? Theme.text-warn : Theme.text-danger;
+    accessible-role: groupbox;
+    accessible-label: root.data.name + ", " + root.data.level + ", " + root.data.tier;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    background: Theme.card-tint;
+    horizontal-stretch: 1;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: root.flat ? 3px : parent.width - 2px;
+        height: root.flat ? parent.height - 2px : 3px;
+        background: root.tone;
+    }
+    VerticalLayout {
+        if !root.flat: VerticalLayout {
+            padding: 10px;
+            padding-top: 13px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                SpriteTile {
+                    width: 56px;
+                    source: root.data.sprite;
+                }
+                VerticalLayout {
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.data.name;
+                        color: Theme.text-bright;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.data.level;
+                            color: Theme.text;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                        }
+                        TypeBadge {
+                            text: root.data.type-name;
+                            tone: root.data.type-color;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: root.data.tier;
+                        color: root.tier-text;
+                        font-size: Theme.font-size-small;
+                        font-weight: 700;
+                    }
+                }
+            }
+            Matchup {
+                text: root.data.matchup;
+                tone: root.data.matchup-tone;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Pay {
+                    text: root.data.xp;
+                    horizontal-stretch: 1;
+                }
+                FightButton {
+                    foe: root.data.name;
+                    clicked => {
+                        CoopState.fight-wild(root.data.slot);
+                    }
+                }
+            }
+        }
+        if root.flat: HorizontalLayout {
+            padding: 6px;
+            padding-left: 10px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                SpriteTile {
+                    source: root.data.sprite;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.data.name;
+                    color: Theme.text-bright;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.data.level;
+                        color: Theme.text;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                    TypeBadge {
+                        text: root.data.type-name;
+                        tone: root.data.type-color;
+                    }
+                    Text {
+                        text: root.data.tier;
+                        color: root.tier-text;
+                        font-size: Theme.font-size-small;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Matchup {
+                    text: root.data.matchup;
+                    tone: root.data.matchup-tone;
+                }
+            }
+            Pay {
+                text: root.data.xp;
+            }
+            FightButton {
+                foe: root.data.name;
+                clicked => {
+                    CoopState.fight-wild(root.data.slot);
+                }
+            }
+        }
+    }
+}
+
+component WildSection inherits CoopCard {
+    // My own width, from the page: the cards share it evenly whatever is in them.
+    in property <length> page-width;
+    in property <bool> rows;
+    title: "Wild chickens";
+    note: "new ones after every fight";
+    if root.rows: VerticalLayout {
+        spacing: 6px;
+        for f in CoopState.wild: WildCard {
+            data: f;
+            flat: true;
+        }
+    }
+    if !root.rows: HorizontalLayout {
+        spacing: 8px;
+        for f in CoopState.wild: WildCard {
+            data: f;
+            width: (root.page-width - 2 * 12px - 2 * 8px) / 3;
+        }
+    }
+}
+
+export component ArenaTab inherits ScrollView {
+    property <bool> wide: root.width >= 860px;
+    property <bool> narrow: root.width < 600px;
+    property <length> gap: Theme.touch ? 8px : 12px;
+    property <length> page-width: min(1080px, root.visible-width - (Theme.touch ? 12px : 28px));
+    property <length> side-width: 330px;
+    HorizontalLayout {
+        alignment: center;
+        padding: Theme.touch ? 6px : 14px;
+        VerticalLayout {
+            width: root.page-width;
+            spacing: root.gap;
+            alignment: start;
+            StandingCard {
+                wide: root.width >= 700px;
+            }
+            if CoopState.challenges.length > 0 || CoopState.outgoing: ChallengesCard { }
+            if CoopState.is-egg: EggCard { }
+            if !CoopState.solo-ready: Banner {
+                text: "This server needs an update for solo battles. You can still challenge other players.";
+                closable: false;
+            }
+            HorizontalLayout {
+                spacing: root.gap;
+                if CoopState.solo-ready: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: root.gap;
+                    alignment: start;
+                    if CoopState.wild.length > 0: WildSection {
+                        rows: root.narrow;
+                        page-width: root.wide ? root.page-width - root.side-width - root.gap : root.page-width;
+                    }
+                    LeagueSection {
+                        narrow: root.narrow;
+                        foldable: !root.wide;
+                    }
+                    if !root.wide: PlayersCard {
+                        roomy: !root.narrow;
+                    }
+                }
+                if root.wide || !CoopState.solo-ready: VerticalLayout {
+                    width: CoopState.solo-ready ? root.side-width : root.page-width;
+                    alignment: start;
+                    PlayersCard {
+                        roomy: !CoopState.solo-ready && !root.narrow;
+                    }
+                }
+            }
+        }
+    }
+}

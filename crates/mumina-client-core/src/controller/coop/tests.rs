@@ -3,7 +3,7 @@ use super::view::{CoopView, NO_COOP};
 use mumina_chicken::describe::describe;
 use mumina_protocol::coop::{
     BattleEvent, BattlePhase, BattleView, Challenge, Chicken, CoopEvent, CoopPlayer, Fighter,
-    Status,
+    Opponent, Status,
 };
 
 fn chicken(key: u8, name: &str, has_cluck: bool) -> Chicken {
@@ -40,6 +40,8 @@ fn battle(battle_id: u32, phase: BattlePhase, log: Vec<BattleEvent>) -> CoopEven
         ],
         phase,
         log,
+        opponent: Opponent::Player,
+        reward: None,
     }))
 }
 

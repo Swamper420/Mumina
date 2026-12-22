@@ -8,7 +8,7 @@ mod tests;
 mod view;
 
 pub use cluck::{CLUCK_MAX, CluckRecording};
-pub use sfx::{ChickenSfx, element_sfx};
+pub use sfx::{ChickenSfx, battle_event_sfx, battle_result_sfx, element_sfx};
 pub use view::{CoopView, NO_COOP};
 
 use std::sync::{Arc, Mutex, PoisonError};
