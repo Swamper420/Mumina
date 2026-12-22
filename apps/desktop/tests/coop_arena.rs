@@ -19,6 +19,9 @@ use slint::{
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
+/// The battles asked for: kind, and wild slot or trainer.
+type Fought = RefCell<Vec<(&'static str, i32)>>;
+
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
@@ -332,6 +335,22 @@ fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
     platform::update_timers_and_animations();
 }
 
+/// Click down the column `x` from below the tab bar until `wanted` battles have started, and
+/// expect exactly those, in that order. Where the buttons are depends on the system's fonts.
+/// Returns the height of the last click.
+fn sweep(window: &MinimalSoftwareWindow, x: f32, fought: &Fought, wanted: &[(&str, i32)]) -> f32 {
+    let height = window.size().height as f32;
+    let mut y = 130.;
+    // Buttons are at least 24 px high.
+    while y < height - 8. && (wanted.is_empty() || fought.borrow().len() < wanted.len()) {
+        click(window, x, y);
+        fought.borrow_mut().dedup();
+        y += 8.;
+    }
+    assert_eq!(fought.take(), wanted, "clicking down x = {x}");
+    y - 8.
+}
+
 /// Scroll the page under the pointer to its end.
 fn scroll_down(window: &MinimalSoftwareWindow) {
     for _ in 0..40 {
@@ -374,7 +393,7 @@ fn battle_tab_starts_fights_and_fits_every_window() {
     coop.set_ready(true);
     coop.set_subtitle("Nugget · Lv 12".into());
     assert_eq!(coop.get_tab(), 0, "the Battle tab opens first");
-    let fought = Rc::new(RefCell::new(Vec::new()));
+    let fought: Rc<Fought> = Rc::default();
     let (fw, ft) = (fought.clone(), fought.clone());
     coop.on_fight_wild(move |slot| fw.borrow_mut().push(("wild", slot)));
     coop.on_fight_trainer(move |id| ft.borrow_mut().push(("league", id)));
@@ -460,18 +479,14 @@ fn battle_tab_starts_fights_and_fits_every_window() {
     shot(&window, "scratch");
     coop.set_tab(0);
     shot(&window, "arena-clicks-1000");
-    for x in [165., 371., 577.] {
-        click(&window, x, 369.);
-    }
-    assert_eq!(fought.take(), [("wild", 0), ("wild", 1), ("wild", 2)]);
-    click(&window, 561., 542.);
-    click(&window, 282., 594.);
-    assert_eq!(fought.take(), [("league", 4), ("league", 0)]);
+    sweep(&window, 165., &fought, &[("wild", 0)]);
+    sweep(&window, 371., &fought, &[("wild", 1)]);
+    sweep(&window, 577., &fought, &[("wild", 2), ("league", 4)]);
+    sweep(&window, 282., &fought, &[("league", 0)]);
     // An egg can't fight.
     chicken(&coop, 0, 0);
     shot(&window, "scratch");
-    click(&window, 561., 438.);
-    assert!(fought.borrow().is_empty());
+    sweep(&window, 577., &fought, &[]);
 
     chicken(&coop, 12, 4);
     coop.set_tab(2);
@@ -479,14 +494,10 @@ fn battle_tab_starts_fights_and_fits_every_window() {
     shot(&window, "scratch");
     coop.set_tab(0);
     shot(&window, "arena-clicks-touch");
-    for y in [341., 413., 485.] {
-        click(&window, 331., y);
-    }
-    click(&window, 329., 724.);
     let wanted = [("wild", 0), ("wild", 1), ("wild", 2), ("league", 4)];
-    assert_eq!(fought.take(), wanted);
+    let y = sweep(&window, 331., &fought, &wanted);
     // The ladder unfolds.
-    click(&window, 100., 776.);
+    click(&window, 100., y + 64.);
     resize(390, 2000, true);
     shot(&window, "arena-ladder-touch");
 }
