@@ -126,7 +126,16 @@ pub fn hill(t: &Track, x: f32, y: f32) -> f32 {
     if t.hills.is_empty() {
         return 0.;
     }
-    let (columns, rows) = t.layout.hill_grid();
+    let sum: f32 = hill_weights(t.layout, x, y)
+        .iter()
+        .map(|&(i, w)| w * f32::from(t.hills[i]))
+        .sum();
+    sum * HILL_STEP
+}
+
+/// The sixteen hill grid points that shape the ground at a position, with their weights.
+pub(crate) fn hill_weights(layout: Layout, x: f32, y: f32) -> [(usize, f32); 16] {
+    let (columns, rows) = layout.hill_grid();
     let split = |v: f32, n: usize| {
         let v = (v / HILL_PITCH as f32).clamp(0., (n - 1) as f32);
         (v as usize, v.fract())
@@ -144,14 +153,11 @@ pub fn hill(t: &Track, x: f32, y: f32) -> f32 {
     let (across, down) = (weights(u), weights(v));
     // The grid repeats its edge outside the map.
     let near = |i: usize, k: usize, n: usize| (i + k).saturating_sub(1).min(n - 1);
-    let mut sum = 0.;
-    for (b, wy) in down.iter().enumerate() {
-        let row = near(j, b, rows) * columns;
-        for (a, wx) in across.iter().enumerate() {
-            sum += wx * wy * f32::from(t.hills[row + near(i, a, columns)]);
-        }
-    }
-    sum * HILL_STEP
+    std::array::from_fn(|k| {
+        let (a, b) = (k % 4, k / 4);
+        let at = near(j, b, rows) * columns + near(i, a, columns);
+        (at, across[a] * down[b])
+    })
 }
 
 /// Height of the ground in metres: the terrain's own steps on top of the hills.
