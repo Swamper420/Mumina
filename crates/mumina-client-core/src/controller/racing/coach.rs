@@ -211,6 +211,8 @@ mod tests {
             pit: None,
             draft: 0.,
             dirty_air: 0.,
+            damage: Default::default(),
+            line_grip: 0,
         }
     }
 

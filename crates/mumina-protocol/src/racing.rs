@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const WIDTH: usize = 192;
 pub const HEIGHT: usize = 128;
 pub const MAX_DRIVERS: usize = 16;
-pub const MAX_OBJECTS: usize = 768;
-pub const MAX_GATES: usize = 24;
+pub const MAX_OBJECTS: usize = 1536;
+pub const MAX_GATES: usize = 48;
 pub const HZ: u32 = 60;
 pub const ROTATIONS: u8 = 24;
 pub const SINK_TICKS: u16 = 2 * HZ as u16;
@@ -21,7 +21,14 @@ pub enum Layout {
     /// One-metre grid for the standard desktop circuit.
     #[default]
     Standard,
+    /// Four times the area of `Grand`, for long road courses.
+    Huge,
 }
+
+/// Metres between the points of the coarse `Track::hills` grid.
+pub const HILL_PITCH: usize = 25;
+/// Metres per unit of `Track::hills`, so the tallest hill is just under 64 m.
+pub const HILL_STEP: f32 = 0.25;
 
 impl Layout {
     pub fn width(self) -> usize {
@@ -29,6 +36,7 @@ impl Layout {
             Self::Classic => WIDTH,
             Self::Grand => 1500,
             Self::Standard => 300,
+            Self::Huge => 3000,
         }
     }
     pub fn height(self) -> usize {
@@ -36,13 +44,18 @@ impl Layout {
             Self::Classic => HEIGHT,
             Self::Grand => 800,
             Self::Standard => 152,
+            Self::Huge => 1600,
         }
+    }
+    /// Two-metre terrain, wider roads and slower wear.
+    pub fn is_large(self) -> bool {
+        matches!(self, Self::Grand | Self::Huge)
     }
     /// Terrain resolution in metres. World coordinates remain in metres on every layout.
     pub fn pitch(self) -> usize {
         match self {
             Self::Classic | Self::Standard => 1,
-            Self::Grand => 2,
+            Self::Grand | Self::Huge => 2,
         }
     }
     pub fn columns(self) -> usize {
@@ -53,6 +66,13 @@ impl Layout {
     }
     pub fn cells(self) -> usize {
         self.columns() * self.rows()
+    }
+    /// Columns and rows of the coarse hill grid. It covers the far edges too.
+    pub fn hill_grid(self) -> (usize, usize) {
+        (
+            self.width().div_ceil(HILL_PITCH) + 1,
+            self.height().div_ceil(HILL_PITCH) + 1,
+        )
     }
 }
 
@@ -123,6 +143,10 @@ pub struct Track {
     pub name: String,
     #[serde(with = "crate::cbor_bytes")]
     pub terrain: Vec<u8>,
+    /// Large smooth relief under the terrain's one-metre steps: `Layout::hill_grid` points,
+    /// row by row, in `HILL_STEP` units. Empty means flat.
+    #[serde(default, with = "crate::cbor_bytes")]
+    pub hills: Vec<u8>,
     pub objects: Vec<Object>,
     pub gates: Vec<Gate>,
     pub start: Point,
@@ -179,8 +203,16 @@ pub enum FrontWing {
     HighDownforce,
 }
 
-pub const TUNE_BUDGET: u8 = 12;
-pub const TUNE_MAX: u8 = 6;
+/// Road tires suit asphalt. Off-road tires give some of that up to bite on loose ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tires {
+    #[default]
+    Road,
+    OffRoad,
+}
+
+pub const TUNE_BUDGET: u8 = 18;
+pub const TUNE_MAX: u8 = 10;
 pub const MAX_LOBBIES: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -193,9 +225,9 @@ pub struct Tune {
 impl Default for Tune {
     fn default() -> Self {
         Self {
-            engine: 4,
-            handling: 4,
-            drift: 4,
+            engine: 6,
+            handling: 6,
+            drift: 6,
         }
     }
 }
@@ -226,6 +258,8 @@ pub struct Paint {
     pub number: u8,
     #[serde(default)]
     pub tune: Tune,
+    #[serde(default)]
+    pub tires: Tires,
 }
 
 impl Default for Paint {
@@ -246,10 +280,11 @@ impl Paint {
             wheel_rgb: 0x2a2f3d,
             number: 0,
             tune: Tune {
-                engine: 4,
-                handling: 4,
-                drift: 4,
+                engine: 6,
+                handling: 6,
+                drift: 6,
             },
+            tires: Tires::Road,
         }
     }
 
@@ -310,6 +345,33 @@ pub struct PitStop {
     pub done: u8,
     /// Ticks until the crew accepts buttons again after a wrong one.
     pub fumble: u8,
+    /// Ticks of bodywork repairs left. The crew starts once every button is in, and the car
+    /// leaves when both are done.
+    #[serde(default)]
+    pub repair: u16,
+}
+
+/// Broken bodywork per side in percent, 0 (straight) to 100 (wrecked).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Damage {
+    pub front: u8,
+    pub rear: u8,
+    pub left: u8,
+    pub right: u8,
+}
+
+impl Damage {
+    pub fn worst(self) -> u8 {
+        self.front.max(self.rear).max(self.left).max(self.right)
+    }
+    /// Mean of the four sides, 0–100.
+    pub fn total(self) -> u8 {
+        ((u16::from(self.front)
+            + u16::from(self.rear)
+            + u16::from(self.left)
+            + u16::from(self.right))
+            / 4) as u8
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -351,6 +413,12 @@ pub struct Car {
     /// Turbulence from cars ahead, 0–1. Robs the wings of downforce.
     #[serde(default)]
     pub dirty_air: f32,
+    #[serde(default)]
+    pub damage: Damage,
+    /// Grip the worn-in ground under the car adds (rubbered asphalt, packed dirt) or takes
+    /// away (churned grass and mud), in percent.
+    #[serde(default)]
+    pub line_grip: i8,
 }
 
 /// Grid order is stable. The first remaining driver is the host.
@@ -380,8 +448,16 @@ pub enum Request {
     Laps(u8),
     Kick(SessionId),
     ListLobbies,
-    CreateLobby { name: String, paint: Paint },
-    JoinLobby { lobby_id: u32, paint: Paint },
+    CreateLobby {
+        name: String,
+        paint: Paint,
+    },
+    JoinLobby {
+        lobby_id: u32,
+        paint: Paint,
+    },
+    /// Keep the stream open and send `Event::Lobbies` now and whenever the list changes.
+    WatchLobbies,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

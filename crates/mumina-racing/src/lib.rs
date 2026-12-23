@@ -167,7 +167,10 @@ impl Race {
                 self.track = Arc::new(t);
                 self.reset();
             }
-            Request::ListLobbies | Request::CreateLobby { .. } | Request::JoinLobby { .. } => {
+            Request::ListLobbies
+            | Request::WatchLobbies
+            | Request::CreateLobby { .. }
+            | Request::JoinLobby { .. } => {
                 return Err("Lobby management requests are handled by the server");
             }
         }
@@ -323,6 +326,8 @@ fn new_car(track: &Track, i: usize, id: SessionId, name: String, paint: Paint) -
         pit: None,
         draft: 0.,
         dirty_air: 0.,
+        damage: Damage::default(),
+        line_grip: 0,
     }
 }
 

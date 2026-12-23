@@ -171,6 +171,7 @@ impl Draft {
         self.track = Track {
             layout,
             terrain: vec![0; layout.cells()],
+            hills: Vec::new(),
             objects: vec![],
             gates: vec![],
             name: "New circuit".into(),
@@ -538,7 +539,7 @@ pub fn auto_gate(t: &Track, p: Point) -> Option<Gate> {
     if matches!(s, Surface::Grass | Surface::Water) {
         return None;
     }
-    let limit = if t.layout == Layout::Grand { 90. } else { 45. };
+    let limit = if t.layout.is_large() { 90. } else { 45. };
     let (w, h) = (t.layout.width() as f32, t.layout.height() as f32);
     let run = |dx: f32, dy: f32| {
         let mut d = 0.;

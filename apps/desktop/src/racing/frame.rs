@@ -172,7 +172,7 @@ impl Game {
         self.select_track(t);
         self.mark(t);
         // Grand circuits are too big to drive from the overview.
-        if t.layout == Layout::Grand {
+        if t.layout.is_large() {
             s.set_chase(true);
         }
         self.paint_course(t.clone(), view.state.downed.clone());

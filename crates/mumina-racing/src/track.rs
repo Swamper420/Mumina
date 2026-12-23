@@ -45,6 +45,10 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
     {
         return Err("Invalid terrain");
     }
+    let (columns, rows) = t.layout.hill_grid();
+    if !t.hills.is_empty() && t.hills.len() != columns * rows {
+        return Err("Invalid hills");
+    }
     if t.name.trim().is_empty()
         || t.name.chars().count() > 32
         || t.name.chars().any(char::is_control)
@@ -55,7 +59,7 @@ pub fn validate(t: &Track) -> Result<(), &'static str> {
         return Err("Invalid laps or grid direction");
     }
     if !(2..=MAX_GATES).contains(&t.gates.len()) {
-        return Err("Place 2–24 checkpoints in driving order");
+        return Err("Place 2–48 checkpoints in driving order");
     }
     let inside = |p: Point| (p.x as usize) < t.layout.width() && (p.y as usize) < t.layout.height();
     if t.objects.len() > MAX_OBJECTS
@@ -116,7 +120,47 @@ pub fn surface(t: &Track, x: f32, y: f32) -> Surface {
     SURFACES[(cell(t, x, y) & 15) as usize]
 }
 
+/// The smooth relief under the terrain steps, as a uniform cubic B-spline over the coarse
+/// grid. Slope and curvature are continuous, so hills load the car without shaking it.
+pub fn hill(t: &Track, x: f32, y: f32) -> f32 {
+    if t.hills.is_empty() {
+        return 0.;
+    }
+    let (columns, rows) = t.layout.hill_grid();
+    let split = |v: f32, n: usize| {
+        let v = (v / HILL_PITCH as f32).clamp(0., (n - 1) as f32);
+        (v as usize, v.fract())
+    };
+    let weights = |u: f32| {
+        let v = 1. - u;
+        [
+            v * v * v / 6.,
+            (3. * u * u * u - 6. * u * u + 4.) / 6.,
+            (3. * v * v * v - 6. * v * v + 4.) / 6.,
+            u * u * u / 6.,
+        ]
+    };
+    let ((i, u), (j, v)) = (split(x, columns), split(y, rows));
+    let (across, down) = (weights(u), weights(v));
+    // The grid repeats its edge outside the map.
+    let near = |i: usize, k: usize, n: usize| (i + k).saturating_sub(1).min(n - 1);
+    let mut sum = 0.;
+    for (b, wy) in down.iter().enumerate() {
+        let row = near(j, b, rows) * columns;
+        for (a, wx) in across.iter().enumerate() {
+            sum += wx * wy * f32::from(t.hills[row + near(i, a, columns)]);
+        }
+    }
+    sum * HILL_STEP
+}
+
+/// Height of the ground in metres: the terrain's own steps on top of the hills.
 pub fn elevation(t: &Track, x: f32, y: f32) -> f32 {
+    steps(t, x, y) + hill(t, x, y)
+}
+
+/// The part of the elevation that is stored per terrain cell, 0–15 m.
+fn steps(t: &Track, x: f32, y: f32) -> f32 {
     let step = t.layout.pitch() as f32;
     let (x, y) = (x / step, y / step);
     let h = |a, b| (cell(t, a * step, b * step) >> 4) as f32;

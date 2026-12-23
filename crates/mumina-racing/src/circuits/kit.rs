@@ -88,6 +88,7 @@ impl Kit {
             start: p(start.x.round() as u16, start.y.round() as u16),
             direction: turns.round() as u8 % ROTATIONS,
             terrain: vec![0; layout.cells()],
+            hills: Vec::new(),
             gates: Vec::new(),
             objects: Vec::new(),
         };

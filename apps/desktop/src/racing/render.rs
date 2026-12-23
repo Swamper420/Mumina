@@ -18,7 +18,7 @@ pub const SWATCH: [u32; 10] = [
 
 /// Course pixels per metre. Grand circuits are large enough at two.
 pub fn scale(layout: Layout) -> usize {
-    if layout == Layout::Grand {
+    if layout.is_large() {
         2
     } else {
         NATIVE as usize

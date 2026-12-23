@@ -113,7 +113,7 @@ impl Trails {
         if gap == 0 || gap > 8 {
             return;
         }
-        let scale = if t.layout == Layout::Grand { 1 } else { 4 };
+        let scale = if t.layout.is_large() { 1 } else { 4 };
         let stride = t.layout.width() * scale;
         let rows = (t.layout.height() + 8) * scale;
         let columns = stride.div_ceil(SIDE);

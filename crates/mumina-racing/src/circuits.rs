@@ -112,6 +112,7 @@ pub fn pine_bay() -> Track {
             object(139, 69, House),
         ],
         terrain: vec![0; WIDTH * HEIGHT],
+        hills: Vec::new(),
     };
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -192,6 +193,7 @@ pub fn north_pass() -> Track {
             object(58, 65, House),
         ],
         terrain: vec![0; WIDTH * HEIGHT],
+        hills: Vec::new(),
     };
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -427,6 +429,7 @@ pub fn coast_run() -> Track {
         start: p(750, 674),
         direction: 0,
         terrain: vec![0; layout.cells()],
+        hills: Vec::new(),
         gates: vec![
             gate(1180, 556, 1220, 604),
             gate(1360, 326, 1420, 334),
@@ -490,6 +493,7 @@ pub fn harbor_loop() -> Track {
         start: p(150, 124),
         direction: 0,
         terrain: vec![0; layout.cells()],
+        hills: Vec::new(),
         gates: vec![
             gate(222, 92, 238, 116),
             gate(262, 58, 290, 62),

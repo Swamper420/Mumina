@@ -238,6 +238,7 @@ impl Game {
                 handling: s.get_tune_handling().clamp(0, TUNE_MAX as i32) as u8,
                 drift: s.get_tune_drift().clamp(0, TUNE_MAX as i32) as u8,
             },
+            tires: Tires::Road,
         }
         .normalized()
     }

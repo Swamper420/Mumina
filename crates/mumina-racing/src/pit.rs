@@ -58,6 +58,7 @@ pub(super) fn service(
         keys: sequence(u64::from(tick) << 32 | c.id as u64),
         done: 0,
         fumble: 0,
+        repair: 0,
     });
     true
 }

@@ -201,6 +201,7 @@ fn decode_track(bytes: &[u8]) -> Option<Track> {
         layout: Layout::Classic,
         name: old.name,
         terrain: old.terrain,
+        hills: Vec::new(),
         objects: old
             .objects
             .into_iter()

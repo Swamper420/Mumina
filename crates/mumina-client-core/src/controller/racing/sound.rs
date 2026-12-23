@@ -494,6 +494,7 @@ mod tests {
                 keys: [GAS; PIT_KEYS],
                 done,
                 fumble,
+                repair: 0,
             })
         };
         assert!(cue(&mut v, stop(0, 0)).is_empty());

@@ -83,7 +83,8 @@ pub(super) fn spec(paint: &Paint) -> Spec {
         Model::Brawler => (1130., 0., 1., 2.15, 1.25),
     };
     let tune = paint.normalized().tune;
-    let step = |points: u8| points as f32 - 4.;
+    // A default build is neutral.
+    let step = |points: u8| f32::from(points) - f32::from(Tune::default().engine);
     Spec {
         power: power * (1. + 0.05 * step(tune.engine)),
         front_drive,
@@ -256,11 +257,7 @@ fn traction(t: &Track, c: &mut Car, m: &mut Motion) {
     let effort = chassis::advance(c, m, &controls, &setup);
     c.skidding = effort.skidding;
 
-    let wear = if t.layout == Layout::Grand {
-        DT
-    } else {
-        DT * 2.5
-    };
+    let wear = if t.layout.is_large() { DT } else { DT * 2.5 };
     c.fuel = (c.fuel - wear * (0.12 + 0.36 * controls.throttle.max(0.))).max(0.);
     let load = (effort.force / (GRAVITY * sp.grip)).min(2.5);
     c.tires = (c.tires
