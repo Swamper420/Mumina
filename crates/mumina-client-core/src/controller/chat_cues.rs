@@ -135,6 +135,7 @@ mod tests {
         vec![Reaction {
             emoji: "tada".into(),
             users: users.to_vec(),
+            names: Vec::new(),
         }]
     }
 
