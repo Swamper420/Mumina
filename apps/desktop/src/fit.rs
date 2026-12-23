@@ -7,6 +7,8 @@ use slint::{Image, LogicalPosition, ModelRc, PhysicalSize, SharedString};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod readme;
+
 struct Headless(Rc<MinimalSoftwareWindow>);
 
 impl Platform for Headless {
