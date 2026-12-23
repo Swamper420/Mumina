@@ -1,5 +1,5 @@
-//! Front and rear wings on the car art. Everything stays inside the 56 × 30 body canvas,
-//! because that rectangle is also what collides.
+//! Parts bolted to the car art: front and rear wings and off-road tires. Everything stays
+//! inside the 56 × 30 body canvas, because that rectangle is also what collides.
 use super::art::{Canvas, shade};
 use mumina_protocol::racing::*;
 
@@ -89,6 +89,26 @@ pub(super) fn draw(
                 c.rect(48, y, 8, 2, 0x151821);
                 c.rect(49, y, 6, 1, shade(ink, 28));
             }
+        }
+    }
+}
+
+/// Off-road tires: longer and wider than road tires, with lugs, in cut-out arches.
+pub(super) fn off_road_tires(c: &mut Canvas, ys: [i32; 2], rim: u32) {
+    for y in ys {
+        let top = y < 15;
+        for x in [7, 35] {
+            // Everything stays inside the canvas, so the extra width eats into the body.
+            let y = if top { y } else { y - 1 };
+            c.rect(x - 1, y, 17, 7, 0x0b0d10);
+            c.rect(x, y, 15, 7, 0x24272b);
+            for lug in 0..5 {
+                let x = x + lug * 3;
+                c.rect(x, if top { y } else { y + 4 }, 2, 3, 0x4a4640);
+                c.rect(x + 1, if top { y + 4 } else { y + 1 }, 2, 2, 0x4a4640);
+            }
+            let rim_y = if top { y + 3 } else { y + 2 };
+            c.rect(x + 4, rim_y, 7, 2, rim);
         }
     }
 }

@@ -5,9 +5,14 @@ use coach::Coach;
 pub use coach::{SPLIT_TICKS, Split};
 pub use sound::RaceSound;
 mod editor;
+#[cfg(test)]
+mod fixture;
+mod garage;
 mod library;
 pub(super) mod rooms;
 mod smooth;
+mod spectate;
+mod timing;
 use super::ClientController;
 use crate::ClientError;
 pub use editor::*;
@@ -21,10 +26,12 @@ pub use mumina_racing::{
 };
 pub use smooth::Pose;
 use smooth::Timeline;
+pub use spectate::Spectator;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub use timing::{Gap, Timing};
 use tokio::sync::{mpsc, watch};
 
 #[derive(Clone)]
@@ -51,6 +58,7 @@ pub struct Driver {
     mode: Mode,
     timeline: Timeline,
     coach: Coach,
+    timing: Timing,
 }
 
 impl ClientController {
@@ -103,6 +111,7 @@ impl ClientController {
             },
             timeline: Timeline::online(),
             coach: Coach::default(),
+            timing: Timing::default(),
         })
     }
 
@@ -176,6 +185,7 @@ impl Driver {
             },
             timeline: Timeline::default(),
             coach: Coach::default(),
+            timing: Timing::default(),
         }
     }
 
@@ -209,6 +219,11 @@ impl Driver {
     /// Your latest checkpoint or lap split against your best lap, while it is on screen.
     pub fn split(&self) -> Option<Split> {
         self.coach.split(self.coach.now())
+    }
+
+    /// Lap times and gaps of every car in this race.
+    pub fn timing(&self) -> &Timing {
+        &self.timing
     }
 
     /// Your best lap on this circuit, replayed in step with the lap you are driving.
@@ -263,6 +278,7 @@ impl Driver {
                     *last += step;
                     race.step();
                     self.coach.observe(self.id, race.track(), race.state());
+                    self.timing.observe(race.track(), race.state());
                     if race.state().phase == Phase::Racing {
                         self.timeline
                             .step(race.state().ticks, *last, smooth::poses(race.state()));
@@ -290,6 +306,7 @@ impl Driver {
                     if let Some(v) = &view {
                         self.timeline.arrive(Instant::now(), &v.state);
                         self.coach.observe(self.id, &v.track, &v.state);
+                        self.timing.observe(&v.track, &v.state);
                     }
                     Ok(view)
                 } else {

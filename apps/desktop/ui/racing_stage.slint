@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Label } from "widgets.slint";
 import { RaceState, RacePose } from "racing_state.slint";
+import { RaceSmoke } from "racing_effects.slint";
 
 /// Lines in board metres. The path covers just the window, with the view box following the
 /// camera: at the size of a huge board its coordinates would overflow the software renderer.
@@ -188,6 +189,8 @@ export component RaceStage inherits Rectangle {
                 }
             }
         }
+
+        if RaceState.racing && !RaceState.editing: RaceSmoke { unit: root.unit; }
 
         pointer := TouchArea {
             property <bool> pan;

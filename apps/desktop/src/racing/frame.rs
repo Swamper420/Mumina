@@ -4,7 +4,7 @@
 //! With a GPU renderer the race is paced by the display: each frame polls the
 //! simulation, then asks for the next frame while a race is running. The software
 //! renderer has no frame hook, so the window's timer drives the same path instead.
-use super::{Game, camera, course, render};
+use super::{Game, camera, course, dents::Wear, render, smoke};
 use crate::{RaceCar, RaceMarker, RacePose};
 use mumina_client_core::racing::{View, deck, extent, order};
 use mumina_protocol::racing::*;
@@ -114,7 +114,10 @@ impl Game {
             };
             let ok = self.sound.borrow_mut().update(
                 &view,
-                self.driver.borrow().id,
+                self.spectator
+                    .get()
+                    .target()
+                    .unwrap_or(self.driver.borrow().id),
                 &snap.settings,
                 level,
             );
@@ -322,7 +325,10 @@ impl Game {
         } else {
             order(view)
         };
+        // While you spectate, the car you follow takes the place of your own.
+        let id = self.spectator.get().target().unwrap_or(id);
         let mut sprites = self.sprites.borrow_mut();
+        let mut wrecks = vec![];
         let mut mine = None;
         let mut cars: Vec<_> = st
             .cars
@@ -346,9 +352,16 @@ impl Game {
                 } else {
                     board_y
                 };
+                wrecks.push(smoke::Source {
+                    x,
+                    y: board_y,
+                    heading,
+                    speed: c.speed,
+                    damage: c.damage,
+                });
                 let rank = ranked.iter().position(|r| r.id == c.id).unwrap_or_default();
                 let look = RaceCar {
-                    sprite: sprites.get(c.paint, heading, gpu),
+                    sprite: sprites.get(c.paint, c.damage.into(), heading, gpu),
                     color: super::color(c.paint.rgb),
                     tag: if st.cars.len() > 1 {
                         (rank + 1).to_string().into()
@@ -379,13 +392,20 @@ impl Game {
         let (looks, placed): (Vec<_>, Vec<_>) = cars.into_iter().unzip();
         crate::ui_util::sync_model(&self.cars, looks);
         crate::ui_util::sync_model(&self.poses, placed);
+        let mut smoke = self.smoke.borrow_mut();
+        if st.phase != Phase::Racing {
+            smoke.clear();
+        } else if !s.get_paused() {
+            smoke.update(now, wrecks.into_iter());
+        }
+        drop(smoke);
         let paint = st.cars.iter().find(|c| c.id == id).map(|c| c.paint);
         match ghost.zip(paint) {
             Some((g, paint)) => {
                 s.set_ghost_x(g.x);
                 s.set_ghost_y(render::at_height(t, g.x, g.y, g.z));
                 s.set_ghost_heading(g.heading.to_degrees());
-                s.set_ghost_sprite(sprites.get(paint, g.heading, gpu));
+                s.set_ghost_sprite(sprites.get(paint, Wear::default(), g.heading, gpu));
                 s.set_ghost_car(true);
             }
             None => s.set_ghost_car(false),

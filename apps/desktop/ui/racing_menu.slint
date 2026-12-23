@@ -1,0 +1,135 @@
+// The Esc menu and the results, both drawn over the circuit.
+import { Theme } from "theme.slint";
+import { AeroButton, AeroSlider, Gloss, Label, SectionHeader } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+import { Card } from "racing_dash.slint";
+
+/// Offline practice pauses underneath it.
+export component RaceMenu inherits Rectangle {
+    callback focus-keys();
+    background: Theme.overlay-scrim;
+    TouchArea { clicked => { RaceState.menu = false; RaceState.pause(false); root.focus-keys(); } }
+    Card {
+        width: 280px;
+        height: menu.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.glass-dialog;
+        TouchArea { }
+        menu := VerticalLayout {
+            padding: 14px; spacing: 7px;
+            Label {
+                text: RaceState.paused ? "PAUSED" : "RACE MENU";
+                font-size: Theme.font-size-heading; font-weight: 700; horizontal-alignment: center;
+            }
+            if RaceState.online: Label {
+                text: "The race keeps running on the server.";
+                color: Theme.text-secondary; horizontal-alignment: center; wrap: word-wrap;
+            }
+            AeroButton {
+                text: "Resume"; primary: true; horizontal-stretch: 1;
+                clicked => { RaceState.menu = false; RaceState.pause(false); root.focus-keys(); }
+            }
+            AeroButton {
+                text: "Restart race"; horizontal-stretch: 1; enabled: RaceState.host;
+                tip: RaceState.host ? "" : "Only the host can restart";
+                clicked => { RaceState.menu = false; RaceState.restart(); root.focus-keys(); }
+            }
+            AeroButton {
+                text: "Back to lobby"; horizontal-stretch: 1; enabled: RaceState.host;
+                tip: RaceState.host ? "" : "Only the host can end the race";
+                clicked => { RaceState.menu = false; RaceState.lobby-return(); root.focus-keys(); }
+            }
+            if RaceState.online: AeroButton {
+                text: "Leave server race"; danger: true; horizontal-stretch: 1;
+                clicked => { RaceState.menu = false; RaceState.multiplayer(); }
+            }
+            SectionHeader { title: "VIEW"; }
+            AeroButton {
+                text: RaceState.chase ? "Camera: follow car" : "Camera: whole circuit"; horizontal-stretch: 1;
+                clicked => { RaceState.chase = !RaceState.chase; }
+            }
+            AeroButton {
+                text: RaceState.show-ghost ? "Ghost of best lap: on" : "Ghost of best lap: off"; horizontal-stretch: 1;
+                tip: "Replays your best lap on this circuit (G)";
+                clicked => { RaceState.show-ghost = !RaceState.show-ghost; }
+            }
+            AeroButton {
+                text: RaceState.fullscreen ? "Leave full screen" : "Full screen"; horizontal-stretch: 1;
+                clicked => { RaceState.toggle-fullscreen(); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "Sound"; width: 44px; }
+                AeroSlider { minimum: 0; maximum: 100; step: 1; value <=> RaceState.volume; horizontal-stretch: 1; }
+                Label { text: round(RaceState.volume) + "%"; width: 36px; horizontal-alignment: right; }
+            }
+        }
+    }
+}
+
+component FinalStandings inherits VerticalLayout {
+    spacing: 1px;
+    for row in RaceState.standings: Rectangle {
+        height: 22px;
+        background: row.mine ? Theme.row-selected-glass : transparent;
+        border-radius: Theme.radius-sm;
+        HorizontalLayout {
+            padding-left: 6px; padding-right: 6px; spacing: 6px;
+            Label { text: row.position; width: 18px; color: Theme.text-secondary; font-weight: 700; horizontal-alignment: right; }
+            Rectangle { width: 4px; background: row.color; }
+            Label { text: row.name; overflow: elide; horizontal-stretch: 1; font-weight: row.mine ? 700 : 400; }
+            Label { text: row.result; color: Theme.text-accent; font-family: Theme.font-mono; }
+            Label { text: row.detail; width: 70px; color: Theme.text-secondary; font-family: Theme.font-mono; horizontal-alignment: right; }
+        }
+    }
+}
+
+export component RaceResults inherits Rectangle {
+    callback focus-keys();
+    background: Theme.overlay-scrim;
+    Rectangle {
+        width: min(460px, root.width - 40px);
+        height: min(box.preferred-height, root.height - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.glass-dialog;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border-accent;
+        Gloss { }
+        box := VerticalLayout {
+            padding: 16px; spacing: 10px;
+            Label { text: "RESULTS"; color: Theme.text-accent; font-weight: 700; horizontal-alignment: center; }
+            Label {
+                text: RaceState.track-title;
+                font-size: Theme.font-size-heading; font-weight: 700; horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                padding-left: 6px; padding-right: 6px; spacing: 6px;
+                Label { text: "#"; width: 18px; color: Theme.text-secondary; horizontal-alignment: right; }
+                Rectangle { width: 4px; }
+                Label { text: "Driver"; horizontal-stretch: 1; color: Theme.text-secondary; }
+                Label { text: "Time"; color: Theme.text-secondary; }
+                Label { text: "Best lap"; width: 70px; color: Theme.text-secondary; horizontal-alignment: right; }
+            }
+            FinalStandings { }
+            HorizontalLayout {
+                spacing: 8px;
+                AeroButton {
+                    text: "Race again"; primary: true; horizontal-stretch: 1; enabled: RaceState.host;
+                    tip: RaceState.host ? "Same circuit, same grid (Enter)" : "Waiting for the host";
+                    clicked => { RaceState.restart(); root.focus-keys(); }
+                }
+                AeroButton {
+                    text: "Lobby"; horizontal-stretch: 1; enabled: RaceState.host;
+                    clicked => { RaceState.lobby-return(); root.focus-keys(); }
+                }
+                if RaceState.online: AeroButton {
+                    text: "Leave"; horizontal-stretch: 1;
+                    clicked => { RaceState.multiplayer(); }
+                }
+            }
+        }
+    }
+}

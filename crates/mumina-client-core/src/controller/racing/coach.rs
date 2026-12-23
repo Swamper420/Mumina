@@ -181,38 +181,12 @@ impl Coach {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_protocol::racing::{Car, Model, Paint};
+    use mumina_protocol::racing::Car;
 
     fn car(x: f32, laps: u8, gates: u8) -> Car {
         Car {
-            id: 3,
-            name: "A".into(),
-            paint: Paint::basic(Model::Korolla, 0),
             x,
-            y: 0.,
-            heading: 0.,
-            speed: 0.,
-            z: 0.,
-            airborne: false,
-            skidding: false,
-            on_bridge: false,
-            sinking: 0,
-            impact_tick: 0,
-            impact_speed: 0.,
-            stained: 0,
-            fuel: 100.,
-            tires: 100.,
-            service: 0,
-            laps,
-            gates,
-            finished: None,
-            best_lap: None,
-            ready: false,
-            pit: None,
-            draft: 0.,
-            dirty_air: 0.,
-            damage: Default::default(),
-            line_grip: 0,
+            ..super::super::fixture::car(3, laps, gates)
         }
     }
 

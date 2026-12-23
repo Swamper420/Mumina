@@ -1,5 +1,5 @@
 //! Local circuit files. Names are hashed for filenames and older layouts are converted once.
-use super::{ClientController, validate};
+use super::{ClientController, garage, validate};
 use mumina_protocol::racing::*;
 use std::path::PathBuf;
 
@@ -28,10 +28,7 @@ impl ClientController {
                 return Ok(Vec::new());
             }
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-            let mut cars: Vec<SavedCar> = serde_json::from_slice(&bytes).unwrap_or_default();
-            for car in &mut cars {
-                car.paint = car.paint.normalized();
-            }
+            let mut cars = garage::read(&bytes);
             cars.truncate(32);
             Ok(cars)
         })
@@ -53,10 +50,7 @@ impl ClientController {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let mut cars: Vec<SavedCar> = std::fs::read(&path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+            let mut cars = garage::read(&std::fs::read(&path).unwrap_or_default());
             if let Some(existing) = cars
                 .iter_mut()
                 .find(|c| c.name.eq_ignore_ascii_case(&car.name))
@@ -84,10 +78,7 @@ impl ClientController {
             if !path.exists() {
                 return Ok(());
             }
-            let mut cars: Vec<SavedCar> = std::fs::read(&path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+            let mut cars = garage::read(&std::fs::read(&path).unwrap_or_default());
             cars.retain(|c| !c.name.eq_ignore_ascii_case(&name));
             let bytes = serde_json::to_vec(&cars).map_err(|e| e.to_string())?;
             let tmp = path.with_extension("tmp");

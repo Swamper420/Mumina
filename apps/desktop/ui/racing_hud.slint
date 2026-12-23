@@ -1,81 +1,94 @@
-// Heads-up display drawn over the circuit while racing, plus the pause menu and results.
+// Heads-up display drawn over the circuit while racing. It stays at the edges so the road
+// ahead is clear, and scales with the window. Instruments are in racing_dash.slint.
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, FlatIconButton, Gloss, Label, SectionHeader } from "widgets.slint";
+import { AeroButton, FlatIconButton, Label } from "widgets.slint";
 import { RaceState } from "racing_state.slint";
-import { AirBar, Gauge } from "racing_instruments.slint";
+import { Card, Cluster, Dash, Field, TimingCard } from "racing_dash.slint";
 import { RacePit } from "racing_pit.slint";
 
-component Card inherits Rectangle {
-    background: #0b1018d0;
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: Theme.border-control;
-}
-
-component Readout inherits VerticalLayout {
-    in property <string> caption;
-    in property <string> value;
-    in property <color> tone: Theme.text-bright;
-    in property <length> size: Theme.font-size-heading;
-    spacing: 0px;
-    Label { text: root.caption; color: Theme.text-secondary; font-size: Theme.font-size-caption; font-weight: 700; }
-    Label { text: root.value; color: root.tone; font-size: root.size; font-weight: 700; font-family: Theme.font-mono; }
-}
-
-component Standings inherits VerticalLayout {
-    in property <int> limit: 8;
-    in property <bool> times;
-    spacing: 1px;
-    for row[i] in RaceState.standings: Rectangle {
-        visible: i < root.limit || row.mine;
-        height: self.visible ? 22px : 0px;
-        background: row.mine ? Theme.row-selected-glass : transparent;
-        border-radius: Theme.radius-sm;
-        HorizontalLayout {
-            padding-left: 6px; padding-right: 6px; spacing: 6px;
-            Label { text: row.position; width: 18px; color: Theme.text-secondary; font-weight: 700; horizontal-alignment: right; }
-            Rectangle { width: 4px; background: row.color; }
-            Label { text: row.name; overflow: elide; horizontal-stretch: 1; font-weight: row.mine ? 700 : 400; }
-            Label { text: row.result; color: Theme.text-accent; font-family: Theme.font-mono; }
-            if root.times: Label { text: row.detail; width: 70px; color: Theme.text-secondary; font-family: Theme.font-mono; horizontal-alignment: right; }
+/// Bottom centre: whose car you follow, and how your own race ended.
+component Spectating inherits Card {
+    callback focus-keys();
+    property <float> scale: max(0.92, Dash.k);
+    property <length> arrow: 40px * root.scale;
+    width: 360px * root.scale;
+    height: 80px * root.scale;
+    border-color: Theme.text-warn.with-alpha(0.6);
+    cache-rendering-hint: true;
+    AeroButton {
+        x: 8px * root.scale; y: 8px * root.scale; width: root.arrow; height: root.arrow;
+        icon: @image-url("icons/arrow-left.svg"); tip: "The car ahead (Left or A)";
+        clicked => { RaceState.spectate(-1); root.focus-keys(); }
+    }
+    AeroButton {
+        x: root.width - self.width - 8px * root.scale; y: 8px * root.scale; width: root.arrow; height: root.arrow;
+        icon: @image-url("icons/arrow-right.svg"); tip: "The car behind (Right or D)";
+        clicked => { RaceState.spectate(1); root.focus-keys(); }
+    }
+    Rectangle {
+        x: 54px * root.scale; y: 0; width: root.width - 108px * root.scale; height: 55px * root.scale;
+        Label {
+            y: 7px * root.scale; height: 15px * root.scale;
+            text: RaceState.watched-note != "" ? "SPECTATING  ·  " + RaceState.watched-note : "SPECTATING";
+            font-size: Dash.tiny; font-weight: 700; color: Theme.text-warn;
+            horizontal-alignment: center;
         }
+        HorizontalLayout {
+            y: 22px * root.scale; height: 28px * root.scale;
+            alignment: center; spacing: 8px * root.scale;
+            VerticalLayout {
+                alignment: center;
+                Rectangle { width: 6px * root.scale; height: 18px * root.scale; background: RaceState.watched-color; border-radius: 1px; }
+            }
+            Label { text: RaceState.watched; font-size: 19px * root.scale; font-weight: 700; overflow: elide; }
+        }
+    }
+    Rectangle { x: 1px; y: 55px * root.scale; width: root.width - 2px; height: 1px; background: Theme.inner-highlight; }
+    Label {
+        x: 10px; y: 56px * root.scale; width: root.width - 20px; height: 22px * root.scale;
+        text: RaceState.result; color: Theme.text-bright; font-size: Dash.small; font-weight: 700;
+        horizontal-alignment: center;
     }
 }
 
 export component RaceHud inherits Rectangle {
     callback focus-keys();
+    property <float> k: clamp(min(root.width / 1264px, root.height / 664px), 0.72, 1.6);
+    property <length> edge: 12px * max(0.7, min(1, root.k));
+    init => { Dash.k = root.k; }
+    changed k => { Dash.k = root.k; }
 
-    // Top left: position, lap and time.
-    top := Card {
-        x: 12px; y: 12px;
-        width: info.preferred-width;
-        height: info.preferred-height;
-        info := HorizontalLayout {
-            padding: 9px; padding-left: 12px; padding-right: 14px; spacing: 18px;
-            Readout { caption: "POS"; value: RaceState.position; size: 26px; tone: Theme.text-warn; }
-            Readout { caption: "LAP"; value: RaceState.lap; size: 26px; }
-            // The clock changes every frame. Text in a layout would be measured and the
-            // card laid out again each time; in a fixed box a new value is only drawn.
-            Rectangle {
-                width: 92px; height: 52px;
-                Label {
-                    x: 0; y: 0; width: parent.width; height: 13px;
-                    text: "TIME"; color: Theme.text-secondary; font-size: Theme.font-size-caption; font-weight: 700;
-                }
-                Label {
-                    x: 0; y: 13px; width: parent.width; height: 23px;
-                    text: RaceState.clock; color: Theme.text-bright; font-size: Theme.font-size-heading;
-                    font-weight: 700; font-family: Theme.font-mono;
-                }
-                Label {
-                    x: 0; y: 37px; width: parent.width; height: 15px;
-                    text: "Best " + RaceState.best; color: Theme.text-secondary; font-family: Theme.font-mono;
-                }
-            }
+    // Top left: position, lap and times; under them, where to go next.
+    timing := TimingCard { x: root.edge; y: root.edge; }
+    Card {
+        x: root.edge;
+        y: timing.y + timing.height + 6px;
+        width: min(timing.width, hint.preferred-width);
+        height: hint.preferred-height;
+        cache-rendering-hint: true;
+        hint := VerticalLayout {
+            padding: 5px * root.k; padding-left: 12px * root.k; padding-right: 14px * root.k;
+            Label { text: RaceState.next-label; color: Theme.text-warn; font-weight: 700; font-size: Dash.medium; }
+            if RaceState.message != "": Label { text: RaceState.message; color: Theme.text-secondary; wrap: word-wrap; }
         }
     }
 
-    // Top centre: countdown, GO and race events.
+    // Top centre: the latest split against your best lap.
+    if RaceState.split != "": Card {
+        y: root.edge;
+        x: (root.width - self.width) / 2;
+        width: split.preferred-width + 28px * root.k;
+        height: 36px * root.k;
+        border-color: (RaceState.split-ahead ? Theme.text-success : Theme.text-danger).with-alpha(0.7);
+        split := Label {
+            text: RaceState.split;
+            color: RaceState.split-ahead ? Theme.text-success : Theme.text-danger;
+            font-size: 20px * root.k; font-weight: 700; font-family: Theme.font-mono;
+            horizontal-alignment: center;
+        }
+    }
+
+    // Upper middle: countdown, GO and race events.
     if RaceState.banner != "": Card {
         y: root.height * 0.18;
         x: (root.width - self.width) / 2;
@@ -86,96 +99,52 @@ export component RaceHud inherits Rectangle {
         banner := Label {
             text: RaceState.banner;
             color: Theme.text-warn;
-            font-size: RaceState.banner.character-count <= 3 ? 56px : 26px;
+            font-size: (RaceState.banner.character-count <= 3 ? 60px : 26px) * root.k;
             font-weight: 800;
             horizontal-alignment: center;
-            vertical-alignment: center;
         }
     }
 
-    // Top centre: the latest split against your best lap.
-    if RaceState.split != "": Card {
-        y: 12px;
-        x: (root.width - self.width) / 2;
-        width: split.preferred-width + 28px;
-        height: 34px;
-        border-color: (RaceState.split-ahead ? Theme.text-success : Theme.text-danger).with-alpha(0.7);
-        split := Label {
-            text: RaceState.split;
-            color: RaceState.split-ahead ? Theme.text-success : Theme.text-danger;
-            font-size: Theme.font-size-heading;
-            font-weight: 700;
-            font-family: Theme.font-mono;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    // Top right: field and quick controls.
-    VerticalLayout {
-        x: root.width - self.width - 12px;
-        y: 12px;
-        width: 250px;
-        height: self.preferred-height;
-        spacing: 6px;
-        HorizontalLayout {
-            alignment: end;
-            spacing: 4px;
-            Card {
-                width: buttons.preferred-width;
-                height: 28px;
-                cache-rendering-hint: true;
-                buttons := HorizontalLayout {
-                    FlatIconButton {
-                        icon: @image-url("icons/camera.svg"); active: RaceState.chase; height: 28px;
-                        tip: RaceState.chase ? "Show the whole circuit (C)" : "Follow your car (C)";
-                        clicked => { RaceState.chase = !RaceState.chase; root.focus-keys(); }
-                    }
-                    FlatIconButton {
-                        icon: RaceState.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
-                        height: 28px;
-                        tip: RaceState.fullscreen ? "Leave full screen (F11)" : "Full screen (F11)";
-                        clicked => { RaceState.toggle-fullscreen(); root.focus-keys(); }
-                    }
-                    FlatIconButton {
-                        icon: @image-url("icons/pause.svg"); height: 28px;
-                        tip: "Menu (Esc)";
-                        clicked => { RaceState.menu = true; RaceState.pause(true); }
-                    }
-                }
-            }
-        }
-        if RaceState.standings.length > 1: Card {
-            height: field.preferred-height;
-            cache-rendering-hint: true;
-            field := VerticalLayout {
-                padding: 4px;
-                Standings { limit: 8; }
-            }
-        }
-    }
-
-    // Under the timing card: where to go next and what the tires are on.
+    // Top right: quick controls and the field.
     Card {
-        x: 12px;
-        y: top.y + top.height + 6px;
-        width: hint.preferred-width;
-        height: hint.preferred-height;
+        x: root.width - self.width - root.edge;
+        y: root.edge;
+        width: buttons.preferred-width;
+        height: buttons.preferred-height;
         cache-rendering-hint: true;
-        hint := VerticalLayout {
-            padding: 8px; padding-left: 12px; padding-right: 14px; spacing: 2px;
-            Label { text: RaceState.next-label; color: Theme.text-warn; font-weight: 700; font-size: Theme.font-size-title; }
-            Label { text: RaceState.surface; color: Theme.text-accent; }
-            if RaceState.message != "": Label { text: RaceState.message; color: Theme.text-secondary; max-width: 420px; wrap: word-wrap; }
+        buttons := HorizontalLayout {
+            FlatIconButton {
+                icon: @image-url("icons/camera.svg"); active: RaceState.chase; height: 28px;
+                tip: RaceState.chase ? "Show the whole circuit (C)" : "Follow the car (C)";
+                clicked => { RaceState.chase = !RaceState.chase; root.focus-keys(); }
+            }
+            FlatIconButton {
+                icon: RaceState.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
+                height: 28px;
+                tip: RaceState.fullscreen ? "Leave full screen (F11)" : "Full screen (F11)";
+                clicked => { RaceState.toggle-fullscreen(); root.focus-keys(); }
+            }
+            FlatIconButton {
+                icon: @image-url("icons/pause.svg"); height: 28px;
+                tip: "Menu (Esc)";
+                clicked => { RaceState.menu = true; RaceState.pause(true); }
+            }
         }
+    }
+    if RaceState.standings.length > 1: Field {
+        width: max(200px, 250px * root.k);
+        x: root.width - self.width - root.edge;
+        y: root.edge + 34px;
+        limit: clamp(floor((root.height - cluster.height - 90px) / max(17px, 23px * root.k)), 3, 10);
+        focus-keys => { root.focus-keys(); }
     }
 
     // Bottom left: the whole circuit while the camera follows the car. It reuses the
     // course tiles, so it costs no extra painting.
     if RaceState.chase: map := Card {
-        property <length> u: min(240px / RaceState.world-w, 150px / RaceState.world-h);
-        x: 12px;
-        y: root.height - self.height - 12px;
+        property <length> u: min(240px * root.k / RaceState.world-w, 150px * root.k / RaceState.world-h);
+        x: root.edge;
+        y: root.height - self.height - root.edge;
         width: self.u * RaceState.world-w + 8px;
         height: self.u * RaceState.world-h + 8px;
         // The inner square clip is free; clipping this rounded card would render the
@@ -227,172 +196,34 @@ export component RaceHud inherits Rectangle {
         }
     }
 
-    // Bottom right: speedometer, fuel and tires.
-    Card {
-        width: 230px;
-        x: root.width - self.width - 12px;
-        y: root.height - self.height - 12px;
-        height: dash.preferred-height;
-        dash := VerticalLayout {
-            padding: 10px; spacing: 6px;
-            // A fixed box for the same reason as the clock: the speed changes every frame.
-            Rectangle {
-                height: 42px;
-                Label {
-                    x: 0; y: 0; width: 66px; height: parent.height;
-                    text: round(RaceState.speed); font-size: Theme.race-speed; font-weight: 800;
-                    color: Theme.text-bright; font-family: Theme.font-mono; horizontal-alignment: right;
-                }
-                Label {
-                    x: 72px; y: 0; width: 40px; height: parent.height - 6px;
-                    text: "km/h"; color: Theme.text-secondary; vertical-alignment: bottom;
-                }
-            }
-            // Two rectangles rather than a row of segments: fewer bindings and paths
-            // to redo whenever the speed changes.
-            Rectangle {
-                height: 8px;
-                background: Theme.track-subtle;
-                border-radius: 2px;
-                Rectangle {
-                    x: 0;
-                    width: clamp(RaceState.speed / 520, 0, 1) * parent.width;
-                    background: RaceState.speed > 450 ? Theme.led-danger
-                        : RaceState.speed > 350 ? Theme.led-warn : Theme.border-accent;
-                    border-radius: 2px;
-                }
-            }
-            Gauge { label: "Fuel"; value: RaceState.fuel; low: 6; height: 16px; }
-            Gauge { label: "Tires"; value: RaceState.tires; low: 30; height: 16px; }
-            // The air behind other cars: a tow on the straights, less grip in the bends.
-            Rectangle {
-                height: 14px;
-                AirBar {
-                    x: 0; width: (parent.width - 6px) / 2; height: parent.height;
-                    label: "SLIPSTREAM"; value: RaceState.draft; tone: Theme.text-success;
-                }
-                AirBar {
-                    x: (parent.width + 6px) / 2; width: (parent.width - 6px) / 2; height: parent.height;
-                    label: "DIRTY AIR"; value: RaceState.dirty-air; tone: Theme.led-warn;
-                }
-            }
+    // Bottom right: the instruments.
+    cluster := Cluster {
+        x: root.width - self.width - root.edge;
+        y: root.height - self.height - root.edge;
+    }
+
+    // Bottom centre: a reason to pit, or whom you are watching.
+    if RaceState.warning != "" && !RaceState.spectating && !RaceState.pit: Card {
+        width: warning.preferred-width + 32px * root.k;
+        height: 34px * root.k;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - root.edge;
+        background: RaceState.warning-urgent ? #6e1712e6 : Dash.glass;
+        border-color: RaceState.warning-urgent ? Theme.text-danger : Theme.text-warn;
+        warning := Label {
+            text: RaceState.warning; font-size: 17px * root.k; font-weight: 700;
+            horizontal-alignment: center;
+            color: RaceState.warning-urgent ? Theme.text-danger-bright : Theme.text-warn;
         }
+    }
+    if RaceState.spectating: Spectating {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - root.edge;
+        focus-keys => { root.focus-keys(); }
     }
 
     if RaceState.pit: RacePit {
         x: (root.width - self.width) / 2;
-        y: root.height * 0.24;
-    }
-
-    // Esc menu. Offline practice pauses underneath it.
-    if RaceState.menu: Rectangle {
-        background: Theme.overlay-scrim;
-        TouchArea { clicked => { RaceState.menu = false; RaceState.pause(false); root.focus-keys(); } }
-        Card {
-            width: 280px;
-            height: menu.preferred-height;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: Theme.glass-dialog;
-            TouchArea { }
-            menu := VerticalLayout {
-                padding: 14px; spacing: 7px;
-                Label {
-                    text: RaceState.paused ? "PAUSED" : "RACE MENU";
-                    font-size: Theme.font-size-heading; font-weight: 700; horizontal-alignment: center;
-                }
-                if RaceState.online: Label {
-                    text: "The race keeps running on the server.";
-                    color: Theme.text-secondary; horizontal-alignment: center; wrap: word-wrap;
-                }
-                AeroButton {
-                    text: "Resume"; primary: true; horizontal-stretch: 1;
-                    clicked => { RaceState.menu = false; RaceState.pause(false); root.focus-keys(); }
-                }
-                AeroButton {
-                    text: "Restart race"; horizontal-stretch: 1; enabled: RaceState.host;
-                    tip: RaceState.host ? "" : "Only the host can restart";
-                    clicked => { RaceState.menu = false; RaceState.restart(); root.focus-keys(); }
-                }
-                AeroButton {
-                    text: "Back to lobby"; horizontal-stretch: 1; enabled: RaceState.host;
-                    tip: RaceState.host ? "" : "Only the host can end the race";
-                    clicked => { RaceState.menu = false; RaceState.lobby-return(); root.focus-keys(); }
-                }
-                if RaceState.online: AeroButton {
-                    text: "Leave server race"; danger: true; horizontal-stretch: 1;
-                    clicked => { RaceState.menu = false; RaceState.multiplayer(); }
-                }
-                SectionHeader { title: "VIEW"; }
-                AeroButton {
-                    text: RaceState.chase ? "Camera: follow car" : "Camera: whole circuit"; horizontal-stretch: 1;
-                    clicked => { RaceState.chase = !RaceState.chase; }
-                }
-                AeroButton {
-                    text: RaceState.show-ghost ? "Ghost of best lap: on" : "Ghost of best lap: off"; horizontal-stretch: 1;
-                    tip: "Replays your best lap on this circuit (G)";
-                    clicked => { RaceState.show-ghost = !RaceState.show-ghost; }
-                }
-                AeroButton {
-                    text: RaceState.fullscreen ? "Leave full screen" : "Full screen"; horizontal-stretch: 1;
-                    clicked => { RaceState.toggle-fullscreen(); }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: "Sound"; width: 44px; }
-                    AeroSlider { minimum: 0; maximum: 100; step: 1; value <=> RaceState.volume; horizontal-stretch: 1; }
-                    Label { text: round(RaceState.volume) + "%"; width: 36px; horizontal-alignment: right; }
-                }
-            }
-        }
-    }
-}
-
-export component RaceResults inherits Rectangle {
-    callback focus-keys();
-    background: Theme.overlay-scrim;
-    Rectangle {
-        width: min(460px, root.width - 40px);
-        height: min(box.preferred-height, root.height - 40px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        background: Theme.glass-dialog;
-        border-radius: Theme.radius-lg;
-        border-width: 1px;
-        border-color: Theme.border-accent;
-        Gloss { }
-        box := VerticalLayout {
-            padding: 16px; spacing: 10px;
-            Label { text: "RESULTS"; color: Theme.text-accent; font-weight: 700; horizontal-alignment: center; }
-            Label {
-                text: RaceState.track-title;
-                font-size: Theme.font-size-heading; font-weight: 700; horizontal-alignment: center;
-            }
-            HorizontalLayout {
-                padding-left: 6px; padding-right: 6px; spacing: 6px;
-                Label { text: "#"; width: 18px; color: Theme.text-secondary; horizontal-alignment: right; }
-                Rectangle { width: 4px; }
-                Label { text: "Driver"; horizontal-stretch: 1; color: Theme.text-secondary; }
-                Label { text: "Time"; color: Theme.text-secondary; }
-                Label { text: "Best lap"; width: 70px; color: Theme.text-secondary; horizontal-alignment: right; }
-            }
-            Standings { limit: 16; times: true; }
-            HorizontalLayout {
-                spacing: 8px;
-                AeroButton {
-                    text: "Race again"; primary: true; horizontal-stretch: 1; enabled: RaceState.host;
-                    tip: RaceState.host ? "Same circuit, same grid (Enter)" : "Waiting for the host";
-                    clicked => { RaceState.restart(); root.focus-keys(); }
-                }
-                AeroButton {
-                    text: "Lobby"; horizontal-stretch: 1; enabled: RaceState.host;
-                    clicked => { RaceState.lobby-return(); root.focus-keys(); }
-                }
-                if RaceState.online: AeroButton {
-                    text: "Leave"; horizontal-stretch: 1;
-                    clicked => { RaceState.multiplayer(); }
-                }
-            }
-        }
+        y: root.height * 0.22;
     }
 }

@@ -217,7 +217,7 @@ async fn multi_room_lobbies_ready_laps_kick_and_saved_garage() {
             front_wing: FrontWing::Splitter,
             wheel_rgb: 0xe3e9ee,
             number: 42,
-            tires: Tires::Road,
+            tires: Tires::OffRoad,
             tune: Tune {
                 engine: 4,
                 handling: 3,

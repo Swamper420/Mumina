@@ -27,6 +27,59 @@ component StepRow inherits HorizontalLayout {
     }
 }
 
+/// One stat as a bar of points: click or drag to set it. Rust takes missing points from the
+/// other stats.
+component TuneRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> stat;
+    in property <int> value;
+    in property <color> tone: Theme.border-accent;
+    spacing: 6px;
+    height: Theme.touch ? 32px : 24px;
+    Label { text: root.title; width: 56px; }
+    AeroButton {
+        text: "−"; width: Theme.touch ? 34px : 24px; enabled: root.value > 0;
+        clicked => { RaceState.set-tune(root.stat, root.value - 1, true); }
+    }
+    bar := Rectangle {
+        property <length> cell: (self.width - 4px) / max(1, RaceState.tune-max);
+        horizontal-stretch: 1;
+        background: Theme.input;
+        border-radius: Theme.radius-xs;
+        border-width: 1px;
+        border-color: drag.has-hover ? Theme.border-accent : Theme.border-inset;
+        for i in RaceState.tune-max: Rectangle {
+            x: 2px + i * bar.cell + 1px;
+            y: 4px;
+            width: bar.cell - 2px;
+            height: bar.height - 8px;
+            border-radius: 1px;
+            background: i < root.value ? root.tone : Theme.track-subtle;
+        }
+        drag := TouchArea {
+            mouse-cursor: pointer;
+            function set(start: bool) {
+                // The first part of the first cell is zero.
+                let at = (self.mouse-x - 2px) / bar.cell;
+                let want = at < 0.35 ? 0 : min(RaceState.tune-max, ceil(at));
+                if start || want != root.value { RaceState.set-tune(root.stat, want, start); }
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { self.set(true); }
+            }
+            moved => { self.set(false); }
+        }
+    }
+    AeroButton {
+        text: "+"; width: Theme.touch ? 34px : 24px; enabled: root.value < RaceState.tune-max;
+        clicked => { RaceState.set-tune(root.stat, root.value + 1, true); }
+    }
+    Label {
+        text: root.value; width: 18px; horizontal-alignment: right;
+        font-weight: 700; font-family: Theme.font-mono;
+    }
+}
+
 export component RaceGarage inherits VerticalLayout {
     spacing: 8px;
 
@@ -175,25 +228,22 @@ export component RaceGarage inherits VerticalLayout {
     }
     Label { text: RaceState.spoiler-note; color: Theme.text-secondary; }
 
-    property <int> points-left: 12 - (RaceState.tune-engine + RaceState.tune-handling + RaceState.tune-drift);
-    SectionHeader { title: "TUNE   (" + root.points-left + " pts left)"; }
-    StepRow {
-        title: "Engine"; value: RaceState.tune-engine;
-        can-minus: RaceState.tune-engine > 0;
-        can-plus: RaceState.tune-engine < 6 && root.points-left > 0;
-        changed-by(d) => { RaceState.tune-engine = clamp(RaceState.tune-engine + d, 0, 6); RaceState.garage(); }
+    SectionHeader { title: "TIRES"; }
+    SegmentedButtons {
+        options: RaceState.tire-options;
+        current-index <=> RaceState.tire-choice;
+        selected(i) => { RaceState.garage(); }
     }
-    StepRow {
-        title: "Handling"; value: RaceState.tune-handling;
-        can-minus: RaceState.tune-handling > 0;
-        can-plus: RaceState.tune-handling < 6 && root.points-left > 0;
-        changed-by(d) => { RaceState.tune-handling = clamp(RaceState.tune-handling + d, 0, 6); RaceState.garage(); }
-    }
-    StepRow {
-        title: "Drift"; value: RaceState.tune-drift;
-        can-minus: RaceState.tune-drift > 0;
-        can-plus: RaceState.tune-drift < 6 && root.points-left > 0;
-        changed-by(d) => { RaceState.tune-drift = clamp(RaceState.tune-drift + d, 0, 6); RaceState.garage(); }
+    Label { text: RaceState.tire-note; color: Theme.text-secondary; wrap: word-wrap; }
+
+    property <int> points-left: RaceState.tune-budget - RaceState.tune-engine - RaceState.tune-handling - RaceState.tune-drift;
+    SectionHeader { title: "TUNE   " + root.points-left + " of " + RaceState.tune-budget + " points left"; }
+    TuneRow { title: "Engine"; stat: 0; value: RaceState.tune-engine; tone: Theme.led-warn; }
+    TuneRow { title: "Handling"; stat: 1; value: RaceState.tune-handling; }
+    TuneRow { title: "Drift"; stat: 2; value: RaceState.tune-drift; tone: Theme.accent-party; }
+    Label {
+        text: "Click or drag. With no points left, raising one lowers the others.";
+        color: Theme.text-secondary; wrap: word-wrap;
     }
 
     SectionHeader { title: "MY GARAGE"; }

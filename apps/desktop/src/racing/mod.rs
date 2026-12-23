@@ -4,18 +4,23 @@
 mod art;
 mod camera;
 mod course;
+mod dents;
 mod editor;
 mod frame;
 mod garage;
 mod hud;
 mod keys;
+mod pit;
 mod relief;
 mod render;
+#[cfg(test)]
+mod shots;
+mod smoke;
 mod trails;
 mod wings;
 
 use crate::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow, UiSound, app::App};
-use mumina_client_core::racing::{CIRCUITS, Draft, Driver, RaceSound, View};
+use mumina_client_core::racing::{CIRCUITS, Draft, Driver, RaceSound, Spectator, View};
 use mumina_protocol::{SessionId, racing::*};
 use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
@@ -23,6 +28,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+
+use dents::Wear;
 
 /// The large circuits take a moment to landscape, so build them side by side.
 fn built_ins() -> Vec<Track> {
@@ -56,32 +63,36 @@ struct Painter {
     since: Option<render::Rect>,
 }
 
-/// Car images. With GPU rendering one body per paint is rotated by Slint. The software
-/// renderer can't rotate images, so it gets sprites baked in 3° steps.
+/// Car images, one per paint job and stage of damage. With GPU rendering Slint rotates one
+/// body. The software renderer can't rotate images, so it gets sprites baked in 3° steps.
 #[derive(Default)]
 struct Sprites {
-    bodies: Vec<(Paint, slint::Image)>,
-    baked: HashMap<(Paint, i32), slint::Image>,
+    bodies: Vec<((Paint, Wear), slint::Image)>,
+    baked: HashMap<(Paint, Wear, i32), slint::Image>,
 }
 
 impl Sprites {
-    fn get(&mut self, paint: Paint, heading: f32, gpu: bool) -> slint::Image {
+    fn get(&mut self, paint: Paint, wear: Wear, heading: f32, gpu: bool) -> slint::Image {
         if gpu {
-            if let Some((_, img)) = self.bodies.iter().find(|(p, _)| *p == paint) {
+            let key = (paint, wear);
+            if let Some((_, img)) = self.bodies.iter().find(|(k, _)| *k == key) {
                 return img.clone();
             }
-            let img = art::car(paint);
-            self.bodies.push((paint, img.clone()));
+            // Older stages of a long, rough race. Cars keep the images they show.
+            if self.bodies.len() >= 4 * MAX_DRIVERS {
+                self.bodies.drain(..MAX_DRIVERS);
+            }
+            let img = art::car(paint, wear);
+            self.bodies.push((key, img.clone()));
             return img;
         }
         let angle = ((heading.to_degrees() / 3.).round() as i32 * 3).rem_euclid(360);
-        let key = (paint, angle);
         if self.baked.len() > 720 {
             self.baked.clear();
         }
         self.baked
-            .entry(key)
-            .or_insert_with(|| art::sprite(paint, angle))
+            .entry((paint, wear, angle))
+            .or_insert_with(|| art::sprite(paint, wear, angle))
             .clone()
     }
 }
@@ -93,8 +104,11 @@ pub struct Game {
     held: Cell<u8>,
     /// Key states on their way to the simulation.
     keys: RefCell<keys::Keys>,
-    /// The pit sequence the HUD shows.
-    pit: Cell<Option<[u8; PIT_KEYS]>>,
+    pit: RefCell<pit::Pit>,
+    /// Whom you follow after finishing.
+    spectator: Cell<Spectator>,
+    /// The chase camera was on before spectating.
+    chased: Cell<bool>,
     view: RefCell<Option<View>>,
     /// The race circuit and fallen fans the course tiles show, when not editing.
     shown: RefCell<Option<(Arc<Track>, Vec<u16>)>>,
@@ -118,6 +132,7 @@ pub struct Game {
     poses: Rc<VecModel<RacePose>>,
     rows: Rc<VecModel<RaceRow>>,
     trails: RefCell<trails::Trails>,
+    smoke: RefCell<smoke::Smoke>,
     camera: Cell<Option<camera::Camera>>,
 }
 
@@ -176,7 +191,9 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         driver: RefCell::new(Driver::practice(garage::stock())),
         held: Cell::new(0),
         keys: RefCell::default(),
-        pit: Cell::default(),
+        pit: RefCell::default(),
+        spectator: Cell::default(),
+        chased: Cell::default(),
         view: RefCell::default(),
         shown: RefCell::default(),
         painter: RefCell::default(),
@@ -197,6 +214,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         poses: Rc::new(VecModel::default()),
         rows: Rc::new(VecModel::default()),
         trails: RefCell::default(),
+        smoke: RefCell::default(),
         camera: Cell::default(),
     });
     crate::sound::wire(app, &win.global::<UiSound>());
@@ -214,6 +232,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
     s.set_body_h(art::BODY_H);
     s.set_course(ModelRc::from(game.course.borrow().model.clone()));
     s.set_trails(ModelRc::from(game.trails.borrow().model.clone()));
+    s.set_puffs(ModelRc::from(game.smoke.borrow().model.clone()));
     s.set_cars(ModelRc::from(game.cars.clone()));
     s.set_poses(ModelRc::from(game.poses.clone()));
     s.set_standings(ModelRc::from(game.rows.clone()));
@@ -343,6 +362,8 @@ fn refresh_lobbies(app: &Rc<App>, game: &Rc<Game>) {
 fn wire(app: &Rc<App>, game: &Rc<Game>) {
     on!(game, on_tick, |g| g.tick());
     on!(game, on_drive, |g, bit, down| g.drive(bit, down));
+    on!(game, on_spectate, |g, by| g.spectate(by));
+    on!(game, on_follow, |g, row| g.follow(row));
     on!(game, on_start, |g| {
         g.release();
         g.send(Request::Start);
@@ -464,7 +485,7 @@ impl Game {
             return;
         }
         let s = self.state();
-        if !s.get_racing() || s.get_menu() {
+        if !s.get_racing() || s.get_menu() || s.get_spectating() {
             return;
         }
         let keys = self.held.get();
