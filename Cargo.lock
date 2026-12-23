@@ -3542,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3550,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "bytes",
  "cc",
@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "base64",
  "clap",
@@ -3595,14 +3595,14 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "mumina-protocol",
 ]
 
 [[package]]
 name = "mumina-client-core"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "base64",
  "bytes",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3644,7 +3644,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -3677,7 +3677,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "slint",
  "slint-build",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3710,14 +3710,14 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "mumina-protocol",
 ]
 
 [[package]]
 name = "mumina-server"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "bytes",
  "clap",
@@ -3745,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "base64",
  "clap",
@@ -3765,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "8.5.0"
+version = "8.5.1"
 dependencies = [
  "bytes",
  "cc",

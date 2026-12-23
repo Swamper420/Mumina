@@ -180,13 +180,14 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 | Sending voice over reliable QUIC streams | Voice ALWAYS uses QUIC unreliable datagrams (`send_datagram` / `read_datagram`). |
 | Relying on `serde` untyped JSON for wire protocol or UI state | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
 | Using Slint std-widgets or a third-party component kit | Add the control to the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`). |
+| A card or side panel that needs more height than the smallest window has | Put the content in `ScrollView` and size the card `min(<space there is>, natural-height)`. Add the screen to `apps/desktop/src/fit.rs`, which clicks the last button at the smallest window size. |
 | Committing `*.onnx`, `*.db`, `*.key`, or `graphify-out/graph.html` bloat | Keep `.gitignore` and `.graphifyignore` respected at all times. |
 
 ---
 
 ## 7. Current Project Status
 
-- **Current release:** `v8.5.0` (`PROTOCOL_VERSION = 8`).
+- **Current release:** `v8.5.1` (`PROTOCOL_VERSION = 8`).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.
