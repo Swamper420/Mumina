@@ -1,72 +1,105 @@
-// Pit stop card: ten random buttons, pressed in order, send the car on its way.
+// Pit stop card: type ten random letters, then wait for the crew to straighten the car.
+// The letters are typed on the keyboard only. Nothing here may take a click or a tap.
 import { Theme } from "theme.slint";
 import { Gloss, Label } from "widgets.slint";
 import { RaceState } from "racing_state.slint";
+import { Dash } from "racing_dash.slint";
 
 component PitKey inherits Rectangle {
     in property <string> letter;
     in property <bool> done;
     in property <bool> next;
-    in property <bool> wrong;
-    width: 38px; height: 38px;
+    in property <bool> locked;
     background: root.done ? Theme.text-success.with-alpha(0.25)
-        : root.next && root.wrong ? Theme.led-danger.with-alpha(0.7)
+        : root.locked && root.next ? Theme.led-danger.with-alpha(0.75)
+        : root.locked ? Theme.btn-disabled
         : root.next ? Theme.btn-primary : Theme.btn;
     border-radius: Theme.radius-md;
     border-width: root.next ? 2px : 1px;
     border-color: root.done ? Theme.text-success
-        : root.next && root.wrong ? Theme.text-danger
+        : root.next && root.locked ? Theme.text-danger
         : root.next ? Theme.text-warn : Theme.border-control;
     Gloss { }
     Label {
+        width: root.width; height: root.height;
         text: root.letter;
-        font-size: root.next ? 22px : 17px; font-weight: 800;
-        color: root.done ? Theme.text-success : root.next ? Theme.text-bright : Theme.text-secondary;
+        font-size: (root.next ? 25px : 18px) * Dash.k; font-weight: 800;
+        color: root.done ? Theme.text-success
+            : root.next ? Theme.text-bright
+            : root.locked ? Theme.text-muted : Theme.text-secondary;
         horizontal-alignment: center;
     }
-    // The next button can be clicked too, as a tap of the same key.
-    if root.next: TouchArea {
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                let bit = root.letter == "W" ? 1 : root.letter == "S" ? 2 : root.letter == "A" ? 4 : 8;
-                RaceState.drive(bit, true);
-                RaceState.drive(bit, false);
-            }
-        }
+}
+
+component Progress inherits Rectangle {
+    in property <float> value;
+    in property <color> tone;
+    background: Theme.track-subtle;
+    border-radius: 2px;
+    Rectangle {
+        x: 0; width: clamp(root.value, 0, 1) * parent.width;
+        background: root.tone; border-radius: 2px;
     }
 }
 
 export component RacePit inherits Rectangle {
-    width: 10 * 38px + 9 * 6px + 32px;
-    height: 116px;
-    background: #0b1018e0;
+    property <float> k: Dash.k;
+    property <length> cap: 42px * root.k;
+    property <length> gap: 6px * root.k;
+    property <length> side: 16px * root.k;
+    property <length> inner: 10 * root.cap + 9 * root.gap;
+    property <color> tone: RaceState.pit-repairing ? Theme.text-success
+        : RaceState.pit-locked ? Theme.text-danger : Theme.text-warn;
+    width: root.inner + 2 * root.side;
+    height: 130px * root.k;
+    background: RaceState.pit-locked ? #2a0d0cf0 : #0b1018e8;
     border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: RaceState.pit-fumble ? Theme.text-danger : Theme.text-warn.with-alpha(0.6);
-    // Fixed boxes: the time changes every tick.
+    border-width: RaceState.pit-locked ? 2px : 1px;
+    border-color: root.tone;
+    // Fixed boxes: the times change every tick.
     Label {
-        x: 16px; y: 10px; width: 270px; height: 24px;
-        text: RaceState.pit-fumble ? "WRONG BUTTON!" : "PIT STOP  ·  press the buttons";
-        color: RaceState.pit-fumble ? Theme.text-danger : Theme.text-warn;
-        font-size: Theme.font-size-title; font-weight: 700;
+        x: root.side; y: 10px * root.k; width: root.inner * 0.72; height: 26px * root.k;
+        text: RaceState.pit-repairing ? "Repairing bodywork"
+            : RaceState.pit-locked ? "WRONG BUTTON" : "PIT STOP  ·  type the letters";
+        color: root.tone;
+        font-size: 17px * root.k; font-weight: 700;
     }
     Label {
-        x: root.width - self.width - 16px; y: 10px; width: 150px; height: 24px;
-        text: RaceState.pit-done + "/" + RaceState.pit-keys.length + "   " + RaceState.pit-time;
-        font-size: Theme.font-size-title; font-weight: 700; font-family: Theme.font-mono;
+        x: root.width - self.width - root.side; y: 10px * root.k; width: root.inner * 0.28; height: 26px * root.k;
+        text: RaceState.pit-time;
+        font-size: 17px * root.k; font-weight: 700; font-family: Theme.font-mono;
         horizontal-alignment: right;
     }
-    for key[i] in RaceState.pit-keys: PitKey {
-        x: 16px + i * 44px; y: 42px;
-        letter: key;
-        done: i < RaceState.pit-done;
-        next: i == RaceState.pit-done;
-        wrong: RaceState.pit-fumble;
+    if !RaceState.pit-repairing: Rectangle {
+        x: root.side; y: 44px * root.k; width: root.inner; height: root.cap;
+        for key[i] in RaceState.pit-keys: PitKey {
+            x: i * (root.cap + root.gap); y: 0;
+            width: root.cap; height: root.cap;
+            letter: key;
+            done: i < RaceState.pit-done;
+            next: i == RaceState.pit-done;
+            locked: RaceState.pit-locked;
+        }
+    }
+    if RaceState.pit-repairing: Progress {
+        x: root.side; y: 54px * root.k; width: root.inner; height: 22px * root.k;
+        value: RaceState.pit-repair; tone: Theme.led-online;
+    }
+    // The wait after a wrong letter runs out in red under the keys.
+    if RaceState.pit-locked && !RaceState.pit-repairing: Progress {
+        x: root.side; y: 92px * root.k; width: root.inner; height: 8px * root.k;
+        value: RaceState.pit-wait; tone: Theme.led-danger;
     }
     Label {
-        x: 16px; y: 88px; width: root.width - 32px; height: 18px;
-        text: "Fresh tires and a full tank. A wrong button costs time.";
-        color: Theme.text-secondary; horizontal-alignment: center;
+        x: root.side; y: 102px * root.k; width: root.inner; height: 20px * root.k;
+        horizontal-alignment: center;
+        font-size: Dash.small;
+        font-weight: RaceState.pit-locked ? 700 : 400;
+        color: RaceState.pit-locked ? Theme.text-danger : Theme.text-secondary;
+        text: RaceState.pit-repairing
+                ? (RaceState.pit-repair-text != "" ? RaceState.pit-repair-text + " to go" : "Done")
+            : RaceState.pit-locked ? "The crew starts again in " + RaceState.pit-wait-text
+            : RaceState.pit-repair-text != "" ? "Fresh tires and a full tank, then " + RaceState.pit-repair-text + " of repairs."
+            : "Fresh tires and a full tank. A wrong button costs time.";
     }
 }

@@ -1,5 +1,5 @@
 //! The personal car creator: choices, saved builds and what a build can do.
-use super::{Game, art, color, on};
+use super::{Game, art, color, dents, on};
 use crate::RaceState;
 use crate::app::App;
 use mumina_client_core::racing::stats;
@@ -66,6 +66,19 @@ const FRONT_WINGS: [(FrontWing, &str, &str); 5] = [
     ),
 ];
 
+const TIRES: [(Tires, &str, &str); 2] = [
+    (
+        Tires::Road,
+        "Road",
+        "Road tires: the most grip on asphalt, little on loose ground.",
+    ),
+    (
+        Tires::OffRoad,
+        "Off-road",
+        "Off-road tires: bite on grass, dirt, mud and snow, less grip on asphalt.",
+    ),
+];
+
 const MODELS: [Model; 4] = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
 
 /// The car a new driver starts with.
@@ -81,6 +94,34 @@ fn find<T>(options: &[T], matches: impl Fn(&T) -> bool) -> i32 {
     options.iter().position(matches).unwrap_or(0) as i32
 }
 
+/// `tune` with one stat (engine, handling, drift) at `value`. Points it needs beyond the
+/// budget come off the other two, the higher one first.
+fn retune(tune: Tune, stat: i32, value: i32) -> Tune {
+    let value = value.clamp(0, i32::from(TUNE_MAX)) as u8;
+    let (mut a, mut b) = match stat {
+        0 => (tune.handling, tune.drift),
+        1 => (tune.engine, tune.drift),
+        _ => (tune.engine, tune.handling),
+    };
+    while value + a + b > TUNE_BUDGET {
+        if a >= b {
+            a -= 1;
+        } else {
+            b -= 1;
+        }
+    }
+    let (engine, handling, drift) = match stat {
+        0 => (value, a, b),
+        1 => (a, value, b),
+        _ => (a, b, value),
+    };
+    Tune {
+        engine,
+        handling,
+        drift,
+    }
+}
+
 /// Swatches and menus.
 pub(super) fn palettes(s: &RaceState<'_>) {
     let swatches =
@@ -94,6 +135,11 @@ pub(super) fn palettes(s: &RaceState<'_>) {
     s.set_front_wings(ModelRc::new(VecModel::from_iter(
         FRONT_WINGS.iter().map(|o| SharedString::from(o.1)),
     )));
+    s.set_tire_options(ModelRc::new(VecModel::from_iter(
+        TIRES.iter().map(|o| SharedString::from(o.1)),
+    )));
+    s.set_tune_max(TUNE_MAX.into());
+    s.set_tune_budget(TUNE_BUDGET.into());
 }
 
 pub(super) fn refresh(app: &Rc<App>, game: &Rc<Game>) {
@@ -118,6 +164,21 @@ pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
         let paint = g.paint();
         g.show_build(paint);
         g.send(Request::Garage(paint));
+    });
+    // A drag works from the tune it started with, so passing 10 on the way to 7 doesn't
+    // cost the other stats anything.
+    let grabbed = std::cell::Cell::new(Tune::default());
+    on!(game, on_set_tune, |g, stat, value, start| {
+        if start {
+            grabbed.set(g.paint().tune);
+        }
+        let tune = retune(grabbed.get(), stat, value);
+        if tune != g.paint().tune {
+            show_tune(&g.state(), tune);
+            let paint = g.paint();
+            g.show_build(paint);
+            g.send(Request::Garage(paint));
+        }
     });
     on!(game, on_pick_preset_color, |g, i| {
         let idx = i.clamp(0, COLORS.len() as i32 - 1) as usize;
@@ -238,7 +299,7 @@ impl Game {
                 handling: s.get_tune_handling().clamp(0, TUNE_MAX as i32) as u8,
                 drift: s.get_tune_drift().clamp(0, TUNE_MAX as i32) as u8,
             },
-            tires: Tires::Road,
+            tires: pick(&TIRES, s.get_tire_choice()).0,
         }
         .normalized()
     }
@@ -262,18 +323,24 @@ impl Game {
         s.set_spoiler(find(&SPOILERS, |v| v.0 == paint.spoiler));
         s.set_front_wing(find(&FRONT_WINGS, |v| v.0 == paint.front_wing));
         s.set_car_number(paint.number as i32);
-        s.set_tune_engine(paint.tune.engine as i32);
-        s.set_tune_handling(paint.tune.handling as i32);
-        s.set_tune_drift(paint.tune.drift as i32);
+        s.set_tire_choice(find(&TIRES, |v| v.0 == paint.tires));
+        show_tune(&s, paint.tune);
         self.show_build(paint);
     }
 
     /// Preview the car and measure it with the simulation's own numbers.
     pub(super) fn show_build(&self, paint: Paint) {
         let paint = paint.normalized();
-        self.state().set_preview(art::car(paint));
+        self.state()
+            .set_preview(art::car(paint, dents::Wear::default()));
         describe(&self.state(), paint);
     }
+}
+
+fn show_tune(s: &RaceState<'_>, tune: Tune) {
+    s.set_tune_engine(tune.engine.into());
+    s.set_tune_handling(tune.handling.into());
+    s.set_tune_drift(tune.drift.into());
 }
 
 pub(super) fn describe(s: &RaceState<'_>, paint: Paint) {
@@ -293,6 +360,8 @@ pub(super) fn describe(s: &RaceState<'_>, paint: Paint) {
         &FRONT_WINGS,
         find(&FRONT_WINGS, |o| o.0 == paint.front_wing),
     );
+    let tires = pick(&TIRES, find(&TIRES, |o| o.0 == paint.tires));
+    s.set_tire_note(tires.2.into());
     s.set_spoiler_note(format!("Rear: {}", rear.2).into());
     s.set_front_wing_note(format!("Front: {}", front.2).into());
 }
@@ -324,6 +393,38 @@ mod tests {
             F::HighDownforce,
         ] {
             assert_eq!(pick(&FRONT_WINGS, find(&FRONT_WINGS, |o| o.0 == v)).0, v);
+        }
+    }
+
+    #[test]
+    fn raising_a_stat_takes_points_from_the_others() {
+        let tune = |engine, handling, drift| Tune {
+            engine,
+            handling,
+            drift,
+        };
+        let stock = Tune::default();
+        assert_eq!(retune(stock, 0, 10), tune(10, 4, 4));
+        assert_eq!(retune(stock, 1, 7), tune(5, 7, 6));
+        assert_eq!(retune(stock, 2, 99), tune(4, 4, 10));
+        assert_eq!(retune(stock, 2, -3), tune(6, 6, 0));
+        assert_eq!(retune(tune(10, 8, 0), 2, 1), tune(9, 8, 1));
+        assert_eq!(retune(tune(2, 3, 4), 0, 10), tune(10, 3, 4));
+        for stat in 0..3 {
+            for value in 0..=i32::from(TUNE_MAX) {
+                let paint = Paint {
+                    tune: retune(tune(10, 4, 4), stat, value),
+                    ..self::stock()
+                };
+                assert_eq!(paint.normalized(), paint, "always a legal build");
+            }
+        }
+    }
+
+    #[test]
+    fn both_tires_can_be_picked_and_shown_again() {
+        for tires in [Tires::Road, Tires::OffRoad] {
+            assert_eq!(pick(&TIRES, find(&TIRES, |o| o.0 == tires)).0, tires);
         }
     }
 

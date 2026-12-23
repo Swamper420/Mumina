@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Label } from "widgets.slint";
 import { RaceState, RacePose } from "racing_state.slint";
+import { RaceSmoke } from "racing_effects.slint";
 
 export component RaceStage inherits Rectangle {
     /// Pressed so the window's key handler can take focus back from the pointer.
@@ -173,6 +174,8 @@ export component RaceStage inherits Rectangle {
                 }
             }
         }
+
+        if RaceState.racing && !RaceState.editing: RaceSmoke { unit: root.unit; }
 
         pointer := TouchArea {
             property <bool> pan;

@@ -57,7 +57,7 @@ impl Area {
 
 /// What the course image needs after edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Damage {
+pub enum Repaint {
     None,
     Full,
     Area(Area),
@@ -78,7 +78,7 @@ pub struct Draft {
     /// First end of a checkpoint line, or where a start drag began.
     pub anchor: Option<Point>,
     grab: Option<Grab>,
-    damage: Damage,
+    damage: Repaint,
 }
 
 /// How far a prop's artwork reaches around its base, in metres.
@@ -108,7 +108,7 @@ impl Draft {
             last: None,
             anchor: None,
             grab: None,
-            damage: Damage::Full,
+            damage: Repaint::Full,
         }
     }
 
@@ -120,15 +120,15 @@ impl Draft {
     }
 
     /// Repaint needed since the last call.
-    pub fn take_damage(&mut self) -> Damage {
-        std::mem::replace(&mut self.damage, Damage::None)
+    pub fn take_damage(&mut self) -> Repaint {
+        std::mem::replace(&mut self.damage, Repaint::None)
     }
 
     fn damage(&mut self, area: Area) {
         self.damage = match self.damage {
-            Damage::Full => Damage::Full,
-            Damage::None => Damage::Area(area),
-            Damage::Area(a) => Damage::Area(a.union(area)),
+            Repaint::Full => Repaint::Full,
+            Repaint::None => Repaint::Area(area),
+            Repaint::Area(a) => Repaint::Area(a.union(area)),
         };
     }
 
@@ -138,7 +138,7 @@ impl Draft {
         }
         if let Some(t) = self.history.pop_back() {
             self.future.push(std::mem::replace(&mut self.track, t));
-            self.damage = Damage::Full;
+            self.damage = Repaint::Full;
         }
         self.last = None;
         self.grab = None;
@@ -149,7 +149,7 @@ impl Draft {
         if let Some(t) = self.future.pop() {
             self.history
                 .push_back(std::mem::replace(&mut self.track, t));
-            self.damage = Damage::Full;
+            self.damage = Repaint::Full;
         }
         self.last = None;
         self.grab = None;
@@ -183,7 +183,7 @@ impl Draft {
             laps: 3,
         };
         self.last = None;
-        self.damage = Damage::Full;
+        self.damage = Repaint::Full;
     }
 
     fn inside(&self, p: Point) -> bool {

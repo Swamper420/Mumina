@@ -1,0 +1,358 @@
+// The instruments of the race HUD, all drawn at one scale that follows the window.
+//
+// Render cost: everything that changes while driving is text or a bar in a fixed box, so a
+// new value is only drawn, never laid out. Captions and scales sit in cached layers.
+import { Theme } from "theme.slint";
+import { Label } from "widgets.slint";
+import { RaceState } from "racing_state.slint";
+
+export global Dash {
+    /// 1 on a 1280 × 720 view.
+    in-out property <float> k: 1;
+    out property <length> tiny: max(9px, 10px * root.k);
+    out property <length> small: max(10px, 12px * root.k);
+    out property <length> medium: max(11px, 14px * root.k);
+    out property <color> glass: #0a0f17e2;
+    /// Green through yellow to red for 0–100 % damage.
+    pure public function hurt(percent: float) -> color {
+        hsv(clamp(125 - percent * 1.5, 0, 125), 0.72, 0.86)
+    }
+}
+
+export component Card inherits Rectangle {
+    background: Dash.glass;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-control;
+}
+
+component Caption inherits Label {
+    color: Theme.text-secondary;
+    font-size: Dash.tiny;
+    font-weight: 700;
+}
+
+component Digits inherits Label {
+    color: Theme.text-bright;
+    font-family: Theme.font-mono;
+    font-weight: 700;
+}
+
+/// "2/8" with a big first number.
+component Rank inherits Rectangle {
+    in property <string> caption;
+    in property <int> value;
+    in property <int> of;
+    in property <length> size;
+    in property <color> tone: Theme.text-bright;
+    Caption { x: 0; y: 8px * Dash.k; width: root.width; height: 14px * Dash.k; text: root.caption; }
+    HorizontalLayout {
+        x: 0; y: 20px * Dash.k; width: root.width; height: 62px * Dash.k;
+        alignment: start;
+        spacing: 3px * Dash.k;
+        Text {
+            text: root.value; color: root.tone; font-size: root.size; font-weight: 800;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            padding-bottom: 9px * Dash.k;
+            alignment: end;
+            Text { text: "/" + root.of; color: Theme.text-secondary; font-size: 18px * Dash.k; font-weight: 700; }
+        }
+    }
+}
+
+/// Position, lap and lap times.
+export component TimingCard inherits Card {
+    property <float> k: Dash.k;
+    width: 398px * root.k;
+    height: 92px * root.k;
+    // Changes a few times a lap at most.
+    Rectangle {
+        cache-rendering-hint: true;
+        Rank {
+            x: 14px * root.k; width: 98px * root.k; height: parent.height;
+            caption: "POSITION"; value: RaceState.place; of: RaceState.field;
+            size: 54px * root.k; tone: Theme.text-warn;
+        }
+        Rectangle { x: 116px * root.k; y: 12px * root.k; width: 1px; height: 68px * root.k; background: Theme.inner-highlight; }
+        Rank {
+            x: 128px * root.k; width: 76px * root.k; height: parent.height;
+            caption: "LAP"; value: RaceState.lap; of: RaceState.lap-count; size: 40px * root.k;
+        }
+        Rectangle { x: 206px * root.k; y: 12px * root.k; width: 1px; height: 68px * root.k; background: Theme.inner-highlight; }
+        for caption[i] in ["THIS", "LAST", "BEST", "RACE"]: Caption {
+            x: 216px * root.k; y: (i == 0 ? 10px : (18px + i * 16px)) * root.k;
+            width: 38px * root.k; height: (i == 0 ? 24px : 16px) * root.k;
+            text: caption;
+        }
+        Digits {
+            x: 254px * root.k; y: 34px * root.k; width: 80px * root.k; height: 16px * root.k;
+            text: RaceState.last-lap; font-size: Dash.small;
+        }
+        Digits {
+            x: 330px * root.k; y: 34px * root.k; width: 64px * root.k; height: 16px * root.k;
+            text: RaceState.last-is-best ? "BEST" : RaceState.last-delta;
+            font-size: Dash.small;
+            color: RaceState.last-is-best ? Theme.accent-party : Theme.text-danger;
+        }
+        Digits {
+            x: 254px * root.k; y: 50px * root.k; width: 80px * root.k; height: 16px * root.k;
+            text: RaceState.best; font-size: Dash.small; color: Theme.accent-party;
+        }
+    }
+    Digits {
+        x: 254px * root.k; y: 10px * root.k; width: 134px * root.k; height: 24px * root.k;
+        text: RaceState.lap-clock; font-size: 21px * root.k;
+    }
+    Digits {
+        x: 254px * root.k; y: 66px * root.k; width: 134px * root.k; height: 16px * root.k;
+        text: RaceState.clock; font-size: Dash.small; color: Theme.text-secondary;
+    }
+}
+
+/// A labelled bar. Below `low` it turns red as a whole, not only where it still has fill.
+component Level inherits Rectangle {
+    in property <string> caption;
+    in property <float> value;
+    in property <float> low;
+    in property <float> warn;
+    property <bool> bad: root.value < root.low;
+    property <color> tone: root.bad ? Theme.led-danger : root.value < root.warn ? Theme.led-warn : Theme.border-accent;
+    height: 16px * Dash.k;
+    Label {
+        x: 0; width: 46px * Dash.k; height: root.height;
+        text: root.caption; font-size: Dash.tiny; font-weight: 700;
+        color: root.bad ? Theme.text-danger : Theme.text-secondary;
+    }
+    track := Rectangle {
+        x: 46px * Dash.k; width: root.width - 88px * Dash.k; height: 12px * Dash.k;
+        y: 2px * Dash.k;
+        background: root.bad ? Theme.led-danger.with-alpha(0.3) : Theme.track-subtle;
+        border-radius: 2px;
+        Rectangle {
+            x: 0;
+            width: clamp(root.value / 100, 0, 1) * parent.width;
+            background: root.tone;
+            border-radius: 2px;
+        }
+    }
+    Digits {
+        x: root.width - self.width; width: 40px * Dash.k; height: root.height;
+        text: round(root.value) + "%"; font-size: Dash.small; horizontal-alignment: right;
+        color: root.bad ? Theme.text-danger : Theme.text-bright;
+    }
+}
+
+/// The car from above, nose up, each side in the colour of its damage.
+component Silhouette inherits Rectangle {
+    property <length> u: self.height / 40;
+    cache-rendering-hint: true;
+    // Tires.
+    for i in 4: Rectangle {
+        x: root.width / 2 + (Math.mod(i, 2) == 0 ? -12.5 : 8.5) * root.u;
+        y: (i < 2 ? 6 : 26) * root.u;
+        width: 4 * root.u; height: 8 * root.u;
+        background: #4a4f57; border-radius: 1 * root.u;
+    }
+    // Body and glass.
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 5 * root.u; width: 15 * root.u; height: 30 * root.u;
+        background: #262c35; border-radius: 3 * root.u;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 13 * root.u; width: 11 * root.u; height: 13 * root.u;
+        background: #55697d; border-radius: 2 * root.u;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 16 * root.u; width: 9 * root.u; height: 7 * root.u;
+        background: #262c35; border-radius: 1 * root.u;
+    }
+    // Front, rear, left, right.
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 1 * root.u; width: 19 * root.u; height: 4.5 * root.u;
+        background: Dash.hurt(RaceState.damage-front); border-radius: 1.6 * root.u;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: 34.5 * root.u; width: 19 * root.u; height: 4.5 * root.u;
+        background: Dash.hurt(RaceState.damage-rear); border-radius: 1.6 * root.u;
+    }
+    Rectangle {
+        x: root.width / 2 - 9.5 * root.u; y: 14.5 * root.u; width: 3.4 * root.u; height: 11 * root.u;
+        background: Dash.hurt(RaceState.damage-left); border-radius: 1 * root.u;
+    }
+    Rectangle {
+        x: root.width / 2 + 6.1 * root.u; y: 14.5 * root.u; width: 3.4 * root.u; height: 11 * root.u;
+        background: Dash.hurt(RaceState.damage-right); border-radius: 1 * root.u;
+    }
+}
+
+/// A lamp that lights up with the air off the car ahead.
+component AirLamp inherits Rectangle {
+    in property <string> caption;
+    in property <float> value;
+    in property <color> tone;
+    property <bool> on: root.value > 0.05;
+    background: Theme.track-subtle;
+    border-radius: 2px;
+    Rectangle {
+        x: 0; width: clamp(root.value, 0, 1) * parent.width;
+        background: root.tone.with-alpha(0.6); border-radius: 2px;
+    }
+    Label {
+        width: root.width; height: root.height; text: root.caption;
+        font-size: Dash.tiny; font-weight: 700; horizontal-alignment: center;
+        color: root.on ? Theme.text-bright : Theme.text-muted;
+    }
+}
+
+/// Speed, fuel, tires, ground, air and damage.
+export component Cluster inherits Card {
+    property <float> k: Dash.k;
+    property <length> bar: 236px * root.k;
+    property <int> worst: max(max(RaceState.damage-front, RaceState.damage-rear), max(RaceState.damage-left, RaceState.damage-right));
+    property <float> flat-out: 520;
+    width: 338px * root.k;
+    height: 180px * root.k;
+    border-color: RaceState.warning-urgent ? Theme.led-danger : Theme.border-control;
+
+    // Speed.
+    Digits {
+        x: 12px * root.k; y: 4px * root.k; width: 108px * root.k; height: 50px * root.k;
+        text: round(RaceState.speed); font-size: 48px * root.k; font-weight: 800;
+        horizontal-alignment: right;
+    }
+    Rectangle {
+        cache-rendering-hint: true;
+        Caption {
+            x: 128px * root.k; y: 30px * root.k; width: 44px * root.k; height: 16px * root.k;
+            text: "km/h"; font-size: Dash.small;
+        }
+        for i in 6: Caption {
+            x: 12px * root.k + i * 100 / root.flat-out * root.bar - (i == 0 ? 0px : self.width / 2);
+            y: 71px * root.k; width: 30px * root.k; height: 12px * root.k;
+            text: i * 100; horizontal-alignment: i == 0 ? left : center;
+            font-size: Dash.tiny; font-weight: 400;
+        }
+        Rectangle {
+            x: 262px * root.k; y: 12px * root.k; width: 1px; height: 116px * root.k;
+            background: Theme.inner-highlight;
+        }
+        Rectangle {
+            x: 12px * root.k; y: 133px * root.k; width: root.width - 24px * root.k; height: 1px;
+            background: Theme.inner-highlight;
+        }
+    }
+    Rectangle {
+        x: 12px * root.k; y: 56px * root.k; width: root.bar; height: 14px * root.k;
+        background: Theme.track-subtle; border-radius: 2px;
+        Rectangle {
+            x: 0;
+            width: clamp(RaceState.speed / root.flat-out, 0, 1) * parent.width;
+            background: RaceState.speed > 450 ? Theme.led-danger
+                : RaceState.speed > 330 ? Theme.led-warn : Theme.border-accent;
+            border-radius: 2px;
+        }
+        // Notches over the fill make it read as a scale at a glance.
+        Rectangle {
+            cache-rendering-hint: true;
+            for i in 25: Rectangle {
+                x: (i + 1) * 20 / root.flat-out * parent.width; width: 1px; height: parent.height;
+                background: #0a0f17;
+            }
+        }
+    }
+    Level {
+        x: 12px * root.k; y: 90px * root.k; width: root.bar;
+        caption: "FUEL"; value: RaceState.fuel; low: 6; warn: 15;
+    }
+    Level {
+        x: 12px * root.k; y: 110px * root.k; width: root.bar;
+        caption: "TIRES"; value: RaceState.tires; low: 30; warn: 50;
+    }
+
+    // Damage.
+    Silhouette {
+        x: 268px * root.k; y: 11px * root.k; width: 64px * root.k; height: 88px * root.k;
+    }
+    Caption {
+        x: 264px * root.k; y: 101px * root.k; width: 72px * root.k; height: 13px * root.k;
+        text: "DAMAGE"; horizontal-alignment: center;
+    }
+    Digits {
+        x: 264px * root.k; y: 113px * root.k; width: 72px * root.k; height: 16px * root.k;
+        text: root.worst + "%"; font-size: Dash.small; horizontal-alignment: center;
+        color: root.worst < 12 ? Theme.text-bright : Dash.hurt(root.worst);
+    }
+
+    // What the tires are on, and the air behind other cars.
+    Label {
+        x: 12px * root.k; y: 137px * root.k; width: 160px * root.k; height: 18px * root.k;
+        text: RaceState.surface; font-size: Dash.small; font-weight: 700; color: Theme.text-accent;
+        overflow: elide;
+    }
+    Label {
+        x: root.width - self.width - 12px * root.k; y: 137px * root.k; width: 154px * root.k; height: 18px * root.k;
+        text: RaceState.ground-note; font-size: Dash.small; font-weight: 700; horizontal-alignment: right;
+        color: RaceState.ground-grip > 0 ? Theme.text-success : RaceState.ground-grip < 0 ? Theme.led-warn : Theme.text-muted;
+    }
+    AirLamp {
+        x: 12px * root.k; y: 158px * root.k; width: 153px * root.k; height: 14px * root.k;
+        caption: "SLIPSTREAM"; value: RaceState.draft; tone: Theme.led-online;
+    }
+    AirLamp {
+        x: 173px * root.k; y: 158px * root.k; width: 153px * root.k; height: 14px * root.k;
+        caption: "DIRTY AIR"; value: RaceState.dirty-air; tone: Theme.led-warn;
+    }
+}
+
+/// The field with the gap to the car ahead. While spectating a line follows that driver.
+export component Field inherits Card {
+    callback focus-keys();
+    in property <int> limit: 8;
+    height: lines.preferred-height;
+    cache-rendering-hint: true;
+    lines := VerticalLayout {
+        padding: 4px;
+        for row[i] in RaceState.standings: Rectangle {
+            visible: i < root.limit || row.mine || row.watched;
+            height: self.visible ? max(17px, 23px * Dash.k) : 0px;
+            background: row.watched ? Theme.led-warn.with-alpha(0.28)
+                : row.mine ? Theme.border-accent.with-alpha(0.3)
+                : hover.has-hover ? Theme.row-hover : transparent;
+            border-radius: Theme.radius-sm;
+            HorizontalLayout {
+                padding-left: 4px; padding-right: 6px; spacing: 6px;
+                Label {
+                    text: row.position; width: 20px * Dash.k; font-size: Dash.medium; font-weight: 800;
+                    horizontal-alignment: right; color: i == 0 ? Theme.text-warn : Theme.text;
+                }
+                VerticalLayout {
+                    padding-top: 4px; padding-bottom: 4px;
+                    Rectangle { width: 5px; background: row.color; border-radius: 1px; }
+                }
+                Label {
+                    text: row.name; overflow: elide; horizontal-stretch: 1; font-size: Dash.small;
+                    font-weight: row.mine || row.watched ? 700 : 400;
+                }
+                // A battered car.
+                if row.hurt >= 2: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px; height: 7px; border-radius: 3.5px;
+                        background: row.hurt >= 3 ? Theme.led-danger : Theme.led-warn;
+                    }
+                }
+                Label {
+                    text: row.result; font-family: Theme.font-mono; font-size: Dash.small;
+                    color: i == 0 ? Theme.text-warn : Theme.text-accent;
+                }
+            }
+            hover := TouchArea {
+                enabled: row.can-follow;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { RaceState.follow(i); root.focus-keys(); }
+            }
+        }
+    }
+}

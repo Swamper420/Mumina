@@ -14,6 +14,10 @@ export struct RacePose {
 export struct RaceRow {
     position: int, name: string, result: string, detail: string, color: color, mine: bool,
     ready: bool, can-kick: bool,
+    /// You are spectating this car, or could.
+    watched: bool, can-follow: bool,
+    /// Damage stage of the worst side, 0–3.
+    hurt: int,
 }
 /// Summary of an active server racing room.
 export struct RaceLobbyRoom {
@@ -21,6 +25,8 @@ export struct RaceLobbyRoom {
 }
 export struct CourseTile { x: float, y: float, w: float, h: float, pixels: image }
 export struct TrailTile { x: float, y: float, span: float, pixels: image }
+/// Smoke or a spark, in board metres. Unused rows have no opacity.
+export struct RacePuff { x: float, y: float, size: float, alpha: float, spark: bool, dark: bool }
 /// kind: 0 checkpoint label, 1 start arrow, 2 pit crew.
 export struct RaceMarker { x: float, y: float, label: string, kind: int }
 
@@ -60,33 +66,65 @@ export global RaceState {
     in property <string> target-line;
     in property <[RaceCar]> cars;
     in property <[RacePose]> poses;
+    in property <[RacePuff]> puffs;
     in property <float> body-w: 5.4;
     in property <float> body-h: 2.9;
     in property <float> sprite-size: 6.6;
     in property <float> focus-x: 150;
     in property <float> focus-y: 80;
 
-    // Race HUD.
+    // Race HUD. While spectating it shows the followed car.
     in property <string> track-title;
+    in property <int> place;
+    in property <int> field;
+    in property <int> lap;
+    in property <int> lap-count;
+    /// Time since the start, into this lap, and of the latest and best laps.
     in property <string> clock;
+    in property <string> lap-clock;
+    in property <string> last-lap;
+    in property <string> last-delta;
+    in property <bool> last-is-best;
     in property <string> best;
-    in property <string> position;
-    in property <string> lap;
     in property <string> next-label;
     in property <string> banner;
+    /// Why to visit the pits.
+    in property <string> warning;
+    in property <bool> warning-urgent;
     in property <string> surface;
+    /// What the worn-in ground adds to the grip or takes away, in percent.
+    in property <int> ground-grip;
+    in property <string> ground-note;
     in property <float> speed;
     in property <float> fuel;
     in property <float> tires;
     /// Slipstream and turbulence from cars ahead, 0–1.
     in property <float> draft;
     in property <float> dirty-air;
-    // Pit stop: press the buttons in order.
+    /// Broken bodywork per side, 0–100.
+    in property <int> damage-front;
+    in property <int> damage-rear;
+    in property <int> damage-left;
+    in property <int> damage-right;
+    // Pit stop: type the letters in order, then wait for the repairs.
     in property <bool> pit;
     in property <[string]> pit-keys;
     in property <int> pit-done;
-    in property <bool> pit-fumble;
     in property <string> pit-time;
+    /// The crew ignores you after a wrong letter. `pit-wait` runs from 1 to 0.
+    in property <bool> pit-locked;
+    in property <float> pit-wait;
+    in property <string> pit-wait-text;
+    /// Repairs from 0 to 1. The text is empty when nothing is broken.
+    in property <bool> pit-repairing;
+    in property <float> pit-repair;
+    in property <string> pit-repair-text;
+    // Following another car after your own finish.
+    in property <bool> spectating;
+    in property <string> watched;
+    in property <color> watched-color;
+    in property <string> watched-note;
+    in property <string> result;
     in property <int> next;
     in property <int> held;
     in property <[RaceRow]> standings;
@@ -131,9 +169,14 @@ export global RaceState {
     in property <string> spoiler-note;
     in property <string> front-wing-note;
     in-out property <int> car-number;
-    in-out property <int> tune-engine: 4;
-    in-out property <int> tune-handling: 4;
-    in-out property <int> tune-drift: 4;
+    in property <int> tune-engine: 6;
+    in property <int> tune-handling: 6;
+    in property <int> tune-drift: 6;
+    in property <int> tune-max: 10;
+    in property <int> tune-budget: 18;
+    in property <[string]> tire-options;
+    in-out property <int> tire-choice;
+    in property <string> tire-note;
     in property <float> stat-speed: 65;
     in property <float> stat-accel: 65;
     in property <float> stat-grip: 65;
@@ -176,7 +219,12 @@ export global RaceState {
 
     callback tick();
     callback drive(int, bool);
+    /// Spectating: move this many places down the order, or follow a line of the standings.
+    callback spectate(int);
+    callback follow(int);
     callback garage();
+    /// Stat (0 engine, 1 handling, 2 drift), wanted points, and whether a new drag starts.
+    callback set-tune(int, int, bool);
     callback pick-preset-color(int);
     callback save-car(string);
     callback load-car(int);

@@ -1,0 +1,16 @@
+// Smoke and sparks above the cars. Rust keeps a small fixed pool of puffs.
+import { RaceState } from "racing_state.slint";
+
+export component RaceSmoke inherits Rectangle {
+    /// Pixels per metre on the board.
+    in property <length> unit;
+    for p in RaceState.puffs: Rectangle {
+        visible: p.alpha > 0;
+        x: p.x * root.unit - self.width / 2;
+        y: p.y * root.unit - self.height / 2;
+        width: max(2px, p.size * root.unit);
+        height: self.width;
+        border-radius: p.spark ? 0px : self.width / 2;
+        background: (p.spark ? #ffc64a : p.dark ? #24262a : #a9adb3).with-alpha(p.alpha);
+    }
+}

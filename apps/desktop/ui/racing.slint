@@ -3,13 +3,14 @@
 // switches to full screen.
 import { Theme } from "theme.slint";
 import { AeroSlider, FlatIconButton, Gloss, Label, TooltipLayer } from "widgets.slint";
-import { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RaceMarker } from "racing_state.slint";
+import { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RacePuff, RaceMarker } from "racing_state.slint";
 import { RaceStage } from "racing_stage.slint";
-import { RaceHud, RaceResults } from "racing_hud.slint";
+import { RaceHud } from "racing_hud.slint";
+import { RaceMenu, RaceResults } from "racing_menu.slint";
 import { RaceLobby } from "racing_lobby.slint";
 import { RaceEditToolbar, RaceTools } from "racing_tools.slint";
 
-export { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RaceMarker }
+export { RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RacePuff, RaceMarker }
 
 export component RaceWindow inherits Window {
     title: "Mumina Racing";
@@ -77,6 +78,10 @@ export component RaceWindow inherits Window {
             }
             let k = e.text.to-lowercase();
             let code = root.control(k);
+            if RaceState.spectating && !RaceState.menu && code != 0 {
+                if !e.repeat && (code == 4 || code == 8) { RaceState.spectate(code == 8 ? 1 : -1); }
+                return accept;
+            }
             if code != 0 && RaceState.racing && !RaceState.menu { RaceState.drive(code, true); return accept; }
             if k == "c" && !RaceState.lobby { RaceState.chase = !RaceState.chase; return accept; }
             if k == "g" && !RaceState.lobby { RaceState.show-ghost = !RaceState.show-ghost; return accept; }
@@ -90,7 +95,7 @@ export component RaceWindow inherits Window {
         }
         key-released(e) => {
             let code = root.control(e.text.to-lowercase());
-            if code != 0 && !RaceState.editing { RaceState.drive(code, false); return accept; }
+            if code != 0 && !RaceState.editing && !RaceState.spectating { RaceState.drive(code, false); return accept; }
             reject
         }
 
@@ -160,6 +165,9 @@ export component RaceWindow inherits Window {
                         focus-keys => { keys.focus(); }
                     }
                     if !RaceState.editing && RaceState.racing: RaceHud {
+                        focus-keys => { keys.focus(); }
+                    }
+                    if !RaceState.editing && RaceState.racing && RaceState.menu: RaceMenu {
                         focus-keys => { keys.focus(); }
                     }
                     if !RaceState.editing && RaceState.results: RaceResults {

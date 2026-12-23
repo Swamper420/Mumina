@@ -1,4 +1,5 @@
 //! Pixel art drawn at the native five pixels per metre: scenery, fans, cars and previews.
+use super::dents::{self, Wear};
 use super::wings;
 use mumina_client_core::racing::{CAR_WIDTH, angle, bridge_axes, bridge_lift};
 use mumina_protocol::racing::*;
@@ -329,8 +330,8 @@ fn draw_number(c: &mut Canvas, number: u8, x: i32, y: i32, bg: u32) {
     }
 }
 
-fn body(paint: Paint) -> Canvas {
-    let paint = paint.normalized();
+pub(super) fn body(paint: Paint, wear: Wear) -> Canvas {
+    let paint = dents::strip(paint.normalized(), wear);
     let mut c = Canvas::new(56, 30);
     let ink = paint.rgb;
     let accent = paint.accent;
@@ -357,6 +358,9 @@ fn body(paint: Paint) -> Canvas {
     // Outer chassis outline and nose.
     c.rect(rear, body_y - 2, front - rear + 1, body_h + 4, 0x172532);
     c.rect(rear - 2, body_y + 1, front - rear + 5, body_h - 2, 0x152436);
+    if paint.tires == Tires::OffRoad {
+        wings::off_road_tires(&mut c, wheel_ys, wheel_rim);
+    }
     // Base paint + vertical shading.
     c.rect(rear, body_y, front - rear, body_h, shade(ink, -42));
     c.rect(rear, body_y, front - rear, body_h - 3, ink);
@@ -486,18 +490,19 @@ fn body(paint: Paint) -> Canvas {
     }
 
     wings::draw(&mut c, paint, (rear, front), (body_y, body_h));
+    dents::draw(&mut c, wear);
 
     c
 }
 
 /// The unrotated body, pointing east. GPU renderers rotate it per frame.
-pub fn car(paint: Paint) -> Image {
-    Image::from_rgba8(body(paint).px)
+pub(super) fn car(paint: Paint, wear: Wear) -> Image {
+    Image::from_rgba8(body(paint, wear).px)
 }
 
 /// The software renderer can't rotate images, so bake each heading into its own sprite.
-pub fn sprite(paint: Paint, degrees: i32) -> Image {
-    let source = body(paint);
+pub(super) fn sprite(paint: Paint, wear: Wear, degrees: i32) -> Image {
+    let source = body(paint, wear);
     let mut tile = Canvas::new(SPRITE_PIXELS, SPRITE_PIXELS);
     let pixels = tile.px.make_mut_slice();
     let (sin, cos) = (degrees as f32).to_radians().sin_cos();

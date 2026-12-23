@@ -57,7 +57,7 @@ fn start_drag_aims_the_grid_in_fifteen_degree_steps() {
     d.stroke(a, Tool::Start(0), 1, true).unwrap();
     d.release(Point { x: 100, y: 60 }, Tool::Start(0)).unwrap();
     assert_eq!((d.track.start, d.track.direction), (a, 18));
-    assert!(matches!(d.take_damage(), Damage::Area(_)));
+    assert!(matches!(d.take_damage(), Repaint::Area(_)));
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn crowd_brush_spaces_fans_and_fill_floods_one_region() {
     assert_eq!(surface(t, 40., 40.), Surface::Water);
     assert_eq!(surface(t, 100., 100.), Surface::Grass);
     assert_eq!(surface(t, 20., 40.), Surface::Asphalt);
-    let Damage::Area(a) = d.take_damage() else {
+    let Repaint::Area(a) = d.take_damage() else {
         panic!("fill reports its area");
     };
     assert!(a.x1 < 70. && a.y1 < 70.);
@@ -163,7 +163,7 @@ fn standard_layout_reaches_far_corner_and_undo_restores_classic() {
         d.undo();
     }
     assert_eq!(d.track, original);
-    assert_eq!(d.take_damage(), Damage::Full);
+    assert_eq!(d.take_damage(), Repaint::Full);
 }
 
 #[test]

@@ -1,11 +1,12 @@
 //! The race HUD: everything in `RaceState` that follows the state rather than the pose.
-use super::{Game, color, frame::line, time};
-use crate::RaceRow;
-use mumina_client_core::racing::{View, order, surface};
-use mumina_protocol::racing::*;
-use slint::{ModelRc, SharedString, VecModel};
+//! While you spectate, the instruments show the car you follow and `result` shows yours.
+use super::{Game, color, dents, frame::line, pit::Pit, time};
+use crate::{RaceRow, RaceState};
+use mumina_client_core::racing::{Gap, Split, Timing, View, order, surface};
+use mumina_protocol::{SessionId, racing::*};
+use slint::ComponentHandle;
 
-fn ordinal(n: usize) -> String {
+pub(super) fn ordinal(n: usize) -> String {
     let suffix = match (n % 10, n % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",
@@ -16,25 +17,24 @@ fn ordinal(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
-/// The keycap for a pit button.
-fn letter(key: u8) -> &'static str {
-    match key {
-        GAS => "W",
-        LEFT => "A",
-        BRAKE => "S",
-        _ => "D",
-    }
+/// What the HUD needs to know besides the state itself.
+pub(super) struct Hud<'a> {
+    pub view: &'a View,
+    pub me: SessionId,
+    /// The car you follow after finishing.
+    pub watch: Option<SessionId>,
+    pub timing: &'a Timing,
+    pub split: Option<Split>,
 }
 
 impl Game {
     pub(super) fn present(&self, view: &View) {
         let s = self.state();
         let st = &view.state;
-        let t = &view.track;
         let id = self.driver.borrow().id;
-        let Some(me) = st.cars.iter().find(|c| c.id == id) else {
+        if !st.cars.iter().any(|c| c.id == id) {
             return;
-        };
+        }
         let lobby = st.phase == Phase::Lobby;
         let active = matches!(st.phase, Phase::Countdown(_) | Phase::Racing);
         let results = st.phase == Phase::Results;
@@ -56,166 +56,337 @@ impl Game {
                 }
             }
         }
-        let is_host = st.cars[0].id == id;
-        s.set_host(is_host);
-        s.set_lobby(lobby);
-        s.set_lobby_laps(t.laps as i32);
-        s.set_self_ready(me.ready);
-        if lobby && st.cars.len() > 1 {
-            let ready_count = st
-                .cars
-                .iter()
-                .enumerate()
-                .filter(|(i, c)| *i == 0 || c.ready)
-                .count();
-            s.set_ready_summary(format!("{ready_count}/{} ready", st.cars.len()).into());
-        } else {
-            s.set_ready_summary(Default::default());
-        }
-        s.set_racing(active);
-        s.set_results(results);
-
-        let cars = if lobby {
-            st.cars.iter().collect()
-        } else {
-            order(view)
+        let watch = self.watch(view, id);
+        let driver = self.driver.borrow();
+        let hud = Hud {
+            view,
+            me: id,
+            watch,
+            timing: driver.timing(),
+            split: driver.split(),
         };
-        let place = cars.iter().position(|c| c.id == id).unwrap_or_default() + 1;
-        s.set_position(format!("{place}/{}", cars.len()).into());
-        s.set_lap(format!("{}/{}", (me.laps + 1).min(t.laps), t.laps).into());
-        s.set_clock(time(me.finished.unwrap_or(st.ticks)).into());
-        s.set_best(
-            me.best_lap
-                .map(time)
-                .unwrap_or_else(|| "–:––.––".into())
-                .into(),
-        );
-        let gates = t.gates.len();
-        let ahead = (me.gates as usize) < gates && me.finished.is_none();
-        s.set_next(if ahead { me.gates as i32 } else { -1 });
-        s.set_target_line(if ahead && active {
-            line(t, t.gates[me.gates as usize]).into()
-        } else {
-            Default::default()
-        });
-        let next = if me.finished.is_some() {
-            format!("Finished {}", ordinal(place))
-        } else if ahead {
-            format!("Checkpoint {} of {gates}", me.gates + 1)
-        } else if me.laps + 1 >= t.laps {
-            "Final lap · cross the finish line".into()
-        } else {
-            "Cross the start line".into()
-        };
-        s.set_next_label(next.into());
-        let mut ground = if me.airborne {
-            "Airborne".into()
-        } else if me.on_bridge {
-            "Bridge deck".into()
-        } else {
-            format!("{:?}", surface(t, me.x, me.y))
-        };
-        if me.skidding && !me.airborne {
-            ground += "  ·  DRIFT";
-        }
-        if me.stained > 0 {
-            ground += "  ·  red tires";
-        }
-        // A light tank is fast, so only warn when it is about to run dry.
-        if me.fuel <= 0. {
-            ground += "  ·  out of fuel, crawl to a pit crew";
-        } else if me.fuel < 6. {
-            ground += "  ·  nearly out of fuel";
-        }
-        if me.tires < 30. {
-            ground += "  ·  worn tires";
-        }
-        s.set_surface(ground.into());
-        s.set_speed(me.speed * 3.6);
-        s.set_fuel(me.fuel);
-        s.set_tires(me.tires);
-        s.set_draft(me.draft);
-        s.set_dirty_air(me.dirty_air);
-        self.show_pit(me);
-        let seconds = |ticks: u16| f32::from(ticks) / HZ as f32;
-        let banner = match st.phase {
-            Phase::Countdown(n) => format!("{}", u32::from(n).div_ceil(HZ)),
-            Phase::Racing if me.finished.is_some() => String::new(),
-            Phase::Racing if me.sinking > 0 => format!("Recovering  {:.1} s", seconds(me.sinking)),
-            // The pit card has the middle of the screen.
-            Phase::Racing if me.pit.is_some() => String::new(),
-            // A knock-down sets the full stain; rolling over a fallen fan only half.
-            Phase::Racing if me.stained + 40 > STAIN_TICKS => "Spectator down!".into(),
-            Phase::Racing if st.ticks < HZ => "GO!".into(),
-            _ => String::new(),
-        };
-        s.set_banner(banner.into());
-        let split = self.driver.borrow().split();
-        s.set_split_ahead(split.is_some_and(|p| p.delta <= 0));
-        s.set_split(
-            split
-                .map(|p| {
-                    let at = if p.gate == 0 {
-                        "Lap".to_string()
-                    } else {
-                        format!("Checkpoint {}", p.gate)
-                    };
-                    format!("{at}  {}", delta(p.delta))
-                })
-                .unwrap_or_default()
-                .into(),
-        );
-
-        let ids: Vec<_> = cars.iter().map(|c| c.id).collect();
-        *self.row_ids.borrow_mut() = ids;
-        let rows = cars
-            .iter()
-            .enumerate()
-            .map(|(i, c)| RaceRow {
-                position: i as i32 + 1,
-                name: c.name.clone().into(),
-                result: if lobby {
-                    if i == 0 {
-                        "Host".into()
-                    } else if c.ready {
-                        "Ready".into()
-                    } else {
-                        format!("{:?}", c.paint.model).into()
-                    }
-                } else if let Some(finish) = c.finished {
-                    time(finish).into()
-                } else if c.service > 0 {
-                    "PIT".into()
-                } else {
-                    format!("Lap {}", (c.laps + 1).min(t.laps)).into()
-                },
-                detail: c.best_lap.map(time).unwrap_or_else(|| "–".into()).into(),
-                color: color(c.paint.rgb),
-                mine: c.id == id,
-                ready: c.ready,
-                can_kick: lobby && is_host && c.id != id,
-            })
-            .collect();
-        crate::ui_util::sync_model(&self.rows, rows);
+        *self.row_ids.borrow_mut() = show(&s, &hud, &mut self.pit.borrow_mut(), &self.rows);
     }
 
-    /// The buttons that finish your pit stop.
-    fn show_pit(&self, me: &Car) {
+    /// Whom to follow, and the switch between driving and spectating.
+    fn watch(&self, view: &View, id: SessionId) -> Option<SessionId> {
+        let mut spectator = self.spectator.get();
+        let watch = spectator.update(id, view.state.phase, &order(view));
+        self.spectator.set(spectator);
         let s = self.state();
-        let Some(stop) = me.pit else {
-            self.pit.set(None);
-            s.set_pit(false);
-            return;
-        };
-        if self.pit.replace(Some(stop.keys)) != Some(stop.keys) {
-            s.set_pit_keys(ModelRc::new(VecModel::from_iter(
-                stop.keys.iter().map(|&k| SharedString::from(letter(k))),
-            )));
+        if watch.is_some() != s.get_spectating() {
+            // Let go of every button before the keys start to mean something else.
+            self.release();
+            if watch.is_some() {
+                self.chased.set(s.get_chase());
+                s.set_chase(true);
+            } else {
+                s.set_chase(self.chased.get());
+            }
         }
-        s.set_pit_done(stop.done.into());
-        s.set_pit_fumble(stop.fumble > 0);
-        s.set_pit_time(format!("{:.1} s", f32::from(me.service) / HZ as f32).into());
-        s.set_pit(true);
+        watch
+    }
+
+    /// Switch to the car `by` places further down.
+    pub(super) fn spectate(&self, by: i32) {
+        self.look(|spectator, id, ranked| spectator.step(id, ranked, by));
+    }
+
+    /// Follow the driver on this line of the standings.
+    pub(super) fn follow(&self, row: i32) {
+        let target = usize::try_from(row)
+            .ok()
+            .and_then(|i| self.row_ids.borrow().get(i).copied());
+        if let Some(target) = target {
+            self.look(|spectator, id, ranked| {
+                spectator.follow(id, ranked, target);
+            });
+        }
+    }
+
+    fn look(
+        &self,
+        change: impl FnOnce(&mut mumina_client_core::racing::Spectator, SessionId, &[&Car]),
+    ) {
+        let view = self.view.borrow().clone();
+        if let Some(view) = view {
+            let mut spectator = self.spectator.get();
+            change(&mut spectator, self.driver.borrow().id, &order(&view));
+            self.spectator.set(spectator);
+            self.present(&view);
+            self.window.window().request_redraw();
+        }
+    }
+}
+
+/// Fill the HUD. Returns the drivers in the order of the standings.
+pub(super) fn show(
+    s: &RaceState<'_>,
+    hud: &Hud<'_>,
+    pit: &mut Pit,
+    rows: &slint::VecModel<RaceRow>,
+) -> Vec<SessionId> {
+    let (st, t) = (&hud.view.state, &hud.view.track);
+    let lobby = st.phase == Phase::Lobby;
+    let active = matches!(st.phase, Phase::Countdown(_) | Phase::Racing);
+    let cars: Vec<&Car> = if lobby {
+        st.cars.iter().collect()
+    } else {
+        order(hud.view)
+    };
+    let find = |id| cars.iter().position(|c| c.id == id);
+    let Some(mine) = find(hud.me) else {
+        return vec![];
+    };
+    let place = hud.watch.and_then(find).unwrap_or(mine);
+    let (me, car) = (cars[mine], cars[place]);
+
+    let is_host = st.cars[0].id == hud.me;
+    s.set_host(is_host);
+    s.set_lobby(lobby);
+    s.set_lobby_laps(t.laps.into());
+    s.set_self_ready(me.ready);
+    s.set_ready_summary(if lobby && st.cars.len() > 1 {
+        let ready = st.cars.iter().skip(1).filter(|c| c.ready).count() + 1;
+        format!("{ready}/{} ready", st.cars.len()).into()
+    } else {
+        Default::default()
+    });
+    s.set_racing(active);
+    s.set_results(st.phase == Phase::Results);
+
+    s.set_spectating(hud.watch.is_some());
+    if hud.watch.is_some() {
+        s.set_watched(car.name.clone().into());
+        s.set_watched_color(color(car.paint.rgb));
+        let own = me.finished.map(time).unwrap_or_default();
+        s.set_result(format!("You finished {}, {own}", ordinal(mine + 1)).into());
+        s.set_watched_note(
+            match car.pit {
+                Some(p) if p.repair > 0 && usize::from(p.done) >= PIT_KEYS => {
+                    "In the pits, repairs"
+                }
+                Some(_) => "In the pits",
+                None if car.sinking > 0 => "In the water",
+                None => "",
+            }
+            .into(),
+        );
+    }
+
+    s.set_place(place as i32 + 1);
+    s.set_field(cars.len() as i32);
+    s.set_lap((car.laps + 1).min(t.laps).into());
+    s.set_lap_count(t.laps.into());
+    lap_times(s, car, hud);
+    instruments(s, car, t);
+    if active {
+        let (warning, urgent) = warning(car);
+        s.set_warning(warning.into());
+        s.set_warning_urgent(urgent);
+    }
+    pit.show(s, car.pit.filter(|_| hud.watch.is_none()), car.service);
+    s.set_banner(banner(st, me).into());
+
+    let gates = t.gates.len();
+    let ahead = usize::from(car.gates) < gates && car.finished.is_none();
+    s.set_next(if ahead { car.gates.into() } else { -1 });
+    s.set_target_line(if ahead && active {
+        line(t, t.gates[usize::from(car.gates)]).into()
+    } else {
+        Default::default()
+    });
+    s.set_next_label(
+        if car.finished.is_some() {
+            format!("Finished {}", ordinal(place + 1))
+        } else if ahead {
+            format!("Checkpoint {} of {gates}", car.gates + 1)
+        } else if car.laps + 1 >= t.laps {
+            "Last lap, to the finish line".into()
+        } else {
+            "To the start line".into()
+        }
+        .into(),
+    );
+
+    let split = hud.split.filter(|_| hud.watch.is_none());
+    s.set_split_ahead(split.is_some_and(|p| p.delta <= 0));
+    s.set_split(
+        split
+            .map(|p| {
+                let at = if p.gate == 0 {
+                    "Lap".to_string()
+                } else {
+                    format!("Checkpoint {}", p.gate)
+                };
+                format!("{at}  {}", delta(p.delta))
+            })
+            .unwrap_or_default()
+            .into(),
+    );
+
+    let gaps = hud.timing.gaps(&cars);
+    let lines = cars
+        .iter()
+        .zip(gaps)
+        .enumerate()
+        .map(|(i, (c, gap))| RaceRow {
+            position: i as i32 + 1,
+            name: c.name.clone().into(),
+            result: if lobby {
+                if i == 0 {
+                    "Host".into()
+                } else if c.ready {
+                    "Ready".into()
+                } else {
+                    format!("{:?}", c.paint.model).into()
+                }
+            } else if let Some(finish) = c.finished {
+                time(finish).into()
+            } else if c.service > 0 {
+                "PIT".into()
+            } else {
+                gap_text(gap, c, t.laps).into()
+            },
+            detail: c.best_lap.map(time).unwrap_or_else(|| "–".into()).into(),
+            color: color(c.paint.rgb),
+            mine: c.id == hud.me,
+            ready: c.ready,
+            can_kick: lobby && is_host && c.id != hud.me,
+            watched: Some(c.id) == hud.watch,
+            can_follow: hud.watch.is_some() && c.id != hud.me && c.finished.is_none(),
+            hurt: dents::stage(c.damage.worst()).into(),
+        })
+        .collect();
+    crate::ui_util::sync_model(rows, lines);
+    cars.iter().map(|c| c.id).collect()
+}
+
+fn lap_times(s: &RaceState<'_>, car: &Car, hud: &Hud<'_>) {
+    const NONE: &str = "–:––.––";
+    let clock = |ticks: Option<u32>| ticks.map_or_else(|| NONE.into(), time);
+    let last = hud.timing.last_lap(car);
+    s.set_clock(time(car.finished.unwrap_or(hud.view.state.ticks)).into());
+    s.set_lap_clock(
+        if car.finished.is_some() {
+            clock(last)
+        } else {
+            time(hud.timing.current_lap(car))
+        }
+        .into(),
+    );
+    s.set_last_lap(clock(last).into());
+    s.set_best(clock(car.best_lap).into());
+    // The board can be a tick off the server's own lap time.
+    let off = last
+        .zip(car.best_lap)
+        .map(|(last, best)| i64::from(last) - i64::from(best));
+    s.set_last_is_best(off.is_some_and(|d| d.abs() <= 1));
+    s.set_last_delta(match off {
+        Some(d) if d.abs() > 1 => delta(d).into(),
+        _ => Default::default(),
+    });
+}
+
+fn instruments(s: &RaceState<'_>, car: &Car, t: &Track) {
+    let under = surface(t, car.x, car.y);
+    let mut ground = if car.airborne {
+        "Airborne".into()
+    } else if car.on_bridge {
+        "Bridge deck".into()
+    } else {
+        format!("{under:?}")
+    };
+    if car.skidding && !car.airborne {
+        ground += "  ·  DRIFT";
+    } else if car.stained > 0 {
+        ground += "  ·  red tires";
+    }
+    s.set_surface(ground.into());
+    let grip = if car.airborne { 0 } else { car.line_grip };
+    s.set_ground_grip(grip.into());
+    s.set_ground_note(grip_text(grip, under).into());
+    s.set_speed(car.speed * 3.6);
+    s.set_fuel(car.fuel);
+    s.set_tires(car.tires);
+    s.set_draft(car.draft);
+    s.set_dirty_air(car.dirty_air);
+    s.set_damage_front(car.damage.front.into());
+    s.set_damage_rear(car.damage.rear.into());
+    s.set_damage_left(car.damage.left.into());
+    s.set_damage_right(car.damage.right.into());
+}
+
+/// How worn-in ground feels, for `Car.line_grip`.
+fn grip_text(percent: i8, ground: Surface) -> String {
+    use Surface::*;
+    let paved = matches!(ground, Asphalt | Concrete | Oil);
+    let what = match (percent.signum(), paved) {
+        (0, _) => return "Normal grip".into(),
+        (1, true) => "rubbered in",
+        (1, false) => "packed down",
+        (_, true) => "off the line",
+        _ => "churned up",
+    };
+    let sign = if percent > 0 { '+' } else { '−' };
+    format!("{sign}{}%  {what}", percent.unsigned_abs())
+}
+
+/// The most pressing reason to stop, and whether it can't wait.
+fn warning(car: &Car) -> (String, bool) {
+    if car.finished.is_some() || car.service > 0 {
+        return Default::default();
+    }
+    let d = car.damage;
+    let worst = d.worst();
+    let side = if worst == d.front {
+        "Front"
+    } else if worst == d.rear {
+        "Rear"
+    } else if worst == d.left {
+        "Left side"
+    } else {
+        "Right side"
+    };
+    // A light tank is fast, so only warn when it is about to run dry.
+    if car.fuel <= 0. {
+        ("Out of fuel, crawl to a pit crew".into(), true)
+    } else if dents::stage(worst) == 3 {
+        (format!("{side} wrecked, pit for repairs"), true)
+    } else if car.fuel < 6. {
+        ("Nearly out of fuel, pit now".into(), true)
+    } else if car.tires < 30. {
+        ("Worn tires, pit soon".into(), car.tires < 12.)
+    } else if dents::stage(worst) == 2 {
+        (format!("{side} damaged"), false)
+    } else {
+        Default::default()
+    }
+}
+
+fn banner(st: &Standings, me: &Car) -> String {
+    let seconds = |ticks: u16| f32::from(ticks) / HZ as f32;
+    match st.phase {
+        Phase::Countdown(n) => format!("{}", u32::from(n).div_ceil(HZ)),
+        Phase::Racing if me.finished.is_some() => String::new(),
+        Phase::Racing if me.sinking > 0 => format!("Recovering  {:.1} s", seconds(me.sinking)),
+        // The pit card has the middle of the screen.
+        Phase::Racing if me.pit.is_some() => String::new(),
+        // A knock-down sets the full stain; rolling over a fallen fan only half.
+        Phase::Racing if me.stained + 40 > STAIN_TICKS => "Spectator down!".into(),
+        Phase::Racing if st.ticks < HZ => "GO!".into(),
+        _ => String::new(),
+    }
+}
+
+fn gap_text(gap: Gap, car: &Car, laps: u8) -> String {
+    match gap {
+        Gap::Leader => format!("Lap {}", (car.laps + 1).min(laps)),
+        Gap::Laps(1) => "+1 lap".into(),
+        Gap::Laps(n) => format!("+{n} laps"),
+        Gap::Ticks(n) if n >= 60 * HZ => format!("+{}", time(n)),
+        Gap::Ticks(n) => format!("+{:.2}", f64::from(n) / f64::from(HZ)),
+        Gap::Unknown => "–".into(),
     }
 }
 
