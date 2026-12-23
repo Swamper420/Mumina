@@ -192,5 +192,5 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.
   - Android `arm64-v8a` APK (`apps/android`, built via `apps/android/build-apk.sh`, no Gradle).
-- **CI & dependency automation:** Release & verification workflow in `.github/workflows/release.yml`, daily RustSec audit in `.github/workflows/audit.yml`, Dependabot with cooldowns in `.github/dependabot.yml`, and pre-release pinned-binary checker in `scripts/check_pinned_deps.py`.
+- **CI & dependency automation:** Release & verification workflow in `.github/workflows/release.yml` (pushes to `main` run lint and tests only; packages are built for tags, and twice a week to keep the caches warm), daily RustSec audit in `.github/workflows/audit.yml`, Dependabot with cooldowns in `.github/dependabot.yml`, and pre-release pinned-binary checker in `scripts/check_pinned_deps.py`.
 - **History & design decisions:** See `docs/release-notes/` for per-release changelogs and `docs/adr/` for Architecture Decision Records.

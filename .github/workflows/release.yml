@@ -6,10 +6,16 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  # Builds the packages on main without signing or uploading them: GitHub only lets a tag's run
+  # restore caches saved on its own ref or on main, and drops caches unused for 7 days, so this
+  # keeps release builds warm.
+  schedule:
+    - cron: "23 3 * * 1,4"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Per event, so a push to main and the scheduled run don't cancel each other.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -157,9 +163,8 @@ jobs:
 
   package-server-linux:
     name: Package Linux Server (${{ matrix.arch }})
-    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
-    # restore caches saved on its own ref or on main, so this keeps release builds warm.
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Not on pushes to main: the tag builds the same commit. See `schedule` above.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -215,9 +220,8 @@ jobs:
 
   package-bot-linux:
     name: Package Linux Bot (${{ matrix.arch }})
-    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
-    # restore caches saved on its own ref or on main, so this keeps release builds warm.
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Not on pushes to main: the tag builds the same commit. See `schedule` above.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -294,9 +298,8 @@ jobs:
 
   package-desktop:
     name: Package Desktop (${{ matrix.os }})
-    # Also built on pushes to main, without signing or uploading: GitHub only lets a tag's run
-    # restore caches saved on its own ref or on main, so this keeps release builds warm.
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Not on pushes to main: the tag builds the same commit. See `schedule` above.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -477,6 +480,8 @@ jobs:
 
   package-android:
     name: Package Android APK
+    # Pull requests too: this is the only job that compiles the Android code.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
