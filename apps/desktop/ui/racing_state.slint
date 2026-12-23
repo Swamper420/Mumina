@@ -155,6 +155,16 @@ export global RaceState {
     in-out property <int> surface-index: 1;
     in-out property <int> prop;
     in-out property <float> size: 9;
+    /// Raise, lower and smooth work on the wide smooth hills instead of one-metre steps.
+    in-out property <bool> hills: true;
+    in-out property <float> hill-size: 60;
+    /// Metres one stroke raises or lowers a hill.
+    in-out property <float> hill-height: 6;
+    out property <float> size-max: self.world-w > 1000 ? 120 : 48;
+    /// Close enough for single metres on any circuit.
+    out property <float> zoom-max: max(16, self.world-w / 40);
+    /// How far off a click may be, in metres. The stage keeps it at a few pixels.
+    in-out property <float> reach: 3;
     in-out property <int> turns;
     in-out property <int> direction;
     in-out property <int> laps: 3;
@@ -202,7 +212,8 @@ export global RaceState {
     callback load(int);
     callback undo();
     callback redo();
-    callback clear();
+    /// Start a blank circuit: 0 small, 1 large, 2 huge.
+    callback clear(int);
     callback select-tool();
     callback draw(float, float, bool);
     callback release(float, float);
@@ -212,6 +223,22 @@ export global RaceState {
         if self.tool == 5 { self.turns = Math.mod(self.turns + 24 + delta, 24); }
         if self.tool == 7 { self.direction = Math.mod(self.direction + 24 + delta, 24); }
         self.select-tool();
+    }
+    pure public function shapes-hills() -> bool { self.hills && self.tool >= 2 && self.tool <= 4 }
+    /// Metres the current brush reaches.
+    pure public function radius() -> float { self.shapes-hills() ? self.hill-size : self.size }
+    public function resize(direction: int) {
+        if self.shapes-hills() {
+            self.hill-size = clamp(self.hill-size + direction * 10, 30, 300);
+        } else {
+            self.size = clamp(self.size + direction * (self.size + direction > 20 ? 4 : 1), 1, self.size-max);
+        }
+    }
+    public function zoom-by(factor: float) { self.zoom = clamp(self.zoom * factor, 1, self.zoom-max); }
+    /// Move the editor's view by a share of what it shows.
+    public function pan(x: float, y: float) {
+        self.cx = clamp(self.cx + x / self.zoom, 0, 1);
+        self.cy = clamp(self.cy + y / self.zoom, 0, 1);
     }
     public function fit() { self.zoom = 1; self.cx = 0.5; self.cy = 0.5; }
 }

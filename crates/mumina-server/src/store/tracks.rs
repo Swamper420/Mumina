@@ -123,7 +123,20 @@ mod tests {
             tokio::task::spawn_blocking(move || ServerStore::open(&path, 1024, 1024).unwrap())
         };
         let db = open().await.unwrap();
-        let t = mumina_racing::coast_run();
+        // A huge circuit: more cells than a frame holds, so it is stored packed.
+        let layout = Layout::Huge;
+        let (columns, rows) = layout.hill_grid();
+        let mut t = Track {
+            layout,
+            terrain: (0..layout.cells()).map(|i| (i / 700 % 10) as u8).collect(),
+            hills: vec![90; columns * rows],
+            ..mumina_racing::coast_run()
+        };
+        let start = usize::from(t.start.y) / 2;
+        for y in start - 20..start + 20 {
+            t.terrain[y * layout.columns()..][..layout.columns()].fill(0);
+        }
+        mumina_racing::validate(&t).unwrap();
         let save = || TrackRequest::Save(t.clone());
         assert!(matches!(
             db.tracks(save(), [1; 32]).await.unwrap(),

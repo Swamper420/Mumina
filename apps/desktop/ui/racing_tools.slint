@@ -61,16 +61,16 @@ export component RaceEditToolbar inherits Rectangle {
         }
         Rectangle { width: 1px; background: Theme.inner-highlight; }
         AeroButton {
-            text: "−"; compact: true; enabled: RaceState.zoom > 1; tip: "Zoom out (wheel)";
-            clicked => { RaceState.zoom = max(1, RaceState.zoom / 1.5); root.focus-keys(); }
+            text: "−"; compact: true; enabled: RaceState.zoom > 1; tip: "Zoom out (− or wheel)";
+            clicked => { RaceState.zoom-by(1 / 1.5); root.focus-keys(); }
         }
         AeroButton {
-            text: round(RaceState.zoom * 100) + "%"; compact: true; width: 54px; tip: "Fit the circuit (0)";
+            text: round(RaceState.zoom * 100) + "%"; compact: true; width: 58px; tip: "Fit the circuit (0)";
             clicked => { RaceState.fit(); root.focus-keys(); }
         }
         AeroButton {
-            text: "+"; compact: true; enabled: RaceState.zoom < 16; tip: "Zoom in (wheel)";
-            clicked => { RaceState.zoom = min(16, RaceState.zoom * 1.5); root.focus-keys(); }
+            text: "+"; compact: true; enabled: RaceState.zoom < RaceState.zoom-max; tip: "Zoom in (+ or wheel)";
+            clicked => { RaceState.zoom-by(1.5); root.focus-keys(); }
         }
         Rectangle { width: 8px; }
         Label { text: RaceState.cursor; color: Theme.text-secondary; font-family: Theme.font-mono; vertical-alignment: center; }
@@ -107,7 +107,7 @@ export component RaceTools inherits Rectangle {
                 spacing: 3px;
                 for name[i] in ["Brush", "Fill", "Raise", "Lower", "Smooth"]: Tile {
                     label: name; selected: RaceState.tool == i;
-                    tip: ["Paint the chosen surface (B)", "Flood an area with the surface (F)", "Raise hills (H)", "Lower ground (L)", "Even out bumps (K)"][i];
+                    tip: ["Paint the chosen surface (B)", "Flood an area with the surface (F)", "Raise hills or bumps (H)", "Lower hills or ground (L)", "Even out slopes (K)"][i];
                     choose => { root.pick(i); }
                 }
             }
@@ -168,11 +168,36 @@ export component RaceTools inherits Rectangle {
                 border-radius: Theme.radius-md;
                 options := VerticalLayout {
                     padding: 8px; spacing: 6px;
-                    if (RaceState.tool <= 4 && RaceState.tool != 1) || RaceState.tool == 9: HorizontalLayout {
+                    if RaceState.tool >= 2 && RaceState.tool <= 4: HorizontalLayout {
+                        spacing: 3px;
+                        Tile {
+                            label: "Smooth hills"; selected: RaceState.hills;
+                            tip: "Wide, rolling hills up to 63 m high";
+                            choose => { RaceState.hills = true; root.pick(RaceState.tool); }
+                        }
+                        Tile {
+                            label: "Small bumps"; selected: !RaceState.hills;
+                            tip: "One-metre steps up to 15 m, for jumps and banks";
+                            choose => { RaceState.hills = false; root.pick(RaceState.tool); }
+                        }
+                    }
+                    if RaceState.shapes-hills(): HorizontalLayout {
                         height: 24px; spacing: 6px;
-                        Label { text: "Radius"; vertical-alignment: center; }
-                        AeroSlider { minimum: 1; maximum: 48; step: 1; value <=> RaceState.size; horizontal-stretch: 1; }
-                        Label { text: round(RaceState.size) + " m"; width: 36px; vertical-alignment: center; }
+                        Label { text: "Radius"; width: 42px; vertical-alignment: center; }
+                        AeroSlider { minimum: 30; maximum: 300; step: 5; value <=> RaceState.hill-size; horizontal-stretch: 1; }
+                        Label { text: round(RaceState.hill-size) + " m"; width: 40px; vertical-alignment: center; }
+                    }
+                    if RaceState.shapes-hills() && RaceState.tool != 4: HorizontalLayout {
+                        height: 24px; spacing: 6px;
+                        Label { text: "Height"; width: 42px; vertical-alignment: center; }
+                        AeroSlider { minimum: 1; maximum: 40; step: 1; value <=> RaceState.hill-height; horizontal-stretch: 1; }
+                        Label { text: round(RaceState.hill-height) + " m"; width: 40px; vertical-alignment: center; }
+                    }
+                    if ((RaceState.tool <= 4 && RaceState.tool != 1) || RaceState.tool == 9) && !RaceState.shapes-hills(): HorizontalLayout {
+                        height: 24px; spacing: 6px;
+                        Label { text: "Radius"; width: 42px; vertical-alignment: center; }
+                        AeroSlider { minimum: 1; maximum: RaceState.size-max; step: 1; value <=> RaceState.size; horizontal-stretch: 1; }
+                        Label { text: round(RaceState.size) + " m"; width: 40px; vertical-alignment: center; }
                     }
                     if (RaceState.tool == 5 && RaceState.prop != 6) || RaceState.tool == 7: HorizontalLayout {
                         spacing: 5px;
@@ -186,8 +211,10 @@ export component RaceTools inherits Rectangle {
                     }
                     Label {
                         wrap: word-wrap; color: Theme.text-secondary;
-                        text: RaceState.tool == 0 ? "Drag to paint. [ and ] change the radius. Shift-drag or middle-drag pans."
+                        text: RaceState.tool == 0 ? "Drag to paint. [ and ] change the radius. Shift-drag, middle-drag or the arrow keys pan."
                             : RaceState.tool == 1 ? "Click an area to flood it with the chosen surface."
+                            : RaceState.shapes-hills() && RaceState.tool == 4 ? "Drag over hills to round them off. Roads, trees and stands follow the land."
+                            : RaceState.shapes-hills() ? "Click or drag. Each stroke moves the land by this height once. Go over it again for more."
                             : RaceState.tool <= 4 ? "Drag over the ground. Each stroke is one undo step."
                             : RaceState.tool == 5 && RaceState.prop == 6 ? "Drag along the roadside to line it with fans. Cars that hit them slow down and leave red tire marks."
                             : RaceState.tool == 5 ? "Click to place. R or right-click rotates, Shift turns back."
@@ -207,17 +234,36 @@ export component RaceTools inherits Rectangle {
                 Label { text: p; color: Theme.text-warn; wrap: word-wrap; horizontal-stretch: 1; }
             }
 
-            SectionHeader { title: "FILE"; }
-            HorizontalLayout {
+            SectionHeader { title: files.sizing ? "BLANK CIRCUIT" : "FILE"; }
+            files := HorizontalLayout {
                 spacing: 6px;
-                AeroComboBox {
+                property <bool> sizing;
+                if !self.sizing: AeroComboBox {
                     model: RaceState.tracks; current-index <=> RaceState.track-index; horizontal-stretch: 1;
                     enabled: !RaceState.busy; tip: "Open a circuit";
                     selected(i) => { RaceState.load(i); root.focus-keys(); }
                 }
-                AeroButton {
-                    text: "New"; tip: "Start a blank 300 × 152 m circuit. Undo brings this one back.";
-                    clicked => { RaceState.clear(); RaceState.fit(); root.focus-keys(); }
+                if !self.sizing: AeroButton {
+                    text: "New…"; tip: "Start a blank circuit. Undo brings this one back.";
+                    clicked => { parent.sizing = true; }
+                }
+                if self.sizing: VerticalLayout {
+                    spacing: 3px;
+                    for size[i] in [
+                        { name: "Small", area: "300 × 152 m" },
+                        { name: "Large", area: "1500 × 800 m" },
+                        { name: "Huge", area: "3000 × 1600 m" },
+                    ]: Tile {
+                        label: size.name + "   " + size.area;
+                        tip: ["A tight circuit with one-metre detail", "Room for a full Grand Prix circuit", "For long road courses. Needs version 8.5 to load."][i];
+                        choose => {
+                            files.sizing = false;
+                            RaceState.clear(i);
+                            RaceState.fit();
+                            root.focus-keys();
+                        }
+                    }
+                    AeroButton { text: "Cancel"; clicked => { files.sizing = false; } }
                 }
             }
             HorizontalLayout {

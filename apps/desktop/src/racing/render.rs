@@ -2,21 +2,23 @@
 //! so edits and fallen fans repaint only the area they touch. The whole course is the
 //! same call with the full rectangle.
 use super::art::{Canvas, NATIVE, grain, pixel, shade, tile};
+use super::relief::{HILL_RISE, Relief, hill_lift, hill_shade};
 use mumina_client_core::racing::{
-    Area, HALF_SPAN, HALF_WIDTH, bridge_axes, cell, elevation, grid, surface,
+    Area, HALF_SPAN, HALF_WIDTH, bridge_axes, cell, elevation, grid, hill, surface,
 };
 use mumina_protocol::racing::*;
 
 /// Rows of headroom above the circuit so raised scenery at the top edge stays visible.
 pub const PAD: f32 = 8.;
-/// Projected height per metre of elevation.
+/// Projected height per metre that something stands above the hills: terrain steps, bridge
+/// decks and cars in the air. The hills themselves use the smaller `relief::hill_lift`.
 pub const LIFT: f32 = 0.48;
 pub const SWATCH: [u32; 10] = [
     0x76a549, 0x535960, 0xb17950, 0xe7c27f, 0x938e82, 0xe3edf3, 0xa7a8a2, 0x674430, 0x252134,
     0x2995ae,
 ];
 
-/// Course pixels per metre. Grand circuits are large enough at two.
+/// Course pixels per metre. Large circuits have two-metre ground, so two are enough.
 pub fn scale(layout: Layout) -> usize {
     if layout.is_large() {
         2
@@ -31,23 +33,28 @@ pub fn size(layout: Layout) -> (usize, usize) {
     (layout.width() * s, (layout.height() + PAD as usize) * s)
 }
 
+/// Board row of the ground at (x, y).
 pub fn project(t: &Track, x: f32, y: f32) -> f32 {
-    at_height(y, elevation(t, x, y))
+    at_height(t, x, y, elevation(t, x, y))
 }
 
-pub fn at_height(y: f32, z: f32) -> f32 {
-    y + PAD - z * LIFT
+/// Board row of something `z` metres up at (x, y), such as a car's `z`.
+pub fn at_height(t: &Track, x: f32, y: f32, z: f32) -> f32 {
+    let hill = hill(t, x, y);
+    y + PAD - hill * hill_lift(y) - (z - hill) * LIFT
 }
 
 /// The ground point under a board position, matching the foremost visible face on slopes.
 pub fn pick(t: &Track, x: f32, y: f32) -> Point {
     let x = x.clamp(0., (t.layout.width() - 1) as f32);
-    let mut row = 0;
-    for j in 0..t.layout.height() {
-        if project(t, x, j as f32) <= y {
-            row = j;
-        }
-    }
+    let last = t.layout.height() as i32 - 1;
+    // Ground is never drawn below its flat place, nor higher than this above it.
+    let near = ((y - PAD).floor() as i32).clamp(0, last);
+    let far = ((y - PAD + 15. * LIFT + HILL_RISE).ceil() as i32).clamp(near, last);
+    let row = (near..=far)
+        .rev()
+        .find(|j| project(t, x, *j as f32) <= y)
+        .unwrap_or(near);
     Point {
         x: x as u16,
         y: row as u16,
@@ -76,6 +83,9 @@ impl Rect {
     fn hits(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
         x0 < self.x1 && x1 > self.x0 && y0 < self.y1 && y1 > self.y0
     }
+    pub fn pixels(&self) -> usize {
+        ((self.x1 - self.x0).max(0) * (self.y1 - self.y0).max(0)) as usize
+    }
     pub fn is_empty(&self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
@@ -95,8 +105,9 @@ pub fn damage(layout: Layout, a: Area) -> Rect {
     let full = Rect::full(layout);
     Rect {
         x0: ((a.x0 * s).floor() as i32).max(0),
-        // Raised ground and tall scenery draw up to ~16 m above their base row.
-        y0: (((a.y0 + PAD - 16.) * s).floor() as i32).max(0),
+        // Terrain steps and tall scenery draw up to ~16 m above their base row, and all of it
+        // may stand on a hill, or have stood on one before the edit.
+        y0: (((a.y0 + PAD - 16. - HILL_RISE) * s).floor() as i32).max(0),
         x1: ((a.x1 * s).ceil() as i32).min(full.x1),
         y1: (((a.y1 + PAD + 1.) * s).ceil() as i32).min(full.y1),
     }
@@ -170,7 +181,8 @@ pub fn paint(t: &Track, downed: &[u16], area: Rect) -> Canvas {
             }
             Prop::Spectator => {
                 if visible(at, (3. * s) as i32 + 2) {
-                    let look = u32::from(o.turns) + i as u32;
+                    // By place, not by index: removing one object must not redress the rest.
+                    let look = u32::from(o.turns) + u32::from(o.at.x) * 5 + u32::from(o.at.y) * 3;
                     if downed.contains(&(i as u16)) {
                         let mut art = Canvas::new(31, 31);
                         art.splat(15, 15, look);
@@ -198,6 +210,7 @@ fn terrain(t: &Track, canvas: &mut Canvas, area: Rect) {
     let scale = scale(l);
     let s = scale as f32;
     let step = l.pitch();
+    let unit = step as f32;
     let size = scale * step;
     let height = (l.height() + PAD as usize) * scale;
     let (ox, oy) = canvas.origin;
@@ -205,20 +218,39 @@ fn terrain(t: &Track, canvas: &mut Canvas, area: Rect) {
     let buf = canvas.px.make_mut_slice();
     let i0 = (area.x0.max(0) as usize) / size;
     let i1 = ((area.x1 - 1).max(0) as usize / size).min(l.columns() - 1);
-    // A row projects between 0.8 and 9 m below its own y. Paint back to front so
-    // steep faces overlap exactly as they do in a full repaint.
-    let j0 = ((area.y0 as f32 / s - PAD - 2.) / step as f32)
-        .floor()
-        .max(0.) as usize;
-    let j1 = ((area.y1 as f32 / s / step as f32).ceil() as usize + 1).min(l.rows() - 1);
+    // A row projects between 0.8 and 9 m below its own y, less whatever its hill lifts it.
+    // Paint back to front so steep faces overlap exactly as they do in a full repaint.
+    let j0 = ((area.y0 as f32 / s - PAD - 2.) / unit).floor().max(0.) as usize;
+    let mut relief = Relief::new(t, i0, i1 + 2 - i0);
+    let j1 = (((area.y1 as f32 / s + relief.rise()) / unit).ceil() as usize + 1).min(l.rows() - 1);
+    // Hill heights at the cells' top and bottom corners.
+    let mut upper = Vec::new();
+    let mut lower = Vec::new();
+    relief.row(j0 as f32 * unit, &mut lower);
     for j in j0..=j1 {
+        let y = (j * step) as f32;
+        std::mem::swap(&mut upper, &mut lower);
+        relief.row(y + unit, &mut lower);
+        let (lift, below) = (hill_lift(y), hill_lift(y + unit));
         for i in i0..=i1 {
-            let (x, y) = ((i * step) as f32, (j * step) as f32);
+            let x = (i * step) as f32;
             let ground = surface(t, x, y);
             let h = |a, b| i32::from(cell(t, a, b) >> 4);
-            let slope = h(x - 3., y - 3.) - h(x + 3., y + 3.);
+            let z = upper[i - i0];
+            let projected = |b: f32, z: f32| ((b + PAD - z - (h(x, b) as f32) * LIFT) * s) as usize;
+            let top = if j == 0 { 0 } else { projected(y, z * lift) };
+            let bottom = if j + 1 == l.rows() {
+                height
+            } else {
+                projected(y + unit, lower[i - i0] * below)
+            };
+            let rows = (top as i32).max(area.y0)..(bottom as i32).min(area.y1);
+            if rows.is_empty() {
+                continue;
+            }
+            // Lit from the top left, like the hills and every shadow on the course.
+            let slope = h(x + 3., y + 3.) - h(x - 3., y - 3.);
             let mut color = SWATCH[ground as usize];
-            let unit = step as f32;
             let curb = ground == Surface::Asphalt
                 && [(unit, 0.), (-unit, 0.), (0., unit), (0., -unit)]
                     .iter()
@@ -246,14 +278,10 @@ fn terrain(t: &Track, canvas: &mut Canvas, area: Rect) {
                 _ => 0,
             };
             let light = (slope * 8).clamp(-44, 42) + h(x, y) * 2 + tone;
-            let projected = |b| ((b + PAD - (h(x, b) as f32) * LIFT) * s) as usize;
-            let top = if j == 0 { 0 } else { projected(y) };
-            let bottom = if j + 1 == l.rows() {
-                height
-            } else {
-                projected(y + unit)
-            };
-            let rows = (top as i32).max(area.y0)..(bottom as i32).min(area.y1);
+            if relief.rise() > 0. {
+                let near = [z, upper[i + 1 - i0], lower[i - i0]];
+                color = hill_shade(ground, near, unit, color);
+            }
             let cols = ((i * size) as i32).max(area.x0)..(((i + 1) * size) as i32).min(area.x1);
             let fine = if ground == Surface::Asphalt { 2 } else { 1 };
             for row in rows {
@@ -270,28 +298,44 @@ fn terrain(t: &Track, canvas: &mut Canvas, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::racing::relief::sample;
     use mumina_client_core::racing::{Draft, harbor_loop};
 
     #[test]
     fn default_circuit_and_blank_editor_are_1500_by_800_pixels() {
         let mut draft = Draft::new(harbor_loop());
         assert_eq!(size(draft.track.layout), (1500, 800));
-        draft.clear();
+        draft.clear(Layout::Standard);
         assert_eq!(size(draft.track.layout), (1500, 800));
     }
 
     #[test]
     fn a_region_repaints_exactly_like_the_full_course() {
-        let t = harbor_loop();
-        let full = paint(&t, &[], Rect::full(t.layout));
         // A window across the hill, the grandstands and some fans.
-        let area = Rect {
-            x0: 310,
-            y0: 40,
-            x1: 905,
-            y1: 690,
+        same_pixels(&harbor_loop(), (310, 40, 905, 690));
+    }
+
+    #[test]
+    fn hills_repaint_exactly_like_the_full_course() {
+        let steep = {
+            let mut t = sample(Layout::Standard);
+            // As steep as the grid allows, right up to the top edge.
+            for (i, h) in t.hills.iter_mut().enumerate() {
+                *h = if i / 2 % 2 == 0 { 255 } else { 0 };
+            }
+            t
         };
-        let part = paint(&t, &[], area);
+        for area in [(310, 0, 905, 90), (0, 400, 333, 800), (700, 201, 1500, 260)] {
+            same_pixels(&steep, area);
+            same_pixels(&sample(Layout::Grand), area);
+        }
+        same_pixels(&sample(Layout::Grand), (900, 700, 1900, 1100));
+    }
+
+    fn same_pixels(t: &Track, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
+        let full = paint(t, &[], Rect::full(t.layout));
+        let area = Rect { x0, y0, x1, y1 };
+        let part = paint(t, &[], area);
         let w = full.width() as usize;
         let pw = part.width() as usize;
         for y in area.y0..area.y1 {
@@ -301,6 +345,35 @@ mod tests {
                 assert_eq!(a, b, "pixel {x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn a_click_lands_on_the_ground_drawn_under_it() {
+        for t in [
+            sample(Layout::Standard),
+            sample(Layout::Grand),
+            harbor_loop(),
+        ] {
+            let (w, h) = (t.layout.width() as f32, t.layout.height() as f32);
+            for k in 0..400 {
+                let (x, y) = (k as f32 * 37.3 % w, k as f32 * 13.7 % (h + PAD));
+                let p = pick(&t, x, y);
+                let row = |j: usize| project(&t, x.min(w - 1.), j as f32);
+                // The search over every row that `pick` narrows down.
+                let all = (0..t.layout.height()).rfind(|j| row(*j) <= y).unwrap_or(0);
+                assert_eq!(p.y as usize, all, "{x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_car_on_the_ground_stands_on_its_road_and_a_jump_rises() {
+        let t = sample(Layout::Grand);
+        let (x, y) = (1125., 300.);
+        let z = elevation(&t, x, y);
+        assert!(hill(&t, x, y) > 20.);
+        assert_eq!(at_height(&t, x, y, z), project(&t, x, y));
+        assert!((project(&t, x, y) - at_height(&t, x, y, z + 2.) - 2. * LIFT).abs() < 0.001);
     }
 
     #[test]

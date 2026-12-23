@@ -2,6 +2,9 @@
 use crate::SessionId;
 use serde::{Deserialize, Serialize};
 
+mod track_wire;
+pub use track_wire::MAX_PACKED_TERRAIN;
+
 /// Classic circuits retain their original metre grid.
 pub const WIDTH: usize = 192;
 pub const HEIGHT: usize = 128;
@@ -137,15 +140,14 @@ pub const SURFACES: [Surface; 10] = [
     Surface::Water,
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Encoded by `track_wire`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Track {
     pub layout: Layout,
     pub name: String,
-    #[serde(with = "crate::cbor_bytes")]
     pub terrain: Vec<u8>,
     /// Large smooth relief under the terrain's one-metre steps: `Layout::hill_grid` points,
     /// row by row, in `HILL_STEP` units. Empty means flat.
-    #[serde(default, with = "crate::cbor_bytes")]
     pub hills: Vec<u8>,
     pub objects: Vec<Object>,
     pub gates: Vec<Gate>,
