@@ -1,6 +1,6 @@
 //! Contact with cars, scenery, the crowd, water and checkpoints.
 use super::*;
-mod impact;
+pub(super) mod impact;
 use std::f32::consts::PI;
 
 #[test]
@@ -83,7 +83,9 @@ fn running_over_a_fan_costs_speed_stains_tires_and_resets_in_the_lobby() {
     assert!(clean.state.downed.is_empty());
     assert_eq!(hit.state.downed, vec![hit.track.objects.len() as u16 - 1]);
     let (fast, slow) = (clean.state.cars[0].speed, hit.state.cars[0].speed);
-    assert!(slow < fast * 0.8, "{slow} vs {fast}");
+    // Felt, but no more than a dab on the brakes.
+    assert!(slow < fast * 0.98 && slow > fast * 0.86, "{slow} vs {fast}");
+    assert_eq!(hit.state.cars[0].damage, Damage::default());
     let c = &hit.state.cars[0];
     assert!(c.stained > 0 && c.stained < STAIN_TICKS);
     assert!(c.impact_tick > 0, "the knockdown registers as an impact");
@@ -98,7 +100,7 @@ fn running_over_a_fan_costs_speed_stains_tires_and_resets_in_the_lobby() {
     }
     assert_eq!(hit.state.downed.len(), 1);
     assert!(hit.state.cars[0].stained > STAIN_TICKS / 3);
-    assert!(hit.motion[0].vx.hypot(hit.motion[0].vy) > before * 0.7);
+    assert!(hit.motion[0].vx.hypot(hit.motion[0].vy) > before * 0.93);
     for _ in 0..STAIN_TICKS {
         hit.step();
     }

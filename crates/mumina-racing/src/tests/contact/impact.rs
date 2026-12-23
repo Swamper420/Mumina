@@ -4,15 +4,15 @@ use body::Body;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 /// Cars as (x, y, heading, vx, vy) on open asphalt with optional barriers.
-struct Lot {
-    track: Track,
+pub(crate) struct Lot {
+    pub track: Track,
     index: crowd::Index,
-    cars: Vec<Car>,
-    motion: Vec<Motion>,
+    pub cars: Vec<Car>,
+    pub motion: Vec<Motion>,
 }
 
 impl Lot {
-    fn new(barriers: &[(u16, u16)], cars: &[(f32, f32, f32, f32, f32)]) -> Self {
+    pub fn new(barriers: &[(u16, u16)], cars: &[(f32, f32, f32, f32, f32)]) -> Self {
         let (mut track, car, _) = straight(0.);
         track.objects = barriers
             .iter()
@@ -46,7 +46,7 @@ impl Lot {
     }
 
     /// Coast without tires, so only contact changes anything.
-    fn tick(&mut self) {
+    pub fn tick(&mut self) {
         for (c, m) in self.cars.iter_mut().zip(&self.motion) {
             c.x += m.vx / HZ as f32;
             c.y += m.vy / HZ as f32;

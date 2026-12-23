@@ -1,10 +1,16 @@
 //! Pit stops: park in a free crew's circle, then press ten random buttons to get away.
+//!
+//! `PitStop::repair` shows from the start how long the bodywork will take. The crew works on
+//! it once the tenth button is in, up to three seconds for a wreck and no time at all for a
+//! straight car, while `Car::damage` counts down. Then the car leaves with fuel, tires and
+//! body as new.
 use super::*;
 
 /// Slow enough to stop in the circle.
 const ENTRY_SPEED: f32 = 8.;
-/// A wrong button holds the crew up this long, so mashing every key doesn't pay.
-const FUMBLE: u8 = (HZ * 2 / 5) as u8;
+/// A wrong button holds the crew up this long, so mashing every key doesn't pay. Progress is
+/// kept.
+const FUMBLE: u8 = (HZ * 3 / 2) as u8;
 
 /// Hold a car being serviced, or start a stop. Returns whether the car is parked this tick.
 pub(super) fn service(
@@ -16,9 +22,13 @@ pub(super) fn service(
 ) -> bool {
     if let Some(stop) = &mut c.pit {
         stop.fumble = stop.fumble.saturating_sub(1);
-        if usize::from(stop.done) < PIT_KEYS {
-            c.service = c.service.saturating_add(1);
-        } else {
+        c.service = c.service.saturating_add(1);
+        let ready = usize::from(stop.done) >= PIT_KEYS;
+        if ready && stop.repair > 0 {
+            stop.repair -= 1;
+            c.damage = damage::mended(m.came_in, stop.repair);
+        }
+        if ready && stop.repair == 0 {
             c.fuel = 100.;
             c.tires = 100.;
             c.service = 0;
@@ -49,6 +59,7 @@ pub(super) fn service(
         serviced: Some(bay.at),
         lap_start: m.lap_start,
         safe: m.safe,
+        came_in: c.damage,
         ..Motion::default()
     };
     c.speed = 0.;
@@ -58,7 +69,7 @@ pub(super) fn service(
         keys: sequence(u64::from(tick) << 32 | c.id as u64),
         done: 0,
         fumble: 0,
-        repair: 0,
+        repair: damage::repair_ticks(c.damage),
     });
     true
 }

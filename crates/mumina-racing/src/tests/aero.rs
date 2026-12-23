@@ -51,9 +51,16 @@ fn every_wing_trades_speed_for_grip() {
 
 #[test]
 fn garage_numbers_match_the_road() {
-    for model in [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler] {
+    for (model, tires) in [
+        (Model::Korolla, Tires::Road),
+        (Model::Nauris, Tires::Road),
+        (Model::Vipera, Tires::Road),
+        (Model::Brawler, Tires::Road),
+        (Model::Vipera, Tires::OffRoad),
+    ] {
         let paint = Paint {
             model,
+            tires,
             ..wings(Spoiler::GtWing, FrontWing::Splitter)
         };
         let want = stats(paint);
@@ -89,8 +96,9 @@ fn pair(gap: f32, aside: f32) -> [Car; 2] {
 }
 
 fn settled(mut cars: [Car; 2]) -> (f32, f32) {
+    let t = driving::endless(RED).0;
     for _ in 0..90 {
-        crate::aero::wakes(&mut cars);
+        crate::aero::wakes(&t, &mut cars);
     }
     assert_eq!((cars[0].draft, cars[0].dirty_air), (0., 0.));
     (cars[1].draft, cars[1].dirty_air)
@@ -98,6 +106,7 @@ fn settled(mut cars: [Car; 2]) -> (f32, f32) {
 
 #[test]
 fn wakes_trail_behind_fast_cars_only() {
+    let t = driving::endless(RED).0;
     let (tow, dirt) = settled(pair(6., 0.));
     assert!(tow > 0.95 && dirt > 0.7, "{tow} {dirt}");
     let (far_tow, far_dirt) = settled(pair(30., 0.));
@@ -123,7 +132,7 @@ fn wakes_trail_behind_fast_cars_only() {
         let mut cars = pair(8., 0.);
         spoil(&mut cars[0]);
         for _ in 0..90 {
-            crate::aero::wakes(&mut cars);
+            crate::aero::wakes(&t, &mut cars);
         }
         assert_eq!((cars[1].draft, cars[1].dirty_air), (0., 0.));
     }
@@ -132,10 +141,10 @@ fn wakes_trail_behind_fast_cars_only() {
     let mut c = b.clone();
     c.x -= 8.;
     let mut train = [a, b, c];
-    crate::aero::wakes(&mut train);
+    crate::aero::wakes(&t, &mut train);
     assert!(train[2].draft < 0.2, "wakes build up over a few ticks");
     for _ in 0..90 {
-        crate::aero::wakes(&mut train);
+        crate::aero::wakes(&t, &mut train);
     }
     assert!(train[2].draft >= train[1].draft);
     assert!(train[2].draft <= 1. && train[2].dirty_air <= 1.);

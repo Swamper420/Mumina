@@ -41,6 +41,8 @@ const HANDS: f32 = 8.5;
 const CASTER: f32 = 0.9;
 /// Extra lock, in radians, to get a slow car turning.
 const LEAD: f32 = 0.1;
+/// How hard a car bent on one side only pulls that way, m/s². The hands soak up most of it.
+const CROOKED: f32 = 5.;
 /// How firmly the hands resist rotation that the corner doesn't explain.
 const CALM: f32 = 0.09;
 
@@ -136,6 +138,10 @@ pub(super) struct Setup<'a> {
     pub power: f32,
     /// Aerodynamic drag per (m/s)².
     pub drag: f32,
+    /// Share of the steering lock that still works.
+    pub lock: f32,
+    /// Bent suspension steering the car by itself, −1 left to 1 right.
+    pub pull: f32,
     /// Pull of the slope in world space.
     pub slope: (f32, f32),
 }
@@ -172,7 +178,7 @@ fn hands(m: &Motion, k: &Controls, s: &Setup, drift: f32, u: f32, thrown: f32) -
     // More than the car is turning already would only scrub the front tires.
     let bend = (4. * ARM * s.grip.0 / (u * u).max(25.))
         .min((ARM * m.yaw * k.steer / u.abs().max(CREEP)).max(0.) + LEAD * s.spec.turn);
-    let mut ask = k.steer * (0.9 * peak(s) + bend).min(lock);
+    let mut ask = k.steer * (0.9 * peak(s) + bend).min(lock) * s.lock;
     if k.steer * drift < 0. {
         ask *= (1. - drift.abs() / deep).max(0.);
     }
@@ -184,7 +190,9 @@ fn hands(m: &Motion, k: &Controls, s: &Setup, drift: f32, u: f32, thrown: f32) -
     } else {
         0.
     };
-    (ask + follow).clamp(-lock, lock)
+    // Bent suspension holds a gentle curve of its own at any speed.
+    let bent = s.pull * CROOKED * 2. * ARM / (u * u).max(400.);
+    (ask + follow + bent).clamp(-lock, lock)
 }
 
 /// Loose ground lets a tire dig in at a larger angle.
@@ -301,5 +309,18 @@ pub(super) fn advance(c: &mut Car, m: &mut Motion, k: &Controls, s: &Setup) -> E
         );
     }
     effort.skidding = slides * 2 > STEPS;
+    // A car in gear, or on its handbrake, stays where it stopped unless the hill beats it.
+    let hold = if k.handbrake {
+        LOCKED * s.grip.1
+    } else {
+        (LIFT_OFF * s.ground.drive).min(0.5 * s.grip.1)
+    };
+    if k.throttle == 0.
+        && m.vx.hypot(m.vy) < 0.25
+        && m.yaw.abs() < 0.25
+        && s.slope.0.hypot(s.slope.1) < hold
+    {
+        (m.vx, m.vy, m.yaw) = (0., 0., 0.);
+    }
     effort
 }

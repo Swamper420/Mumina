@@ -16,7 +16,7 @@ fn surfaces_and_models_change_handling() {
     };
     assert!(speed(Surface::Asphalt, Model::Korolla) > speed(Surface::Sand, Model::Korolla));
     assert!(speed(Surface::Concrete, Model::Nauris) > speed(Surface::Asphalt, Model::Korolla));
-    assert!(handling(Surface::Oil).grip < handling(Surface::Snow).grip);
+    assert!(handling(Surface::Oil, Tires::Road).grip < handling(Surface::Snow, Tires::Road).grip);
 }
 
 #[test]
@@ -228,13 +228,13 @@ fn bridge_supports_both_axes_and_clearance_underneath() {
 }
 
 /// Slip angle between where the car points and where it goes.
-fn slip(c: &Car, m: &Motion) -> f32 {
+pub(super) fn slip(c: &Car, m: &Motion) -> f32 {
     let (s, co) = c.heading.sin_cos();
     (m.vy * co - m.vx * s).atan2(m.vx * co + m.vy * s)
 }
 
 /// Hold `keys` for `ticks` on an endless plain.
-fn hold(t: &Track, c: &mut Car, m: &mut Motion, keys: u8, ticks: u32) {
+pub(super) fn hold(t: &Track, c: &mut Car, m: &mut Motion, keys: u8, ticks: u32) {
     m.keys = keys;
     for _ in 0..ticks {
         drive(t, c, m);
@@ -242,16 +242,17 @@ fn hold(t: &Track, c: &mut Car, m: &mut Motion, keys: u8, ticks: u32) {
     }
 }
 
-fn moving(paint: Paint, speed: f32) -> (Track, Car, Motion) {
+pub(super) fn moving(paint: Paint, speed: f32) -> (Track, Car, Motion) {
     let (t, mut c, mut m) = endless(paint);
     c.speed = speed;
     m.vx = speed;
     (t, c, m)
 }
 
-const MODELS: [Model; 4] = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
+pub(super) const MODELS: [Model; 4] =
+    [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
 
-fn build(model: Model, spoiler: Spoiler, front_wing: FrontWing) -> Paint {
+pub(super) fn build(model: Model, spoiler: Spoiler, front_wing: FrontWing) -> Paint {
     Paint {
         spoiler,
         front_wing,
@@ -293,7 +294,7 @@ fn balanced_cars_take_full_lock_at_any_speed_and_braking_swings_the_tail() {
 }
 
 /// Deepest slide and total rotation over `ticks` of held keys.
-fn sweep(paint: Paint, speed: f32, keys: u8, ticks: u32) -> (f32, f32, f32) {
+pub(super) fn sweep(paint: Paint, speed: f32, keys: u8, ticks: u32) -> (f32, f32, f32) {
     let (t, mut c, mut m) = moving(paint, speed);
     let (mut deepest, mut fastest) = (0f32, 0f32);
     for _ in 0..ticks {
@@ -435,16 +436,16 @@ fn speed_keeps_building_for_a_long_time() {
     assert!(vipera.2 > top && vipera.2 > brawler.2);
     assert!(brawler.0[1] < at[1] && brawler.2 < top);
     let tuned_for_speed = Tune {
-        engine: 6,
-        handling: 3,
-        drift: 3,
+        engine: TUNE_MAX,
+        handling: 4,
+        drift: 4,
     };
     let mut tuned = RED;
     tuned.tune = tuned_for_speed;
     let tuned = run(tuned);
     let mut quickest = Paint::basic(Model::Vipera, 0);
     quickest.tune = tuned_for_speed;
-    assert!((500. ..520.).contains(&run(quickest).2));
+    assert!((515. ..535.).contains(&run(quickest).2));
     assert!(tuned.0[2] < at[2] - 0.3 && tuned.2 > top);
 }
 
