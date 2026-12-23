@@ -6,7 +6,7 @@ use mumina_desktop_ui::{
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, VecModel};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, VecModel};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -597,6 +597,20 @@ fn server_emoji_picker() {
             tap(288., 173.);
         }
         assert_eq!(action.replace(""), "react");
+        // Touch has no tooltips, so a tapped message spells out who reacted.
+        let label = |who: &str| {
+            let row = store.get_messages().row_data(0).unwrap();
+            let mut item = row.reactions.row_data(0).unwrap();
+            item.who = who.into();
+            row.reactions.set_row_data(0, item);
+            store.set_reaction_target("".into());
+            store.set_touch_row("1".into());
+            platform::update_timers_and_animations();
+            window.take_snapshot().unwrap()
+        };
+        let (short, long) = (label("You"), label("Kalle, Tappi and you reacted"));
+        let changed = short.as_bytes() != long.as_bytes();
+        assert_eq!(changed, touch);
         ss.set_tab("emoji".into());
         ss.set_open(true);
         if touch {

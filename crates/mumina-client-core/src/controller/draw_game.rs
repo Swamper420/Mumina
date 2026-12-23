@@ -63,6 +63,7 @@ pub(super) async fn on_draw_game_event(
     state: &Arc<RwLock<ControllerState>>,
     events_tx: &broadcast::Sender<ControllerEvent>,
     event: DrawGameEvent,
+    at: Instant,
 ) {
     let mut guard = state.write().await;
     match &event {
@@ -93,13 +94,18 @@ pub(super) async fn on_draw_game_event(
         }
         _ => {}
     }
-    let change = guard.draw_game.apply(&event, Instant::now());
+    let change = guard.draw_game.apply(&event, at);
     let listing = matches!(
         event,
         DrawGameEvent::Listed(_) | DrawGameEvent::Closed { .. }
     );
     let seq = guard.draw_game.seq();
-    let _ = events_tx.send(ControllerEvent::DrawGame(DrawGameEnvelope { seq, event }));
+    let clock = guard.draw_game.clock();
+    let _ = events_tx.send(ControllerEvent::DrawGame(DrawGameEnvelope {
+        seq,
+        event,
+        clock,
+    }));
     if change.membership || listing {
         let snap = guard.build_snapshot().await;
         drop(guard);

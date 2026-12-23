@@ -3,9 +3,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use mumina_client_core::{DrawGameEnvelope, DrawGameEvent, DrawGameRequest, DrawGameView};
+use mumina_client_core::{
+    DrawClock, DrawGameEnvelope, DrawGameEvent, DrawGameRequest, DrawGameView,
+};
 use mumina_protocol::{
     DrawChatEntry, DrawChatKind, DrawGamePhase, DrawGameState, DrawOp, MAX_CANVAS_POINTS,
 };
@@ -42,10 +44,8 @@ struct Local {
     turn_id: u32,
     seq: u64,
     state: Option<DrawGameState>,
-    /// When `state`'s remaining times were valid.
-    state_at: Instant,
-    /// Remaining time of the current phase when it began (for the timer bar).
-    phase_total_ms: u32,
+    /// Countdown of the current phase.
+    clock: Option<DrawClock>,
     chat: Vec<DrawChatEntry>,
     input: Input,
     select: SelectTool,
@@ -114,7 +114,7 @@ impl DrawUi {
                         .settings
                         .word_list_id
                         .is_some_and(|id| !self.has_word_list(id));
-                self.apply_state(Some(state));
+                self.apply_state(Some(state), env.clock);
                 if needs_refresh {
                     self.refresh_word_lists(app);
                 }
@@ -176,42 +176,28 @@ impl DrawUi {
             l.queue.clear();
         }
         self.render_selection();
-        self.apply_state(view.state);
+        self.apply_state(view.state, view.clock);
         self.render_chat();
         self.schedule_paint();
     }
 
-    fn apply_state(self: &Rc<Self>, state: Option<DrawGameState>) {
+    fn apply_state(self: &Rc<Self>, state: Option<DrawGameState>, clock: Option<DrawClock>) {
         {
             let mut l = self.local.borrow_mut();
-            if let Some(s) = &state {
-                if s.turn_id != l.turn_id {
-                    // New turn: fresh canvas, nothing stale left to send.
-                    l.turn_id = s.turn_id;
-                    l.surface.reset();
-                    l.queue.clear();
-                    l.input.reset();
-                    l.select.reset();
-                    l.screenshot_saved_turn = 0;
-                    l.screenshot_path.clear();
-                }
-                let phase_changed = l.state.as_ref().is_none_or(|old| {
-                    std::mem::discriminant(&old.phase) != std::mem::discriminant(&s.phase)
-                });
-                if phase_changed {
-                    l.phase_total_ms = match &s.phase {
-                        DrawGamePhase::Choosing { remaining_ms, .. }
-                        | DrawGamePhase::Reveal { remaining_ms, .. } => *remaining_ms,
-                        DrawGamePhase::Drawing { total_ms, .. } => *total_ms,
-                        _ => 0,
-                    };
-                }
-                if let DrawGamePhase::Drawing { total_ms, .. } = &s.phase {
-                    l.phase_total_ms = *total_ms;
-                }
+            if let Some(s) = &state
+                && s.turn_id != l.turn_id
+            {
+                // New turn: fresh canvas, nothing stale left to send.
+                l.turn_id = s.turn_id;
+                l.surface.reset();
+                l.queue.clear();
+                l.input.reset();
+                l.select.reset();
+                l.screenshot_saved_turn = 0;
+                l.screenshot_path.clear();
             }
             l.state = state;
-            l.state_at = Instant::now();
+            l.clock = clock;
         }
         self.render_state();
         self.render_selection();

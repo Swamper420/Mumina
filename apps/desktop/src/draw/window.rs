@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mumina_client_core::{ClientSnapshot, DrawGameRequest};
 use mumina_protocol::DrawOp;
@@ -65,8 +65,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
             turn_id: 0,
             seq: 0,
             state: None,
-            state_at: Instant::now(),
-            phase_total_ms: 0,
+            clock: None,
             chat: Vec::new(),
             input: Input::default(),
             select: crate::draw_select::SelectTool::default(),
@@ -92,7 +91,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
     let tick_ctrl = app.ctrl();
     ui._ticker.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(250),
+        Duration::from_millis(100),
         move || {
             if let Some(ui) = weak.upgrade() {
                 ui.tick(Some(&tick_ctrl));
@@ -380,7 +379,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         let previous_session = std::mem::replace(&mut ui.local.borrow_mut().own, snap.session_id);
         let connected = crate::view::is_connected(snap);
         if !connected {
-            ui.apply_state(None);
+            ui.apply_state(None, None);
         }
         if previous_session != snap.session_id {
             ui.reset_word_lists();

@@ -56,7 +56,7 @@ pub use controller::{
     VideoCodecStatus, VoiceTelemetry, panel_request_timeout, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
-pub use draw_game::{DrawGameEnvelope, DrawGameView, LocalDrawGame};
+pub use draw_game::{DrawClock, DrawGameEnvelope, DrawGameView, LocalDrawGame};
 pub use files::{SharedFiles, SharedFilesStatus};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use media_player::{

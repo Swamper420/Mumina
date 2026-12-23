@@ -87,7 +87,11 @@ pub enum SessionEvent {
         channel_id: ChannelId,
     },
     /// A Draw & Guess event (listings are already applied to `ClientSession::draw_games`).
-    DrawGame(DrawGameEvent),
+    /// `at` is when it arrived: its remaining times count from there.
+    DrawGame {
+        event: DrawGameEvent,
+        at: std::time::Instant,
+    },
     Disconnected {
         reason: String,
     },

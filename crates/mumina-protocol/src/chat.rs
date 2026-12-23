@@ -48,6 +48,10 @@ pub struct Reaction {
     /// Server-local `:name:` emoji shortcode.
     pub emoji: String,
     pub users: Vec<PublicKeyBytes>,
+    /// Last known nickname of each of `users`, in the same order. Empty from an 8.4 server;
+    /// a single name is empty when the server doesn't know it.
+    #[serde(default)]
+    pub names: Vec<String>,
 }
 
 /// One historical revision of an edited chat message (stored oldest to newest).

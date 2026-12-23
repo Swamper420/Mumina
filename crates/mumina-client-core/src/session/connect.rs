@@ -264,6 +264,7 @@ impl ClientSession {
                             .await;
                     }
                     Ok(Some(ControlMessage::DrawGameEvent(event))) => {
+                        let at = Instant::now();
                         match &event {
                             DrawGameEvent::Listed(summary) => {
                                 reader_games
@@ -282,7 +283,9 @@ impl ClientSession {
                             }
                             _ => {}
                         }
-                        let _ = reader_events.send(SessionEvent::DrawGame(event)).await;
+                        let _ = reader_events
+                            .send(SessionEvent::DrawGame { event, at })
+                            .await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {

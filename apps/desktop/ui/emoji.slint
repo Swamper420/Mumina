@@ -65,6 +65,8 @@ export component EmojiTab inherits VerticalLayout {
 // Paging keeps all choices reachable on narrow touch displays.
 export component EmojiStrip inherits VerticalLayout {
     in property <[EmojiItem]> items;
+    /// Spell out who reacted below the strip, for touch screens without tooltips.
+    in property <bool> show-who;
     in property <string> message-id;
     in property <bool> picker;
     property <int> page;
@@ -106,7 +108,7 @@ export component EmojiStrip inherits VerticalLayout {
             width: root.step - 3px;
             height: parent.height;
             active: item.mine && !root.picker;
-            tip: item.key + (item.mine && !root.picker ? " · Remove your reaction" : " · React");
+            tip: root.picker ? item.key + " · React" : item.who;
             clicked => {
                 Store.react(root.message-id, item.key);
                 Store.reaction-target = "";
@@ -155,6 +157,10 @@ export component EmojiStrip inherits VerticalLayout {
                 clicked => { root.page = root.start / root.capacity + 1; }
             }
         }
+    }
+    for item in root.show-who ? root.items : []: Muted {
+        text: item.who;
+        wrap: word-wrap;
     }
 }
 

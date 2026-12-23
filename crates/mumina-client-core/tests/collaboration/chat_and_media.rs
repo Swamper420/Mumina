@@ -659,6 +659,7 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     assert_eq!(persisted.messages.len(), 5);
     assert!(persisted.messages[3].mentioned);
     assert_eq!(persisted.messages[3].reactions[0].users.len(), 1);
+    assert_eq!(persisted.messages[3].reactions[0].names, ["Ally"]);
     assert_eq!(persisted.messages[4].attachments.len(), 2);
     // Persisted channel order after restart
     let snap_after = alice.snapshot().await;

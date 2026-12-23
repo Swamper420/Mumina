@@ -218,8 +218,8 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::DrawGame(event) => {
-                        draw_game::on_draw_game_event(&state_ctrl, &tx_ctrl, event).await;
+                    SessionEvent::DrawGame { event, at } => {
+                        draw_game::on_draw_game_event(&state_ctrl, &tx_ctrl, event, at).await;
                     }
                     SessionEvent::RequestVideoKeyframe => {
                         let guard = state_ctrl.read().await;

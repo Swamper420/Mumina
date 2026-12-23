@@ -308,7 +308,7 @@ export component ChoosingOverlay inherits Overlay {
         }
     }
     OverlaySub {
-        text: DrawState.round-text + (DrawState.timer != "" ? " · " + DrawState.timer + " s" : "") + (DrawState.is-drawer ? " until one is picked for you" : "");
+        text: DrawState.round-text + (DrawState.timer != "" ? " · " + DrawState.timer + " s left" : "") + (DrawState.is-drawer ? " until one is picked for you" : "");
     }
     if DrawState.timer != "": Rectangle {
         height: 3px;

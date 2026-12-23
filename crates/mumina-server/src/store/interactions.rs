@@ -188,20 +188,26 @@ pub(super) fn resolve(
 }
 
 pub(super) fn reactions(db: &Connection, id: i64) -> rusqlite::Result<Vec<Reaction>> {
-    let mut stmt =
-        db.prepare_cached("SELECT emoji,pubkey FROM reactions WHERE message_id=?1 ORDER BY rowid")?;
+    let mut stmt = db.prepare_cached(
+        "SELECT r.emoji,r.pubkey,COALESCE(k.last_nickname,'')
+         FROM reactions r LEFT JOIN known_peers k ON k.pubkey=r.pubkey
+         WHERE r.message_id=?1 ORDER BY r.rowid",
+    )?;
     let mut rows = stmt.query([id])?;
     let mut groups: Vec<Reaction> = vec![];
     while let Some(row) = rows.next()? {
         let emoji: String = row.get(0)?;
         let key = row.get(1)?;
+        let name = row.get(2)?;
         if let Some(group) = groups.iter_mut().find(|g| g.emoji == emoji) {
-            group.users.push(key)
+            group.users.push(key);
+            group.names.push(name);
         } else {
             groups.push(Reaction {
                 emoji,
                 users: vec![key],
-            })
+                names: vec![name],
+            });
         }
     }
     Ok(groups)

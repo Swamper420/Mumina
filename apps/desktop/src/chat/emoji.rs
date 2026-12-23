@@ -4,8 +4,8 @@ use super::*;
 use crate::{EmojiItem, SettingsState};
 use mumina_client_core::guess_mime_from_filename;
 use mumina_protocol::{EMOJI_SIDE, PublicKeyBytes, Reaction, SocialEvent};
-use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
-use std::collections::BTreeMap;
+use slint::{Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use std::time::Duration;
 
@@ -39,6 +39,8 @@ pub(super) struct Catalog {
     own: Option<PublicKeyBytes>,
     admin: bool,
     icons: BTreeMap<String, EmojiEntry>,
+    /// Nicknames of everyone online, fresher than the names stored with a reaction.
+    online: HashMap<PublicKeyBytes, String>,
     tick_ms: u64,
     anim_timer: Option<Timer>,
 }
@@ -50,6 +52,11 @@ impl Catalog {
             .iter()
             .find(|p| Some(p.session_id) == snap.session_id);
         let before = (self.own, self.admin);
+        self.online = snap
+            .peers
+            .iter()
+            .map(|p| (p.pubkey, p.nickname.clone()))
+            .collect();
         self.own = peer.map(|p| p.pubkey);
         self.admin = peer.is_some_and(|p| p.is_admin);
         (self.own, self.admin) != before
@@ -65,6 +72,42 @@ impl Catalog {
 
     fn selected(&self, reaction: &Reaction) -> bool {
         self.own.is_some_and(|pk| reaction.users.contains(&pk))
+    }
+
+    /// "Kalle, Tappi and you reacted with :wave:".
+    fn who(&self, reaction: &Reaction) -> String {
+        let mut names = Vec::new();
+        let mut unknown = 0;
+        for (i, user) in reaction.users.iter().enumerate() {
+            if Some(*user) == self.own {
+                continue;
+            }
+            let stored = reaction.names.get(i).filter(|n| !n.is_empty());
+            match self.online.get(user).or(stored) {
+                Some(name) => names.push(name.clone()),
+                None => unknown += 1,
+            }
+        }
+        match unknown {
+            0 => {}
+            1 => names.push("someone".into()),
+            n => names.push(format!("{n} others")),
+        }
+        if self.selected(reaction) {
+            names.push("you".into());
+        }
+        let last = names.pop().unwrap_or_default();
+        let list = if names.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", names.join(", "))
+        };
+        let mut chars = list.chars();
+        let list: String = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        format!("{list} reacted with {}", reaction.emoji)
     }
 
     fn image_for(&self, key: &str) -> Image {
@@ -86,6 +129,7 @@ impl Catalog {
                     picture: self.image_for(&r.emoji),
                     count: i32::try_from(r.users.len()).unwrap_or_default(),
                     mine: self.selected(r),
+                    who: self.who(r).into(),
                 })
                 .collect::<Vec<_>>(),
         ))
@@ -121,6 +165,7 @@ impl Catalog {
                                 picture: entry.frame_at(self.tick_ms),
                                 count: 0,
                                 mine: false,
+                                who: SharedString::new(),
                             });
                         }
                         i += 2 + rel_end;
@@ -151,6 +196,7 @@ fn filter_items(catalog: &Catalog, query: &str) -> Vec<EmojiItem> {
             picture: entry.frame_at(catalog.tick_ms),
             mine: catalog.admin || Some(entry.owner) == catalog.own,
             count: 0,
+            who: SharedString::new(),
         })
         .collect()
 }
@@ -244,6 +290,7 @@ pub(super) fn update_autocomplete(app: &App, text: &str) {
                     picture: entry.frame_at(catalog.tick_ms),
                     count: 0,
                     mine: false,
+                    who: SharedString::new(),
                 })
                 .collect();
             // Sort prefix matches before substring matches.
@@ -746,12 +793,14 @@ fn sync_and_tick_preserve_vec_model_identity() {
             picture: Image::default(),
             count: 0,
             mine: true,
+            ..Default::default()
         },
         EmojiItem {
             key: ":smile:".into(),
             picture: Image::default(),
             count: 1,
             mine: false,
+            ..Default::default()
         },
     ];
     sync_emoji_model(
@@ -777,6 +826,7 @@ fn sync_and_tick_preserve_vec_model_identity() {
             picture: Image::default(),
             count: 2,
             mine: true,
+            ..Default::default()
         }],
     );
     assert_eq!(set_calls, 1);
@@ -792,4 +842,38 @@ fn sync_and_tick_preserve_vec_model_identity() {
     tick_emoji_model(&current, &anim_frames);
     assert_eq!(current, initial);
     assert_eq!(current.row_data(0).unwrap().picture, frame);
+}
+
+#[test]
+fn reactions_say_who_used_them() {
+    let (me, kalle, gone, stranger) = ([1; 32], [2; 32], [3; 32], [4; 32]);
+    let mut catalog = Catalog {
+        own: Some(me),
+        ..Catalog::default()
+    };
+    catalog.online.insert(kalle, "Kalle".into());
+    let reaction = |users: &[PublicKeyBytes], names: &[&str]| Reaction {
+        emoji: ":wave:".into(),
+        users: users.to_vec(),
+        names: names.iter().map(ToString::to_string).collect(),
+    };
+    // The current nickname wins over the stored one; offline people keep the stored one.
+    let all = reaction(&[kalle, me, gone], &["Old name", "Me", "Tappi"]);
+    assert_eq!(
+        catalog.who(&all),
+        "Kalle, Tappi and you reacted with :wave:"
+    );
+    assert_eq!(
+        catalog.who(&reaction(&[me], &["Me"])),
+        "You reacted with :wave:"
+    );
+    // An older server sends no names.
+    assert_eq!(
+        catalog.who(&reaction(&[kalle, gone, stranger], &[])),
+        "Kalle and 2 others reacted with :wave:"
+    );
+    assert_eq!(
+        catalog.who(&reaction(&[stranger], &[""])),
+        "Someone reacted with :wave:"
+    );
 }

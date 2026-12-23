@@ -576,6 +576,8 @@ export component MessageRow inherits Rectangle {
             }
             if !root.data.deleted && root.data.reactions.length > 0: EmojiStrip {
                 items: root.data.reactions;
+                // Not above the open picker, where it would push the buttons away from the finger.
+                show-who: root.touch-selected && Store.reaction-target != root.data.id;
                 message-id: root.data.id;
             }
             if !root.data.deleted && Store.reaction-target == root.data.id: EmojiStrip {
