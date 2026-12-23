@@ -1,7 +1,7 @@
 // Share Screen dialog: pick a screen/window, a quality preset and whether to send sound.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, Banner, DialogFrame, FieldRow, ModalBackdrop, Muted, ScrollView, SegmentedButtons, Separator, Tag, TipArea } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, Banner, DialogFrame, FieldRow, ModalBackdrop, Muted, ScrollArea, ScrollView, SegmentedButtons, Separator, Tag, TipArea } from "widgets.slint";
 import { ShareDialogState, ShareSource, Store } from "store.slint";
 
 component SectionLabel inherits Text {
@@ -129,7 +129,7 @@ export component ShareDialog inherits ModalBackdrop {
                     horizontal-alignment: center;
                 }
             }
-            if !ShareDialogState.loading && ShareDialogState.sources.length > 0: ScrollView {
+            if !ShareDialogState.loading && ShareDialogState.sources.length > 0: ScrollArea {
                 property <int> cols: max(1, min(Theme.touch ? 1 : 3, ShareDialogState.sources.length));
                 property <int> rows: ceil(ShareDialogState.sources.length / self.cols);
                 property <length> gap: 6px;
@@ -158,76 +158,83 @@ export component ShareDialog inherits ModalBackdrop {
 
             Separator { }
 
-            if ShareDialogState.camera: Muted {
-                text: ShareDialogState.camera-only ? "Your camera will be live in this channel until you stop or leave the app. Your microphone controls stay the same." : "Your camera will be live in this channel. Use your usual microphone controls for voice.";
-                wrap: word-wrap;
-            }
-            if !ShareDialogState.camera: VerticalLayout {
-                spacing: 8px;
-                // --- Quality ---
-                SectionLabel {
-                    text: "Quality";
-                }
-                FieldRow {
-                    label: "Resolution";
-                    label-width: 80px;
-                    SegmentedButtons {
-                        horizontal-stretch: 1;
-                        options: ["720p", "1080p", "1440p", "4K"];
-                        current-index <=> ShareDialogState.resolution-index;
-                        tip: "Largest picture size to send; smaller screens are sent as they are";
+            // Short windows scroll the options, so the buttons always stay in view.
+            ScrollView {
+                preferred-height: self.natural-height;
+                VerticalLayout {
+                    spacing: 10px;
+                    if ShareDialogState.camera: Muted {
+                        text: ShareDialogState.camera-only ? "Your camera will be live in this channel until you stop or leave the app. Your microphone controls stay the same." : "Your camera will be live in this channel. Use your usual microphone controls for voice.";
+                        wrap: word-wrap;
                     }
-                }
-                FieldRow {
-                    label: "Frame rate";
-                    label-width: 80px;
-                    SegmentedButtons {
-                        horizontal-stretch: 1;
-                        options: ["15 fps", "30 fps", "60 fps"];
-                        current-index <=> ShareDialogState.fps-index;
-                        tip: "60 fps for games and video, 15 fps for slides and documents";
+                    if !ShareDialogState.camera: VerticalLayout {
+                        spacing: 8px;
+                        // --- Quality ---
+                        SectionLabel {
+                            text: "Quality";
+                        }
+                        FieldRow {
+                            label: "Resolution";
+                            label-width: 80px;
+                            SegmentedButtons {
+                                horizontal-stretch: 1;
+                                options: ["720p", "1080p", "1440p", "4K"];
+                                current-index <=> ShareDialogState.resolution-index;
+                                tip: "Largest picture size to send; smaller screens are sent as they are";
+                            }
+                        }
+                        FieldRow {
+                            label: "Frame rate";
+                            label-width: 80px;
+                            SegmentedButtons {
+                                horizontal-stretch: 1;
+                                options: ["15 fps", "30 fps", "60 fps"];
+                                current-index <=> ShareDialogState.fps-index;
+                                tip: "60 fps for games and video, 15 fps for slides and documents";
+                            }
+                        }
+                        if ShareDialogState.custom-quality != "" && (ShareDialogState.resolution-index < 0 || ShareDialogState.fps-index < 0): Muted {
+                            text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
+                            wrap: word-wrap;
+                        }
+                        Muted {
+                            text: ShareDialogState.codec-text;
+                            wrap: word-wrap;
+                        }
+
+                        Separator { }
+
+                        // --- Sound ---
+                        SectionLabel {
+                            text: "Sound";
+                        }
+                        AeroCheckBox {
+                            text: "Share sound";
+                            enabled: ShareDialogState.audio-supported;
+                            checked <=> ShareDialogState.share-audio;
+                            tip: ShareDialogState.requires-app ? "Choose one app to share its sound" : "Share all sound except Mumina";
+                        }
+                        if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
+                            label: "Sound from";
+                            label-width: 80px;
+                            AeroComboBox {
+                                model: ShareDialogState.audio-apps;
+                                current-index <=> ShareDialogState.audio-app-index;
+                                tip: "Only the selected app’s sound will be shared";
+                            }
+                        }
+                        if ShareDialogState.audio-note != "": Muted {
+                            text: ShareDialogState.audio-note;
+                            wrap: word-wrap;
+                        }
+
+                        if ShareDialogState.requires-app && ShareDialogState.audio-supported && ShareDialogState.share-audio: Muted {
+                            text: ShareDialogState.audio-apps.length <= 1
+                                ? "No apps playing audio. Play sound in the app and click Refresh, or turn off Share sound."
+                                : "Choose the app playing the sound you want to share. If it’s missing, play audio in it and click Refresh.";
+                            wrap: word-wrap;
+                        }
                     }
-                }
-                if ShareDialogState.custom-quality != "" && (ShareDialogState.resolution-index < 0 || ShareDialogState.fps-index < 0): Muted {
-                    text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
-                    wrap: word-wrap;
-                }
-                Muted {
-                    text: ShareDialogState.codec-text;
-                    wrap: word-wrap;
-                }
-
-                Separator { }
-
-                // --- Sound ---
-                SectionLabel {
-                    text: "Sound";
-                }
-                AeroCheckBox {
-                    text: "Share sound";
-                    enabled: ShareDialogState.audio-supported;
-                    checked <=> ShareDialogState.share-audio;
-                    tip: ShareDialogState.requires-app ? "Choose one app to share its sound" : "Share all sound except Mumina";
-                }
-                if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
-                    label: "Sound from";
-                    label-width: 80px;
-                    AeroComboBox {
-                        model: ShareDialogState.audio-apps;
-                        current-index <=> ShareDialogState.audio-app-index;
-                        tip: "Only the selected app’s sound will be shared";
-                    }
-                }
-                if ShareDialogState.audio-note != "": Muted {
-                    text: ShareDialogState.audio-note;
-                    wrap: word-wrap;
-                }
-
-                if ShareDialogState.requires-app && ShareDialogState.audio-supported && ShareDialogState.share-audio: Muted {
-                    text: ShareDialogState.audio-apps.length <= 1
-                        ? "No apps playing audio. Play sound in the app and click Refresh, or turn off Share sound."
-                        : "Choose the app playing the sound you want to share. If it’s missing, play audio in it and click Refresh.";
-                    wrap: word-wrap;
                 }
             }
 

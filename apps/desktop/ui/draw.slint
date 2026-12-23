@@ -190,8 +190,10 @@ export component DrawView inherits Rectangle {
     // Phone layout: players and chat share one panel under the board.
     property <bool> narrow: Theme.touch && root.width < 720px;
     property <int> side-tab: 0;
-    // The drawing tools take the space beside the player list and chat (190px + 270px).
-    property <length> board-width: root.narrow ? root.width : root.width - 460px;
+    // Smaller windows stack the player list and the chat in one column.
+    property <bool> stacked: !root.narrow && root.width < 1060px;
+    // The drawing tools take the space beside the player list and chat.
+    property <length> board-width: root.narrow ? root.width : root.width - (root.stacked ? 240px : 460px);
     property <int> toolbar-mode: root.board-width >= 870px ? 0 : root.board-width >= 670px ? 1 : 2;
 
     // 1-9 for a single digit key, else 0.
@@ -302,7 +304,7 @@ export component DrawView inherits Rectangle {
             if DrawState.phase >= 0: TopBar { }
             HorizontalLayout {
                 vertical-stretch: 1;
-                if DrawState.phase >= 0 && !root.narrow: PlayerList {
+                if DrawState.phase >= 0 && !root.narrow && !root.stacked: PlayerList {
                     width: 190px;
                 }
                 VerticalLayout {
@@ -348,8 +350,17 @@ export component DrawView inherits Rectangle {
                         }
                     }
                 }
-                if DrawState.phase >= 0 && !root.narrow: GameChat {
+                if DrawState.phase >= 0 && !root.narrow && !root.stacked: GameChat {
                     width: 270px;
+                }
+                if DrawState.phase >= 0 && root.stacked: VerticalLayout {
+                    width: 240px;
+                    PlayerList {
+                        height: min(root.height * 0.4, 32px + DrawState.players.length * 43px);
+                    }
+                    GameChat {
+                        vertical-stretch: 1;
+                    }
                 }
             }
         }

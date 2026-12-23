@@ -63,7 +63,10 @@ component ScrollBar inherits Rectangle {
     }
 }
 
-export component ScrollView inherits Rectangle {
+/// The scrolling itself, for `ListView` and for content that sets `content-height` and places
+/// its own children. Everything else uses `ScrollView`: without `content-height`, only a
+/// built-in layout as direct child is measured here, and any other child is cut off.
+export component ScrollArea inherits Rectangle {
     out property <length> visible-width <=> fl.width;
     out property <length> visible-height <=> fl.height;
     in-out property <length> content-width <=> fl.content-width;
@@ -179,9 +182,19 @@ export component ScrollView inherits Rectangle {
     }
 }
 
+/// Scrolls whatever is put in it, stacked in a column. In a card that should be as tall as its
+/// content but never taller than the window, use `min(<space there is>, natural-height)`.
+export component ScrollView inherits ScrollArea {
+    /// Height at which nothing needs scrolling.
+    out property <length> natural-height: body.preferred-height;
+    body := VerticalLayout {
+        @children
+    }
+}
+
 /// Virtualized list: Slint instantiates only the visible rows of a `for` placed directly inside
 /// a component named `ListView` that exposes these geometry properties.
-export component ListView inherits ScrollView {
+export component ListView inherits ScrollArea {
     virtualized: true;
     // Slint supplies this implementation from the virtualized repeater.
     public function ensure-row-visible(row: int, behavior: ScrollBehavior) {}

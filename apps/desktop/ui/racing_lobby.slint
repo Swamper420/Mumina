@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { AeroButton, AeroComboBox, AeroLineEdit, Gloss, Label, Led, ScrollView, SectionHeader, SegmentedButtons } from "widgets.slint";
 import { RaceState } from "racing_state.slint";
 import { DrivingKeys } from "racing_instruments.slint";
-import { RaceGarage } from "racing_garage.slint";
+import { GarageCar, RaceGarage } from "racing_garage.slint";
 
 export component RaceLobby inherits VerticalLayout {
     callback focus-keys();
@@ -123,9 +123,13 @@ export component RaceLobby inherits VerticalLayout {
         }
     }
 
-    if RaceState.lobby-tab == 1: ScrollView {
+    if RaceState.lobby-tab == 1: VerticalLayout {
         vertical-stretch: 1;
-        RaceGarage { }
+        spacing: 8px;
+        GarageCar { }
+        ScrollView {
+            RaceGarage { }
+        }
     }
 
     if RaceState.lobby-tab == 2: VerticalLayout {

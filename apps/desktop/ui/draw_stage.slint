@@ -178,7 +178,7 @@ export component Overlay inherits Rectangle {
     }
     Rectangle {
         width: min(parent.width - 40px, root.card-width);
-        height: card.preferred-height;
+        height: min(parent.height - 24px, card.natural-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Theme.glass-dialog;
@@ -198,13 +198,16 @@ export component Overlay inherits Rectangle {
             border-width: 1px;
             border-color: Theme.inner-highlight;
         }
-        card := VerticalLayout {
-            padding-top: 16px;
-            padding-bottom: 16px;
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 8px;
-            @children
+        card := ScrollView {
+            VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 16px;
+                padding-left: 20px;
+                // The scroll bar has the other 10 px.
+                padding-right: Theme.touch ? 20px : 10px;
+                spacing: 8px;
+                @children
+            }
         }
     }
 }

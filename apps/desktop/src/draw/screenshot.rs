@@ -238,7 +238,7 @@ pub fn compose_round_image(
     }
 
     // 3. Copy the 1200×900 canvas below the banner.
-    let dst_raw = img.as_mut();
+    let dst_raw: &mut [u8] = img.as_mut();
     let offset = (BANNER_H as usize) * W * 4;
     dst_raw[offset..offset + expected].copy_from_slice(canvas_rgba);
 

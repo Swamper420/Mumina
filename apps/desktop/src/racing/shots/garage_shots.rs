@@ -24,6 +24,55 @@ fn garage_and_car_art() {
     s.set_tire_choice(1);
     garage::describe(&s, paint);
     s.set_lobby_tab(1);
+    stage.size(1920, 1080);
+    stage.shot("garage-1080");
+    stage.size(960, 600);
+    stage.shot("garage-600");
+    for _ in 0..60 {
+        stage.window.dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(780., 300.),
+            delta_x: 0.,
+            delta_y: -60.,
+        });
+        stage.settle();
+    }
+    stage.shot("garage-600-end");
+    // The last row of the garage is reachable at the smallest size.
+    let saved = Rc::new(RefCell::new(0));
+    let log = saved.clone();
+    s.on_save_car(move |_| *log.borrow_mut() += 1);
+    for y in (450..570).step_by(8) {
+        stage.click(915., y as f32);
+    }
+    assert!(*saved.borrow() > 0, "Save is out of reach");
+    s.set_menu(true);
+    s.set_lobby(false);
+    s.set_racing(true);
+    stage.shot("menu-600");
+    s.set_menu(false);
+    s.set_racing(false);
+    s.set_results(true);
+    stage.rows.set_vec(
+        (1..=16)
+            .map(|i| RaceRow {
+                position: i,
+                name: NAMES[i as usize % 9].into(),
+                result: "1:23.45".into(),
+                ..RaceRow::default()
+            })
+            .collect::<Vec<_>>(),
+    );
+    stage.shot("results-600");
+    s.set_results(false);
+    s.set_lobby(true);
+    s.set_editing(true);
+    stage.shot("editor-600");
+    s.set_editing(false);
+    s.set_lobby_tab(0);
+    stage.shot("lobby-600");
+    s.set_lobby_tab(2);
+    stage.shot("rooms-600");
+    s.set_lobby_tab(1);
     stage.size(1280, 1240);
     stage.shot("garage");
     // Click down the middle of the bars: each answers with its own stat.

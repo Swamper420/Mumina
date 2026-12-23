@@ -398,6 +398,7 @@ export component AppWindow inherits Window {
 
         if PartyState.active && !Store.share-fullscreen && (!Theme.touch || (root.party-visible && Store.page == 0)): PartyPanel {
             narrow: Theme.touch;
+            limit-height: root.height - root.inset-top - root.inset-bottom - root.dock-height - (Theme.touch ? 54px : 82px);
             width: Theme.touch
                 ? root.width - root.inset-left - root.inset-right - 12px
                 : min(root.width - 28px, PartyState.large ? 640px : 380px);

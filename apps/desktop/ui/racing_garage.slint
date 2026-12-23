@@ -80,7 +80,8 @@ component TuneRow inherits HorizontalLayout {
     }
 }
 
-export component RaceGarage inherits VerticalLayout {
+/// The car and what it can do. Stays in view above the scrolling `RaceGarage`.
+export component GarageCar inherits VerticalLayout {
     spacing: 8px;
 
     // Live preview card.
@@ -116,6 +117,12 @@ export component RaceGarage inherits VerticalLayout {
     }
 
     BalanceBar { front: RaceState.balance; verdict: RaceState.balance-text; }
+}
+
+/// Everything about the car that can be changed.
+export component RaceGarage inherits VerticalLayout {
+    spacing: 8px;
+    padding-right: 4px;
 
     SectionHeader { title: "BODY"; }
     SegmentedButtons {

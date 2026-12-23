@@ -23,6 +23,8 @@ mod draw_mask;
 mod draw_select;
 mod draw_surface;
 mod files;
+#[cfg(test)]
+mod fit;
 mod fuzzy;
 mod intents;
 mod links;

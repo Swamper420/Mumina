@@ -6,8 +6,12 @@ import { PartyState } from "store.slint";
 
 export component PartyPanel inherits DialogFrame {
     in property <bool> narrow;
+    // The picture shrinks before the controls leave the window.
+    in property <length> limit-height: 100000px;
+    property <length> picture-height: root.narrow ? (PartyState.large ? 260px : 176px) : (PartyState.large ? 360px : 214px);
+    property <length> title-height: Theme.touch ? 38px : 30px;
     width: PartyState.large ? 640px : 380px;
-    height: body.preferred-height + (Theme.touch ? 38px : 30px);
+    height: body.preferred-height + root.title-height;
     title: "Watch party: " + PartyState.title;
     icon: @image-url("icons/video-file.svg");
     icon-color: Theme.accent-party;
@@ -29,7 +33,7 @@ export component PartyPanel inherits DialogFrame {
     }
     body := VerticalLayout {
         if PartyState.has-video: VideoSurface {
-            height: root.narrow ? (PartyState.large ? 260px : 176px) : (PartyState.large ? 360px : 214px);
+            height: clamp(root.limit-height - root.title-height - controls.preferred-height, 90px, root.picture-height);
             has-frame: PartyState.has-frame;
             frame: PartyState.frame;
             placeholder: !PartyState.joined ? "Hosted by " + PartyState.host : "";
@@ -38,7 +42,7 @@ export component PartyPanel inherits DialogFrame {
                 PartyState.play-pause();
             }
         }
-        VerticalLayout {
+        controls := VerticalLayout {
             padding: 6px;
             spacing: 4px;
             if PartyState.error != "": Banner {
