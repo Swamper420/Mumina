@@ -24,7 +24,6 @@ use std::thread::{self, JoinHandle};
 
 use mumina_protocol::SessionId;
 
-use crate::cues::CueRequest;
 use crate::jitter::JitterPacket;
 use crate::mixer::MixerTelemetry;
 use crate::pipeline::EncodedVoiceFrame;
@@ -169,20 +168,6 @@ impl AudioEngine {
     pub fn clear_mixer(&self) {
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::Clear);
-        }
-    }
-
-    /// Mix a synthesized UI sound cue into the active playback stream.
-    pub fn play_cue(&self, cue: impl Into<CueRequest>) {
-        if let Some(tx) = &self.playback_tx {
-            let _ = tx.try_send(PlaybackCommand::PlayCue(cue.into()));
-        }
-    }
-
-    /// Mix a mono 48 kHz PCM clip (e.g. a decoded cluck) into the active playback stream.
-    pub fn play_pcm(&self, pcm: Arc<[f32]>) {
-        if let Some(tx) = &self.playback_tx {
-            let _ = tx.try_send(PlaybackCommand::PlayPcm(pcm));
         }
     }
 

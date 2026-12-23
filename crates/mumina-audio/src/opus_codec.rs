@@ -334,6 +334,14 @@ impl StereoOpusEncoder {
         self.frame_duration.ms()
     }
 
+    /// Encoder delay in 48 kHz frames (the pre-skip of an Ogg Opus file).
+    pub fn lookahead(&mut self) -> Result<u16, AudioError> {
+        self.inner
+            .get_lookahead()
+            .map(|n| u16::try_from(n).unwrap_or(0))
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
     /// Encode one 48 kHz interleaved stereo `f32` PCM frame into `out`, returning byte length.
     pub fn encode_frame(
         &mut self,

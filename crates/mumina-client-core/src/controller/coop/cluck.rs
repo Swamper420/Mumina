@@ -1,30 +1,21 @@
-//! Recording and playing clucks. Device start-up and Opus decoding run on short-lived OS
-//! threads so the UI thread that calls these never waits on the audio stack.
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+//! Recording and playing clucks. Opus decoding runs on a short-lived OS thread so the UI thread
+//! never waits for it.
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
-use mumina_audio::{ClipRecorder, decode_clip, encode_clip};
+use mumina_audio::{CueSound, decode_clip, encode_clip};
 use mumina_protocol::coop::{cluck_packets, encode_cluck};
 
 use crate::ClientError;
 use crate::controller::ClientController;
+use crate::controller::mic::MicTake;
 
 /// The longest cluck; recording stops there on its own.
 pub const CLUCK_MAX: Duration = Duration::from_secs(2);
-const SILENCE_DB: f32 = -100.0;
-
-enum Mic {
-    Starting,
-    Recording(ClipRecorder),
-    Failed(String),
-}
 
 /// A cluck being recorded from the configured input device. Dropping it cancels.
-pub struct CluckRecording {
-    mic: Arc<Mutex<Mic>>,
-    starter: Option<JoinHandle<()>>,
-}
+pub struct CluckRecording(MicTake);
 
 impl ClientController {
     /// Start recording a cluck (at most [`CLUCK_MAX`]) from the configured input device.
@@ -32,30 +23,7 @@ impl ClientController {
     /// Returns at once; the microphone opens in the background, and a device failure shows up
     /// in [`CluckRecording::error`] and [`CluckRecording::finish`].
     pub fn record_cluck(&self) -> Result<CluckRecording, ClientError> {
-        let mic = Arc::new(Mutex::new(Mic::Starting));
-        let slot = Arc::clone(&mic);
-        let state = Arc::clone(&self.state);
-        let starter = thread::Builder::new()
-            .name("mumina-cluck-mic".to_string())
-            .spawn(move || {
-                let device = state
-                    .blocking_read()
-                    .engine
-                    .settings()
-                    .input_device_id
-                    .clone();
-                let next = match ClipRecorder::start(device.as_deref(), CLUCK_MAX) {
-                    Ok(recorder) => Mic::Recording(recorder),
-                    Err(e) => Mic::Failed(format!("Couldn't open the microphone: {e}")),
-                };
-                // If the recording was dropped meanwhile, this was the last reference and the
-                // recorder stops right here.
-                *lock(&slot) = next;
-            })?;
-        Ok(CluckRecording {
-            mic,
-            starter: Some(starter),
-        })
+        self.record_mic(CLUCK_MAX).map(CluckRecording)
     }
 
     /// Decode and play a cluck (`encode_cluck` bytes) on the configured output, through the
@@ -83,7 +51,7 @@ impl ClientController {
                     }
                 };
                 if !state.blocking_read().self_deafened {
-                    router.play_pcm(pcm.into());
+                    router.play_sound(CueSound::mono(pcm.into()));
                 }
             });
         if let Err(e) = spawned {
@@ -96,45 +64,27 @@ impl CluckRecording {
     /// Live input level in dBFS (−100 before the microphone is open).
     #[must_use]
     pub fn level_db(&self) -> f32 {
-        match &*lock(&self.mic) {
-            Mic::Recording(recorder) => recorder.level_db(),
-            _ => SILENCE_DB,
-        }
+        self.0.level_db()
     }
 
     /// Audio recorded so far; stops growing at [`CLUCK_MAX`].
     #[must_use]
     pub fn elapsed(&self) -> Duration {
-        match &*lock(&self.mic) {
-            Mic::Recording(recorder) => recorder.elapsed(),
-            _ => Duration::ZERO,
-        }
+        self.0.elapsed()
     }
 
     /// Why the microphone could not be opened, if it failed.
     #[must_use]
     pub fn error(&self) -> Option<String> {
-        match &*lock(&self.mic) {
-            Mic::Failed(e) => Some(e.clone()),
-            _ => None,
-        }
+        self.0.error()
     }
 
     /// Stop and encode the cluck (`encode_cluck` bytes for `CoopRequest::SetCluck`).
     ///
     /// Silence is trimmed; an all-silent take is an error. Takes up to a few tens of
     /// milliseconds (Opus encoding), so call it off the UI thread.
-    pub fn finish(mut self) -> Result<Vec<u8>, ClientError> {
-        if let Some(starter) = self.starter.take() {
-            let _ = starter.join();
-        }
-        let mic = std::mem::replace(&mut *lock(&self.mic), Mic::Starting);
-        let recorder = match mic {
-            Mic::Recording(recorder) => recorder,
-            Mic::Failed(e) => return Err(ClientError::Coop(e)),
-            Mic::Starting => return Err(ClientError::Coop("The microphone never opened.".into())),
-        };
-        let packets = encode_clip(&recorder.finish())?;
+    pub fn finish(self) -> Result<Vec<u8>, ClientError> {
+        let packets = encode_clip(&self.0.finish().map_err(ClientError::Coop)?)?;
         if packets.is_empty() {
             return Err(ClientError::Coop(
                 "Nothing was heard. Try clucking a little louder!".into(),
@@ -142,19 +92,4 @@ impl CluckRecording {
         }
         Ok(encode_cluck(&packets))
     }
-}
-
-impl Drop for CluckRecording {
-    /// Stopping a recorder joins its thread; do that off the (UI) thread dropping this.
-    fn drop(&mut self) {
-        if let Mic::Recording(recorder) = std::mem::replace(&mut *lock(&self.mic), Mic::Starting) {
-            let _ = thread::Builder::new()
-                .name("mumina-cluck-stop".to_string())
-                .spawn(move || drop(recorder));
-        }
-    }
-}
-
-fn lock(mic: &Mutex<Mic>) -> MutexGuard<'_, Mic> {
-    mic.lock().unwrap_or_else(PoisonError::into_inner)
 }

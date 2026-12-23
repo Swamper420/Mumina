@@ -3,12 +3,14 @@
 //!
 //! These are game sounds, so they follow `ClientSettings::sound_cues` and stay silent while
 //! deafened, like other cues. Coop events are only heard while the Chickens page is open; the
-//! rest of the app makes no chicken sound I didn't click for.
+//! rest of the app makes no chicken sound I didn't click for, except when I am challenged. The
+//! big moments are cues ([`cue_of`]), which the user can replace, turn down or switch off.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 
+use mumina_audio::{CueSound, SoundCue, SoundOrigin};
 use mumina_chicken::{Element, move_info};
 use mumina_protocol::coop::{
     BattleEvent, BattlePhase, BattleReward, BattleView, Chicken, CoopEvent, Status, level_for_xp,
@@ -189,9 +191,15 @@ impl CoopSfx {
         }
     }
 
-    pub(super) fn play(&self, sounds: Vec<ChickenSfx>) {
-        if !sounds.is_empty() && self.router.coop_events_enabled() {
-            play_sounds(&self.router, &self.state, sounds, 1.0);
+    pub(super) fn play(&self, mut sounds: Vec<ChickenSfx>) {
+        let mut allowed: fn(&CueRouter) -> bool = CueRouter::coop_events_enabled;
+        if !allowed(&self.router) {
+            // Somebody is waiting for my answer.
+            sounds.retain(|s| *s == ChickenSfx::Challenge);
+            allowed = |_| true;
+        }
+        if !sounds.is_empty() {
+            play_sounds(&self.router, &self.state, sounds, 1.0, allowed);
         }
     }
 }
@@ -204,7 +212,13 @@ impl ClientController {
     /// unfocused (see [`Self::set_window_focused`]).
     pub fn play_chicken_sfx(&self, sfx: ChickenSfx) {
         if self.cue_router.sfx_enabled() {
-            play_sounds(&self.cue_router, &self.state, vec![sfx], CLICK_GAIN);
+            play_sounds(
+                &self.cue_router,
+                &self.state,
+                vec![sfx],
+                CLICK_GAIN,
+                CueRouter::sfx_enabled,
+            );
         }
     }
 
@@ -212,7 +226,13 @@ impl ClientController {
     /// while the Chickens page is open.
     pub fn play_battle_sfx(&self, sounds: Vec<ChickenSfx>) {
         if !sounds.is_empty() && self.cue_router.coop_events_enabled() {
-            play_sounds(&self.cue_router, &self.state, sounds, 1.0);
+            play_sounds(
+                &self.cue_router,
+                &self.state,
+                sounds,
+                1.0,
+                CueRouter::sfx_enabled,
+            );
         }
     }
 
@@ -229,12 +249,47 @@ impl ClientController {
     }
 }
 
-/// Render `sounds` one after another (staggered) into one buffer and play it.
+/// The cue a sound stands for, if it is one.
+fn cue_of(sfx: ChickenSfx) -> Option<SoundCue> {
+    Some(match sfx {
+        ChickenSfx::Challenge => SoundCue::ChickenChallenge,
+        ChickenSfx::Crow => SoundCue::ChickenBattleStart,
+        ChickenSfx::Victory => SoundCue::ChickenVictory,
+        ChickenSfx::Defeat => SoundCue::ChickenDefeat,
+        ChickenSfx::LevelUp => SoundCue::ChickenLevelUp,
+        ChickenSfx::Hatch => SoundCue::ChickenHatch,
+        ChickenSfx::HatFound => SoundCue::ChickenHat,
+        ChickenSfx::Dirge => SoundCue::ChickenDied,
+        _ => return None,
+    })
+}
+
+/// Mono audio and how loud it is.
+type Part = (Arc<[f32]>, f32);
+
+/// `sfx` as the user wants to hear it, or `None` when they don't.
+fn part(router: &CueRouter, sfx: ChickenSfx) -> Option<Part> {
+    let Some(cue) = cue_of(sfx) else {
+        return Some((rendered(sfx), 1.0));
+    };
+    let level = router.level(cue)?;
+    if router.bank().origin(cue) == SoundOrigin::Bundled {
+        return Some((rendered(sfx), level));
+    }
+    let custom = router.bank().sound(cue, false);
+    let frames = custom.pcm.as_chunks::<2>().0;
+    let mono = frames.iter().map(|f| 0.5 * (f[0] + f[1])).collect();
+    Some((mono, level))
+}
+
+/// Render `sounds` one after another (staggered) into one buffer and play it if `allowed` still
+/// says so by then.
 fn play_sounds(
     router: &Arc<CueRouter>,
     state: &Arc<RwLock<ControllerState>>,
     sounds: Vec<ChickenSfx>,
     gain: f32,
+    allowed: fn(&CueRouter) -> bool,
 ) {
     let router = Arc::clone(router);
     let state = Arc::clone(state);
@@ -244,12 +299,13 @@ fn play_sounds(
             if state.blocking_read().self_deafened {
                 return;
             }
-            let mut pcm = sequence(&sounds);
+            let parts: Vec<Part> = sounds.iter().filter_map(|s| part(&router, *s)).collect();
+            let mut pcm = sequence(&parts);
             for x in &mut pcm {
                 *x *= gain;
             }
-            if !pcm.is_empty() {
-                router.play_sfx_pcm(pcm.into());
+            if !pcm.is_empty() && allowed(&router) {
+                router.play_sound(CueSound::mono(pcm.into()));
             }
         });
     if let Err(e) = spawned {
@@ -259,16 +315,15 @@ fn play_sounds(
 
 /// Mix the sounds into one buffer, each starting [`SOUND_SPACING`] (or less, for short
 /// sounds) after the previous one.
-pub(super) fn sequence(sounds: &[ChickenSfx]) -> Vec<f32> {
+fn sequence(parts: &[Part]) -> Vec<f32> {
     let mut out: Vec<f32> = Vec::new();
     let mut at = 0usize;
-    for &sfx in sounds {
-        let pcm = rendered(sfx);
+    for (pcm, level) in parts {
         if out.len() < at + pcm.len() {
             out.resize(at + pcm.len(), 0.0);
         }
         for (o, s) in out[at..].iter_mut().zip(pcm.iter()) {
-            *o += s;
+            *o += s * level;
         }
         let step = (pcm.len() as f32).min(SOUND_SPACING * SAMPLE_RATE) + 0.06 * SAMPLE_RATE;
         at += step as usize;

@@ -2,7 +2,7 @@
 //!
 //! A clip is up to [`MAX_CLUCK_PACKETS`] mono 48 kHz 20 ms Opus packets, each at most
 //! [`MAX_CLUCK_PACKET_BYTES`] long. Decoded clips play through the cue paths
-//! (`CuePlayer::play_pcm`, `AudioEngine::play_pcm`, `AudioCueHandle::play_pcm`).
+//! (`CuePlayer::play`, `AudioCueHandle::play_cue`).
 
 mod recorder;
 

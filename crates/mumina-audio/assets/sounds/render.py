@@ -98,6 +98,7 @@ def render(name, *layers, peak=.34, room=.45):
 
 def main():
     OUT.mkdir(exist_ok=True)
+    notices()
     # A low D and an open fifth anchor the sign-on. Close settles back onto D.
     render("app_startup", strike(92, ms=265), brush(5, 335, .11),
            *chord([38, 45, 54, 59], 12, 1120, .8, 24, 28),
@@ -166,6 +167,43 @@ def main():
                *chord([39, 46, 49], 19, 418, .58))
         render(f"ui_danger_{i}", strike(149 + shift, ms=95),
                strike(103 + shift, 58, 1.1, 143), peak=.26)
+
+
+def notices():
+    """Things that happen without you: chat, sharing and an opened race room."""
+    # Received messages answer chat_send from below, and get softer the less they matter.
+    render("message_received", strike(158, ms=95, hardness=.28),
+           *chord([57], 18, 205, .24), peak=.17, room=.3)
+    render("mentioned", strike(150, ms=105, hardness=.3), *chord([57, 64], 8, 300, .62, 9),
+           *chord([64, 69], 148, 390, .7, 9), peak=.31, room=.6)
+    render("reaction_received", *chord([69], 0, 170, .5, 6), *chord([76], 74, 230, .42, 6),
+           strike(214, ms=62, level=.35, hardness=.3), peak=.18, room=.35)
+    render("file_shared", brush(0, 175, .14), strike(133, 92, .8, 130),
+           *chord([52, 59], 104, 275, .36), peak=.24)
+    # The reverse of their starts: the chord falls, the brush leaves to the other side.
+    render("screen_share_stop", *chord([50, 57], 0, 330, .5, 14),
+           brush(48, 236, .13, -1), strike(104, 171, .72, 160), peak=.27)
+    render("watch_party_end", *chord([47, 54, 59], 0, 470, .66, 20, 15),
+           *chord([36, 43, 52], 214, 610, .72, 24, 19), brush(120, 260, .09, -1), room=.8, peak=.3)
+    render("peer_left_server", brush(0, 150, .10, -1), strike(118, 72, .8, 132), peak=.2)
+    render("music_started", *chord([45, 52, 57, 61], 0, 520, .6, 16, 41),
+           strike(121, 176, .5, 150), peak=.26, room=.8)
+    # Two blips of the throttle and a flag chord.
+    render("race_room_opened", *rev(0, 210, 52, 96, .62), *rev(205, 395, 58, 148, .9),
+           strike(131, 432, .75, 150), *chord([50, 57, 62, 66], 440, 560, .62, 9, 22),
+           peak=.34, room=.6)
+
+
+def rev(start, ms, low, high, level):
+    """An engine note rising and settling back: a buzzy four-stroke, felted like the rest."""
+    t = timebase(ms)
+    u = t * 1000 / ms
+    hz = low + (high - low) * np.sin(np.pi * u**.72)**1.3
+    phase = 2 * np.pi * np.cumsum(hz) / RATE
+    x = np.sin(phase) + .55 * np.sin(2 * phase + .4) + .34 * np.sin(3 * phase) + .2 * np.sin(5 * phase)
+    x += .3 * grain(t, 420, 260, ms) * (hz - low) / (high - low)
+    x = np.tanh(1.3 * x) * np.sin(np.pi * u)**.55
+    return [layer(x, start, level * .8, -.12), layer(np.roll(x, 53), start, level * .5, .3)]
 
 
 if __name__ == "__main__":

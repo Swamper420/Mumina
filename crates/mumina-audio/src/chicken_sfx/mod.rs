@@ -1,8 +1,7 @@
 //! Procedural chicken sound effects for the coop mini-game.
 //!
 //! Every [`ChickenSfx`] is synthesised from scratch (oscillators, noise, filters and envelopes)
-//! into 48 kHz mono `f32` PCM, the format `CuePlayer::play_pcm` and
-//! `AudioCueHandle::play_pcm` expect. No audio files are bundled. Synthesis is pure and
+//! into 48 kHz mono `f32` PCM, the format `CueSound::mono` expects. No audio files are bundled. Synthesis is pure and
 //! deterministic: the same `(sfx, variant)` always renders the same samples, while different
 //! variants nudge pitch, timing and noise so repeats don't sound identical.
 //!

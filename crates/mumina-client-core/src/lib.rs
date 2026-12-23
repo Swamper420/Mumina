@@ -20,6 +20,7 @@ pub use controller::racing;
 pub use mumina_chicken as chicken;
 pub mod session;
 pub mod settings;
+pub mod sound_pack;
 pub mod vad_calibration;
 pub mod video;
 pub mod watch_party;
@@ -28,7 +29,10 @@ use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use mumina_audio::list_audio_devices;
-pub use mumina_audio::{AudioDeviceInfo, AudioDeviceInventory, DenoiserStatus, SoundCue};
+pub use mumina_audio::{
+    AudioDeviceInfo, AudioDeviceInventory, DenoiserStatus, SOUND_GROUPS, SoundClip, SoundCue,
+    SoundGroup, SoundOrigin,
+};
 use mumina_crypto::IdentityKeypair;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -52,8 +56,9 @@ pub use controller::coop::{CLUCK_MAX, ChickenSfx, CluckRecording, Coop, CoopView
 pub use controller::{
     BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectRequest, ConnectResult,
     ControllerEvent, EncoderProbe, ModelAutoInstallState, ModelInstallSource, ParsedInviteUri,
-    PeerView, ShareAudioOptions, ShareAudioRequest, SharedFileView, SharedFilesView,
-    VideoCodecStatus, VoiceTelemetry, panel_request_timeout, parse_invite_uri,
+    PeerView, SOUND_MAX, SavedSounds, ShareAudioOptions, ShareAudioRequest, SharedFileView,
+    SharedFilesView, SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry,
+    panel_request_timeout, parse_invite_uri,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use draw_game::{DrawGameEnvelope, DrawGameView, LocalDrawGame};
@@ -85,9 +90,12 @@ pub use session::{
 };
 pub use settings::{
     ClientSettings, DEFAULT_WATCH_PARTY_VOLUME_PCT, DenoiserBackend, LinuxHotkeyMode,
-    MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT, MAX_TRANSFER_SPEED_LIMIT_KIB_S,
-    OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION, ServerBookmark, VideoRenderMode,
-    VoiceActivationMode,
+    MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT, MAX_SOUND_VOLUME_PCT,
+    MAX_TRANSFER_SPEED_LIMIT_KIB_S, OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION,
+    ServerBookmark, SoundPref, VideoRenderMode, VoiceActivationMode,
+};
+pub use sound_pack::{
+    InstalledPack, MAX_PACK_TEXT, SOUND_PACK_EXTENSION, SoundPack, clean_pack_text,
 };
 pub use vad_calibration::{
     MIN_CALIBRATION_SAMPLES, VadCalibrationQuality, VadCalibrationResult, suggest_vad_thresholds,
@@ -155,6 +163,9 @@ pub enum ClientError {
     /// A pet-chicken action failed (microphone, silent cluck, ...); the text is user-facing.
     #[error("{0}")]
     Coop(String),
+    /// Recording, importing or packing sounds failed; the text is user-facing.
+    #[error("{0}")]
+    Sound(String),
 }
 
 impl ClientError {

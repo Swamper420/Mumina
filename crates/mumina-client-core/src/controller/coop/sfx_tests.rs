@@ -1,5 +1,10 @@
+use crate::controller::cues::CueRouter;
+use crate::settings::{ClientSettings, SoundPref};
+use mumina_audio::{PackClip, SoundClip, SoundCue};
+
 use super::{
-    ChickenSfx as S, battle_event_sfx, battle_result_sfx, element_sfx, sequence, sounds_for,
+    ChickenSfx as S, battle_event_sfx, battle_result_sfx, element_sfx, part, rendered, sequence,
+    sounds_for,
 };
 use crate::controller::coop::view::CoopView;
 use mumina_chicken::{ELEMENTS, move_info};
@@ -234,12 +239,42 @@ fn every_element_has_its_own_sound() {
 
 #[test]
 fn sequences_stagger_sounds_and_never_clip() {
-    let one = sequence(&[S::Peck]);
-    let three = sequence(&[S::Peck, S::Peck, S::Peck]);
+    let peck = || (rendered(S::Peck), 1.0);
+    let one = sequence(&[peck()]);
+    let three = sequence(&[peck(), peck(), peck()]);
     assert!(
         three.len() > one.len() * 2,
         "sounds should not all start together"
     );
     assert!(three.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     assert!(sequence(&[]).is_empty());
+}
+
+#[test]
+fn big_moments_follow_their_cue_settings() {
+    let off = SoundPref {
+        enabled: false,
+        ..SoundPref::default()
+    };
+    let quiet = SoundPref {
+        volume_pct: 50,
+        ..SoundPref::default()
+    };
+    let mut settings = ClientSettings::default();
+    settings.set_sound_pref(SoundCue::ChickenVictory, off);
+    settings.set_sound_pref(SoundCue::ChickenDefeat, quiet);
+    let router = CueRouter::new(&settings, None);
+    assert!(part(&router, S::Victory).is_none());
+    assert_eq!(part(&router, S::Defeat).unwrap().1, 0.5);
+    assert_eq!(part(&router, S::Peck).unwrap().1, 1.0);
+
+    let tone: Vec<f32> = (0..9_600).map(|i| (i as f32 * 0.05).sin()).collect();
+    let clip = SoundClip::from_mono(&tone).unwrap();
+    router.set_pack(vec![PackClip {
+        cue: SoundCue::ChickenDefeat,
+        take: None,
+        ogg_opus: clip.encode().unwrap().into(),
+    }]);
+    let (pcm, level) = part(&router, S::Defeat).unwrap();
+    assert_eq!((pcm.len(), level), (clip.pcm().len() / 2, 0.5));
 }

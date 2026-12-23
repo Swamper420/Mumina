@@ -196,6 +196,7 @@ impl ClientController {
             guard.bot_sessions.clear();
             let initial_peers = session.peers().await;
             guard.hydrate_peer_preferences(&initial_peers);
+            guard.chat_cues.reset();
             guard.known_watch_party_channels = session
                 .watch_parties()
                 .await
@@ -548,6 +549,8 @@ pub(super) async fn run_reconnect_loop(
                     let initial_peers = session.peers().await;
                     guard.hydrate_peer_preferences(&initial_peers);
                     guard.reconnect_task = None;
+                    guard.chat_cues.reset();
+                    guard.announce(SoundCue::Connect);
                     if rejoined_channel.is_some() {
                         ClientController::start_audio_locked(&mut guard, Arc::clone(&session));
                     }

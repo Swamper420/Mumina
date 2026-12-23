@@ -2,18 +2,21 @@
 //! panel (with its bot's nickname and channel), forward requests to bots, and tell the UI about
 //! changes with `ControllerEvent::BotPanelsChanged`.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use mumina_audio::SoundCue;
 use mumina_protocol::{
-    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSource, SessionId,
+    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSource, MusicStatus,
+    PeerInfo, SessionId,
 };
 use tokio::task::JoinHandle;
 
 use super::{ClientController, ControllerEvent};
 use crate::bot_panel::{
-    BotPanels, BotPanelsStatus, PANEL_REQUEST_TIMEOUT, PANEL_SLOW_REQUEST_TIMEOUT,
+    BotPanels, BotPanelsStatus, LivePanel, PANEL_REQUEST_TIMEOUT, PANEL_SLOW_REQUEST_TIMEOUT,
 };
 use crate::bot_song::SavedBotSong;
 use crate::chat::unique_destination_path;
@@ -177,9 +180,29 @@ impl ClientController {
         let panels = Arc::new(session.open_bot_panels().await?);
         let mut revision = panels.revision();
         let events_tx = self.events_tx.clone();
+        let (state, session_ref) = (Arc::downgrade(&self.state), Arc::downgrade(session));
+        let source = Arc::downgrade(&panels);
         let pump = tokio::spawn(async move {
+            let mut music = HashMap::new();
             while revision.changed().await.is_ok() {
                 let _ = events_tx.send(ControllerEvent::BotPanelsChanged);
+                let Some(panels) = source.upgrade() else {
+                    break;
+                };
+                let started = music_started(&mut music, &panels.panels());
+                drop(panels);
+                if !started.is_empty()
+                    && let (Some(state), Some(session)) = (state.upgrade(), session_ref.upgrade())
+                {
+                    let peers = session.peers().await;
+                    let state = state.read().await;
+                    let here = state.current_channel_id;
+                    let in_my_channel =
+                        |p: &PeerInfo| p.channel_id == here && started.contains(&p.session_id);
+                    if here.is_some() && peers.iter().any(in_my_channel) {
+                        state.announce(SoundCue::MusicStarted);
+                    }
+                }
             }
         });
         guard.bot_panels = Some(BotPanelsHandle {
@@ -191,9 +214,51 @@ impl ClientController {
     }
 }
 
+/// Bots that went from silence to music since `playing` was updated last. Songs following one
+/// another and bots that show up already playing don't count.
+fn music_started(playing: &mut HashMap<SessionId, bool>, panels: &[LivePanel]) -> Vec<SessionId> {
+    let now: HashMap<SessionId, bool> = panels
+        .iter()
+        .map(|p| {
+            let BotPanel::Music(music) = &p.panel;
+            (p.bot_session_id, music.status != MusicStatus::Stopped)
+        })
+        .collect();
+    let started = now
+        .iter()
+        .filter(|(bot, on)| **on && playing.get(bot) == Some(&false))
+        .map(|(bot, _)| *bot)
+        .collect();
+    *playing = now;
+    started
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_starts_once_and_not_with_every_song() {
+        let panel = |status| {
+            [LivePanel {
+                bot_session_id: 4,
+                panel: BotPanel::Music(mumina_protocol::MusicPanel {
+                    status,
+                    ..Default::default()
+                }),
+                produced_at: std::time::Instant::now(),
+            }]
+        };
+        let mut playing = HashMap::new();
+        let mut hear = |status| music_started(&mut playing, &panel(status));
+        assert!(hear(MusicStatus::Playing).is_empty(), "already playing");
+        assert!(hear(MusicStatus::Stopped).is_empty());
+        assert_eq!(hear(MusicStatus::Loading), [4]);
+        assert!(hear(MusicStatus::Playing).is_empty());
+        assert!(hear(MusicStatus::Loading).is_empty(), "the next song");
+        assert!(hear(MusicStatus::Paused).is_empty());
+        assert!(hear(MusicStatus::Playing).is_empty());
+    }
     use mumina_protocol::MusicPlacement;
 
     #[test]

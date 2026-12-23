@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use directories::UserDirs;
 use mumina_audio::{AudioDeviceInventory, AudioEngine, SoundCue, list_audio_devices};
-use mumina_crypto::format_pubkey_fingerprint;
-use mumina_protocol::{ChannelId, PeerInfo, SessionId};
+use mumina_crypto::{IdentityKeypair, format_pubkey_fingerprint};
+use mumina_protocol::{ChannelId, PeerInfo, PublicKeyBytes, SessionId};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 use tokio::task::JoinHandle;
 
@@ -21,15 +21,18 @@ use crate::settings::{ClientSettings, PeerPreference};
 use crate::{ClientEngine, ClientError, ConnectionState};
 
 mod bot_panel;
+mod chat_cues;
 pub mod coop;
 mod cues;
 mod draw_game;
 mod files;
 mod media_playback;
+mod mic;
 mod model_install;
 pub mod racing;
 mod screen_share;
 mod share_audio;
+mod sounds;
 mod watch_party;
 
 mod audio_settings;
@@ -45,6 +48,7 @@ pub use files::{SharedFileView, SharedFilesView};
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
 pub use share_audio::{ShareAudioOptions, ShareAudioRequest};
+pub use sounds::{SOUND_MAX, SavedSounds, SoundRecording, SoundView, SoundsView};
 use watch_party::PartyPlayer;
 pub use watch_party::WatchPartyPlayerView;
 
@@ -112,6 +116,7 @@ struct ControllerState {
     /// The BotPanel stream, opened when bot panels are first read.
     bot_panels: Option<bot_panel::BotPanelsHandle>,
     cue_router: Arc<CueRouter>,
+    chat_cues: chat_cues::ChatCues,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -120,6 +125,10 @@ impl ControllerState {
         for handle in self.tasks.drain(..) {
             handle.abort();
         }
+    }
+
+    fn own_pubkey(&self) -> PublicKeyBytes {
+        IdentityKeypair::from_secret_bytes(self.engine.identity_secret_bytes()).public_key_bytes()
     }
 
     /// Forget every watched stream and the watch-party player (disconnect / reconnect / session
@@ -174,9 +183,16 @@ impl ControllerState {
         }
     }
 
-    /// Play a synthesized sound cue when `ClientSettings::sound_cues` is enabled.
+    /// Play a sound cue when `ClientSettings::sound_cues` and the cue itself are on.
     fn play_cue(&self, cue: SoundCue) {
         self.cue_router.play(cue);
+    }
+
+    /// [`Self::play_cue`] for what others do: silent while deafened.
+    fn announce(&self, cue: SoundCue) {
+        if !self.self_deafened {
+            self.play_cue(cue);
+        }
     }
 
     fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
@@ -417,8 +433,15 @@ impl ClientController {
         video_hub
             .audio
             .set_output_device(settings.output_device_id.clone());
-        mumina_audio::set_custom_sound_dir(Some(engine.config_dir().join("sounds")));
-        let cue_router = Arc::new(CueRouter::new(&settings));
+        let sound_dir = engine.config_dir().join("sounds");
+        let cue_router = Arc::new(CueRouter::new(&settings, Some(sound_dir.clone())));
+        if let Some(pack) = settings
+            .sound_pack
+            .as_deref()
+            .and_then(|id| crate::sound_pack::PackFolder::new(&sound_dir).load(id))
+        {
+            cue_router.set_pack(pack.clips);
+        }
 
         let state = ControllerState {
             engine,
@@ -464,6 +487,7 @@ impl ClientController {
             shared_files: None,
             bot_panels: None,
             cue_router: Arc::clone(&cue_router),
+            chat_cues: chat_cues::ChatCues::default(),
             tasks: Vec::new(),
         };
 
