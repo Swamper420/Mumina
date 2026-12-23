@@ -160,7 +160,7 @@ pub fn elevation(t: &Track, x: f32, y: f32) -> f32 {
 }
 
 /// The part of the elevation that is stored per terrain cell, 0–15 m.
-fn steps(t: &Track, x: f32, y: f32) -> f32 {
+pub(crate) fn steps(t: &Track, x: f32, y: f32) -> f32 {
     let step = t.layout.pitch() as f32;
     let (x, y) = (x / step, y / step);
     let h = |a, b| (cell(t, a * step, b * step) >> 4) as f32;

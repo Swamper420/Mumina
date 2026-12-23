@@ -85,6 +85,11 @@ fn wrong_held_and_mashed_buttons_do_not_count() {
     tap(&mut r, 1, GAS);
     tap(&mut r, 1, BRAKE);
     assert_eq!(done(&r), 1);
+    assert_eq!(
+        r.state.cars[0].pit.unwrap().fumble,
+        90,
+        "a second and a half"
+    );
     while r.state.cars[0].pit.unwrap().fumble > 0 {
         r.step();
     }
@@ -161,4 +166,62 @@ fn different_crews_service_cars_in_parallel_and_one_crew_cannot_double_book() {
         assert_eq!(r.state.cars[1].service, 1);
         assert_eq!(r.state.cars[2].service, 0);
     }
+}
+
+#[test]
+fn the_crew_straightens_the_bodywork_after_the_last_button() {
+    let stop = |damage: Damage| {
+        let mut r = practice();
+        r.state.phase = Phase::Racing;
+        let c = &mut r.state.cars[0];
+        (c.x, c.y, c.fuel, c.tires, c.damage) = (108., 117., 10., 11., damage);
+        r.step();
+        let planned = r.state.cars[0].pit.unwrap().repair;
+        for _ in 0..60 {
+            r.step();
+        }
+        let c = &r.state.cars[0];
+        assert_eq!(c.damage, damage, "nobody works before the buttons are in");
+        assert_eq!(c.pit.unwrap().repair, planned);
+        for key in c.pit.unwrap().keys {
+            tap(&mut r, 1, key);
+        }
+        let mut last = damage;
+        let mut ticks = 0;
+        while r.state.cars[0].pit.is_some() {
+            let clock = r.state.cars[0].service;
+            r.step();
+            ticks += 1;
+            let c = &r.state.cars[0];
+            assert!(c.damage.total() <= last.total() && c.damage.worst() <= last.worst());
+            assert!(
+                last.worst() - c.damage.worst() <= 10 || planned < 10,
+                "no jumps"
+            );
+            last = c.damage;
+            if let Some(p) = c.pit {
+                assert_eq!((p.repair, c.service), (planned - ticks, clock + 1));
+                assert!(c.damage.worst() > 0 && c.tires < 100.);
+            }
+        }
+        let c = &r.state.cars[0];
+        assert_eq!((c.fuel, c.tires, c.service), (100., 100., 0));
+        assert_eq!(c.damage, Damage::default());
+        assert_eq!(ticks, planned.max(1));
+        planned
+    };
+    let side = |front, rear, left, right| Damage {
+        front,
+        rear,
+        left,
+        right,
+    };
+    assert_eq!(stop(side(0, 0, 0, 0)), 0);
+    assert_eq!(stop(side(100, 100, 100, 100)), 3 * HZ as u16);
+    let (scratch, bump, crash) = (
+        stop(side(0, 0, 3, 0)),
+        stop(side(20, 0, 5, 0)),
+        stop(side(80, 10, 0, 40)),
+    );
+    assert!(0 < scratch && scratch < bump && bump < crash && crash < 2 * HZ as u16);
 }

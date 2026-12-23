@@ -2,7 +2,7 @@
 //!
 //! Coefficients are accelerations per (m/s)² on a car with half a tank, so `k * v²` adds
 //! directly to the other forces in `driving`.
-use crate::driving;
+use crate::{driving, elevation};
 use mumina_protocol::racing::*;
 
 /// Share of drag a full slipstream removes.
@@ -104,10 +104,7 @@ fn wake(follower: &Car, leader: &Car) -> (f32, f32) {
     let (s, c) = leader.heading.sin_cos();
     let (dx, dy) = (leader.x - follower.x, leader.y - follower.y);
     let gap = dx * c + dy * s;
-    if !(1. ..TOW_LENGTH).contains(&gap)
-        || (leader.z - follower.z).abs() > 1.5
-        || (follower.heading - leader.heading).cos() < 0.86
-    {
+    if !(1. ..TOW_LENGTH).contains(&gap) || (follower.heading - leader.heading).cos() < 0.86 {
         return (0., 0.);
     }
     let aside = (dy * c - dx * s).abs();
@@ -125,7 +122,12 @@ fn wake(follower: &Car, leader: &Car) -> (f32, f32) {
 }
 
 /// Set every car's `draft` and `dirty_air` from the cars ahead of it.
-pub(super) fn wakes(cars: &mut [Car]) {
+pub(super) fn wakes(t: &Track, cars: &mut [Car]) {
+    // Air follows the hills, so compare heights above the ground.
+    let mut above = [0.; MAX_DRIVERS];
+    for (h, c) in above.iter_mut().zip(cars.iter()) {
+        *h = c.z - elevation(t, c.x, c.y);
+    }
     let clear = |c: &Car| {
         c.finished.is_none() && c.sinking == 0 && c.service == 0 && c.pit.is_none() && !c.airborne
     };
@@ -133,7 +135,7 @@ pub(super) fn wakes(cars: &mut [Car]) {
         let (mut still, mut calm) = (1., 1.);
         if clear(&cars[i]) {
             for (j, leader) in cars.iter().enumerate() {
-                if i != j && clear(leader) {
+                if i != j && clear(leader) && (above[i] - above[j]).abs() <= 1.5 {
                     let (tow, dirt) = wake(&cars[i], leader);
                     still *= 1. - tow;
                     calm *= 1. - dirt;

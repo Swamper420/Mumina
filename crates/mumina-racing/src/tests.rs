@@ -4,9 +4,14 @@ const RED: Paint = Paint::basic(Model::Korolla, 0xe32928);
 
 mod aero;
 mod contact;
+mod damage;
 mod driving;
+mod hills;
 mod pits;
+mod race;
+mod rubber;
 mod surveyed;
+mod tuning;
 
 fn practice() -> Race {
     let mut r = Race {

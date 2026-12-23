@@ -2,7 +2,9 @@
 //! short sub-steps so closing speeds of several metres per tick neither pass through nor
 //! come out on the wrong side.
 use super::body::{BODY_REACH, Body, Contact, Vec2, cross, dot};
-use super::{CAR_LENGTH, CAR_WIDTH, Motion, crowd::Index, elevation, radius};
+use super::{
+    CAR_LENGTH, CAR_WIDTH, Motion, crowd::Index, damage::crumple, deck, elevation, radius,
+};
 use mumina_protocol::racing::{Car, HZ, MAX_DRIVERS, Prop, Track};
 
 const DT: f32 = 1. / HZ as f32;
@@ -71,7 +73,7 @@ pub(super) fn resolve(t: &Track, index: &Index, cars: &mut [Car], motion: &mut [
                 let (left, right) = cars.split_at_mut(i);
                 let (before, after) = motion.split_at_mut(i);
                 for (a, ma) in left.iter_mut().zip(before) {
-                    touched |= pair(a, ma, &mut right[0], &mut after[0]);
+                    touched |= pair(t, a, ma, &mut right[0], &mut after[0]);
                 }
             }
             for (c, m) in cars.iter_mut().zip(motion.iter_mut()) {
@@ -86,42 +88,67 @@ pub(super) fn resolve(t: &Track, index: &Index, cars: &mut [Car], motion: &mut [
     }
 }
 
-fn pair(a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) -> bool {
+/// Whether two touching cars are on different levels. Each is measured from the road under
+/// it, or a car would drive into the one ahead on a steep hill.
+fn stacked(t: &Track, a: &Car, b: &Car) -> bool {
+    let level = |c: &Car| {
+        let raised = a.on_bridge && b.on_bridge;
+        let deck = if raised { deck(t, c.x, c.y) } else { None };
+        c.z - elevation(t, c.x, c.y) - deck.unwrap_or_default()
+    };
+    (level(a) - level(b)).abs() > 1.5
+}
+
+fn pair(t: &Track, a: &mut Car, ma: &mut Motion, b: &mut Car, mb: &mut Motion) -> bool {
     let apart = (a.x - b.x).abs().max((a.y - b.y).abs());
-    if apart >= 2. * BODY_REACH
-        || !active(a)
-        || !active(b)
-        || (a.z - b.z).abs() > 1.5
-        || (a.service > 0 && b.service > 0)
-    {
+    if apart >= 2. * BODY_REACH || !active(a) || !active(b) || (a.service > 0 && b.service > 0) {
         return false;
     }
     let body = |c: &Car| Body::new((c.x, c.y, c.heading));
     let Some(hit) = body(a).body(&body(b)) else {
         return false;
     };
+    if stacked(t, a, b) {
+        return false;
+    }
     let (n, arm) = (hit.normal, hit.arm);
     let other = (arm.0 + a.x - b.x, arm.1 + a.y - b.y);
     // Equal masses, except that a car on the jacks stays fixed.
-    let (share, closing) = if a.service > 0 {
+    let (share, blow) = if a.service > 0 {
         (0., strike(mb, other, None, (-n.0, -n.1)))
     } else if b.service > 0 {
         (1., strike(ma, arm, None, n))
     } else {
         (0.5, strike(ma, arm, Some((mb, other)), n))
     };
-    for (c, m, f) in [(a, ma, share), (b, mb, share - 1.)] {
-        m.impact = m.impact.max(closing);
+    for (c, m, f, n, arm) in [
+        (a, ma, share, n, arm),
+        (b, mb, 1. - share, (-n.0, -n.1), other),
+    ] {
+        m.impact = m.impact.max(blow.closing);
+        // The crew's jacks and barriers look after the car they work on.
+        if c.service == 0 {
+            crumple(c, m, blow.push, n, arm);
+        }
         c.x += f * hit.depth * n.0;
         c.y += f * hit.depth * n.1;
     }
     true
 }
 
+/// How hard a contact was.
+#[derive(Default)]
+struct Blow {
+    /// How fast the two centres were closing.
+    closing: f32,
+    /// Change of speed it gave each car along the normal. Repeated contact within one crash
+    /// adds up to the whole, where the closing speed would count twice.
+    push: f32,
+}
+
 /// Exchange momentum at a contact point: bounce along the normal `n`, which points into
-/// `a`, and scrape across it. `None` is something that doesn't budge. Returns how fast the
-/// two centres were closing.
-fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) -> f32 {
+/// `a`, and scrape across it. `None` is something that doesn't budge.
+fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) -> Blow {
     let at = |m: &Motion, r: Vec2| (m.vx - m.yaw * r.1, m.vy + m.yaw * r.0);
     let (mut rel, mut linear) = (at(a, arm), (a.vx, a.vy));
     if let Some((m, r)) = &b {
@@ -131,7 +158,7 @@ fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) ->
     }
     let closing = -dot(rel, n);
     if closing <= 0. {
-        return 0.;
+        return Blow::default();
     }
     let spin = (closing / FIRM).min(1.) / INERTIA;
     // How easily the contact point gives way in one direction.
@@ -161,14 +188,19 @@ fn strike(a: &mut Motion, arm: Vec2, b: Option<(&mut Motion, Vec2)>, n: Vec2) ->
     if let Some((m, r)) = b {
         apply(m, r, -1.);
     }
-    (-dot(linear, n)).max(0.)
+    Blow {
+        closing: (-dot(linear, n)).max(0.),
+        push,
+    }
 }
 
 /// Push a car out of something solid.
 fn repel(c: &mut Car, m: &mut Motion, hit: Contact) {
     c.x += hit.depth * hit.normal.0;
     c.y += hit.depth * hit.normal.1;
-    m.impact = m.impact.max(strike(m, hit.arm, None, hit.normal));
+    let blow = strike(m, hit.arm, None, hit.normal);
+    m.impact = m.impact.max(blow.closing);
+    crumple(c, m, blow.push, hit.normal, hit.arm);
 }
 
 fn scenery(t: &Track, index: &Index, c: &mut Car, m: &mut Motion) -> bool {

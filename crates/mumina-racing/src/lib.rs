@@ -7,6 +7,7 @@ pub use circuits::*;
 mod collision;
 mod crowd;
 pub use crowd::SPECTATOR_RADIUS;
+mod damage;
 mod driving;
 #[cfg(test)]
 use driving::handling;
@@ -16,6 +17,8 @@ pub use geometry::*;
 mod pit;
 mod progress;
 use progress::progress;
+mod rubber;
+use rubber::Rubber;
 mod track;
 use mumina_protocol::{SessionId, racing::*};
 use std::sync::Arc;
@@ -41,6 +44,14 @@ struct Motion {
     lap_start: u32,
     safe: Option<(f32, f32, f32)>,
     impact: f32,
+    /// How fast the tires slid beyond their peak last tick, m/s.
+    scrub: f32,
+    /// Grip the worn-in ground adds, as a share of a fresh surface.
+    line: f32,
+    /// Fractions of a percent of damage per side, in the order of `Damage`.
+    chips: [f32; 4],
+    /// The damage the car brought into its current pit stop.
+    came_in: Damage,
 }
 
 impl Motion {
@@ -57,6 +68,8 @@ pub struct Race {
     motion: Vec<Motion>,
     /// Scenery lookup for the track it was built from. Rebuilt whenever `track` changes.
     index: Option<(Arc<Track>, crowd::Index)>,
+    /// How the race has worn the ground in so far.
+    rubber: Rubber,
 }
 
 impl Default for Race {
@@ -71,6 +84,7 @@ impl Default for Race {
             },
             motion: Vec::new(),
             index: None,
+            rubber: Rubber::default(),
         }
     }
 }
@@ -119,6 +133,7 @@ impl Race {
         self.state.phase = Phase::Lobby;
         self.state.ticks = 0;
         self.state.downed.clear();
+        self.rubber.clear();
         self.motion.fill(Motion::default());
         for (i, c) in self.state.cars.iter_mut().enumerate() {
             *c = new_car(&self.track, i, c.id, std::mem::take(&mut c.name), c.paint);
@@ -199,6 +214,7 @@ impl Race {
             self.index = Some((self.track.clone(), crowd::Index::new(&self.track)));
         }
         let index = &self.index.as_ref().expect("built above").1;
+        self.rubber.prepare(&self.track);
         let Standings {
             cars,
             downed,
@@ -213,7 +229,7 @@ impl Race {
             }
         }
         let mut previous = [(0., 0., 0.); MAX_DRIVERS];
-        aero::wakes(cars);
+        aero::wakes(&self.track, cars);
         for (i, c) in cars.iter_mut().enumerate() {
             previous[i] = (c.x, c.y, c.heading);
             c.stained = c.stained.saturating_sub(1);
@@ -235,7 +251,15 @@ impl Race {
                     continue;
                 }
                 if !pit::service(&self.track, c, m, &occupied, ticks) {
+                    m.line = self.rubber.grip(&self.track, c);
                     drive(&self.track, c, m);
+                    self.rubber
+                        .lay(&self.track, c, m, (previous[i].0, previous[i].1));
+                    c.line_grip = if c.airborne || c.on_bridge {
+                        0
+                    } else {
+                        (m.line * 100.).round() as i8
+                    };
                 }
                 if c.service > 0 {
                     occupied[i] = self.motion[i].serviced;
@@ -288,7 +312,13 @@ impl Race {
                         m.safe = Some((c.x, c.y, c.heading));
                     }
                 }
-                progress(&self.track, c, &mut self.motion[i], ticks, previous[i]);
+                progress(&self.track, c, m, ticks, previous[i]);
+                if c.finished.is_some() {
+                    // Nothing moves this car any more, so leave it standing on the ground.
+                    (c.airborne, c.skidding, c.line_grip) = (false, false, 0);
+                    c.z = road(&self.track, c.x, c.y, c.on_bridge);
+                    *m = Motion::default();
+                }
             }
         }
         if cars.iter().all(|c| c.finished.is_some()) {

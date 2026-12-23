@@ -13,10 +13,10 @@ use mumina_protocol::racing::*;
 const CELL: f32 = 16.;
 /// Spectators stand about a metre wide.
 pub const SPECTATOR_RADIUS: f32 = 0.6;
-/// A standing fan takes this share of the car's speed.
-const KNOCKDOWN: f32 = 0.55;
+/// Share of the car's speed left after running down a standing fan.
+const KNOCKDOWN: f32 = 0.88;
 /// Driving through a fallen fan drags a little every tick.
-const SPLAT_DRAG: f32 = 0.975;
+const SPLAT_DRAG: f32 = 0.993;
 
 #[derive(Default)]
 pub(crate) struct Index {
@@ -112,10 +112,9 @@ pub(crate) fn trample(
         // A glancing blow twists the chassis away from the side that hit.
         let (s, co) = c.heading.sin_cos();
         let side = (o.at.y as f32 - c.y) * co - (o.at.x as f32 - c.x) * s;
-        let kick = -side.signum() * (speed * 0.04).min(1.4);
+        let kick = -side.signum() * (speed * 0.014).min(0.5);
         m.yaw += kick;
-        m.shake(kick);
-        m.impact = m.impact.max(speed * 0.3);
+        m.impact = m.impact.max(speed * 0.12);
         c.stained = STAIN_TICKS;
     }
     knocked
