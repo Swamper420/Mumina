@@ -2,7 +2,7 @@
 //! part of the course an edit touched, and handles the local and server libraries.
 use super::{App, Draft, Game, PROPS, art, on, render};
 use crate::ui_util::string_model;
-use mumina_client_core::racing::{CIRCUITS, Damage, Tool, elevation, problems, surface, validate};
+use mumina_client_core::racing::{CIRCUITS, Repaint, Tool, elevation, problems, surface, validate};
 use mumina_protocol::racing::*;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -223,9 +223,9 @@ impl Game {
         );
         self.mark(t);
         match damage {
-            Damage::None => {}
-            Damage::Full => self.paint_course(Arc::new(t.clone()), vec![]),
-            Damage::Area(a) => {
+            Repaint::None => {}
+            Repaint::Full => self.paint_course(Arc::new(t.clone()), vec![]),
+            Repaint::Area(a) => {
                 let rect = render::damage(t.layout, a);
                 let t = t.clone();
                 drop(draft);
