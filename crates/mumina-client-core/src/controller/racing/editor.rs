@@ -4,19 +4,26 @@
 use super::{angle, distance, gate_distance};
 use mumina_protocol::racing::*;
 use mumina_racing::{bridge_lift, fits, surface};
-use std::collections::VecDeque;
 
-const HISTORY: usize = 60;
+mod ground;
+mod history;
+pub use ground::{MAX_RADIUS, MIN_HILL_RADIUS};
+use history::History;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Paint(Surface),
     /// Flood the connected area of one surface with another.
     Fill(Surface),
+    /// Raise or lower the terrain in one-metre steps.
     Raise,
     Lower,
     /// Even out bumps toward the local average height.
     Smooth,
+    /// Raise the wide smooth hills by this many metres per stroke.
+    RaiseHill(u8),
+    LowerHill(u8),
+    SmoothHill,
     Place(Prop, u8),
     /// Press and drag for a custom line. A click spans the road automatically.
     Gate,
@@ -45,6 +52,14 @@ impl Area {
             y1: y + r,
         }
     }
+    fn grow(self, r: f32) -> Self {
+        Self {
+            x0: self.x0 - r,
+            y0: self.y0 - r,
+            x1: self.x1 + r,
+            y1: self.y1 + r,
+        }
+    }
     fn union(self, o: Self) -> Self {
         Self {
             x0: self.x0.min(o.x0),
@@ -57,10 +72,26 @@ impl Area {
 
 /// What the course image needs after edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Damage {
+pub enum Repaint {
     None,
     Full,
     Area(Area),
+}
+
+impl Repaint {
+    fn add(&mut self, area: Area) {
+        self.join_in(Self::Area(area));
+    }
+    fn join_in(&mut self, o: Self) {
+        *self = self.join(o);
+    }
+    fn join(self, o: Self) -> Self {
+        match (self, o) {
+            (Self::Full, _) | (_, Self::Full) => Self::Full,
+            (Self::Area(a), Self::Area(b)) => Self::Area(a.union(b)),
+            (Self::None, d) | (d, Self::None) => d,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,13 +103,17 @@ enum Grab {
 
 pub struct Draft {
     pub track: Track,
-    history: VecDeque<Track>,
-    future: Vec<Track>,
+    history: History,
+    /// The track as the edit under way found it.
+    before: Option<Track>,
     last: Option<Point>,
     /// First end of a checkpoint line, or where a start drag began.
     pub anchor: Option<Point>,
+    /// How far off a click may be, in metres. The view sets it, so that things stay easy to
+    /// grab on a big circuit seen from afar.
+    pub reach: f32,
     grab: Option<Grab>,
-    damage: Damage,
+    damage: Repaint,
 }
 
 /// How far a prop's artwork reaches around its base, in metres.
@@ -99,75 +134,78 @@ fn spacing(kind: Prop) -> f32 {
     if kind == Prop::Spectator { 1.6 } else { 3. }
 }
 
+/// Flat ground has no hill grid.
+fn level(hills: &mut Vec<u8>) {
+    if hills.iter().all(|h| *h == 0) {
+        *hills = Vec::new();
+    }
+}
+
 impl Draft {
-    pub fn new(track: Track) -> Self {
+    pub fn new(mut track: Track) -> Self {
+        level(&mut track.hills);
         Self {
             track,
-            history: VecDeque::new(),
-            future: Vec::new(),
+            history: History::default(),
+            before: None,
             last: None,
             anchor: None,
+            reach: 3.,
             grab: None,
-            damage: Damage::Full,
+            damage: Repaint::Full,
         }
     }
 
     pub fn can_undo(&self) -> bool {
-        self.anchor.is_some() || !self.history.is_empty()
+        self.anchor.is_some() || self.before.is_some() || self.history.can_undo()
     }
     pub fn can_redo(&self) -> bool {
-        !self.future.is_empty()
+        self.history.can_redo()
     }
 
     /// Repaint needed since the last call.
-    pub fn take_damage(&mut self) -> Damage {
-        std::mem::replace(&mut self.damage, Damage::None)
-    }
-
-    fn damage(&mut self, area: Area) {
-        self.damage = match self.damage {
-            Damage::Full => Damage::Full,
-            Damage::None => Damage::Area(area),
-            Damage::Area(a) => Damage::Area(a.union(area)),
-        };
+    pub fn take_damage(&mut self) -> Repaint {
+        std::mem::replace(&mut self.damage, Repaint::None)
     }
 
     pub fn undo(&mut self) {
         if self.anchor.take().is_some() {
             return;
         }
-        if let Some(t) = self.history.pop_back() {
-            self.future.push(std::mem::replace(&mut self.track, t));
-            self.damage = Damage::Full;
-        }
+        self.seal();
+        let damage = self.history.undo(&mut self.track);
+        self.damage.join_in(damage);
         self.last = None;
         self.grab = None;
     }
 
     pub fn redo(&mut self) {
         self.anchor = None;
-        if let Some(t) = self.future.pop() {
-            self.history
-                .push_back(std::mem::replace(&mut self.track, t));
-            self.damage = Damage::Full;
-        }
+        self.seal();
+        let damage = self.history.redo(&mut self.track);
+        self.damage.join_in(damage);
         self.last = None;
         self.grab = None;
     }
 
+    /// Everything until [`Self::seal`] is one undo step.
     fn remember(&mut self) {
-        if self.history.len() >= HISTORY {
-            self.history.pop_front();
-        }
-        self.history.push_back(self.track.clone());
-        self.future.clear();
+        self.seal();
+        self.before = Some(self.track.clone());
+        self.history.drop_future();
     }
 
-    /// Start over on a blank standard circuit. Undo brings the old one back.
-    pub fn clear(&mut self) {
+    fn seal(&mut self) {
+        level(&mut self.track.hills);
+        if let Some(before) = self.before.take() {
+            self.history.push(before, &self.track);
+        }
+    }
+
+    /// Start over on a blank circuit. Undo brings the old one back.
+    pub fn clear(&mut self, layout: Layout) {
         self.remember();
         self.anchor = None;
-        let layout = Layout::default();
         self.track = Track {
             layout,
             terrain: vec![0; layout.cells()],
@@ -183,7 +221,8 @@ impl Draft {
             laps: 3,
         };
         self.last = None;
-        self.damage = Damage::Full;
+        self.damage = Repaint::Full;
+        self.seal();
     }
 
     fn inside(&self, p: Point) -> bool {
@@ -195,7 +234,7 @@ impl Draft {
         &mut self,
         p: Point,
         tool: Tool,
-        radius: u8,
+        radius: u16,
         begin: bool,
     ) -> Result<(), &'static str> {
         if !self.inside(p) {
@@ -235,7 +274,7 @@ impl Draft {
         }
         let prev = self.last.replace(p).unwrap_or(p);
         if tool == Tool::Erase {
-            let r = radius.clamp(1, 48) as f32;
+            let r = f32::from(radius.clamp(1, MAX_RADIUS));
             let t = &mut self.track;
             let mut hit = None::<Area>;
             let mut add = |a: Area| hit = Some(hit.map_or(a, |h| h.union(a)));
@@ -249,15 +288,27 @@ impl Draft {
             });
             t.gates.retain(|g| gate_distance(*g, x, y) > r);
             if let Some(a) = hit {
-                self.damage(a);
+                self.damage.add(a);
             }
             return Ok(());
         }
-        self.terrain(prev, p, tool, radius)
+        if matches!(
+            tool,
+            Tool::RaiseHill(_) | Tool::LowerHill(_) | Tool::SmoothHill
+        ) {
+            return self.hills(prev, p, tool, radius, begin);
+        }
+        self.cells(prev, p, tool, radius)
     }
 
-    /// Pointer up. Completes checkpoint lines and start drags.
+    /// Pointer up. Completes checkpoint lines and start drags, and closes the undo step.
     pub fn release(&mut self, p: Point, tool: Tool) -> Result<(), &'static str> {
+        let result = self.finish(p, tool);
+        self.seal();
+        result
+    }
+
+    fn finish(&mut self, p: Point, tool: Tool) -> Result<(), &'static str> {
         self.last = None;
         self.grab = None;
         let Some(a) = self.anchor else {
@@ -267,7 +318,8 @@ impl Draft {
             x: p.x.min(self.track.layout.width() as u16 - 1),
             y: p.y.min(self.track.layout.height() as u16 - 1),
         };
-        let dragged = (a.x as f32 - p.x as f32).hypot(a.y as f32 - p.y as f32) >= 3.;
+        let dragged =
+            (a.x as f32 - p.x as f32).hypot(a.y as f32 - p.y as f32) >= self.reach.max(3.);
         match tool {
             Tool::Gate => {
                 self.anchor = None;
@@ -293,8 +345,10 @@ impl Draft {
                 let old = self.track.start;
                 self.track.start = a;
                 self.track.direction = direction;
-                self.damage(Area::around(old.x as f32, old.y as f32, GRID_REACH));
-                self.damage(Area::around(a.x as f32, a.y as f32, GRID_REACH));
+                self.damage
+                    .add(Area::around(old.x as f32, old.y as f32, GRID_REACH));
+                self.damage
+                    .add(Area::around(a.x as f32, a.y as f32, GRID_REACH));
                 Ok(())
             }
             _ => {
@@ -341,7 +395,7 @@ impl Draft {
             self.remember();
         }
         self.track.objects.push(obj);
-        self.damage(Area::around(x, y, extent(kind)));
+        self.damage.add(Area::around(x, y, extent(kind)));
         Ok(())
     }
 
@@ -355,7 +409,9 @@ impl Draft {
                 .enumerate()
                 .map(|(i, o)| (i, distance(o.at, x, y)))
                 // Big props can be grabbed anywhere on their footprint.
-                .filter(|(i, d)| *d <= super::radius(t.objects[*i].kind).max(4.) + 1.)
+                .filter(|(i, d)| {
+                    *d <= super::radius(t.objects[*i].kind).max(4.).max(self.reach) + 1.
+                })
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             let end = t
                 .gates
@@ -363,11 +419,11 @@ impl Draft {
                 .enumerate()
                 .flat_map(|(i, g)| [(i, true, g.a), (i, false, g.b)])
                 .map(|(i, first, q)| (i, first, distance(q, x, y)))
-                .filter(|(.., d)| *d <= 3.)
+                .filter(|(.., d)| *d <= self.reach.max(3.))
                 .min_by(|a, b| a.2.total_cmp(&b.2));
             self.grab = if let Some((i, first, _)) = end {
                 Some(Grab::GateEnd(i, first))
-            } else if distance(t.start, x, y) <= 4. {
+            } else if distance(t.start, x, y) <= self.reach.max(4.) {
                 Some(Grab::Start)
             } else {
                 object.map(|(i, _)| Grab::Object(i))
@@ -388,14 +444,16 @@ impl Draft {
                 }
                 self.track.objects[i] = moved;
                 let r = extent(o.kind);
-                self.damage(Area::around(o.at.x as f32, o.at.y as f32, r));
-                self.damage(Area::around(x, y, r));
+                self.damage
+                    .add(Area::around(o.at.x as f32, o.at.y as f32, r));
+                self.damage.add(Area::around(x, y, r));
             }
             Some(Grab::Start) => {
                 let old = self.track.start;
                 self.track.start = p;
-                self.damage(Area::around(old.x as f32, old.y as f32, GRID_REACH));
-                self.damage(Area::around(x, y, GRID_REACH));
+                self.damage
+                    .add(Area::around(old.x as f32, old.y as f32, GRID_REACH));
+                self.damage.add(Area::around(x, y, GRID_REACH));
             }
             Some(Grab::GateEnd(i, first)) => {
                 let g = &mut self.track.gates[i];
@@ -406,128 +464,6 @@ impl Draft {
             }
             None => {}
         }
-        Ok(())
-    }
-
-    fn fill(&mut self, p: Point, s: Surface) -> Result<(), &'static str> {
-        let l = self.track.layout;
-        let step = l.pitch();
-        let (cols, rows) = (l.columns(), l.rows());
-        let start = p.x as usize / step + p.y as usize / step * cols;
-        let from = self.track.terrain[start] & 15;
-        if from == s as u8 {
-            return Err("That area already has this surface");
-        }
-        self.remember();
-        let terrain = &mut self.track.terrain;
-        let mut stack = vec![start];
-        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-        while let Some(i) = stack.pop() {
-            if terrain[i] & 15 != from {
-                continue;
-            }
-            terrain[i] = (terrain[i] & 240) | s as u8;
-            let (cx, cy) = (i % cols, i / cols);
-            (x0, y0, x1, y1) = (x0.min(cx), y0.min(cy), x1.max(cx), y1.max(cy));
-            if cx > 0 {
-                stack.push(i - 1);
-            }
-            if cx + 1 < cols {
-                stack.push(i + 1);
-            }
-            if cy > 0 {
-                stack.push(i - cols);
-            }
-            if cy + 1 < rows {
-                stack.push(i + cols);
-            }
-        }
-        let m = step as f32;
-        self.damage(Area {
-            x0: x0 as f32 * m - 4.,
-            y0: y0 as f32 * m - 4.,
-            x1: (x1 + 1) as f32 * m + 4.,
-            y1: (y1 + 1) as f32 * m + 4.,
-        });
-        Ok(())
-    }
-
-    fn terrain(
-        &mut self,
-        prev: Point,
-        p: Point,
-        tool: Tool,
-        radius: u8,
-    ) -> Result<(), &'static str> {
-        let l = self.track.layout;
-        let (x, y) = (p.x as f32, p.y as f32);
-        let r = radius.clamp(1, 48) as usize;
-        let (dx, dy) = (prev.x as f32 - x, prev.y as f32 - y);
-        let len = (dx * dx + dy * dy).max(1.);
-        let original = self.history.back().ok_or("Begin a stroke first")?;
-        let step = l.pitch();
-        let j0 = (prev.y.min(p.y) as usize).saturating_sub(r) / step;
-        let j1 = (prev.y.max(p.y) as usize + r).min(l.height() - 1) / step;
-        let i0 = (prev.x.min(p.x) as usize).saturating_sub(r) / step;
-        let i1 = (prev.x.max(p.x) as usize + r).min(l.width() - 1) / step;
-        // Sample the local average before changing anything.
-        let level = if tool == Tool::Smooth {
-            let mut sum = 0.;
-            let mut n = 0.;
-            for j in j0..=j1 {
-                for i in i0..=i1 {
-                    sum += f32::from(self.track.terrain[j * l.columns() + i] >> 4);
-                    n += 1.;
-                }
-            }
-            sum / n
-        } else {
-            0.
-        };
-        let t = &mut self.track;
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let center = (step - 1) as f32 * 0.5;
-                let (a, b) = (
-                    (i * step) as f32 + center - x,
-                    (j * step) as f32 + center - y,
-                );
-                let u = ((a * dx + b * dy) / len).clamp(0., 1.);
-                let d = (a - u * dx).hypot(b - u * dy);
-                if d > r as f32 {
-                    continue;
-                }
-                let idx = j * l.columns() + i;
-                let v = &mut t.terrain[idx];
-                match tool {
-                    Tool::Paint(s) => *v = (*v & 240) | s as u8,
-                    Tool::Smooth => {
-                        let h = f32::from(*v >> 4);
-                        let pull = 0.5 * (1. - d / r as f32);
-                        let next = (h + (level - h) * pull).round().clamp(0., 15.) as u8;
-                        *v = (*v & 15) | (next << 4);
-                    }
-                    _ => {
-                        let delta = (3. * (1. - d / r as f32)).ceil() as u8 * 16;
-                        let base = original.terrain[idx] & 240;
-                        let h = if tool == Tool::Raise {
-                            (*v & 240).max(base.saturating_add(delta) & 240)
-                        } else {
-                            (*v & 240).min(base.saturating_sub(delta))
-                        };
-                        *v = (*v & 15) | h;
-                    }
-                }
-            }
-        }
-        // Slopes shade their neighbours and hills lift the scenery standing on them.
-        let m = step as f32;
-        self.damage(Area {
-            x0: (i0 * step) as f32 - 12.,
-            y0: (j0 * step) as f32 - 12.,
-            x1: ((i1 + 1) as f32) * m + 12.,
-            y1: ((j1 + 1) as f32) * m + 12.,
-        });
         Ok(())
     }
 }

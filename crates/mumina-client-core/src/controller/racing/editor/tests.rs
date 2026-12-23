@@ -3,7 +3,7 @@ use crate::racing::{harbor_loop, pine_bay};
 
 fn blank() -> Draft {
     let mut d = Draft::new(pine_bay());
-    d.clear();
+    d.clear(Layout::Standard);
     d.take_damage();
     d
 }
@@ -57,7 +57,7 @@ fn start_drag_aims_the_grid_in_fifteen_degree_steps() {
     d.stroke(a, Tool::Start(0), 1, true).unwrap();
     d.release(Point { x: 100, y: 60 }, Tool::Start(0)).unwrap();
     assert_eq!((d.track.start, d.track.direction), (a, 18));
-    assert!(matches!(d.take_damage(), Damage::Area(_)));
+    assert!(matches!(d.take_damage(), Repaint::Area(_)));
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn crowd_brush_spaces_fans_and_fill_floods_one_region() {
     assert_eq!(surface(t, 40., 40.), Surface::Water);
     assert_eq!(surface(t, 100., 100.), Surface::Grass);
     assert_eq!(surface(t, 20., 40.), Surface::Asphalt);
-    let Damage::Area(a) = d.take_damage() else {
+    let Repaint::Area(a) = d.take_damage() else {
         panic!("fill reports its area");
     };
     assert!(a.x1 < 70. && a.y1 < 70.);
@@ -142,7 +142,7 @@ fn smoothing_levels_a_spike() {
 fn standard_layout_reaches_far_corner_and_undo_restores_classic() {
     let original = pine_bay();
     let mut d = Draft::new(original.clone());
-    d.clear();
+    d.clear(Layout::Standard);
     let p = Point { x: 299, y: 151 };
     d.stroke(p, Tool::Paint(Surface::Gravel), 1, true).unwrap();
     assert_eq!(surface(&d.track, 299., 151.), Surface::Gravel);
@@ -163,7 +163,7 @@ fn standard_layout_reaches_far_corner_and_undo_restores_classic() {
         d.undo();
     }
     assert_eq!(d.track, original);
-    assert_eq!(d.take_damage(), Damage::Full);
+    assert_eq!(d.take_damage(), Repaint::Full);
 }
 
 #[test]
@@ -271,4 +271,202 @@ fn circuit_built_from_blank_with_the_tools_is_raced_for_a_lap() {
         on_road * 10 >= racing * 9,
         "drove the road for only {on_road} of {racing} ticks"
     );
+}
+
+fn at(x: u16, y: u16) -> Point {
+    Point { x, y }
+}
+
+/// One press at `a`, a drag to `b` and a release.
+fn sweep(d: &mut Draft, tool: Tool, radius: u16, a: Point, b: Point) {
+    d.stroke(a, tool, radius, true).unwrap();
+    d.stroke(b, tool, radius, false).unwrap();
+    d.release(b, tool).unwrap();
+}
+
+#[test]
+fn hills_rise_by_the_height_asked_for_and_fall_back_to_flat_ground() {
+    use mumina_racing::hill;
+    for (layout, radius) in [
+        (Layout::Standard, 40),
+        (Layout::Grand, 100),
+        (Layout::Huge, 250),
+    ] {
+        let mut d = Draft::new(pine_bay());
+        d.clear(layout);
+        assert!(d.track.hills.is_empty());
+        let (w, h) = (layout.width() as u16, layout.height() as u16);
+        let top = at(w / 2 / 25 * 25, h / 2 / 25 * 25);
+        let up = Tool::RaiseHill(8);
+        d.take_damage();
+        d.stroke(top, up, radius, true).unwrap();
+        // Lingering doesn't build a tower.
+        for _ in 0..20 {
+            d.stroke(top, up, radius, false).unwrap();
+        }
+        d.release(top, up).unwrap();
+        let peak = |d: &Draft| hill(&d.track, top.x as f32, top.y as f32);
+        let once = peak(&d);
+        assert!((6. ..=9.).contains(&once), "{layout:?}: {once} m");
+        assert!(matches!(d.take_damage(), Repaint::Area(a) if a.x0 < top.x as f32));
+        assert_eq!(hill(&d.track, 0., 0.), 0.);
+        d.stroke(top, up, radius, true).unwrap();
+        d.release(top, up).unwrap();
+        assert!(peak(&d) > once * 1.8);
+        // A rougher neighbour evens out.
+        let slope = |d: &Draft| {
+            let x = top.x as f32 + f32::from(radius) / 2.;
+            hill(&d.track, x - 10., top.y as f32) - hill(&d.track, x + 10., top.y as f32)
+        };
+        let steep = slope(&d);
+        for _ in 0..6 {
+            sweep(&mut d, Tool::SmoothHill, radius, top, top);
+        }
+        assert!(slope(&d) < steep && slope(&d) > 0.);
+        let hills = d.track.hills.clone();
+        // Flat ground needs no grid, so the last of these strokes drops it.
+        for _ in 0..3 {
+            if !d.track.hills.is_empty() {
+                sweep(&mut d, Tool::LowerHill(20), 300, top, top);
+            }
+        }
+        assert!(d.track.hills.is_empty());
+        while d.track.hills != hills {
+            assert!(d.can_undo());
+            d.undo();
+        }
+        assert!(matches!(d.take_damage(), Repaint::Area(_)));
+        let frame = mumina_protocol::encode_cbor_frame(&d.track).unwrap();
+        let back: Track = mumina_protocol::decode_cbor_payload(&frame[4..]).unwrap();
+        assert_eq!(back, d.track);
+    }
+}
+
+#[test]
+fn there_is_nothing_to_lower_on_flat_land() {
+    let mut d = blank();
+    assert!(d.stroke(at(150, 75), Tool::LowerHill(5), 60, true).is_err());
+    d.release(at(150, 75), Tool::LowerHill(5)).unwrap();
+    assert!(d.track.hills.is_empty());
+    // The refused stroke leaves no undo step: this goes straight back to Pine Bay.
+    d.undo();
+    assert_eq!(d.track, pine_bay());
+}
+
+#[test]
+fn sixty_edits_of_a_huge_circuit_stay_small_and_undo_exactly() {
+    let mut d = Draft::new(pine_bay());
+    d.clear(Layout::Huge);
+    let mut states = vec![d.track.clone()];
+    let road = Tool::Paint(Surface::Asphalt);
+    for k in 0..59u16 {
+        let (a, b) = (
+            at(60 + k * 48, 100 + k * 20),
+            at(2900 - k * 40, 1500 - k * 9),
+        );
+        match k % 5 {
+            0 => sweep(&mut d, Tool::RaiseHill(9), 200, a, b),
+            1 => sweep(&mut d, Tool::Raise, 60, a, b),
+            2 => sweep(&mut d, Tool::Place(Prop::Tree, 3), 1, a, b),
+            3 => {
+                d.stroke(a, Tool::Start(4), 1, true).unwrap();
+                d.release(a, Tool::Start(4)).unwrap();
+            }
+            _ => sweep(&mut d, road, 10, a, b),
+        }
+        if d.track != *states.last().unwrap() {
+            states.push(d.track.clone());
+        }
+    }
+    // As many copies of the map would be 70 MB.
+    let (steps, bytes) = (states.len() - 1, d.history.bytes());
+    eprintln!("{steps} steps take {bytes} bytes");
+    assert!(
+        steps > 40 && bytes < 6 << 20,
+        "{steps} steps, {bytes} bytes"
+    );
+    for t in states.iter().rev() {
+        assert_eq!(d.track, *t);
+        d.undo();
+    }
+    assert_eq!(d.track, pine_bay());
+    for t in &states {
+        d.redo();
+        assert_eq!(d.track, *t);
+    }
+    assert!(!d.can_redo());
+}
+
+#[test]
+fn floods_of_a_huge_circuit_are_quick_and_capped() {
+    let mut d = Draft::new(pine_bay());
+    d.clear(Layout::Huge);
+    // A winding wall makes the flood turn back on itself.
+    for k in 0..28u16 {
+        let (from, to) = if k % 2 == 0 { (0, 1500) } else { (99, 1599) };
+        let x = 100 + k * 100;
+        sweep(
+            &mut d,
+            Tool::Paint(Surface::Gravel),
+            2,
+            at(x, from),
+            at(x, to),
+        );
+    }
+    let now = std::time::Instant::now();
+    for k in 0..60 {
+        let s = [Surface::Snow, Surface::Sand][k % 2];
+        d.stroke(at(5, 5), Tool::Fill(s), 1, true).unwrap();
+        d.release(at(5, 5), Tool::Fill(s)).unwrap();
+    }
+    eprintln!("60 floods of 1.2 M cells with undo: {:?}", now.elapsed());
+    assert_eq!(surface(&d.track, 2990., 1590.), Surface::Sand);
+    assert!(d.history.bytes() <= 24 << 20);
+    let mut undone = 0;
+    while d.can_undo() {
+        d.undo();
+        undone += 1;
+    }
+    assert!(undone > 10);
+}
+
+#[test]
+fn undo_repaints_only_what_it_brings_back() {
+    let mut d = Draft::new(pine_bay());
+    d.clear(Layout::Huge);
+    let house = Tool::Place(Prop::House, 0);
+    d.stroke(at(500, 500), house, 1, true).unwrap();
+    d.release(at(500, 500), house).unwrap();
+    let ground = Tool::Paint(Surface::Dirt);
+    sweep(&mut d, ground, 10, at(800, 900), at(900, 900));
+    d.take_damage();
+    d.undo();
+    let Repaint::Area(a) = d.take_damage() else {
+        panic!("a local undo");
+    };
+    assert!(a.x0 > 770. && a.x1 < 930. && a.y0 > 870. && a.y1 < 930.);
+    d.undo();
+    let Repaint::Area(a) = d.take_damage() else {
+        panic!("a local undo");
+    };
+    assert!(a.x0 > 480. && a.x1 < 520.);
+    d.redo();
+    assert_eq!(d.track.objects.len(), 1);
+}
+
+#[test]
+fn a_far_view_makes_things_easier_to_grab() {
+    let mut d = Draft::new(pine_bay());
+    d.clear(Layout::Huge);
+    let house = Tool::Place(Prop::House, 0);
+    d.stroke(at(500, 500), house, 1, true).unwrap();
+    d.release(at(500, 500), house).unwrap();
+    assert!(d.stroke(at(518, 500), Tool::Move, 1, true).is_err());
+    d.reach = 24.;
+    sweep(&mut d, Tool::Move, 1, at(518, 500), at(600, 520));
+    assert_eq!(d.track.objects[0].at, at(600, 520));
+    // A shaky click is still a click, not a tiny line.
+    d.stroke(at(900, 900), Tool::Start(5), 1, true).unwrap();
+    d.release(at(910, 905), Tool::Start(5)).unwrap();
+    assert_eq!((d.track.start, d.track.direction), (at(900, 900), 5));
 }
