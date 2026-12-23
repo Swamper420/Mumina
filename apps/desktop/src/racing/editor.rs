@@ -2,10 +2,24 @@
 //! part of the course an edit touched, and handles the local and server libraries.
 use super::{App, Draft, Game, PROPS, art, on, render};
 use crate::ui_util::string_model;
-use mumina_client_core::racing::{CIRCUITS, Damage, Tool, elevation, problems, surface, validate};
+use mumina_client_core::racing::{CIRCUITS, Repaint, Tool, elevation, problems, surface, validate};
 use mumina_protocol::racing::*;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Repaint larger edits, such as a flooded or undone landscape, off the UI thread.
+const BACKGROUND: usize = 3_000_000;
+
+/// When a dragged edit may repaint next. A wide brush on a huge circuit touches a million
+/// pixels, and a fast mouse moves a thousand times a second: painting every move would fall
+/// further behind the pointer. The draft itself follows every move.
+#[derive(Default)]
+pub(super) struct Pace {
+    next: Cell<Option<Instant>>,
+    waiting: Cell<bool>,
+}
 
 pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
     let ctrl = app.ctrl();
@@ -154,6 +168,7 @@ impl Game {
             (Some(d), Some(b)) => {
                 d.track.objects != b.objects
                     || d.track.terrain != b.terrain
+                    || d.track.hills != b.hills
                     || d.track.gates != b.gates
                     || d.track.start != b.start
                     || d.track.direction != b.direction
@@ -174,24 +189,36 @@ impl Game {
         }
         s.set_editing(true);
         s.invoke_fit();
+        self.fit_brushes(t.layout);
         s.set_draft_name(t.name.clone().into());
         s.set_direction(t.direction.into());
         s.set_laps(t.laps.into());
         s.set_message(format!("Editing {}. Changes stay here until you save.", t.name).into());
-        *self.baseline.borrow_mut() = Some(t.clone());
-        *self.draft.borrow_mut() = Some(Draft::new(t));
+        let draft = Draft::new(t);
+        *self.baseline.borrow_mut() = Some(draft.track.clone());
+        *self.draft.borrow_mut() = Some(draft);
         self.discard.set(false);
         self.edited();
         self.labels();
     }
 
+    /// Brushes in proportion: roads are about twenty metres wide on the large layouts, and
+    /// their hills span hundreds.
+    fn fit_brushes(&self, layout: Layout) {
+        let s = self.state();
+        let large = layout.is_large();
+        s.set_size(if large { 10. } else { 8. });
+        s.set_hill_size(if large { 150. } else { 40. });
+        s.set_hill_height(if large { 10. } else { 4. });
+    }
+
     /// Bring the course, markers and panel up to date after any change to the draft.
     fn edited(&self) {
-        let mut draft = self.draft.borrow_mut();
-        let Some(d) = draft.as_mut() else {
+        self.show_edit();
+        let draft = self.draft.borrow();
+        let Some(d) = draft.as_ref() else {
             return;
         };
-        let damage = d.take_damage();
         let s = self.state();
         s.set_can_undo(d.can_undo());
         s.set_can_redo(d.can_redo());
@@ -212,7 +239,7 @@ impl Game {
         let count = |k| t.objects.iter().filter(|o| o.kind == k).count();
         s.set_counts(
             format!(
-                "{} × {} m  ·  {} checkpoints  ·  {} fans  ·  {}/{MAX_OBJECTS} objects",
+                "{} × {} m  ·  {}/{MAX_GATES} checkpoints  ·  {} fans  ·  {}/{MAX_OBJECTS} objects",
                 t.layout.width(),
                 t.layout.height(),
                 t.gates.len(),
@@ -222,15 +249,51 @@ impl Game {
             .into(),
         );
         self.mark(t);
+    }
+
+    /// Paint whatever changed since the last time.
+    fn show_edit(&self) {
+        let damage = match self.draft.borrow_mut().as_mut() {
+            Some(d) => d.take_damage(),
+            None => return,
+        };
+        let draft = self.draft.borrow();
+        let Some(t) = draft.as_ref().map(|d| &d.track) else {
+            return;
+        };
+        let now = Instant::now();
         match damage {
-            Damage::None => {}
-            Damage::Full => self.paint_course(Arc::new(t.clone()), vec![]),
-            Damage::Area(a) => {
+            Repaint::None => return,
+            Repaint::Full => self.paint_course(Arc::new(t.clone()), vec![]),
+            Repaint::Area(a) => {
                 let rect = render::damage(t.layout, a);
-                let t = t.clone();
-                drop(draft);
-                self.repaint(&t, &[], rect);
+                if rect.pixels() > BACKGROUND {
+                    self.paint_course(Arc::new(t.clone()), vec![]);
+                } else {
+                    self.repaint(t, &[], rect);
+                }
             }
+        }
+        // Leave the event loop at least as much time as the painting took.
+        let done = Instant::now();
+        self.pace.next.set(Some(done + (done - now)));
+    }
+
+    /// Repaint a drag now, or once the last repaint has been digested.
+    fn dragged(&self) {
+        let wait = self.pace.next.get().map_or(Duration::ZERO, |t| {
+            t.saturating_duration_since(Instant::now())
+        });
+        if wait.is_zero() {
+            self.show_edit();
+        } else if !self.pace.waiting.replace(true) {
+            let me = self.me.clone();
+            slint::Timer::single_shot(wait, move || {
+                if let Some(g) = me.upgrade() {
+                    g.pace.waiting.set(false);
+                    g.show_edit();
+                }
+            });
         }
     }
 
@@ -270,9 +333,13 @@ impl Game {
     fn tool(&self) -> Tool {
         let s = self.state();
         let ground = SURFACES[s.get_surface_index().clamp(0, 9) as usize];
+        let metres = s.get_hill_height().round().clamp(1., 40.) as u8;
         match s.get_tool() {
             0 => Tool::Paint(ground),
             1 => Tool::Fill(ground),
+            2 if s.get_hills() => Tool::RaiseHill(metres),
+            3 if s.get_hills() => Tool::LowerHill(metres),
+            4 if s.get_hills() => Tool::SmoothHill,
             2 => Tool::Raise,
             3 => Tool::Lower,
             4 => Tool::Smooth,
@@ -289,12 +356,13 @@ impl Game {
 
     fn draw(&self, x: f32, y: f32, begin: bool) {
         let tool = self.tool();
-        let size = self.state().get_size().round().clamp(1., 48.) as u8;
+        let size = self.state().invoke_radius().round().clamp(1., 300.) as u16;
         let result = {
             let mut draft = self.draft.borrow_mut();
             let Some(d) = draft.as_mut() else {
                 return;
             };
+            d.reach = self.state().get_reach();
             let p = render::pick(&d.track, x, y);
             d.stroke(p, tool, size, begin)
         };
@@ -309,7 +377,13 @@ impl Game {
             Err(e) if begin || e != "Outside track" => self.state().set_message(e.into()),
             Err(_) => {}
         }
-        self.edited();
+        // While ground is being painted only the picture changes. The panel, which checks the
+        // whole circuit, and the markers catch up when the stroke ends.
+        if !begin && self.state().get_tool() <= 4 {
+            self.dragged();
+        } else {
+            self.edited();
+        }
     }
 
     fn release_at(&self, x: f32, y: f32) {
@@ -381,10 +455,16 @@ pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
         }
         g.edited();
     });
-    on!(game, on_clear, |g| {
+    on!(game, on_clear, |g, size| {
+        let layout = match size {
+            1 => Layout::Grand,
+            2 => Layout::Huge,
+            _ => Layout::Standard,
+        };
         if let Some(d) = g.draft.borrow_mut().as_mut() {
-            d.clear();
+            d.clear(layout);
             let s = g.state();
+            g.fit_brushes(layout);
             s.set_draft_name(d.track.name.clone().into());
             s.set_laps(d.track.laps.into());
             s.set_direction(d.track.direction.into());

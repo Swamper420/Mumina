@@ -251,7 +251,7 @@ impl Canvas {
                 };
                 let (a, b) = bridge_axes(o, x, y);
                 let (px, py) = place(x, y);
-                let top = py - (lift * 0.48 * scale as f32).round() as i32;
+                let top = py - (lift * super::render::LIFT * scale as f32).round() as i32;
                 let edge = b > 4.6 && !joined(x, y);
                 let ink = if edge && b > 5.3 {
                     if a % 4. < 0.8 { 0xffb74b } else { 0x283748 }

@@ -115,7 +115,7 @@ impl Trails {
         }
         let scale = if t.layout.is_large() { 1 } else { 4 };
         let stride = t.layout.width() * scale;
-        let rows = (t.layout.height() + 8) * scale;
+        let rows = (t.layout.height() + render::PAD as usize) * scale;
         let columns = stride.div_ceil(SIDE);
         if self.tiles.is_empty() {
             self.tiles
@@ -158,7 +158,7 @@ impl Trails {
                     let Some(color) = ink(ground, c.skidding, c.stained) else {
                         continue;
                     };
-                    let y = render::project(t, x, y) - 0.48 * lift.unwrap_or_default();
+                    let y = render::project(t, x, y) - render::LIFT * lift.unwrap_or_default();
                     let (x, y) = ((x * scale as f32) as usize, (y * scale as f32) as usize);
                     if x + 1 >= stride || y + 1 >= rows {
                         continue;
