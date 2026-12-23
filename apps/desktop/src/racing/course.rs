@@ -284,6 +284,37 @@ mod tests {
         }
     }
 
+    /// Not a check: saves every built-in circuit to `MUMINA_RACE_SHOTS`, for a look.
+    #[test]
+    #[ignore = "writes pictures"]
+    fn portraits_of_the_circuits() {
+        let Some(dir) = std::env::var_os("MUMINA_RACE_SHOTS") else {
+            return;
+        };
+        for build in mumina_client_core::racing::CIRCUITS {
+            let t = build();
+            let now = std::time::Instant::now();
+            paint(&t, &[], &|| true).unwrap();
+            eprintln!("{}: {:?}", t.name, now.elapsed());
+            let c = render::paint(&t, &[], Rect::full(t.layout));
+            let px: Vec<u8> = (c.px.as_slice().iter())
+                .flat_map(|p| [p.r, p.g, p.b])
+                .collect();
+            let name: String = (t.name.chars())
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+            image::save_buffer(
+                path,
+                &px,
+                c.px.width(),
+                c.px.height(),
+                image::ColorType::Rgb8,
+            )
+            .unwrap();
+        }
+    }
+
     #[test]
     fn an_outdated_course_stops_painting() {
         let asked = AtomicUsize::new(0);
