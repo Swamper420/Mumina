@@ -6,8 +6,8 @@
 //! and releases the audio device automatically after a short idle grace period (zero idle CPU).
 //! Real-time invariant: the `cpal` callback only reads from a pre-allocated lock-free `ringbuf`.
 
+use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use ringbuf::HeapRb;
 use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
-use crate::cues::{CueMixer, CueRequest, CueSound};
+use crate::cues::{CueMixer, CueSound};
 use crate::engine::{build_playback_stream, pick_output_config, select_output_device};
 use crate::resampler::StereoResampler;
 
@@ -61,30 +61,7 @@ impl CuePlayer {
     }
 
     /// Queue `cue` for immediate non-blocking playback on `output_device_id` at `output_volume_pct`.
-    pub fn play(
-        &self,
-        output_device_id: Option<String>,
-        output_volume_pct: u16,
-        cue: impl Into<CueRequest>,
-    ) {
-        self.send(
-            output_device_id,
-            output_volume_pct,
-            CueSound::Cue(cue.into()),
-        );
-    }
-
-    /// Queue a mono 48 kHz PCM clip (e.g. a decoded cluck) for immediate non-blocking playback.
-    pub fn play_pcm(
-        &self,
-        output_device_id: Option<String>,
-        output_volume_pct: u16,
-        pcm: Arc<[f32]>,
-    ) {
-        self.send(output_device_id, output_volume_pct, CueSound::Pcm(pcm));
-    }
-
-    fn send(&self, output_device_id: Option<String>, output_volume_pct: u16, cue: CueSound) {
+    pub fn play(&self, output_device_id: Option<String>, output_volume_pct: u16, cue: CueSound) {
         let Ok(mut guard) = self.worker.lock() else {
             return;
         };

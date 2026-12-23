@@ -6,6 +6,7 @@ pub use coach::{SPLIT_TICKS, Split};
 pub use sound::RaceSound;
 mod editor;
 mod library;
+pub(super) mod rooms;
 mod smooth;
 use super::ClientController;
 use crate::ClientError;

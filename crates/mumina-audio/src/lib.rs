@@ -26,8 +26,8 @@ pub use chicken_sfx::ChickenSfx;
 pub use clip::{ClipRecorder, decode_clip, encode_clip};
 pub use cue_player::CuePlayer;
 pub use cues::{
-    CueMixer, CueSound, SoundCue, load_cue_random_stereo, load_cue_stereo, load_cue_variant_stereo,
-    set_custom_sound_dir, synthesize_cue, synthesize_cue_stereo,
+    CueMixer, CueSound, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue, SoundGroup,
+    SoundOrigin,
 };
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 pub use engine::{

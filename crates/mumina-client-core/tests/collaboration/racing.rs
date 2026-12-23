@@ -1,6 +1,6 @@
 //! Exercise the real race stream, including disconnection, without opening a display.
 use mumina_client_core::{
-    ClientController,
+    ClientController, ControllerEvent,
     racing::{Draft, Driver, Tool, View, pine_bay},
 };
 use mumina_crypto::{format_cert_fingerprint, hash_password};
@@ -381,4 +381,108 @@ async fn huge_circuit_is_saved_shared_and_raced() {
     stop.send(true).unwrap();
     server.await.unwrap().unwrap();
     let _ = tokio::fs::remove_dir_all(dir).await;
+}
+
+/// Rooms as the last event had them, and every room announced as new so far.
+#[derive(Default)]
+struct Heard {
+    rooms: Vec<LobbySummary>,
+    opened: Vec<String>,
+}
+
+async fn listen(
+    events: &mut tokio::sync::broadcast::Receiver<ControllerEvent>,
+    heard: &mut Heard,
+    until: impl Fn(&[LobbySummary]) -> bool,
+) {
+    let wait = async {
+        loop {
+            if let ControllerEvent::RaceRooms { rooms, opened } = events.recv().await.unwrap() {
+                heard.opened.extend(opened.into_iter().map(|r| r.name));
+                heard.rooms = rooms;
+                if until(&heard.rooms) {
+                    return;
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(6), wait)
+        .await
+        .expect("a room list");
+}
+
+#[tokio::test]
+async fn everybody_hears_of_race_rooms_others_open() {
+    let dir = std::env::temp_dir().join(format!("mumina-rooms-test-{}", std::process::id()));
+    let pw = tokio::task::spawn_blocking(|| hash_password("race"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut config = ServerConfig::default_with_data_dir(dir.join("server"), pw);
+    config.listen_addr = "127.0.0.1:0".parse().unwrap();
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).unwrap();
+    let fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (stop, rx) = watch::channel(false);
+    let server = tokio::spawn(server.run(rx));
+    let [a, b, late] =
+        ["a", "b", "late"].map(|n| ClientController::open_in_dir(&dir.join(n)).unwrap());
+    let (mut a_events, mut b_events) = (a.subscribe_events(), b.subscribe_events());
+    let (mut a_heard, mut b_heard) = (Heard::default(), Heard::default());
+    super::connect(&a, port, "race", &fp).await;
+    super::connect(&b, port, "race", &fp).await;
+    listen(&mut a_events, &mut a_heard, <[_]>::is_empty).await;
+    listen(&mut b_events, &mut b_heard, <[_]>::is_empty).await;
+
+    let paint = Paint::basic(Model::Nauris, 0xe30921);
+    let mut host = a
+        .create_race_lobby("Friday cup".into(), paint)
+        .await
+        .unwrap();
+    listen(&mut b_events, &mut b_heard, |r| r.len() == 1).await;
+    listen(&mut a_events, &mut a_heard, |r| r.len() == 1).await;
+    let room = b_heard.rooms[0].clone();
+    assert_eq!((room.host_id, room.drivers), (host.id, 1));
+    assert_eq!(b_heard.opened, ["Friday cup"]);
+    assert!(a_heard.opened.is_empty(), "my own room is no news");
+
+    // Somebody who connects now finds the room, but it isn't announced.
+    let (mut late_events, mut late_heard) = (late.subscribe_events(), Heard::default());
+    super::connect(&late, port, "race", &fp).await;
+    listen(&mut late_events, &mut late_heard, |r| r.len() == 1).await;
+    assert!(late_heard.opened.is_empty());
+
+    // Drivers and phases show up; the ticks of a running race don't.
+    let mut guest = b.join_race_lobby(room.id, paint).await.unwrap();
+    listen(&mut a_events, &mut a_heard, |r| r[0].drivers == 2).await;
+    host.send(Request::Ready(true)).unwrap();
+    guest.send(Request::Ready(true)).unwrap();
+    host.send(Request::Start).unwrap();
+    listen(&mut a_events, &mut a_heard, |r| r[0].phase != Phase::Lobby).await;
+    let mut lists = 0;
+    let quiet = tokio::time::timeout(Duration::from_millis(1_200), async {
+        while let Ok(event) = a_events.recv().await {
+            lists += u32::from(matches!(event, ControllerEvent::RaceRooms { .. }));
+        }
+    });
+    assert!(quiet.await.is_err());
+    assert!(lists <= 1, "{lists} lists in a second of racing");
+
+    drop(guest);
+    drop(host);
+    listen(&mut b_events, &mut b_heard, <[_]>::is_empty).await;
+    let _next = b.create_race_lobby("Rematch".into(), paint).await.unwrap();
+    listen(&mut late_events, &mut late_heard, |r| {
+        r.first().is_some_and(|r| r.name == "Rematch")
+    })
+    .await;
+    assert_eq!(late_heard.opened, ["Rematch"]);
+
+    for ctrl in [&a, &b, &late] {
+        ctrl.disconnect().await;
+    }
+    stop.send(true).unwrap();
+    let _ = server.await;
+    let _ = std::fs::remove_dir_all(dir);
 }

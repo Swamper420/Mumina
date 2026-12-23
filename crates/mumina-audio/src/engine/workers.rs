@@ -11,7 +11,7 @@ use cpal::Stream;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
-use crate::cues::{CueMixer, CueRequest, load_cue_random_stereo};
+use crate::cues::{CueMixer, CueSound};
 use crate::dpdfnet::{DpdfNetConfig, DpdfNetDenoiser};
 use crate::jitter::JitterPacket;
 use crate::mixer::VoiceMixer;
@@ -238,8 +238,9 @@ pub(super) fn run_capture_thread(
             let frame_slice = &mut pcm_48k[..frame_samples];
             hpf.process_in_place(frame_slice);
 
-            let muted =
-                shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed);
+            let muted = shared.muted.load(Ordering::Relaxed)
+                || shared.deafened.load(Ordering::Relaxed)
+                || shared.capture_holds.load(Ordering::Acquire) > 0;
             let ptt_mode = shared.ptt_mode.load(Ordering::Relaxed);
             let loopback = shared.loopback_enabled.load(Ordering::Acquire);
             if shared.reset_ptt_hold.swap(false, Ordering::AcqRel) || loopback || !ptt_mode {
@@ -346,10 +347,7 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: Playbac
             mixer.set_normalizer(config);
         }
         PlaybackCommand::PlayCue(cue) => {
-            cues.trigger(cue);
-        }
-        PlaybackCommand::PlayPcm(pcm) => {
-            cues.trigger_pcm(pcm);
+            cues.play(cue);
         }
         PlaybackCommand::Clear => {
             mixer.clear();
@@ -357,15 +355,14 @@ fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: Playbac
     }
 }
 
+/// The longest sound that holds up closing the app: 4 seconds.
+const ONESHOT_MAX_FRAMES: usize = 4 * INTERNAL_SAMPLE_RATE_HZ as usize;
+
 /// Play a single short UI sound cue on a temporary output stream when no live `AudioEngine` is
 /// running (for example when leaving voice or toggling mute in the lobby).
 ///
 /// Safe to call on a background OS thread; silently no-ops if no audio output device is available.
-pub fn play_cue_oneshot(
-    output_device_id: Option<&str>,
-    output_volume_pct: u16,
-    cue: impl Into<CueRequest>,
-) {
+pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, cue: CueSound) {
     static ACTIVE_ONESHOTS: AtomicU8 = AtomicU8::new(0);
     // Avoid spawning a pile of overlapping temporary streams on rapid button mashing.
     if ACTIVE_ONESHOTS.fetch_add(1, Ordering::AcqRel) >= 2 {
@@ -389,11 +386,12 @@ pub fn play_cue_oneshot(
     };
     let device_rate = stream_cfg.sample_rate.0;
     let gain = (f32::from(output_volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
-    let stereo_raw = load_cue_random_stereo(cue);
-    let mut stereo_48k = Vec::with_capacity(stereo_raw.len());
-    for &s in &stereo_raw {
-        stereo_48k.push((s * gain).clamp(-1.0, 1.0));
-    }
+    // The longest that is waited for below.
+    let frames = cue.pcm.len() / if cue.stereo { 2 } else { 1 };
+    let mut stereo_48k = vec![0.0; frames.min(ONESHOT_MAX_FRAMES) * 2];
+    let mut mixer = CueMixer::new();
+    mixer.play(cue);
+    mixer.mix_into_stereo(&mut stereo_48k, gain);
     let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
     let mut resampled = Vec::with_capacity(stereo_48k.len() * 2 + 128);
     resampler.process(&stereo_48k, &mut resampled);
@@ -409,7 +407,7 @@ pub fn play_cue_oneshot(
         return;
     };
     let duration_ms = ((resampled.len() / 2) as u64 * 1000) / u64::from(device_rate).max(1);
-    thread::sleep(Duration::from_millis(duration_ms.clamp(120, 2500)));
+    thread::sleep(Duration::from_millis(duration_ms.clamp(120, 4100)));
 }
 
 pub(super) fn run_playback_thread(

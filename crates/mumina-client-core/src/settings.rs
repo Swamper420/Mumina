@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use mumina_audio::SoundCue;
 use mumina_video::{CodecPreference, EncoderPreference};
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +93,42 @@ pub const MAX_PEER_VOLUME_PCT: u16 = 1000;
 /// Starting watch party volume (quiet, so a clip does not drown out voice chat).
 pub const DEFAULT_WATCH_PARTY_VOLUME_PCT: u8 = 20;
 
+/// How one sound cue is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundPref {
+    pub enabled: bool,
+    /// 0 to [`MAX_SOUND_VOLUME_PCT`].
+    pub volume_pct: u16,
+    /// Play the bundled sound even if the active sound pack has one.
+    pub bundled: bool,
+}
+
+/// The loudest a single cue can be set.
+pub const MAX_SOUND_VOLUME_PCT: u16 = 200;
+const MAX_SOUND_PREFS: usize = 256;
+
+impl Default for SoundPref {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume_pct: 100,
+            bundled: false,
+        }
+    }
+}
+
+impl SoundPref {
+    /// How `cue` is set until the user changes it.
+    #[must_use]
+    pub fn of(cue: SoundCue) -> Self {
+        Self {
+            enabled: cue.on_by_default(),
+            ..Self::default()
+        }
+    }
+}
+
 /// Persisted per-user audio preferences placed on another peer, keyed by their Ed25519
 /// public key fingerprint so volume/mute choices survive reconnects and restarts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +192,11 @@ pub struct ClientSettings {
     pub desktop_notifications: bool,
     pub sound_cues: bool,
     pub classic_sounds: bool,
+    /// Which cues are off, louder or quieter, by `SoundCue::file_stem`. Cues that aren't listed
+    /// have [`SoundPref::of`].
+    pub sounds: BTreeMap<String, SoundPref>,
+    /// The sound pack in use, by its id in the pack folder.
+    pub sound_pack: Option<String>,
     /// Show channel-synced roaming chickens in the desktop main window.
     pub roaming_chickens: bool,
     /// Watch party playback volume (0-100%), remembered from the party panel's slider.
@@ -261,6 +303,8 @@ impl Default for ClientSettings {
             desktop_notifications: true,
             sound_cues: true,
             classic_sounds: false,
+            sounds: BTreeMap::new(),
+            sound_pack: None,
             roaming_chickens: true,
             watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
             bookmarks: vec![ServerBookmark {
@@ -350,6 +394,25 @@ impl ClientSettings {
             !fp.trim().is_empty() && !pref.is_default()
         });
 
+        // Entries of cues this version doesn't know are kept for the one that wrote them.
+        self.sounds.retain(|stem, pref| {
+            pref.volume_pct = pref.volume_pct.min(MAX_SOUND_VOLUME_PCT);
+            match SoundCue::from_stem(stem) {
+                Some(cue) => *pref != SoundPref::of(cue),
+                None => stem.len() <= 64,
+            }
+        });
+        while self.sounds.len() > MAX_SOUND_PREFS {
+            self.sounds.pop_last();
+        }
+        if self
+            .sound_pack
+            .as_ref()
+            .is_some_and(|id| !crate::sound_pack::valid_pack_id(id))
+        {
+            self.sound_pack = None;
+        }
+
         if self.preferred_sample_rate_hz != 44_100 && self.preferred_sample_rate_hz != 48_000 {
             self.preferred_sample_rate_hz = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;
         }
@@ -438,6 +501,19 @@ impl ClientSettings {
         };
     }
 
+    /// How `cue` is set.
+    #[must_use]
+    pub fn sound_pref(&self, cue: SoundCue) -> SoundPref {
+        self.sounds
+            .get(cue.file_stem())
+            .copied()
+            .unwrap_or_else(|| SoundPref::of(cue))
+    }
+
+    pub fn set_sound_pref(&mut self, cue: SoundCue, pref: SoundPref) {
+        self.sounds.insert(cue.file_stem().to_string(), pref);
+    }
+
     pub fn load_or_default(path: &Path) -> Result<Self, ClientError> {
         if !path.exists() {
             return Ok(Self::default());
@@ -473,7 +549,7 @@ impl ClientSettings {
 
 /// Publish a complete file in one rename. A failed autosave must leave the
 /// previous settings (including saved passwords) intact.
-fn write_user_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_user_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
 

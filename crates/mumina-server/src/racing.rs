@@ -4,8 +4,9 @@ use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{SessionId, racing::*};
 use mumina_racing::Race;
 use std::{
+    collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
@@ -14,6 +15,32 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 type Snapshot = (Arc<Track>, Standings);
 
+/// How long changes to the room list are gathered before watchers hear of them.
+const WATCH_COALESCE: Duration = Duration::from_millis(250);
+/// One stream is enough; the second covers a client replacing its own.
+const MAX_WATCHES_PER_SESSION: u8 = 2;
+
+/// What of a lobby shows in the room list, cheap enough to compare every tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Listed {
+    host: SessionId,
+    drivers: usize,
+    phase: std::mem::Discriminant<Phase>,
+    track: usize,
+}
+
+impl Listed {
+    fn of(race: &Race) -> Self {
+        let state = race.state();
+        Self {
+            host: state.cars.first().map_or(0, |c| c.id),
+            drivers: state.cars.len(),
+            phase: std::mem::discriminant(&state.phase),
+            track: Arc::as_ptr(race.track()).addr(),
+        }
+    }
+}
+
 pub struct Lobby {
     id: u32,
     name: String,
@@ -21,12 +48,17 @@ pub struct Lobby {
     changed: watch::Sender<Snapshot>,
     start: Notify,
     closed: AtomicBool,
+    listed: StdMutex<Listed>,
+    /// Bumped whenever the room list looks different.
+    list_changed: watch::Sender<()>,
 }
 
 impl Lobby {
-    pub fn new(id: u32, name: String) -> Self {
+    fn new(id: u32, name: String, list_changed: watch::Sender<()>) -> Self {
         let race = Race::default();
         Self {
+            listed: StdMutex::new(Listed::of(&race)),
+            list_changed,
             id,
             name,
             changed: watch::channel((race.track().clone(), race.state().clone())).0,
@@ -39,6 +71,12 @@ impl Lobby {
     fn publish(&self, race: &Race) {
         self.changed
             .send_replace((race.track().clone(), race.state().clone()));
+        let now = Listed::of(race);
+        let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        if *listed != now {
+            *listed = now;
+            self.list_changed.send_replace(());
+        }
     }
 
     fn close(&self) {
@@ -49,14 +87,12 @@ impl Lobby {
     async fn summary(&self) -> LobbySummary {
         let race = self.race.lock().await;
         let state = race.state();
+        let host = state.cars.first();
         LobbySummary {
             id: self.id,
             name: self.name.clone(),
-            host: state
-                .cars
-                .first()
-                .map(|c| c.name.clone())
-                .unwrap_or_default(),
+            host: host.map(|c| c.name.clone()).unwrap_or_default(),
+            host_id: host.map_or(0, |c| c.id),
             track: race.track().name.clone(),
             drivers: state.cars.len() as u8,
             phase: state.phase,
@@ -164,6 +200,30 @@ impl Lobby {
 pub struct RacingHub {
     lobbies: Mutex<Vec<Arc<Lobby>>>,
     next_id: AtomicU32,
+    list_changed: watch::Sender<()>,
+    watches: StdMutex<HashMap<SessionId, u8>>,
+}
+
+/// Holds one of a session's places among the watchers of the room list.
+struct WatchSlot<'a> {
+    hub: &'a RacingHub,
+    id: SessionId,
+}
+
+impl Drop for WatchSlot<'_> {
+    fn drop(&mut self) {
+        let mut watches = self
+            .hub
+            .watches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = watches.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                watches.remove(&self.id);
+            }
+        }
+    }
 }
 
 impl Default for RacingHub {
@@ -177,6 +237,52 @@ impl RacingHub {
         Self {
             lobbies: Mutex::new(Vec::new()),
             next_id: AtomicU32::new(1),
+            list_changed: watch::channel(()).0,
+            watches: StdMutex::default(),
+        }
+    }
+
+    async fn summaries(&self) -> Vec<LobbySummary> {
+        let lobbies = self.lobbies.lock().await.clone();
+        let mut summaries = Vec::with_capacity(lobbies.len());
+        for lobby in lobbies {
+            let summary = lobby.summary().await;
+            // The last driver just left; the room is about to go.
+            if summary.drivers > 0 {
+                summaries.push(summary);
+            }
+        }
+        summaries
+    }
+
+    fn watch_slot(&self, id: SessionId) -> Option<WatchSlot<'_>> {
+        let mut watches = self.watches.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = watches.entry(id).or_default();
+        if *n >= MAX_WATCHES_PER_SESSION {
+            return None;
+        }
+        *n += 1;
+        Some(WatchSlot { hub: self, id })
+    }
+
+    /// Send the room list now and after every change until the client closes the stream. A slow
+    /// client skips lists in between.
+    async fn watch_lobbies(&self, mut send: quinn::SendStream, id: SessionId) {
+        let Some(_slot) = self.watch_slot(id) else {
+            return;
+        };
+        let mut changes = self.list_changed.subscribe();
+        loop {
+            changes.borrow_and_update();
+            let list = Event::Lobbies(self.summaries().await);
+            if write_cbor_frame(&mut send, &list).await.is_err() {
+                return;
+            }
+            tokio::select! {
+                _ = send.stopped() => return,
+                changed = changes.changed() => if changed.is_err() { return },
+            }
+            tokio::time::sleep(WATCH_COALESCE).await;
         }
     }
 
@@ -206,7 +312,7 @@ impl RacingHub {
             return Err("All 8 race lobbies are currently in use");
         }
         let lobby_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let lobby = Arc::new(Lobby::new(lobby_id, name));
+        let lobby = Arc::new(Lobby::new(lobby_id, name, self.list_changed.clone()));
         {
             let mut race = lobby.race.lock().await;
             race.join(id, nick, paint)?;
@@ -214,6 +320,7 @@ impl RacingHub {
         }
         tokio::spawn(lobby.clone().run());
         lobbies.push(lobby.clone());
+        self.list_changed.send_replace(());
         Ok(lobby)
     }
 
@@ -265,16 +372,12 @@ impl RacingHub {
         };
         let lobby = match first {
             Request::ListLobbies => {
-                let list = {
-                    let lobbies = self.lobbies.lock().await;
-                    lobbies.clone()
-                };
-                let mut summaries = Vec::with_capacity(list.len());
-                for l in list {
-                    summaries.push(l.summary().await);
-                }
-                let _ = write_cbor_frame(&mut send, &Event::Lobbies(summaries)).await;
+                let _ = write_cbor_frame(&mut send, &Event::Lobbies(self.summaries().await)).await;
                 let _ = send.finish();
+                return;
+            }
+            Request::WatchLobbies => {
+                self.watch_lobbies(send, id).await;
                 return;
             }
             Request::CreateLobby {
@@ -326,6 +429,7 @@ impl RacingHub {
             if let Some(pos) = lobbies.iter().position(|l| l.id == lobby.id) {
                 let removed = lobbies.remove(pos);
                 removed.close();
+                self.list_changed.send_replace(());
             }
         }
     }

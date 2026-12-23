@@ -1,12 +1,18 @@
 //! Local stereo race mix. Synthesis and stream lifetime stay on one OS thread.
 //! The existing MediaAudioOutput ring is the only path into the device callback.
+//! Moments worth a sound of their own (the start, a lap, a warning) are cues, which the user can
+//! replace, so those go through the cue router instead.
+mod cues;
 use super::{View, surface};
 use crate::ClientSettings;
+use crate::controller::ClientController;
+use crate::controller::cues::CueRouter;
+use cues::RaceCues;
 use mumina_audio::MediaAudioOutput;
 use mumina_protocol::{SessionId, racing::*};
 use std::{
     f32::consts::TAU,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +21,19 @@ use std::{
 pub struct RaceSound {
     output: Option<Output>,
     failed: bool,
+    router: Option<Arc<CueRouter>>,
+    cues: RaceCues,
+}
+
+impl ClientController {
+    /// The sound of a race, with its cues (the start, laps, warnings) as the user set them.
+    /// `RaceSound::default()` has no cues.
+    pub fn race_sound(&self) -> RaceSound {
+        RaceSound {
+            router: Some(Arc::clone(&self.cue_router)),
+            ..RaceSound::default()
+        }
+    }
 }
 
 struct Output {
@@ -32,8 +51,16 @@ impl RaceSound {
         settings: &ClientSettings,
         level: f32,
     ) -> bool {
+        // Followed even while silent, so that turning the sound up brings no old news.
+        let heard = self.cues.update(view, listener);
+        if let Some(router) = &self.router {
+            for cue in heard {
+                router.play_scaled(cue, level.clamp(0., 1.));
+            }
+        }
         if view.state.phase == Phase::Lobby || level <= 0. || settings.output_volume_pct == 0 {
-            *self = Self::default();
+            self.output = None;
+            self.failed = false;
             return true;
         }
         let buffer = settings.audio_buffer_ms;
@@ -96,10 +123,8 @@ struct Mixer {
     rate: f32,
     voices: Vec<Voice>,
     ticks: u32,
-    countdown: u32,
     notes: Vec<f32>,
     note_time: f32,
-    note_gain: f32,
     echo: Vec<[f32; 2]>,
     cursor: usize,
 }
@@ -110,10 +135,8 @@ impl Mixer {
             rate: rate as f32,
             voices: Vec::new(),
             ticks: 0,
-            countdown: 0,
             notes: vec![],
             note_time: 0.,
-            note_gain: 0.,
             echo: vec![[0.; 2]; rate as usize * 73 / 1000],
             cursor: 0,
         }
@@ -123,16 +146,7 @@ impl Mixer {
         let Some(me) = s.cars.iter().find(|c| c.id == id) else {
             return;
         };
-        let count = match s.phase {
-            Phase::Countdown(n) => u32::from(n).div_ceil(HZ),
-            _ => 0,
-        };
         let mut cue: &[f32] = &[];
-        let mut soft = false;
-        if count != self.countdown {
-            cue = if count == 0 { &[1046., 1568.] } else { &[523.] };
-        }
-        self.countdown = count;
         self.voices
             .retain(|voice| s.cars.iter().any(|c| c.id == voice.car.id));
         for c in &s.cars {
@@ -146,30 +160,16 @@ impl Mixer {
                 self.voices.last_mut().unwrap()
             };
             let old = &voice.car;
-            if mine {
-                if c.finished.is_some() && old.finished.is_none() {
-                    cue = &[523., 659., 784., 1046., 1318., 1568.];
-                } else if c.laps > old.laps {
-                    cue = &[659., 830., 988.];
-                } else if c.gates > old.gates {
-                    cue = &[880., 1175.];
-                } else if (old.fuel > 6. && c.fuel <= 6.) || (old.tires > 30. && c.tires <= 30.) {
-                    cue = &[392., 294., 392.];
-                } else if c.service == 0 && old.service > 0 {
-                    cue = &[740., 988.];
-                } else if let (Some(now), Some(was)) = (c.pit, old.pit) {
-                    // Each pit button answers: a step up the scale, or a low buzz.
-                    if now.done > was.done {
-                        const SCALE: [f32; PIT_KEYS] = [
-                            523., 587., 659., 698., 784., 880., 988., 1046., 1175., 1318.,
-                        ];
-                        let step = usize::from(now.done).min(PIT_KEYS);
-                        cue = &SCALE[step - 1..step];
-                        soft = true;
-                    } else if now.fumble > was.fumble {
-                        cue = &[147.];
-                    }
-                }
+            // Each right pit button answers with a step up the scale.
+            if mine
+                && let (Some(now), Some(was)) = (c.pit, old.pit)
+                && now.done > was.done
+            {
+                const SCALE: [f32; PIT_KEYS] = [
+                    523., 587., 659., 698., 784., 880., 988., 1046., 1175., 1318.,
+                ];
+                let step = usize::from(now.done).min(PIT_KEYS);
+                cue = &SCALE[step - 1..step];
             }
             if c.impact_tick != old.impact_tick {
                 voice.crash = (c.impact_speed / 35.).clamp(0.12, 1.);
@@ -212,7 +212,6 @@ impl Mixer {
         if !cue.is_empty() {
             self.notes = cue.to_vec();
             self.note_time = 0.;
-            self.note_gain = if soft { 0.1 } else { 0.19 };
         }
         self.ticks = s.ticks;
     }
@@ -229,7 +228,7 @@ impl Mixer {
             if let Some(hz) = self.notes.get((t / 0.115) as usize) {
                 let age = t % 0.115;
                 let amp = (age * 400.).min(1.) * (1. - age / 0.115).powi(2);
-                let note = self.note_gain * amp * (TAU * age * hz).sin();
+                let note = 0.1 * amp * (TAU * age * hz).sin();
                 frame[0] += note;
                 frame[1] += note;
                 self.note_time += dt;
@@ -401,7 +400,6 @@ impl Voice {
 mod tests {
     use super::*;
     use crate::racing::Driver;
-    use std::sync::Arc;
 
     fn scene() -> View {
         let mut d = Driver::practice(Paint::basic(Model::Korolla, 0));
@@ -478,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn pit_buttons_answer_and_the_release_still_chimes() {
+    fn right_pit_buttons_climb_the_scale() {
         let mut v = scene();
         let mut mixer = Mixer::new(48000);
         let mut cue = |v: &mut View, pit: Option<PitStop>| {
@@ -501,10 +499,10 @@ mod tests {
         let first = cue(&mut v, stop(1, 0));
         let last = cue(&mut v, stop(PIT_KEYS as u8, 0));
         assert!(first.len() == 1 && last[0] > first[0]);
-        assert!(cue(&mut v, None).len() == 2);
+        // Wrong ones and the release are cues of their own.
+        assert!(cue(&mut v, None).is_empty());
         cue(&mut v, stop(3, 0));
-        assert!(cue(&mut v, stop(3, 20))[0] < first[0]);
-        assert!(cue(&mut v, stop(3, 18)).is_empty());
+        assert!(cue(&mut v, stop(3, 20)).is_empty());
     }
 
     #[test]

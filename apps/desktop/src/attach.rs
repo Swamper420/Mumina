@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use mumina_client_core::{
-    AttachmentMetaDto, ClipboardAttachment, TransferObserver, TransferPhase, TransferProgress,
+    AttachmentMetaDto, ClipboardAttachment, SOUND_PACK_EXTENSION, TransferObserver, TransferPhase,
+    TransferProgress,
 };
 use slint::{ComponentHandle, SharedString};
 use std::sync::Arc;
@@ -418,12 +419,19 @@ pub fn save(app: &Rc<App>, media_id: String) {
     app.spawn(
         async move { ctrl.save_media_to_downloads(&media_id).await },
         |app, res| match res {
-            Ok(info) => app.notice(format!(
-                "Saved {} ({}) to {}",
-                info.filename,
-                format_bytes(info.byte_len),
-                info.path
-            )),
+            Ok(info) => {
+                app.notice(format!(
+                    "Saved {} ({}) to {}",
+                    info.filename,
+                    format_bytes(info.byte_len),
+                    info.path
+                ));
+                // Somebody's sounds: offer to use them right away.
+                let path = PathBuf::from(info.path);
+                if path.extension().is_some_and(|e| e == SOUND_PACK_EXTENSION) {
+                    crate::settings_ui::sound_packs::offer_pack(app, path);
+                }
+            }
             Err(e) => app.error(format!("Save failed: {e}")),
         },
     );

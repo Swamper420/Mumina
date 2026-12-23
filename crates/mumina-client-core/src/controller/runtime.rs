@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use mumina_audio::{JitterPacket, MixerTelemetry, SoundCue};
-use mumina_crypto::IdentityKeypair;
+use mumina_protocol::SocialEvent;
 use tokio::sync::{RwLock, broadcast};
 use tokio::task::JoinHandle;
 use tracing::debug;
@@ -14,7 +14,7 @@ use super::connect::run_reconnect_loop;
 use super::screen_share::ActiveLocalShare;
 use super::{
     ClientController, ControllerEvent, ControllerState, VoiceTelemetry, draw_game,
-    peer_join_channel_cue,
+    peer_join_channel_cue, racing::rooms::watch_lobbies,
 };
 use crate::chat::{ChatMessageDeletedEvent, to_chat_message_view};
 use crate::diagnostics::{
@@ -157,11 +157,14 @@ impl ClientController {
                         if guard.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
                         }
-                        if !guard.self_deafened
-                            && prev_peer_ch.is_some()
-                            && prev_peer_ch == guard.current_channel_id
-                        {
-                            guard.play_cue(SoundCue::PeerLeft);
+                        if session_id != sess_ctrl.session_id() {
+                            let was_here =
+                                prev_peer_ch.is_some() && prev_peer_ch == guard.current_channel_id;
+                            guard.announce(if was_here {
+                                SoundCue::PeerLeft
+                            } else {
+                                SoundCue::PeerLeftServer
+                            });
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -183,8 +186,16 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::ScreenShareStopped { session_id, .. } => {
+                    SessionEvent::ScreenShareStopped {
+                        session_id,
+                        channel_id,
+                    } => {
                         let mut guard = state_ctrl.write().await;
+                        if session_id != sess_ctrl.session_id()
+                            && guard.current_channel_id == Some(channel_id)
+                        {
+                            guard.announce(SoundCue::ScreenShareStop);
+                        }
                         if guard.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
                         }
@@ -206,7 +217,11 @@ impl ClientController {
                     }
                     SessionEvent::WatchPartyEnded { channel_id } => {
                         let mut guard = state_ctrl.write().await;
-                        guard.known_watch_party_channels.remove(&channel_id);
+                        if guard.known_watch_party_channels.remove(&channel_id)
+                            && guard.current_channel_id == Some(channel_id)
+                        {
+                            guard.announce(SoundCue::WatchPartyEnd);
+                        }
                         if guard
                             .party_player
                             .as_ref()
@@ -281,15 +296,33 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
                     SessionEvent::ChatMessage(dto) => {
-                        let own_pubkey = {
-                            let guard = state_ctrl.read().await;
-                            IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
-                                .public_key_bytes()
+                        let view = {
+                            let mut guard = state_ctrl.write().await;
+                            let view = to_chat_message_view(dto, &guard.own_pubkey());
+                            let router = Arc::clone(&guard.cue_router);
+                            let on = |cue| router.level(cue).is_some();
+                            if let Some(cue) = guard.chat_cues.message(&view, Instant::now(), on) {
+                                guard.announce(cue);
+                            }
+                            view
                         };
-                        let view = to_chat_message_view(dto, &own_pubkey);
                         let _ = tx_ctrl.send(ControllerEvent::ChatMessage(view));
                     }
                     SessionEvent::Social(event) => {
+                        if let SocialEvent::Reactions {
+                            message_id,
+                            reactions,
+                            ..
+                        } = &event
+                        {
+                            let mut guard = state_ctrl.write().await;
+                            let me = guard.own_pubkey();
+                            let now = Instant::now();
+                            let cue = guard.chat_cues.reacted(*message_id, reactions, &me, now);
+                            if let Some(cue) = cue {
+                                guard.announce(cue);
+                            }
+                        }
                         let _ = tx_ctrl.send(ControllerEvent::Social(event));
                     }
                     SessionEvent::PinChanged {
@@ -307,11 +340,7 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::AvatarChanged { fingerprint, rgba });
                     }
                     SessionEvent::ChatMessageUpdated(dto) => {
-                        let own_pubkey = {
-                            let guard = state_ctrl.read().await;
-                            IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
-                                .public_key_bytes()
-                        };
+                        let own_pubkey = state_ctrl.read().await.own_pubkey();
                         let view = to_chat_message_view(dto, &own_pubkey);
                         let _ = tx_ctrl.send(ControllerEvent::ChatMessageUpdated(view));
                     }
@@ -340,7 +369,9 @@ impl ClientController {
                             guard.draw_game.reset();
                             guard.manual_ptt.store(false, Ordering::Release);
                             guard.stop_audio();
-                            guard.session = None;
+                            if guard.session.take().is_some() {
+                                guard.announce(SoundCue::Disconnect);
+                            }
                             guard.current_channel_id = None;
                             guard.connected_endpoint = None;
                             guard.rtt_ms = None;
@@ -419,7 +450,7 @@ impl ClientController {
         // 4. PTT Sync & Speaking/Telemetry Ticker (15 ms PTT sync, ~60 ms telemetry or instant edge)
         let state_tick = Arc::clone(&state);
         let sess_tick = Arc::clone(&session);
-        let tx_tick = events_tx;
+        let tx_tick = events_tx.clone();
         let hub_tick = Arc::clone(&video_hub);
         let tick_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(15));
@@ -594,8 +625,11 @@ impl ClientController {
             }
         });
 
+        let races_task = tokio::spawn(watch_lobbies(session, state, events_tx));
+
         vec![
             ctrl_task,
+            races_task,
             ping_task,
             voice_rx_task,
             video_rx_task,

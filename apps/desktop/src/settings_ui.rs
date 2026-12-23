@@ -17,12 +17,15 @@ use crate::{ModelRow, SettingsState};
 mod autosave;
 pub(crate) use autosave::quit;
 mod calibration;
+pub(crate) mod sound_packs;
+mod sounds;
 
 #[derive(Default)]
 pub struct SettingsUi {
     save: autosave::AutoSave,
     devices: AudioDeviceInventory,
     calib: calibration::Calibration,
+    sounds: sounds::SoundsUi,
 }
 
 pub fn install(app: &Rc<App>) {
@@ -32,7 +35,10 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     ss.on_edited(move || autosave::schedule(&a));
     let a = Rc::clone(app);
-    ss.on_close_settings(move || autosave::close(&a));
+    ss.on_close_settings(move || {
+        sounds::close(&a);
+        autosave::close(&a);
+    });
     let a = Rc::clone(app);
     ss.on_refresh_devices(move || {
         let ctrl = a.ctrl();
@@ -163,6 +169,8 @@ pub fn install(app: &Rc<App>) {
         );
     });
     calibration::install(app);
+    sounds::install(app);
+    sound_packs::install(app);
     let a = Rc::clone(app);
     ss.on_hotkey_captured(move |text| {
         if let Some(key) = key_name(&text) {
@@ -240,6 +248,7 @@ fn open(app: &Rc<App>, tab: &str) {
         DPDFNET_MODELS.iter().map(|(_, l)| (*l).to_string()),
     ));
     ss.set_codec_status("Probing FFmpeg encoders...".into());
+    sounds::load(app);
     // Open with the devices already known, then refresh them: enumeration can be slow.
     let ctrl = app.ctrl();
     app.spawn(

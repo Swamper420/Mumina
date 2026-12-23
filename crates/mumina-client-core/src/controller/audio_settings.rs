@@ -594,6 +594,7 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
     AudioEngineConfig {
         initially_muted: guard.self_muted,
         initially_deafened: guard.self_deafened,
+        capture_holds: Arc::clone(&guard.cue_router.capture_holds),
         mic_test_playback: guard.loopback_active.then_some(guard.loopback_playback),
         input_device_id: settings.input_device_id.clone(),
         output_device_id: settings.output_device_id.clone(),

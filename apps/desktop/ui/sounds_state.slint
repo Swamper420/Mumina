@@ -1,0 +1,82 @@
+// View model of Settings > Sounds and its dialogs, filled by src/settings_ui/sounds.rs.
+
+export struct SoundRow {
+    cue: int,
+    name: string,
+    enabled: bool,
+    volume: float, // percent
+    origin: int, // 0 = built in, 1 = sound pack, 2 = the user's own
+}
+
+export struct SoundGroupRow {
+    title: string,
+    custom: int, // how many are not the built-in sound
+    sounds: [SoundRow],
+}
+
+export enum SoundDialog { none, make, export, exported, import, reset, remove-pack }
+
+/// Where making a sound stands: ready to record, recording, working on it, or done and waiting
+/// to be kept.
+export enum MakePhase { ready, recording, busy, review }
+
+export global SoundsState {
+    in property <[SoundGroupRow]> groups;
+    // "No sound pack" first.
+    in property <[string]> packs: ["No sound pack"];
+    in property <int> pack-index;
+    // How many sounds an export would hold.
+    in property <int> custom-count;
+    in property <bool> busy;
+
+    in-out property <SoundDialog> dialog;
+    in property <string> dialog-error;
+
+    // Making a sound (recorded or from a file)
+    in property <MakePhase> phase;
+    in property <bool> from-file;
+    in property <string> cue-name;
+    in property <float> level; // 0..1
+    in property <float> left: 5; // seconds
+    in property <float> elapsed; // 0..1 of the longest take
+    in property <[float]> peaks; // 0..1
+    in property <string> clip-text;
+    in property <bool> in-call;
+
+    // Exporting
+    in-out property <string> pack-name;
+    in-out property <string> author;
+    in property <string> exported-path;
+    in property <bool> can-attach;
+
+    // Importing
+    in property <string> import-name;
+    in property <string> import-author;
+    in property <string> import-text;
+    in property <string> import-sounds;
+    // The user has sounds of their own, so there is something to decide.
+    in property <bool> import-asks;
+    in-out property <int> import-choice;
+
+    callback play(/* cue */ int);
+    callback set-enabled(/* cue */ int, bool);
+    callback set-volume(/* cue */ int, /* percent */ float);
+    callback reset(/* cue */ int);
+    callback open-recorder(/* cue */ int);
+    callback import-file(/* cue */ int);
+    callback record();
+    callback stop();
+    callback play-clip();
+    callback keep-clip();
+    callback pick-pack();
+    callback select-pack(int);
+    callback remove-pack();
+    callback open-export();
+    callback export();
+    callback attach-export();
+    callback show-export();
+    callback install();
+    callback reset-all();
+    // Closes the dialog; stops a recording.
+    callback close();
+}

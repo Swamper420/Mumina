@@ -148,11 +148,12 @@ impl ClientController {
     ) -> Result<ChatHistoryPageView, ClientError> {
         let (session, own_pubkey) = self.active_session_and_pubkey().await?;
         let page = session.query_chat_history(channel_id, query, limit).await?;
-        let messages = page
+        let messages: Vec<_> = page
             .messages
             .into_iter()
             .map(|dto| to_chat_message_view(dto, &own_pubkey))
             .collect();
+        self.state.write().await.chat_cues.seen(&messages);
         Ok(ChatHistoryPageView {
             channel_id: page.channel_id,
             messages,

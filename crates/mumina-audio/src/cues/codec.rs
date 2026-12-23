@@ -1,8 +1,8 @@
 //! Pure-Rust Ogg Opus (RFC 7845) and PCM WAV decoders for real audio cue files.
 //!
-//! Uses `mumina-audio`'s existing `opus2` decoder and `StereoResampler` — zero new crate
-//! dependencies and zero C build changes. Decodes bundled `.opus` files (and optional user
-//! override `.opus` / `.wav` files) into 48 kHz interleaved stereo `f32` PCM (`[L, R, ...]`).
+//! Uses `mumina-audio`'s existing `opus2` decoder and `StereoResampler`. Decodes bundled `.opus`
+//! files, user files and sound pack clips into 48 kHz interleaved stereo `f32` PCM
+//! (`[L, R, ...]`). Some of that is untrusted, so every decoder stops at a length limit.
 
 use std::f32::consts::PI;
 
@@ -14,68 +14,101 @@ use crate::resampler::StereoResampler;
 /// Maximum per-frame decoded Opus duration at 48 kHz (120 ms = 5760 stereo frames).
 const MAX_OPUS_FRAME_SAMPLES: usize = 5760;
 
-/// Decode a standard Ogg Opus (RFC 7845) byte stream into 48 kHz interleaved stereo `f32` PCM.
-pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
-    let mut pos = 0_usize;
-    let mut packets: Vec<(Vec<u8>, Option<u64>)> = Vec::new();
-    let mut pending_packet: Vec<u8> = Vec::new();
+/// Decoded audio, and whether it was cut off at the caller's limit.
+pub(super) struct Decoded {
+    pub(super) pcm: Vec<f32>,
+    pub(super) truncated: bool,
+}
 
-    while pos + 27 <= data.len() {
-        if &data[pos..pos + 4] != b"OggS" {
+/// A packet and, when it ends a page, that page's granule position.
+type Packet = (Vec<u8>, Option<u64>);
+
+/// Walks the packets of an Ogg stream without collecting them, so a small hostile file cannot
+/// claim much memory.
+struct Packets<'a> {
+    data: &'a [u8],
+    pos: usize,
+    lacing: &'a [u8],
+    granule: Option<u64>,
+    pending: Vec<u8>,
+}
+
+impl<'a> Packets<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            lacing: &[],
+            granule: None,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Read the page header at `pos`. False at the end of the stream.
+    fn open_page(&mut self) -> Result<bool, String> {
+        let page = &self.data[self.pos..];
+        if page.len() < 27 {
+            return Ok(false);
+        }
+        if &page[..4] != b"OggS" {
             return Err("invalid Ogg capture pattern".to_string());
         }
-        let header_type = data[pos + 5];
-        let continued = (header_type & 0x01) != 0;
+        let continued = (page[5] & 0x01) != 0;
         let granule = u64::from_le_bytes(
-            data[pos + 6..pos + 14]
+            page[6..14]
                 .try_into()
                 .map_err(|_| "truncated Ogg granule".to_string())?,
         );
-        let seg_count = usize::from(data[pos + 26]);
-        let seg_table_start = pos + 27;
-        let body_start = seg_table_start + seg_count;
-        if body_start > data.len() {
-            return Err("truncated Ogg segment table".to_string());
-        }
-        let seg_table = &data[seg_table_start..body_start];
-        let body_len: usize = seg_table.iter().map(|&s| usize::from(s)).sum();
-        let page_end = body_start + body_len;
-        if page_end > data.len() {
+        let body = 27 + usize::from(page[26]);
+        let lacing = page
+            .get(27..body)
+            .ok_or_else(|| "truncated Ogg segment table".to_string())?;
+        let body_len: usize = lacing.iter().map(|&s| usize::from(s)).sum();
+        if body + body_len > page.len() {
             return Err("truncated Ogg page body".to_string());
         }
-
-        if !continued && !pending_packet.is_empty() {
-            pending_packet.clear();
+        if !continued {
+            self.pending.clear();
         }
+        self.pos += body;
+        self.lacing = lacing;
+        self.granule = (granule != u64::MAX).then_some(granule);
+        Ok(true)
+    }
 
-        let mut cursor = body_start;
-        let mut page_finished_indices: Vec<usize> = Vec::new();
-        for &lacing in seg_table {
-            let len = usize::from(lacing);
-            pending_packet.extend_from_slice(&data[cursor..cursor + len]);
-            cursor += len;
-            if lacing < 255 {
-                let pkt = std::mem::take(&mut pending_packet);
-                page_finished_indices.push(packets.len());
-                packets.push((pkt, None));
+    /// The next packet, with the page's granule position when it is the last one to end there.
+    fn next(&mut self) -> Result<Option<Packet>, String> {
+        loop {
+            while let Some((&len, rest)) = self.lacing.split_first() {
+                let end = self.pos + usize::from(len);
+                self.pending.extend_from_slice(&self.data[self.pos..end]);
+                self.pos = end;
+                self.lacing = rest;
+                if len < 255 {
+                    let last = rest.iter().all(|&l| l == 255);
+                    return Ok(Some((
+                        std::mem::take(&mut self.pending),
+                        self.granule.filter(|_| last),
+                    )));
+                }
+            }
+            if !self.open_page()? {
+                return Ok(None);
             }
         }
-        if let Some(&last_idx) = page_finished_indices.last()
-            && granule != u64::MAX
-        {
-            packets[last_idx].1 = Some(granule);
-        }
-
-        pos = page_end;
     }
+}
 
-    if packets.len() < 3 {
-        return Err("Ogg Opus stream missing header or audio packets".to_string());
-    }
-
-    let (head, _) = &packets[0];
+/// Decode at most `max_frames` of a standard Ogg Opus (RFC 7845) byte stream into 48 kHz
+/// interleaved stereo `f32` PCM.
+pub(super) fn decode_ogg_opus_stereo(data: &[u8], max_frames: usize) -> Result<Decoded, String> {
+    let mut packets = Packets::new(data);
+    let (head, _) = packets.next()?.ok_or("empty Ogg stream")?;
     if head.len() < 19 || &head[0..8] != b"OpusHead" {
         return Err("missing OpusHead identification header".to_string());
+    }
+    if !(1..=2).contains(&head[9]) || head[18] != 0 {
+        return Err("only mono and stereo Opus is supported".to_string());
     }
     let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
     let output_gain_q8 = i16::from_le_bytes([head[16], head[17]]);
@@ -85,7 +118,10 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
         10.0_f32.powf(f32::from(output_gain_q8) / (20.0 * 256.0))
     };
 
-    if !packets[1].0.starts_with(b"OpusTags") {
+    if !packets
+        .next()?
+        .is_some_and(|(tags, _)| tags.starts_with(b"OpusTags"))
+    {
         return Err("missing OpusTags comment header".to_string());
     }
 
@@ -94,8 +130,11 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
     let mut frame_buf = vec![0.0_f32; MAX_OPUS_FRAME_SAMPLES * 2];
     let mut out_stereo = Vec::<f32>::new();
     let mut final_granule: Option<u64> = None;
+    let limit = (max_frames + pre_skip) * 2;
 
-    for (pkt, granule) in &packets[2..] {
+    while out_stereo.len() <= limit
+        && let Some((pkt, granule)) = packets.next()?
+    {
         if pkt.is_empty() {
             continue;
         }
@@ -103,23 +142,20 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
             .decode_float(pkt.as_slice(), frame_buf.as_mut_slice(), false)
             .map_err(|e| format!("decode Opus packet: {e}"))?;
         out_stereo.extend_from_slice(&frame_buf[..decoded_frames * 2]);
-        if let Some(g) = *granule {
-            final_granule = Some(g);
-        }
+        final_granule = granule.or(final_granule);
     }
 
     // Apply RFC 7845 end-trimming using the last audio page's granule position.
-    if let Some(g) = final_granule {
+    if out_stereo.len() <= limit
+        && let Some(g) = final_granule
+    {
         let max_samples = usize::try_from(g).unwrap_or(usize::MAX).saturating_mul(2);
-        if max_samples < out_stereo.len() {
-            out_stereo.truncate(max_samples);
-        }
+        out_stereo.truncate(max_samples);
     }
     // Trim encoder pre-skip delay at the beginning.
-    let skip_samples = pre_skip.saturating_mul(2).min(out_stereo.len());
-    if skip_samples > 0 {
-        out_stereo.drain(..skip_samples);
-    }
+    out_stereo.drain(..(pre_skip * 2).min(out_stereo.len()));
+    let truncated = out_stereo.len() > max_frames * 2;
+    out_stereo.truncate(max_frames * 2);
 
     if (output_gain - 1.0).abs() > 1.0e-5 {
         for s in &mut out_stereo {
@@ -128,13 +164,17 @@ pub(crate) fn decode_ogg_opus_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
     }
 
     apply_click_guard(&mut out_stereo);
-    Ok(out_stereo)
+    Ok(Decoded {
+        pcm: out_stereo,
+        truncated,
+    })
 }
 
-/// Decode a standard uncompressed PCM/float WAV file into 48 kHz interleaved stereo `f32` PCM.
+/// Decode at most `max_frames` of a standard uncompressed PCM/float WAV file into 48 kHz
+/// interleaved stereo `f32` PCM.
 ///
 /// Supports 16-bit PCM, 24-bit PCM, and 32-bit IEEE float, mono or stereo, at any sample rate.
-pub(crate) fn decode_wav_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
+pub(super) fn decode_wav_stereo(data: &[u8], max_frames: usize) -> Result<Decoded, String> {
     if data.len() < 44 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
         return Err("not a RIFF/WAVE file".to_string());
     }
@@ -176,6 +216,11 @@ pub(crate) fn decode_wav_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
     }
 
     let ch = usize::from(channels);
+    let wanted = max_frames as u64 * u64::from(sample_rate) / u64::from(INTERNAL_SAMPLE_RATE_HZ);
+    let wanted = usize::try_from(wanted + 1).unwrap_or(usize::MAX);
+    let frame_len = ch * usize::from(bits_per_sample / 8);
+    let truncated = frame_len > 0 && raw.len() / frame_len > wanted;
+    let raw = &raw[..raw.len().min(wanted.saturating_mul(frame_len))];
     let mut stereo_src = Vec::<f32>::new();
     match (fmt, bits_per_sample) {
         (1, 16) => {
@@ -239,12 +284,16 @@ pub(crate) fn decode_wav_stereo(data: &[u8]) -> Result<Vec<f32>, String> {
         out
     };
 
+    stereo_48k.truncate(max_frames * 2);
     apply_click_guard(&mut stereo_48k);
-    Ok(stereo_48k)
+    Ok(Decoded {
+        pcm: stereo_48k,
+        truncated,
+    })
 }
 
 /// Apply a tiny 1 ms raised-cosine guard on sample 0 and the final 4 ms so clips never pop.
-fn apply_click_guard(stereo: &mut [f32]) {
+pub(super) fn apply_click_guard(stereo: &mut [f32]) {
     let frames = stereo.len() / 2;
     if frames < 8 {
         return;

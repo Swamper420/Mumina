@@ -322,6 +322,9 @@ pub struct LobbySummary {
     pub id: u32,
     pub name: String,
     pub host: String,
+    /// Session of the host, 0 from servers before 8.5.
+    #[serde(default)]
+    pub host_id: SessionId,
     pub track: String,
     pub drivers: u8,
     pub phase: Phase,

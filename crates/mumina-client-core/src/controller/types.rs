@@ -254,6 +254,12 @@ pub enum ControllerEvent {
     },
     /// A Draw & Guess event for the game window.
     DrawGame(crate::draw_game::DrawGameEnvelope),
+    /// The race rooms on the server, sent when they change. `opened` are those somebody else
+    /// just opened. Only from servers 8.5 and later.
+    RaceRooms {
+        rooms: Vec<mumina_protocol::racing::LobbySummary>,
+        opened: Vec<mumina_protocol::racing::LobbySummary>,
+    },
     /// The Shared Files list or its status changed (read it with `shared_files`).
     SharedFilesChanged,
     /// A bot panel was published, changed or removed (read them with `bot_panels`).

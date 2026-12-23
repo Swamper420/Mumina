@@ -7,7 +7,7 @@ use std::sync::mpsc::SyncSender;
 
 use mumina_protocol::SessionId;
 
-use crate::cues::CueRequest;
+use crate::cues::CueSound;
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::normalizer::NormalizerConfig;
 use crate::opus_codec::OpusConfig;
@@ -44,6 +44,9 @@ pub struct AudioEngineConfig {
     // privacy controls before either worker can process its first frame.
     pub initially_muted: bool,
     pub initially_deafened: bool,
+    /// While above zero, nothing the microphone hears is sent or tested: the user is recording
+    /// a sound for themselves. Shared so it outlives a restart of the engine.
+    pub capture_holds: Arc<AtomicU32>,
     /// None for normal capture, Some(false) for silent monitoring,
     /// Some(true) for audible loopback. Neither test sends voice.
     pub mic_test_playback: Option<bool>,
@@ -73,6 +76,7 @@ impl Default for AudioEngineConfig {
         Self {
             initially_muted: false,
             initially_deafened: false,
+            capture_holds: Arc::default(),
             mic_test_playback: None,
             input_device_id: None,
             output_device_id: None,
@@ -135,9 +139,7 @@ pub(super) enum PlaybackCommand {
     },
     SetSoftLimiter(bool),
     SetNormalizer(NormalizerConfig),
-    PlayCue(CueRequest),
-    /// Mono 48 kHz PCM clip (e.g. a cluck) mixed like a cue.
-    PlayPcm(Arc<[f32]>),
+    PlayCue(CueSound),
     Clear,
 }
 
@@ -145,6 +147,7 @@ pub(super) struct SharedAudioState {
     pub(super) stop: AtomicBool,
     pub(super) muted: AtomicBool,
     pub(super) deafened: AtomicBool,
+    pub(super) capture_holds: Arc<AtomicU32>,
     pub(super) ptt_mode: AtomicBool,
     pub(super) ptt_pressed: AtomicBool,
     pub(super) reset_ptt_hold: AtomicBool,
@@ -180,6 +183,7 @@ impl SharedAudioState {
             stop: AtomicBool::new(false),
             muted: AtomicBool::new(cfg.initially_muted),
             deafened: AtomicBool::new(cfg.initially_deafened),
+            capture_holds: Arc::clone(&cfg.capture_holds),
             ptt_mode: AtomicBool::new(cfg.ptt_mode),
             ptt_pressed: AtomicBool::new(false),
             reset_ptt_hold: AtomicBool::new(false),
@@ -221,20 +225,9 @@ pub struct AudioCueHandle {
 impl AudioCueHandle {
     /// Queue `cue` on the live playback thread. Returns `false` if the engine has stopped.
     #[must_use]
-    pub fn play_cue(&self, cue: impl Into<CueRequest>) -> bool {
+    pub fn play_cue(&self, cue: CueSound) -> bool {
         !matches!(
-            self.playback_tx
-                .try_send(PlaybackCommand::PlayCue(cue.into())),
-            Err(std::sync::mpsc::TrySendError::Disconnected(_))
-        )
-    }
-
-    /// Queue a mono 48 kHz PCM clip on the live playback thread. Returns `false` if the engine
-    /// has stopped.
-    #[must_use]
-    pub fn play_pcm(&self, pcm: Arc<[f32]>) -> bool {
-        !matches!(
-            self.playback_tx.try_send(PlaybackCommand::PlayPcm(pcm)),
+            self.playback_tx.try_send(PlaybackCommand::PlayCue(cue)),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))
         )
     }

@@ -1,5 +1,17 @@
-//! Keep both packs on the same variant schedule so numbered overrides work in either.
+//! Where each cue's bundled sound comes from. Both sets keep the same variant schedule so
+//! numbered overrides work in either.
 use super::SoundCue;
+use crate::ChickenSfx;
+
+/// A cue's own sound, before any user file or sound pack.
+pub(super) enum Bundled {
+    /// Embedded Ogg Opus takes.
+    Clips(&'static [&'static [u8]]),
+    /// Beeps of the race game, in Hz.
+    Notes(&'static [f32]),
+    /// A synthesised chicken.
+    Chicken(ChickenSfx),
+}
 
 macro_rules! embed_one {
     ($stem:literal) => {
@@ -63,16 +75,67 @@ impl SoundCue {
             Self::DrawTimeCritical => "draw_time_critical",
             Self::DrawCorrect => "draw_correct",
             Self::DrawClose => "draw_close",
+            Self::MessageReceived => "message_received",
+            Self::Mentioned => "mentioned",
+            Self::ReactionReceived => "reaction_received",
+            Self::FileShared => "file_shared",
+            Self::ScreenShareStop => "screen_share_stop",
+            Self::WatchPartyEnd => "watch_party_end",
+            Self::PeerLeftServer => "peer_left_server",
+            Self::MusicStarted => "music_started",
+            Self::RaceRoomOpened => "race_room_opened",
+            Self::RaceCountdown => "race_countdown",
+            Self::RaceStart => "race_start",
+            Self::RaceCheckpoint => "race_checkpoint",
+            Self::RaceLap => "race_lap",
+            Self::RaceFinish => "race_finish",
+            Self::RaceWarning => "race_warning",
+            Self::RacePitWrong => "race_pit_wrong",
+            Self::RacePitDone => "race_pit_done",
+            Self::ChickenChallenge => "chicken_challenge",
+            Self::ChickenBattleStart => "chicken_battle_start",
+            Self::ChickenVictory => "chicken_victory",
+            Self::ChickenDefeat => "chicken_defeat",
+            Self::ChickenLevelUp => "chicken_level_up",
+            Self::ChickenHatch => "chicken_hatch",
+            Self::ChickenHat => "chicken_hat",
+            Self::ChickenDied => "chicken_died",
         }
     }
 
     /// Number of bundled acoustic takes available for this cue (1 or 2).
     #[must_use]
     pub const fn variant_count(self) -> usize {
-        self.classic_variants().len()
+        match self.bundled(false) {
+            Bundled::Clips(takes) => takes.len(),
+            Bundled::Notes(_) | Bundled::Chicken(_) => 1,
+        }
     }
 
-    pub(super) const fn classic_variants(self) -> &'static [&'static [u8]] {
+    pub(super) const fn bundled(self, classic: bool) -> Bundled {
+        match self {
+            Self::RaceCountdown => Bundled::Notes(&[523.]),
+            Self::RaceStart => Bundled::Notes(&[1046., 1568.]),
+            Self::RaceCheckpoint => Bundled::Notes(&[880., 1175.]),
+            Self::RaceLap => Bundled::Notes(&[659., 830., 988.]),
+            Self::RaceFinish => Bundled::Notes(&[523., 659., 784., 1046., 1318., 1568.]),
+            Self::RaceWarning => Bundled::Notes(&[392., 294., 392.]),
+            Self::RacePitWrong => Bundled::Notes(&[147., 131.]),
+            Self::RacePitDone => Bundled::Notes(&[740., 988.]),
+            Self::ChickenChallenge => Bundled::Chicken(ChickenSfx::Challenge),
+            Self::ChickenBattleStart => Bundled::Chicken(ChickenSfx::Crow),
+            Self::ChickenVictory => Bundled::Chicken(ChickenSfx::Victory),
+            Self::ChickenDefeat => Bundled::Chicken(ChickenSfx::Defeat),
+            Self::ChickenLevelUp => Bundled::Chicken(ChickenSfx::LevelUp),
+            Self::ChickenHatch => Bundled::Chicken(ChickenSfx::Hatch),
+            Self::ChickenHat => Bundled::Chicken(ChickenSfx::HatFound),
+            Self::ChickenDied => Bundled::Chicken(ChickenSfx::Dirge),
+            _ if classic => Bundled::Clips(self.classic_variants()),
+            _ => Bundled::Clips(self.dial_up_variants()),
+        }
+    }
+
+    const fn classic_variants(self) -> &'static [&'static [u8]] {
         match self {
             Self::JoinChannel => embed_one!("join_channel"),
             Self::LeaveChannel | Self::PeerLeft => embed_one!("leave_channel"),
@@ -108,10 +171,12 @@ impl SoundCue {
             Self::DrawTimeCritical => embed_two!("draw_time_critical"),
             Self::DrawCorrect => embed_one!("draw_correct"),
             Self::DrawClose => embed_one!("draw_close"),
+            // Newer than the classic set, so they sound the same in both.
+            _ => self.dial_up_variants(),
         }
     }
 
-    pub(super) const fn dial_up_variants(self) -> &'static [&'static [u8]] {
+    const fn dial_up_variants(self) -> &'static [&'static [u8]] {
         match self {
             Self::JoinChannel => embed_one!("dial_up/join_channel"),
             Self::LeaveChannel => embed_one!("dial_up/leave_channel"),
@@ -151,6 +216,32 @@ impl SoundCue {
             Self::DrawTimeCritical => embed_two!("dial_up/draw_time_critical"),
             Self::DrawCorrect => embed_one!("dial_up/draw_correct"),
             Self::DrawClose => embed_one!("dial_up/draw_close"),
+            Self::MessageReceived => embed_one!("dial_up/message_received"),
+            Self::Mentioned => embed_one!("dial_up/mentioned"),
+            Self::ReactionReceived => embed_one!("dial_up/reaction_received"),
+            Self::FileShared => embed_one!("dial_up/file_shared"),
+            Self::ScreenShareStop => embed_one!("dial_up/screen_share_stop"),
+            Self::WatchPartyEnd => embed_one!("dial_up/watch_party_end"),
+            Self::PeerLeftServer => embed_one!("dial_up/peer_left_server"),
+            Self::MusicStarted => embed_one!("dial_up/music_started"),
+            Self::RaceRoomOpened => embed_one!("dial_up/race_room_opened"),
+            // Synthesised, see `bundled`.
+            Self::RaceCountdown
+            | Self::RaceStart
+            | Self::RaceCheckpoint
+            | Self::RaceLap
+            | Self::RaceFinish
+            | Self::RaceWarning
+            | Self::RacePitWrong
+            | Self::RacePitDone
+            | Self::ChickenChallenge
+            | Self::ChickenBattleStart
+            | Self::ChickenVictory
+            | Self::ChickenDefeat
+            | Self::ChickenLevelUp
+            | Self::ChickenHatch
+            | Self::ChickenHat
+            | Self::ChickenDied => &[],
         }
     }
 }
