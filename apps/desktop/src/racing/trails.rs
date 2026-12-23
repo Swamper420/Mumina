@@ -218,7 +218,7 @@ impl Trails {
         self.updates = self.updates.wrapping_add(1);
         let scale = if t.layout.is_large() { 1 } else { 4 };
         let stride = t.layout.width() * scale;
-        let rows = render::size(t.layout).1 / render::scale(t.layout) * scale;
+        let rows = (t.layout.height() + render::PAD as usize) * scale;
         let columns = stride.div_ceil(SIDE);
         if self.tiles.is_empty() {
             self.tiles

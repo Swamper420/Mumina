@@ -282,3 +282,103 @@ async fn multi_room_lobbies_ready_laps_kick_and_saved_garage() {
     server.await.unwrap().unwrap();
     let _ = tokio::fs::remove_dir_all(dir).await;
 }
+
+/// A huge circuit with hills goes from the editor to a file, the server library, a lobby and a
+/// race, and comes out whole.
+#[tokio::test]
+async fn huge_circuit_is_saved_shared_and_raced() {
+    let dir = std::env::temp_dir().join(format!("mumina-huge-test-{}", std::process::id()));
+    let pw = tokio::task::spawn_blocking(|| hash_password("race"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut config = ServerConfig::default_with_data_dir(dir.join("server"), pw);
+    config.listen_addr = "127.0.0.1:0".parse().unwrap();
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).unwrap();
+    let fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (stop, rx) = watch::channel(false);
+    let server = tokio::spawn(server.run(rx));
+    let a = ClientController::open_in_dir(&dir.join("a")).unwrap();
+    let b = ClientController::open_in_dir(&dir.join("b")).unwrap();
+    super::connect(&a, port, "race", &fp).await;
+    super::connect(&b, port, "race", &fp).await;
+
+    let mut d = Draft::new(pine_bay());
+    d.clear(Layout::Huge);
+    d.track.name = "Fell Ring".into();
+    let at = |x, y| Point { x, y };
+    let mut drag = |tool, radius, from, to| {
+        d.stroke(from, tool, radius, true).unwrap();
+        d.stroke(to, tool, radius, false).unwrap();
+        d.release(to, tool).unwrap();
+    };
+    drag(Tool::RaiseHill(40), 300, at(700, 700), at(2300, 900));
+    drag(Tool::Raise, 80, at(400, 1300), at(500, 1300));
+    let road = Tool::Paint(Surface::Asphalt);
+    for (from, to) in [
+        (at(300, 300), at(2700, 300)),
+        (at(2700, 300), at(2700, 1300)),
+        (at(2700, 1300), at(300, 1300)),
+        (at(300, 1300), at(300, 300)),
+    ] {
+        drag(road, 10, from, to);
+    }
+    drag(Tool::Start(0), 1, at(1500, 300), at(1500, 300));
+    for (x, y) in [(2700, 800), (1500, 1300), (300, 800)] {
+        drag(Tool::Gate, 1, at(x, y), at(x, y));
+    }
+    drag(Tool::Place(Prop::Pit, 0), 1, at(1600, 340), at(1600, 340));
+    let track = d.track;
+    assert_eq!(
+        mumina_client_core::racing::problems(&track),
+        Vec::<&str>::new()
+    );
+    assert!(track.terrain.len() > mumina_protocol::MAX_FRAME_BYTES);
+
+    a.save_track(track.clone()).await.unwrap();
+    assert_eq!(a.saved_tracks().await.unwrap(), vec![track.clone()]);
+    a.server_tracks(TrackRequest::Save(track.clone()))
+        .await
+        .unwrap();
+    let loaded = b
+        .server_tracks(TrackRequest::Load(track.name.clone()))
+        .await
+        .unwrap();
+    assert!(matches!(loaded, TrackResponse::Loaded(t) if t == track));
+
+    let paint = Paint::basic(Model::Nauris, 0xe30921);
+    let mut host = a.join_race(paint).await.unwrap();
+    wait(&mut host, |v| v.state.cars.len() == 1).await;
+    let mut guest = b.join_race(paint).await.unwrap();
+    wait(&mut guest, |v| v.state.cars.len() == 2).await;
+    host.send(Request::Circuit(track.clone())).unwrap();
+    let v = wait(&mut guest, |v| v.track.layout == Layout::Huge).await;
+    assert_eq!(*v.track, track);
+
+    // Noise in every cell doesn't fit a frame. It is refused here, and the race goes on.
+    let mut noise = track.clone();
+    for (i, cell) in noise.terrain.iter_mut().enumerate() {
+        *cell ^= (i as u8 & 1) << 4;
+    }
+    assert!(a.save_track(noise.clone()).await.is_err());
+    assert!(
+        a.server_tracks(TrackRequest::Save(noise.clone()))
+            .await
+            .is_err()
+    );
+    assert!(host.send(Request::Circuit(noise)).is_err());
+
+    host.send(Request::Start).unwrap();
+    wait(&mut guest, |v| v.state.phase == Phase::Racing).await;
+    guest.send(Request::Input(GAS)).unwrap();
+    let v = wait(&mut host, |v| v.state.cars[1].speed > 5.).await;
+    assert_eq!(v.track.layout, Layout::Huge);
+    drop((host, guest));
+    a.disconnect().await;
+    b.disconnect().await;
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = tokio::fs::remove_dir_all(dir).await;
+}

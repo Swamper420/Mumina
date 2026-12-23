@@ -2,7 +2,7 @@
 //! fills it in a real race. Checks what clicks and keys may do.
 //! `MUMINA_RACE_SHOTS=<dir>` saves each screen as a PNG for a visual check.
 use super::dents::Wear;
-use super::{art, course, garage, hud, pit, render, smoke, trails};
+use super::{art, course, garage, hud, pit, relief, render, smoke, trails};
 use crate::{RaceCar, RacePose, RaceRow, RaceState, RaceWindow, Theme};
 use mumina_client_core::racing::{Driver, Spectator, Timing, View, order};
 use mumina_protocol::{SessionId, racing::*};
@@ -13,6 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+mod garage_shots;
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -119,8 +121,8 @@ impl Stage {
         let s = self.state();
         let t = &view.track;
         let mut course = course::Course::default();
-        let canvas = render::paint(t, &[], render::Rect::full(t.layout));
-        course.replace(t.layout, course::split(t.layout, &canvas));
+        let tiles = course::paint(t, &[], &|| true).unwrap();
+        course.replace(t.layout, tiles);
         let (_, rows) = render::size(t.layout);
         s.set_world_w(t.layout.width() as f32);
         s.set_world_h(rows as f32 / render::scale(t.layout) as f32);
@@ -130,6 +132,7 @@ impl Stage {
         s.set_chase(true);
         let mut cars = vec![];
         let mut poses = vec![];
+        let ranked = order(view);
         for c in &view.state.cars {
             let y = render::project(t, c.x, c.y);
             if c.id == focus {
@@ -140,7 +143,9 @@ impl Stage {
             cars.push(RaceCar {
                 sprite: art::sprite(c.paint, c.damage.into(), degrees),
                 color: super::color(c.paint.rgb),
-                tag: c.id.to_string().into(),
+                tag: (1 + ranked.iter().position(|r| r.id == c.id).unwrap())
+                    .to_string()
+                    .into(),
                 mine: c.id == focus,
             });
             poses.push(RacePose {
@@ -519,87 +524,13 @@ fn spectating(
 }
 
 #[test]
-fn garage_and_car_art() {
+fn a_hilly_huge_circuit_reads_as_well() {
     let mut stage = Stage::new();
-    let mut d = Driver::practice(garage::stock());
-    let view = d.poll().unwrap().unwrap();
-    stage.show(&view, &Timing::default(), 1, None);
-    let s = stage.state();
-    assert_eq!((s.get_tune_max(), s.get_tune_budget()), (10, 18));
-    let tuned: Rc<RefCell<Vec<(i32, i32, bool)>>> = Rc::default();
-    let log = tuned.clone();
-    s.on_set_tune(move |stat, value, start| log.borrow_mut().push((stat, value, start)));
-    let paint = Paint {
-        tires: Tires::OffRoad,
-        spoiler: Spoiler::SwanNeck,
-        front_wing: FrontWing::Splitter,
-        livery: Livery::TwinStripe,
-        number: 27,
-        ..Paint::basic(Model::Nauris, 0x2989ff)
-    };
-    s.set_preview(art::car(paint, Wear::default()));
-    s.set_tire_choice(1);
-    garage::describe(&s, paint);
-    s.set_lobby_tab(1);
-    stage.size(1280, 1240);
-    stage.shot("garage");
-    // Click down the middle of the bars: each answers with its own stat.
-    for y in 700..1100 {
-        stage.click(1130., y as f32);
-    }
-    let mut hits = tuned.take();
-    assert!(hits.iter().all(|h| (4..=7).contains(&h.1)), "{hits:?}");
-    hits.retain(|h| h.2);
-    hits.dedup();
-    assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1, 2]);
-
-    // Every model in every stage, enlarged.
-    let models = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
-    let zoom = 5;
-    let (w, h) = (56 * zoom + 20, 30 * zoom + 20);
-    let mut sheet = art::Canvas::new((w * 5) as usize, (h * 8) as usize);
-    sheet.rect(0, 0, w * 5, h * 8, 0x535960);
-    let wear = |n| match n {
-        0 => Wear::default(),
-        4 => Wear {
-            front: 3,
-            right: 2,
-            ..Wear::default()
-        },
-        n => Wear {
-            front: n,
-            rear: n,
-            left: n,
-            right: n,
-        },
-    };
-    for row in 0..8 {
-        let paint = Paint {
-            tires: if row < 4 { Tires::Road } else { Tires::OffRoad },
-            spoiler: [Spoiler::GtWing, Spoiler::Biplane][row / 4],
-            front_wing: [FrontWing::LowDrag, FrontWing::HighDownforce][row / 4],
-            livery: [Livery::Solid, Livery::TwinStripe][row % 2],
-            ..Paint::basic(
-                models[row % 4],
-                [0xf54232, 0x2989ff, 0xffd92e, 0xe3e9ee][row % 4],
-            )
-        };
-        for col in 0..5 {
-            let body = art::body(paint, wear(col));
-            for (i, px) in body.px.as_slice().iter().enumerate() {
-                if px.a > 0 {
-                    let (x, y) = (i as i32 % 56, i as i32 / 56);
-                    let at = (i32::from(col) * w + 10, row as i32 * h + 10);
-                    sheet.fill(at.0 + x * zoom, at.1 + y * zoom, zoom, zoom, *px);
-                }
-            }
-        }
-    }
-    let bytes: Vec<u8> = sheet
-        .px
-        .as_slice()
-        .iter()
-        .flat_map(|p| [p.r, p.g, p.b, 255])
-        .collect();
-    save("cars", &bytes, (w * 5) as u32, (h * 8) as u32);
+    let (view, timing) = race(Arc::new(relief::sample(Layout::Huge)));
+    let trails = marks(&view);
+    assert!(trails.model.row_count() > 0, "marks on the largest layout");
+    let _course = stage.board(&view, 1, &trails);
+    stage.show(&view, &timing, 1, None);
+    stage.size(1280, 720);
+    stage.shot("race-huge");
 }

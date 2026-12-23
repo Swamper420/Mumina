@@ -21,7 +21,7 @@ use mumina_racing::Race;
 pub use mumina_racing::{
     CAR_LENGTH, CAR_WIDTH, CIRCUITS, HALF_SPAN, HALF_WIDTH, PIT_RADIUS, SPECTATOR_RADIUS, Stats,
     angle, bridge_axes, bridge_lift, cell, coast_run, deck, distance, elevation, gate_distance,
-    grid, harbor_loop, pine_bay, radius, stats, surface, validate,
+    grid, harbor_loop, hill, pine_bay, radius, stats, surface, validate,
 };
 pub use smooth::Pose;
 use smooth::Timeline;
@@ -247,7 +247,12 @@ impl Driver {
                 }
                 race.apply(self.id, req).map_err(String::from)
             }
-            Mode::Online { requests, .. } => requests.try_send(req).map_err(|e| e.to_string()),
+            Mode::Online { requests, .. } => {
+                if let Request::Circuit(t) = &req {
+                    t.check_size()?;
+                }
+                requests.try_send(req).map_err(|e| e.to_string())
+            }
         }
     }
 
@@ -338,6 +343,9 @@ impl ClientController {
             .await
             .map_err(|e| e.to_string())?
             .0;
+        if let TrackRequest::Save(t) = &req {
+            t.check_size()?;
+        }
         let exchange = async {
             let (mut send, mut recv) = session
                 .racing_connection()

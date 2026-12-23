@@ -11,6 +11,7 @@ use mumina_protocol::racing::*;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub(super) fn install(game: &Rc<Game>) {
@@ -232,20 +233,20 @@ impl Game {
         let Some(app) = self.owner.upgrade() else {
             return;
         };
-        let generation = {
+        let (latest, generation) = {
             let mut p = self.painter.borrow_mut();
-            p.generation += 1;
             p.busy = true;
             p.since = None;
-            p.generation
+            let generation = p.generation.fetch_add(1, Ordering::Relaxed) + 1;
+            (p.generation.clone(), generation)
         };
         let weak = self.me.clone();
         let layout = track.layout;
         app.spawn(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let canvas = render::paint(&track, &downed, render::Rect::full(layout));
-                    course::split(layout, &canvas)
+                    let wanted = || latest.load(Ordering::Relaxed) == generation;
+                    course::paint(&track, &downed, &wanted)
                 })
                 .await
             },
@@ -253,12 +254,12 @@ impl Game {
                 let Some(g) = weak.upgrade() else {
                     return;
                 };
-                let Ok(tiles) = result else {
+                let Ok(Some(tiles)) = result else {
                     return;
                 };
                 let since = {
                     let mut p = g.painter.borrow_mut();
-                    if p.generation != generation {
+                    if p.generation.load(Ordering::Relaxed) != generation {
                         return;
                     }
                     p.busy = false;
@@ -337,7 +338,7 @@ impl Game {
                     .as_ref()
                     .and_then(|p| p.iter().find(|p| p.id == c.id))
                     .map_or((c.x, c.y, c.z, c.heading), |p| (p.x, p.y, p.z, p.heading));
-                let board_y = render::at_height(y, z);
+                let board_y = render::at_height(t, x, y, z);
                 if c.id == id {
                     mine = Some((x, board_y, heading, c.speed));
                 }
@@ -402,7 +403,7 @@ impl Game {
         match ghost.zip(paint) {
             Some((g, paint)) => {
                 s.set_ghost_x(g.x);
-                s.set_ghost_y(render::at_height(g.y, g.z));
+                s.set_ghost_y(render::at_height(t, g.x, g.y, g.z));
                 s.set_ghost_heading(g.heading.to_degrees());
                 s.set_ghost_sprite(sprites.get(paint, Wear::default(), g.heading, gpu));
                 s.set_ghost_car(true);

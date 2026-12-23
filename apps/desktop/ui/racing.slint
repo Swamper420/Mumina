@@ -53,9 +53,15 @@ export component RaceWindow inherits Window {
             return false;
         }
         if k == "r" { RaceState.rotate(e.modifiers.shift ? -1 : 1); return true; }
-        if k == "[" { RaceState.size = max(1, RaceState.size - 1); return true; }
-        if k == "]" { RaceState.size = min(48, RaceState.size + 1); return true; }
+        if k == "[" { RaceState.resize(-1); return true; }
+        if k == "]" { RaceState.resize(1); return true; }
         if k == "0" { RaceState.fit(); return true; }
+        if k == "+" || k == "=" { RaceState.zoom-by(1.25); return true; }
+        if k == "-" { RaceState.zoom-by(1 / 1.25); return true; }
+        if e.text == Key.LeftArrow { RaceState.pan(-0.15, 0); return true; }
+        if e.text == Key.RightArrow { RaceState.pan(0.15, 0); return true; }
+        if e.text == Key.UpArrow { RaceState.pan(0, -0.15); return true; }
+        if e.text == Key.DownArrow { RaceState.pan(0, 0.15); return true; }
         let tool = k == "b" ? 0 : k == "f" ? 1 : k == "h" ? 2 : k == "l" ? 3 : k == "k" ? 4
             : k == "c" ? 6 : k == "t" ? 7 : k == "m" ? 8 : k == "e" ? 9 : -1;
         if tool >= 0 { RaceState.tool = tool; RaceState.select-tool(); return true; }

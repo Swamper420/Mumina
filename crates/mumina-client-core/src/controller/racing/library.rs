@@ -3,6 +3,10 @@ use super::{ClientController, garage, validate};
 use mumina_protocol::racing::*;
 use std::path::PathBuf;
 
+/// Saved terrain is a JSON list of numbers: up to four characters a cell on a grand circuit,
+/// or a byte of the packed form on a huge one.
+const MAX_TRACK_FILE: u64 = 4 * 1024 * 1024;
+
 impl ClientController {
     async fn track_dir(&self) -> PathBuf {
         self.state.read().await.engine.config_dir().join("tracks")
@@ -88,6 +92,7 @@ impl ClientController {
 
     pub async fn save_track(&self, t: Track) -> Result<(), String> {
         validate(&t)?;
+        t.check_size()?;
         let dir = self.track_dir().await;
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             use sha2::{Digest, Sha256};
@@ -115,7 +120,7 @@ impl ClientController {
                 for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
                     let path = entry.path();
                     if path.extension().is_some_and(|e| e == "json")
-                        && entry.metadata().is_ok_and(|m| m.len() < 2 * 1024 * 1024)
+                        && entry.metadata().is_ok_and(|m| m.len() < MAX_TRACK_FILE)
                         && let Ok(bytes) = std::fs::read(path)
                         && let Some(track) = decode_track(&bytes)
                         && validate(&track).is_ok()
@@ -225,6 +230,24 @@ mod tests {
         let t = decode_track(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!((t.direction, t.objects[0].turns), (12, 18));
         assert_eq!(decode_track(&serde_json::to_vec(&t).unwrap()).unwrap(), t);
+    }
+
+    #[test]
+    fn a_huge_hilly_circuit_survives_its_file() {
+        let mut d = crate::racing::Draft::new(pine_bay());
+        d.clear(Layout::Huge);
+        for (i, cell) in d.track.terrain.iter_mut().enumerate() {
+            *cell = (i / 40 % 10 + i / 90 % 16 * 16) as u8;
+        }
+        d.track.hills = vec![200; 121 * 65];
+        let file = serde_json::to_vec(&d.track).unwrap();
+        assert!((file.len() as u64) < MAX_TRACK_FILE, "{}", file.len());
+        assert_eq!(decode_track(&file).unwrap(), d.track);
+        // Loading skips a damaged file: whatever is left of it doesn't validate.
+        let mut value: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        value["terrain"].as_array_mut().unwrap().truncate(9);
+        let damaged = decode_track(&serde_json::to_vec(&value).unwrap());
+        assert!(damaged.is_none_or(|t| validate(&t).is_err()));
     }
 
     #[test]

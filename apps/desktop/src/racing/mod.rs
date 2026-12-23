@@ -11,6 +11,7 @@ mod garage;
 mod hud;
 mod keys;
 mod pit;
+mod relief;
 mod render;
 #[cfg(test)]
 mod shots;
@@ -26,6 +27,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use dents::Wear;
 
@@ -55,7 +57,8 @@ const PROPS: [Prop; 7] = [
 /// was painting are repainted on top so it can't roll back a brush stroke.
 #[derive(Default)]
 struct Painter {
-    generation: u64,
+    /// The painting thread reads it too, to give up on an outdated course.
+    generation: Arc<AtomicU64>,
     busy: bool,
     since: Option<render::Rect>,
 }
@@ -110,6 +113,8 @@ pub struct Game {
     /// The race circuit and fallen fans the course tiles show, when not editing.
     shown: RefCell<Option<(Arc<Track>, Vec<u16>)>>,
     painter: RefCell<Painter>,
+    /// Spaces out repaints while an edit is being dragged.
+    pace: editor::Pace,
     course: RefCell<course::Course>,
     draft: RefCell<Option<Draft>>,
     /// The draft as last opened or saved, to warn before discarding edits.
@@ -192,6 +197,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         view: RefCell::default(),
         shown: RefCell::default(),
         painter: RefCell::default(),
+        pace: editor::Pace::default(),
         course: RefCell::default(),
         draft: RefCell::default(),
         baseline: RefCell::default(),

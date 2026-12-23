@@ -5,6 +5,21 @@ import { Label } from "widgets.slint";
 import { RaceState, RacePose } from "racing_state.slint";
 import { RaceSmoke } from "racing_effects.slint";
 
+/// Lines in board metres. The path covers just the window, with the view box following the
+/// camera: at the size of a huge board its coordinates would overflow the software renderer.
+component BoardPath inherits Path {
+    in property <length> unit;
+    in property <length> board-x;
+    in property <length> board-y;
+    x: -root.board-x;
+    y: -root.board-y;
+    viewbox-x: -root.board-x / root.unit;
+    viewbox-y: -root.board-y / root.unit;
+    viewbox-width: root.width / root.unit;
+    viewbox-height: root.height / root.unit;
+    fill: transparent;
+}
+
 export component RaceStage inherits Rectangle {
     /// Pressed so the window's key handler can take focus back from the pointer.
     callback focus-keys();
@@ -19,6 +34,8 @@ export component RaceStage inherits Rectangle {
         : self.follow ? RaceState.focus-x : RaceState.world-w / 2;
     property <float> focus-y: RaceState.editing ? RaceState.cy * RaceState.world-h
         : self.follow ? RaceState.focus-y : RaceState.world-h / 2;
+    // Cars never shrink to a dot on the overview of a big circuit.
+    property <length> car-unit: max(root.unit, 11px / RaceState.body-w);
     property <bool> crisp: self.unit / 1px >= RaceState.course-scale * 1.5;
 
     // The chase camera may run a little past the board edge so a car near it never hides
@@ -53,21 +70,19 @@ export component RaceStage inherits Rectangle {
             }
         }
         // All checkpoint lines share one path; the next one is drawn on top in gold.
-        Path {
-            width: board.width; height: board.height;
-            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+        BoardPath {
+            width: root.width; height: root.height;
+            unit: root.unit; board-x: board.x; board-y: board.y;
             commands: RaceState.gate-lines;
             stroke: Theme.text-bright.with-alpha(RaceState.editing ? 0.9 : 0.45);
             stroke-width: RaceState.editing ? 2px : 1.5px;
-            fill: transparent;
         }
-        if !RaceState.editing && RaceState.target-line != "": Path {
-            width: board.width; height: board.height;
-            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+        if !RaceState.editing && RaceState.target-line != "": BoardPath {
+            width: root.width; height: root.height;
+            unit: root.unit; board-x: board.x; board-y: board.y;
             commands: RaceState.target-line;
             stroke: Theme.text-warn;
             stroke-width: 3px;
-            fill: transparent;
         }
         for m[i] in RaceState.markers: Rectangle {
             property <bool> target: !RaceState.editing && m.kind == 0 && i == RaceState.next;
@@ -91,8 +106,8 @@ export component RaceStage inherits Rectangle {
         if !RaceState.editing: Rectangle {
             // Your best lap, under every live car.
             if RaceState.ghost-car && RaceState.show-ghost: Image {
-                width: RaceState.gpu ? RaceState.body-w * root.unit : max(9px, RaceState.sprite-size * root.unit);
-                height: RaceState.gpu ? RaceState.body-h * root.unit : self.width;
+                width: RaceState.gpu ? RaceState.body-w * root.car-unit : max(9px, RaceState.sprite-size * root.unit);
+                height: RaceState.gpu ? RaceState.body-h * root.car-unit : self.width;
                 x: RaceState.ghost-x * root.unit - self.width / 2;
                 y: RaceState.ghost-y * root.unit - self.height / 2;
                 source: RaceState.ghost-sprite;
@@ -109,7 +124,7 @@ export component RaceStage inherits Rectangle {
                 property <float> shrink: slot.at.sink > 0 ? 0.55 + 0.45 * slot.at.sink : 1;
                 // Ground shadow, left behind on the ground while the car is in the air.
                 if slot.at.airborne: Rectangle {
-                    width: RaceState.body-w * root.unit * 0.9; height: RaceState.body-h * root.unit * 0.9;
+                    width: RaceState.body-w * root.car-unit * 0.9; height: RaceState.body-h * root.car-unit * 0.9;
                     x: -self.width / 2;
                     y: (slot.at.shadow-y - slot.at.y) * root.unit - self.height / 2;
                     border-radius: self.height / 2;
@@ -117,8 +132,8 @@ export component RaceStage inherits Rectangle {
                 }
                 if RaceState.gpu: Rectangle {
                     // Soft drop shadow, offset down-right as the light comes from the top left.
-                    width: RaceState.body-w * root.unit * parent.shrink;
-                    height: RaceState.body-h * root.unit * parent.shrink;
+                    width: RaceState.body-w * root.car-unit * parent.shrink;
+                    height: RaceState.body-h * root.car-unit * parent.shrink;
                     x: -self.width / 2 + 0.25 * root.unit;
                     y: -self.height / 2 + 0.35 * root.unit;
                     border-radius: self.height / 3;
@@ -127,8 +142,8 @@ export component RaceStage inherits Rectangle {
                     visible: !slot.at.airborne && slot.at.sink == 0;
                 }
                 if RaceState.gpu: Image {
-                    width: RaceState.body-w * root.unit * parent.shrink;
-                    height: RaceState.body-h * root.unit * parent.shrink;
+                    width: RaceState.body-w * root.car-unit * parent.shrink;
+                    height: RaceState.body-h * root.car-unit * parent.shrink;
                     x: -self.width / 2;
                     y: -self.height / 2;
                     source: car.sprite;
@@ -192,7 +207,7 @@ export component RaceStage inherits Rectangle {
                     let v = self.mouse-y / board.height;
                     let x = self.mouse-x + board.x - root.width / 2;
                     let y = self.mouse-y + board.y - root.height / 2;
-                    RaceState.zoom = clamp(RaceState.zoom * (e.delta-y > 0px ? 1.25 : 1 / 1.25), 1, 16);
+                    RaceState.zoom = clamp(RaceState.zoom * (e.delta-y > 0px ? 1.25 : 1 / 1.25), 1, RaceState.zoom-max);
                     RaceState.cx = clamp(u - x / board.width, 0, 1);
                     RaceState.cy = clamp(v - y / board.height, 0, 1);
                     return accept;
@@ -221,6 +236,7 @@ export component RaceStage inherits Rectangle {
                 } else if e.button == PointerEventButton.left {
                     root.focus-keys();
                     self.painting = true;
+                    RaceState.reach = 6px / root.unit;
                     RaceState.draw(self.at-x(), self.at-y(), true);
                 }
             }
@@ -243,17 +259,16 @@ export component RaceStage inherits Rectangle {
             y: pointer.mouse-y - self.height / 2;
             opacity: 0.82;
         }
-        if RaceState.editing && RaceState.anchor != "" && pointer.pressed: Path {
-            width: board.width; height: board.height;
-            viewbox-width: RaceState.world-w; viewbox-height: RaceState.world-h;
+        if RaceState.editing && RaceState.anchor != "" && pointer.pressed: BoardPath {
+            width: root.width; height: root.height;
+            unit: root.unit; board-x: board.x; board-y: board.y;
             commands: RaceState.anchor + " L " + pointer.at-x() + " " + pointer.at-y();
             stroke: Theme.text-warn;
             stroke-width: 2px;
-            fill: transparent;
         }
         // Brush outline for tools that work on an area.
         if RaceState.editing && pointer.has-hover && !pointer.pan && (RaceState.tool <= 4 || RaceState.tool == 9) && RaceState.tool != 1: Rectangle {
-            width: root.unit * 2 * RaceState.size;
+            width: root.unit * 2 * RaceState.radius();
             height: self.width;
             x: pointer.mouse-x - self.width / 2;
             y: pointer.mouse-y - self.height / 2;
