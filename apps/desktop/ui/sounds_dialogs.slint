@@ -1,0 +1,315 @@
+// The dialogs of Settings > Sounds: making a sound, and sharing, importing, deleting and
+// resetting.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroLineEdit, ConfirmDialog, DialogFrame, FieldRow, Meter, ModalBackdrop, ProgressBar } from "widgets.slint";
+import { SoundsState, SoundDialog, MakePhase } from "sounds_state.slint";
+
+component Body inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-size;
+    wrap: word-wrap;
+}
+
+component Problem inherits Text {
+    text: SoundsState.dialog-error;
+    color: Theme.text-danger;
+    font-size: Theme.font-size;
+    wrap: word-wrap;
+}
+
+component SoundFrame inherits ModalBackdrop {
+    in property <string> title;
+    in property <image> icon;
+    in property <length> frame-width: 400px;
+    dismiss => { SoundsState.close(); }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        width: min(parent.width - 24px, root.frame-width);
+        height: min(parent.height - 24px, content.preferred-height + (Theme.touch ? 44px : 32px));
+        title: root.title;
+        icon: root.icon;
+        close => { SoundsState.close(); }
+        content := VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            @children
+        }
+    }
+}
+
+component Waveform inherits Rectangle {
+    height: 56px;
+    border-radius: Theme.radius-xs;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    background: Theme.panel;
+    property <length> step: (self.width - 8px) / max(1, SoundsState.peaks.length);
+    for peak[i] in SoundsState.peaks: Rectangle {
+        x: 4px + i * root.step;
+        width: max(1px, root.step - 1px);
+        height: max(1px, (root.height - 10px) * peak);
+        y: (root.height - self.height) / 2;
+        background: Theme.text-accent;
+    }
+}
+
+component MakeDialog inherits SoundFrame {
+    title: SoundsState.cue-name;
+    icon: SoundsState.from-file ? @image-url("icons/folder.svg") : @image-url("icons/mic.svg");
+    if SoundsState.dialog-error != "": Problem { }
+    if SoundsState.phase == MakePhase.ready && !SoundsState.from-file: Body {
+        text: "Press Record and make your sound, 5 seconds at most. Silence before and after it is cut off."
+            + (SoundsState.in-call ? " The others in the call don't hear you meanwhile." : "");
+    }
+    if SoundsState.phase == MakePhase.recording: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Recording";
+            color: Theme.text-danger;
+            font-size: Theme.font-size;
+            font-weight: 700;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: (round(SoundsState.left * 10) / 10) + " s left";
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-family: Theme.font-mono;
+        }
+    }
+    if SoundsState.phase == MakePhase.recording: Meter {
+        level: SoundsState.level;
+        hot: true;
+    }
+    if SoundsState.phase == MakePhase.recording: ProgressBar {
+        progress: SoundsState.elapsed;
+        fill: Theme.text-danger;
+    }
+    if SoundsState.phase == MakePhase.busy: Body {
+        text: "One moment...";
+    }
+    if SoundsState.phase == MakePhase.review: Waveform { }
+    if SoundsState.phase == MakePhase.review: Body {
+        text: SoundsState.clip-text;
+        color: Theme.text-secondary;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        if SoundsState.phase == MakePhase.review: AeroButton {
+            text: "Play";
+            icon: @image-url("icons/play.svg");
+            sound: 0;
+            clicked => { SoundsState.play-clip(); }
+        }
+        if SoundsState.phase == MakePhase.review && !SoundsState.from-file: AeroButton {
+            text: Theme.touch ? "Again" : "Record again";
+            sound: 0;
+            clicked => { SoundsState.record(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        AeroButton {
+            text: "Cancel";
+            sound: 7;
+            clicked => { SoundsState.close(); }
+        }
+        if SoundsState.phase == MakePhase.ready && !SoundsState.from-file: AeroButton {
+            text: "Record";
+            primary: true;
+            sound: 0;
+            clicked => { SoundsState.record(); }
+        }
+        if SoundsState.phase == MakePhase.recording: AeroButton {
+            text: "Stop";
+            primary: true;
+            sound: 0;
+            clicked => { SoundsState.stop(); }
+        }
+        if SoundsState.phase == MakePhase.review: AeroButton {
+            text: "Use this sound";
+            primary: true;
+            clicked => { SoundsState.keep-clip(); }
+        }
+    }
+}
+
+component ExportDialog inherits SoundFrame {
+    title: "Share my sounds";
+    icon: @image-url("icons/upload.svg");
+    Body {
+        text: SoundsState.custom-count == 1 ? "Puts the one sound you changed into a file. Whoever imports it hears it in their Mumina."
+            : "Puts the " + SoundsState.custom-count + " sounds you changed into one file. Whoever imports it hears them in their Mumina.";
+    }
+    FieldRow {
+        label: "Name of the pack";
+        label-width: 120px;
+        AeroLineEdit {
+            text <=> SoundsState.pack-name;
+            placeholder: "My sounds";
+            accepted => { SoundsState.export(); }
+        }
+    }
+    FieldRow {
+        label: "Made by";
+        label-width: 120px;
+        AeroLineEdit {
+            text <=> SoundsState.author;
+            placeholder: "Nobody in particular";
+            accepted => { SoundsState.export(); }
+        }
+    }
+    Body {
+        text: "Both are written into the file. Clear \"Made by\" to leave your name out.";
+        color: Theme.text-secondary;
+    }
+    if SoundsState.dialog-error != "": Problem { }
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle { horizontal-stretch: 1; }
+        AeroButton {
+            text: "Cancel";
+            sound: 7;
+            clicked => { SoundsState.close(); }
+        }
+        AeroButton {
+            text: "Save the file";
+            primary: true;
+            enabled: SoundsState.pack-name != "" && !SoundsState.busy;
+            clicked => { SoundsState.export(); }
+        }
+    }
+}
+
+component ExportedDialog inherits SoundFrame {
+    title: "Your sound pack is ready";
+    icon: @image-url("icons/check.svg");
+    Body { text: "Saved as"; }
+    Body {
+        text: SoundsState.exported-path;
+        color: Theme.text-accent;
+        wrap: char-wrap;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        if !Theme.touch: AeroButton {
+            text: "Show in folder";
+            icon: @image-url("icons/folder.svg");
+            clicked => { SoundsState.show-export(); }
+        }
+        if SoundsState.can-attach: AeroButton {
+            text: Theme.touch ? "Send" : "Send in the chat";
+            icon: @image-url("icons/attach.svg");
+            tip: "Attach it to your next message";
+            clicked => { SoundsState.attach-export(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        AeroButton {
+            text: "Done";
+            primary: true;
+            clicked => { SoundsState.close(); }
+        }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <int> index;
+    property <bool> chosen: SoundsState.import-choice == root.index;
+    border-width: 1px;
+    border-radius: Theme.radius-xs;
+    border-color: root.chosen ? Theme.border-accent : Theme.border-control;
+    background: root.chosen ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-checked: root.chosen;
+    accessible-action-default => { SoundsState.import-choice = root.index; }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Body {
+            text: root.text;
+            color: Theme.text-secondary;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { SoundsState.import-choice = root.index; }
+    }
+}
+
+component ImportDialog inherits SoundFrame {
+    title: "Import a sound pack";
+    icon: @image-url("icons/download.svg");
+    Text {
+        text: SoundsState.import-name;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 700;
+        wrap: word-wrap;
+    }
+    if SoundsState.import-author != "": Body { text: "Made by " + SoundsState.import-author; }
+    Body { text: SoundsState.import-text; }
+    Body {
+        text: SoundsState.import-sounds;
+        color: Theme.text-secondary;
+    }
+    if SoundsState.import-asks: Choice {
+        index: 0;
+        title: "Keep my own sounds";
+        text: "The pack is used for everything you haven't changed yourself.";
+    }
+    if SoundsState.import-asks: Choice {
+        index: 1;
+        title: "Replace my own sounds";
+        text: "The pack comes first. Your own sounds move into a pack called \"My earlier sounds\".";
+    }
+    if SoundsState.dialog-error != "": Problem { }
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle { horizontal-stretch: 1; }
+        AeroButton {
+            text: "Cancel";
+            sound: 7;
+            clicked => { SoundsState.close(); }
+        }
+        AeroButton {
+            text: "Import";
+            primary: true;
+            enabled: !SoundsState.busy;
+            clicked => { SoundsState.install(); }
+        }
+    }
+}
+
+/// Whichever sound dialog is open, over the settings.
+export component SoundDialogs inherits Rectangle {
+    if SoundsState.dialog == SoundDialog.make: MakeDialog { }
+    if SoundsState.dialog == SoundDialog.export: ExportDialog { }
+    if SoundsState.dialog == SoundDialog.exported: ExportedDialog { }
+    if SoundsState.dialog == SoundDialog.import: ImportDialog { }
+    if SoundsState.dialog == SoundDialog.reset: ConfirmDialog {
+        title: "Reset all sounds";
+        body: "Every sound goes back to the built-in one at its normal volume. The sounds you recorded or imported yourself are deleted. Installed sound packs stay.";
+        confirm-text: "Reset all";
+        busy: SoundsState.busy;
+        confirm => { SoundsState.reset-all(); }
+        cancel => { SoundsState.close(); }
+    }
+    if SoundsState.dialog == SoundDialog.remove-pack: ConfirmDialog {
+        title: "Delete sound pack";
+        body: "\"" + SoundsState.packs[SoundsState.pack-index] + "\" is deleted from this device, and its sounds go back to the built-in ones.";
+        confirm-text: "Delete";
+        busy: SoundsState.busy;
+        confirm => { SoundsState.remove-pack(); }
+        cancel => { SoundsState.close(); }
+    }
+}

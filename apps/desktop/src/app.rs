@@ -238,6 +238,14 @@ fn on_event(app: &Rc<App>, event: ControllerEvent) {
             }
             app.error(message);
         }
+        ControllerEvent::RaceRooms { opened, .. } => {
+            if let Some(room) = opened.first() {
+                app.notice(format!(
+                    "{} opened the race room \"{}\" ({})",
+                    room.host, room.name, room.track
+                ));
+            }
+        }
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(app),
         ControllerEvent::BotPanelsChanged => crate::music::on_changed(app),
         ControllerEvent::DrawGame(env) => {

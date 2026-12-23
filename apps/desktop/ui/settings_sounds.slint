@@ -1,0 +1,268 @@
+// Settings > Sounds: every sound cue in groups, sound packs, and the dialogs to record, import
+// and share sounds.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroComboBox, AeroSlider, FlatIconButton, GroupBox, Muted, Tag, TipArea, UiSound } from "widgets.slint";
+import { SettingsState, SettingsCheckBox } from "settings_state.slint";
+import { SoundsState, SoundRow, SoundGroupRow, SoundDialog } from "sounds_state.slint";
+
+component SoundVolume inherits HorizontalLayout {
+    in property <SoundRow> sound;
+    // The value under the thumb while it is dragged; saved when it is let go.
+    property <float> dragged: -1;
+    property <float> shown: root.dragged >= 0 ? root.dragged : root.sound.volume;
+    property <SoundRow> watched: root.sound;
+    changed watched => { root.dragged = -1; }
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        AeroSlider {
+            min-width: 84px;
+            controlled: true;
+            require-ctrl-wheel: true;
+            maximum: 200;
+            step: 5;
+            value: root.shown;
+            enabled: root.sound.enabled;
+            tip: "How loud this sound is";
+            moved(v) => { root.dragged = v; }
+            released(v) => {
+                if root.dragged >= 0 {
+                    SoundsState.set-volume(root.sound.cue, root.dragged);
+                }
+            }
+        }
+    }
+    Text {
+        width: 38px;
+        text: round(root.shown) + "%";
+        color: root.sound.enabled ? Theme.text-secondary : Theme.text-muted;
+        font-family: Theme.font-mono;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+component SoundButtons inherits HorizontalLayout {
+    in property <SoundRow> sound;
+    spacing: 1px;
+    alignment: end;
+    FlatIconButton {
+        icon: @image-url("icons/play.svg");
+        tip: "Play";
+        sound: 0;
+        clicked => { SoundsState.play(root.sound.cue); }
+    }
+    FlatIconButton {
+        icon: @image-url("icons/mic.svg");
+        tip: "Record your own sound";
+        clicked => { SoundsState.open-recorder(root.sound.cue); }
+    }
+    FlatIconButton {
+        icon: @image-url("icons/folder.svg");
+        tip: "Use an audio file";
+        clicked => { SoundsState.import-file(root.sound.cue); }
+    }
+    FlatIconButton {
+        icon: @image-url("icons/undo.svg");
+        tip: root.sound.origin == 0 ? "This is the built-in sound" : "Back to the built-in sound";
+        enabled: root.sound.origin != 0;
+        sound: 7;
+        clicked => { SoundsState.reset(root.sound.cue); }
+    }
+}
+
+component SoundSwitch inherits HorizontalLayout {
+    in property <SoundRow> sound;
+    spacing: 6px;
+    horizontal-stretch: 1;
+    AeroCheckBox {
+        controlled: true;
+        text: root.sound.name;
+        checked: root.sound.enabled;
+        toggled(on) => { SoundsState.set-enabled(root.sound.cue, on); }
+    }
+    if root.sound.origin == 2: Tag {
+        text: "MINE";
+        tone: Theme.text-accent;
+        tip: "Your own sound";
+    }
+    if root.sound.origin == 1: Tag {
+        text: "PACK";
+        tone: Theme.text-success;
+        tip: "From the sound pack";
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+component SoundRowView inherits Rectangle {
+    in property <SoundRow> sound;
+    in property <bool> striped;
+    // Two lines a sound, where its name and its buttons don't fit next to each other.
+    in property <bool> narrow;
+    background: root.striped ? Theme.zebra-row : transparent;
+    // The layout that is always there gives the row its height.
+    VerticalLayout {
+        if !root.narrow: HorizontalLayout {
+            padding-left: 6px;
+            spacing: 8px;
+            height: 26px;
+            SoundSwitch { sound: root.sound; }
+            SoundVolume {
+                width: 150px;
+                sound: root.sound;
+            }
+            VerticalLayout {
+                alignment: center;
+                SoundButtons { sound: root.sound; }
+            }
+        }
+        if root.narrow: VerticalLayout {
+            padding: 6px;
+            padding-right: 0px;
+            spacing: 2px;
+            SoundSwitch { sound: root.sound; }
+            HorizontalLayout {
+                spacing: 6px;
+                SoundVolume {
+                    horizontal-stretch: 1;
+                    sound: root.sound;
+                }
+                SoundButtons { sound: root.sound; }
+            }
+        }
+    }
+}
+
+component SoundGroupView inherits VerticalLayout {
+    in property <SoundGroupRow> group;
+    in property <bool> open;
+    in property <bool> narrow;
+    callback toggle();
+    Rectangle {
+        height: Theme.touch ? 36px : 24px;
+        border-radius: Theme.radius-xs;
+        background: ta.has-hover ? Theme.row-hover : root.open ? Theme.row-selected : transparent;
+        accessible-role: button;
+        accessible-label: root.group.title;
+        accessible-action-default => { root.toggle(); }
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 8px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.open ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
+                    width: 10px;
+                    height: 10px;
+                    colorize: Theme.text-secondary;
+                }
+            }
+            Text {
+                text: root.group.title;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Muted {
+                text: root.group.custom > 0 ? root.group.custom + " of " + root.group.sounds.length + " changed" : root.group.sounds.length + " sounds";
+                vertical-alignment: center;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                UiSound.play(6);
+                root.toggle();
+            }
+        }
+    }
+    if root.open: VerticalLayout {
+        padding-top: 2px;
+        padding-bottom: 6px;
+        for sound[i] in root.group.sounds: SoundRowView {
+            sound: sound;
+            striped: mod(i, 2) == 1;
+            narrow: root.narrow;
+        }
+    }
+}
+
+export component SoundsTab inherits VerticalLayout {
+    in-out property <int> open-group;
+    in property <bool> narrow;
+    spacing: 8px;
+    GroupBox {
+        title: "Sounds";
+        SettingsCheckBox {
+            text: "Play sounds";
+            tip: "Sounds for buttons, chat, voice channels, races, chickens and everything else below.";
+            checked: SettingsState.draft.sound-cues;
+            toggled(v) => { SettingsState.draft.sound-cues = v; }
+        }
+        SettingsCheckBox {
+            text: "Use classic Mumina sounds";
+            tip: "The original recordings instead of the Dial-Up sounds. Your own sounds and sound packs come before either set.";
+            checked: SettingsState.draft.classic-sounds;
+            toggled(v) => { SettingsState.draft.classic-sounds = v; }
+        }
+    }
+    GroupBox {
+        title: "Sound pack";
+        HorizontalLayout {
+            spacing: 6px;
+            AeroComboBox {
+                horizontal-stretch: 1;
+                controlled: true;
+                model: SoundsState.packs;
+                current-index: SoundsState.pack-index;
+                enabled: !SoundsState.busy;
+                tip: "Sounds you made yourself come before the ones of the pack";
+                selected(i) => { SoundsState.select-pack(i); }
+            }
+            FlatIconButton {
+                icon: @image-url("icons/trash.svg");
+                tip: "Delete this sound pack";
+                enabled: SoundsState.pack-index > 0 && !SoundsState.busy;
+                clicked => { SoundsState.dialog = SoundDialog.remove-pack; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            AeroButton {
+                icon: @image-url("icons/download.svg");
+                text: Theme.touch ? "Import" : "Import a pack";
+                tip: "Add a .muminasounds file somebody shared with you";
+                enabled: !SoundsState.busy;
+                clicked => { SoundsState.pick-pack(); }
+            }
+            AeroButton {
+                icon: @image-url("icons/upload.svg");
+                text: Theme.touch ? "Share" : "Share my sounds";
+                tip: SoundsState.custom-count == 0 ? "Record or import a sound first" : "Put your changed sounds into one file to share";
+                enabled: SoundsState.custom-count > 0 && !SoundsState.busy;
+                clicked => { SoundsState.open-export(); }
+            }
+            AeroButton {
+                icon: @image-url("icons/undo.svg");
+                text: Theme.touch ? "Reset" : "Reset all";
+                tip: "Every sound back to how Mumina came";
+                enabled: !SoundsState.busy;
+                clicked => { SoundsState.dialog = SoundDialog.reset; }
+            }
+        }
+    }
+    GroupBox {
+        for group[i] in SoundsState.groups: SoundGroupView {
+            group: group;
+            open: root.open-group == i;
+            narrow: root.narrow;
+            toggle => { root.open-group = root.open-group == i ? -1 : i; }
+        }
+    }
+}

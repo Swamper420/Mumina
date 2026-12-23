@@ -6,6 +6,7 @@ export { RaceWindow, RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, Cours
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
 import { Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
+import { SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase } from "sounds_state.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
 import { WelcomeCard } from "chat_welcome.slint";
@@ -20,7 +21,7 @@ import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBa
 import { CoopView, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward } from "coop.slint";
 import { CoopBeat, RoamChickenRow } from "coop_state.slint";
 
-export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward, CoopBeat, RoamChickenRow, Tip, UiSound }
+export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward, CoopBeat, RoamChickenRow, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -96,6 +97,10 @@ export component AppWindow inherits Window {
         }
         if MediaState.player-open {
             MediaState.close-player();
+            return true;
+        }
+        if SettingsState.open && SoundsState.dialog != SoundDialog.none {
+            SoundsState.close();
             return true;
         }
         if SettingsState.open && !SettingsState.capturing-hotkey {

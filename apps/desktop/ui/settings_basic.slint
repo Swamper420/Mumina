@@ -26,22 +26,6 @@ export component GeneralTab inherits VerticalLayout {
                 SettingsState.draft.desktop-notifications = v;
             }
         }
-        SettingsCheckBox {
-            text: "Sound cues";
-            tip: "Play sounds for buttons, sending chat messages, voice channel events, mute/deafen, and Draw & Guess turns.";
-            checked: SettingsState.draft.sound-cues;
-            toggled(v) => {
-                SettingsState.draft.sound-cues = v;
-            }
-        }
-        SettingsCheckBox {
-            text: "Use classic Mumina sounds";
-            tip: "Restore the original recordings. Leave unchecked for the new Dial-Up sounds. Custom files override either set.";
-            checked: SettingsState.draft.classic-sounds;
-            toggled(v) => {
-                SettingsState.draft.classic-sounds = v;
-            }
-        }
         if !Theme.touch: SettingsCheckBox {
             text: "Show chickens in the sidebar";
             tip: "A few small chickens from your current channel stand or doze at the bottom of the channel list when there is room. They are silent and stay out of the way. Click one to pet it, right-click it for more.";

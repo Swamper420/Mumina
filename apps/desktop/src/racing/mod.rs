@@ -185,7 +185,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         row_ids: RefCell::default(),
         lobbies: Rc::new(VecModel::default()),
         owner: Rc::downgrade(app),
-        sound: RefCell::default(),
+        sound: RefCell::new(app.ctrl.race_sound()),
         sprites: RefCell::default(),
         cars: Rc::new(VecModel::default()),
         poses: Rc::new(VecModel::default()),
