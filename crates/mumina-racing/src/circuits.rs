@@ -5,25 +5,33 @@ use mumina_protocol::racing::*;
 
 mod bathurst;
 mod interlagos;
+mod kemora;
+mod kirkkotie;
 mod kit;
+mod kyalami;
 mod laguna_seca;
 mod le_mans;
 mod monaco;
 mod monza;
 mod nordschleife;
+mod shanghai;
 mod silverstone;
 mod spa;
 mod survey;
 mod suzuka;
 pub use bathurst::bathurst;
 pub use interlagos::interlagos;
+pub use kemora::kemora;
+pub use kirkkotie::kirkkotie;
 #[cfg(test)]
 pub(crate) use kit::Kit;
+pub use kyalami::kyalami;
 pub use laguna_seca::laguna_seca;
 pub use le_mans::le_mans;
 pub use monaco::monaco;
 pub use monza::monza;
 pub use nordschleife::nordschleife;
+pub use shanghai::shanghai;
 pub use silverstone::silverstone;
 pub use spa::spa;
 pub use suzuka::suzuka;
@@ -44,6 +52,10 @@ pub const CIRCUITS: &[fn() -> Track] = &[
     interlagos,
     bathurst,
     laguna_seca,
+    kyalami,
+    shanghai,
+    kemora,
+    kirkkotie,
 ];
 
 #[cfg(test)]
@@ -62,6 +74,10 @@ pub(crate) const SURVEYED: &[Surveyed] = &[
     (interlagos, &survey::interlagos::DATA),
     (bathurst, &survey::bathurst::DATA),
     (laguna_seca, &survey::laguna_seca::DATA),
+    (kyalami, &survey::kyalami::DATA),
+    (shanghai, &survey::shanghai::DATA),
+    (kemora, &survey::kemora::DATA),
+    (kirkkotie, &survey::kirkkotie::DATA),
 ];
 
 pub(crate) fn gate(x: u16, y: u16, u: u16, v: u16) -> Gate {
@@ -417,6 +433,19 @@ pub(crate) const COAST: &[(f32, f32)] = &[
     (210., 625.),
 ];
 
+/// The mountain the dirt road of Coast Run climbs over, clear of the bay and the start.
+fn headland(layout: Layout) -> Vec<u8> {
+    let (columns, rows) = layout.hill_grid();
+    (0..columns * rows)
+        .map(|i| {
+            let (x, y) = ((i % columns * HILL_PITCH), (i / columns * HILL_PITCH));
+            let d = (x as f32 - 300.).hypot(y as f32 - 270.) / 300.;
+            let height = 36. * (1. - d * d).max(0.).powi(2);
+            (height / HILL_STEP).round() as u8
+        })
+        .collect()
+}
+
 /// Long straights along the coast with a dirt switchback through the hills.
 pub fn coast_run() -> Track {
     use Prop::*;
@@ -429,7 +458,7 @@ pub fn coast_run() -> Track {
         start: p(750, 674),
         direction: 0,
         terrain: vec![0; layout.cells()],
-        hills: Vec::new(),
+        hills: headland(layout),
         gates: vec![
             gate(1180, 556, 1220, 604),
             gate(1360, 326, 1420, 334),

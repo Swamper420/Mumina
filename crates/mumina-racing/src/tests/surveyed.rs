@@ -86,7 +86,8 @@ fn surveyed_circuits_can_be_finished_with_driver_input_alone() {
                 let name = t.name.clone();
                 let seconds = lap(t, &Kit::driving_line(survey));
                 eprintln!("{name}: {seconds:.1} s");
-                assert!((60. ..240.).contains(&seconds));
+                // Monza and Kirkkotie take just under a minute with a stock car.
+                assert!((45. ..240.).contains(&seconds));
             });
         }
     });
@@ -200,5 +201,96 @@ fn suzuka_carries_one_leg_over_the_other() {
                 );
             }
         }
+    }
+}
+
+/// The climbs people know these circuits for have to be felt, not just drawn.
+#[test]
+fn hills_are_tall_where_they_are_famous_and_drivable_everywhere() {
+    let famous = [
+        ("Spa-Francorchamps", 50.),
+        ("Nürburgring Nordschleife", 50.),
+        ("Monaco", 45.),
+        ("Suzuka", 40.),
+        ("Interlagos", 50.),
+        ("Mount Panorama, Bathurst", 50.),
+        ("Laguna Seca", 50.),
+        ("Kyalami", 50.),
+    ];
+    let mut found = 0;
+    for (build, survey) in crate::SURVEYED {
+        let t = build();
+        let line = Kit::driving_line(survey);
+        let n = line.len();
+        let z: Vec<_> = line.iter().map(|&(x, y)| elevation(&t, x, y)).collect();
+        let range = |z: &[f32]| {
+            let (low, high) = z
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+            high - low
+        };
+        // Steepest 20 m of the lap.
+        let grade = (0..n)
+            .map(|i| (z[(i + 10) % n] - z[i]).abs() / 20.)
+            .fold(0., f32::max);
+        let relief = range(&z);
+        let spots: Vec<_> = (0..MAX_DRIVERS)
+            .map(|i| {
+                let (x, y, _) = grid(&t, i);
+                elevation(&t, x, y)
+            })
+            .collect();
+        let tilt = range(&spots);
+        eprintln!(
+            "{}: {relief:.0} m of relief, up to {:.0} %, grid {tilt:.2} m",
+            t.name,
+            grade * 100.
+        );
+        if let Some((_, least)) = famous.iter().find(|(name, _)| *name == t.name) {
+            found += 1;
+            assert!(relief >= *least, "{}: only {relief} m of relief", t.name);
+        }
+        assert!(relief > 4., "{}: flat", t.name);
+        assert!(grade < 0.3, "{}: too steep", t.name);
+        assert!(tilt < 1., "{}: cars start on a slope", t.name);
+    }
+    assert_eq!(found, famous.len());
+}
+
+/// The Corkscrew falls away as far as a five storey building.
+#[test]
+fn the_corkscrew_drops() {
+    let t = laguna_seca();
+    let (_, survey) = crate::SURVEYED
+        .iter()
+        .find(|(build, _)| build().name == t.name)
+        .unwrap();
+    let line = Kit::driving_line(survey);
+    let height = |s: usize| elevation(&t, line[s / 2].0, line[s / 2].1);
+    let drop = height(2250) - height(2480);
+    assert!(drop > 15., "only {drop} m");
+}
+
+/// Lakes and the sea lie flat even where the land around them is steep.
+#[test]
+fn open_water_is_level() {
+    for (build, _) in crate::SURVEYED {
+        let t = build();
+        let wet = |x, y| surface(&t, x, y) == Surface::Water;
+        let (mut open, mut sloped) = (0, 0);
+        for j in 2..98 {
+            for i in 2..185 {
+                let (x, y) = (i as f32 * 8., j as f32 * 8.);
+                let around = [(9., 0.), (-9., 0.), (0., 9.), (0., -9.), (0., 0.)];
+                if !around.iter().all(|(a, b)| wet(x + a, y + b)) {
+                    continue;
+                }
+                let fall = |a, b| (hill(&t, x + a, y + b) - hill(&t, x - a, y - b)).abs() / 12.;
+                open += 1;
+                sloped += usize::from(fall(6., 0.).max(fall(0., 6.)) > 0.04);
+            }
+        }
+        eprintln!("{}: {sloped} of {open}", t.name);
+        assert!(sloped * 20 <= open, "{}: {sloped} of {open} sloped", t.name);
     }
 }

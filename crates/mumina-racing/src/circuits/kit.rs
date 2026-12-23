@@ -8,7 +8,7 @@
 use super::p;
 use super::survey::Survey;
 use crate::geometry::bridge_axes;
-use crate::track::{distance, radius, surface};
+use crate::track::{distance, hill, hill_weights, radius, surface};
 use mumina_protocol::racing::*;
 use std::f32::consts::TAU;
 use std::ops::Range;
@@ -43,6 +43,26 @@ fn cell_index(x: f32, y: f32) -> usize {
     let i = ((x / CELL).max(0.) as usize).min(columns - 1);
     let j = ((y / CELL).max(0.) as usize).min(rows - 1);
     j * columns + i
+}
+
+/// Whether a point lies within a closed outline.
+pub(crate) fn inside(outline: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut inside = false;
+    for (i, a) in outline.iter().enumerate() {
+        let b = outline[(i + 1) % outline.len()];
+        if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A smooth curve through the points of a river or a winding path. The first and last point
+/// only set the direction it starts and ends in.
+pub(crate) fn curve(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    (8..(points.len() - 2) * 8)
+        .map(|i| super::centerline(points, i / 8, (i % 8) as f32 / 8.))
+        .collect()
 }
 
 impl Kit {
@@ -81,24 +101,17 @@ impl Kit {
         }
         let start = line[0];
         let turns = start.dy.atan2(start.dx).rem_euclid(TAU) / TAU * ROTATIONS as f32;
-        let mut track = Track {
+        let track = Track {
             layout,
             name: name.into(),
             laps,
             start: p(start.x.round() as u16, start.y.round() as u16),
             direction: turns.round() as u8 % ROTATIONS,
-            terrain: vec![0; layout.cells()],
-            hills: Vec::new(),
+            terrain: vec![ground as u8; layout.cells()],
+            hills: survey.heights.to_vec(),
             gates: Vec::new(),
             objects: Vec::new(),
         };
-        let pitch = layout.pitch() as f32;
-        for (i, tile) in track.terrain.iter_mut().enumerate() {
-            let x = (i % layout.columns()) as f32 * pitch;
-            let y = (i / layout.columns()) as f32 * pitch;
-            let h = survey.height(x, y).round().clamp(0., 15.) as u8;
-            *tile = (h << 4) | ground as u8;
-        }
         Self {
             track,
             line,
@@ -431,6 +444,94 @@ impl Kit {
         }
     }
 
+    /// Paint the inside of a closed outline: a field, a yard, a car park.
+    pub fn field(&mut self, outline: &[(f32, f32)], ground: impl Fn(f32, f32) -> Surface) {
+        self.ground(|x, y, now| {
+            if inside(outline, x, y) {
+                ground(x, y)
+            } else {
+                now
+            }
+        });
+    }
+
+    /// Level the hills under open water. The road keeps the height it was surveyed at, and
+    /// streams keep running downhill.
+    fn settle(&mut self) {
+        let l = self.track.layout;
+        let (columns, rows) = (l.columns(), l.rows());
+        let wet = |i: usize| self.track.terrain[i] & 15 == Surface::Water as u8;
+        let spot = |i: usize| ((i % columns * 2) as f32 + 1., (i / columns * 2) as f32 + 1.);
+        let mut seen = vec![false; l.cells()];
+        let mut targets = Vec::new();
+        for first in 0..l.cells() {
+            if seen[first] || !wet(first) {
+                continue;
+            }
+            seen[first] = true;
+            let mut lake = vec![first];
+            let mut next = 0;
+            while next < lake.len() {
+                let (x, y) = (lake[next] % columns, lake[next] / columns);
+                next += 1;
+                for (u, v) in [
+                    (x.wrapping_sub(1), y),
+                    (x + 1, y),
+                    (x, y.wrapping_sub(1)),
+                    (x, y + 1),
+                ] {
+                    let i = v.wrapping_mul(columns).wrapping_add(u);
+                    if u < columns && v < rows && !seen[i] && wet(i) {
+                        seen[i] = true;
+                        lake.push(i);
+                    }
+                }
+            }
+            // Only water at least 14 m across, sampled every 6 m.
+            lake.retain(|i| {
+                let (x, y) = (i % columns, i / columns);
+                x % 3 == 0
+                    && y % 3 == 0
+                    && [(0, 3), (6, 3), (3, 0), (3, 6)].iter().all(|(u, v)| {
+                        let (u, v) = ((x + u).max(3) - 3, (y + v).max(3) - 3);
+                        wet((v.min(rows - 1)) * columns + u.min(columns - 1))
+                    })
+            });
+            let mut heights: Vec<_> = lake
+                .iter()
+                .map(|&i| hill(&self.track, spot(i).0, spot(i).1))
+                .collect();
+            heights.sort_by(f32::total_cmp);
+            // Shores are cut into the ground rather than built up from it.
+            if let Some(&level) = heights.get(heights.len() / 4) {
+                targets.extend(lake.iter().map(|&i| (spot(i), level)));
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        for (i, q) in self.line.iter().enumerate().step_by(3) {
+            for side in [-self.half[i], 0., self.half[i]] {
+                let (x, y) = (q.x - q.dy * side, q.y + q.dx * side);
+                targets.push(((x, y), hill(&self.track, x, y)));
+            }
+        }
+        let mut hills: Vec<f32> = self.track.hills.iter().map(|&h| h.into()).collect();
+        // Nudge the grid towards one target at a time. Every round ends with the road.
+        for _ in 0..30 {
+            for &((x, y), level) in &targets {
+                let near = hill_weights(l, x, y);
+                let now: f32 = near.iter().map(|(i, w)| w * hills[*i]).sum();
+                let share: f32 = near.iter().map(|(_, w)| w * w).sum();
+                let miss = (level / HILL_STEP - now) / share * 0.7;
+                for (i, w) in near {
+                    hills[i] = (hills[i] + miss * w).clamp(0., 255.);
+                }
+            }
+        }
+        self.track.hills = hills.iter().map(|h| h.round() as u8).collect();
+    }
+
     /// Lay the road and hand over the finished circuit.
     pub fn finish(mut self) -> Track {
         let pitch = self.track.layout.pitch() as f32;
@@ -447,6 +548,7 @@ impl Kit {
                 }
             }
         }
+        self.settle();
         self.track
     }
 

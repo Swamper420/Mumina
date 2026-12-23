@@ -16,20 +16,6 @@ fn beside(k: &Kit, flat: &[f32]) -> Vec<Spot> {
     flat.as_chunks().0.iter().map(at).collect()
 }
 
-/// Fill the inside of a closed coastline.
-fn flood(k: &mut Kit, shore: &[Spot]) {
-    k.ground(|x, y, now| {
-        let mut wet = false;
-        for (i, a) in shore.iter().enumerate() {
-            let b = shore[(i + 1) % shore.len()];
-            if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
-                wet = !wet;
-            }
-        }
-        if wet { Water } else { now }
-    });
-}
-
 /// An asphalt street with pavements.
 fn street(k: &mut Kit, line: &[Spot]) {
     k.path(line, 13., Concrete);
@@ -170,7 +156,7 @@ fn sea(k: &mut Kit) {
         352., 312., 347., 420., 318., 505., 300., 560., 288., 640., 284., 672., 330., 690., 450.,
         710., 580., 722., 640., 748., 700., 800., 1500., 800., 1500., 206.,
     ]));
-    flood(k, &shore);
+    k.field(&shore, |_, _| Water);
     k.path(&[(1482., 222.), (1500., 208.)], 12., Sand); // Larvotto beach
 
     // The two old moles close the harbour, the long outer dyke shelters its mouth.
