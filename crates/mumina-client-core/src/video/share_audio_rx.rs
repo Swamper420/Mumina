@@ -11,14 +11,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use mumina_audio::share_audio::{SHARE_AUDIO_MAX_DECODE_LEN, SHARE_AUDIO_RATE_HZ};
-use mumina_audio::{LinearCubicResampler, MediaAudioOutput, ShareAudioDecoder};
+use mumina_audio::{
+    AudioError, DeviceChoice, MediaAudioOutput, ShareAudioDecoder, StereoResampler,
+};
 use mumina_protocol::SessionId;
 use tracing::{debug, warn};
 
+/// How long after losing the output device to open one again.
+const REOPEN_AFTER: Duration = Duration::from_secs(1);
 /// Packets buffered in front of a player thread (~2.5 s of 40 ms packets).
 const PACKET_QUEUE: usize = 64;
 /// Silence queued after an underrun so the next packets play without crackle.
@@ -71,7 +75,7 @@ struct Inner {
     players: HashMap<SessionId, Player>,
     gains: HashMap<SessionId, Arc<AtomicU32>>,
     levels: HashMap<SessionId, Level>,
-    output_device: Option<String>,
+    output_device: Option<DeviceChoice>,
     deafened: bool,
 }
 
@@ -107,7 +111,7 @@ impl ShareAudioRx {
 
     /// Reopen active outputs on their next packet. Keep presenter levels
     /// and deafen state, and leave the video subscription untouched.
-    pub fn set_output_device(&self, device: Option<String>) {
+    pub fn set_output_device(&self, device: Option<DeviceChoice>) {
         let mut inner = self.lock();
         if inner.output_device != device {
             inner.output_device = device;
@@ -194,9 +198,53 @@ impl ShareAudioRx {
     }
 }
 
+/// The device a share plays on, with its resampler.
+struct ShareOutput {
+    out: MediaAudioOutput,
+    resampler: StereoResampler,
+    resampled: Vec<f32>,
+    cushion: Vec<f32>,
+    max_queued: usize,
+}
+
+impl ShareOutput {
+    fn open(device: Option<&DeviceChoice>) -> Result<Self, AudioError> {
+        let out = MediaAudioOutput::open(device, OUTPUT_BUFFER_MS)?;
+        out.shared().set_paused(false);
+        let rate = out.sample_rate();
+        Ok(Self {
+            out,
+            resampler: StereoResampler::new(SHARE_AUDIO_RATE_HZ, rate),
+            resampled: Vec::new(),
+            cushion: vec![0.0; rate as usize * CUSHION_MS / 1000 * 2],
+            max_queued: rate as usize * MAX_QUEUED_MS / 1000,
+        })
+    }
+
+    fn is_lost(&self) -> bool {
+        self.out.shared().has_failed()
+    }
+
+    /// Returns false when so much is queued already that `samples` had to be skipped.
+    fn play(&mut self, samples: &[f32], gain: f32) -> bool {
+        self.out.shared().set_volume(gain);
+        let queued = self.out.queued_frames();
+        if queued > self.max_queued {
+            return false;
+        }
+        if queued == 0 {
+            self.out.push(&self.cushion);
+        }
+        self.resampled.clear();
+        self.resampler.process(samples, &mut self.resampled);
+        self.out.push(&self.resampled);
+        true
+    }
+}
+
 fn spawn_player(
     presenter: SessionId,
-    device: Option<String>,
+    device: Option<DeviceChoice>,
     gain: Arc<AtomicU32>,
 ) -> Option<Player> {
     let (tx, rx) = sync_channel::<Bytes>(PACKET_QUEUE);
@@ -215,9 +263,8 @@ fn spawn_player(
                 }
             };
             // `cpal::Stream` is not Send everywhere: open (and drop) it on this thread.
-            let mut output = match MediaAudioOutput::open(device.as_deref(), OUTPUT_BUFFER_MS) {
+            let open = || match ShareOutput::open(device.as_ref()) {
                 Ok(out) => {
-                    out.shared().set_paused(false);
                     t_stats.playing.store(true, Ordering::Relaxed);
                     Some(out)
                 }
@@ -226,22 +273,9 @@ fn spawn_player(
                     None
                 }
             };
-            let out_rate = output
-                .as_ref()
-                .map_or(SHARE_AUDIO_RATE_HZ, MediaAudioOutput::sample_rate);
-            let mut resample = (out_rate != SHARE_AUDIO_RATE_HZ).then(|| {
-                (
-                    LinearCubicResampler::new(SHARE_AUDIO_RATE_HZ, out_rate),
-                    LinearCubicResampler::new(SHARE_AUDIO_RATE_HZ, out_rate),
-                )
-            });
+            let mut output = open();
+            let mut lost_at = None;
             let mut pcm = vec![0f32; SHARE_AUDIO_MAX_DECODE_LEN];
-            let (mut left, mut right) = (Vec::new(), Vec::new());
-            let (mut left_out, mut right_out) = (Vec::new(), Vec::new());
-            let mut interleaved = Vec::new();
-            let cushion = vec![0f32; out_rate as usize * CUSHION_MS / 1000 * 2];
-            let max_queued = out_rate as usize * MAX_QUEUED_MS / 1000;
-
             while !t_stop.load(Ordering::Acquire) {
                 let packet = match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(p) => p,
@@ -256,42 +290,20 @@ fn spawn_player(
                     }
                 };
                 t_stats.decoded.fetch_add(1, Ordering::Relaxed);
+                if output.as_ref().is_some_and(ShareOutput::is_lost) {
+                    output = None;
+                    t_stats.playing.store(false, Ordering::Relaxed);
+                    lost_at = Some(Instant::now());
+                }
+                if lost_at.is_some_and(|at| at.elapsed() >= REOPEN_AFTER) {
+                    output = open();
+                    lost_at = output.is_none().then(Instant::now);
+                }
                 let Some(out) = output.as_mut() else {
                     continue;
                 };
-                let shared = out.shared();
-                shared.set_volume(f32::from_bits(gain.load(Ordering::Relaxed)));
-                if shared.has_failed() {
-                    continue;
-                }
-                let queued = out.queued_frames();
-                if queued > max_queued {
+                if !out.play(&pcm[..n], f32::from_bits(gain.load(Ordering::Relaxed))) {
                     t_stats.skipped.fetch_add(1, Ordering::Relaxed);
-                    continue;
-                }
-                if queued == 0 {
-                    out.push(&cushion);
-                }
-                let samples = &pcm[..n];
-                if let Some((rl, rr)) = resample.as_mut() {
-                    left.clear();
-                    right.clear();
-                    for [l, r] in samples.as_chunks::<2>().0 {
-                        left.push(*l);
-                        right.push(*r);
-                    }
-                    left_out.clear();
-                    right_out.clear();
-                    rl.process(&left, &mut left_out);
-                    rr.process(&right, &mut right_out);
-                    interleaved.clear();
-                    for (l, r) in left_out.iter().zip(&right_out) {
-                        interleaved.push(*l);
-                        interleaved.push(*r);
-                    }
-                    out.push(&interleaved);
-                } else {
-                    out.push(samples);
                 }
             }
         });
@@ -333,7 +345,7 @@ mod tests {
         assert_eq!(rx.level(7), (200, true));
         rx.set_output_device(None);
         assert!(Arc::ptr_eq(&stats, &rx.stats(7).unwrap()));
-        rx.set_output_device(Some("another output".into()));
+        rx.set_output_device(Some(DeviceChoice::legacy("another output")));
         assert!(rx.stats(7).is_none());
         let n = enc.encode(&pcm, &mut buf).unwrap();
         rx.push(7, Bytes::copy_from_slice(&buf[..n]));

@@ -217,6 +217,85 @@ component PeerRowView inherits Rectangle {
     }
 }
 
+/// Mute, large, above the other four voice buttons in a grid.
+component VoiceButtons inherits VerticalLayout {
+    property <bool> in-voice: Store.connected && Store.current-channel >= 0;
+    spacing: 4px;
+    AeroButton {
+        large: true;
+        text: Store.self-muted ? "Unmute" : "Mute";
+        icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+        danger: true;
+        active: Store.self-muted;
+        enabled: Store.connected;
+        sound: 0;
+        tip: !Store.connected ? "Connect to a server to mute or unmute your microphone" : Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
+        clicked => {
+            Store.toggle-mute();
+        }
+    }
+    // Two equal columns, whatever the texts in them.
+    HorizontalLayout {
+        spacing: 4px;
+        VerticalLayout {
+            spacing: 4px;
+            width: (parent.width - 4px) / 2;
+            AeroButton {
+                text: Store.self-deafened ? "Undeafen" : "Deafen";
+                icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
+                danger: true;
+                active: Store.self-deafened;
+                enabled: Store.connected;
+                sound: 0;
+                tip: !Store.connected ? "Connect to a server to deafen audio" : Store.self-deafened ? "Undeafen and restore incoming voice audio" : "Deafen (silence all incoming voice and mute your microphone)";
+                clicked => {
+                    Store.toggle-deafen();
+                }
+            }
+            AeroButton {
+                text: Store.local-sharing ? "Stop Share" : "Share Video";
+                icon: @image-url("icons/screen.svg");
+                danger: Store.local-sharing;
+                active: Store.local-sharing;
+                primary: root.in-voice && !Store.local-sharing;
+                enabled: root.in-voice;
+                tip: !root.in-voice ? "Join a voice channel to share video" : Store.local-sharing ? "Stop sharing video" : "Share a screen, window or camera with this channel";
+                clicked => {
+                    if Store.local-sharing {
+                        Store.stop-share();
+                    } else {
+                        Store.open-share-dialog();
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            width: (parent.width - 4px) / 2;
+            AeroButton {
+                text: "Echo Cancel";
+                icon: @image-url("icons/echo.svg");
+                active: Store.echo-cancellation;
+                enabled: Store.ready;
+                tip: Store.echo-cancellation ? "Echo cancellation is on. Turn it off if you use headphones, for slightly less delay" : "Echo cancellation is off. Turn it on when others hear themselves through your speakers";
+                clicked => {
+                    Store.toggle-echo-cancellation();
+                }
+            }
+            AeroButton {
+                text: "Leave Voice";
+                icon: @image-url("icons/phone-off.svg");
+                enabled: root.in-voice;
+                sound: 0;
+                tip: root.in-voice ? "Leave the voice channel (you stay connected for chat)" : "You are not in a voice channel";
+                clicked => {
+                    Store.leave-voice();
+                }
+            }
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     // Narrow phone layout: connection actions live in the unified mobile top bar.
     in property <bool> narrow;
@@ -473,69 +552,7 @@ export component Sidebar inherits Rectangle {
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }
-                if !root.narrow: HorizontalLayout {
-                    spacing: Theme.touch ? 6px : 4px;
-                    AeroButton {
-                        horizontal-stretch: 1;
-                        text: Store.self-muted ? "Unmute" : "Mute";
-                        icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
-                        danger: true;
-                        active: Store.self-muted;
-                        enabled: Store.connected;
-                        sound: 0;
-                        tip: !Store.connected ? "Connect to a server to mute or unmute your microphone" : Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
-                        clicked => {
-                            Store.toggle-mute();
-                        }
-                    }
-                    AeroButton {
-                        horizontal-stretch: 1;
-                        text: Store.self-deafened ? "Undeafen" : "Deafen";
-                        icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
-                        danger: true;
-                        active: Store.self-deafened;
-                        enabled: Store.connected;
-                        sound: 0;
-                        tip: !Store.connected ? "Connect to a server to deafen audio" : Store.self-deafened ? "Undeafen and restore incoming voice audio" : "Deafen (silence all incoming voice and mute your microphone)";
-                        clicked => {
-                            Store.toggle-deafen();
-                        }
-                    }
-                }
-                if Store.connected && Store.current-channel >= 0 && !Theme.touch: HorizontalLayout {
-                    spacing: Theme.touch ? 6px : 4px;
-                    if Store.local-sharing: AeroButton {
-                        horizontal-stretch: 1;
-                        text: "Stop Share";
-                        icon: @image-url("icons/screen.svg");
-                        danger: true;
-                        active: true;
-                        tip: "Stop sharing video";
-                        clicked => {
-                            Store.stop-share();
-                        }
-                    }
-                    if !Store.local-sharing: AeroButton {
-                        horizontal-stretch: 1;
-                        text: "Share Video...";
-                        icon: @image-url("icons/screen.svg");
-                        primary: true;
-                        tip: "Share a screen, window or camera with this channel";
-                        clicked => {
-                            Store.open-share-dialog();
-                        }
-                    }
-                    if !root.narrow: AeroButton {
-                        horizontal-stretch: 1;
-                        text: "Leave Voice";
-                        icon: @image-url("icons/phone-off.svg");
-                        sound: 0;
-                        tip: "Leave the voice channel (you stay connected for chat)";
-                        clicked => {
-                            Store.leave-voice();
-                        }
-                    }
-                }
+                if !root.narrow: VoiceButtons { }
             }
         }
     }

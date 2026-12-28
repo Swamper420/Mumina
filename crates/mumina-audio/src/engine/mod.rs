@@ -4,19 +4,25 @@
 //! - Inside `cpal` input/output callbacks: ZERO heap allocations, ZERO mutex locks,
 //!   ZERO logging, ZERO I/O, ZERO codec/DSP calls.
 //! - Dedicated OS threads (`mumina-audio-capture`, `mumina-audio-playback`) run
-//!   resampling, HPF, Denoiser, VAD/PTT, Opus encode/decode, jitter buffering, and mixing.
+//!   resampling, echo cancellation, HPF, Denoiser, VAD/PTT, Opus encode/decode, jitter buffering,
+//!   and mixing. They also reopen their device when it is lost (`recovery`).
 
+mod capture;
 mod config;
 mod cpal_io;
+mod playback;
 mod playback_buffer;
-mod workers;
+mod recovery;
 
-pub use config::{AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
+pub use config::{
+    AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, DeviceState, LiveAudioParams,
+};
 pub(crate) use cpal_io::{
     PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
-    pick_output_config, select_input_device, select_output_device,
+    pick_output_config,
 };
-pub use workers::play_cue_oneshot;
+pub use playback::play_cue_oneshot;
+pub(crate) use recovery::{StreamHealth, is_fatal};
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -30,8 +36,9 @@ use crate::mixer::MixerTelemetry;
 use crate::pipeline::EncodedVoiceFrame;
 use crate::{AudioError, DenoiserStatus};
 
+use capture::run_capture_thread;
 use config::{PlaybackCommand, SharedAudioState};
-use workers::{run_capture_thread, run_playback_thread};
+use playback::run_playback_thread;
 
 /// Active client audio engine managing capture and playback OS threads.
 pub struct AudioEngine {
@@ -261,10 +268,22 @@ impl AudioEngine {
             .denoiser_wet_mix_pct
             .store(params.denoiser_wet_mix_pct.min(100), Ordering::Relaxed);
         self.shared.denoiser_dirty.store(true, Ordering::Release);
+        self.shared
+            .echo_cancellation
+            .store(params.echo_cancellation, Ordering::Relaxed);
         if let Some(tx) = &self.playback_tx {
             let _ = tx.try_send(PlaybackCommand::SetSoftLimiter(params.soft_limiter));
             let _ = tx.try_send(PlaybackCommand::SetNormalizer(params.normalizer));
         }
+    }
+
+    /// Whether the microphone and the speakers in use are the chosen ones.
+    #[must_use]
+    pub fn device_states(&self) -> (DeviceState, DeviceState) {
+        (
+            self.shared.input_state.get(),
+            self.shared.output_state.get(),
+        )
     }
 
     #[must_use]

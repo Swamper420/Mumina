@@ -86,6 +86,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
 
     store.set_self_muted(snap.self_muted);
     store.set_self_deafened(snap.self_deafened);
+    store.set_echo_cancellation(snap.settings.echo_cancellation);
     store.set_loopback_active(snap.loopback_active);
     store.set_audio_error(snap.audio_error.clone().unwrap_or_default().into());
     store.set_local_sharing(snap.local_screen_sharing.is_some());

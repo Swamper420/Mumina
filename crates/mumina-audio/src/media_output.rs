@@ -14,7 +14,9 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
 use crate::AudioError;
-use crate::engine::{pick_output_config, select_output_device};
+use crate::devices::{DeviceChoice, Direction, select_device};
+use crate::echo_reference::Tap;
+use crate::engine::{is_fatal, pick_output_config};
 
 /// Seconds of decoded audio the ring can hold ahead of the playhead.
 const RING_SECONDS: usize = 2;
@@ -87,9 +89,9 @@ pub struct MediaAudioOutput {
 }
 
 impl MediaAudioOutput {
-    /// Open `device_id` (or the default output device when `None` / not found).
-    pub fn open(device_id: Option<&str>, buffer_ms: u16) -> Result<Self, AudioError> {
-        let device = select_output_device(device_id)?;
+    /// Open `choice` (or the default output device when `None` / not found).
+    pub fn open(choice: Option<&DeviceChoice>, buffer_ms: u16) -> Result<Self, AudioError> {
+        let (device, _) = select_device(Direction::Output, choice)?;
         let device_name = device
             .description()
             .map_or_else(|_| "output".to_string(), |d| d.name().to_string());
@@ -144,11 +146,15 @@ fn build_stream(
     shared: Arc<MediaAudioShared>,
 ) -> Result<Stream, AudioError> {
     let err_shared = Arc::clone(&shared);
-    let err_cb = move |_err: cpal::Error| err_shared.failed.store(true, Ordering::Release);
+    let err_cb = move |err: cpal::Error| {
+        if is_fatal(&err) {
+            err_shared.failed.store(true, Ordering::Release);
+        }
+    };
     let channels = usize::from(cfg.channels).max(1);
     let stream = match format {
         SampleFormat::F32 => {
-            let mut fill = Filler::new(cons, shared, channels);
+            let mut fill = Filler::new(cons, shared, channels, Tap::open(cfg.sample_rate));
             device.build_output_stream(
                 *cfg,
                 move |d: &mut [f32], _| fill.run(d, |s| s),
@@ -157,7 +163,7 @@ fn build_stream(
             )
         }
         SampleFormat::I16 => {
-            let mut fill = Filler::new(cons, shared, channels);
+            let mut fill = Filler::new(cons, shared, channels, Tap::open(cfg.sample_rate));
             device.build_output_stream(
                 *cfg,
                 move |d: &mut [i16], _| fill.run(d, |s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16),
@@ -166,7 +172,7 @@ fn build_stream(
             )
         }
         SampleFormat::U16 => {
-            let mut fill = Filler::new(cons, shared, channels);
+            let mut fill = Filler::new(cons, shared, channels, Tap::open(cfg.sample_rate));
             device.build_output_stream(
                 *cfg,
                 move |d: &mut [u16], _| {
@@ -194,14 +200,21 @@ struct Filler {
     cons: HeapCons<f32>,
     shared: Arc<MediaAudioShared>,
     channels: usize,
+    echo_tap: Tap,
 }
 
 impl Filler {
-    fn new(cons: HeapCons<f32>, shared: Arc<MediaAudioShared>, channels: usize) -> Self {
+    fn new(
+        cons: HeapCons<f32>,
+        shared: Arc<MediaAudioShared>,
+        channels: usize,
+        echo_tap: Tap,
+    ) -> Self {
         Self {
             cons,
             shared,
             channels,
+            echo_tap,
         }
     }
 
@@ -219,6 +232,7 @@ impl Filler {
             } else {
                 (0.0, 0.0)
             };
+            self.echo_tap.play(l, r);
             write_frame(frame, l, r, &convert);
         }
         if played > 0 {
@@ -251,7 +265,12 @@ mod tests {
         let (prod, cons) = HeapRb::<f32>::new(64).split();
         (
             prod,
-            Filler::new(cons, Arc::new(MediaAudioShared::new()), channels),
+            Filler::new(
+                cons,
+                Arc::new(MediaAudioShared::new()),
+                channels,
+                Tap::open(48_000),
+            ),
         )
     }
 

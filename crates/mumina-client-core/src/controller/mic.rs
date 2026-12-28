@@ -56,13 +56,8 @@ impl ClientController {
         let starter = thread::Builder::new()
             .name("mumina-mic-take".to_string())
             .spawn(move || {
-                let device = state
-                    .blocking_read()
-                    .engine
-                    .settings()
-                    .input_device_id
-                    .clone();
-                let next = match ClipRecorder::start(device.as_deref(), max) {
+                let device = state.blocking_read().engine.settings().input_device.clone();
+                let next = match ClipRecorder::start(device.as_ref(), max) {
                     Ok(recorder) => Mic::Recording(recorder),
                     Err(e) => Mic::Failed(format!("Couldn't open the microphone: {e}")),
                 };

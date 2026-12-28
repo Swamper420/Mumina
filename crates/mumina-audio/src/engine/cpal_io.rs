@@ -1,41 +1,15 @@
-//! Real-time safe `cpal` device selection, buffer sizing, and stream builders.
+//! Real-time safe `cpal` buffer sizing and stream builders.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
+use cpal::traits::{DeviceTrait, StreamTrait};
+use cpal::{BufferSize, SampleFormat, SizedSample, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer};
+use ringbuf::{HeapCons, HeapProd};
 
+use super::recovery::StreamHealth;
+use crate::echo_reference::Tap;
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
-
-pub(crate) fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
-    let host = cpal::default_host();
-    // Android routes audio itself; see `list_audio_devices`. A device saved by an older
-    // version would only cost the slow probe and could pick the wrong device.
-    let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
-    if let Some(id) = requested_id
-        && let Ok(mut devs) = host.input_devices()
-        && let Some(found) = devs.find(|d| d.description().is_ok_and(|desc| desc.name() == id))
-    {
-        return Ok(found);
-    }
-    host.default_input_device()
-        .ok_or_else(|| AudioError::DeviceError("no audio input device available".to_string()))
-}
-
-pub(crate) fn select_output_device(requested_id: Option<&str>) -> Result<cpal::Device, AudioError> {
-    let host = cpal::default_host();
-    let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
-    if let Some(id) = requested_id
-        && let Ok(mut devs) = host.output_devices()
-        && let Some(found) = devs.find(|d| d.description().is_ok_and(|desc| desc.name() == id))
-    {
-        return Ok(found);
-    }
-    host.default_output_device()
-        .ok_or_else(|| AudioError::DeviceError("no audio output device available".to_string()))
-}
 
 /// Compute a safe ALSA `BufferSize::Fixed` frame count for `cpal` on Linux.
 ///
@@ -217,61 +191,25 @@ pub(crate) fn pick_output_config(
     Ok((default_cfg.into(), fmt))
 }
 
+/// Sends the microphone to `prod` as mono.
 pub(crate) fn build_capture_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
     sample_format: SampleFormat,
-    mut prod: ringbuf::HeapProd<f32>,
+    prod: HeapProd<f32>,
+    health: &Arc<StreamHealth>,
 ) -> Result<Stream, AudioError> {
-    let channels = usize::from(stream_cfg.channels).max(1);
-    let err_cb = |_| {};
-
+    let capture = Capture {
+        prod,
+        channels: usize::from(stream_cfg.channels).max(1),
+        health: Arc::clone(health),
+    };
     let stream = match sample_format {
-        SampleFormat::F32 => device.build_input_stream(
-            *stream_cfg,
-            move |data: &[f32], _| {
-                let inv = 1.0 / channels as f32;
-                for frame in data.chunks_exact(channels) {
-                    let mut sum = 0.0_f32;
-                    for &s in frame {
-                        sum += s;
-                    }
-                    let _ = prod.try_push(sum * inv);
-                }
-            },
-            err_cb,
-            None,
-        ),
-        SampleFormat::I16 => device.build_input_stream(
-            *stream_cfg,
-            move |data: &[i16], _| {
-                let inv = 1.0 / (channels as f32 * 32_768.0);
-                for frame in data.chunks_exact(channels) {
-                    let mut sum = 0.0_f32;
-                    for &s in frame {
-                        sum += f32::from(s);
-                    }
-                    let _ = prod.try_push(sum * inv);
-                }
-            },
-            err_cb,
-            None,
-        ),
-        SampleFormat::U16 => device.build_input_stream(
-            *stream_cfg,
-            move |data: &[u16], _| {
-                let inv = 1.0 / (channels as f32 * 32_768.0);
-                for frame in data.chunks_exact(channels) {
-                    let mut sum = 0.0_f32;
-                    for &s in frame {
-                        sum += f32::from(s) - 32_768.0;
-                    }
-                    let _ = prod.try_push(sum * inv);
-                }
-            },
-            err_cb,
-            None,
-        ),
+        SampleFormat::F32 => capture.build(device, stream_cfg, |s: f32| s),
+        SampleFormat::I16 => capture.build(device, stream_cfg, |s: i16| f32::from(s) / 32_768.0),
+        SampleFormat::U16 => capture.build(device, stream_cfg, |s: u16| {
+            (f32::from(s) - 32_768.0) / 32_768.0
+        }),
         other => {
             return Err(AudioError::DeviceError(format!(
                 "unsupported input sample format: {other:?}"
@@ -284,6 +222,39 @@ pub(crate) fn build_capture_stream(
         .play()
         .map_err(|e| AudioError::DeviceError(format!("start input stream: {e}")))?;
     Ok(stream)
+}
+
+struct Capture {
+    prod: HeapProd<f32>,
+    channels: usize,
+    health: Arc<StreamHealth>,
+}
+
+impl Capture {
+    fn build<T: SizedSample>(
+        mut self,
+        device: &cpal::Device,
+        cfg: &StreamConfig,
+        convert: impl Fn(T) -> f32 + Send + 'static,
+    ) -> Result<Stream, cpal::Error> {
+        let health = Arc::clone(&self.health);
+        device.build_input_stream(
+            *cfg,
+            move |data: &[T], _| self.run(data, &convert),
+            move |err| health.failed(&err),
+            None,
+        )
+    }
+
+    /// Real-time callback body. Allocation-free and lock-free.
+    fn run<T: Copy>(&mut self, data: &[T], convert: impl Fn(T) -> f32) {
+        self.health.called();
+        let inv = 1.0 / self.channels as f32;
+        for frame in data.chunks_exact(self.channels) {
+            let sum: f32 = frame.iter().map(|&s| convert(s)).sum();
+            let _ = self.prod.try_push(sum * inv);
+        }
+    }
 }
 
 #[inline]
@@ -301,74 +272,28 @@ fn write_stereo_frame<T: Copy>(frame: &mut [T], l: f32, r: f32, convert: &impl F
     }
 }
 
-/// Play the interleaved stereo in `cons`. `gaps` counts the callbacks that ran out of it.
+/// Play the interleaved stereo in `cons`. `health` counts the callbacks that ran out of it.
 pub(crate) fn build_playback_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
     sample_format: SampleFormat,
-    mut cons: ringbuf::HeapCons<f32>,
-    gaps: Arc<AtomicU32>,
+    cons: HeapCons<f32>,
+    health: &Arc<StreamHealth>,
 ) -> Result<Stream, AudioError> {
-    let channels = usize::from(stream_cfg.channels).max(1);
-    let err_cb = |_| {};
-
+    let playback = Playback {
+        cons,
+        channels: usize::from(stream_cfg.channels).max(1),
+        health: Arc::clone(health),
+        echo_tap: Tap::open(stream_cfg.sample_rate),
+    };
     let stream = match sample_format {
-        SampleFormat::F32 => device.build_output_stream(
-            *stream_cfg,
-            move |data: &mut [f32], _| {
-                if cons.occupied_len() < data.len() / channels * 2 {
-                    gaps.fetch_add(1, Ordering::Relaxed);
-                }
-                for frame in data.chunks_exact_mut(channels) {
-                    let (l, r) = if cons.occupied_len() >= 2 {
-                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    write_stereo_frame(frame, l, r, &|s| s);
-                }
-            },
-            err_cb,
-            None,
-        ),
-        SampleFormat::I16 => device.build_output_stream(
-            *stream_cfg,
-            move |data: &mut [i16], _| {
-                if cons.occupied_len() < data.len() / channels * 2 {
-                    gaps.fetch_add(1, Ordering::Relaxed);
-                }
-                for frame in data.chunks_exact_mut(channels) {
-                    let (l, r) = if cons.occupied_len() >= 2 {
-                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    write_stereo_frame(frame, l, r, &|s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16);
-                }
-            },
-            err_cb,
-            None,
-        ),
-        SampleFormat::U16 => device.build_output_stream(
-            *stream_cfg,
-            move |data: &mut [u16], _| {
-                if cons.occupied_len() < data.len() / channels * 2 {
-                    gaps.fetch_add(1, Ordering::Relaxed);
-                }
-                for frame in data.chunks_exact_mut(channels) {
-                    let (l, r) = if cons.occupied_len() >= 2 {
-                        (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    write_stereo_frame(frame, l, r, &|s| {
-                        ((s.clamp(-1.0, 1.0) * 32_767.0) + 32_768.0).clamp(0.0, 65_535.0) as u16
-                    });
-                }
-            },
-            err_cb,
-            None,
-        ),
+        SampleFormat::F32 => playback.build(device, stream_cfg, |s| s),
+        SampleFormat::I16 => playback.build(device, stream_cfg, |s| {
+            (s.clamp(-1.0, 1.0) * 32_767.0) as i16
+        }),
+        SampleFormat::U16 => playback.build(device, stream_cfg, |s| {
+            ((s.clamp(-1.0, 1.0) * 32_767.0) + 32_768.0).clamp(0.0, 65_535.0) as u16
+        }),
         other => {
             return Err(AudioError::DeviceError(format!(
                 "unsupported output sample format: {other:?}"
@@ -383,8 +308,54 @@ pub(crate) fn build_playback_stream(
     Ok(stream)
 }
 
+struct Playback {
+    cons: HeapCons<f32>,
+    channels: usize,
+    health: Arc<StreamHealth>,
+    echo_tap: Tap,
+}
+
+impl Playback {
+    fn build<T: SizedSample>(
+        mut self,
+        device: &cpal::Device,
+        cfg: &StreamConfig,
+        convert: impl Fn(f32) -> T + Send + 'static,
+    ) -> Result<Stream, cpal::Error> {
+        let health = Arc::clone(&self.health);
+        device.build_output_stream(
+            *cfg,
+            move |data: &mut [T], _| self.run(data, &convert),
+            move |err| health.failed(&err),
+            None,
+        )
+    }
+
+    /// Real-time callback body. Allocation-free and lock-free.
+    fn run<T: Copy>(&mut self, data: &mut [T], convert: impl Fn(f32) -> T) {
+        self.health.called();
+        if self.cons.occupied_len() < data.len() / self.channels * 2 {
+            self.health.ran_dry();
+        }
+        for frame in data.chunks_exact_mut(self.channels) {
+            let (l, r) = if self.cons.occupied_len() >= 2 {
+                (
+                    self.cons.try_pop().unwrap_or(0.0),
+                    self.cons.try_pop().unwrap_or(0.0),
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            self.echo_tap.play(l, r);
+            write_stereo_frame(frame, l, r, &convert);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::super::config::{AudioEngineConfig, SharedAudioState};
     use super::*;
 

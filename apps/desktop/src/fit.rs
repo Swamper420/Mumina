@@ -120,6 +120,24 @@ fn the_main_window_fits() {
     screen.shot("app", 760, 500);
     assert!(screen.reaches(&menu, (5, 250), (36, 62)));
 
+    store.set_ready(true);
+    store.set_current_channel(1);
+    store.set_current_channel_name("Voice 1".into());
+    store.set_echo_cancellation(true);
+    let (toggled, raise) = flag();
+    store.on_toggle_echo_cancellation(raise);
+    let (left, raise) = flag();
+    store.on_leave_voice(raise);
+    screen.shot("voice-buttons", 760, 500);
+    // The right column, from the bottom up: Leave Voice, then Echo Cancel.
+    assert!(screen.reaches(&left, (130, 250), (470, 498)));
+    assert!(!toggled.get());
+    assert!(screen.reaches(&toggled, (130, 250), (430, 462)));
+    store.set_self_muted(true);
+    store.set_self_deafened(true);
+    store.set_local_sharing(true);
+    screen.shot("voice-buttons-active", 760, 500);
+
     let share = ui.global::<ShareDialogState>();
     share.set_open(true);
     share.set_loading(false);
@@ -160,6 +178,9 @@ fn settings_fit_the_main_window() {
     let mut draft = s.get_draft();
     draft.advanced_mode = true;
     s.set_draft(draft);
+    s.set_audio_notice(
+        "USB Headset, USB Audio is not available. Using the default microphone until it is.".into(),
+    );
     for tab in [
         "general",
         "audio",

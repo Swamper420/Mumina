@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mumina_audio::DeviceChoice;
 use mumina_video::{DecodedPixelFormat, MediaDecoderConfig};
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +36,7 @@ pub struct MediaPlayerOptions {
     pub format: DecodedPixelFormat,
     /// Play the audio track (false: video only, e.g. headless tests).
     pub audio: bool,
-    pub output_device_id: Option<String>,
+    pub output_device: Option<DeviceChoice>,
     pub audio_buffer_ms: u16,
     pub volume: f32,
     pub autoplay: bool,
@@ -48,7 +49,7 @@ impl Default for MediaPlayerOptions {
             max_height: 720,
             format: DecodedPixelFormat::I420,
             audio: true,
-            output_device_id: None,
+            output_device: None,
             audio_buffer_ms: 20,
             volume: 1.0,
             autoplay: true,
@@ -217,12 +218,10 @@ impl MediaPlayerHub {
         players.get(&player_id).map(|e| Arc::clone(&e.shared))
     }
 
-    pub(crate) fn change_output(&self, device: Option<&str>, buffer_ms: u16) {
+    pub(crate) fn change_output(&self, device: Option<&DeviceChoice>, buffer_ms: u16) {
         if let Ok(players) = self.players.lock() {
             for entry in players.values() {
-                entry
-                    .shared
-                    .change_output(device.map(str::to_owned), buffer_ms);
+                entry.shared.change_output(device.cloned(), buffer_ms);
             }
         }
     }

@@ -2,8 +2,8 @@
 //! fixed option lists below (or the live device / model lists).
 
 use mumina_client_core::{
-    AudioDeviceInventory, ClientSettings, CodecPreference, DenoiserBackend, EncoderPreference,
-    LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
+    AudioDeviceInfo, AudioDeviceInventory, ClientSettings, CodecPreference, DenoiserBackend,
+    DeviceChoice, EncoderPreference, LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
 };
 
 use crate::SettingsData;
@@ -46,27 +46,60 @@ pub const DPDFNET_MODELS: [(&str, &str); 3] = [
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 /// Device combo entries: "System Default" followed by every device.
-pub fn device_labels(devices: &[mumina_client_core::AudioDeviceInfo]) -> Vec<String> {
+pub fn device_labels(devices: &[AudioDeviceInfo]) -> Vec<String> {
     let mut v = vec!["System Default".to_string()];
     v.extend(devices.iter().map(|d| {
         if d.is_default {
-            format!("{} (default)", d.name)
+            format!("{} (default)", d.label)
         } else {
-            d.name.clone()
+            d.label.clone()
         }
     }));
     v
 }
 
-fn device_index(devices: &[mumina_client_core::AudioDeviceInfo], id: Option<&str>) -> i32 {
-    id.and_then(|id| devices.iter().position(|d| d.id == id))
+/// Position in the combo box: 0 is "System Default".
+fn device_index(devices: &[AudioDeviceInfo], choice: Option<&DeviceChoice>) -> i32 {
+    choice
+        .and_then(|choice| {
+            let by_id = devices.iter().position(|d| d.id == choice.id);
+            by_id.or_else(|| devices.iter().position(|d| d.name == choice.name))
+        })
         .and_then(|i| i32::try_from(i + 1).ok())
         .unwrap_or(0)
 }
 
-fn device_id(devices: &[mumina_client_core::AudioDeviceInfo], index: i32) -> Option<String> {
+fn device_choice(devices: &[AudioDeviceInfo], index: i32) -> Option<DeviceChoice> {
     let i = usize::try_from(index).ok()?.checked_sub(1)?;
-    devices.get(i).map(|d| d.id.clone())
+    devices.get(i).map(AudioDeviceInfo::choice)
+}
+
+/// `devices` with the chosen ones, even if they aren't connected now. Without them the list would
+/// claim that the system default is chosen.
+pub fn with_chosen(
+    mut devices: AudioDeviceInventory,
+    settings: &ClientSettings,
+) -> AudioDeviceInventory {
+    // Android chooses by itself and lists nothing.
+    if cfg!(target_os = "android") {
+        return devices;
+    }
+    for (list, choice) in [
+        (&mut devices.inputs, &settings.input_device),
+        (&mut devices.outputs, &settings.output_device),
+    ] {
+        if let Some(choice) = choice
+            && device_index(list, Some(choice)) == 0
+        {
+            list.push(AudioDeviceInfo {
+                id: choice.id.clone(),
+                label: format!("{} (not connected)", choice.name),
+                name: choice.name.clone(),
+                is_default: false,
+            });
+        }
+    }
+    devices
 }
 
 pub fn remap_devices(
@@ -76,11 +109,11 @@ pub fn remap_devices(
 ) {
     data.input_device = device_index(
         &new.inputs,
-        device_id(&old.inputs, data.input_device).as_deref(),
+        device_choice(&old.inputs, data.input_device).as_ref(),
     );
     data.output_device = device_index(
         &new.outputs,
-        device_id(&old.outputs, data.output_device).as_deref(),
+        device_choice(&old.outputs, data.output_device).as_ref(),
     );
 }
 
@@ -129,8 +162,8 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         nickname: s.nickname.clone().into(),
         device_label: s.device_label.clone().into(),
         advanced_mode: s.advanced_mode,
-        input_device: device_index(&devices.inputs, s.input_device_id.as_deref()),
-        output_device: device_index(&devices.outputs, s.output_device_id.as_deref()),
+        input_device: device_index(&devices.inputs, s.input_device.as_ref()),
+        output_device: device_index(&devices.outputs, s.output_device.as_ref()),
         input_volume: f32::from(s.input_volume_pct),
         output_volume: f32::from(s.output_volume_pct),
         voice_normalization: s.voice_normalization_enabled,
@@ -138,6 +171,7 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         ptt_hotkey: s.ptt_hotkey.clone().into(),
         vad_sensitivity: s.vad_sensitivity_db,
         noise_suppression: s.noise_suppression_enabled,
+        echo_cancellation: s.echo_cancellation,
         auto_install_models: s.auto_install_models,
         auto_check_updates: s.auto_check_updates,
         desktop_notifications: s.desktop_notifications,
@@ -222,8 +256,8 @@ pub fn from_data(
     s.nickname = d.nickname.trim().to_string();
     s.device_label = d.device_label.trim().to_string();
     s.advanced_mode = d.advanced_mode;
-    s.input_device_id = device_id(&devices.inputs, d.input_device);
-    s.output_device_id = device_id(&devices.outputs, d.output_device);
+    s.input_device = device_choice(&devices.inputs, d.input_device);
+    s.output_device = device_choice(&devices.outputs, d.output_device);
     s.input_volume_pct = clamp_u16(d.input_volume);
     s.output_volume_pct = clamp_u16(d.output_volume);
     s.voice_normalization_enabled = d.voice_normalization;
@@ -235,6 +269,7 @@ pub fn from_data(
     s.ptt_hotkey = d.ptt_hotkey.to_string();
     s.vad_sensitivity_db = d.vad_sensitivity;
     s.noise_suppression_enabled = d.noise_suppression;
+    s.echo_cancellation = d.echo_cancellation;
     s.auto_install_models = d.auto_install_models;
     s.auto_check_updates = d.auto_check_updates;
     s.desktop_notifications = d.desktop_notifications;
@@ -346,8 +381,8 @@ pub fn apply_edits(
         nickname,
         device_label,
         advanced_mode,
-        input_device_id,
-        output_device_id,
+        input_device,
+        output_device,
         input_volume_pct,
         output_volume_pct,
         voice_normalization_enabled,
@@ -355,6 +390,7 @@ pub fn apply_edits(
         ptt_hotkey,
         vad_sensitivity_db,
         noise_suppression_enabled,
+        echo_cancellation,
         auto_install_models,
         auto_check_updates,
         desktop_notifications,
@@ -429,7 +465,7 @@ mod tests {
     fn filter_edit_preserves_concurrent_changes_and_unavailable_devices() {
         let devices = AudioDeviceInventory::default();
         let mut current = ClientSettings {
-            input_device_id: Some("unplugged".into()),
+            input_device: Some(DeviceChoice::legacy("unplugged")),
             ..ClientSettings::default()
         };
         let before = to_data(&current, &devices);
@@ -442,6 +478,46 @@ mod tests {
         expected.denoiser_backend = DenoiserBackend::Bypass;
         apply_edits(&mut current, &before, &after, &devices);
         assert_eq!(current, expected);
+    }
+
+    #[test]
+    fn an_unplugged_choice_is_shown_and_can_be_replaced() {
+        let device = |id: &str, name: &str| AudioDeviceInfo {
+            id: id.into(),
+            label: name.into(),
+            name: name.into(),
+            is_default: false,
+        };
+        let settings = ClientSettings {
+            input_device: Some(device("b", "Headset").choice()),
+            ..ClientSettings::default()
+        };
+        let connected = AudioDeviceInventory {
+            inputs: vec![device("a", "Webcam")],
+            outputs: Vec::new(),
+        };
+        let shown = with_chosen(connected.clone(), &settings);
+        assert_eq!(
+            device_labels(&shown.inputs),
+            ["System Default", "Webcam", "Headset (not connected)"]
+        );
+        let before = to_data(&settings, &shown);
+        assert_eq!(before.input_device, 2);
+        for (index, expected) in [(0, None), (1, Some(connected.inputs[0].choice()))] {
+            let mut after = before.clone();
+            after.input_device = index;
+            let mut edited = settings.clone();
+            apply_edits(&mut edited, &before, &after, &shown);
+            assert_eq!(edited.input_device, expected);
+        }
+        // Plugged in again, it is the same choice in another place of the list.
+        let mut data = before;
+        let back = AudioDeviceInventory {
+            inputs: vec![device("b", "Headset"), device("a", "Webcam")],
+            outputs: Vec::new(),
+        };
+        remap_devices(&mut data, &shown, &with_chosen(back, &settings));
+        assert_eq!(data.input_device, 1);
     }
 
     #[test]

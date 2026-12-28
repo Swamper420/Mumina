@@ -347,6 +347,9 @@ export component AudioTab inherits VerticalLayout {
             tone: Theme.text-danger;
             closable: false;
         }
+        if SettingsState.audio-notice != "": Muted {
+            text: SettingsState.audio-notice;
+        }
     }
     GroupBox {
         title: "Transmission";
@@ -413,7 +416,14 @@ export component AudioTab inherits VerticalLayout {
         }
     }
     GroupBox {
-        title: "Noise Cancellation";
+        title: "Noise & Echo Cancellation";
+        SettingsCheckBox {
+            text: "Echo cancellation (turn on when others hear themselves through your speakers)";
+            checked: SettingsState.draft.echo-cancellation;
+            toggled(v) => {
+                SettingsState.draft.echo-cancellation = v;
+            }
+        }
         SettingsCheckBox {
             text: "DPDFNet neural noise suppression";
             checked: SettingsState.draft.noise-suppression;

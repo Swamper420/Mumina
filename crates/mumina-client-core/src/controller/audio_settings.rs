@@ -213,12 +213,12 @@ impl ClientController {
                 .screen
                 .video_hub
                 .audio
-                .set_output_device(saved.output_device_id.clone());
-            if prev.output_device_id != saved.output_device_id
+                .set_output_device(saved.output_device.clone());
+            if prev.output_device != saved.output_device
                 || prev.audio_buffer_ms != saved.audio_buffer_ms
             {
                 self.media_players
-                    .change_output(saved.output_device_id.as_deref(), saved.audio_buffer_ms);
+                    .change_output(saved.output_device.as_ref(), saved.audio_buffer_ms);
             }
             self.upload_limit_bps.store(
                 u64::from(saved.upload_speed_limit_kib_s) * 1024,
@@ -241,8 +241,8 @@ impl ClientController {
                 guard.model.model_auto_install = ModelAutoInstallState::Idle;
             }
 
-            let needs_audio_restart = prev.input_device_id != saved.input_device_id
-                || prev.output_device_id != saved.output_device_id
+            let needs_audio_restart = prev.input_device != saved.input_device
+                || prev.output_device != saved.output_device
                 || prev.preferred_sample_rate_hz != saved.preferred_sample_rate_hz
                 || prev.audio_buffer_ms != saved.audio_buffer_ms
                 || prev.wasapi_exclusive_mode != saved.wasapi_exclusive_mode
@@ -428,6 +428,13 @@ impl ClientController {
                     let mut interval = tokio::time::interval(Duration::from_millis(60));
                     loop {
                         interval.tick().await;
+                        if state_tick.read().await.device_changed() {
+                            let mut guard = state_tick.write().await;
+                            guard.device_change_told();
+                            let snap = guard.build_snapshot().await;
+                            drop(guard);
+                            let _ = tx_tick.send(ControllerEvent::StateChanged(Box::new(snap)));
+                        }
                         let telemetry = {
                             let guard = state_tick.read().await;
                             if !guard.voice.loopback_active || guard.session.is_some() {
@@ -569,8 +576,8 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
             .voice
             .loopback_active
             .then_some(guard.voice.loopback_playback),
-        input_device_id: settings.input_device_id.clone(),
-        output_device_id: settings.output_device_id.clone(),
+        input_device: settings.input_device.clone(),
+        output_device: settings.output_device.clone(),
         preferred_sample_rate_hz: settings.preferred_sample_rate_hz,
         audio_buffer_ms: settings.audio_buffer_ms,
         wasapi_exclusive_mode: settings.wasapi_exclusive_mode,
@@ -595,6 +602,7 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
             attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,
             wet_mix_pct: settings.dpdfnet_wet_mix_pct,
         },
+        echo_cancellation: settings.echo_cancellation,
         soft_limiter: settings.soft_limiter_enabled,
         normalizer: settings.normalizer_config(),
         input_gain_pct: settings.input_volume_pct,
@@ -624,5 +632,6 @@ pub(super) fn live_params_from_settings(settings: &ClientSettings) -> LiveAudioP
         normalizer: settings.normalizer_config(),
         denoiser_attenuation_limit_db: settings.dpdfnet_attenuation_limit_db,
         denoiser_wet_mix_pct: settings.dpdfnet_wet_mix_pct,
+        echo_cancellation: settings.echo_cancellation,
     }
 }

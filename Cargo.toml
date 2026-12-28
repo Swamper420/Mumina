@@ -25,9 +25,9 @@ members = [
 ]
 
 [workspace.package]
-version = "9.1.0"
+version = "9.2.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
@@ -85,6 +85,7 @@ opus2 = { version = "0.4", default-features = false, features = ["backend-libopu
 cpal = "0.18"
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 ringbuf = "0.6"
+sonora = "0.3"
 rustfft = "6"
 
 # Self-update (server & bot bundles)
@@ -113,6 +114,22 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The echo canceller can't keep up with live audio, or finish its tests soon, without optimization.
+[profile.dev.package.sonora]
+opt-level = 2
+
+[profile.dev.package.sonora-aec3]
+opt-level = 2
+
+[profile.dev.package.sonora-common-audio]
+opt-level = 2
+
+[profile.dev.package.sonora-fft]
+opt-level = 2
+
+[profile.dev.package.sonora-simd]
+opt-level = 2
 
 # Slint regenerates one large Rust module per UI crate. Cache the compiled libraries across
 # desktop edits without retaining gigabytes of compiler state for generated code.

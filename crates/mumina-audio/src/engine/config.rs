@@ -2,12 +2,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 
 use mumina_protocol::SessionId;
 
 use crate::cues::CueSound;
+use crate::devices::{DeviceChoice, DeviceMatch};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::normalizer::NormalizerConfig;
 use crate::opus_codec::OpusConfig;
@@ -50,14 +51,16 @@ pub struct AudioEngineConfig {
     /// None for normal capture, Some(false) for silent monitoring,
     /// Some(true) for audible loopback. Neither test sends voice.
     pub mic_test_playback: Option<bool>,
-    pub input_device_id: Option<String>,
-    pub output_device_id: Option<String>,
+    pub input_device: Option<DeviceChoice>,
+    pub output_device: Option<DeviceChoice>,
     pub preferred_sample_rate_hz: u32,
     pub audio_buffer_ms: u16,
     pub wasapi_exclusive_mode: bool,
     pub opus_config: OpusConfig,
     pub jitter_config: JitterBufferConfig,
     pub denoiser: DenoiserEngineConfig,
+    /// Take out of the microphone what this process plays. Delays the voice by about 9 ms.
+    pub echo_cancellation: bool,
     pub soft_limiter: bool,
     pub normalizer: NormalizerConfig,
     pub input_gain_pct: u16,
@@ -78,14 +81,15 @@ impl Default for AudioEngineConfig {
             initially_deafened: false,
             capture_holds: Arc::default(),
             mic_test_playback: None,
-            input_device_id: None,
-            output_device_id: None,
+            input_device: None,
+            output_device: None,
             preferred_sample_rate_hz: INTERNAL_SAMPLE_RATE_HZ,
             audio_buffer_ms: 10,
             wasapi_exclusive_mode: false,
             opus_config: OpusConfig::default(),
             jitter_config: JitterBufferConfig::default(),
             denoiser: DenoiserEngineConfig::default(),
+            echo_cancellation: false,
             soft_limiter: true,
             normalizer: NormalizerConfig::default(),
             input_gain_pct: 100,
@@ -117,6 +121,7 @@ pub struct LiveAudioParams {
     pub normalizer: NormalizerConfig,
     pub denoiser_attenuation_limit_db: f32,
     pub denoiser_wet_mix_pct: u8,
+    pub echo_cancellation: bool,
 }
 
 pub(super) enum PlaybackCommand {
@@ -163,6 +168,9 @@ pub(super) struct SharedAudioState {
     pub(super) denoiser_atten_x10: AtomicU32,
     pub(super) denoiser_wet_mix_pct: AtomicU8,
     pub(super) denoiser_dirty: AtomicBool,
+    pub(super) echo_cancellation: AtomicBool,
+    pub(super) input_state: DeviceStateCell,
+    pub(super) output_state: DeviceStateCell,
     pub(super) loopback_enabled: AtomicBool,
     /// When false, loopback still runs the full capture pipeline (meters) but does not play
     /// the mic back, so level checks/VAD calibration through speakers cannot feed back.
@@ -201,6 +209,9 @@ impl SharedAudioState {
             ),
             denoiser_wet_mix_pct: AtomicU8::new(cfg.denoiser.wet_mix_pct.min(100)),
             denoiser_dirty: AtomicBool::new(false),
+            echo_cancellation: AtomicBool::new(cfg.echo_cancellation),
+            input_state: DeviceStateCell::default(),
+            output_state: DeviceStateCell::default(),
             loopback_enabled: AtomicBool::new(cfg.mic_test_playback.is_some()),
             loopback_playback: AtomicBool::new(cfg.mic_test_playback.unwrap_or(true)),
             local_speaking: AtomicBool::new(false),
@@ -211,6 +222,62 @@ impl SharedAudioState {
             denoiser_status: std::sync::Mutex::new(DenoiserStatus::Bypassed),
             speaking_senders: std::sync::Mutex::new(Vec::new()),
             mixer_telemetry: std::sync::Mutex::new(MixerTelemetry::default()),
+        }
+    }
+
+    /// Muted, deafened, or recording a sound for themselves.
+    pub(super) fn is_input_blocked(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+            || self.deafened.load(Ordering::Relaxed)
+            || self.capture_holds.load(Ordering::Acquire) > 0
+    }
+
+    pub(super) fn clear_input_levels(&self) {
+        self.local_speaking.store(false, Ordering::Relaxed);
+        self.input_level_db_x10.store(-1000, Ordering::Relaxed);
+        self.input_peak_db_x10.store(-1000, Ordering::Relaxed);
+        self.pre_denoise_level_db_x10
+            .store(-1000, Ordering::Relaxed);
+        self.denoiser_inference_us.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Which device one direction of the engine runs on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DeviceState {
+    /// The chosen one.
+    #[default]
+    Chosen,
+    /// The system default, because the chosen one is missing.
+    Fallback,
+    /// None. The engine keeps trying to open one.
+    Missing,
+}
+
+impl DeviceState {
+    pub(super) fn of(fit: DeviceMatch) -> Self {
+        if fit == DeviceMatch::Fallback {
+            Self::Fallback
+        } else {
+            Self::Chosen
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct DeviceStateCell(AtomicU8);
+
+impl DeviceStateCell {
+    pub(super) fn set(&self, state: DeviceState) {
+        self.0.store(state as u8, Ordering::Release);
+    }
+
+    pub(super) fn get(&self) -> DeviceState {
+        match self.0.load(Ordering::Acquire) {
+            0 => DeviceState::Chosen,
+            1 => DeviceState::Fallback,
+            _ => DeviceState::Missing,
         }
     }
 }

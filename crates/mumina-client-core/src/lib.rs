@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use directories::ProjectDirs;
 use mumina_audio::list_audio_devices;
 pub use mumina_audio::{
-    AudioDeviceInfo, AudioDeviceInventory, DenoiserStatus, SOUND_GROUPS, SoundClip, SoundCue,
-    SoundGroup, SoundOrigin,
+    AudioDeviceInfo, AudioDeviceInventory, DenoiserStatus, DeviceChoice, SOUND_GROUPS, SoundClip,
+    SoundCue, SoundGroup, SoundOrigin,
 };
 use mumina_crypto::IdentityKeypair;
 use mumina_session::device_label;

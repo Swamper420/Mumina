@@ -4,13 +4,13 @@
 use std::rc::Rc;
 
 use mumina_client_core::{
-    AudioDeviceInventory, ClientSnapshot, DenoiserStatus, HotkeyBackendStatus,
+    AudioDeviceInventory, ClientController, ClientSnapshot, DenoiserStatus, HotkeyBackendStatus,
     ModelAutoInstallState, ServerBookmark, VideoCodecStatus, VoiceTelemetry, normalize_keybind,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::SettingsPresenter;
-use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, to_data};
+use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, to_data, with_chosen};
 use crate::view::meter_level;
 use crate::{ModelRow, SettingsState};
 
@@ -42,7 +42,7 @@ pub fn install(app: &Rc<SettingsPresenter>) {
     let a = Rc::clone(app);
     ss.on_refresh_devices(move || {
         let ctrl = a.ctrl();
-        a.spawn(async move { ctrl.refresh_devices().await }, |app, inv| {
+        a.spawn(async move { refreshed_devices(&ctrl).await }, |app, inv| {
             set_devices(app, inv);
         });
     });
@@ -247,7 +247,7 @@ fn open(app: &Rc<SettingsPresenter>, tab: &str) {
     app.spawn(
         async move {
             let settings = ctrl.settings().await;
-            let devices = ctrl.devices().await;
+            let devices = with_chosen(ctrl.devices().await, &settings);
             let log_dir = ctrl.log_dir_path().await;
             (settings, devices, log_dir)
         },
@@ -261,7 +261,7 @@ fn open(app: &Rc<SettingsPresenter>, tab: &str) {
             ss.set_open(true);
             let ctrl = app.ctrl();
             app.spawn(
-                async move { ctrl.refresh_devices().await },
+                async move { refreshed_devices(&ctrl).await },
                 |app, devices| {
                     if app.ui.global::<SettingsState>().get_open() {
                         set_devices(app, devices);
@@ -279,6 +279,11 @@ fn open(app: &Rc<SettingsPresenter>, tab: &str) {
                 .set_codec_status(codec_text(&status).into());
         },
     );
+}
+
+async fn refreshed_devices(ctrl: &ClientController) -> AudioDeviceInventory {
+    let devices = ctrl.refresh_devices().await;
+    with_chosen(devices, &ctrl.settings().await)
 }
 
 fn set_devices(app: &SettingsPresenter, devices: AudioDeviceInventory) {
@@ -396,6 +401,7 @@ pub fn on_snapshot(app: &Rc<SettingsPresenter>, snap: &ClientSnapshot) {
     ss.set_loopback_playback(snap.loopback_playback);
     ss.set_mic_test_locked(snap.current_channel_id.is_some());
     ss.set_audio_error(snap.audio_error.clone().unwrap_or_default().into());
+    ss.set_audio_notice(snap.audio_notice.clone().unwrap_or_default().into());
     ss.set_denoiser_status(
         match &snap.denoiser_status {
             DenoiserStatus::Bypassed => "Bypassed (raw microphone)".to_string(),

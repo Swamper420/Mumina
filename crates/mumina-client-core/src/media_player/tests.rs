@@ -214,7 +214,7 @@ fn audio_clock_drives_real_mp4_playback() {
         ..MediaPlayerOptions::default()
     };
     if let Err(err) = mumina_audio::media_output::MediaAudioOutput::open(
-        options.output_device_id.as_deref(),
+        options.output_device.as_ref(),
         options.audio_buffer_ms,
     ) {
         eprintln!("skipping audio clock check: {err}");

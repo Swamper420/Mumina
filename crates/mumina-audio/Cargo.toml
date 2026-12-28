@@ -10,7 +10,7 @@ workspace = true
 
 [features]
 default = ["devices", "opus"]
-devices = ["dep:cpal", "dep:ort", "dep:rustfft", "dep:ringbuf", "opus"]
+devices = ["dep:cpal", "dep:ort", "dep:rustfft", "dep:ringbuf", "dep:sonora", "opus"]
 opus = ["dep:opus2"]
 
 [dependencies]
@@ -25,6 +25,7 @@ rustfft = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sonora = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [[example]]

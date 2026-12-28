@@ -204,6 +204,7 @@ export global Store {
     // --- Voice dock ---
     in property <bool> self-muted;
     in property <bool> self-deafened;
+    in property <bool> echo-cancellation;
     in property <bool> local-speaking;
     in property <float> input-level;
     in property <string> input-tip;
@@ -305,6 +306,7 @@ export global Store {
     callback leave-voice();
     callback toggle-mute();
     callback toggle-deafen();
+    callback toggle-echo-cancellation();
     callback open-share-dialog();
     callback stop-share();
     callback toggle-local-preview();

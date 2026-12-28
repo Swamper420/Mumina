@@ -14,7 +14,8 @@ use std::time::Duration;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Split};
 
-use crate::engine::{build_capture_stream, pick_input_config, select_input_device};
+use crate::devices::{DeviceChoice, Direction, select_device};
+use crate::engine::{StreamHealth, build_capture_stream, pick_input_config};
 use crate::resampler::LinearCubicResampler;
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ, compute_rms_db};
 
@@ -43,8 +44,8 @@ pub struct ClipRecorder {
 }
 
 impl ClipRecorder {
-    /// Open `input_device_id` (or the default input) and start recording up to `max` of audio.
-    pub fn start(input_device_id: Option<&str>, max: Duration) -> Result<Self, AudioError> {
+    /// Open `input_device` (or the default input) and start recording up to `max` of audio.
+    pub fn start(input_device: Option<&DeviceChoice>, max: Duration) -> Result<Self, AudioError> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             level_db_bits: AtomicU32::new(SILENCE_DB.to_bits()),
@@ -53,12 +54,12 @@ impl ClipRecorder {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped, non-negative
         let max_samples =
             (max.as_secs_f64() * f64::from(INTERNAL_SAMPLE_RATE_HZ)).min(u32::MAX.into()) as usize;
-        let device_id = input_device_id.map(ToOwned::to_owned);
+        let choice = input_device.cloned();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("mumina-clip-recorder".to_string())
-            .spawn(move || run_recorder(device_id, max_samples, &thread_shared, &ready_tx))
+            .spawn(move || run_recorder(choice, max_samples, &thread_shared, &ready_tx))
             .map_err(|e| AudioError::Capture(format!("spawn clip recorder thread: {e}")))?;
         let ready = ready_rx.recv().unwrap_or_else(|_| {
             Err(AudioError::Capture(
@@ -107,20 +108,21 @@ impl Drop for ClipRecorder {
 }
 
 fn run_recorder(
-    device_id: Option<String>,
+    choice: Option<DeviceChoice>,
     max_samples: usize,
     shared: &Shared,
     ready_tx: &mpsc::SyncSender<Result<(), AudioError>>,
 ) -> Vec<f32> {
+    let health = Arc::new(StreamHealth::default());
     // The stream is built and dropped on this thread (`cpal::Stream` is not `Send` everywhere).
     let setup = (|| {
-        let device = select_input_device(device_id.as_deref())?;
+        let (device, _) = select_device(Direction::Input, choice.as_ref())?;
         let (stream_cfg, sample_format) =
             pick_input_config(&device, INTERNAL_SAMPLE_RATE_HZ, CAPTURE_BUFFER_MS)?;
         let device_rate = stream_cfg.sample_rate.max(8_000);
         // One second of headroom; the callback drops samples if this thread falls behind.
         let (prod, cons) = HeapRb::<f32>::new(device_rate as usize).split();
-        let stream = build_capture_stream(&device, &stream_cfg, sample_format, prod)?;
+        let stream = build_capture_stream(&device, &stream_cfg, sample_format, prod, &health)?;
         Ok((stream, device_rate, cons))
     })();
     let (stream, device_rate, mut cons) = match setup {
@@ -139,7 +141,8 @@ fn run_recorder(
     let mut resampled = Vec::<f32>::with_capacity(DRAIN_CHUNK * 2);
     let mut pcm = Vec::<f32>::with_capacity(max_samples.min(MAX_PREALLOC_SAMPLES));
     loop {
-        let stopping = shared.stop.load(Ordering::Acquire);
+        // What was recorded before the microphone was unplugged is kept.
+        let stopping = shared.stop.load(Ordering::Acquire) || health.is_lost();
         resampled.clear();
         loop {
             let n = cons.pop_slice(&mut raw);

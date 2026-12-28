@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use directories::UserDirs;
-use mumina_audio::{AudioDeviceInventory, AudioEngine, SoundCue, list_audio_devices};
+use mumina_audio::{AudioDeviceInventory, AudioEngine, DeviceState, SoundCue, list_audio_devices};
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{ChannelId, PeerInfo, SessionId};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
@@ -24,6 +24,7 @@ use crate::{ClientEngine, ClientError, ConnectionState};
 mod bot_panel;
 mod chat_cues;
 mod cues;
+mod devices;
 mod extension;
 mod files;
 mod invite;
@@ -84,6 +85,8 @@ struct VoiceRuntime {
     self_deafened: bool,
     current_channel_id: Option<ChannelId>,
     audio_error: Option<String>,
+    /// The microphone and the speakers as last told to the UI.
+    device_states: (DeviceState, DeviceState),
     devices: AudioDeviceInventory,
     loopback_active: bool,
     loopback_playback: bool,
@@ -326,6 +329,7 @@ impl ControllerState {
             })
             .collect();
 
+        let device_messages = self.device_messages();
         let connection = match (&self.session, &self.connected_endpoint) {
             (Some(_), Some(ep)) => ConnectionState::Connected {
                 server: ep.clone(),
@@ -379,7 +383,8 @@ impl ControllerState {
             hotkey_status: self.voice.hotkey.status(),
             settings,
             devices: self.voice.devices.clone(),
-            audio_error: self.voice.audio_error.clone(),
+            audio_error: self.voice.audio_error.clone().or(device_messages.error),
+            audio_notice: device_messages.notice,
             active_screen_shares,
             local_screen_sharing,
             watching_session_ids: self.screen.watching.iter().copied().collect(),
@@ -489,8 +494,13 @@ impl ClientController {
         Ok(Self::from_engine(engine, downloads_dir))
     }
 
-    fn from_engine(engine: ClientEngine, downloads_dir: PathBuf) -> Self {
-        let settings = engine.settings().clone();
+    fn from_engine(mut engine: ClientEngine, downloads_dir: PathBuf) -> Self {
+        let mut settings = engine.settings().clone();
+        if settings.upgrade_devices()
+            && let Err(err) = engine.update_settings(settings.clone())
+        {
+            warn!(error = %err, "could not save the updated sound device");
+        }
         let manual_ptt = Arc::new(AtomicBool::new(false));
         let hotkey = create_hotkey_backend(
             settings.linux_hotkey_mode,
@@ -504,7 +514,7 @@ impl ClientController {
         video_hub.set_prefer_hardware_decode(settings.video_hardware_decode);
         video_hub
             .audio
-            .set_output_device(settings.output_device_id.clone());
+            .set_output_device(settings.output_device.clone());
         let sound_dir = engine.config_dir().join("sounds");
         let cue_router = Arc::new(CueRouter::new(&settings, Some(sound_dir.clone())));
         if let Some(pack) = settings
@@ -527,6 +537,7 @@ impl ClientController {
                 self_deafened: false,
                 current_channel_id: None,
                 audio_error: None,
+                device_states: Default::default(),
                 devices,
                 loopback_active: false,
                 loopback_playback: true,
@@ -620,25 +631,5 @@ impl ClientController {
 
     pub async fn settings(&self) -> ClientSettings {
         self.state.read().await.engine.settings().clone()
-    }
-
-    /// The audio devices found by the last [`Self::refresh_devices`] (or at startup).
-    pub async fn devices(&self) -> AudioDeviceInventory {
-        self.state.read().await.voice.devices.clone()
-    }
-
-    pub async fn refresh_devices(&self) -> AudioDeviceInventory {
-        // Device enumeration talks to the OS audio stack and can take a while.
-        let devices = tokio::task::spawn_blocking(list_audio_devices)
-            .await
-            .unwrap_or_default();
-        let mut guard = self.state.write().await;
-        guard.voice.devices = devices.clone();
-        let snap = guard.build_snapshot().await;
-        drop(guard);
-        let _ = self
-            .events_tx
-            .send(ControllerEvent::StateChanged(Box::new(snap)));
-        devices
     }
 }

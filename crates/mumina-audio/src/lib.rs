@@ -9,8 +9,13 @@ pub mod clip;
 pub mod cue_player;
 #[cfg(feature = "devices")]
 pub mod cues;
+pub mod devices;
 #[cfg(feature = "devices")]
 pub mod dpdfnet;
+#[cfg(feature = "devices")]
+pub mod echo;
+#[cfg(feature = "devices")]
+mod echo_reference;
 #[cfg(feature = "devices")]
 pub mod engine;
 pub mod jitter;
@@ -42,12 +47,15 @@ pub use cues::{
     CueMixer, CueSound, CueSynth, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue,
     SoundGroup, SoundOrigin,
 };
+pub use devices::{AudioDeviceInfo, AudioDeviceInventory, DeviceChoice};
+#[cfg(feature = "devices")]
+pub use devices::{list_audio_devices, resolve_legacy_choice};
 #[cfg(feature = "devices")]
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 #[cfg(feature = "devices")]
 pub use engine::{
-    AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams,
-    play_cue_oneshot,
+    AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DeviceState,
+    LiveAudioParams, play_cue_oneshot,
 };
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 #[cfg(feature = "devices")]
@@ -329,75 +337,6 @@ pub fn compute_peak_db(samples: &[f32]) -> f32 {
     } else {
         20.0 * peak.log10()
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AudioDeviceInfo {
-    pub id: String,
-    pub name: String,
-    pub is_default: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AudioDeviceInventory {
-    pub inputs: Vec<AudioDeviceInfo>,
-    pub outputs: Vec<AudioDeviceInfo>,
-}
-
-/// Enumerate available audio input and output devices via `cpal`.
-/// Gracefully returns empty lists in headless environments without an audio daemon.
-///
-/// Android lists nothing, so only "System Default" is offered: Android routes audio to the
-/// headset, Bluetooth or speaker itself. cpal's Oboe host names every built-in device after
-/// the phone model, so they could not be told apart, and it decides whether a device is an
-/// input or an output by asking `getMinBufferSize` over JNI for every sample rate, channel
-/// count and format of every device, which took seconds and held up Settings.
-#[must_use]
-#[cfg(target_os = "android")]
-#[cfg(feature = "devices")]
-pub fn list_audio_devices() -> AudioDeviceInventory {
-    AudioDeviceInventory::default()
-}
-
-/// Enumerate available audio input and output devices via `cpal`.
-/// Gracefully returns empty lists in headless environments without an audio daemon.
-#[must_use]
-#[cfg(not(target_os = "android"))]
-#[cfg(feature = "devices")]
-pub fn list_audio_devices() -> AudioDeviceInventory {
-    use cpal::traits::{DeviceTrait, HostTrait};
-    let host = cpal::default_host();
-    let device_name = |d: cpal::Device| d.description().ok().map(|desc| desc.name().to_string());
-    let default_in = host.default_input_device().and_then(device_name);
-    let default_out = host.default_output_device().and_then(device_name);
-
-    let inputs = host
-        .input_devices()
-        .map(|devs| {
-            devs.filter_map(device_name)
-                .map(|name| AudioDeviceInfo {
-                    is_default: default_in.as_deref() == Some(name.as_str()),
-                    id: name.clone(),
-                    name,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let outputs = host
-        .output_devices()
-        .map(|devs| {
-            devs.filter_map(device_name)
-                .map(|name| AudioDeviceInfo {
-                    is_default: default_out.as_deref() == Some(name.as_str()),
-                    id: name.clone(),
-                    name,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    AudioDeviceInventory { inputs, outputs }
 }
 
 #[cfg(test)]

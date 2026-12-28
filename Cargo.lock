@@ -3669,7 +3669,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3677,7 +3677,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3691,12 +3691,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sonora",
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "mumina-bot"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -3723,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3731,7 +3732,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3757,7 +3758,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3769,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3807,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3815,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -3827,7 +3828,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -3844,7 +3845,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -3863,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -3882,7 +3883,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -3892,7 +3893,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3907,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3917,7 +3918,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3925,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3963,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3980,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4000,7 +4001,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4016,7 +4017,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6339,6 +6340,82 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
  "x11rb 0.13.2",
+]
+
+[[package]]
+name = "sonora"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d461e6c9ad112f8728919387a4bc5639fd28631f2070171efad38676e907edd8"
+dependencies = [
+ "sonora-aec3",
+ "sonora-agc2",
+ "sonora-common-audio",
+ "sonora-ns",
+ "sonora-simd",
+ "tracing",
+]
+
+[[package]]
+name = "sonora-aec3"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2809c3fda13f71deac22d0ddb6c02c493f254d3da2afe59a7e256a8f15bcffe"
+dependencies = [
+ "sonora-common-audio",
+ "sonora-fft",
+ "sonora-simd",
+]
+
+[[package]]
+name = "sonora-agc2"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501b5dd3f8bdc8c983dc64a131cef22a429f3ff879d6f0007b8bfe46ec7b96aa"
+dependencies = [
+ "bytemuck",
+ "derive_more",
+ "sonora-common-audio",
+ "sonora-fft",
+ "sonora-simd",
+ "tracing",
+]
+
+[[package]]
+name = "sonora-common-audio"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c05dfa300c14dc8498751ce2c5b87aad2acf1892d4f9d66b92ae2f372a83410"
+dependencies = [
+ "derive_more",
+ "sonora-simd",
+]
+
+[[package]]
+name = "sonora-fft"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec3529f2cf748f1acc85d9403ffa08a3fe69dec6bf22383910b3bd21aca2fd26"
+dependencies = [
+ "sonora-simd",
+]
+
+[[package]]
+name = "sonora-ns"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31c0a62e78419a174dbf9c9c01943c1ecd8c298a68d15c4fb4906cb19f0428b9"
+dependencies = [
+ "sonora-fft",
+]
+
+[[package]]
+name = "sonora-simd"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f939d8e63a2a0baa7555294d7b09c5e3d382f28358755b920e13ad527658c8fa"
+dependencies = [
+ "cpufeatures 0.3.2",
 ]
 
 [[package]]

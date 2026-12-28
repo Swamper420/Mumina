@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 
-use mumina_audio::{AudioCueHandle, CuePlayer, CueSound, PackClip, SoundBank, SoundCue};
+use mumina_audio::{
+    AudioCueHandle, CuePlayer, CueSound, DeviceChoice, PackClip, SoundBank, SoundCue,
+};
 
 use crate::settings::ClientSettings;
 
@@ -20,7 +22,7 @@ pub(crate) struct CueRouter {
     /// Loudness of each cue in percent, 0 when the user switched it off.
     levels: [AtomicU16; SoundCue::COUNT],
     output_volume_pct: AtomicU16,
-    output_device_id: RwLock<Option<String>>,
+    output_device: RwLock<Option<DeviceChoice>>,
     active_audio: Mutex<Option<AudioCueHandle>>,
     player: CuePlayer,
     bank: SoundBank,
@@ -44,7 +46,7 @@ impl CueRouter {
             classic: AtomicBool::new(false),
             levels: [const { AtomicU16::new(100) }; SoundCue::COUNT],
             output_volume_pct: AtomicU16::new(100),
-            output_device_id: RwLock::new(None),
+            output_device: RwLock::new(None),
             active_audio: Mutex::new(None),
             player: CuePlayer::new(),
             bank: SoundBank::new(sound_dir).with_synth(super::extension::installed_synth),
@@ -61,8 +63,8 @@ impl CueRouter {
         self.enabled.store(settings.sound_cues, Ordering::Relaxed);
         self.output_volume_pct
             .store(settings.output_volume_pct, Ordering::Relaxed);
-        if let Ok(mut guard) = self.output_device_id.write() {
-            *guard = settings.output_device_id.clone();
+        if let Ok(mut guard) = self.output_device.write() {
+            *guard = settings.output_device.clone();
         }
         let mut bundled = Vec::new();
         for cue in SoundCue::ALL {
@@ -181,9 +183,9 @@ impl CueRouter {
             // Active engine stopped; drop stale handle and fall through to standalone player.
             *guard = None;
         }
-        let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
+        let device = self.output_device.read().ok().and_then(|g| g.clone());
         let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
-        self.player.play(device_id, volume_pct, sound);
+        self.player.play(device, volume_pct, sound);
     }
 
     /// `ClientSettings::sound_cues`.
@@ -195,9 +197,9 @@ impl CueRouter {
     /// Respects the same settings as [`Self::play`].
     pub(crate) fn play_blocking(&self, cue: SoundCue) {
         let Some(level) = self.level(cue) else { return };
-        let device_id = self.output_device_id.read().ok().and_then(|g| g.clone());
+        let device = self.output_device.read().ok().and_then(|g| g.clone());
         let volume_pct = self.output_volume_pct.load(Ordering::Relaxed);
-        mumina_audio::play_cue_oneshot(device_id.as_deref(), volume_pct, self.sound(cue, level));
+        mumina_audio::play_cue_oneshot(device.as_ref(), volume_pct, self.sound(cue, level));
     }
 }
 

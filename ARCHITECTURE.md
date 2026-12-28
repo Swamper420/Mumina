@@ -26,7 +26,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.90+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
+| Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.91+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
 | Desktop UI | **Slint 1.x** (winit backend, FemtoVG OpenGL renderer with software fallback, on Linux & Windows; `android-activity` backend with Skia on Android) | Native single-binary client with no WebView, Node toolchain or IPC layer. Declarative `.slint` markup is compiled at build time and type-checked by Cargo. The Dark Aero widget kit is hand-written, because Slint's std-widgets animate. See [ADR 0009](docs/adr/0009-slint-desktop.md). |
 | Network Transport | **QUIC (`quinn`)** over single UDP port | Built-in TLS 1.3, unreliable RFC 9221 Datagrams for voice (no head-of-line blocking), multiplexed reliable streams for control/chat/media, connection migration. |
 | Audio I/O | **`cpal`** + **`ringbuf`** + **Catmull-Rom resampling** | Cross-platform WASAPI (Windows) & PipeWire/ALSA/Pulse (Linux), lock-free SPSC queues, high-quality resampling to 48 kHz. |
@@ -278,10 +278,11 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
    ▼
 [Audio Capture & DSP Worker Thread (dedicated OS thread)]
    ├── 1. Resampler (device rate → 48 kHz mono via LinearCubicResampler)
-   ├── 2. Input Gain + Optional High-Pass Filter (80 Hz)
-   ├── 3. Noise Suppressor (Denoiser trait: DPDFNet 48kHz / Bypass)
-   ├── 4. Voice Gate: Push-to-Talk (global hotkey) OR VAD (open/close dB hysteresis + hold/release ms)
-   └── 5. Opus Encoder (48 kHz mono, 20ms + 128 kbps (max) default; configurable 10/20/40ms, 16–128 kbps, FEC, DTX)
+   ├── 2. Optional Echo Canceller (`echo.rs`, on 10 ms frames; adds about 9 ms of delay)
+   ├── 3. Input Gain + Optional High-Pass Filter (80 Hz)
+   ├── 4. Noise Suppressor (Denoiser trait: DPDFNet 48kHz / Bypass)
+   ├── 5. Voice Gate: Push-to-Talk (global hotkey) OR VAD (open/close dB hysteresis + hold/release ms)
+   └── 6. Opus Encoder (48 kHz mono, 10ms + 128 kbps (max) default; configurable 10/20/40ms, 16–128 kbps, FEC, DTX)
    │  (bounded crossbeam/tokio channel)
    ▼
 [mumina-net QUIC Datagram Sender]
@@ -299,8 +300,14 @@ Audio glitches happen when real-time callbacks block. Mumina strictly isolates r
    │  + 15 ms (Linux; 21 ms elsewhere) and grows by 5 ms each time the device runs out (`engine/playback_buffer.rs`).
    │  (LOCK-FREE SPSC ringbuf — zero allocs, zero locks)
    ▼
-[cpal Playback Callback (RT Thread)]
+[cpal Playback Callback (RT Thread)] ── copy of what is played ──▶ Echo Canceller (`echo_reference.rs`)
 ```
+
+**Lost devices (`engine/recovery.rs`).** The callbacks report errors and signs of life through atomics (`StreamHealth`). The thread that owns a stream asks `DeviceWatch` what to do. It drops a stream after a fatal error, or after 4 s without a callback (ALSA reports nothing when PipeWire dies), and opens a new one after 0.1 s, then less and less often up to every 5 s. If the chosen device is missing, the system default stands in, and a separate thread looks for the chosen one every 3 s or less often. Without any output, voice is still mixed and thrown away, so that it is current when sound returns. `AudioEngine::device_states` feeds `ClientSnapshot.audio_error` and `audio_notice`. Media players, share audio, races and sound cues reopen their own streams.
+
+**Choosing devices (`devices.rs`).** `DeviceChoice` holds the id and name of a device. The id is cpal's, with ALSA card numbers replaced by card ids, because numbers change between restarts. The name is the fallback when the id is gone. Settings older than schema 6 hold only a name or ALSA id; `resolve_legacy_choice` upgrades them at startup.
+
+**Echo cancellation (`echo.rs`, [ADR 0020](docs/adr/0020-echo-cancellation.md)).** WebRTC's AEC3 through the pure-Rust `sonora` crate. Every output stream of the process copies what it hands to its device, so videos, watch parties and races are cancelled as well as voice. It is on by default on Android and off elsewhere, and pauses while muted. The web client uses the browser's own.
 
 ### 6.2 `Denoiser` Trait & DPDFNet Integration
 All noise suppression lives behind a clean trait in `mumina-audio`:
@@ -365,7 +372,7 @@ Attachments are played with the FFmpeg libraries Mumina already bundles, so play
 
 - **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV/M4A, Matroska/WebM, Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV, Y4M). Output: aspect-fit even-sized I420 (BT.709 limited) or RGBA pictures, interleaved `f32` stereo audio at the output device rate.
 - **Audio (`mumina-audio::media_output`):** `MediaAudioOutput` is a separate `cpal` output stream fed from a pre-allocated SPSC ring; the RT callback only pops samples and bumps atomics. Frames actually played are the master clock.
-- **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream. Players nobody polls for 30 s shut down.
+- **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream, and so does losing the device, as soon as one opens again. Players nobody polls for 30 s shut down.
 - **UI** uses a shared `MediaPump` in `apps/desktop/src/media_pump.rs` for chat attachments, watch parties and Files. A Tokio task sends the newest RGBA frame through a watch channel. A Slint timer refreshes playback status every 250 ms.
 
 ## 7. Server Persistence & "Slight" Encryption at Rest
@@ -422,7 +429,7 @@ SQLite stores `chat_receipts` keyed by sender and client ID in the same transact
 - **Main Window Layout (Simple & Focused):**
   - Top thin classic menu/toolbar strip: Server name, connection RTT badge, Quick Connect / Disconnect, Settings button.
   - Left pane (~240px resizable): Channel tree (Voice channels with nested connected users + green speaking LED + mute/deafen icons + unread badges; right-click context menus for creating/editing/deleting/joining channels, inline per-user volume 0–1000% (non-linear slider, 100% centred) + local mute + reset + copy fingerprint, and self audio toggles).
-  - Bottom-left compact voice dock: Mic Mute, Deafen, PTT/VAD live indicator bar, Noise Suppression quick toggle, Leave Voice.
+  - Bottom-left voice dock: PTT/VAD live indicator bar, a large Mute button, and below it a 2×2 grid of Deafen, Echo Cancel, Share Video and Leave Voice (`VoiceButtons` in `sidebar.slint`).
   - Floating **watch party window** (bots & watch parties, §4.4): when the current voice channel has a party, a small draggable Aero window shows the controller-synced native player. Its play, pause and seek controls drive the party for everyone; volume and "Leave" are local. A collapsed "Join" pill remains after leaving. Channels with a party show a PARTY badge, playable chat attachments offer **Watch together**, and bot peers and bot chat messages carry a BOT badge.
   - **Pages and detachable windows** (`src/pages.rs`): Music and Files open as a page over the main window (`Store.page`; `MusicView` / `FilesView` with `embedded: true` and a `PageHeader`). Back, Esc or the mouse back button (unless it is the PTT button) closes the view's top-most dialog via its state global's `escape()` function, else leaves the page. *Detach* moves the view into its own frameless window (`MusicWindow` / `FilesWindow`, which wrap the same view), and the dock button in that window's title bar brings it back. Each Slint window holds its own copy of a global, so `pages::Host<W>` hands the Rust side whichever copy is on screen, and moving a view copies every `in`/`in-out` property across with functions `build.rs` generates from the `.slint` declarations. Leaving the Files page keeps transfers running.
   - **Arcade** (`src/arcade.rs`, feature `games`): one sidebar button and menu that opens Race, Draw & Guess or Chickens, always in their own windows. Its badge counts chicken challenges and Draw & Guess games you are not in. Without the feature the button is hidden, and invite cards say that this version has no games.
@@ -437,7 +444,7 @@ SQLite stores `chat_receipts` keyed by sender and client ID in the same transact
   - Main right pane: Selected channel's persistent text chat (timestamps, sender nickname + tooltip fingerprint, inline image and video thumbnails, native attachment player for video/audio (§6.6), clickable media attachment cards, drag-and-drop / clipboard paste upload with preview tiles above the input (pictures and the first non-black frame of local videos, decoded off the UI thread in `src/staged.rs`), `@name` completion from online peers and recent senders (`src/chat/mentions.rs`; Up/Down, Tab/Enter, Esc), multi-line input box). Chat and Shared Files request server-generated JPEGs for visible videos. The server generates them once from stored attachments up to 32 MiB and keeps them encrypted in `media_thumbnails` (plus a bounded in-memory cache); the client caches the JPEGs on disk.
 
 ### Settings Page: Basic vs. Exhaustive Advanced Mode
-Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. `ClientSettings::load_or_default()` reads TOML, sets `schema_version` to 4 and sanitizes the result. Explicit values within the supported ranges survive loading, including older bitrate and keepalive defaults.
+Backed by a single typed `ClientSettings` struct in `mumina-client-core` (serialized as TOML in OS config dir) so UI forms never drift from engine capabilities. `ClientSettings::load_or_default()` reads TOML, upgrades settings from older versions, sets `schema_version` to 6 and sanitizes the result. Explicit values within the supported ranges survive loading, including older bitrate and keepalive defaults.
 
 The dialog batches edits over 60 ms and serializes saves. Each edit updates only changed fields against the latest controller settings. Closing flushes pending edits. Audio restarts create a fresh sender route for the current channel and keep the previous route disabled. Mute, deafen and microphone monitoring are configured before the audio workers start. Rebinding push-to-talk clears the old key state and release delay. Automatic reconnect restores mute and deafen on the server. Connection parameters apply on the next connection.
 
@@ -450,6 +457,7 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Input & Output audio devices + Input/Output volume sliders
   - Voice normalization toggle (`voice_normalization_enabled`, on by default): evens out how loud each peer sounds
   - Voice mode: Push-to-Talk (+ keybind capture) vs. Voice Activation (+ single sensitivity slider + **VAD threshold helper**)
+  - Echo Cancellation: On / Off
   - Noise Suppression: On / Off (DPDFNet) + "Automatically download the noise-cancellation model" (`auto_install_models`)
   - Desktop notifications and local sound cues. `sound_cues` enables playback. `classic_sounds` selects the original recordings instead of the default Dial-Up set. **Settings → Sounds** (ADR 0015) lists every cue with on/off, volume, preview, record, import and reset. `sounds` maps a cue to its `SoundPref` and `sound_pack` names the active pack. A cue plays your own file from the config directory’s `sounds/` folder, else the active pack’s, else the bundled one.
   - Watch party volume (`watch_party_volume_pct`, 0–100, default 20): set from the party panel's slider and remembered across parties and restarts

@@ -185,6 +185,13 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.toggle-deafen();
         }
     }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        text: Store.echo-cancellation ? "Turn off echo cancellation" : "Turn on echo cancellation";
+        clicked => {
+            MenuState.kind = 0;
+            Store.toggle-echo-cancellation();
+        }
+    }
     if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: ContextMenuItem {
         text: Store.local-sharing ? "Stop sharing video" : "Share video...";
         clicked => {

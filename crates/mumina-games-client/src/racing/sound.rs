@@ -7,12 +7,16 @@ use super::{View, surface};
 use crate::GamesClient;
 use cues::RaceCues;
 use mumina_audio::MediaAudioOutput;
-use mumina_client_core::{ClientSettings, Cues};
+use mumina_client_core::{ClientSettings, Cues, DeviceChoice};
 use mumina_protocol::SessionId;
 use mumina_racing::wire::*;
 use std::{
     f32::consts::TAU,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +25,8 @@ use std::{
 pub struct RaceSound {
     output: Option<Output>,
     failed: bool,
+    /// The device was lost or refused: open it again then.
+    retry_at: Option<Instant>,
     player: Option<Cues>,
     cues: RaceCues,
 }
@@ -37,9 +43,10 @@ impl GamesClient {
 }
 
 struct Output {
-    device: Option<String>,
+    device: Option<DeviceChoice>,
     buffer: u16,
     tx: mpsc::SyncSender<(View, SessionId, f32)>,
+    opened: Arc<AtomicBool>,
 }
 
 impl RaceSound {
@@ -60,6 +67,7 @@ impl RaceSound {
         }
         if view.state.phase == Phase::Lobby || level <= 0. || settings.output_volume_pct == 0 {
             self.output = None;
+            self.retry_at = None;
             self.failed = false;
             return true;
         }
@@ -67,17 +75,22 @@ impl RaceSound {
         if self
             .output
             .as_ref()
-            .is_none_or(|o| o.device != settings.output_device_id || o.buffer != buffer)
+            .is_none_or(|o| o.device != settings.output_device || o.buffer != buffer)
+            && self.retry_at.is_none_or(|at| Instant::now() >= at)
         {
-            let device = settings.output_device_id.clone();
+            self.retry_at = None;
+            let opened = Arc::new(AtomicBool::new(false));
+            let is_open = Arc::clone(&opened);
+            let device = settings.output_device.clone();
             let id = device.clone();
             let (tx, rx) = mpsc::sync_channel(4);
-            self.failed = thread::Builder::new()
+            let spawned = thread::Builder::new()
                 .name("race-stereo".into())
                 .spawn(move || {
-                    let Ok(mut out) = MediaAudioOutput::open(id.as_deref(), buffer) else {
+                    let Ok(mut out) = MediaAudioOutput::open(id.as_ref(), buffer) else {
                         return;
                     };
+                    is_open.store(true, Ordering::Release);
                     let shared = out.shared();
                     let rate = out.sample_rate();
                     let mut mix = Mixer::new(rate);
@@ -104,8 +117,14 @@ impl RaceSound {
                         }
                     }
                 })
-                .is_err();
-            self.output = Some(Output { tx, device, buffer });
+                .is_ok();
+            self.failed |= !spawned;
+            self.output = Some(Output {
+                tx,
+                device,
+                buffer,
+                opened,
+            });
         }
         if let Some(o) = &self.output {
             let gain = level.clamp(0., 1.) * settings.output_volume_pct as f32 / 100.;
@@ -113,6 +132,10 @@ impl RaceSound {
                 o.tx.try_send((view.clone(), listener, gain))
             {
                 self.failed = true;
+                self.output = None;
+                self.retry_at = Some(Instant::now() + Duration::from_secs(1));
+            } else if o.opened.load(Ordering::Acquire) {
+                self.failed = false;
             }
         }
         !self.failed

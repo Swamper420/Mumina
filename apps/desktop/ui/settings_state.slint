@@ -29,6 +29,7 @@ export struct SettingsData {
     ptt-hotkey: string,
     vad-sensitivity: float,
     noise-suppression: bool,
+    echo-cancellation: bool,
     auto-install-models: bool,
     auto-check-updates: bool,
     desktop-notifications: bool,
@@ -98,6 +99,7 @@ export global SettingsState {
     in property <string> model-install-status;
     in property <string> hotkey-status;
     in property <string> audio-error;
+    in property <string> audio-notice;
     in property <string> codec-status;
     in property <string> log-dir;
     in property <string> diagnostics-result;

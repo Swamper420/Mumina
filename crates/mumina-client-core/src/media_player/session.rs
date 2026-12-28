@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mumina_audio::{MediaAudioOutput, MediaAudioShared, StereoResampler};
+use mumina_audio::{DeviceChoice, MediaAudioOutput, MediaAudioShared, StereoResampler};
 use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, MediaItem};
 
 use super::{
@@ -30,6 +30,8 @@ const IDLE_WAIT: Duration = Duration::from_millis(5);
 /// A player nobody has polled for this long (UI reloaded/crashed) shuts itself down.
 const ABANDON_AFTER: Duration = Duration::from_secs(30);
 /// Video frames this far before a seek target are decoded but not shown.
+/// How long after losing the sound device to look for another one.
+const REOPEN_AUDIO_AFTER: Duration = Duration::from_secs(1);
 const SEEK_SLACK_MS: i64 = 40;
 
 /// Master clock: audio frames actually played when audio drives playback, else a wall clock.
@@ -180,7 +182,7 @@ pub(super) struct PlayerShared {
     cancel: Option<Arc<AtomicBool>>,
     state: Mutex<PlayerState>,
     // Independent of the decoder lock, which may be busy seeking a remote file.
-    pending_output: Mutex<Option<(Option<String>, u16)>>,
+    pending_output: Mutex<Option<(Option<DeviceChoice>, u16)>>,
     cond: Condvar,
 }
 
@@ -204,7 +206,7 @@ impl PlayerShared {
         self.cond.notify_all();
     }
 
-    pub(super) fn change_output(&self, device: Option<String>, buffer_ms: u16) {
+    pub(super) fn change_output(&self, device: Option<DeviceChoice>, buffer_ms: u16) {
         *self
             .pending_output
             .lock()
@@ -398,17 +400,19 @@ struct Decoding {
     decoder: MediaDecoder,
     audio: Option<AudioSink>,
     decoded_rate: Option<u32>,
-    device_id: Option<String>,
+    device: Option<DeviceChoice>,
     buffer_ms: u16,
     /// Output earlier than these (after a seek) is decoded but discarded.
     drop_video_before_ms: Option<i64>,
     drop_audio_before_ms: Option<i64>,
     /// Audio never arrived within the hard queue caps: stop pushing ahead for it.
     audio_gave_up: bool,
+    /// The device was lost: try to open one again then.
+    reopen_audio_at: Option<Instant>,
 }
 
-fn open_audio(device_id: Option<&str>, buffer_ms: u16) -> Result<MediaAudioOutput, String> {
-    MediaAudioOutput::open(device_id, buffer_ms).map_err(|e| e.to_string())
+fn open_audio(device: Option<&DeviceChoice>, buffer_ms: u16) -> Result<MediaAudioOutput, String> {
+    MediaAudioOutput::open(device, buffer_ms).map_err(|e| e.to_string())
 }
 
 fn run<F>(
@@ -421,7 +425,7 @@ fn run<F>(
     F: FnOnce(&MediaDecoderConfig) -> Result<(MediaDecoder, mumina_video::MediaInfo), ClientError>,
 {
     let (mut audio_out, mut audio_error) = if options.audio {
-        match open_audio(options.output_device_id.as_deref(), options.audio_buffer_ms) {
+        match open_audio(options.output_device.as_ref(), options.audio_buffer_ms) {
             Ok(out) => (Some(out), None),
             Err(e) => (None, Some(e)),
         }
@@ -484,11 +488,12 @@ fn run<F>(
             pending_pts_ms: 0,
         }),
         decoded_rate: config.audio_rate.filter(|_| media.has_audio),
-        device_id: options.output_device_id.clone(),
+        device: options.output_device.clone(),
         buffer_ms: options.audio_buffer_ms,
         drop_video_before_ms: None,
         drop_audio_before_ms: None,
         audio_gave_up: false,
+        reopen_audio_at: None,
     };
     decode_loop(shared, &mut dec);
     shared.close();
@@ -508,9 +513,9 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
             .take();
         if let Some((device, buffer_ms)) = output
             && dec.decoded_rate.is_some()
-            && (device != dec.device_id || buffer_ms != dec.buffer_ms)
+            && (device != dec.device || buffer_ms != dec.buffer_ms)
         {
-            dec.device_id = device;
+            dec.device = device;
             dec.buffer_ms = buffer_ms;
             st.audio_error = None;
             if !st.ended
@@ -528,6 +533,17 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
         while let Some(cmd) = st.commands.pop_front() {
             apply_command(&mut st, dec, cmd);
         }
+        if st.playing && dec.reopen_audio_at.is_some_and(|at| Instant::now() >= at) {
+            dec.reopen_audio_at = None;
+            // Only disturb the picture when there is a device to go on with.
+            if open_audio(dec.device.as_ref(), dec.buffer_ms).is_ok() {
+                let position = st.clock.position_ms().max(0);
+                seek(&mut st, dec, position);
+            }
+            if dec.audio.is_none() {
+                dec.reopen_audio_at = Some(Instant::now() + REOPEN_AUDIO_AFTER);
+            }
+        }
         let playing = st.playing;
         if let Some(sink) = &mut dec.audio {
             if sink.output.shared().has_failed() {
@@ -535,6 +551,7 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
                 st.clock.switch_to_wall(playing);
                 st.clock.audio = None;
                 dec.audio = None;
+                dec.reopen_audio_at = Some(Instant::now() + REOPEN_AUDIO_AFTER);
             } else {
                 flush_pending_audio(&mut st, sink, playing);
             }
@@ -620,7 +637,7 @@ fn seek(st: &mut PlayerState, dec: &mut Decoding, ms: i64) {
     // The output ring cannot be flushed from the producer side: reopen the stream instead.
     if let Some(rate) = dec.decoded_rate {
         dec.audio = None;
-        match open_audio(dec.device_id.as_deref(), dec.buffer_ms) {
+        match open_audio(dec.device.as_ref(), dec.buffer_ms) {
             Ok(output) => {
                 output.shared().set_volume(st.volume);
                 st.audio_error = None;

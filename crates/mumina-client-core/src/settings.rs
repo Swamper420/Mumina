@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use mumina_audio::SoundCue;
+use mumina_audio::{DeviceChoice, SoundCue, resolve_legacy_choice};
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{AccountId, MAX_DEVICE_LABEL_CHARS};
 use mumina_video::{CodecPreference, EncoderPreference};
@@ -30,7 +30,7 @@ pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToT
 pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
 
 /// Current on-disk settings schema version.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -175,8 +175,11 @@ pub struct ClientSettings {
     /// What this device is called in the account's device list.
     pub device_label: String,
     pub advanced_mode: bool,
-    pub input_device_id: Option<String>,
-    pub output_device_id: Option<String>,
+    /// `None` is the system default.
+    #[serde(alias = "input_device_id")]
+    pub input_device: Option<DeviceChoice>,
+    #[serde(alias = "output_device_id")]
+    pub output_device: Option<DeviceChoice>,
     pub input_volume_pct: u16,
     pub output_volume_pct: u16,
     /// Automatically even out how loud each remote peer sounds (per-sender playback AGC).
@@ -185,6 +188,9 @@ pub struct ClientSettings {
     pub ptt_hotkey: String,
     pub vad_sensitivity_db: f32,
     pub noise_suppression_enabled: bool,
+    /// Take out of the microphone what our own speakers play. Delays the voice by about 9 ms, so
+    /// it is only on by default on phones, which mostly use their loudspeaker.
+    pub echo_cancellation: bool,
     /// Install the selected DPDFNet model automatically (bundled copy first, then a
     /// SHA-256-verified download) when it is missing.
     pub auto_install_models: bool,
@@ -288,8 +294,8 @@ impl Default for ClientSettings {
             nickname: "Guest".to_string(),
             device_label: default_device_label(),
             advanced_mode: false,
-            input_device_id: None,
-            output_device_id: None,
+            input_device: None,
+            output_device: None,
             input_volume_pct: 100,
             output_volume_pct: 100,
             voice_normalization_enabled: true,
@@ -297,6 +303,7 @@ impl Default for ClientSettings {
             ptt_hotkey: "ControlLeft".to_string(),
             vad_sensitivity_db: -38.0,
             noise_suppression_enabled: true,
+            echo_cancellation: cfg!(target_os = "android"),
             auto_install_models: true,
             auto_check_updates: true,
             desktop_notifications: true,
@@ -546,6 +553,25 @@ impl ClientSettings {
         self.sounds.insert(cue.file_stem().to_string(), pref);
     }
 
+    /// Make devices saved by an older version identify one device, as far as they are connected.
+    /// Returns whether anything changed.
+    pub(crate) fn upgrade_devices(&mut self) -> bool {
+        let mut changed = false;
+        for (is_input, saved) in [
+            (true, &mut self.input_device),
+            (false, &mut self.output_device),
+        ] {
+            let resolved = saved
+                .as_ref()
+                .and_then(|choice| resolve_legacy_choice(is_input, choice));
+            if resolved.is_some() {
+                *saved = resolved;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn load_or_default(path: &Path) -> Result<Self, ClientError> {
         if !path.exists() {
             return Ok(Self::default());
@@ -740,6 +766,32 @@ mod tests {
             let settings = ClientSettings::load_or_default(&path).unwrap();
             assert_eq!(settings.opus_frame_duration, expected, "{raw}");
         }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_sound_device_saved_by_name_is_kept_and_a_new_choice_survives_saving() {
+        let path = settings_path("sound-devices");
+        let old = "schema_version = 5\ninput_device_id = \"Old headset\"\ninput_volume_pct = 70";
+        fs::write(&path, old).unwrap();
+        let mut settings = ClientSettings::load_or_default(&path).unwrap();
+        assert_eq!(
+            settings.input_device,
+            Some(DeviceChoice::legacy("Old headset"))
+        );
+        assert_eq!(
+            (settings.input_volume_pct, &settings.output_device),
+            (70, &None)
+        );
+        // It isn't connected, so there is nothing to upgrade it to.
+        assert!(!settings.upgrade_devices());
+
+        settings.output_device = Some(DeviceChoice {
+            id: "wasapi:{0.0.0}.{guid}".into(),
+            name: "Speakers".into(),
+        });
+        settings.save(&path).unwrap();
+        assert_eq!(ClientSettings::load_or_default(&path).unwrap(), settings);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

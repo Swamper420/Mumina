@@ -57,7 +57,7 @@ impl ClientController {
             max_height,
             format,
             audio: true,
-            output_device_id: settings.output_device_id.clone(),
+            output_device: settings.output_device.clone(),
             audio_buffer_ms: settings.audio_buffer_ms,
             volume: volume.clamp(0.0, 2.0),
             autoplay,

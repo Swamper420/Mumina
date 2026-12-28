@@ -17,7 +17,7 @@
 
 ## Features
 
-- **Voice:** Opus over QUIC, noise cancellation (DPDFNet) that runs on your own device, push-to-talk or voice activation, and a volume slider for each person.
+- **Voice:** Opus over QUIC, noise cancellation (DPDFNet) and echo cancellation that run on your own device, push-to-talk or voice activation, and a volume slider for each person.
 - **Screen and camera sharing:** H.264 on the graphics card where there is one, with sound.
 - **Chat that stays:** replies, pins, mentions, reactions, custom emoji and search. History is stored on the server.
 - **Files:** send any file in chat and find it later under Files. Interrupted transfers resume.
@@ -49,7 +49,7 @@ Traffic is encrypted with TLS 1.3, and clients remember the server's certificate
 
 ## Build from source
 
-You need stable Rust, 1.90 or newer.
+You need stable Rust, 1.91 or newer.
 
 On Debian or Ubuntu, install these first:
 

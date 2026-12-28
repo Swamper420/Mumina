@@ -17,9 +17,8 @@ use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
 use crate::cues::{CueMixer, CueSound};
-use crate::engine::{
-    PlaybackWatermarks, build_playback_stream, pick_output_config, select_output_device,
-};
+use crate::devices::{DeviceChoice, Direction, select_device};
+use crate::engine::{PlaybackWatermarks, StreamHealth, build_playback_stream, pick_output_config};
 use crate::resampler::StereoResampler;
 
 /// Keep the output stream warm this long after the last cue finishes so consecutive clicks
@@ -32,7 +31,7 @@ const MIX_FRAME_SAMPLES: usize = (INTERNAL_SAMPLE_RATE_HZ as usize * MIX_FRAME_M
 enum CueCommand {
     Play {
         cue: CueSound,
-        output_device_id: Option<String>,
+        output_device: Option<DeviceChoice>,
         output_volume_pct: u16,
     },
     Shutdown,
@@ -62,8 +61,8 @@ impl CuePlayer {
         }
     }
 
-    /// Queue `cue` for immediate non-blocking playback on `output_device_id` at `output_volume_pct`.
-    pub fn play(&self, output_device_id: Option<String>, output_volume_pct: u16, cue: CueSound) {
+    /// Queue `cue` for immediate non-blocking playback on `output_device` at `output_volume_pct`.
+    pub fn play(&self, output_device: Option<DeviceChoice>, output_volume_pct: u16, cue: CueSound) {
         let Ok(mut guard) = self.worker.lock() else {
             return;
         };
@@ -83,7 +82,7 @@ impl CuePlayer {
         if let Some(worker) = guard.as_ref() {
             let _ = worker.tx.try_send(CueCommand::Play {
                 cue,
-                output_device_id,
+                output_device,
                 output_volume_pct,
             });
         }
@@ -106,7 +105,8 @@ impl Drop for CuePlayer {
 
 struct ActiveStream {
     _stream: Stream,
-    device_id: Option<String>,
+    device: Option<DeviceChoice>,
+    health: Arc<StreamHealth>,
     device_rate: u32,
     prod: ringbuf::HeapProd<f32>,
     resampler: StereoResampler,
@@ -114,8 +114,8 @@ struct ActiveStream {
 }
 
 impl ActiveStream {
-    fn open(device_id: Option<&str>) -> Option<Self> {
-        let device = select_output_device(device_id).ok()?;
+    fn open(choice: Option<&DeviceChoice>) -> Option<Self> {
+        let (device, _) = select_device(Direction::Output, choice).ok()?;
         let (stream_cfg, sample_format) =
             pick_output_config(&device, INTERNAL_SAMPLE_RATE_HZ, 15).ok()?;
         let device_rate = stream_cfg.sample_rate.max(8_000);
@@ -123,9 +123,9 @@ impl ActiveStream {
         let rb = HeapRb::<f32>::new((device_rate as usize).max(4096));
         let (mut prod, cons) = rb.split();
 
+        let health = Arc::new(StreamHealth::default());
         let stream =
-            build_playback_stream(&device, &stream_cfg, sample_format, cons, Arc::default())
-                .ok()?;
+            build_playback_stream(&device, &stream_cfg, sample_format, cons, &health).ok()?;
         let mix_frames = (device_rate as usize * MIX_FRAME_MS) / 1000;
         let watermarks =
             PlaybackWatermarks::for_stream(&stream, device_rate, mix_frames, mix_frames * 3);
@@ -141,7 +141,8 @@ impl ActiveStream {
 
         Some(Self {
             _stream: stream,
-            device_id: device_id.map(ToOwned::to_owned),
+            device: choice.cloned(),
+            health,
             device_rate,
             prod,
             resampler: StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate),
@@ -161,16 +162,23 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
     let mut idle_since: Option<Instant> = None;
 
     loop {
+        // The next cue opens another device, or this one if it returned.
+        if active_stream.as_ref().is_some_and(|s| s.health.is_lost()) {
+            active_stream = None;
+            cues = CueMixer::new();
+            idle_since = None;
+        }
+
         // When no stream is open, sleep with zero CPU until a cue arrives.
         if active_stream.is_none() {
             match rx.recv() {
                 Ok(CueCommand::Play {
                     cue,
-                    output_device_id,
+                    output_device,
                     output_volume_pct,
                 }) => {
                     volume_pct = output_volume_pct;
-                    if let Some(stream) = ActiveStream::open(output_device_id.as_deref()) {
+                    if let Some(stream) = ActiveStream::open(output_device.as_ref()) {
                         active_stream = Some(stream);
                         cues.play(cue);
                         next_mix_at = Instant::now();
@@ -187,15 +195,15 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
             match rx.try_recv() {
                 Ok(CueCommand::Play {
                     cue,
-                    output_device_id,
+                    output_device,
                     output_volume_pct,
                 }) => {
                     volume_pct = output_volume_pct;
                     let device_changed = active_stream
                         .as_ref()
-                        .is_some_and(|s| s.device_id != output_device_id);
+                        .is_some_and(|s| s.device != output_device);
                     if device_changed {
-                        active_stream = ActiveStream::open(output_device_id.as_deref());
+                        active_stream = ActiveStream::open(output_device.as_ref());
                     }
                     if active_stream.is_some() {
                         cues.play(cue);
@@ -261,15 +269,15 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
             match rx.recv_timeout(wait) {
                 Ok(CueCommand::Play {
                     cue,
-                    output_device_id,
+                    output_device,
                     output_volume_pct,
                 }) => {
                     volume_pct = output_volume_pct;
                     let device_changed = active_stream
                         .as_ref()
-                        .is_some_and(|s| s.device_id != output_device_id);
+                        .is_some_and(|s| s.device != output_device);
                     if device_changed {
-                        active_stream = ActiveStream::open(output_device_id.as_deref());
+                        active_stream = ActiveStream::open(output_device.as_ref());
                     }
                     if active_stream.is_some() {
                         cues.play(cue);

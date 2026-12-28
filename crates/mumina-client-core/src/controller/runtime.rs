@@ -533,8 +533,9 @@ impl ClientController {
                         let inf_ms = audio.denoiser_inference_ms();
                         let ss = audio.speaking_senders();
                         let mixer = audio.mixer_telemetry();
-                        let edge =
-                            ls != guard.voice.local_speaking || ss != guard.voice.speaking_senders;
+                        let edge = ls != guard.voice.local_speaking
+                            || ss != guard.voice.speaking_senders
+                            || guard.device_changed();
                         (
                             ls,
                             lvl,
@@ -605,6 +606,7 @@ impl ClientController {
                     let mut guard = state_tick.write().await;
                     guard.voice.local_speaking = local_speaking;
                     guard.voice.speaking_senders.clone_from(&speaking_senders);
+                    guard.device_change_told();
                     let snap = guard.build_snapshot().await;
                     drop(guard);
                     let _ = tx_tick.send(ControllerEvent::StateChanged(Box::new(snap)));

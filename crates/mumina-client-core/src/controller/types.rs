@@ -88,6 +88,9 @@ pub struct ClientSnapshot {
     pub settings: ClientSettings,
     pub devices: AudioDeviceInventory,
     pub audio_error: Option<String>,
+    /// Sound works, but not on the device the user chose.
+    #[serde(default)]
+    pub audio_notice: Option<String>,
     #[serde(default)]
     pub active_screen_shares: Vec<ScreenShareInfo>,
     #[serde(default)]
