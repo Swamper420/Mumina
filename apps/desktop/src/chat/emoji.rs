@@ -248,11 +248,11 @@ fn tick_chat_rows(chat_rows: &VecModel<crate::ChatRow>, anim_frames: &BTreeMap<S
     }
 }
 
-pub(super) fn sync(app: &App) {
+pub(super) fn sync(app: &ChatPresenter) {
     let store = app.store();
     let emoji_query = store.get_emoji_search().to_string();
     let reaction_query = store.get_reaction_search().to_string();
-    let st = app.st.borrow();
+    let st = app.conversation();
     let catalog = &st.chat.emoji;
     let custom = filter_items(catalog, "");
     let choices = filter_items(catalog, &reaction_query);
@@ -275,9 +275,9 @@ pub(super) fn sync(app: &App) {
     );
 }
 
-pub(super) fn update_autocomplete(app: &App, text: &str) {
+pub(super) fn update_autocomplete(app: &ChatPresenter, text: &str) {
     let suggestions = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         let catalog = &st.chat.emoji;
         if let Some(prefix) = trailing_emoji_query(text) {
             let mut list: Vec<EmojiItem> = catalog
@@ -326,7 +326,7 @@ fn trailing_emoji_query(text: &str) -> Option<&str> {
     Some(query)
 }
 
-fn insert_emoji(app: &Rc<App>, key: &str) {
+fn insert_emoji(app: &Rc<ChatPresenter>, key: &str) {
     let store = app.store();
     let current = store.get_composer().to_string();
     let next = if let Some(prefix) = trailing_emoji_query(&current) {
@@ -344,16 +344,16 @@ fn insert_emoji(app: &Rc<App>, key: &str) {
 }
 
 /// Start or stop the 100 ms animation timer based on whether any animated emoji exists.
-pub(super) fn ensure_anim_timer(app: &Rc<App>) {
+pub(super) fn ensure_anim_timer(app: &Rc<ChatPresenter>) {
     let should_run = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         st.chat.emoji.has_animated()
     };
     if !should_run {
-        app.st.borrow_mut().chat.emoji.stop_timer();
+        app.conversation_mut().chat.emoji.stop_timer();
         return;
     }
-    if app.st.borrow().chat.emoji.anim_timer.is_some() {
+    if app.conversation().chat.emoji.anim_timer.is_some() {
         return;
     }
     let timer = Timer::default();
@@ -369,7 +369,7 @@ pub(super) fn ensure_anim_timer(app: &Rc<App>) {
             ss.get_open() && ss.get_tab() == "emoji"
         };
         let anim_frames: BTreeMap<String, Image> = {
-            let mut st = app.st.borrow_mut();
+            let mut st = app.conversation_mut();
             if !st.chat.emoji.has_animated() {
                 st.chat.emoji.stop_timer();
                 return;
@@ -396,9 +396,9 @@ pub(super) fn ensure_anim_timer(app: &Rc<App>) {
         if autocomplete_open {
             tick_emoji_model(&store.get_emoji_autocomplete(), &anim_frames);
         }
-        tick_chat_rows(&app.chat_rows, &anim_frames);
+        tick_chat_rows(&app.model.rows, &anim_frames);
     });
-    app.st.borrow_mut().chat.emoji.anim_timer = Some(timer);
+    app.conversation_mut().chat.emoji.anim_timer = Some(timer);
 }
 
 fn decode_frame(bytes: &[u8]) -> Option<Image> {
@@ -483,18 +483,17 @@ fn load_cached_emoji(
     Some((delay, frames))
 }
 
-pub fn social_event(app: &Rc<App>, event: SocialEvent) {
+pub fn social_event(app: &Rc<ChatPresenter>, event: SocialEvent) {
     match event {
         SocialEvent::EmojiCatalog(list) => {
             let server_fp = app
-                .st
-                .borrow()
+                .conversation()
                 .snap
                 .as_ref()
                 .and_then(|s| s.server_fingerprint);
             let mut missing = Vec::new();
             {
-                let mut st = app.st.borrow_mut();
+                let mut st = app.conversation_mut();
                 let valid_keys: std::collections::HashSet<String> =
                     list.iter().map(|e| format!(":{}:", e.name)).collect();
                 st.chat.emoji.icons.retain(|k, _| valid_keys.contains(k));
@@ -549,12 +548,11 @@ pub fn social_event(app: &Rc<App>, event: SocialEvent) {
         SocialEvent::Emoji(emoji) => {
             let key = format!(":{}:", emoji.name);
             let server_fp = app
-                .st
-                .borrow()
+                .conversation()
                 .snap
                 .as_ref()
                 .and_then(|s| s.server_fingerprint);
-            let mut st = app.st.borrow_mut();
+            let mut st = app.conversation_mut();
             if emoji.frames.is_empty() {
                 st.chat.emoji.icons.remove(&key);
                 for log in st.chat.logs.values_mut() {
@@ -599,7 +597,7 @@ pub fn social_event(app: &Rc<App>, event: SocialEvent) {
             message_id,
             reactions,
         } => {
-            let mut st = app.st.borrow_mut();
+            let mut st = app.conversation_mut();
             let Some(msg) = st.chat.logs.get_mut(&channel_id).and_then(|l| {
                 l.messages
                     .iter_mut()
@@ -628,13 +626,13 @@ pub fn social_event(app: &Rc<App>, event: SocialEvent) {
     }
 }
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<ChatPresenter>) {
     let store = app.store();
     let a = app.clone();
     store.on_react(move |id, key| {
         let Ok(id) = id.parse::<i64>() else { return };
         let (channel, selected) = {
-            let st = a.st.borrow();
+            let st = a.conversation();
             let Some(msg) = st.chat.message(id) else {
                 return;
             };
@@ -663,7 +661,7 @@ pub(super) fn install(app: &Rc<App>) {
     sync(app);
 }
 
-fn change(app: &Rc<App>, name: &str, remove: bool) {
+fn change(app: &Rc<ChatPresenter>, name: &str, remove: bool) {
     let name = name.trim().trim_matches(':').to_ascii_lowercase();
     if !(1..=24).contains(&name.len())
         || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -675,7 +673,7 @@ fn change(app: &Rc<App>, name: &str, remove: bool) {
     app.store().set_emoji_status("".into());
     let ctrl = app.ctrl();
     let (server, upload_channel) = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         let fp = st.snap.as_ref().and_then(|s| s.server_fingerprint);
         let ch = st.chat.selected.or_else(|| {
             st.snap

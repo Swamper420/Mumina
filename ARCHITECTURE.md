@@ -56,6 +56,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/GUI)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
+│   ├── mumina-session/            # Shared headless QUIC sessions, auth, chat, files, media transfers, panels and party clocks
 │   ├── mumina-client-core/        # Headless client controller (net + audio + hotkeys + settings); fully testable without GUI
 │   ├── mumina-games-server/       # Optional: race rooms, Draw & Guess and chicken hubs, plus their SQLite tables
 │   ├── mumina-games-client/       # Optional: `GamesClient` on top of client-core (race driver and sound, chickens, Draw & Guess)
@@ -83,26 +84,16 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 ```text
 mumina-protocol  (leaf: serde, bytes, thiserror — NO tokio, NO I/O)
 mumina-crypto    (leaf: RustCrypto crates — NO tokio, NO net)
-       ▲                  ▲
-       │                  │
-       ├──────┬───────────┤
-       │      │           │
-mumina-audio  │  mumina-video  │  mumina-net
-(NO net,      │  (NO net,      │  (quinn, rustls, protocol, crypto)
- NO GUI)      │   NO tokio,    │       ▲
-       ▲      │   NO GUI)      │       │
-       │      │       ▲        │ ┌─────┴───────────────┐
-       │      │       │        │ │                     │
-mumina-client-core ───┘        │ │              mumina-server
-(audio, video, net, crypto,    │ │              (net, crypto, protocol,
- protocol, hotkeys) ───────────┘ │               rusqlite, clap, toml)
-       ▲                ▲
-       │                │
-       │          mumina-bot (headless bot SDK + CLI: client-core, audio, video)
-       │
-apps/desktop  (client-core, protocol, mumina-update's Verifier, Slint, mumina-desktop-ui)
-       ▲
-apps/android  (cdylib: only mumina-desktop + Slint's android-activity backend)
+
+Production dependencies (A → B means A depends on B)
+mumina-net → mumina-protocol, mumina-crypto
+mumina-session → mumina-net, mumina-protocol, mumina-crypto
+mumina-server → mumina-net, mumina-protocol, mumina-crypto
+mumina-audio, mumina-video → mumina-protocol
+mumina-client-core → mumina-session, mumina-audio (devices), mumina-video, net, crypto, protocol
+mumina-bot → mumina-session, mumina-audio (no default features), mumina-video, net, crypto, protocol
+apps/desktop → mumina-client-core, mumina-protocol, mumina-update, mumina-desktop-ui, Slint
+apps/android → apps/desktop, Slint's android-activity backend
 
 apps/desktop/ui  (mumina-desktop-ui depends only on Slint and slint-build)
 
@@ -115,6 +106,10 @@ apps/android builds apps/desktop without `games`
 
 mumina-update  (standalone: reqwest, minisign-verify, tar/flate2, semver — no Mumina crates)
 ```
+
+`mumina-session` has no audio or video dependency. It carries compressed frames and accepts an optional media probe for uploads. Both native clients and bots supply the FFmpeg probe. The default `devices` feature of `mumina-audio` enables device I/O and DSP. Bots use Opus without that feature. See [ADR 0019](docs/adr/0019-session-boundary.md).
+
+`mumina-client-core` re-exports the session APIs and translates `ClientSettings` to `SessionOptions`. Its `ControllerState` groups voice, screen sharing, social state, transfers and model installation in `VoiceRuntime`, `ScreenShareRuntime`, `SocialState`, `TransferHandles` and `ModelRuntime`.
 
 **No circular dependencies. No skipping layers.** `mumina-server` forwards live voice and screen-share packets without decoding them and has no dependency on `mumina-audio` or `mumina-video`. A separate FFmpeg process generates thumbnails from stored video attachments. `mumina-audio` and `mumina-video` must never depend on `quinn` or a GUI toolkit (`slint`).
 
@@ -153,7 +148,7 @@ u8       u8     u16        u16       u32         u32  u32        [u8; N]
 - **Server SFU Forwarding:** On receiving a voice datagram from authenticated session `S` in channel `C`, the server validates `S` is not server-muted, checks `ChannelId == C`, stamps `SenderId = S`, and immediately calls `send_datagram()` to every other active session in channel `C`. Zero decoding, zero mixing, sub-millisecond forwarding.
 
 ### 4.3 Reliable Multiplexed Streams
-Protocol v8 requires matching clients, bots and servers. Keep the ServerHello format stable for version diagnostics. Each QUIC stream opens with a one-byte StreamKind tag.
+Protocol v9 requires matching clients, bots and servers. Keep the ServerHello format stable for version diagnostics. Each QUIC stream opens with a one-byte StreamKind tag.
 - `0x01` **`Control`** (long-lived bidirectional): Auth handshake, channel list/CRUD/reordering (`ReorderChannels` / `ChannelsReordered`, ordered by persisted `position`), presence (join/leave/mute/deafen), admin moderation (`ServerMutePeer`, `MovePeer`, `KickPeer` / `Kicked`), server config caps, ping/stats. An authenticated `SetNickname` updates the roster, active games and watch parties in the same session. Historical messages keep their original author labels. Framed with `u32` big-endian length prefix + CBOR (`ciborium`) payload.
 - `0x02` **Chat** carries live messages (with up to 8 attachments per message), edits, deletes and bounded `FetchHistory` requests. `HistoryQuery` supports Before, After, Around, Pinned and Search. The server reads indexed channel windows and runs the shared fuzzy matcher on decrypted batches without persisting a plaintext index. Results arrive in chronological order. History pages contain at most 32 messages.
   - Each post has a random 128-bit client ID. The server acknowledges the committed message ID and only broadcasts new inserts. The client retries once after five seconds without a receipt. The desktop keeps unconfirmed posts in memory for manual retry on the same server and identity, reusing any uploaded attachment.
@@ -192,7 +187,7 @@ Protocol v8 requires matching clients, bots and servers. Keep the ServerHello fo
 
 ### 4.4 Bots & Watch Parties (see `docs/adr/0004-bots-and-watch-parties.md`)
 - **Bots:**
-  - `ClientAuth { is_bot }` marks automated clients. The server copies the flag into `PeerInfo.is_bot`, and every client renders a BOT badge.
+  - The server derives `PeerInfo.is_bot` from the authenticated account’s `Role::Bot`. Clients render a BOT badge.
   - Bots have accounts with the bot role, made with a bot invite on their first start, and count towards `max_users`.
   - `allow_bots = false` in `mumina-server.toml` rejects them at auth.
 - **Watch parties:**
@@ -201,10 +196,12 @@ Protocol v8 requires matching clients, bots and servers. Keep the ServerHello fo
   - Server → all: `WatchPartyUpdated(WatchPartyState)` and `WatchPartyEnded { channel_id }`. `AuthOk.active_watch_parties` carries the running parties.
   - **Queue**. Add starts an empty party or appends atomically. Every occurrence has a distinct server-issued entry ID, including consecutive plays of one attachment. Move, PlayNow, Remove, Clear, Advance and playback controls refer to entry IDs. The queue holds up to 50 waiting clips.
 - **Server clock (media-blind):**
+  - `WatchPartyHub` owns the clocks and queues behind a separate mutex. Idle ticks touch only this hub. For operations involving both locks, take the roster first. Registration holds its write guard through the party snapshot. A concurrent change either appears in that snapshot or includes the new control sender in its recipients.
+  - Membership changes reconcile viewers and end empty or deleted channels before releasing the roster write guard. A bounded queue preserves mutation order, including unversioned end events. Reserve capacity before locking and deliver messages after unlocking.
   - Per party, the server stores `(playing, anchor_position_ms, anchor: Instant)` and a server-wide monotonic `revision`.
   - Every `WatchPartyState` it sends has `position_ms` extrapolated to the moment of sending, clamped to the host-announced `duration_ms` when known.
   - A party ends when it is stopped, when its channel is deleted, or when the channel empties.
-- **Client sync (`mumina-client-core::watch_party`):**
+- **Client sync (`mumina-session::watch_party`, re-exported by `mumina-client-core`):**
   - `WatchPartyRegistry` anchors each state at `received_at - rtt/2` on the local monotonic clock and ignores stale revisions. No wall-clock comparison is involved.
   - The controller's party player (`join_watch_party`) is a `MediaPlayerHub` player (§6.6) opened paused.
   - A 200 ms task applies `plan_watch_party_sync`: it matches play/pause, and seeks when drift exceeds 400 ms, with a 2 s post-seek cooldown that a new revision bypasses.
@@ -264,7 +261,7 @@ The desktop **Race** window has a tabbed lobby (**Lobby**, **Garage**, **Rooms**
 - **Pairing.** A device that is signed in shows an 8-character Crockford Base32 code (40 bits, 5 minutes, one use), kept hashed in memory. Five wrong guesses kill every live code. An address gets 10 wrong invites or codes per 5 minutes.
 - **Links.** `mumina://host:7474?invite=<token>#sha256:<fingerprint>` and `?pair=<code>`. The fingerprint pins the server certificate on the first connect.
 - **Enforcement.** Revoking a device or disabling an account closes its connections at once, and admin rights end with the role. The last admin can be neither demoted nor disabled. A running server picks up changes made with its command line within about two seconds.
-- **Upgrade from v8.** On the first start, everyone in `known_peers`, and every key that owns stored data, becomes an account whose ID is the old public key, with that key as its first device. Nothing is re-encrypted. `admin_pubkeys` is read once to assign admins; `server_password_hash` is ignored. If no admin results, everyone may manage channels until there is one.
+- **Upgrade from v8.** On the first start, everyone in `known_peers`, and every key that owns stored data, becomes an account whose ID is the old public key, with that key as its first device. Nothing is re-encrypted. After a rollback to v8, a repeat import skips existing account IDs and all known device keys, including revoked devices and keys of disabled accounts. This applies to both peer records and stored data owners. `admin_pubkeys` is read once to assign admins; `server_password_hash` is ignored. If no admin results, everyone may manage channels until there is one.
 
 ---
 
@@ -409,6 +406,10 @@ SQLite stores `chat_receipts` keyed by sender and client ID in the same transact
 ---
 
 ## 8. Desktop UI Architecture (Windows 7 Aero)
+
+`MainPresenter` wires the event pump to presenters for chat, files, music, settings, accounts and invites, plus the optional Arcade menu. Each owns its view state and shares a UI-thread `UiContext` for the controller, task dispatch, window, sound and notices. Completion callbacks return to the originating presenter. The context uses a weak reference for cross-view actions.
+
+`Store.page` is a Slint `PageId` (None, Music or Files). The touch dock renders a list of named destinations and reveals the selected item's actual bounds when it changes. The Music item appears only while its panel is available.
 
 ### Visual & Interaction Rules
 - **Theme:** Classic **Windows 7 Aero** aesthetic:

@@ -128,13 +128,13 @@ impl ClientController {
 
     /// Whether we are deafened: what others do makes no sound then.
     pub async fn is_deafened(&self) -> bool {
-        self.state.read().await.self_deafened
+        self.state.read().await.voice.self_deafened
     }
 
     /// [`Self::is_deafened`] for plain OS threads. Panics inside an async context.
     #[must_use]
     pub fn is_deafened_blocking(&self) -> bool {
-        self.state.blocking_read().self_deafened
+        self.state.blocking_read().voice.self_deafened
     }
 
     /// Where the client keeps its settings and other local files.

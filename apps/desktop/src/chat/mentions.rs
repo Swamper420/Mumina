@@ -7,7 +7,6 @@ use mumina_protocol::Mention;
 use slint::{ModelRc, VecModel};
 
 use crate::MentionItem;
-use crate::app::UiState;
 
 /// Rows shown at most.
 const MAX_SUGGESTIONS: usize = 6;
@@ -24,7 +23,7 @@ struct Candidate {
     online: bool,
 }
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<ChatPresenter>) {
     let a = app.clone();
     app.store()
         .on_insert_mention(move |index| insert(&a, index));
@@ -51,7 +50,7 @@ fn trailing_query(text: &str) -> Option<(usize, &str)> {
 
 /// Online people first, then the channel's recent senders (newest first), one per account and
 /// never ourselves, whatever other devices we use.
-fn gather(st: &UiState) -> Vec<Candidate> {
+fn gather(st: &Conversation) -> Vec<Candidate> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     if let Some(snap) = &st.snap {
@@ -121,16 +120,16 @@ fn rank(candidates: Vec<Candidate>, query: &str) -> Vec<Candidate> {
 }
 
 /// Refresh the suggestions for the composer `text`.
-pub(super) fn update(app: &App, text: &str) {
+pub(super) fn update(app: &ChatPresenter, text: &str) {
     let found = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         match trailing_query(text) {
             Some((_, query)) if st.chat.selected.is_some() => rank(gather(&st), query),
             _ => Vec::new(),
         }
     };
     let items: Vec<MentionItem> = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         found
             .iter()
             .map(|c| MentionItem {
@@ -150,7 +149,7 @@ pub(super) fn update(app: &App, text: &str) {
             })
             .collect()
     };
-    app.st.borrow_mut().chat.mention_choices = found.into_iter().map(|c| c.tag).collect();
+    app.conversation_mut().chat.mention_choices = found.into_iter().map(|c| c.tag).collect();
     let store = app.store();
     store.set_mention_index(0);
     store.set_mention_autocomplete(if items.is_empty() {
@@ -160,15 +159,15 @@ pub(super) fn update(app: &App, text: &str) {
     });
 }
 
-pub(super) fn clear(app: &App) {
-    app.st.borrow_mut().chat.mention_choices.clear();
+pub(super) fn clear(app: &ChatPresenter) {
+    app.conversation_mut().chat.mention_choices.clear();
     app.store().set_mention_autocomplete(ModelRc::default());
 }
 
-fn insert(app: &Rc<App>, index: i32) {
+fn insert(app: &Rc<ChatPresenter>, index: i32) {
     let tag = usize::try_from(index)
         .ok()
-        .and_then(|i| app.st.borrow().chat.mention_choices.get(i).cloned());
+        .and_then(|i| app.conversation().chat.mention_choices.get(i).cloned());
     let Some(tag) = tag else { return };
     let store = app.store();
     let current = store.get_composer().to_string();

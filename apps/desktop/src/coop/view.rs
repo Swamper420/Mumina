@@ -14,7 +14,7 @@ use mumina_games_ui::{CoopChallengeRow, CoopHat, CoopMove, CoopStat};
 use slint::SharedString;
 
 use super::{arena, art::Art, state, text, toast};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 use crate::ui_util::sync_model_prop;
 
 /// News already shown, so each toast appears once.
@@ -97,11 +97,11 @@ pub fn hat_rows(art: &mut Art, hats: &[HatId]) -> Vec<CoopHat> {
 }
 
 /// Map the whole view onto `CoopState` and show any news.
-pub fn apply(app: &Rc<App>) {
+pub fn apply(app: &Rc<ArcadeMenu>) {
     let st = state(app);
-    let coop = app.arcade.coop.local.borrow().coop.clone();
+    let coop = app.model.coop.local.borrow().coop.clone();
     let Some(coop) = coop else {
-        let opening = app.arcade.coop.local.borrow().opening;
+        let opening = app.model.coop.local.borrow().opening;
         st.set_ready(false);
         st.set_battle_phase(-1);
         super::set_challenges(app, 0);
@@ -123,7 +123,7 @@ pub fn apply(app: &Rc<App>) {
     let mut news: Vec<(String, i32)> = Vec::new();
     let mut notices: Vec<String> = Vec::new();
     let coop_changed = {
-        let mut guard = app.arcade.coop.local.borrow_mut();
+        let mut guard = app.model.coop.local.borrow_mut();
         let l = &mut *guard;
         let changed = !l.applied_once
             || l.view.me != view.me
@@ -196,7 +196,7 @@ pub fn apply(app: &Rc<App>) {
         }
         countdowns(app);
     }
-    let pending = app.arcade.coop.local.borrow().pending_cluck;
+    let pending = app.model.coop.local.borrow().pending_cluck;
     if let Some(pubkey) = pending
         && view.has_cluck(&pubkey) == Some(true)
     {
@@ -204,7 +204,12 @@ pub fn apply(app: &Rc<App>) {
     }
 }
 
-fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(String, i32)>) {
+fn show_me(
+    app: &Rc<ArcadeMenu>,
+    l: &mut super::Local,
+    me: &Chicken,
+    news: &mut Vec<(String, i32)>,
+) {
     let st = state(app);
     let level = me.level();
     // A battle's result screen shows its level-up itself.
@@ -313,12 +318,12 @@ fn show_me(app: &Rc<App>, l: &mut super::Local, me: &Chicken, news: &mut Vec<(St
 }
 
 /// Refresh what moves with time, running on from the last report while connected.
-pub fn progress(app: &Rc<App>) {
-    let mut l = app.arcade.coop.local.borrow_mut();
+pub fn progress(app: &Rc<ArcadeMenu>) {
+    let mut l = app.model.coop.local.borrow_mut();
     progress_with(app, &mut l);
 }
 
-fn progress_with(app: &Rc<App>, l: &mut super::Local) {
+fn progress_with(app: &Rc<ArcadeMenu>, l: &mut super::Local) {
     let (Some((secs, at)), Some(me)) = (l.seen.online, &l.view.me) else {
         return;
     };
@@ -368,14 +373,14 @@ fn challengers(
 
 /// Challenge rows, my outgoing challenge and the battle timer, against the local clock; the
 /// once-a-second ticker runs only while one of them is shown.
-pub fn countdowns(app: &Rc<App>) {
+pub fn countdowns(app: &Rc<ArcadeMenu>) {
     let st = state(app);
     let now = Instant::now();
     let me_session = app.session_id();
     let total = Duration::from_secs(u64::from(CHALLENGE_SECS));
     let mut running = false;
     {
-        let mut guard = app.arcade.coop.local.borrow_mut();
+        let mut guard = app.model.coop.local.borrow_mut();
         let l = &mut *guard;
         let view = Arc::clone(&l.view);
         l.clock
@@ -422,10 +427,10 @@ pub fn countdowns(app: &Rc<App>) {
             _ => st.set_battle_timer(SharedString::new()),
         }
     }
-    let ticking = app.arcade.coop.tick.running();
+    let ticking = app.model.coop.tick.running();
     if running && !ticking {
         let weak = Rc::downgrade(app);
-        app.arcade.coop.tick.start(
+        app.model.coop.tick.start(
             slint::TimerMode::Repeated,
             Duration::from_secs(1),
             move || {
@@ -435,14 +440,14 @@ pub fn countdowns(app: &Rc<App>) {
             },
         );
     } else if !running && ticking {
-        app.arcade.coop.tick.stop();
+        app.model.coop.tick.stop();
     }
 }
 
 /// Answer the pending move offer: `pick` -1 skips, `replace` -1 unless four moves are known.
-pub fn learn(app: &Rc<App>, pick: i32, replace: i32) {
+pub fn learn(app: &Rc<ArcadeMenu>, pick: i32, replace: i32) {
     let offer = {
-        let l = app.arcade.coop.local.borrow();
+        let l = app.model.coop.local.borrow();
         l.view.me.as_ref().and_then(mumina_chicken::offer)
     };
     let Some(offer) = offer else {

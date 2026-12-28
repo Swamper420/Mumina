@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mumina_client_core::{InviteSecret, InviteUri, parse_invite_uri, split_address};
 use mumina_crypto::{format_cert_fingerprint, parse_cert_fingerprint};
+use mumina_session::{InviteSecret, InviteUri, parse_invite_uri, split_address};
 
 use crate::BotError;
 

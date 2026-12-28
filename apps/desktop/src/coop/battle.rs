@@ -16,7 +16,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use super::battle_art::{self, Place};
 use super::battle_playback::{Playback, Standing, Take};
 use super::{battle_view, state, view};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 use crate::ui_util::sync_model_prop;
 
 #[derive(Default)]
@@ -35,7 +35,7 @@ pub struct Local {
 }
 
 /// Map the battle (or its absence) onto `CoopState`.
-pub fn show(app: &Rc<App>, l: &mut super::Local) {
+pub fn show(app: &Rc<ArcadeMenu>, l: &mut super::Local) {
     let st = state(app);
     let view = std::sync::Arc::clone(&l.view);
     let Some(b) = &view.battle else {
@@ -70,7 +70,7 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
 }
 
 /// The battle left the screen: clear it and give the keyboard back to the window.
-fn closed(app: &Rc<App>) {
+fn closed(app: &Rc<ArcadeMenu>) {
     let st = state(app);
     st.set_battle_playing(false);
     st.set_confirm_forfeit(false);
@@ -90,7 +90,7 @@ fn closed(app: &Rc<App>) {
 }
 
 /// A new battle: its scene, who I face and a fresh log.
-fn open(app: &Rc<App>, l: &mut super::Local, b: &BattleView) {
+fn open(app: &Rc<ArcadeMenu>, l: &mut super::Local, b: &BattleView) {
     let st = state(app);
     l.battle.timer.stop();
     l.battle.result_heard = false;
@@ -116,7 +116,7 @@ fn open(app: &Rc<App>, l: &mut super::Local, b: &BattleView) {
 }
 
 /// Show the first `lines` lines of the battle's log (after the introduction).
-fn fill_log(app: &Rc<App>, l: &mut super::Local, lines: usize) {
+fn fill_log(app: &Rc<ArcadeMenu>, l: &mut super::Local, lines: usize) {
     let log = &l.battle.log;
     let lines = &l.view.battle_log[..lines.min(l.view.battle_log.len())];
     while log.row_count() > 1 + lines.len() {
@@ -134,7 +134,7 @@ fn fill_log(app: &Rc<App>, l: &mut super::Local, lines: usize) {
 }
 
 /// Show the next playback step, or the settled view after the last one.
-fn advance(app: &Rc<App>, l: &mut super::Local) {
+fn advance(app: &Rc<ArcadeMenu>, l: &mut super::Local) {
     let view = std::sync::Arc::clone(&l.view);
     let (Some(b), Some(step)) = (&view.battle, l.battle.playback.next()) else {
         settle(app, l);
@@ -153,22 +153,22 @@ fn advance(app: &Rc<App>, l: &mut super::Local) {
         Duration::from_millis(step.ms.into()),
         move || {
             if let Some(app) = weak.upgrade() {
-                advance(&app, &mut app.arcade.coop.local.borrow_mut());
+                advance(&app, &mut app.model.coop.local.borrow_mut());
             }
         },
     );
 }
 
 /// End a running playback at once (a click on the field, or the window closing).
-pub fn skip(app: &Rc<App>) {
-    let mut l = app.arcade.coop.local.borrow_mut();
+pub fn skip(app: &Rc<ArcadeMenu>) {
+    let mut l = app.model.coop.local.borrow_mut();
     if l.battle.playback.playing() {
         settle(app, &mut l);
     }
 }
 
 /// Show the newest view as it is: the truth, whatever has played before.
-fn settle(app: &Rc<App>, l: &mut super::Local) {
+fn settle(app: &Rc<ArcadeMenu>, l: &mut super::Local) {
     l.battle.timer.stop();
     l.battle.playback.stop();
     let st = state(app);
@@ -249,12 +249,12 @@ fn deadline(l: &mut super::Local, b: &BattleView) {
 }
 
 /// Use the move in `slot`.
-pub fn act(app: &Rc<App>, slot: i32) {
+pub fn act(app: &Rc<ArcadeMenu>, slot: i32) {
     let Ok(index) = u8::try_from(slot) else {
         return;
     };
     let current = {
-        let l = app.arcade.coop.local.borrow();
+        let l = app.model.coop.local.borrow();
         if l.battle.playback.playing() {
             return;
         }
@@ -263,7 +263,7 @@ pub fn act(app: &Rc<App>, slot: i32) {
     if super::send(app, CoopRequest::Act(BattleAction::Move(index)))
         && let Some((id, turn)) = current
     {
-        app.arcade.coop.local.borrow_mut().battle.chosen = Some((id, turn, slot));
+        app.model.coop.local.borrow_mut().battle.chosen = Some((id, turn, slot));
         // Shown as chosen until the turn resolves (the server refuses a second pick anyway).
         let st = state(app);
         st.set_chosen(true);

@@ -1,6 +1,6 @@
 // The same navigation and voice controls stay mounted across all touch pages.
 import { Theme } from "theme.slint";
-import { Store, PartyState } from "store.slint";
+import { PageId, Store, PartyState } from "store.slint";
 import { SettingsState } from "settings_state.slint";
 import { MusicBar, MusicState } from "music_state.slint";
 import { FilesState } from "files_state.slint";
@@ -117,12 +117,23 @@ component Destination inherits Rectangle {
     }
 }
 
+enum DockTarget { channels, chat, files, music, settings }
+struct DockItem { target: DockTarget, label: string, icon: image }
+
 export component MobileDock inherits Rectangle {
     callback navigating();
     property <bool> voice: Store.current-channel >= 0;
-    property <int> count: MusicBar.visible ? 5 : 4;
-    property <int> active: SettingsState.open ? root.count - 1
-        : Store.page == 2 ? 2 : Store.page == 1 ? 3 : Store.mobile-pane;
+    property <DockItem> channels: { target: DockTarget.channels, label: "Channels", icon: @image-url("icons/channel-voice.svg") };
+    property <DockItem> chat: { target: DockTarget.chat, label: "Chat", icon: @image-url("icons/chat.svg") };
+    property <DockItem> files: { target: DockTarget.files, label: "Files", icon: @image-url("icons/folder.svg") };
+    property <DockItem> music: { target: DockTarget.music, label: "Music", icon: @image-url("icons/music.svg") };
+    property <DockItem> settings: { target: DockTarget.settings, label: "Settings", icon: @image-url("icons/settings.svg") };
+    property <[DockItem]> items: MusicBar.visible
+        ? [channels, chat, files, music, settings] : [channels, chat, files, settings];
+    property <DockTarget> active: SettingsState.open ? DockTarget.settings
+        : Store.page == PageId.files ? DockTarget.files
+        : Store.page == PageId.music ? DockTarget.music
+        : Store.mobile-pane == 0 ? DockTarget.channels : DockTarget.chat;
     height: root.voice ? 108px : 54px;
     background: Theme.toolbar;
 
@@ -133,19 +144,32 @@ export component MobileDock inherits Rectangle {
     }
     function pane(index: int) {
         root.prepare();
-        if Store.page == 1 { MusicState.back(); }
-        if Store.page == 2 { FilesState.back(); }
+        if Store.page == PageId.music { MusicState.back(); }
+        if Store.page == PageId.files { FilesState.back(); }
         Store.mobile-pane = index;
     }
 
-    // Follow Back and channel taps, without fighting manual scrolling.
-    function reveal() {
-        let w = strip.content-width / root.count;
-        strip.content-x = clamp(strip.content-x, min(0px, strip.width - (root.active + 1) * w), -root.active * w);
+    function navigate(target: DockTarget) {
+        if target == DockTarget.channels { root.pane(0); }
+        if target == DockTarget.chat { root.pane(1); }
+        if target == DockTarget.files {
+            root.prepare();
+            if Store.page != PageId.files { Store.open-files(); }
+        }
+        if target == DockTarget.music {
+            root.prepare();
+            if Store.page != PageId.music { MusicBar.open(); }
+        }
+        if target == DockTarget.settings {
+            root.navigating();
+            if !SettingsState.open { Store.open-settings("general"); }
+        }
     }
-    changed active => { root.reveal(); }
-    changed width => { root.reveal(); }
-    changed count => { root.reveal(); }
+
+    // Follow Back and channel taps, without fighting manual scrolling.
+    function reveal(left: length, right: length) {
+        strip.content-x = clamp(strip.content-x, min(0px, strip.width - right), -left);
+    }
 
     if root.voice: HorizontalLayout {
         y: 0px;
@@ -206,50 +230,20 @@ export component MobileDock inherits Rectangle {
         height: 54px;
         width: parent.width;
         content-height: self.height;
-        content-width: max(self.width, root.count * 74px);
+        content-width: max(self.width, root.items.length * 74px);
         interactive: self.content-width > self.width;
         HorizontalLayout {
             width: strip.content-width;
             height: strip.height;
-            Destination {
-                label: "Channels";
-                icon: @image-url("icons/channel-voice.svg");
-                active: root.active == 0;
-                selected => { root.pane(0); }
-            }
-            Destination {
-                label: "Chat";
-                icon: @image-url("icons/chat.svg");
-                active: root.active == 1;
-                available: Store.selected-channel >= 0;
-                selected => { root.pane(1); }
-            }
-            Destination {
-                label: "Files";
-                icon: @image-url("icons/folder.svg");
-                active: root.active == 2;
-                selected => {
-                    root.prepare();
-                    if Store.page != 2 { Store.open-files(); }
-                }
-            }
-            if MusicBar.visible: Destination {
-                label: "Music";
-                icon: @image-url("icons/music.svg");
-                active: root.active == 3 && !SettingsState.open;
-                selected => {
-                    root.prepare();
-                    if Store.page != 1 { MusicBar.open(); }
-                }
-            }
-            Destination {
-                label: "Settings";
-                icon: @image-url("icons/settings.svg");
-                active: SettingsState.open;
-                selected => {
-                    root.navigating();
-                    if !SettingsState.open { Store.open-settings("general"); }
-                }
+            for item in root.items: Destination {
+                label: item.label;
+                icon: item.icon;
+                active: root.active == item.target;
+                available: item.target != DockTarget.chat || Store.selected-channel >= 0;
+                selected => { root.navigate(item.target); }
+                changed active => { if self.active { root.reveal(self.x, self.x + self.width); } }
+                changed x => { if self.active { root.reveal(self.x, self.x + self.width); } }
+                changed width => { if self.active { root.reveal(self.x, self.x + self.width); } }
             }
         }
     }

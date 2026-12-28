@@ -156,7 +156,8 @@ fn free_username(
 }
 
 /// Turn every identity of a v8 database into an account whose ID is its public key, with that key
-/// as its first device. Runs once: afterwards the old table is only kept as `known_peers_v8`.
+/// as its first device. Each import archives the table as `known_peers_v8`. A rollback to v8
+/// creates a fresh `known_peers` table, so the import may run again.
 ///
 /// `admin_fingerprints` is the old `admin_pubkeys` setting.
 pub(crate) fn migrate_v8(
@@ -183,6 +184,16 @@ pub(crate) fn migrate_v8(
         let (id, username) = row?;
         existing.insert(id);
         taken.insert(username.to_ascii_lowercase());
+    }
+
+    // A v8 rollback can write a paired device key into known_peers or an ownership
+    // column. It already belongs to an account even if revoked or disabled. Never
+    // turn it into another account (possibly an admin) on a subsequent upgrade.
+    for key in tx
+        .prepare("SELECT device_pubkey FROM account_devices")?
+        .query_map([], |r| r.get::<_, PublicKeyBytes>(0))?
+    {
+        existing.insert(key?);
     }
 
     let mut next = HashMap::new();
@@ -213,7 +224,7 @@ pub(crate) fn migrate_v8(
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO account_devices
+            "INSERT INTO account_devices
                  (device_pubkey, account_id, device_label, created_at_ms, last_seen_ms)
              VALUES (?1, ?1, ?2, ?3, ?4)",
             params![

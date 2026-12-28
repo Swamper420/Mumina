@@ -16,7 +16,7 @@ use slint::winit_030::WinitWindowAccessor;
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::window::UserAttentionType;
 
-use crate::app::App;
+use crate::app::MainPresenter;
 
 /// Minimum interval between desktop notifications for the same channel.
 const CHANNEL_COOLDOWN: Duration = Duration::from_secs(2);
@@ -29,7 +29,7 @@ pub struct NotifyUi {
 }
 
 /// Potentially emit a desktop notification for a newly arrived chat message.
-pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: bool) {
+pub fn on_chat_message(app: &Rc<MainPresenter>, msg: &ChatMessageView, selected_channel: bool) {
     if msg.is_own || msg.deleted_at_unix_ms.is_some() {
         return;
     }
@@ -38,7 +38,7 @@ pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: b
         return;
     }
     let Some((enabled, channel_name)) = ({
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         st.snap.as_ref().map(|snap| {
             let name = snap
                 .channels
@@ -56,7 +56,7 @@ pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: b
 
     let now = Instant::now();
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         if let Some(prev) = st.notify.last_sent.get(&msg.channel_id)
             && now.duration_since(*prev) < CHANNEL_COOLDOWN
         {

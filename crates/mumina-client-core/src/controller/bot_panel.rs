@@ -130,7 +130,7 @@ impl ClientController {
         static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
         let session = self.active_session_and_pubkey().await?.0;
         let panels = self.bot_panels_handle(&session).await?;
-        let downloads_dir = self.state.read().await.downloads_dir.clone();
+        let downloads_dir = self.state.read().await.transfers.downloads_dir.clone();
         tokio::fs::create_dir_all(&downloads_dir).await?;
         let tmp = downloads_dir.join(format!(
             ".mumina-song.{}.{}.download",
@@ -168,7 +168,7 @@ impl ClientController {
         session: &Arc<ClientSession>,
     ) -> Result<Arc<BotPanels>, ClientError> {
         let mut guard = self.state.write().await;
-        if let Some(handle) = &guard.bot_panels {
+        if let Some(handle) = &guard.transfers.bot_panels {
             let same_session = handle
                 .session
                 .upgrade()
@@ -196,7 +196,7 @@ impl ClientController {
                 {
                     let peers = session.peers().await;
                     let state = state.read().await;
-                    let here = state.current_channel_id;
+                    let here = state.voice.current_channel_id;
                     let in_my_channel =
                         |p: &PeerInfo| p.channel_id == here && started.contains(&p.session_id);
                     if here.is_some() && peers.iter().any(in_my_channel) {
@@ -205,7 +205,7 @@ impl ClientController {
                 }
             }
         });
-        guard.bot_panels = Some(BotPanelsHandle {
+        guard.transfers.bot_panels = Some(BotPanelsHandle {
             session: Arc::downgrade(session),
             panels: Arc::clone(&panels),
             pump,

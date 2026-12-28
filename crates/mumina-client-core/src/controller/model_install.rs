@@ -33,8 +33,8 @@ impl ClientController {
     pub async fn enable_model_auto_install(&self, bundled_models_dir: Option<PathBuf>) {
         {
             let mut guard = self.state.write().await;
-            guard.bundled_models_dir = bundled_models_dir;
-            guard.model_auto_install_enabled = true;
+            guard.model.bundled_models_dir = bundled_models_dir;
+            guard.model.model_auto_install_enabled = true;
         }
         run_model_auto_install(Arc::clone(&self.state), self.events_tx.clone()).await;
     }
@@ -67,7 +67,7 @@ async fn set_install_state(
     let snap = {
         let mut guard = state.write().await;
         let current = guard.engine.settings();
-        guard.model_auto_install = match &next {
+        guard.model.model_auto_install = match &next {
             ModelAutoInstallState::Failed { model_id, .. }
                 if !wants_dpdfnet(current) || *model_id != current.dpdfnet_model =>
             {
@@ -100,9 +100,9 @@ async fn install_selected(
 ) {
     let (manager, bundled_dir) = {
         let guard = state.read().await;
-        if !guard.model_auto_install_enabled
+        if !guard.model.model_auto_install_enabled
             || matches!(
-                guard.model_auto_install,
+                guard.model.model_auto_install,
                 ModelAutoInstallState::Installing { .. }
             )
         {
@@ -110,7 +110,7 @@ async fn install_selected(
         }
         (
             guard.engine.model_manager(),
-            guard.bundled_models_dir.clone(),
+            guard.model.bundled_models_dir.clone(),
         )
     };
     if !wants_dpdfnet(settings) {
@@ -148,13 +148,13 @@ async fn install_selected(
         if model_settings_changed(settings, guard.engine.settings())
             || settings.auto_install_models != guard.engine.settings().auto_install_models
             || matches!(
-                guard.model_auto_install,
+                guard.model.model_auto_install,
                 ModelAutoInstallState::Installing { .. }
             )
         {
             return; // another run won the race
         }
-        guard.model_auto_install = ModelAutoInstallState::Installing {
+        guard.model.model_auto_install = ModelAutoInstallState::Installing {
             model_id: model_id.clone(),
             source,
             expected_size_bytes: entry.size_bytes,
@@ -238,22 +238,22 @@ async fn after_model_installed(
 
     let snapshot = {
         let mut guard = state.write().await;
-        guard.models = models;
-        let clears_status = match &guard.model_auto_install {
+        guard.model.models = models;
+        let clears_status = match &guard.model.model_auto_install {
             ModelAutoInstallState::Idle => false,
             ModelAutoInstallState::Installing { model_id: m, .. }
             | ModelAutoInstallState::Failed { model_id: m, .. } => m == model_id,
         };
         if clears_status {
-            guard.model_auto_install = ModelAutoInstallState::Idle;
+            guard.model.model_auto_install = ModelAutoInstallState::Idle;
         }
         let settings = guard.engine.settings();
         if settings.dpdfnet_model == model_id && wants_dpdfnet(settings) {
-            if guard.current_channel_id.is_some()
+            if guard.voice.current_channel_id.is_some()
                 && let Some(session) = guard.session.clone()
             {
                 ClientController::start_audio_locked(&mut guard, session);
-            } else if guard.loopback_active {
+            } else if guard.voice.loopback_active {
                 guard.stop_audio();
                 ClientController::start_loopback_with(state, events_tx, &mut guard);
             }

@@ -1,16 +1,10 @@
 //! Per-session `ControlMessage` dispatch.
 
-use std::sync::Arc;
-
 use mumina_protocol::{ControlMessage, SessionId};
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-use crate::accounts::Accounts;
-use crate::games::Games;
-use crate::state::{ScreenShareRequest, ServerState};
-use crate::store::ServerStore;
-use crate::watch_party::{broadcast_parties_ended, handle_watch_party_message};
+use crate::state::ScreenShareRequest;
 
 use super::video::spawn_watcher_stream;
 use super::{broadcast_control, disconnect};
@@ -18,18 +12,22 @@ use super::{broadcast_control, disconnect};
 pub(super) async fn handle_control_message(
     msg: ControlMessage,
     session_id: SessionId,
-    state: &Arc<RwLock<ServerState>>,
-    store: &ServerStore,
-    games: &Games,
-    accounts: &Accounts,
+    shared: &super::Shared,
     control_tx: &mpsc::Sender<ControlMessage>,
 ) -> bool {
+    let super::Shared {
+        state,
+        store,
+        games,
+        accounts,
+        parties,
+        ..
+    } = shared;
     match msg {
         ControlMessage::JoinChannel { channel_id } => {
-            let update = {
-                let mut guard = state.write().await;
-                guard.join_channel(session_id, channel_id)
-            };
+            let update = parties
+                .membership(state, |s| s.join_channel(session_id, channel_id))
+                .await;
             if let Some(upd) = update {
                 if let Some((sid, cid)) = upd.stopped_share {
                     broadcast_control(
@@ -46,7 +44,6 @@ pub(super) async fn handle_control_message(
                     ControlMessage::PeerUpdated(upd.peer.clone()),
                 )
                 .await;
-                broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
                 games.moved(session_id, upd.peer.channel_id).await;
             }
         }
@@ -164,7 +161,9 @@ pub(super) async fn handle_control_message(
                     .await;
                 return true;
             }
-            let update = state.write().await.join_channel(target_id, channel_id);
+            let update = parties
+                .membership(state, |s| s.join_channel(target_id, channel_id))
+                .await;
             if let Some(upd) = update {
                 if let Some((sid, cid)) = upd.stopped_share {
                     broadcast_control(
@@ -181,7 +180,6 @@ pub(super) async fn handle_control_message(
                     ControlMessage::PeerUpdated(upd.peer.clone()),
                 )
                 .await;
-                broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
                 games.moved(target_id, upd.peer.channel_id).await;
             } else {
                 let _ = control_tx
@@ -239,7 +237,9 @@ pub(super) async fn handle_control_message(
             }
             match store.delete_channel(channel_id).await {
                 Ok(deleted_id) => {
-                    let removed = state.write().await.remove_channel(deleted_id);
+                    let removed = parties
+                        .membership(state, |s| s.remove_channel(deleted_id))
+                        .await;
                     for (sid, cid) in removed.stopped_shares {
                         broadcast_control(
                             &removed.control_targets,
@@ -250,7 +250,6 @@ pub(super) async fn handle_control_message(
                         )
                         .await;
                     }
-                    broadcast_parties_ended(&removed.control_targets, &removed.ended_parties).await;
                     for peer in removed.evicted {
                         games.moved(peer.session_id, peer.channel_id).await;
                         broadcast_control(
@@ -403,7 +402,9 @@ pub(super) async fn handle_control_message(
         | ControlMessage::WatchPartyControl { .. }
         | ControlMessage::WatchPartyQueue(_)
         | ControlMessage::StopWatchParty { .. } => {
-            handle_watch_party_message(&msg, session_id, state, store, control_tx).await;
+            parties
+                .handle(&msg, session_id, state, store, control_tx)
+                .await;
         }
         ControlMessage::Account(request) => {
             accounts.handle(request, session_id, control_tx).await;

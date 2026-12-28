@@ -25,8 +25,8 @@ path = "src/bin/mumina_bot_bridge.rs"
 base64.workspace = true
 clap.workspace = true
 hex.workspace = true
-mumina-audio.workspace = true
-mumina-client-core.workspace = true
+mumina-audio = { path = "../mumina-audio", default-features = false }
+mumina-session.workspace = true
 mumina-crypto.workspace = true
 mumina-net.workspace = true
 mumina-protocol.workspace = true
@@ -43,4 +43,5 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+mumina-client-core.workspace = true
 mumina-server = { path = "../mumina-server" }

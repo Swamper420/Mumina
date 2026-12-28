@@ -1,11 +1,11 @@
 //! Viewport-driven preview requests for the Files browser (see `crate::thumb_cache`).
-use super::{App, FilesUi, THUMB_H, THUMB_W, view};
+use super::{FilesPresenter, FilesUi, THUMB_H, THUMB_W, view};
 use crate::thumb_cache::preview;
 use slint::Model;
 use std::rc::Rc;
 
 impl FilesUi {
-    pub(super) fn viewport(self: &Rc<Self>, app: &Rc<App>, first: i32, count: i32) {
+    pub(super) fn viewport(self: &Rc<Self>, app: &Rc<FilesPresenter>, first: i32, count: i32) {
         let mut l = self.local.borrow_mut();
         l.viewport = (first, count);
         let start = usize::try_from(first).unwrap_or_default() * l.columns;
@@ -25,7 +25,7 @@ impl FilesUi {
             self.want_thumb(app, &id);
         }
     }
-    pub(super) fn want_thumb(self: &Rc<Self>, app: &Rc<App>, id: &str) {
+    pub(super) fn want_thumb(self: &Rc<Self>, app: &Rc<FilesPresenter>, id: &str) {
         let Some(file) = self.file(id) else { return };
         if matches!(
             view::kind_of(&file.mime_type, &file.filename),
@@ -36,7 +36,7 @@ impl FilesUi {
         }
     }
 
-    fn pump_thumbs(self: &Rc<Self>, app: &Rc<App>) {
+    fn pump_thumbs(self: &Rc<Self>, app: &Rc<FilesPresenter>) {
         loop {
             let Some(id) = self.local.borrow_mut().thumbs.next() else {
                 return;

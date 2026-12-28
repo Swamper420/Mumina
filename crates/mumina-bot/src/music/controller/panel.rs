@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use mumina_client_core::IncomingPanelRequest;
 use mumina_protocol::{
     BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MusicPlacement, MusicRequest, MusicResponse,
     MusicSource,
 };
+use mumina_session::IncomingPanelRequest;
 use tracing::debug;
 
 use super::{MusicBotEngine, Origin, entry_from_cached};

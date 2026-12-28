@@ -162,19 +162,19 @@ impl ClientController {
             });
             guard.connected_endpoint = Some(addr_display);
             guard.session = Some(Arc::clone(&session));
-            guard.current_channel_id = None;
-            guard.self_muted = false;
-            guard.self_deafened = false;
+            guard.voice.current_channel_id = None;
+            guard.voice.self_muted = false;
+            guard.voice.self_deafened = false;
             self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
-            guard.audio_error = None;
-            guard.peer_overrides.clear();
-            guard.peer_channels.clear();
-            guard.bot_sessions.clear();
+            guard.voice.audio_error = None;
+            guard.social.peer_overrides.clear();
+            guard.social.peer_channels.clear();
+            guard.social.bot_sessions.clear();
             let initial_peers = session.peers().await;
             guard.hydrate_peer_preferences(&initial_peers);
-            guard.chat_cues.reset();
-            guard.known_watch_party_channels = session
+            guard.social.chat_cues.reset();
+            guard.social.known_watch_party_channels = session
                 .watch_parties()
                 .await
                 .into_iter()
@@ -253,27 +253,27 @@ impl ClientController {
             guard.clear_session_tasks();
             guard.stop_local_screen_share();
             guard.reset_video_receive();
-            guard.known_watch_party_channels.clear();
+            guard.social.known_watch_party_channels.clear();
             guard.signals.send(&SessionSignal::Ended);
-            guard.shared_files = None;
-            guard.bot_panels = None;
-            guard.screen_share_error = None;
-            guard.screen_share_notice = None;
+            guard.transfers.shared_files = None;
+            guard.transfers.bot_panels = None;
+            guard.screen.screen_share_error = None;
+            guard.screen.screen_share_notice = None;
             guard.stop_audio();
             let sess = guard.session.take();
             if play_cue && sess.is_some() {
                 guard.play_cue(SoundCue::Disconnect);
             }
-            guard.current_channel_id = None;
+            guard.voice.current_channel_id = None;
             guard.connected_endpoint = None;
-            guard.self_muted = false;
-            guard.self_deafened = false;
+            guard.voice.self_muted = false;
+            guard.voice.self_deafened = false;
             self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
-            guard.audio_error = None;
-            guard.peer_overrides.clear();
-            guard.peer_channels.clear();
-            guard.bot_sessions.clear();
+            guard.voice.audio_error = None;
+            guard.social.peer_overrides.clear();
+            guard.social.peer_channels.clear();
+            guard.social.bot_sessions.clear();
             guard.engine.set_connection(ConnectionState::Disconnected);
             let snap = guard.build_snapshot().await;
             (sess, snap)
@@ -500,9 +500,9 @@ pub(super) async fn run_reconnect_loop(
                     }
                     // A fresh server session defaults to unmuted and hearing.
                     // Restore presence before starting any replacement audio.
-                    if (guard.self_muted || guard.self_deafened)
+                    if (guard.voice.self_muted || guard.voice.self_deafened)
                         && session
-                            .set_voice_state(guard.self_muted, guard.self_deafened)
+                            .set_voice_state(guard.voice.self_muted, guard.voice.self_deafened)
                             .await
                             .is_err()
                     {
@@ -516,17 +516,17 @@ pub(super) async fn run_reconnect_loop(
                     });
                     guard.connected_endpoint = Some(addr_display);
                     guard.session = Some(Arc::clone(&session));
-                    guard.current_channel_id = rejoined_channel;
+                    guard.voice.current_channel_id = rejoined_channel;
                     guard.rtt_ms = None;
-                    guard.audio_error = None;
+                    guard.voice.audio_error = None;
                     guard.server_requires_update = false;
-                    guard.peer_overrides.clear();
-                    guard.peer_channels.clear();
-                    guard.bot_sessions.clear();
+                    guard.social.peer_overrides.clear();
+                    guard.social.peer_channels.clear();
+                    guard.social.bot_sessions.clear();
                     let initial_peers = session.peers().await;
                     guard.hydrate_peer_preferences(&initial_peers);
                     guard.reconnect_task = None;
-                    guard.chat_cues.reset();
+                    guard.social.chat_cues.reset();
                     guard.announce(SoundCue::Connect);
                     if rejoined_channel.is_some() {
                         ClientController::start_audio_locked(&mut guard, Arc::clone(&session));

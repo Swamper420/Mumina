@@ -18,28 +18,25 @@ This blueprint captures all finalized architectural decisions for Mumina's `v8.5
 |---|---|
 | 1. Build speed | Done |
 | 2. Arcade separation | Done (ADR 0018) |
-| 3. Protocol v9, accounts, invites, devices | Code and docs done (ADR 0016), one check left (below) |
-| 4. Maintainability | Partly done, paused |
+| 3. Protocol v9, accounts, invites, devices | Done (ADR 0016) |
+| 4. Maintainability | Done (ADR 0019) |
 | 5. Web / iOS PWA | Not started (ADR 0017 is reserved for it) |
 
-**Phase 3, verified:** the last full test run passed (core 768 passed, 8 skipped; UI 180 passed, 4 skipped), and so did the full desktop clippy, `cargo fmt --check` and the server tests without games. Upgrading a server from the published v8.5.1 binaries, going back to v8.5.1 and upgrading again kept all messages. The upgraded identities were bots; human ones are covered by unit tests only.
+**Phase 3 verification** included a v8.5.1 binary upgrade, downgrade and re-upgrade that retained all messages. The upgraded identities were bots. Unit tests cover human identities.
 
-**Phase 3, still to run:**
-- `apps/android/build-apk.sh --clippy --abi arm64-v8a` (interrupted, no result)
+**Phase 4 verification** passed formatting, workspace Clippy with warnings denied, `cargo check-core` and standalone bot Clippy. The workspace passed 950 tests with 12 ignored. All 29 audio tests with default features disabled passed.
 
-**Not tested in v9 so far:** a Windows build, a full APK build, the Docker build, `cargo dev-ui` as a running app and `scripts/with-sccache.sh`.
+The Linux client was opened and inspected. Android ARM64 Clippy passed with the same game-free features as the APK. An x86_64 debug APK signed in to a local server on an Android 15 emulator. Checks covered Channels, Chat, Files, Back and Settings. The headless touch test also covers the optional Music item.
 
-**Phase 4, done:** `mumina-crypto` split into modules, `argon2` removed, and the video capture `linux.rs`, `blobs.rs` and music `library.rs` split.
+**Still untested in v9** are a Windows build, an ARM64 release APK with bundled codecs and denoising assets, the Docker build, `cargo dev-ui` as a running app and `scripts/with-sccache.sh`.
 
-**Phase 4, to do** (nothing of this is in the tree yet):
-- `crates/mumina-session`: session, transfers, files, bot panels, watch-party registry, invite parsing and `ClientError`, without audio or video dependencies. `mumina-client-core` re-exports it at today's paths. `mumina-bot` moves to it, with `cpal`, `ort` and `rustfft` behind a default feature of `mumina-audio`.
-- `WatchPartyHub` with its own lock, outside `RwLock<ServerState>`. Keep the cases one lock covers today correct: a channel emptying or being deleted, and somebody joining while a party changes.
-- Check that a device or account revoked in v9 can't return when a server goes back to v8 and is upgraded again (`store/accounts/migrate.rs`). Not checked yet.
-- Desktop `UiContext` and presenters, `PageId`, a data-driven mobile dock.
-- `ControllerState` grouped into sub-structs.
-- Split the files over 900 lines: `apps/desktop/src/chat.rs`, `mumina-bot/src/bot.rs`, `mumina-client-core/src/video/sink.rs`, `mumina-bot/tests/music_bot_e2e.rs`.
+**Phase 4, implemented**
+- Shared session, auth, invite parsing, transfers and party clocks live in `mumina-session`. The client controller re-exports its APIs. Production bots use the session and Opus without the controller or audio device dependencies (ADR 0019).
+- `WatchPartyHub` owns its lock and delivers party events in order. Loopback coverage includes a concurrent sign-in, an empty channel and deletion of an occupied channel. The repeat migration test covers revoked devices and disabled accounts after a simulated v8 rollback.
+- The desktop has a shared `UiContext` and separate presenters for chat, files, music, settings, accounts and optional Arcade. The touch dock uses named destinations. `Store.page` uses `PageId`.
+- Controller state is grouped by responsibility. Crypto, capture, storage, music, chat, bot, video sink and music integration tests are split into modules. `argon2` is gone.
 
-**Before the v9.0 release:** refresh Graphify (`graphify extract . --code-only --cargo`), run `cargo clean` (`target/` is far over 10 GiB), take new README screenshots, write the release notes and bump the version.
+**Before the v9.0 release:** refresh Graphify (`graphify extract . --code-only --cargo`), run `cargo clean` if `target/` exceeds 10 GiB, take new README screenshots, write the release notes and bump the version.
 
 **Known limits:** `ClientSnapshot.capabilities` updates only on reconnect, and two devices of one account count as two Draw & Guess players.
 

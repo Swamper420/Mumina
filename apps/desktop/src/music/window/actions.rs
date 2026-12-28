@@ -14,10 +14,10 @@ use super::{
     TAB_LIBRARY, TAB_PLAYLISTS, TAB_QUEUE,
 };
 use crate::MusicRow;
-use crate::app::App;
+use crate::app::MusicPresenter;
 
 /// What runs once a batch of requests is through.
-type After = Option<Box<dyn FnOnce(&Rc<MusicWin>, &Rc<App>)>>;
+type After = Option<Box<dyn FnOnce(&Rc<MusicWin>, &Rc<MusicPresenter>)>>;
 
 impl MusicWin {
     /// The song row `id` of `list` points at, as a request source.
@@ -53,7 +53,13 @@ impl MusicWin {
         })
     }
 
-    pub(super) fn row_action(self: &Rc<Self>, app: &Rc<App>, list: i32, id: i32, action: i32) {
+    pub(super) fn row_action(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        list: i32,
+        id: i32,
+        action: i32,
+    ) {
         // A button on a row of a multi-selection acts on all of it.
         let multi = {
             let l = self.local.borrow();
@@ -121,7 +127,7 @@ impl MusicWin {
     }
 
     /// Move a queued song from 0-based `from` to 0-based `to` (drag-and-drop reorder).
-    pub(super) fn move_queued(self: &Rc<Self>, app: &Rc<App>, from: i32, to: i32) {
+    pub(super) fn move_queued(self: &Rc<Self>, app: &Rc<MusicPresenter>, from: i32, to: i32) {
         let (Ok(from), Ok(to)) = (u32::try_from(from), u32::try_from(to)) else {
             return;
         };
@@ -144,7 +150,7 @@ impl MusicWin {
     }
 
     /// Run `action` (as in `row-action`) on every picked row, in list order.
-    pub(super) fn selection_action(self: &Rc<Self>, app: &Rc<App>, action: i32) {
+    pub(super) fn selection_action(self: &Rc<Self>, app: &Rc<MusicPresenter>, action: i32) {
         let (list, ids) = {
             let l = self.local.borrow();
             let Some(list) = l.selection.list() else {
@@ -248,7 +254,7 @@ impl MusicWin {
     /// waiting); stop at the first failure. `message` sums up a batch of more than one.
     pub(super) fn run_batch(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         requests: VecDeque<MusicRequest>,
         message: String,
         after: After,
@@ -267,7 +273,7 @@ impl MusicWin {
 
     pub(super) fn batch_step(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         mut requests: VecDeque<MusicRequest>,
         message: String,
         after: After,
@@ -304,7 +310,7 @@ impl MusicWin {
     }
 
     /// Save the cached songs among rows `ids` of `list` to the Downloads folder.
-    pub(super) fn download_rows(self: &Rc<Self>, app: &Rc<App>, list: i32, ids: &[i32]) {
+    pub(super) fn download_rows(self: &Rc<Self>, app: &Rc<MusicPresenter>, list: i32, ids: &[i32]) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -339,7 +345,7 @@ impl MusicWin {
         download::enqueue(app, jobs);
     }
 
-    pub(super) fn download_current(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn download_current(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let (Some(bot), Some(music)) = (self.bot(), self.panel(app)) else {
             return;
         };
@@ -376,7 +382,12 @@ impl MusicWin {
 
     /// Covers from the cache and selection marks for fresh rows of `list` (picks whose row is
     /// gone are dropped).
-    pub(super) fn prepare(&self, app: &Rc<App>, list: i32, rows: Vec<MusicRow>) -> Vec<MusicRow> {
+    pub(super) fn prepare(
+        &self,
+        app: &Rc<MusicPresenter>,
+        list: i32,
+        rows: Vec<MusicRow>,
+    ) -> Vec<MusicRow> {
         let mut rows = self.with_thumbs(app, rows);
         let refs: Vec<RowRef> = rows.iter().map(|r| (r.id, r.key.to_string())).collect();
         let count = {
@@ -453,7 +464,11 @@ impl MusicWin {
         self.mark_selection();
     }
 
-    pub(super) fn open_picker(self: &Rc<Self>, app: &Rc<App>, sources: Vec<MusicSource>) {
+    pub(super) fn open_picker(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        sources: Vec<MusicSource>,
+    ) {
         let title = match sources.as_slice() {
             [one] => self.song_title(app, one).unwrap_or_default(),
             many => format!("{} songs", many.len()),
@@ -467,7 +482,7 @@ impl MusicWin {
         }
     }
 
-    pub(super) fn song_title(&self, _app: &App, source: &MusicSource) -> Option<String> {
+    pub(super) fn song_title(&self, _app: &MusicPresenter, source: &MusicSource) -> Option<String> {
         let l = self.local.borrow();
         match source {
             MusicSource::Queue { entry_id } => l.tracks.get(entry_id).map(|t| t.title.clone()),
@@ -495,7 +510,7 @@ impl MusicWin {
         }
     }
 
-    pub(super) fn pick_playlist(self: &Rc<Self>, app: &Rc<App>, id: i32) {
+    pub(super) fn pick_playlist(self: &Rc<Self>, app: &Rc<MusicPresenter>, id: i32) {
         let ms = self.state();
         ms.set_picker_open(false);
         let sources = std::mem::take(&mut self.local.borrow_mut().picker_sources);
@@ -513,7 +528,7 @@ impl MusicWin {
 
     pub(super) fn add_to_playlist(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         playlist_id: i64,
         sources: Vec<MusicSource>,
     ) {
@@ -542,7 +557,7 @@ impl MusicWin {
     }
 
     /// After "New playlist…" from the picker: add the songs to the playlist just made.
-    pub(super) fn finish_add_after_create(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn finish_add_after_create(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let sources = std::mem::take(&mut self.local.borrow_mut().add_after_create);
         if sources.is_empty() {
             return;

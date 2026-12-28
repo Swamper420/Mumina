@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use mumina_client_core::ClipboardAttachment;
 
-use crate::app::App;
+use crate::app::MainPresenter;
 
 #[derive(Default)]
 pub struct ClipboardUi {
@@ -23,11 +23,11 @@ pub struct ClipboardUi {
 /// Start the Wayland clipboard reader on the first event of the main window.
 #[cfg(not(target_os = "android"))]
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-pub fn on_window_event(app: &Rc<App>, window: &slint::Window) {
+pub fn on_window_event(app: &Rc<MainPresenter>, window: &slint::Window) {
     #[cfg(target_os = "linux")]
     {
         use slint::winit_030::WinitWindowAccessor as _;
-        if app.st.borrow().clipboard.started {
+        if app.model.st.borrow().clipboard.started {
             return;
         }
         let (drops_tx, drops_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -40,7 +40,7 @@ pub fn on_window_event(app: &Rc<App>, window: &slint::Window) {
             tracing::debug!("reading clipboard files, images and drops over Wayland");
             receive_drops(app, drops_rx);
         }
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         st.clipboard.started = true;
         st.clipboard.wayland = wayland;
     }
@@ -49,7 +49,7 @@ pub fn on_window_event(app: &Rc<App>, window: &slint::Window) {
 /// Deliver Wayland drops on the UI thread until the clipboard thread stops.
 #[cfg(target_os = "linux")]
 fn receive_drops(
-    app: &Rc<App>,
+    app: &Rc<MainPresenter>,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<crate::clipboard_wayland::Dropped>,
 ) {
     let weak = Rc::downgrade(app);
@@ -58,7 +58,7 @@ fn receive_drops(
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            if !crate::files::drop_on_surface(&app, dropped.surface, &dropped.paths) {
+            if !crate::files::drop_on_surface(&app.model.files, dropped.surface, &dropped.paths) {
                 crate::window::drop_files(&app, dropped.paths);
             }
         }
@@ -70,9 +70,12 @@ fn receive_drops(
 
 /// A blocking clipboard read to run with `spawn_blocking`.
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-pub fn reader(app: &App) -> impl FnOnce() -> Option<ClipboardAttachment> + Send + 'static {
+pub fn reader(
+    app: &MainPresenter,
+) -> impl FnOnce() -> Option<ClipboardAttachment> + Send + 'static {
     #[cfg(target_os = "linux")]
     let wayland = app
+        .model
         .st
         .borrow()
         .clipboard
@@ -89,6 +92,6 @@ pub fn reader(app: &App) -> impl FnOnce() -> Option<ClipboardAttachment> + Send 
 }
 
 /// Stop the clipboard thread (before the window and its connection go away).
-pub fn shutdown(app: &App) {
-    app.st.borrow_mut().clipboard = ClipboardUi::default();
+pub fn shutdown(app: &MainPresenter) {
+    app.model.st.borrow_mut().clipboard = ClipboardUi::default();
 }

@@ -15,7 +15,7 @@ mod shots;
 mod smoke;
 mod trails;
 
-use crate::{app::App, arcade};
+use crate::{app::ArcadeMenu, arcade};
 use mumina_games_client::racing::{CIRCUITS, Draft, Driver, RaceSound, Spectator, View};
 use mumina_games_ui::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow};
 use mumina_protocol::SessionId;
@@ -124,7 +124,7 @@ pub struct Game {
     saved_cars: RefCell<Vec<SavedCar>>,
     row_ids: RefCell<Vec<SessionId>>,
     lobbies: Rc<VecModel<RaceLobbyRoom>>,
-    owner: Weak<App>,
+    owner: Weak<ArcadeMenu>,
     sound: RefCell<RaceSound>,
     sprites: RefCell<Sprites>,
     cars: Rc<VecModel<RaceCar>>,
@@ -149,15 +149,15 @@ fn time(ticks: u32) -> String {
 }
 
 /// Open the race window, or bring it to the front.
-pub fn show_window(app: &Rc<App>) {
-    if let Some(game) = app.arcade.racing.borrow().as_ref() {
+pub fn show_window(app: &Rc<ArcadeMenu>) {
+    if let Some(game) = app.model.racing.borrow().as_ref() {
         arcade::present(&game.window);
         return;
     }
     match open(app) {
         Ok(game) => {
             app.store().set_game_open(true);
-            *app.arcade.racing.borrow_mut() = Some(game);
+            *app.model.racing.borrow_mut() = Some(game);
         }
         Err(e) => app.error(e.to_string()),
     }
@@ -176,7 +176,7 @@ macro_rules! on {
 }
 pub(super) use on;
 
-fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
+fn open(app: &Rc<ArcadeMenu>) -> Result<Rc<Game>, slint::PlatformError> {
     let win = RaceWindow::new()?;
     let game = Rc::new_cyclic(|me| Game {
         me: me.clone(),
@@ -256,7 +256,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         move || {
             if let Some(app) = owner.upgrade() {
                 app.store().set_game_open(false);
-                app.arcade.racing.borrow_mut().take();
+                app.model.racing.borrow_mut().take();
             }
         },
         |_| {},
@@ -273,7 +273,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
 }
 
 fn connect_driver(
-    app: &Rc<App>,
+    app: &Rc<ArcadeMenu>,
     game: &Rc<Game>,
     driver_fut: impl std::future::Future<Output = Result<Driver, mumina_client_core::ClientError>>
     + Send
@@ -302,7 +302,7 @@ fn connect_driver(
     });
 }
 
-fn refresh_lobbies(app: &Rc<App>, game: &Rc<Game>) {
+fn refresh_lobbies(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     if app.session_id().is_none() {
         game.lobbies.clear();
         return;
@@ -352,7 +352,7 @@ fn refresh_lobbies(app: &Rc<App>, game: &Rc<Game>) {
     );
 }
 
-fn wire(app: &Rc<App>, game: &Rc<Game>) {
+fn wire(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     on!(game, on_tick, |g| g.tick());
     on!(game, on_drive, |g, bit, down| g.drive(bit, down));
     on!(game, on_spectate, |g, by| g.spectate(by));

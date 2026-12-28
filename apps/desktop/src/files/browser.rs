@@ -1,6 +1,6 @@
 //! Selection and navigation use media IDs, independent of sort order or recycled Slint rows.
 use super::{FilesUi, SharedFileView, preferences, view::Filters};
-use crate::{FileRow, FileTile, app::App, chat::format_bytes};
+use crate::{FileRow, FileTile, app::FilesPresenter, chat::format_bytes};
 use slint::{Model, SharedString};
 use std::{collections::HashSet, rc::Rc};
 
@@ -159,7 +159,13 @@ impl FilesUi {
             fs.set_menu(false);
         }
     }
-    pub(super) fn choose(self: &Rc<Self>, app: &Rc<App>, id: &str, ctrl: bool, shift: bool) {
+    pub(super) fn choose(
+        self: &Rc<Self>,
+        app: &Rc<FilesPresenter>,
+        id: &str,
+        ctrl: bool,
+        shift: bool,
+    ) {
         let mut l = self.local.borrow_mut();
         let super::Local {
             selected,
@@ -191,7 +197,7 @@ impl FilesUi {
         drop(l);
         self.render();
     }
-    pub(super) fn navigate(self: &Rc<Self>, app: &Rc<App>, delta: i32, shift: bool) {
+    pub(super) fn navigate(self: &Rc<Self>, app: &Rc<FilesPresenter>, delta: i32, shift: bool) {
         let l = self.local.borrow();
         let fs = self.state();
         let cur = fs.get_cursor();

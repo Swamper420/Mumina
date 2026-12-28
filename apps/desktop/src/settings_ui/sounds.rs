@@ -10,7 +10,7 @@ use mumina_client_core::{
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{settings_error, strings};
-use crate::app::App;
+use crate::app::SettingsPresenter;
 use crate::view::meter_level;
 use crate::{MakePhase, SoundDialog, SoundGroupRow, SoundRow, SoundsState};
 
@@ -35,7 +35,7 @@ pub(super) struct SoundsUi {
     pub(super) exported: Option<PathBuf>,
 }
 
-pub(super) fn state(app: &App) -> SoundsState<'_> {
+pub(super) fn state(app: &SettingsPresenter) -> SoundsState<'_> {
     app.ui.global::<SoundsState>()
 }
 
@@ -52,7 +52,7 @@ macro_rules! on {
 }
 pub(super) use on;
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<SettingsPresenter>) {
     on!(app, on_play, |app, cue| with_cue(cue, |c| app
         .ctrl
         .preview_sound(c)));
@@ -82,7 +82,7 @@ pub(super) fn install(app: &Rc<App>) {
     on!(app, on_record, |app| record(&app));
     on!(app, on_stop, |app| finish(&app));
     on!(app, on_play_clip, |app| {
-        if let Some(clip) = &app.st.borrow().settings.sounds.clip {
+        if let Some(clip) = &app.model.borrow().sounds.clip {
             app.ctrl.preview_clip(clip);
         }
     });
@@ -105,8 +105,10 @@ fn with_cue(id: i32, f: impl FnOnce(SoundCue)) {
 }
 
 /// Change something about the sounds, then show how they are now.
-pub(super) fn run<F>(app: &Rc<App>, work: impl FnOnce(std::sync::Arc<ClientController>) -> F)
-where
+pub(super) fn run<F>(
+    app: &Rc<SettingsPresenter>,
+    work: impl FnOnce(std::sync::Arc<ClientController>) -> F,
+) where
     F: Future<Output = Result<(), ClientError>> + Send + 'static,
 {
     state(app).set_busy(true);
@@ -120,14 +122,14 @@ where
 }
 
 /// Fetch the sounds and packs and show them.
-pub(super) fn load(app: &Rc<App>) {
+pub(super) fn load(app: &Rc<SettingsPresenter>) {
     let ctrl = app.ctrl();
     app.spawn(async move { ctrl.sounds().await }, |app, view| {
         show(app, view);
     });
 }
 
-fn show(app: &Rc<App>, view: SoundsView) {
+fn show(app: &Rc<SettingsPresenter>, view: SoundsView) {
     let st = state(app);
     let mut names = vec!["No sound pack".to_string()];
     names.extend(view.packs.iter().map(|p| {
@@ -146,7 +148,7 @@ fn show(app: &Rc<App>, view: SoundsView) {
         .map_or(0, |i| i + 1);
     st.set_packs(strings(names));
     st.set_pack_index(i32::try_from(active).unwrap_or(0));
-    app.st.borrow_mut().settings.sounds.packs = view.packs.into_iter().map(|p| p.id).collect();
+    app.model.borrow_mut().sounds.packs = view.packs.into_iter().map(|p| p.id).collect();
     let custom = |s: &&SoundView| s.origin != SoundOrigin::Bundled;
     st.set_custom_count(count(view.sounds.iter().filter(custom).count()));
     let groups = st.get_groups();
@@ -221,10 +223,10 @@ fn update_groups(groups: &ModelRc<SoundGroupRow>, sounds: &[SoundView]) {
 }
 
 /// Open a dialog with nothing left from the last one. Returns its number.
-pub(super) fn open_dialog(app: &App, dialog: SoundDialog) -> u32 {
+pub(super) fn open_dialog(app: &SettingsPresenter, dialog: SoundDialog) -> u32 {
     let number = {
-        let mut st = app.st.borrow_mut();
-        let ui = &mut st.settings.sounds;
+        let mut st = app.model.borrow_mut();
+        let ui = &mut st.sounds;
         ui.meter.stop();
         ui.recording = None;
         ui.clip = None;
@@ -238,26 +240,26 @@ pub(super) fn open_dialog(app: &App, dialog: SoundDialog) -> u32 {
     number
 }
 
-pub(super) fn is_open(app: &App, number: u32) -> bool {
-    app.st.borrow().settings.sounds.dialog == number
+pub(super) fn is_open(app: &SettingsPresenter, number: u32) -> bool {
+    app.model.borrow().sounds.dialog == number
 }
 
 /// Close the open dialog, dropping a take that isn't kept.
-pub(super) fn close(app: &App) {
+pub(super) fn close(app: &SettingsPresenter) {
     if state(app).get_dialog() != SoundDialog::None {
         open_dialog(app, SoundDialog::None);
     }
 }
 
-pub(super) fn dialog_error(app: &App, e: &str) {
-    app.ctrl.play_cue_now(SoundCue::Fail);
+pub(super) fn dialog_error(app: &SettingsPresenter, e: &str) {
+    app.sound(SoundCue::Fail);
     state(app).set_dialog_error(e.into());
 }
 
 /// Open the dialog that makes a sound for `cue`.
-fn make(app: &Rc<App>, cue: SoundCue, from_file: bool) -> u32 {
+fn make(app: &Rc<SettingsPresenter>, cue: SoundCue, from_file: bool) -> u32 {
     let number = open_dialog(app, SoundDialog::Make);
-    app.st.borrow_mut().settings.sounds.cue = Some(cue);
+    app.model.borrow_mut().sounds.cue = Some(cue);
     let st = state(app);
     st.set_from_file(from_file);
     st.set_cue_name(cue.label().into());
@@ -273,7 +275,7 @@ fn make(app: &Rc<App>, cue: SoundCue, from_file: bool) -> u32 {
     number
 }
 
-fn record(app: &Rc<App>) {
+fn record(app: &Rc<SettingsPresenter>) {
     let recording = match app.ctrl.record_sound() {
         Ok(r) => r,
         Err(e) => return dialog_error(app, &e.to_string()),
@@ -285,8 +287,8 @@ fn record(app: &Rc<App>) {
     st.set_left(SOUND_MAX.as_secs_f32());
     st.set_phase(MakePhase::Recording);
     let weak = Rc::downgrade(app);
-    let mut state = app.st.borrow_mut();
-    let ui = &mut state.settings.sounds;
+    let mut state = app.model.borrow_mut();
+    let ui = &mut state.sounds;
     ui.clip = None;
     ui.recording = Some(recording);
     ui.meter
@@ -298,16 +300,16 @@ fn record(app: &Rc<App>) {
 }
 
 /// Show how the recording goes, and stop it when time is up.
-fn tick(app: &Rc<App>) {
+fn tick(app: &Rc<SettingsPresenter>) {
     let (level, elapsed, error) = {
-        let st = app.st.borrow();
-        let Some(r) = &st.settings.sounds.recording else {
+        let st = app.model.borrow();
+        let Some(r) = &st.sounds.recording else {
             return;
         };
         (r.level_db(), r.elapsed(), r.error())
     };
     if let Some(e) = error {
-        let ui = &mut app.st.borrow_mut().settings.sounds;
+        let ui = &mut app.model.borrow_mut().sounds;
         ui.meter.stop();
         ui.recording = None;
         state(app).set_phase(MakePhase::Ready);
@@ -323,10 +325,10 @@ fn tick(app: &Rc<App>) {
     }
 }
 
-fn finish(app: &Rc<App>) {
+fn finish(app: &Rc<SettingsPresenter>) {
     let (recording, number) = {
-        let mut st = app.st.borrow_mut();
-        let ui = &mut st.settings.sounds;
+        let mut st = app.model.borrow_mut();
+        let ui = &mut st.sounds;
         ui.meter.stop();
         (ui.recording.take(), ui.dialog)
     };
@@ -342,7 +344,7 @@ fn finish(app: &Rc<App>) {
     );
 }
 
-fn import_file(app: &Rc<App>, cue: SoundCue) {
+fn import_file(app: &Rc<SettingsPresenter>, cue: SoundCue) {
     app.spawn(
         crate::dialogs::pick_file("Choose an audio file"),
         move |app, picked| {
@@ -358,7 +360,7 @@ fn import_file(app: &Rc<App>, cue: SoundCue) {
 }
 
 /// Let the user hear the new sound before keeping it.
-fn review(app: &Rc<App>, number: u32, res: Result<SoundClip, ClientError>) {
+fn review(app: &Rc<SettingsPresenter>, number: u32, res: Result<SoundClip, ClientError>) {
     if !is_open(app, number) {
         return;
     }
@@ -369,7 +371,7 @@ fn review(app: &Rc<App>, number: u32, res: Result<SoundClip, ClientError>) {
             st.set_clip_text(clip_text(&clip).into());
             st.set_phase(MakePhase::Review);
             app.ctrl.preview_clip(&clip);
-            app.st.borrow_mut().settings.sounds.clip = Some(clip);
+            app.model.borrow_mut().sounds.clip = Some(clip);
         }
         Err(e) => {
             st.set_phase(MakePhase::Ready);
@@ -387,10 +389,10 @@ fn clip_text(clip: &SoundClip) -> String {
     format!("{:.1} seconds.{cut}", clip.seconds())
 }
 
-fn keep(app: &Rc<App>) {
+fn keep(app: &Rc<SettingsPresenter>) {
     let (cue, clip) = {
-        let mut st = app.st.borrow_mut();
-        let ui = &mut st.settings.sounds;
+        let mut st = app.model.borrow_mut();
+        let ui = &mut st.sounds;
         (ui.cue, ui.clip.take())
     };
     close(app);

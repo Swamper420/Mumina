@@ -15,7 +15,7 @@ use mumina_chicken::{
 use mumina_games_ui::{CoopFoeCard, CoopPlayerRow, CoopTrainerRow};
 
 use super::{art::Art, state, text};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 use crate::ui_util::sync_model_prop;
 
 /// A second click on Fight within this time is a double click, not another battle.
@@ -180,7 +180,7 @@ fn league_rows(art: &mut Art, me: &Chicken) -> Vec<CoopTrainerRow> {
 }
 
 /// My records and the solo foes.
-pub fn show(app: &Rc<App>, l: &mut super::Local, me: &Chicken) {
+pub fn show(app: &Rc<ArcadeMenu>, l: &mut super::Local, me: &Chicken) {
     let st = state(app);
     st.set_solo_ready(me.career.is_some());
     let Some(career) = me.career else {
@@ -212,7 +212,7 @@ pub fn show(app: &Rc<App>, l: &mut super::Local, me: &Chicken) {
 }
 
 /// The parts that also change with time: the egg's countdown and the day's first win.
-pub fn on_time(app: &Rc<App>, l: &super::Local, online: u64) {
+pub fn on_time(app: &Rc<ArcadeMenu>, l: &super::Local, online: u64) {
     let Some(me) = &l.view.me else {
         return;
     };
@@ -271,7 +271,7 @@ fn player_row(
 }
 
 /// The other players and whether I can challenge them.
-pub fn show_players(app: &Rc<App>, l: &mut super::Local, me_session: Option<u16>) {
+pub fn show_players(app: &Rc<ArcadeMenu>, l: &mut super::Local, me_session: Option<u16>) {
     let st = state(app);
     let view = Arc::clone(&l.view);
     let me = view.me.as_ref();
@@ -310,9 +310,9 @@ fn fight_request(
 }
 
 /// Start a solo battle.
-pub fn fight(app: &Rc<App>, encounter: Encounter) {
+pub fn fight(app: &Rc<ArcadeMenu>, encounter: Encounter) {
     let request = {
-        let mut l = app.arcade.coop.local.borrow_mut();
+        let mut l = app.model.coop.local.borrow_mut();
         let asked = l.arena.asked.replace(Instant::now());
         if asked.is_some_and(|at| at.elapsed() < DOUBLE_CLICK) {
             return;

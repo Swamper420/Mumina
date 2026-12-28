@@ -16,7 +16,28 @@ use mumina_protocol::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::media_player::{MediaPlayerCommand, MediaPlayerStatus};
+/// Live playback state polled by the UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaPlayerStatus {
+    pub player_id: u32,
+    pub position_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub playing: bool,
+    pub ended: bool,
+    pub volume: f32,
+    pub error: Option<String>,
+    pub audio_error: Option<String>,
+}
+
+/// Transport controls.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MediaPlayerCommand {
+    Play,
+    Pause,
+    Seek { position_ms: u64 },
+    SetVolume { volume: f32 },
+}
 
 /// Drift (local player vs party clock) tolerated before the player is re-seeked.
 pub const WATCH_PARTY_DRIFT_TOLERANCE_MS: u64 = 400;

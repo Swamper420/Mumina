@@ -12,7 +12,7 @@ use mumina_client_core::{
 use tokio::sync::watch;
 
 use super::{rows, window};
-use crate::app::App;
+use crate::app::MusicPresenter;
 
 /// One song to save.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,9 +72,9 @@ impl Downloads {
 }
 
 /// Queue songs to save (songs already queued or downloading are skipped).
-pub fn enqueue(app: &Rc<App>, jobs: Vec<Job>) {
+pub fn enqueue(app: &Rc<MusicPresenter>, jobs: Vec<Job>) {
     let idle = {
-        let mut d = app.music.downloads.borrow_mut();
+        let mut d = app.model.downloads.borrow_mut();
         let idle = d.active.is_none();
         if idle && d.queue.is_empty() {
             d.total = 0;
@@ -96,8 +96,8 @@ pub fn enqueue(app: &Rc<App>, jobs: Vec<Job>) {
 }
 
 /// Stop the running download and forget the queued ones.
-pub fn cancel(app: &Rc<App>) {
-    let mut d = app.music.downloads.borrow_mut();
+pub fn cancel(app: &Rc<MusicPresenter>) {
+    let mut d = app.model.downloads.borrow_mut();
     d.queue.clear();
     if let Some((_, control)) = &d.active {
         control.cancel();
@@ -105,20 +105,20 @@ pub fn cancel(app: &Rc<App>) {
 }
 
 /// Push the download state to the Music window (when open).
-pub fn show(app: &Rc<App>) {
-    let view = app.music.downloads.borrow().view();
+pub fn show(app: &Rc<MusicPresenter>) {
+    let view = app.model.downloads.borrow().view();
     window::show_download(app, view);
 }
 
-fn next(app: &Rc<App>) {
-    let job = app.music.downloads.borrow_mut().queue.pop_front();
+fn next(app: &Rc<MusicPresenter>) {
+    let job = app.model.downloads.borrow_mut().queue.pop_front();
     let Some(job) = job else {
         finish(app);
         return;
     };
     let control = TransferControl::new();
     {
-        let mut d = app.music.downloads.borrow_mut();
+        let mut d = app.model.downloads.borrow_mut();
         d.active = Some((job.clone(), Arc::clone(&control)));
         d.progress = None;
     }
@@ -132,7 +132,7 @@ fn next(app: &Rc<App>) {
             let Some(app) = weak.upgrade() else {
                 break;
             };
-            app.music.downloads.borrow_mut().progress = progress;
+            app.model.downloads.borrow_mut().progress = progress;
             show(&app);
         }
     });
@@ -153,7 +153,7 @@ fn next(app: &Rc<App>) {
         },
         move |app, res| {
             let cancelled = {
-                let mut d = app.music.downloads.borrow_mut();
+                let mut d = app.model.downloads.borrow_mut();
                 let title = d.active.take().map(|(j, _)| j.title).unwrap_or_default();
                 d.progress = None;
                 match res {
@@ -191,9 +191,9 @@ fn next(app: &Rc<App>) {
     );
 }
 
-fn finish(app: &Rc<App>) {
+fn finish(app: &Rc<MusicPresenter>) {
     let message = {
-        let d = app.music.downloads.borrow();
+        let d = app.model.downloads.borrow();
         match (d.saved, &d.last_saved) {
             (0, _) | (_, None) => None,
             (1, Some((name, dir))) => Some(format!("Saved \"{name}\" to {dir}")),

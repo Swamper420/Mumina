@@ -9,16 +9,16 @@ use mumina_client_core::{ChatMessageView, MediaCompatibility, check_media_compat
 use slint::Model;
 
 use super::{ChatState, GROUP_MS, Thumb};
-use crate::app::App;
+use crate::app::ChatPresenter;
 use crate::{ChatRow, ExtraAttachment};
 
 /// Re-render the selected channel's rows, updating only the rows that changed.
-pub fn render(app: &Rc<App>) {
+pub fn render(app: &Rc<ChatPresenter>) {
     let store = app.store();
     super::delivery::sync(app);
     let filter = store.get_search_filter() && !store.get_search_query().trim().is_empty();
     let rows = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         let empty = Vec::new();
         let active = chat.selected.and_then(|ch| chat.logs.get(&ch));
@@ -66,7 +66,7 @@ pub fn render(app: &Rc<App>) {
         drop(st);
         for (att, _) in wanted_thumbs {
             if let Some(att) = att {
-                crate::attach::load_thumb(app, att);
+                app.load_thumb(att);
             }
         }
         rows
@@ -74,8 +74,8 @@ pub fn render(app: &Rc<App>) {
     apply_rows(app, rows);
 }
 
-fn apply_rows(app: &App, rows: Vec<ChatRow>) {
-    let model = &app.chat_rows;
+fn apply_rows(app: &ChatPresenter, rows: Vec<ChatRow>) {
+    let model = &app.model.rows;
     let old = model.row_count();
     let common = old.min(rows.len());
     let prefix_same = (0..common).all(|i| model.row_data(i).is_some_and(|r| r.id == rows[i].id));

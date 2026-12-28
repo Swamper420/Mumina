@@ -6,7 +6,9 @@ use std::env;
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(mumina_loopback)");
     println!("cargo:rerun-if-changed=csrc/mumina_loopback.cpp");
-    if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+    if env::var_os("CARGO_FEATURE_DEVICES").is_none()
+        || !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows")
+    {
         return;
     }
     let mut build = cc::Build::new();

@@ -3,7 +3,7 @@
 use super::*;
 
 impl MusicWin {
-    pub(super) fn load_tab_if_needed(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn load_tab_if_needed(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let loaded = self.local.borrow().loaded;
         let needed = match self.state().get_tab() {
             TAB_HISTORY => !loaded[0],
@@ -16,7 +16,7 @@ impl MusicWin {
         }
     }
 
-    pub(super) fn load_tab(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn load_tab(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         match self.state().get_tab() {
             TAB_HISTORY => self.load_history(app, false),
             TAB_LIBRARY => self.load_library(app, false),
@@ -35,7 +35,7 @@ impl MusicWin {
         self.local.borrow().generation[list]
     }
 
-    pub(super) fn load_history(self: &Rc<Self>, app: &Rc<App>, more: bool) {
+    pub(super) fn load_history(self: &Rc<Self>, app: &Rc<MusicPresenter>, more: bool) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -90,7 +90,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn load_library(self: &Rc<Self>, app: &Rc<App>, more: bool) {
+    pub(super) fn load_library(self: &Rc<Self>, app: &Rc<MusicPresenter>, more: bool) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -165,7 +165,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn load_playlists(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn load_playlists(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -213,7 +213,7 @@ impl MusicWin {
         });
     }
 
-    pub(super) fn select_playlist(self: &Rc<Self>, app: &Rc<App>, id: i64) {
+    pub(super) fn select_playlist(self: &Rc<Self>, app: &Rc<MusicPresenter>, id: i64) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -267,7 +267,7 @@ impl MusicWin {
         sync(&self.filtered_playlists, rows::playlist_rows(&matched));
     }
 
-    pub(super) fn apply_playlist_items_filter(&self, app: &Rc<App>) {
+    pub(super) fn apply_playlist_items_filter(&self, app: &Rc<MusicPresenter>) {
         let query = self.state().get_playlist_item_query().trim().to_lowercase();
         let l = self.local.borrow();
         let total = i32::try_from(l.items.len()).unwrap_or(i32::MAX);

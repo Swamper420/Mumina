@@ -21,8 +21,8 @@ use mumina_bot::{
     AttachmentMetaDto, BOT_SAMPLE_RATE_HZ, Bot, BotConfig, BotError, BotEvent, ChannelId,
     ChatMessageDto, SessionId, WatchPartyAction, invite_or_env,
 };
-use mumina_client_core::guess_mime_from_filename;
 use mumina_protocol::is_watch_party_mime;
+use mumina_session::guess_mime_from_filename;
 use tracing::{error, info, warn};
 
 /// Longest utterance the echo mode repeats.
@@ -92,7 +92,7 @@ async fn main() -> ExitCode {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
     {
-        mumina_client_core::set_ffmpeg_search_dirs(vec![exe_dir.join("ffmpeg"), exe_dir]);
+        mumina_video::set_ffmpeg_search_dirs(vec![exe_dir.join("ffmpeg"), exe_dir]);
     }
 
     let mut backoff = Duration::from_secs(1);

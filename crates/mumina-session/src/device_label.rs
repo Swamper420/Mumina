@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 /// The label for this device. The system is asked once per run.
-pub(crate) fn default_device_label() -> String {
+pub fn default_device_label() -> String {
     static LABEL: OnceLock<String> = OnceLock::new();
     LABEL.get_or_init(detect).clone()
 }

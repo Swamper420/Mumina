@@ -12,7 +12,7 @@ use mumina_protocol::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::AccountInvitesPresenter;
 use crate::ui_util::string_model;
 use crate::{AccountState, SettingsState};
 
@@ -43,11 +43,11 @@ pub struct AccountUi {
     asked: Option<Action>,
 }
 
-fn state(app: &App) -> AccountState<'_> {
+fn state(app: &AccountInvitesPresenter) -> AccountState<'_> {
     app.ui.global::<AccountState>()
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<AccountInvitesPresenter>) {
     let st = state(app);
     st.set_invite_roles(string_model(text::ROLES.map(|(name, _)| name)));
     st.set_invite_use_names(string_model(text::USES.map(|(name, _)| name)));
@@ -65,22 +65,22 @@ pub fn install(app: &Rc<App>) {
     st.on_dismiss_invite(move || forget_invite_link(&a));
     let a = Rc::clone(app);
     st.on_ask_revoke_device(move |id| {
-        let action =
-            a.st.borrow()
-                .account
-                .devices
-                .iter()
-                .find(|d| text::row_id(&d.pubkey) == id.as_str())
-                .map(|d| Action::RevokeDevice {
-                    device: d.pubkey,
-                    label: text::device_name(d),
-                });
+        let action = a
+            .model
+            .borrow()
+            .devices
+            .iter()
+            .find(|d| text::row_id(&d.pubkey) == id.as_str())
+            .map(|d| Action::RevokeDevice {
+                device: d.pubkey,
+                label: text::device_name(d),
+            });
         ask(&a, action);
     });
     let a = Rc::clone(app);
     st.on_ask_revoke_invite(move |id| {
         let action = {
-            let ui = &a.st.borrow().account;
+            let ui = &a.model.borrow();
             ui.invites
                 .iter()
                 .find(|i| i.invite_id == id.as_str())
@@ -119,7 +119,7 @@ pub fn install(app: &Rc<App>) {
     });
     let a = Rc::clone(app);
     st.on_confirm(move || {
-        let action = a.st.borrow_mut().account.asked.take();
+        let action = a.model.borrow_mut().asked.take();
         let st = state(&a);
         st.set_confirm_open(false);
         st.set_error(SharedString::new());
@@ -131,15 +131,15 @@ pub fn install(app: &Rc<App>) {
     st.on_cancel_confirm(move || cancel_question(&a));
 }
 
-fn find_account(app: &App, id: &str) -> Option<(AccountId, String)> {
-    let ui = &app.st.borrow().account;
+fn find_account(app: &AccountInvitesPresenter, id: &str) -> Option<(AccountId, String)> {
+    let ui = &app.model.borrow();
     ui.accounts
         .iter()
         .find(|a| text::row_id(&a.account_id) == id)
         .map(|a| (a.account_id, a.username.clone()))
 }
 
-fn ask(app: &App, action: Option<Action>) {
+fn ask(app: &AccountInvitesPresenter, action: Option<Action>) {
     // Gone from the list since it was drawn.
     let Some(action) = action else { return };
     let question = action.question();
@@ -148,16 +148,16 @@ fn ask(app: &App, action: Option<Action>) {
     st.set_confirm_body(question.body.into());
     st.set_confirm_text(question.confirm.into());
     st.set_confirm_danger(question.danger);
-    app.st.borrow_mut().account.asked = Some(action);
+    app.model.borrow_mut().asked = Some(action);
     st.set_confirm_open(true);
 }
 
-fn cancel_question(app: &App) {
-    app.st.borrow_mut().account.asked = None;
+fn cancel_question(app: &AccountInvitesPresenter) {
+    app.model.borrow_mut().asked = None;
     state(app).set_confirm_open(false);
 }
 
-fn request(app: &Rc<App>, request: AccountRequest) {
+fn request(app: &Rc<AccountInvitesPresenter>, request: AccountRequest) {
     let ctrl = app.ctrl();
     app.spawn(
         async move { ctrl.account_request(request).await },
@@ -169,22 +169,22 @@ fn request(app: &Rc<App>, request: AccountRequest) {
     );
 }
 
-fn failed(app: &App, message: String) {
+fn failed(app: &AccountInvitesPresenter, message: String) {
     let st = state(app);
     st.set_pairing_busy(false);
     st.set_invite_busy(false);
     st.set_devices_loading(false);
     st.set_invites_loading(false);
     st.set_accounts_loading(false);
-    if app.st.borrow().account.open {
-        app.ctrl.play_cue_now(mumina_client_core::SoundCue::Fail);
+    if app.model.borrow().open {
+        app.sound(mumina_client_core::SoundCue::Fail);
         st.set_error(message.into());
     } else {
         app.error(message);
     }
 }
 
-fn save_display_name(app: &Rc<App>) {
+fn save_display_name(app: &Rc<AccountInvitesPresenter>) {
     let st = state(app);
     let name = text::clip(&st.get_display_name_draft(), MAX_DISPLAY_NAME_CHARS);
     st.set_display_name_draft(name.clone().into());
@@ -205,12 +205,12 @@ fn invite_form(st: &AccountState<'_>) -> Result<AccountRequest, &'static str> {
     text::new_invite(role, st.get_invite_uses(), st.get_invite_expiry())
 }
 
-fn check_invite(app: &App) {
+fn check_invite(app: &AccountInvitesPresenter) {
     let st = state(app);
     st.set_invite_problem(invite_form(&st).err().unwrap_or_default().into());
 }
 
-fn create_invite(app: &Rc<App>) {
+fn create_invite(app: &Rc<AccountInvitesPresenter>) {
     let st = state(app);
     if st.get_invite_busy() {
         return;
@@ -225,15 +225,15 @@ fn create_invite(app: &Rc<App>) {
     }
 }
 
-fn show_invite_link(app: &App, invite: &InviteInfo, token: String) {
+fn show_invite_link(app: &AccountInvitesPresenter, invite: &InviteInfo, token: String) {
     let (title, web) = {
-        let ui = app.st.borrow();
-        let url = ui
-            .snap
+        let ui = app.model.borrow();
+        let url = app
+            .current()
             .as_ref()
             .and_then(|s| s.capabilities.web_url.clone());
         (
-            text::invite_title(invite, &ui.account.accounts),
+            text::invite_title(invite, &ui.accounts),
             url.map(|url| text::web_link(&url, "invite", &token)),
         )
     };
@@ -245,15 +245,15 @@ fn show_invite_link(app: &App, invite: &InviteInfo, token: String) {
     st.set_new_invite_link(link.unwrap_or_default().into());
 }
 
-fn forget_invite_link(app: &App) {
+fn forget_invite_link(app: &AccountInvitesPresenter) {
     let st = state(app);
     st.set_new_invite_link(SharedString::new());
     st.set_new_invite_web_link(SharedString::new());
 }
 
 /// Settings opened.
-pub fn opened(app: &Rc<App>) {
-    app.st.borrow_mut().account.open = true;
+pub fn opened(app: &Rc<AccountInvitesPresenter>) {
+    app.model.borrow_mut().open = true;
     let st = state(app);
     st.set_error(SharedString::new());
     st.set_display_name_draft(st.get_display_name());
@@ -262,15 +262,15 @@ pub fn opened(app: &Rc<App>) {
 }
 
 /// Settings closed: a new invite link goes away for good, a pairing code stays valid.
-pub fn closed(app: &Rc<App>) {
-    app.st.borrow_mut().account.open = false;
+pub fn closed(app: &Rc<AccountInvitesPresenter>) {
+    app.model.borrow_mut().open = false;
     pairing::pause(app);
     forget_invite_link(app);
     cancel_question(app);
 }
 
-fn load(app: &Rc<App>) {
-    let access = app.st.borrow().account.access.clone();
+fn load(app: &Rc<AccountInvitesPresenter>) {
+    let access = app.model.borrow().access.clone();
     let Some(access) = access else { return };
     let st = state(app);
     st.set_devices_loading(true);
@@ -291,7 +291,7 @@ fn signed_in(snap: &ClientSnapshot) -> Option<&AccountSnapshot> {
         .filter(|_| crate::view::is_connected(snap))
 }
 
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
     let st = state(app);
     let account = signed_in(snap);
     let access = account.map(|a| Access {
@@ -300,15 +300,15 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         invite: a.role == Role::Admin
             || (a.role == Role::Member && snap.capabilities.member_invites),
     });
-    if app.st.borrow().account.access == access && account.is_none() {
+    if app.model.borrow().access == access && account.is_none() {
         return;
     }
     let new_owner = access
         .as_ref()
-        .is_some_and(|a| app.st.borrow().account.owner != Some(a.account_id));
+        .is_some_and(|a| app.model.borrow().owner != Some(a.account_id));
     if new_owner {
         forget_everything(app);
-        app.st.borrow_mut().account.owner = access.as_ref().map(|a| a.account_id);
+        app.model.borrow_mut().owner = access.as_ref().map(|a| a.account_id);
     }
     if let Some(a) = account {
         // A name being typed stays; an untouched field follows the server.
@@ -335,21 +335,21 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
     if !can_invite && ss.get_tab() == "members" {
         ss.set_tab("account".into());
     }
-    let changed = app.st.borrow().account.access != access;
+    let changed = app.model.borrow().access != access;
     if changed {
-        app.st.borrow_mut().account.access = access;
+        app.model.borrow_mut().access = access;
         cancel_question(app);
         check_invite(app);
-        if app.st.borrow().account.open {
+        if app.model.borrow().open {
             load(app);
         }
     }
 }
 
 /// Another account: nothing on screen may be the last one's.
-fn forget_everything(app: &App) {
+fn forget_everything(app: &AccountInvitesPresenter) {
     {
-        let ui = &mut app.st.borrow_mut().account;
+        let ui = &mut app.model.borrow_mut();
         ui.devices.clear();
         ui.invites.clear();
         ui.accounts.clear();
@@ -365,15 +365,14 @@ fn forget_everything(app: &App) {
     st.set_accounts(ModelRc::default());
 }
 
-pub fn on_event(app: &Rc<App>, event: AccountEvent) {
+pub fn on_event(app: &Rc<AccountInvitesPresenter>, event: AccountEvent) {
     let st = state(app);
     match event {
         AccountEvent::Devices(devices) => {
             st.set_devices_loading(false);
             let rows: Vec<_> = devices.iter().map(text::device_row).collect();
             st.set_devices(ModelRc::new(VecModel::from(rows)));
-            let before =
-                std::mem::replace(&mut app.st.borrow_mut().account.devices, devices.clone());
+            let before = std::mem::replace(&mut app.model.borrow_mut().devices, devices.clone());
             pairing::devices_changed(app, &before, &devices);
         }
         AccountEvent::PairingCreated {
@@ -382,14 +381,14 @@ pub fn on_event(app: &Rc<App>, event: AccountEvent) {
         } => pairing::show(app, code, expires_in_secs),
         AccountEvent::Invites(invites) => {
             st.set_invites_loading(false);
-            app.st.borrow_mut().account.invites = invites;
+            app.model.borrow_mut().invites = invites;
             show_invites(app);
         }
         AccountEvent::InviteCreated { invite, token } => show_invite_link(app, &invite, token),
         AccountEvent::Accounts(mut accounts) => {
             st.set_accounts_loading(false);
             text::sort_accounts(&mut accounts);
-            app.st.borrow_mut().account.accounts = accounts;
+            app.model.borrow_mut().accounts = accounts;
             show_accounts(app);
             // Invites name the people behind them.
             show_invites(app);
@@ -398,12 +397,12 @@ pub fn on_event(app: &Rc<App>, event: AccountEvent) {
     }
 }
 
-fn show_invites(app: &App) {
+fn show_invites(app: &AccountInvitesPresenter) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     let rows: Vec<_> = {
-        let ui = &app.st.borrow().account;
+        let ui = &app.model.borrow();
         ui.invites
             .iter()
             .filter(|i| text::is_open(i, now))
@@ -413,9 +412,9 @@ fn show_invites(app: &App) {
     state(app).set_invites(ModelRc::new(VecModel::from(rows)));
 }
 
-fn show_accounts(app: &App) {
+fn show_accounts(app: &AccountInvitesPresenter) {
     let rows: Vec<_> = {
-        let ui = &app.st.borrow().account;
+        let ui = &app.model.borrow();
         let own = ui.access.as_ref().map(|a| &a.account_id);
         ui.accounts
             .iter()

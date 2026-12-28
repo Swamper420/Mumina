@@ -7,21 +7,22 @@
 //! `build.rs` generates from the `.slint` declarations.
 
 use std::cell::{Cell, OnceCell};
+#[cfg(not(target_os = "android"))]
 use std::rc::Rc;
 
 use slint::ComponentHandle;
 
 use crate::AppWindow;
-use crate::app::App;
 #[cfg(not(target_os = "android"))]
-use crate::{FilesState, MusicState, SettingsState};
+use crate::SettingsState;
+#[cfg(not(target_os = "android"))]
+use crate::app::MainPresenter;
+use crate::app::UiContext;
+use crate::{FilesState, MusicState};
 
 include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 
-/// `Store.page` values.
-pub const NONE: i32 = 0;
-pub const MUSIC: i32 = 1;
-pub const FILES: i32 = 2;
+use crate::PageId;
 
 /// Where a view is shown: a page of the main window, or its own window `W` once detached.
 pub struct Host<W> {
@@ -92,9 +93,9 @@ impl<W: ComponentHandle + 'static> Host<W> {
 }
 
 /// Show `page` over the main window (the page shown before is left).
-pub fn show(app: &Rc<App>, page: i32) {
+pub fn show(app: &UiContext, page: PageId) {
     let current = app.store().get_page();
-    if current != NONE && current != page {
+    if current != PageId::None && current != page {
         leave(app, current);
     }
     app.store().set_page(page);
@@ -111,37 +112,37 @@ pub fn show(app: &Rc<App>, page: i32) {
 }
 
 /// Take `page` off the main window if it is shown, and give the chat its keyboard focus back.
-pub fn hide(app: &App, page: i32) {
+pub fn hide(app: &UiContext, page: PageId) {
     if app.store().get_page() == page {
-        app.store().set_page(NONE);
+        app.store().set_page(PageId::None);
         app.ui.invoke_focus_composer();
     }
 }
 
 /// Leave `page` as its Back button does.
-fn leave(app: &Rc<App>, page: i32) {
+fn leave(app: &UiContext, page: PageId) {
     match page {
-        MUSIC => crate::music::back(app),
-        FILES => crate::files::back(app),
-        _ => {}
+        PageId::Music => app.ui.global::<MusicState>().invoke_back(),
+        PageId::Files => app.ui.global::<FilesState>().invoke_back(),
+        PageId::None => {}
     }
 }
 
 /// The mouse back button on the main window: close the page's top-most dialog, else leave it.
 /// Ignored while it is the push-to-talk button or a hotkey is being recorded.
 #[cfg(not(target_os = "android"))]
-pub fn mouse_back(app: &Rc<App>) {
+pub fn mouse_back(app: &Rc<MainPresenter>) {
     let page = app.store().get_page();
-    if page == NONE
+    if page == PageId::None
         || app.ui.global::<SettingsState>().get_capturing_hotkey()
         || crate::window::matches_hotkey(app, "Mouse4")
     {
         return;
     }
     let closed_something = match page {
-        MUSIC => app.ui.global::<MusicState>().invoke_escape(),
-        FILES => app.ui.global::<FilesState>().invoke_escape(),
-        _ => false,
+        PageId::Music => app.ui.global::<MusicState>().invoke_escape(),
+        PageId::Files => app.ui.global::<FilesState>().invoke_escape(),
+        PageId::None => false,
     };
     if !closed_something {
         leave(app, page);

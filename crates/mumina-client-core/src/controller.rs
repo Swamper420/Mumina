@@ -75,55 +75,75 @@ struct ReconnectTarget {
     last_channel_id: Option<ChannelId>,
 }
 
-struct ControllerState {
-    engine: ClientEngine,
-    downloads_dir: PathBuf,
-    session: Option<Arc<ClientSession>>,
+struct VoiceRuntime {
     audio: Option<AudioEngine>,
     hotkey: Box<dyn HotkeyBackend>,
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
-    peer_overrides: HashMap<SessionId, PeerPreference>,
-    /// Last known voice channel per peer session, used to trigger peer join/leave sound cues.
-    peer_channels: HashMap<SessionId, Option<ChannelId>>,
-    /// Bot peers in the roster; their audio skips automatic level normalization.
-    bot_sessions: HashSet<SessionId>,
     self_muted: bool,
     self_deafened: bool,
     current_channel_id: Option<ChannelId>,
-    connected_endpoint: Option<String>,
-    rtt_ms: Option<u32>,
     audio_error: Option<String>,
     devices: AudioDeviceInventory,
-    models: Vec<ModelInstallStatus>,
     loopback_active: bool,
     loopback_playback: bool,
     loopback_task: Option<JoinHandle<()>>,
-    bundled_models_dir: Option<PathBuf>,
-    model_auto_install_enabled: bool,
-    model_auto_install: ModelAutoInstallState,
     local_speaking: bool,
     speaking_senders: Vec<SessionId>,
     last_telemetry: Arc<std::sync::Mutex<VoiceTelemetry>>,
-    reconnect_target: Option<ReconnectTarget>,
-    reconnect_task: Option<JoinHandle<()>>,
-    server_requires_update: bool,
+}
+
+struct ScreenShareRuntime {
     local_share: Option<ActiveLocalShare>,
     watching: BTreeSet<SessionId>,
     local_video_preview: bool,
     screen_share_error: Option<String>,
     screen_share_notice: Option<String>,
     video_hub: Arc<VideoSinkHub>,
+}
+
+struct SocialState {
+    peer_overrides: HashMap<SessionId, PeerPreference>,
+    /// Last known voice channel per peer session, used to trigger peer join/leave sound cues.
+    peer_channels: HashMap<SessionId, Option<ChannelId>>,
+    /// Bot peers in the roster; their audio skips automatic level normalization.
+    bot_sessions: HashSet<SessionId>,
     party_player: Option<PartyPlayer>,
     known_watch_party_channels: BTreeSet<ChannelId>,
+    chat_cues: chat_cues::ChatCues,
+}
+
+struct TransferHandles {
+    downloads_dir: PathBuf,
     /// The Files stream, opened when the library is first used.
     shared_files: Option<files::SharedFilesHandle>,
     /// The BotPanel stream, opened when bot panels are first read.
     bot_panels: Option<bot_panel::BotPanelsHandle>,
+}
+
+struct ModelRuntime {
+    models: Vec<ModelInstallStatus>,
+    bundled_models_dir: Option<PathBuf>,
+    model_auto_install_enabled: bool,
+    model_auto_install: ModelAutoInstallState,
+}
+
+struct ControllerState {
+    voice: VoiceRuntime,
+    screen: ScreenShareRuntime,
+    social: SocialState,
+    transfers: TransferHandles,
+    model: ModelRuntime,
+    engine: ClientEngine,
+    session: Option<Arc<ClientSession>>,
+    connected_endpoint: Option<String>,
+    rtt_ms: Option<u32>,
+    reconnect_target: Option<ReconnectTarget>,
+    reconnect_task: Option<JoinHandle<()>>,
+    server_requires_update: bool,
     cue_router: Arc<CueRouter>,
     signals: Arc<SessionSignals>,
     server_link: Arc<std::sync::Mutex<Option<InviteUri>>>,
-    chat_cues: chat_cues::ChatCues,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -152,6 +172,7 @@ impl ControllerState {
             None => None,
         };
         let before = self
+            .social
             .peer_overrides
             .get(&session_id)
             .copied()
@@ -159,9 +180,9 @@ impl ControllerState {
         let mut pref = before;
         edit(&mut pref);
         if pref.is_default() {
-            self.peer_overrides.remove(&session_id);
+            self.social.peer_overrides.remove(&session_id);
         } else {
-            self.peer_overrides.insert(session_id, pref);
+            self.social.peer_overrides.insert(session_id, pref);
         }
         if let Some(peer) = peer {
             let mut next = self.engine.settings().clone();
@@ -177,14 +198,14 @@ impl ControllerState {
     /// loss).
     fn reset_video_receive(&mut self) {
         self.leave_watch_party();
-        self.watching.clear();
-        self.video_hub.close_all();
-        self.video_hub.set_session(None);
+        self.screen.watching.clear();
+        self.screen.video_hub.close_all();
+        self.screen.video_hub.set_session(None);
     }
 
     fn stop_local_screen_share(&mut self) -> bool {
-        self.local_video_preview = false;
-        if let Some(share) = self.local_share.take() {
+        self.screen.local_video_preview = false;
+        if let Some(share) = self.screen.local_share.take() {
             share.shutdown();
             true
         } else {
@@ -195,33 +216,34 @@ impl ControllerState {
     /// A stopped sender may still be draining queued frames. Leave its route
     /// disabled and give the replacement its own route to the joined channel.
     fn start_voice_route(&mut self) -> Arc<AtomicU16> {
-        self.active_channel_atomic = Arc::new(AtomicU16::new(self.current_channel_id.unwrap_or(0)));
-        Arc::clone(&self.active_channel_atomic)
+        self.voice.active_channel_atomic =
+            Arc::new(AtomicU16::new(self.voice.current_channel_id.unwrap_or(0)));
+        Arc::clone(&self.voice.active_channel_atomic)
     }
 
     fn stop_audio(&mut self) {
-        self.active_channel_atomic.store(0, Ordering::Release);
-        if self.current_channel_id.is_none() || self.reconnect_target.is_none() {
-            self.manual_ptt.store(false, Ordering::Release);
+        self.voice.active_channel_atomic.store(0, Ordering::Release);
+        if self.voice.current_channel_id.is_none() || self.reconnect_target.is_none() {
+            self.voice.manual_ptt.store(false, Ordering::Release);
         }
-        if let Some(handle) = self.loopback_task.take() {
+        if let Some(handle) = self.voice.loopback_task.take() {
             handle.abort();
         }
         self.cue_router.set_audio_handle(None);
-        if let Some(mut audio) = self.audio.take() {
+        if let Some(mut audio) = self.voice.audio.take() {
             audio.stop();
         }
-        self.loopback_active = false;
-        self.local_speaking = false;
-        self.speaking_senders.clear();
+        self.voice.loopback_active = false;
+        self.voice.local_speaking = false;
+        self.voice.speaking_senders.clear();
     }
 
     /// Enable monitoring without routing even the first silent-test frame to speakers.
     fn resume_loopback(&mut self) {
-        if let Some(audio) = &self.audio {
-            audio.set_loopback_playback(self.loopback_playback);
+        if let Some(audio) = &self.voice.audio {
+            audio.set_loopback_playback(self.voice.loopback_playback);
             audio.set_loopback_enabled(true);
-            self.loopback_active = true;
+            self.voice.loopback_active = true;
         }
     }
 
@@ -232,35 +254,37 @@ impl ControllerState {
 
     /// [`Self::play_cue`] for what others do: silent while deafened.
     fn announce(&self, cue: SoundCue) {
-        if !self.self_deafened {
+        if !self.voice.self_deafened {
             self.play_cue(cue);
         }
     }
 
     fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
         for peer in peers {
-            self.peer_channels.insert(peer.session_id, peer.channel_id);
+            self.social
+                .peer_channels
+                .insert(peer.session_id, peer.channel_id);
             let pref = self
                 .engine
                 .settings()
                 .peer_preference(&peer.account_id, &peer.device_label);
             if pref.is_default() {
-                self.peer_overrides.remove(&peer.session_id);
+                self.social.peer_overrides.remove(&peer.session_id);
             } else {
-                self.peer_overrides.insert(peer.session_id, pref);
+                self.social.peer_overrides.insert(peer.session_id, pref);
             }
             // Session ids can be reused, so record bot-ness both ways on every join.
             if peer.is_bot {
-                self.bot_sessions.insert(peer.session_id);
+                self.social.bot_sessions.insert(peer.session_id);
             } else {
-                self.bot_sessions.remove(&peer.session_id);
+                self.social.bot_sessions.remove(&peer.session_id);
             }
-            if let Some(audio) = &self.audio {
+            if let Some(audio) = &self.voice.audio {
                 audio.set_sender_gain(peer.session_id, f32::from(pref.volume_pct) / 100.0);
                 audio.set_sender_muted(peer.session_id, pref.muted);
                 audio.set_sender_normalization(peer.session_id, !peer.is_bot);
             }
-            self.video_hub.audio.set_level(
+            self.screen.video_hub.audio.set_level(
                 peer.session_id,
                 pref.screen_share_volume_pct,
                 pref.screen_share_muted,
@@ -287,7 +311,8 @@ impl ControllerState {
             None => Vec::new(),
         };
 
-        let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
+        let speaking_set: HashSet<SessionId> =
+            self.voice.speaking_senders.iter().copied().collect();
         let peers = raw_peers
             .into_iter()
             .map(|p| {
@@ -295,8 +320,8 @@ impl ControllerState {
                     p,
                     session_id,
                     &speaking_set,
-                    self.local_speaking,
-                    &self.peer_overrides,
+                    self.voice.local_speaking,
+                    &self.social.peer_overrides,
                 )
             })
             .collect();
@@ -314,12 +339,12 @@ impl ControllerState {
             },
         };
 
-        let denoiser_status = match &self.audio {
+        let denoiser_status = match &self.voice.audio {
             Some(audio) => audio.denoiser_status(),
             None => self.engine.denoiser_status(),
         };
 
-        let local_screen_sharing = self.local_share.as_ref().map(|local| {
+        let local_screen_sharing = self.screen.local_share.as_ref().map(|local| {
             active_screen_shares
                 .iter()
                 .find(|s| s.session_id == local.info.session_id)
@@ -341,32 +366,33 @@ impl ControllerState {
             session_id,
             server_name,
             max_upload_bytes,
-            current_channel_id: self.current_channel_id,
+            current_channel_id: self.voice.current_channel_id,
             channels,
             peers,
-            self_muted: self.self_muted,
-            self_deafened: self.self_deafened,
+            self_muted: self.voice.self_muted,
+            self_deafened: self.voice.self_deafened,
             denoiser_status,
-            models: self.models.clone(),
-            loopback_active: self.loopback_active,
-            loopback_playback: self.loopback_playback,
-            model_auto_install: self.model_auto_install.clone(),
-            hotkey_status: self.hotkey.status(),
+            models: self.model.models.clone(),
+            loopback_active: self.voice.loopback_active,
+            loopback_playback: self.voice.loopback_playback,
+            model_auto_install: self.model.model_auto_install.clone(),
+            hotkey_status: self.voice.hotkey.status(),
             settings,
-            devices: self.devices.clone(),
-            audio_error: self.audio_error.clone(),
+            devices: self.voice.devices.clone(),
+            audio_error: self.voice.audio_error.clone(),
             active_screen_shares,
             local_screen_sharing,
-            watching_session_ids: self.watching.iter().copied().collect(),
+            watching_session_ids: self.screen.watching.iter().copied().collect(),
             local_share_encoder: self
+                .screen
                 .local_share
                 .as_ref()
                 .and_then(ActiveLocalShare::encoder_info),
-            screen_share_notice: self.screen_share_notice.clone(),
-            local_video_preview: self.local_video_preview,
-            screen_share_error: self.screen_share_error.clone(),
+            screen_share_notice: self.screen.screen_share_notice.clone(),
+            local_video_preview: self.screen.local_video_preview,
+            screen_share_error: self.screen.screen_share_error.clone(),
             watch_parties,
-            watch_party_player: self.party_player.as_ref().map(PartyPlayer::view),
+            watch_party_player: self.social.party_player.as_ref().map(PartyPlayer::view),
             server_requires_update: self.server_requires_update,
         }
     }
@@ -492,50 +518,60 @@ impl ClientController {
         let signals = Arc::new(SessionSignals::default());
         let server_link = Arc::new(std::sync::Mutex::new(None));
         let state = ControllerState {
+            voice: VoiceRuntime {
+                audio: None,
+                hotkey,
+                manual_ptt: Arc::clone(&manual_ptt),
+                active_channel_atomic: Arc::new(AtomicU16::new(0)),
+                self_muted: false,
+                self_deafened: false,
+                current_channel_id: None,
+                audio_error: None,
+                devices,
+                loopback_active: false,
+                loopback_playback: true,
+                loopback_task: None,
+                local_speaking: false,
+                speaking_senders: Vec::new(),
+                last_telemetry: Arc::new(std::sync::Mutex::new(VoiceTelemetry::default())),
+            },
+            screen: ScreenShareRuntime {
+                local_share: None,
+                watching: BTreeSet::new(),
+                local_video_preview: false,
+                screen_share_error: None,
+                screen_share_notice: None,
+                video_hub: Arc::clone(&video_hub),
+            },
+            social: SocialState {
+                peer_overrides: HashMap::new(),
+                peer_channels: HashMap::new(),
+                bot_sessions: HashSet::new(),
+                party_player: None,
+                known_watch_party_channels: BTreeSet::new(),
+                chat_cues: chat_cues::ChatCues::default(),
+            },
+            transfers: TransferHandles {
+                downloads_dir,
+                shared_files: None,
+                bot_panels: None,
+            },
+            model: ModelRuntime {
+                models,
+                bundled_models_dir: None,
+                model_auto_install_enabled: false,
+                model_auto_install: ModelAutoInstallState::Idle,
+            },
             engine,
-            downloads_dir,
             session: None,
-            audio: None,
-            hotkey,
-            manual_ptt: Arc::clone(&manual_ptt),
-            active_channel_atomic: Arc::new(AtomicU16::new(0)),
-            peer_overrides: HashMap::new(),
-            peer_channels: HashMap::new(),
-            bot_sessions: HashSet::new(),
-            self_muted: false,
-            self_deafened: false,
-            current_channel_id: None,
             connected_endpoint: None,
             rtt_ms: None,
-            audio_error: None,
-            devices,
-            models,
-            loopback_active: false,
-            loopback_playback: true,
-            loopback_task: None,
-            bundled_models_dir: None,
-            model_auto_install_enabled: false,
-            model_auto_install: ModelAutoInstallState::Idle,
-            local_speaking: false,
-            speaking_senders: Vec::new(),
-            last_telemetry: Arc::new(std::sync::Mutex::new(VoiceTelemetry::default())),
             reconnect_target: None,
             reconnect_task: None,
             server_requires_update: false,
-            local_share: None,
-            watching: BTreeSet::new(),
-            local_video_preview: false,
-            screen_share_error: None,
-            screen_share_notice: None,
-            video_hub: Arc::clone(&video_hub),
-            party_player: None,
-            known_watch_party_channels: BTreeSet::new(),
-            shared_files: None,
-            bot_panels: None,
             cue_router: Arc::clone(&cue_router),
             signals: Arc::clone(&signals),
             server_link: Arc::clone(&server_link),
-            chat_cues: chat_cues::ChatCues::default(),
             tasks: Vec::new(),
         };
 
@@ -588,7 +624,7 @@ impl ClientController {
 
     /// The audio devices found by the last [`Self::refresh_devices`] (or at startup).
     pub async fn devices(&self) -> AudioDeviceInventory {
-        self.state.read().await.devices.clone()
+        self.state.read().await.voice.devices.clone()
     }
 
     pub async fn refresh_devices(&self) -> AudioDeviceInventory {
@@ -597,7 +633,7 @@ impl ClientController {
             .await
             .unwrap_or_default();
         let mut guard = self.state.write().await;
-        guard.devices = devices.clone();
+        guard.voice.devices = devices.clone();
         let snap = guard.build_snapshot().await;
         drop(guard);
         let _ = self

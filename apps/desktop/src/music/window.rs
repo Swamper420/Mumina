@@ -23,7 +23,7 @@ mod controls;
 mod loaders;
 mod render;
 mod wiring;
-use crate::app::App;
+use crate::app::MusicPresenter;
 use crate::pages::{self, Host};
 use crate::{
     MusicChannelRow, MusicPlaylistRow, MusicReleaseRow, MusicRow, MusicState, MusicWindow,
@@ -120,8 +120,8 @@ const GEN_SEARCH: usize = 4;
 const GEN_ARTIST: usize = 5;
 
 /// Show the music player (a page of the main window unless it was detached), on `bot` if given.
-pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
-    let existing = app.music.win.borrow().clone();
+pub fn open_for(app: &Rc<MusicPresenter>, bot: Option<u16>) {
+    let existing = app.model.win.borrow().clone();
     let ui = if let Some(ui) = existing {
         ui
     } else {
@@ -155,12 +155,12 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
             ms.set_sort_options(ModelRc::new(VecModel::from(sorts)));
         }
         wiring::wire(app, &ui, &ui.host.main_state());
-        *app.music.win.borrow_mut() = Some(Rc::clone(&ui));
+        *app.model.win.borrow_mut() = Some(Rc::clone(&ui));
         ui
     };
     match ui.host.window() {
         Some(own) => pages::focus(own),
-        None => pages::show(app, pages::MUSIC),
+        None => pages::show(app, crate::PageId::Music),
     }
     if let Some(bot) = bot {
         ui.set_bot(app, Some(bot));
@@ -170,8 +170,8 @@ pub fn open_for(app: &Rc<App>, bot: Option<u16>) {
     download::show(app);
 }
 
-pub fn close(app: &App) {
-    let ui = app.music.win.borrow_mut().take();
+pub fn close(app: &MusicPresenter) {
+    let ui = app.model.win.borrow_mut().take();
     if let Some(ui) = ui {
         ui.search_timer.stop();
         ui.status_timer.stop();
@@ -179,11 +179,11 @@ pub fn close(app: &App) {
             let _ = own.hide();
         }
     }
-    pages::hide(app, pages::MUSIC);
+    pages::hide(app, crate::PageId::Music);
 }
 
 /// Move the player into its own window.
-fn detach(app: &Rc<App>, ui: &Rc<MusicWin>) {
+fn detach(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>) {
     // Android has a single window: views stay pages.
     if cfg!(target_os = "android") {
         return;
@@ -202,27 +202,27 @@ fn detach(app: &Rc<App>, ui: &Rc<MusicWin>) {
     }
     pages::copy_music_state(&ui.host.main_state(), &own.global::<MusicState>());
     ui.host.set_detached(true);
-    pages::hide(app, pages::MUSIC);
+    pages::hide(app, crate::PageId::Music);
     pages::focus(own);
 }
 
 /// Put the detached player back into the main window.
-fn attach(app: &Rc<App>, ui: &Rc<MusicWin>) {
+fn attach(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>) {
     let Some(own) = ui.host.window() else {
         return;
     };
     pages::copy_music_state(&own.global::<MusicState>(), &ui.host.main_state());
     let _ = own.hide();
     ui.host.set_detached(false);
-    pages::show(app, pages::MUSIC);
+    pages::show(app, crate::PageId::Music);
 }
 
-fn win(app: &App) -> Option<Rc<MusicWin>> {
-    app.music.win.borrow().clone()
+fn win(app: &MusicPresenter) -> Option<Rc<MusicWin>> {
+    app.model.win.borrow().clone()
 }
 
 /// Song download progress for the status bar (`None` when nothing downloads).
-pub fn show_download(app: &App, view: Option<(f32, String)>) {
+pub fn show_download(app: &MusicPresenter, view: Option<(f32, String)>) {
     let Some(ui) = win(app) else {
         return;
     };
@@ -234,13 +234,13 @@ pub fn show_download(app: &App, view: Option<(f32, String)>) {
 }
 
 /// A short-lived result in the status bar.
-pub fn show_status(app: &App, message: &str) {
+pub fn show_status(app: &MusicPresenter, message: &str) {
     if let Some(ui) = win(app) {
         ui.show_status(message);
     }
 }
 
-pub fn show_error(app: &App, message: &str) {
+pub fn show_error(app: &MusicPresenter, message: &str) {
     match win(app) {
         Some(ui) => ui.show_error(message),
         None => app.error(message.to_string()),
@@ -248,19 +248,19 @@ pub fn show_error(app: &App, message: &str) {
 }
 
 /// The shown bot plays something (the timer moves its seek bar).
-pub fn needs_tick(app: &App) -> bool {
+pub fn needs_tick(app: &MusicPresenter) -> bool {
     let Some(ui) = win(app) else {
         return false;
     };
     let bot = ui.local.borrow().bot;
-    let local = app.music.local.borrow();
+    let local = app.model.local.borrow();
     bot.and_then(|b| local.panel(b))
         .and_then(rows::music)
         .is_some_and(|m| m.status == MusicStatus::Playing)
 }
 
 /// Move the seek bar.
-pub fn tick(app: &Rc<App>) {
+pub fn tick(app: &Rc<MusicPresenter>) {
     let Some(ui) = win(app) else {
         return;
     };
@@ -274,7 +274,7 @@ pub fn tick(app: &Rc<App>) {
         return;
     }
     let bot = ui.local.borrow().bot;
-    let local = app.music.local.borrow();
+    let local = app.model.local.borrow();
     let Some(view) = bot.and_then(|b| local.panel(b)) else {
         return;
     };
@@ -284,13 +284,13 @@ pub fn tick(app: &Rc<App>) {
 }
 
 /// Redraw from the current panels.
-pub fn render(app: &Rc<App>) {
+pub fn render(app: &Rc<MusicPresenter>) {
     let Some(ui) = win(app) else {
         return;
     };
     let ms = ui.state();
     let (status, bots, bar_bot) = {
-        let local = app.music.local.borrow();
+        let local = app.model.local.borrow();
         let bots: Vec<(u16, String, Option<u16>)> = local
             .panels
             .iter()
@@ -318,7 +318,7 @@ pub fn render(app: &Rc<App>) {
     ms.set_bot_index(index);
 
     let shown = bot.and_then(|b| {
-        let local = app.music.local.borrow();
+        let local = app.model.local.borrow();
         let view = local.panel(b)?;
         Some((
             view.bot_nickname.clone(),
@@ -356,8 +356,8 @@ pub fn render(app: &Rc<App>) {
     tick(app);
 }
 
-fn empty_text(app: &App, status: Option<&BotPanelsStatus>) -> &'static str {
-    if app.music.local.borrow().session.is_none() {
+fn empty_text(app: &MusicPresenter, status: Option<&BotPanelsStatus>) -> &'static str {
+    if app.model.local.borrow().session.is_none() {
         return "Connect to a server to use its music bots.";
     }
     match status {
@@ -370,9 +370,8 @@ fn empty_text(app: &App, status: Option<&BotPanelsStatus>) -> &'static str {
     }
 }
 
-fn channel_name(app: &App, id: u16) -> Option<String> {
-    let st = app.st.borrow();
-    let snap = st.snap.as_ref()?;
+fn channel_name(app: &MusicPresenter, id: u16) -> Option<String> {
+    let snap = app.current()?;
     snap.channels
         .iter()
         .find(|c| c.id == id)
@@ -404,7 +403,7 @@ fn tab_labels(music: Option<&MusicPanel>) -> ModelRc<SharedString> {
 }
 
 /// A thumbnail arrived: put it on every row and picture that shows it.
-pub fn on_thumb(app: &Rc<App>, id: &str) {
+pub fn on_thumb(app: &Rc<MusicPresenter>, id: &str) {
     let Some(ui) = win(app) else {
         return;
     };
@@ -414,12 +413,12 @@ pub fn on_thumb(app: &Rc<App>, id: &str) {
     if ui.local.borrow().bot != Some(bot) {
         return;
     }
-    let Some(image) = app.music.local.borrow().thumbs.get(id) else {
+    let Some(image) = app.model.local.borrow().thumbs.get(id) else {
         return;
     };
     if px == ART_PX {
         let current = {
-            let local = app.music.local.borrow();
+            let local = app.model.local.borrow();
             local
                 .panel(bot)
                 .and_then(rows::music)
@@ -471,7 +470,7 @@ impl MusicWin {
     }
 
     /// Show another bot: its lists are read again.
-    fn set_bot(&self, app: &Rc<App>, bot: Option<u16>) {
+    fn set_bot(&self, app: &Rc<MusicPresenter>, bot: Option<u16>) {
         {
             let mut l = self.local.borrow_mut();
             if l.bot == bot {
@@ -551,9 +550,9 @@ impl MusicWin {
     /// Send a user action; show its answer and then run `after`.
     fn act(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         request: MusicRequest,
-        after: impl FnOnce(&Rc<Self>, &Rc<App>) + 'static,
+        after: impl FnOnce(&Rc<Self>, &Rc<MusicPresenter>) + 'static,
     ) {
         let Some(bot) = self.bot() else {
             return;
@@ -579,9 +578,9 @@ impl MusicWin {
         });
     }
 
-    fn panel(&self, app: &App) -> Option<MusicPanel> {
+    fn panel(&self, app: &MusicPresenter) -> Option<MusicPanel> {
         let bot = self.bot()?;
-        let local = app.music.local.borrow();
+        let local = app.model.local.borrow();
         local.panel(bot).and_then(rows::music).cloned()
     }
 }

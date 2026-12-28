@@ -4,6 +4,15 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::{ChannelId, PROTOCOL_VERSION, ProtocolError, SessionId, VOICE_DATAGRAM_HEADER_LEN};
 
+/// Encoded Opus packet ready for QUIC datagram transmission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedVoiceFrame {
+    pub flags: VoiceFlags,
+    pub seq: u32,
+    pub timestamp: u32,
+    pub opus_payload: Bytes,
+}
+
 /// Bitflags carried in the voice datagram header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceFlags(u8);

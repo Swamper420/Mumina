@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use mumina_audio::EncodedVoiceFrame;
 use mumina_net::{quinn, send_voice_datagram, write_stream_kind};
+use mumina_protocol::EncodedVoiceFrame;
 use mumina_protocol::{
     AccountId, AccountRequest, ChannelId, ChannelInfo, ChatFrame, ControlMessage, PROTOCOL_VERSION,
     PeerInfo, Role, ScreenShareInfo, ServerCapabilities, SessionId, StreamKind,
@@ -32,7 +32,8 @@ use types::{PendingEditHistoryMap, PendingHistoryMap, PendingPosts};
 /// Active authenticated QUIC session to a `MuminaServer`.
 pub struct ClientSession {
     endpoint: quinn::Endpoint,
-    conn: quinn::Connection,
+    pub(crate) media_probe: Option<crate::MediaProbe>,
+    pub(crate) conn: quinn::Connection,
     session_id: SessionId,
     account: Arc<std::sync::RwLock<AccountSnapshot>>,
     capabilities: ServerCapabilities,

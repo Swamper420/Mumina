@@ -1,6 +1,6 @@
 //! The personal car creator: choices, saved builds and what a build can do.
 use super::{Game, art, color, dents, on};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 use mumina_games_client::racing::stats;
 use mumina_games_ui::RaceState;
 use mumina_racing::wire::*;
@@ -142,7 +142,7 @@ pub(super) fn palettes(s: &RaceState<'_>) {
     s.set_tune_budget(TUNE_BUDGET.into());
 }
 
-pub(super) fn refresh(app: &Rc<App>, game: &Rc<Game>) {
+pub(super) fn refresh(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     let games = app.games();
     let weak = Rc::downgrade(game);
     app.spawn(async move { games.saved_cars().await }, move |_, result| {
@@ -159,7 +159,7 @@ pub(super) fn refresh(app: &Rc<App>, game: &Rc<Game>) {
     });
 }
 
-pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
+pub(super) fn wire(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     on!(game, on_garage, |g| {
         let paint = g.paint();
         g.show_build(paint);

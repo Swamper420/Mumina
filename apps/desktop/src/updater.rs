@@ -15,7 +15,7 @@ use slint::ComponentHandle;
 use tokio::sync::watch;
 
 use crate::UpdateState;
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::chat::format_bytes;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -129,7 +129,7 @@ async fn fetch_release() -> Result<Option<Release>, String> {
     parse_release(&json)
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let u = app.ui.global::<UpdateState>();
     u.set_version(env!("CARGO_PKG_VERSION").into());
     u.set_status("Not checked yet".into());
@@ -141,13 +141,13 @@ pub fn install(app: &Rc<App>) {
     app.store().on_install_update(move || install_update(&a));
 }
 
-pub fn on_first_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_first_snapshot(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     if snap.settings.auto_check_updates {
         check(app, false);
     }
 }
 
-pub fn check(app: &Rc<App>, manual: bool) {
+pub fn check(app: &Rc<MainPresenter>, manual: bool) {
     let u = app.ui.global::<UpdateState>();
     if u.get_checking() || u.get_installing() {
         return;
@@ -160,11 +160,11 @@ pub fn check(app: &Rc<App>, manual: bool) {
         match res {
             Ok(Some(release)) => {
                 u.set_status(format!("v{} is available", release.version).into());
-                app.st.borrow_mut().update.release = Some(release);
+                app.model.st.borrow_mut().update.release = Some(release);
             }
             Ok(None) => {
                 u.set_status("Up to date".into());
-                app.st.borrow_mut().update.release = None;
+                app.model.st.borrow_mut().update.release = None;
             }
             Err(e) => {
                 tracing::info!("update check failed: {e}");
@@ -179,9 +179,9 @@ pub fn check(app: &Rc<App>, manual: bool) {
 }
 
 /// Mirror the updater state into the banner and Settings -> General.
-pub fn sync_state(app: &App) {
+pub fn sync_state(app: &MainPresenter) {
     let (release, installing) = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         (st.update.release.clone(), st.update.installing)
     };
     let u = app.ui.global::<UpdateState>();
@@ -207,18 +207,18 @@ pub fn sync_state(app: &App) {
     }
 }
 
-fn set_installing(app: &App, on: bool, status: &str) {
-    app.st.borrow_mut().update.installing = on;
+fn set_installing(app: &MainPresenter, on: bool, status: &str) {
+    app.model.st.borrow_mut().update.installing = on;
     let u = app.ui.global::<UpdateState>();
     u.set_progress(0.0);
     u.set_status(status.into());
     sync_state(app);
 }
 
-fn install_update(app: &Rc<App>) {
-    let release = app.st.borrow().update.release.clone();
+fn install_update(app: &Rc<MainPresenter>) {
+    let release = app.model.st.borrow().update.release.clone();
     let Some(release) = release else { return };
-    if app.st.borrow().update.installing || app.ui.global::<UpdateState>().get_checking() {
+    if app.model.st.borrow().update.installing || app.ui.global::<UpdateState>().get_checking() {
         return;
     }
     let Some(asset) = release.asset.clone() else {

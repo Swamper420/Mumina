@@ -101,3 +101,30 @@ pub enum MediaItem<'a> {
     },
     End,
 }
+
+/// Best-effort duration and dimensions for an attachment upload. Runs on a blocking worker.
+pub fn probe_details(
+    reader: impl std::io::Read + std::io::Seek + Send + 'static,
+    len: u64,
+    mime: &str,
+) -> mumina_protocol::MediaDetails {
+    if !(mime.starts_with("video/") || mime.starts_with("audio/") || mime.starts_with("image/")) {
+        return Default::default();
+    }
+    let cfg = MediaDecoderConfig {
+        max_width: 320,
+        max_height: 180,
+        format: DecodedPixelFormat::I420,
+        audio_rate: Some(48000),
+    };
+    let Ok((_, info)) = MediaDecoder::open_reader(reader, len, &cfg) else {
+        return Default::default();
+    };
+    mumina_protocol::MediaDetails {
+        modified_ms: None,
+        dimensions: info
+            .has_video
+            .then_some((info.source_width, info.source_height)),
+        duration_ms: info.duration_ms.filter(|d| *d > 0),
+    }
+}

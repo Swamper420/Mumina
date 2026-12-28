@@ -9,7 +9,7 @@ use mumina_client_core::{
 use mumina_protocol::suggest_username;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::{BookmarkRow, ConnectKind, ConnectState};
 
 mod form;
@@ -33,7 +33,7 @@ pub struct ConnectUi {
     own_username: bool,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let cs = app.ui.global::<ConnectState>();
     let a = Rc::clone(app);
     app.store().on_open_connect(move || open(&a));
@@ -55,7 +55,7 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     cs.on_username_edited(move || {
         let name = a.ui.global::<ConnectState>().get_username();
-        a.st.borrow_mut().connect.own_username = !name.is_empty();
+        a.model.st.borrow_mut().connect.own_username = !name.is_empty();
         check_username(&a);
     });
     let a = Rc::clone(app);
@@ -74,31 +74,31 @@ pub fn install(app: &Rc<App>) {
     });
     let a = Rc::clone(app);
     cs.on_accept_certificate(move || {
-        let approval = a.st.borrow_mut().connect.approval.take();
+        let approval = a.model.st.borrow_mut().connect.approval.take();
         if let Some(ap) = approval {
             run(&a, ap.attempt, Some(ap.fingerprint));
         }
     });
     let a = Rc::clone(app);
     cs.on_reject_certificate(move || {
-        a.st.borrow_mut().connect.approval = None;
+        a.model.st.borrow_mut().connect.approval = None;
         a.ui.global::<ConnectState>().set_tofu_kind(0);
     });
     let a = Rc::clone(app);
     cs.on_cancel(move || {
         let cs = a.ui.global::<ConnectState>();
         if cs.get_busy() {
-            a.st.borrow_mut().connect.cancelled = true;
+            a.model.st.borrow_mut().connect.cancelled = true;
             a.ctrl.cancel_connect();
         } else {
-            a.st.borrow_mut().connect.approval = None;
+            a.model.st.borrow_mut().connect.approval = None;
             cs.set_code(SharedString::new());
             cs.set_open(false);
         }
     });
 }
 
-fn open(app: &Rc<App>) {
+fn open(app: &Rc<MainPresenter>) {
     let cs = app.ui.global::<ConnectState>();
     cs.set_error(SharedString::new());
     cs.set_next_step(SharedString::new());
@@ -108,9 +108,9 @@ fn open(app: &Rc<App>) {
     cs.set_code(SharedString::new());
     cs.set_code_problem(SharedString::new());
     cs.set_fingerprint(SharedString::new());
-    let first = !app.st.borrow().connect.bookmarks.is_empty();
-    if first && !app.st.borrow().connect.prefilled {
-        app.st.borrow_mut().connect.prefilled = true;
+    let first = !app.model.st.borrow().connect.bookmarks.is_empty();
+    if first && !app.model.st.borrow().connect.prefilled {
+        app.model.st.borrow_mut().connect.prefilled = true;
         select_bookmark(app, 0);
     }
     address_changed(app);
@@ -118,8 +118,8 @@ fn open(app: &Rc<App>) {
 }
 
 /// Open the Connect dialog with `address` (e.g. a clicked `mumina://` invite) filled in.
-pub fn open_with_address(app: &Rc<App>, address: &str) {
-    app.st.borrow_mut().connect.prefilled = true;
+pub fn open_with_address(app: &Rc<MainPresenter>, address: &str) {
+    app.model.st.borrow_mut().connect.prefilled = true;
     open(app);
     let cs = app.ui.global::<ConnectState>();
     cs.set_selected(-1);
@@ -128,10 +128,10 @@ pub fn open_with_address(app: &Rc<App>, address: &str) {
     address_changed(app);
 }
 
-fn select_bookmark(app: &Rc<App>, index: i32) {
+fn select_bookmark(app: &Rc<MainPresenter>, index: i32) {
     let bm = usize::try_from(index)
         .ok()
-        .and_then(|i| app.st.borrow().connect.bookmarks.get(i).cloned());
+        .and_then(|i| app.model.st.borrow().connect.bookmarks.get(i).cloned());
     let Some(bm) = bm else { return };
     let cs = app.ui.global::<ConnectState>();
     cs.set_selected(index);
@@ -145,7 +145,7 @@ fn select_bookmark(app: &Rc<App>, index: i32) {
 }
 
 /// Ask for what the link in the address field needs, with names ready to accept.
-fn address_changed(app: &App) {
+fn address_changed(app: &MainPresenter) {
     let cs = app.ui.global::<ConnectState>();
     let kind = form::kind(&cs.get_address());
     cs.set_kind(kind);
@@ -156,7 +156,7 @@ fn address_changed(app: &App) {
     cs.set_error(SharedString::new());
     if kind == ConnectKind::Invite {
         if cs.get_display_name().is_empty() {
-            let st = app.st.borrow();
+            let st = app.model.st.borrow();
             let name = st.snap.as_ref().map(|s| s.settings.nickname.clone());
             cs.set_display_name(name.unwrap_or_default().into());
         }
@@ -165,20 +165,20 @@ fn address_changed(app: &App) {
 }
 
 /// Until the user types their own, the username follows the display name.
-fn suggest(app: &App) {
+fn suggest(app: &MainPresenter) {
     let cs = app.ui.global::<ConnectState>();
-    if !app.st.borrow().connect.own_username {
+    if !app.model.st.borrow().connect.own_username {
         cs.set_username(suggest_username(&cs.get_display_name()).into());
     }
     check_username(app);
 }
 
-fn check_username(app: &App) {
+fn check_username(app: &MainPresenter) {
     let cs = app.ui.global::<ConnectState>();
     cs.set_username_problem(form::username_problem(&cs.get_username()).into());
 }
 
-fn connect(app: &Rc<App>, from_bookmark: bool) {
+fn connect(app: &Rc<MainPresenter>, from_bookmark: bool) {
     let cs = app.ui.global::<ConnectState>();
     if cs.get_busy() {
         return;
@@ -186,7 +186,7 @@ fn connect(app: &Rc<App>, from_bookmark: bool) {
     if from_bookmark {
         let bm = usize::try_from(cs.get_selected())
             .ok()
-            .and_then(|i| app.st.borrow().connect.bookmarks.get(i).cloned());
+            .and_then(|i| app.model.st.borrow().connect.bookmarks.get(i).cloned());
         if let Some(bm) = bm {
             // Saved servers keep their pin in settings; only pass one the user gave us.
             let attempt = Attempt {
@@ -241,7 +241,7 @@ fn display_fingerprint(value: &str, touch: bool) -> SharedString {
     display.into()
 }
 
-fn run(app: &Rc<App>, attempt: Attempt, expected: Option<String>) {
+fn run(app: &Rc<MainPresenter>, attempt: Attempt, expected: Option<String>) {
     let cs = app.ui.global::<ConnectState>();
     let req = ConnectRequest {
         address: attempt.address.clone(),
@@ -254,12 +254,12 @@ fn run(app: &Rc<App>, attempt: Attempt, expected: Option<String>) {
     cs.set_error(SharedString::new());
     cs.set_next_step(SharedString::new());
     cs.set_tofu_kind(0);
-    app.st.borrow_mut().connect.cancelled = false;
+    app.model.st.borrow_mut().connect.cancelled = false;
     let ctrl = app.ctrl();
     app.spawn(async move { ctrl.connect(req).await }, move |app, res| {
         let cs = app.ui.global::<ConnectState>();
         cs.set_busy(false);
-        let cancelled = std::mem::take(&mut app.st.borrow_mut().connect.cancelled);
+        let cancelled = std::mem::take(&mut app.model.st.borrow_mut().connect.cancelled);
         match res {
             Ok(ConnectResult::Connected { snapshot }) => {
                 cs.set_open(false);
@@ -291,7 +291,12 @@ fn run(app: &Rc<App>, attempt: Attempt, expected: Option<String>) {
     });
 }
 
-fn ask_about_certificate(app: &App, attempt: Attempt, fingerprint: String, previous: Option<&str>) {
+fn ask_about_certificate(
+    app: &MainPresenter,
+    attempt: Attempt,
+    fingerprint: String,
+    previous: Option<&str>,
+) {
     let cs = app.ui.global::<ConnectState>();
     let touch = app.ui.global::<crate::Theme>().get_touch();
     cs.set_open(true);
@@ -299,13 +304,13 @@ fn ask_about_certificate(app: &App, attempt: Attempt, fingerprint: String, previ
     cs.set_tofu_address(attempt.address.clone().into());
     cs.set_tofu_fingerprint(display_fingerprint(&fingerprint, touch));
     cs.set_tofu_previous(display_fingerprint(previous.unwrap_or_default(), touch));
-    app.st.borrow_mut().connect.approval = Some(Approval {
+    app.model.st.borrow_mut().connect.approval = Some(Approval {
         attempt,
         fingerprint,
     });
 }
 
-fn show_failure(app: &App, error: &ClientError, attempt: &Attempt) {
+fn show_failure(app: &MainPresenter, error: &ClientError, attempt: &Attempt) {
     let cs = app.ui.global::<ConnectState>();
     let ClientError::Auth { code, reason } = error else {
         cs.set_error(error.to_string().into());
@@ -326,7 +331,7 @@ fn show_failure(app: &App, error: &ClientError, attempt: &Attempt) {
 }
 
 /// A used invite or code is worthless: leave the plain address in the field.
-fn forget_secrets(app: &App) {
+fn forget_secrets(app: &MainPresenter) {
     let cs = app.ui.global::<ConnectState>();
     cs.set_code(SharedString::new());
     cs.set_show_code(false);
@@ -337,9 +342,9 @@ fn forget_secrets(app: &App) {
     }
 }
 
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_snapshot(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     let bookmarks = snap.settings.bookmarks.clone();
-    let changed = app.st.borrow().connect.bookmarks != bookmarks;
+    let changed = app.model.st.borrow().connect.bookmarks != bookmarks;
     if !changed {
         return;
     }
@@ -347,7 +352,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
     app.ui
         .global::<ConnectState>()
         .set_bookmarks(ModelRc::new(VecModel::from(rows)));
-    app.st.borrow_mut().connect.bookmarks = bookmarks;
+    app.model.st.borrow_mut().connect.bookmarks = bookmarks;
 }
 
 pub fn bookmark_row(bm: &ServerBookmark) -> BookmarkRow {

@@ -110,7 +110,7 @@ async fn main() -> ExitCode {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
     {
-        mumina_client_core::set_ffmpeg_search_dirs(vec![exe_dir.join("ffmpeg"), exe_dir]);
+        mumina_video::set_ffmpeg_search_dirs(vec![exe_dir.join("ffmpeg"), exe_dir]);
     }
 
     let cache_dir = cli

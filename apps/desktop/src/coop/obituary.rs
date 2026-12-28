@@ -6,13 +6,13 @@ use std::rc::Rc;
 use mumina_chicken::wire::Obituary;
 
 use super::state;
-use crate::app::App;
+use crate::app::ArcadeMenu;
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<ArcadeMenu>) {
     let weak = Rc::downgrade(app);
     state(app).on_dismiss_obituary(move || {
         if let Some(app) = weak.upgrade() {
-            let coop = app.arcade.coop.local.borrow().coop.clone();
+            let coop = app.model.coop.local.borrow().coop.clone();
             if let Some(coop) = coop {
                 coop.dismiss_obituary();
             }
@@ -22,9 +22,9 @@ pub fn install(app: &Rc<App>) {
 }
 
 /// Mirror the current obituary (if any) into `CoopState`.
-pub fn apply(app: &Rc<App>) {
+pub fn apply(app: &Rc<ArcadeMenu>) {
     let obituary = {
-        let l = app.arcade.coop.local.borrow();
+        let l = app.model.coop.local.borrow();
         l.coop.as_ref().and_then(|c| c.view().obituary.clone())
     };
     let st = state(app);

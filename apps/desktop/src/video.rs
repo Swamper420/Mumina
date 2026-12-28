@@ -13,7 +13,7 @@ use slint::{Model, ModelRc, VecModel};
 use tokio::sync::watch;
 
 use crate::ShareTile;
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::pixels::{JpegCompositor, Rgba, rgba_from_bytes};
 
 /// Decode bound for remote screens (keeps 1440p/4K shares cheap to draw).
@@ -42,7 +42,7 @@ impl VideoUi {
 }
 
 /// Start/stop viewers and rebuild the tile list for the snapshot.
-pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn sync(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     let connected = crate::view::is_connected(snap);
     let own = snap.session_id;
     let mut wanted: Vec<(u16, bool)> = Vec::new();
@@ -65,7 +65,7 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
     }
 
     let to_start: Vec<u16> = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         let video = &mut st.video;
         video.viewers.retain(|sid, v| {
             let keep = wanted.iter().any(|(w, _)| w == sid);
@@ -100,6 +100,7 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
                 |p| crate::view::peer_name(snap, p),
             );
             let frame = app
+                .model
                 .st
                 .borrow()
                 .video
@@ -126,8 +127,8 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
     let local = snap.local_screen_sharing.as_ref().filter(|_| connected);
     store.set_local_share_source(local.map_or("", |i| i.source_name.as_str()).into());
     store.set_local_share_watchers(local.map_or(0, |i| i32::from(i.watcher_count)));
-    app.st.borrow_mut().video.tiles = Some(model);
-    let focus = app.st.borrow().video.focus;
+    app.model.st.borrow_mut().video.tiles = Some(model);
+    let focus = app.model.st.borrow().video.focus;
     set_focus(app, focus);
     if empty {
         crate::share::set_fullscreen(app, false);
@@ -135,24 +136,25 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
 }
 
 /// Spotlight presenter `sid` (or show the grid for `None` / a presenter that is gone).
-pub fn set_focus(app: &App, sid: Option<u16>) {
+pub fn set_focus(app: &MainPresenter, sid: Option<u16>) {
     let index = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         st.video.tiles.as_ref().and_then(|tiles| {
             sid.and_then(|sid| tiles.iter().position(|t| t.session_id == i32::from(sid)))
         })
     };
     let sid = sid.filter(|_| index.is_some());
-    app.st.borrow_mut().video.focus = sid;
+    app.model.st.borrow_mut().video.focus = sid;
     let store = app.store();
     store.set_share_focus(sid.map_or(-1, i32::from));
     store.set_share_focus_index(index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
 }
 
-fn start_viewer(app: &Rc<App>, sid: u16) {
+fn start_viewer(app: &Rc<MainPresenter>, sid: u16) {
     let (tx, rx) = watch::channel::<Option<Rgba>>(None);
     let task = app.rt.spawn(pull_loop(app.ctrl(), sid, tx));
-    app.st
+    app.model
+        .st
         .borrow_mut()
         .video
         .viewers
@@ -165,9 +167,9 @@ fn start_viewer(app: &Rc<App>, sid: u16) {
     });
 }
 
-fn show_frame(app: &App, sid: u16, image: slint::Image) {
+fn show_frame(app: &MainPresenter, sid: u16, image: slint::Image) {
     let model = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         let Some(v) = st.video.viewers.get_mut(&sid) else {
             return;
         };

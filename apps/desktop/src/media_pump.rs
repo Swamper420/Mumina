@@ -1,14 +1,13 @@
 //! Shared media player frame/status pump and transport helpers used by the chat attachment
 //! player, Watch Party, and the Files window's in-window video/audio player.
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_client_core::{ClientController, DecodedPixelFormat, MediaFramePull, MediaPlayerStatus};
 use tokio::sync::watch;
 
-use crate::app::App;
+use crate::app::UiContext;
 use crate::pixels::{Rgba, rgba_from_bytes};
 use crate::ui_util::format_clock;
 
@@ -25,7 +24,7 @@ impl MediaPump {
     }
 
     /// Start pumping decoded RGBA frames and 250 ms status snapshots for `player_id`.
-    pub fn start<F, S>(app: &Rc<App>, player_id: u32, on_frame: F, mut on_status: S) -> Self
+    pub fn start<F, S>(app: &UiContext, player_id: u32, on_frame: F, mut on_status: S) -> Self
     where
         F: FnMut(slint::Image) + 'static,
         S: FnMut(&MediaPlayerStatus) + 'static,
@@ -35,13 +34,13 @@ impl MediaPump {
         spawn_rgba_watch(rx, on_frame);
 
         let timer = slint::Timer::default();
-        let weak_app = Rc::downgrade(app);
+        let controller = Arc::downgrade(&app.ctrl);
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
             move || {
-                if let Some(app) = weak_app.upgrade()
-                    && let Ok(status) = app.ctrl.media_player_status(player_id)
+                if let Some(ctrl) = controller.upgrade()
+                    && let Ok(status) = ctrl.media_player_status(player_id)
                 {
                     on_status(&status);
                 }

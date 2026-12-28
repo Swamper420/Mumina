@@ -1,6 +1,6 @@
 //! Local presentation choices only. Never persist search terms or filenames.
 use super::FilesUi;
-use crate::app::App;
+use crate::app::FilesPresenter;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use tokio::sync::watch;
@@ -43,7 +43,7 @@ impl Layout {
 pub(super) struct Storage {
     tx: Option<watch::Sender<Layout>>,
 }
-pub fn load(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn load(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(dirs) = crate::ui_util::app_project_dirs() else {
         return;
     };

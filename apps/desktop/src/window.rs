@@ -16,7 +16,7 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::{ChannelDialogState, ConnectState, EditHistoryState, SettingsState, ShareDialogState};
 
 #[derive(Default)]
@@ -24,7 +24,7 @@ pub struct KeyState {
     ptt_down: bool,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
     store.on_drag_window(move || {
@@ -46,10 +46,10 @@ pub fn install(app: &Rc<App>) {
         a.store().set_maximized(next);
     });
     let a = Rc::clone(app);
-    store.on_close_window(move || crate::settings_ui::quit(&a));
+    store.on_close_window(move || crate::settings_ui::quit(&a.model.settings));
     let a = Rc::clone(app);
     app.ui.window().on_close_requested(move || {
-        crate::settings_ui::quit(&a);
+        crate::settings_ui::quit(&a.model.settings);
         slint::CloseRequestResponse::KeepWindowShown
     });
     let a = Rc::clone(app);
@@ -63,7 +63,7 @@ pub fn install(app: &Rc<App>) {
         let name = if button == 4 { "Mouse4" } else { "Mouse5" };
         let ss = a.ui.global::<SettingsState>();
         if pressed && ss.get_capturing_hotkey() {
-            crate::settings_ui::set_hotkey(&a, name);
+            crate::settings_ui::set_hotkey(&a.model.settings, name);
             return;
         }
         ptt(&a, name, pressed);
@@ -71,8 +71,8 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_talk(move |pressed| {
         if pressed {
-            if in_ptt_channel(&a) && !a.st.borrow().keys.ptt_down {
-                a.st.borrow_mut().keys.ptt_down = true;
+            if in_ptt_channel(&a) && !a.model.st.borrow().keys.ptt_down {
+                a.model.st.borrow_mut().keys.ptt_down = true;
                 a.ctrl.set_manual_ptt_now(true);
             }
         } else {
@@ -83,10 +83,10 @@ pub fn install(app: &Rc<App>) {
 }
 
 #[cfg(target_os = "android")]
-fn install_native_events(_app: &Rc<App>) {}
+fn install_native_events(_app: &Rc<MainPresenter>) {}
 
 #[cfg(not(target_os = "android"))]
-fn install_native_events(app: &Rc<App>) {
+fn install_native_events(app: &Rc<MainPresenter>) {
     let weak = Rc::downgrade(app);
     app.ui.window().on_winit_window_event(move |window, event| {
         let Some(app) = weak.upgrade() else {
@@ -98,7 +98,7 @@ fn install_native_events(app: &Rc<App>) {
             WindowEvent::Focused(focused) => {
                 app.store().set_focused(*focused);
                 #[cfg(feature = "games")]
-                app.arcade.main_focus(*focused);
+                app.model.arcade.model.main_focus(*focused);
                 if !focused {
                     release_ptt(&app);
                 }
@@ -126,10 +126,10 @@ fn install_native_events(app: &Rc<App>) {
 
 /// Files dropped on the main window: uploads on the Files page, else a chat attachment (the
 /// composer stages one file at a time).
-pub fn drop_files(app: &Rc<App>, paths: Vec<std::path::PathBuf>) {
-    if app.store().get_page() == crate::pages::FILES {
+pub fn drop_files(app: &Rc<MainPresenter>, paths: Vec<std::path::PathBuf>) {
+    if app.store().get_page() == crate::PageId::Files {
         for path in paths {
-            crate::files::drop_on_page(app, path);
+            crate::files::drop_on_page(&app.model.files, path);
         }
     } else if let Some(path) = paths.into_iter().next() {
         crate::attach::attach_path(app, path);
@@ -252,7 +252,7 @@ pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop>(
 /// Runs on the next event-loop turn: changing fullscreen inside the resize event would resize
 /// the window again while Slint is still dispatching that event.
 #[cfg(target_os = "windows")]
-fn sync_fullscreen_later(app: &Rc<App>) {
+fn sync_fullscreen_later(app: &Rc<MainPresenter>) {
     let weak = Rc::downgrade(app);
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
         let Some(app) = weak.upgrade() else {
@@ -485,7 +485,7 @@ fn is_printable(name: &str) -> bool {
     name.starts_with("Key") || name.starts_with("Digit") || name == "Space" || name == "Backquote"
 }
 
-fn key_event(app: &Rc<App>, text: &str, pressed: bool, repeat: bool, typing: bool) {
+fn key_event(app: &Rc<MainPresenter>, text: &str, pressed: bool, repeat: bool, typing: bool) {
     if repeat {
         return;
     }
@@ -498,8 +498,8 @@ fn key_event(app: &Rc<App>, text: &str, pressed: bool, repeat: bool, typing: boo
     ptt(app, &name, pressed);
 }
 
-fn ptt(app: &Rc<App>, name: &str, pressed: bool) {
-    let down = app.st.borrow().keys.ptt_down;
+fn ptt(app: &Rc<MainPresenter>, name: &str, pressed: bool) {
+    let down = app.model.st.borrow().keys.ptt_down;
     if !pressed {
         if down && matches_hotkey(app, name) {
             release_ptt(app);
@@ -509,19 +509,19 @@ fn ptt(app: &Rc<App>, name: &str, pressed: bool) {
     if down || !ptt_allowed(app) || !matches_hotkey(app, name) {
         return;
     }
-    app.st.borrow_mut().keys.ptt_down = true;
+    app.model.st.borrow_mut().keys.ptt_down = true;
     app.ctrl.set_manual_ptt_now(true);
 }
 
-pub(crate) fn release_ptt(app: &Rc<App>) {
-    let was = std::mem::take(&mut app.st.borrow_mut().keys.ptt_down);
+pub(crate) fn release_ptt(app: &Rc<MainPresenter>) {
+    let was = std::mem::take(&mut app.model.st.borrow_mut().keys.ptt_down);
     if was {
         app.ctrl.set_manual_ptt_now(false);
     }
 }
 
-pub(crate) fn matches_hotkey(app: &App, name: &str) -> bool {
-    let st = app.st.borrow();
+pub(crate) fn matches_hotkey(app: &MainPresenter, name: &str) -> bool {
+    let st = app.model.st.borrow();
     let Some(snap) = st.snap.as_ref() else {
         return false;
     };
@@ -529,15 +529,15 @@ pub(crate) fn matches_hotkey(app: &App, name: &str) -> bool {
 }
 
 // An explicit press on the touch dock also works while a dialog is open.
-fn in_ptt_channel(app: &App) -> bool {
-    app.st.borrow().snap.as_ref().is_some_and(|s| {
+fn in_ptt_channel(app: &MainPresenter) -> bool {
+    app.model.st.borrow().snap.as_ref().is_some_and(|s| {
         crate::view::is_connected(s)
             && s.current_channel_id.is_some()
             && s.settings.voice_mode == VoiceActivationMode::PushToTalk
     })
 }
 
-fn ptt_allowed(app: &App) -> bool {
+fn ptt_allowed(app: &MainPresenter) -> bool {
     in_ptt_channel(app)
         && !app.ui.global::<ConnectState>().get_open()
         && !app.ui.global::<SettingsState>().get_open()

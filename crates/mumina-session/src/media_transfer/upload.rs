@@ -3,7 +3,7 @@
 use std::io::{Read, SeekFrom};
 use std::path::Path;
 
-use mumina_net::{quinn, read_cbor_frame, write_cbor_frame, write_stream_kind};
+use mumina_net::{read_cbor_frame, write_cbor_frame, write_stream_kind};
 use mumina_protocol::{
     AttachmentMetaDto, ChannelId, ChunkUploadAck, ChunkUploadHeader, ChunkedUploadInit,
     ChunkedUploadInitResponse, DEFAULT_TRANSFER_CHUNK_BYTES, StreamKind,
@@ -65,10 +65,8 @@ pub(crate) async fn hash_file_with_progress(
 /// Upload a local file via `StreamKind::MediaUploadChunked` (with instant SHA-256 deduplication,
 /// per-chunk verification, pause/resume, live speed limiter, progress reporting, cancellation, and
 /// automatic resume).
-#[allow(clippy::too_many_arguments)] // Transfer context and per-attachment metadata.
 pub(crate) async fn upload_file_chunked(
-    conn: &quinn::Connection,
-    max_upload_bytes: u64,
+    session: &crate::ClientSession,
     channel_id: ChannelId,
     path: &Path,
     filename: String,
@@ -76,6 +74,9 @@ pub(crate) async fn upload_file_chunked(
     observer: &TransferObserver,
     library: bool,
 ) -> Result<UploadOutcome, ClientError> {
+    let conn = &session.conn;
+    let max_upload_bytes = session.max_upload_bytes();
+    let probe = session.media_probe;
     let meta = tokio::fs::metadata(path).await?;
     let byte_len = meta.len();
     if byte_len == 0 {
@@ -93,16 +94,19 @@ pub(crate) async fn upload_file_chunked(
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_millis()).ok());
-    let file = path.to_owned();
-    let mime = mime_type.clone();
-    let mut details = tokio::task::spawn_blocking(move || {
-        std::fs::File::open(file)
-            .ok()
-            .map(|f| probe_details(f, byte_len, &mime))
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default();
+    let mut details = if let Some(read) = probe {
+        let file = path.to_owned();
+        let mime = mime_type.clone();
+        tokio::task::spawn_blocking(move || {
+            std::fs::File::open(file)
+                .map(|f| read(Box::new(f), byte_len, &mime))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        Default::default()
+    };
     details.modified_ms = modified_ms;
     let options = mumina_protocol::UploadOptions { library, details };
     let mut resume_upload_id: Option<String> = None;
@@ -304,14 +308,16 @@ pub(crate) async fn upload_file_chunked(
 
 /// Upload in-memory bytes using `StreamKind::MediaUploadChunked` (with instant SHA-256 dedup).
 pub(crate) async fn upload_bytes_chunked(
-    conn: &quinn::Connection,
-    max_upload_bytes: u64,
+    session: &crate::ClientSession,
     channel_id: ChannelId,
     filename: String,
     mime_type: String,
     data: Vec<u8>,
     library: bool,
 ) -> Result<UploadOutcome, ClientError> {
+    let conn = &session.conn;
+    let max_upload_bytes = session.max_upload_bytes();
+    let probe = session.media_probe;
     let byte_len = data.len() as u64;
     if byte_len == 0 {
         return Err(ClientError::MediaError("cannot upload empty file".into()));
@@ -327,7 +333,9 @@ pub(crate) async fn upload_bytes_chunked(
     let (details, content_sha256) = tokio::task::spawn_blocking(move || {
         let digest = Sha256::digest(&shared).into();
         (
-            probe_details(std::io::Cursor::new(shared), byte_len, &mime),
+            probe
+                .map(|read| read(Box::new(std::io::Cursor::new(shared)), byte_len, &mime))
+                .unwrap_or_default(),
             digest,
         )
     })
@@ -434,32 +442,5 @@ pub(crate) async fn upload_bytes_chunked(
         }),
         Some(Err(err)) => Err(err),
         None => Err(send_res.err().unwrap_or(ClientError::ChannelClosed)),
-    }
-}
-
-fn probe_details(
-    reader: impl std::io::Read + std::io::Seek + Send + 'static,
-    len: u64,
-    mime: &str,
-) -> mumina_protocol::MediaDetails {
-    use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig};
-    if !(mime.starts_with("video/") || mime.starts_with("audio/") || mime.starts_with("image/")) {
-        return Default::default();
-    }
-    let cfg = MediaDecoderConfig {
-        max_width: 320,
-        max_height: 180,
-        format: DecodedPixelFormat::I420,
-        audio_rate: Some(48000),
-    };
-    let Ok((_, info)) = MediaDecoder::open_reader(reader, len, &cfg) else {
-        return Default::default();
-    };
-    mumina_protocol::MediaDetails {
-        modified_ms: None,
-        dimensions: info
-            .has_video
-            .then_some((info.source_width, info.source_height)),
-        duration_ms: info.duration_ms.filter(|d| *d > 0),
     }
 }

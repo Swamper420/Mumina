@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
-import { Store } from "store.slint";
+import { PageId, Store } from "store.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
@@ -88,7 +88,7 @@ export component ChatPane inherits Rectangle {
     // A chat text field has keyboard focus (printable push-to-talk keys type instead).
     out property <bool> typing: composer.has-focus || root.search-has-focus || Store.emoji-picker-open;
 
-    if !root.narrow && !Store.connected && Store.page == 0: WelcomeCard { }
+    if !root.narrow && !Store.connected && Store.page == PageId.none: WelcomeCard { }
 
     Rectangle {
       visible: Store.connected;

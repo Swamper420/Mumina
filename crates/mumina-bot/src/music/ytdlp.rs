@@ -166,7 +166,7 @@ pub struct YtDlpResolver {
 impl YtDlpResolver {
     #[must_use]
     pub fn new(config: YtDlpConfig) -> Self {
-        mumina_client_core::install_tls_crypto_provider();
+        mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::builder().build().unwrap_or_default();
         Self { config, http }
     }

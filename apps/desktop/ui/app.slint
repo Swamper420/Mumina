@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
-import { Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
+import { PageId, Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
 import { ConnectKind, ConnectState } from "connect_state.slint";
 import { ConnectDialog } from "connect_dialog.slint";
 import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
@@ -19,7 +19,7 @@ import { ShareDialog } from "share_dialog.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
-export { Theme, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
+export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -61,13 +61,13 @@ export component AppWindow inherits Window {
     // A page (music, files) over the window: Esc closes its top-most dialog, else goes
     // back. Context menus and window dialogs close first.
     function page-escape() -> bool {
-        if Store.page == 0 || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open {
+        if Store.page == PageId.none || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open {
             return false;
         }
-        if Store.page == 1 && !MusicState.escape() {
+        if Store.page == PageId.music && !MusicState.escape() {
             MusicState.back();
         }
-        if Store.page == 2 && !FilesState.escape() {
+        if Store.page == PageId.files && !FilesState.escape() {
             FilesState.back();
         }
         true
@@ -175,7 +175,7 @@ export component AppWindow inherits Window {
             if e.text == Key.Escape && root.page-escape() {
                 return accept;
             }
-            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == 0 {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == PageId.none {
                 if Store.search-open {
                     chat.focus-search();
                 } else {
@@ -201,13 +201,13 @@ export component AppWindow inherits Window {
                 return accept;
             }
             // Pages have their own text fields: printable PTT keys stay off while one is shown.
-            if Store.key-event(e.text, true, e.repeat, chat.typing || Store.page != 0) {
+            if Store.key-event(e.text, true, e.repeat, chat.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject
         }
         capture-key-released(e) => {
-            if Store.key-event(e.text, false, false, chat.typing || Store.page != 0) {
+            if Store.key-event(e.text, false, false, chat.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject
@@ -342,7 +342,7 @@ export component AppWindow inherits Window {
 
         // Music or Files as a page: covers everything below the title bar on desktop, or the full
         // safe area on phones (each page draws its own PageHeader with Back).
-        if Store.page != 0: Rectangle {
+        if Store.page != PageId.none: Rectangle {
             x: root.edge + root.inset-left;
             y: Theme.touch ? root.edge + root.inset-top : titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
             width: root.width - self.x - root.edge - root.inset-right;
@@ -361,10 +361,10 @@ export component AppWindow inherits Window {
                 horizontal-tiling: repeat;
                 vertical-tiling: repeat;
             }
-            if Store.page == 1: MusicView {
+            if Store.page == PageId.music: MusicView {
                 embedded: true;
             }
-            if Store.page == 2: FilesView {
+            if Store.page == PageId.files: FilesView {
                 embedded: true;
             }
         }
@@ -386,7 +386,7 @@ export component AppWindow inherits Window {
             limit-height: root.height - self.y - root.inset-bottom - root.dock-height - 14px;
         }
 
-        if PartyState.active && !Store.share-fullscreen && (!Theme.touch || (root.party-visible && Store.page == 0)): PartyPanel {
+        if PartyState.active && !Store.share-fullscreen && (!Theme.touch || (root.party-visible && Store.page == PageId.none)): PartyPanel {
             narrow: Theme.touch;
             limit-height: root.height - root.inset-top - root.inset-bottom - root.dock-height - (Theme.touch ? 54px : 82px);
             width: Theme.touch

@@ -3,12 +3,12 @@
 use super::*;
 use mumina_protocol::HistoryQuery;
 
-pub(super) fn latest(app: &Rc<App>) {
-    let Some(ch) = app.st.borrow().chat.selected else {
+pub(super) fn latest(app: &Rc<ChatPresenter>) {
+    let Some(ch) = app.conversation().chat.selected else {
         return;
     };
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let log = st.chat.logs.entry(ch).or_default();
         *log = ChannelLog {
             generation: log.generation + 1,
@@ -18,12 +18,12 @@ pub(super) fn latest(app: &Rc<App>) {
     render(app);
     fetch_page(app, ch, None, false);
 }
-pub(super) fn newer(app: &Rc<App>) {
-    let Some(ch) = app.st.borrow().chat.selected else {
+pub(super) fn newer(app: &Rc<ChatPresenter>) {
+    let Some(ch) = app.conversation().chat.selected else {
         return;
     };
     let (after, generation) = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let log = st.chat.logs.entry(ch).or_default();
         let Some(after) = log.context else { return };
         if log.loading {
@@ -41,7 +41,7 @@ pub(super) fn newer(app: &Rc<App>) {
         },
         move |app, res| {
             {
-                let mut st = app.st.borrow_mut();
+                let mut st = app.conversation_mut();
                 let log = st.chat.logs.entry(ch).or_default();
                 if log.generation != generation {
                     return;
@@ -60,16 +60,16 @@ pub(super) fn newer(app: &Rc<App>) {
         },
     );
 }
-pub(super) fn search_all(app: &Rc<App>) {
+pub(super) fn search_all(app: &Rc<ChatPresenter>) {
     let query = app.store().get_search_query().to_string();
     if query.trim().is_empty() {
         return;
     }
-    let Some(ch) = app.st.borrow().chat.selected else {
+    let Some(ch) = app.conversation().chat.selected else {
         return;
     };
     let (generation, mut before) = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let log = st.chat.logs.entry(ch).or_default();
         if log.loading {
             return;
@@ -111,7 +111,7 @@ pub(super) fn search_all(app: &Rc<App>) {
         move |app, res| {
             app.store().set_loading_history(false);
             {
-                let mut st = app.st.borrow_mut();
+                let mut st = app.conversation_mut();
                 let selected = st.chat.selected;
                 let log = st.chat.logs.entry(ch).or_default();
                 if log.generation != generation {

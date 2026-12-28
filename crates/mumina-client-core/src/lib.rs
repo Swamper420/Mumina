@@ -3,25 +3,18 @@
 //! All client state, settings persistence, identity management, audio control, and QUIC
 //! session orchestration live here so they can be integration-tested without a GUI.
 
-pub mod bot_panel;
-pub mod bot_song;
 pub mod chat;
 pub use mumina_crypto::new_message_id;
 pub mod clipboard;
 pub mod controller;
-mod device_label;
 pub mod diagnostics;
-pub mod files;
 pub mod hotkeys;
 pub mod media_player;
-pub mod media_transfer;
 pub mod models;
-pub mod session;
 pub mod settings;
 pub mod sound_pack;
 pub mod vad_calibration;
 pub mod video;
-pub mod watch_party;
 
 use std::path::{Path, PathBuf};
 
@@ -32,8 +25,12 @@ pub use mumina_audio::{
     SoundGroup, SoundOrigin,
 };
 use mumina_crypto::IdentityKeypair;
+use mumina_session::device_label;
+pub use mumina_session::{
+    ClientError, bot_panel, bot_song, files, install_tls_crypto_provider, media_transfer, session,
+    watch_party,
+};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 pub use bot_panel::{
     BotPanels, BotPanelsStatus, IncomingPanelRequest, LivePanel, PANEL_REQUEST_TIMEOUT,
@@ -104,95 +101,15 @@ pub use watch_party::{
     plan_watch_party_sync,
 };
 
-/// Install `rustls`'s process-wide `ring` crypto provider once (safe to call multiple times).
-/// Required before any `reqwest`/`rustls` HTTPS client (such as model downloads or the desktop
-/// auto-updater) runs when `rustls-no-provider` is enabled.
-pub fn install_tls_crypto_provider() {
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
-#[derive(Debug, Error)]
-pub enum ClientError {
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("TOML parse error: {0}")]
-    TomlDecode(#[from] toml::de::Error),
-    #[error("TOML serialize error: {0}")]
-    TomlEncode(#[from] toml::ser::Error),
-    #[error("crypto error: {0}")]
-    Crypto(#[from] mumina_crypto::CryptoError),
-    #[error("network error: {0}")]
-    Net(#[from] mumina_net::NetError),
-    #[error("protocol error: {0}")]
-    Protocol(#[from] mumina_protocol::ProtocolError),
-    /// The server refused to sign us in; `reason` is user-facing.
-    #[error("sign-in refused: {reason}")]
-    Auth {
-        code: mumina_protocol::AuthErrorCode,
-        reason: String,
-    },
-    /// The server speaks another wire protocol version (it, or this client, needs an update).
-    #[error("{}", protocol_mismatch_text(.server, .client))]
-    ProtocolMismatch { server: u8, client: u8 },
-    #[error("unexpected protocol message: {0}")]
-    UnexpectedProtocolMessage(String),
-    #[error("session control channel closed")]
-    ChannelClosed,
-    #[error("could not resolve OS application config directory")]
-    MissingConfigDir,
-    #[error("invalid server address or invite URI: {0}")]
-    InvalidAddress(String),
-    #[error("audio error: {0}")]
-    Audio(#[from] mumina_audio::AudioError),
-    #[error("video error: {0}")]
-    Video(#[from] mumina_video::VideoError),
-    #[error("not connected to a server")]
-    NotConnected,
-    #[error("connection attempt cancelled")]
-    Cancelled,
-    #[error("invalid parameter: {0}")]
-    InvalidInput(String),
-    #[error("chat request failed: {0}")]
-    ChatError(String),
-    #[error("{0}")]
-    DrawWordList(String),
-    #[error("media transfer failed: {0}")]
-    MediaError(String),
-    /// A bot panel request failed (the bot refused it, timed out, or the server lacks panels).
-    #[error("{0}")]
-    BotPanel(String),
-    /// A pet-chicken action failed (microphone, silent cluck, ...); the text is user-facing.
-    #[error("{0}")]
-    Coop(String),
-    /// Recording, importing or packing sounds failed; the text is user-facing.
-    #[error("{0}")]
-    Sound(String),
-}
-
-impl ClientError {
-    /// The server's protocol version when the server is **newer** than this client, i.e. when
-    /// updating this client (not the server) fixes the connection.
-    #[must_use]
-    pub fn server_protocol_newer(&self) -> Option<u8> {
-        match self {
-            Self::ProtocolMismatch { server, client } if server > client => Some(*server),
-            _ => None,
+impl From<&ClientSettings> for mumina_session::SessionOptions {
+    fn from(settings: &ClientSettings) -> Self {
+        Self {
+            transport: mumina_net::ClientTransportOptions {
+                keepalive_secs: settings.quic_keepalive_secs,
+                max_datagram_bytes: settings.max_datagram_bytes,
+            },
+            media_probe: Some(mumina_video::media::probe_details),
         }
-    }
-}
-
-fn protocol_mismatch_text(server: &u8, client: &u8) -> String {
-    if server > client {
-        format!(
-            "this server runs a newer version of Mumina (protocol {server}, this client speaks \
-             {client}); update Mumina to connect"
-        )
-    } else {
-        format!(
-            "this server runs an older version of Mumina (protocol {server}, this client speaks \
-             {client}); ask the server admin to update it"
-        )
     }
 }
 

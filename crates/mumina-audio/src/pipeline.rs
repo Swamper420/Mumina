@@ -11,14 +11,7 @@ use crate::{
     compute_rms_db,
 };
 
-/// Encoded Opus packet produced by `CaptureProcessor` ready for QUIC datagram transmission.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodedVoiceFrame {
-    pub flags: VoiceFlags,
-    pub seq: u32,
-    pub timestamp: u32,
-    pub opus_payload: Bytes,
-}
+pub use mumina_protocol::EncodedVoiceFrame;
 
 /// Output of processing one capture frame including live telemetry metrics.
 #[derive(Debug, Clone, PartialEq)]

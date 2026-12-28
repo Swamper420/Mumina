@@ -20,7 +20,7 @@ use mumina_client_core::ClientSnapshot;
 use slint::ComponentHandle;
 use slint::android::AndroidApp;
 
-use crate::app::App;
+use crate::app::MainPresenter;
 
 /// What the voice foreground service currently shows (`None`: not running).
 static VOICE: Mutex<Option<String>> = Mutex::new(None);
@@ -30,7 +30,7 @@ static PICK: Mutex<Option<tokio::sync::oneshot::Sender<Vec<PathBuf>>>> = Mutex::
 
 thread_local! {
     /// The running app, for callbacks the activity delivers on the UI thread.
-    static APP: RefCell<Weak<App>> = const { RefCell::new(Weak::new()) };
+    static APP: RefCell<Weak<MainPresenter>> = const { RefCell::new(Weak::new()) };
 }
 
 /// Point HOME/XDG directories at the app's private storage (so `directories` finds the config,
@@ -98,7 +98,7 @@ pub fn resource_dirs() -> Vec<PathBuf> {
 }
 
 /// Remember the app for activity callbacks (focus changes) and start following the voice state.
-pub fn attach(app: &Rc<App>) {
+pub(crate) fn attach(app: &Rc<MainPresenter>) {
     APP.with(|a| *a.borrow_mut() = Rc::downgrade(app));
     motion::keep_flinging(app.ui.window());
     app.store().set_focused(true);

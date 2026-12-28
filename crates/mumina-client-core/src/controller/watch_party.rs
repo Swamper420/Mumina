@@ -63,7 +63,8 @@ impl ControllerState {
     /// Close the local party player (party ended, channel left, disconnected). Returns whether
     /// one was open.
     pub(super) fn leave_watch_party(&mut self) -> bool {
-        self.party_player
+        self.social
+            .party_player
             .take()
             .map(PartyPlayer::shutdown)
             .is_some()
@@ -72,6 +73,7 @@ impl ControllerState {
     /// Close the local party player if it no longer belongs to the channel we are in.
     pub(super) fn drop_party_player_outside(&mut self, channel_id: Option<ChannelId>) {
         if self
+            .social
             .party_player
             .as_ref()
             .is_some_and(|p| Some(p.channel_id) != channel_id)
@@ -85,7 +87,7 @@ impl ClientController {
     async fn party_session(&self) -> Result<(Arc<ClientSession>, ChannelId), ClientError> {
         let guard = self.state.read().await;
         let session = guard.session.clone().ok_or(ClientError::NotConnected)?;
-        let channel_id = guard.current_channel_id.ok_or_else(|| {
+        let channel_id = guard.voice.current_channel_id.ok_or_else(|| {
             ClientError::InvalidInput("join a voice channel to use watch parties".into())
         })?;
         Ok((session, channel_id))
@@ -149,7 +151,7 @@ impl ClientController {
     pub async fn set_watch_party_volume(&self, volume_pct: u8) -> Result<(), ClientError> {
         let volume_pct = volume_pct.min(100);
         let mut guard = self.state.write().await;
-        if let Some(player) = &guard.party_player {
+        if let Some(player) = &guard.social.party_player {
             let _ = self.media_players.control(
                 player.info.player_id,
                 crate::media_player::MediaPlayerCommand::SetVolume {
@@ -194,7 +196,7 @@ impl ClientController {
         let media_id = party.state.media.media_id.clone();
         {
             let guard = self.state.read().await;
-            if let Some(open) = &guard.party_player
+            if let Some(open) = &guard.social.party_player
                 && open.channel_id == channel_id
                 && open.entry_id == entry_id
                 && self.media_players.status(open.info.player_id).is_ok()
@@ -256,14 +258,14 @@ impl ClientController {
         let snap = {
             let mut guard = self.state.write().await;
             // The channel may have changed (or the session dropped) while we were downloading.
-            if guard.current_channel_id != Some(channel_id) || guard.session.is_none() {
+            if guard.voice.current_channel_id != Some(channel_id) || guard.session.is_none() {
                 player.shutdown();
                 return Err(ClientError::InvalidInput(
                     "left the channel before the watch party opened".into(),
                 ));
             }
             guard.leave_watch_party();
-            guard.party_player = Some(player);
+            guard.social.party_player = Some(player);
             guard.build_snapshot().await
         };
         let _ = self

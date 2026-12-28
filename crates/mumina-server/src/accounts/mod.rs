@@ -39,6 +39,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) struct Accounts {
     store: ServerStore,
     state: Arc<RwLock<ServerState>>,
+    parties: Arc<crate::watch_party::WatchPartyHub>,
     games: Arc<Games>,
     allow_bots: bool,
     allow_member_invites: bool,
@@ -107,11 +108,13 @@ impl Accounts {
         config: &ServerConfig,
         store: ServerStore,
         state: Arc<RwLock<ServerState>>,
+        parties: Arc<crate::watch_party::WatchPartyHub>,
         games: Arc<Games>,
     ) -> Self {
         Self {
             store,
             state,
+            parties,
             games,
             allow_bots: config.allow_bots,
             allow_member_invites: config.allow_member_invites,
@@ -207,11 +210,14 @@ impl Accounts {
             }
         };
 
-        let applied =
-            self.state
-                .write()
-                .await
-                .apply_accounts(&sessions, &snapshot, self.allow_bots);
+        let applied = self
+            .parties
+            .update_roster(
+                &self.state,
+                |roster| roster.apply_accounts(&sessions, &snapshot, self.allow_bots),
+                |applied| &applied.renamed,
+            )
+            .await;
         for kicked in applied.kicked {
             info!(
                 session_id = kicked.session_id,

@@ -9,7 +9,7 @@ use mumina_client_core::{VadCalibrationQuality, suggest_vad_thresholds};
 use slint::ComponentHandle;
 
 use crate::SettingsState;
-use crate::app::App;
+use crate::app::SettingsPresenter;
 
 const NOISE_SECS: f32 = 3.0;
 const SPEECH_SECS: f32 = 4.0;
@@ -26,7 +26,7 @@ pub(super) struct Calibration {
     timer: Option<slint::Timer>,
 }
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
     let a = Rc::clone(app);
     ss.on_start_calibration(move || start(&a));
@@ -34,7 +34,7 @@ pub(super) fn install(app: &Rc<App>) {
     ss.on_cancel_calibration(move || stop(&a, 0));
     let a = Rc::clone(app);
     ss.on_apply_calibration(move || {
-        let result = a.st.borrow().settings.calib.result;
+        let result = a.model.borrow().calib.result;
         if let Some((open, close)) = result {
             let ss = a.ui.global::<SettingsState>();
             let mut d = ss.get_draft();
@@ -50,9 +50,9 @@ pub(super) fn install(app: &Rc<App>) {
 }
 
 /// Record one post-denoise level sample while calibrating.
-pub(super) fn sample(app: &App, level_db: f32) {
-    let mut st = app.st.borrow_mut();
-    let c = &mut st.settings.calib;
+pub(super) fn sample(app: &SettingsPresenter, level_db: f32) {
+    let mut st = app.model.borrow_mut();
+    let c = &mut st.calib;
     match c.phase {
         1 => c.noise.push(level_db),
         2 => c.speech.push(level_db),
@@ -60,12 +60,12 @@ pub(super) fn sample(app: &App, level_db: f32) {
     }
 }
 
-fn start(app: &Rc<App>) {
+fn start(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
     let test_was_on = ss.get_loopback_active();
     {
-        let mut st = app.st.borrow_mut();
-        st.settings.calib = Calibration {
+        let mut st = app.model.borrow_mut();
+        st.calib = Calibration {
             phase: 1,
             started: Some(Instant::now()),
             test_was_on,
@@ -90,14 +90,14 @@ fn start(app: &Rc<App>) {
             }
         },
     );
-    app.st.borrow_mut().settings.calib.timer = Some(timer);
+    app.model.borrow_mut().calib.timer = Some(timer);
 }
 
-fn tick(app: &Rc<App>) {
+fn tick(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
     let (phase, elapsed) = {
-        let st = app.st.borrow();
-        let c = &st.settings.calib;
+        let st = app.model.borrow();
+        let c = &st.calib;
         (
             c.phase,
             c.started.map_or(0.0, |s| s.elapsed().as_secs_f32()),
@@ -108,9 +108,9 @@ fn tick(app: &Rc<App>) {
             ss.set_calib_progress((elapsed / NOISE_SECS).min(1.0));
             if elapsed >= NOISE_SECS {
                 {
-                    let mut st = app.st.borrow_mut();
-                    st.settings.calib.phase = 2;
-                    st.settings.calib.started = Some(Instant::now());
+                    let mut st = app.model.borrow_mut();
+                    st.calib.phase = 2;
+                    st.calib.started = Some(Instant::now());
                 }
                 ss.set_calib_phase(2);
                 ss.set_calib_progress(0.0);
@@ -129,13 +129,10 @@ fn tick(app: &Rc<App>) {
     }
 }
 
-fn finish(app: &Rc<App>) {
+fn finish(app: &Rc<SettingsPresenter>) {
     let (noise, speech) = {
-        let st = app.st.borrow();
-        (
-            st.settings.calib.noise.clone(),
-            st.settings.calib.speech.clone(),
-        )
+        let st = app.model.borrow();
+        (st.calib.noise.clone(), st.calib.speech.clone())
     };
     let ss = app.ui.global::<SettingsState>();
     match suggest_vad_thresholds(&noise, &speech) {
@@ -156,8 +153,7 @@ fn finish(app: &Rc<App>) {
                 )
                 .into(),
             );
-            app.st.borrow_mut().settings.calib.result =
-                Some((r.open_threshold_db, r.close_threshold_db));
+            app.model.borrow_mut().calib.result = Some((r.open_threshold_db, r.close_threshold_db));
             stop(app, 3);
         }
         Err(e) => {
@@ -168,10 +164,10 @@ fn finish(app: &Rc<App>) {
 }
 
 /// End sampling, leaving the dialog in `phase` (0 idle, 3 result shown).
-pub(super) fn stop(app: &Rc<App>, phase: i32) {
+pub(super) fn stop(app: &Rc<SettingsPresenter>, phase: i32) {
     let (was_running, test_was_on) = {
-        let mut st = app.st.borrow_mut();
-        let c = &mut st.settings.calib;
+        let mut st = app.model.borrow_mut();
+        let c = &mut st.calib;
         let running = c.phase == 1 || c.phase == 2;
         c.timer = None;
         c.phase = phase;

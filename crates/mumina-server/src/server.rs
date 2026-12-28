@@ -27,16 +27,18 @@ use crate::state::ServerState;
 use crate::store::ServerStore;
 use crate::store::accounts::{AuthFailure, Login};
 use crate::store::thumbnails::handle_thumbnail_stream;
-use crate::watch_party::broadcast_parties_ended;
+use crate::watch_party::{Batch, WatchPartyHub};
 
 /// Running QUIC SFU server handle.
 pub struct MuminaServer {
+    party_changes: mpsc::Receiver<Batch>,
     config: ServerConfig,
     endpoint: quinn::Endpoint,
     cert_fingerprint_sha256: [u8; 32],
     cert_fingerprint_display: String,
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
+    parties: Arc<WatchPartyHub>,
     panels: BotPanelHub,
     games: Arc<Games>,
     accounts: Arc<Accounts>,
@@ -49,6 +51,7 @@ struct Shared {
     cert_sha256: [u8; 32],
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
+    parties: Arc<WatchPartyHub>,
     panels: BotPanelHub,
     games: Arc<Games>,
     accounts: Arc<Accounts>,
@@ -90,10 +93,12 @@ impl MuminaServer {
             has_admin,
             initial_channels,
         )));
+        let (parties, party_changes) = WatchPartyHub::new();
         let accounts = Arc::new(Accounts::new(
             &config,
             store.clone(),
             Arc::clone(&state),
+            Arc::clone(&parties),
             Arc::clone(&games),
         ));
 
@@ -104,6 +109,8 @@ impl MuminaServer {
             cert_fingerprint_display,
             state,
             store,
+            parties,
+            party_changes,
             panels: BotPanelHub::default(),
             games,
             accounts,
@@ -139,11 +146,13 @@ impl MuminaServer {
             cert_sha256: self.cert_fingerprint_sha256,
             state: Arc::clone(&self.state),
             store: self.store,
+            parties: Arc::clone(&self.parties),
             panels: self.panels,
             games: Arc::clone(&self.games),
             accounts: Arc::clone(&self.accounts),
         };
-        let party_ticker = tokio::spawn(crate::watch_party::tick_parties(Arc::clone(&self.state)));
+        let party_delivery = tokio::spawn(crate::watch_party::deliver(self.party_changes));
+        let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
         let game_tickers = self.games.spawn_tickers();
         let account_ticker = tokio::spawn(self.accounts.follow_external_changes());
         loop {
@@ -173,6 +182,7 @@ impl MuminaServer {
         }
 
         party_ticker.abort();
+        party_delivery.abort();
         account_ticker.abort();
         for ticker in game_tickers {
             ticker.abort();
@@ -202,13 +212,13 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     };
 
     let (control_tx, control_rx) = mpsc::channel::<ControlMessage>(64);
-    let registered = shared.state.write().await.register_session(
-        &login,
-        device,
-        conn.clone(),
-        control_tx.clone(),
-    );
-    let Some(reg) = registered else {
+    let registered = {
+        let mut roster = shared.state.write().await;
+        roster
+            .register_session(&login, device, conn.clone(), control_tx.clone())
+            .map(|reg| (reg, shared.parties.snapshot()))
+    };
+    let Some((reg, active_watch_parties)) = registered else {
         let full = AuthFailure::refused(AuthErrorCode::ServerFull);
         return reject_auth(&conn, &mut ctrl_send, full).await;
     };
@@ -231,14 +241,14 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
         channels: reg.channels,
         peers: reg.all_peers,
         active_screen_shares: reg.active_screen_shares,
-        active_watch_parties: reg.active_watch_parties,
+        active_watch_parties,
         capabilities: ServerCapabilities {
             member_invites: shared.config.allow_member_invites,
             ..shared.games.offered()
         },
     };
     if let Err(err) = write_cbor_frame(&mut ctrl_send, &auth_ok).await {
-        end_session(session_id, &shared.state).await;
+        end_session(session_id, &shared).await;
         return Err(err.into());
     }
     // Only after the last early return: `disconnected` below must always follow.
@@ -282,17 +292,7 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     shared.accounts.refresh(change).await;
 
     while let Ok(Some(msg)) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await {
-        if !control::handle_control_message(
-            msg,
-            session_id,
-            &shared.state,
-            &shared.store,
-            &shared.games,
-            &shared.accounts,
-            &control_tx,
-        )
-        .await
-        {
+        if !control::handle_control_message(msg, session_id, &shared, &control_tx).await {
             break;
         }
     }
@@ -302,7 +302,7 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     dgram_task.abort();
     writer_task.abort();
 
-    end_session(session_id, &shared.state).await;
+    end_session(session_id, &shared).await;
     shared.games.disconnected(session_id, account_id).await;
     conn.close(0u32.into(), b"session ended");
     info!(session_id, "Peer disconnected");
@@ -499,8 +499,12 @@ async fn forward_voice(
 }
 
 /// Take a session off the roster and tell everyone.
-async fn end_session(session_id: SessionId, state: &RwLock<ServerState>) {
-    let Some(removal) = state.write().await.remove_session(session_id) else {
+async fn end_session(session_id: SessionId, shared: &Shared) {
+    let Some(removal) = shared
+        .parties
+        .membership(&shared.state, |state| state.remove_session(session_id))
+        .await
+    else {
         return;
     };
     let targets = &removal.control_targets;
@@ -515,7 +519,6 @@ async fn end_session(session_id: SessionId, state: &RwLock<ServerState>) {
         broadcast_control(targets, ControlMessage::ScreenShareUpdated(info)).await;
     }
     broadcast_control(targets, ControlMessage::PeerLeft { session_id }).await;
-    broadcast_parties_ended(targets, &removal.ended_parties).await;
 }
 
 /// Tell a client why its session ends, and close the connection once that has had a moment to

@@ -3,12 +3,18 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO GUI (Slint) dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
+#[cfg(feature = "devices")]
 pub mod clip;
+#[cfg(feature = "devices")]
 pub mod cue_player;
+#[cfg(feature = "devices")]
 pub mod cues;
+#[cfg(feature = "devices")]
 pub mod dpdfnet;
+#[cfg(feature = "devices")]
 pub mod engine;
 pub mod jitter;
+#[cfg(feature = "devices")]
 pub mod media_output;
 pub mod mixer;
 pub mod model_manifest;
@@ -16,23 +22,30 @@ pub mod normalizer;
 pub mod opus_codec;
 pub mod pipeline;
 pub mod resampler;
+#[cfg(feature = "devices")]
 pub mod share_audio;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(feature = "devices")]
 pub use clip::{ClipRecorder, decode_clip, encode_clip};
+#[cfg(feature = "devices")]
 pub use cue_player::CuePlayer;
+#[cfg(feature = "devices")]
 pub use cues::{
     CueMixer, CueSound, CueSynth, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue,
     SoundGroup, SoundOrigin,
 };
+#[cfg(feature = "devices")]
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
+#[cfg(feature = "devices")]
 pub use engine::{
     AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams,
     play_cue_oneshot,
 };
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
+#[cfg(feature = "devices")]
 pub use media_output::{MediaAudioOutput, MediaAudioShared};
 pub use mixer::{MAX_SENDER_GAIN, MixerTelemetry, VoiceMixer};
 pub use model_manifest::{
@@ -51,6 +64,7 @@ pub use pipeline::{
 pub use resampler::{
     LinearCubicResampler, StereoResampler, interleaved_to_mono, mono_to_interleaved,
 };
+#[cfg(feature = "devices")]
 pub use share_audio::{
     ShareAudioApp, ShareAudioCapture, ShareAudioDecoder, ShareAudioEncoder, ShareAudioMode,
     ShareAudioSource, ShareAudioSupport, list_share_audio_apps, open_share_audio,
@@ -332,6 +346,7 @@ pub struct AudioDeviceInventory {
 /// count and format of every device, which took seconds and held up Settings.
 #[must_use]
 #[cfg(target_os = "android")]
+#[cfg(feature = "devices")]
 pub fn list_audio_devices() -> AudioDeviceInventory {
     AudioDeviceInventory::default()
 }
@@ -340,6 +355,7 @@ pub fn list_audio_devices() -> AudioDeviceInventory {
 /// Gracefully returns empty lists in headless environments without an audio daemon.
 #[must_use]
 #[cfg(not(target_os = "android"))]
+#[cfg(feature = "devices")]
 pub fn list_audio_devices() -> AudioDeviceInventory {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
@@ -587,6 +603,7 @@ mod tests {
         assert!(proc.process_frame(&silence, None).unwrap().is_none());
     }
 
+    #[cfg(feature = "devices")]
     #[test]
     fn vorbis_stft_perfect_reconstruction_48khz() {
         let mut stft = VorbisStftProcessor::new(960);
@@ -632,6 +649,7 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
     }
 
+    #[cfg(feature = "devices")]
     #[test]
     fn dpdfnet_real_model_denoises_and_resets_cleanly() {
         let candidate = std::env::var_os("MUMINA_DPDFNET_MODEL_PATH")

@@ -321,7 +321,7 @@ pub(super) fn spawn_bytes(
     options: &MediaPlayerOptions,
 ) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError> {
     spawn_with(player_id, None, config, options, move |cfg| {
-        MediaDecoder::open(bytes, cfg).map_err(ClientError::from)
+        MediaDecoder::open(bytes, cfg).map_err(|e| ClientError::Video(e.into()))
     })
 }
 
@@ -335,7 +335,7 @@ pub(super) fn spawn_reader<R: Read + Seek + Send + 'static>(
     options: &MediaPlayerOptions,
 ) -> Result<(Arc<PlayerShared>, MediaPlayerInfo), ClientError> {
     spawn_with(player_id, cancel, config, options, move |cfg| {
-        MediaDecoder::open_reader(reader, size, cfg).map_err(ClientError::from)
+        MediaDecoder::open_reader(reader, size, cfg).map_err(|e| ClientError::Video(e.into()))
     })
 }
 

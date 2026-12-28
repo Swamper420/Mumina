@@ -3,7 +3,7 @@
 use super::*;
 
 impl MusicWin {
-    pub(super) fn transport(self: &Rc<Self>, app: &Rc<App>, action: i32) {
+    pub(super) fn transport(self: &Rc<Self>, app: &Rc<MusicPresenter>, action: i32) {
         let Some(music) = self.panel(app) else {
             return;
         };
@@ -33,7 +33,7 @@ impl MusicWin {
         ms.set_add_is_link(looks_like_link(text.trim()));
     }
 
-    pub(super) fn add(self: &Rc<Self>, app: &Rc<App>, placement: i32) {
+    pub(super) fn add(self: &Rc<Self>, app: &Rc<MusicPresenter>, placement: i32) {
         let ms = self.state();
         let text = ms.get_add_text().trim().to_string();
         if text.is_empty() {
@@ -57,7 +57,7 @@ impl MusicWin {
         }
     }
 
-    pub(super) fn search_youtube(self: &Rc<Self>, app: &Rc<App>, query: String) {
+    pub(super) fn search_youtube(self: &Rc<Self>, app: &Rc<MusicPresenter>, query: String) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -111,7 +111,7 @@ impl MusicWin {
         ms.set_search_loading(false);
     }
 
-    pub(super) fn playlist_action(self: &Rc<Self>, app: &Rc<App>, action: i32) {
+    pub(super) fn playlist_action(self: &Rc<Self>, app: &Rc<MusicPresenter>, action: i32) {
         let ms = self.state();
         let id = i64::from(ms.get_playlist_id());
         match action {
@@ -141,7 +141,7 @@ impl MusicWin {
 
     pub(super) fn playlist_quick_action(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         playlist_id: i32,
         action: i32,
     ) {
@@ -166,7 +166,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn prompt_accept(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn prompt_accept(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let ms = self.state();
         let name = ms.get_prompt_text().trim().to_string();
         let kind = ms.get_prompt_kind();
@@ -201,7 +201,7 @@ impl MusicWin {
     }
 
     /// Reload the playlists and open the one named in the prompt.
-    pub(super) fn select_new_playlist_after_load(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn select_new_playlist_after_load(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -221,7 +221,7 @@ impl MusicWin {
         });
     }
 
-    pub(super) fn confirm_accept(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn confirm_accept(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let ms = self.state();
         ms.set_confirm_open(false);
         let id = i64::from(ms.get_playlist_id());
@@ -238,7 +238,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn seek(self: &Rc<Self>, app: &Rc<App>, position: f32) {
+    pub(super) fn seek(self: &Rc<Self>, app: &Rc<MusicPresenter>, position: f32) {
         self.local.borrow_mut().seek_hold = Some(Instant::now());
         let position_ms = position.max(0.0) as u64;
         self.state()

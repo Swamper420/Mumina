@@ -16,7 +16,7 @@ use mumina_games_client::{DrawClock, DrawGameEnvelope, DrawGameView};
 use mumina_games_ui::{DrawChatRow, DrawState, DrawWindow};
 use slint::{Color, ComponentHandle, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::ArcadeMenu;
 
 mod screenshot;
 mod selection;
@@ -89,7 +89,7 @@ impl DrawUi {
         self.window.global::<DrawState>()
     }
 
-    pub fn on_event(self: &Rc<Self>, app: &Rc<App>, env: DrawGameEnvelope) {
+    pub fn on_event(self: &Rc<Self>, app: &Rc<ArcadeMenu>, env: DrawGameEnvelope) {
         {
             let mut l = self.local.borrow_mut();
             if env.seq <= l.seq {
@@ -155,7 +155,7 @@ impl DrawUi {
     }
 
     /// Reload everything from the core's view (after a lag or on open).
-    pub fn resync(self: &Rc<Self>, app: &Rc<App>) {
+    pub fn resync(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         let games = app.games();
         let me = Rc::clone(self);
         app.spawn(
@@ -297,7 +297,15 @@ impl DrawUi {
         )
     }
 
-    fn pointer(self: &Rc<Self>, app: &Rc<App>, kind: i32, x: f32, y: f32, shift: bool, alt: bool) {
+    fn pointer(
+        self: &Rc<Self>,
+        app: &Rc<ArcadeMenu>,
+        kind: i32,
+        x: f32,
+        y: f32,
+        shift: bool,
+        alt: bool,
+    ) {
         if !self.can_draw() {
             return;
         }
@@ -360,7 +368,7 @@ impl DrawUi {
     }
 
     /// Apply locally (the server does not echo the drawer's ops) and queue for sending.
-    fn emit(self: &Rc<Self>, app: &Rc<App>, op: DrawOp) -> bool {
+    fn emit(self: &Rc<Self>, app: &Rc<ArcadeMenu>, op: DrawOp) -> bool {
         let Some(op) = sanitize_op(op) else {
             return false;
         };
@@ -373,7 +381,7 @@ impl DrawUi {
         ok
     }
 
-    fn schedule_flush(self: &Rc<Self>, app: &Rc<App>) {
+    fn schedule_flush(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         let mut l = self.local.borrow_mut();
         if l.flush_timer.is_some() || l.in_flight {
             return;
@@ -394,7 +402,7 @@ impl DrawUi {
     }
 
     /// Send one batch; batches go out strictly one after another.
-    fn flush(self: &Rc<Self>, app: &Rc<App>) {
+    fn flush(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         let batch = {
             let mut l = self.local.borrow_mut();
             l.flush_timer = None;
@@ -424,7 +432,7 @@ impl DrawUi {
         );
     }
 
-    fn request(self: &Rc<Self>, app: &Rc<App>, req: DrawGameRequest) {
+    fn request(self: &Rc<Self>, app: &Rc<ArcadeMenu>, req: DrawGameRequest) {
         let games = app.games();
         let me = Rc::clone(self);
         app.spawn(
@@ -440,7 +448,7 @@ impl DrawUi {
     }
 
     /// Save the current canvas with the revealed word banner above it as a PNG for sharing.
-    pub(super) fn save_screenshot(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn save_screenshot(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         let (pixels, word, drawer, turn_id) = {
             let l = self.local.borrow();
             if l.last_reveal_word.is_empty() {

@@ -11,7 +11,7 @@ use mumina_protocol::{
 use slint::Model;
 
 use super::{GEN_ARTIST, MusicWin, TAB_PLAYLISTS, looks_like_link, sync};
-use crate::app::App;
+use crate::app::MusicPresenter;
 use crate::{MusicChannelRow, MusicReleaseRow};
 
 /// Max YouTube channels to show in the artist picker.
@@ -70,7 +70,7 @@ impl MusicWin {
         ms.set_artist_open(true);
     }
 
-    pub(super) fn artist_close(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn artist_close(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let was_importing = self.state().get_artist_importing();
         let _ = self.next_gen(GEN_ARTIST);
         let ms = self.state();
@@ -94,7 +94,7 @@ impl MusicWin {
         ms.set_artist_error("".into());
     }
 
-    pub(super) fn artist_search(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn artist_search(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -158,7 +158,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn artist_pick_channel(self: &Rc<Self>, app: &Rc<App>, index: i32) {
+    pub(super) fn artist_pick_channel(self: &Rc<Self>, app: &Rc<MusicPresenter>, index: i32) {
         let picked = usize::try_from(index)
             .ok()
             .and_then(|i| self.local.borrow().artist.channels.get(i).cloned());
@@ -170,7 +170,7 @@ impl MusicWin {
 
     fn load_channel_releases(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         channel_url: String,
         known_name: Option<String>,
     ) {
@@ -249,7 +249,7 @@ impl MusicWin {
         );
     }
 
-    pub(super) fn artist_apply_release_filter(&self, app: &Rc<App>) {
+    pub(super) fn artist_apply_release_filter(&self, app: &Rc<MusicPresenter>) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -260,7 +260,7 @@ impl MusicWin {
             .to_lowercase();
         let rows: Vec<MusicReleaseRow> = {
             let l = self.local.borrow();
-            let thumbs = app.music.local.borrow();
+            let thumbs = app.model.local.borrow();
             l.artist
                 .releases
                 .iter()
@@ -346,7 +346,7 @@ impl MusicWin {
             .set_artist_selected_count(i32::try_from(count).unwrap_or(i32::MAX));
     }
 
-    pub(super) fn artist_cancel_import(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn artist_cancel_import(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         if !self.state().get_artist_importing() {
             return;
         }
@@ -358,7 +358,7 @@ impl MusicWin {
         self.show_status("Artist import cancelled.");
     }
 
-    pub(super) fn artist_import(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn artist_import(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
         let Some(bot) = self.bot() else {
             return;
         };
@@ -411,7 +411,12 @@ impl MusicWin {
         }
     }
 
-    fn start_combined_import(self: &Rc<Self>, app: &Rc<App>, run: ImportRun, name: String) {
+    fn start_combined_import(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        run: ImportRun,
+        name: String,
+    ) {
         let bot = run.bot;
         let generation = run.generation;
         let wanted = name.to_lowercase();
@@ -454,7 +459,7 @@ impl MusicWin {
 
     fn find_combined_playlist_and_import(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<MusicPresenter>,
         mut run: ImportRun,
         wanted: String,
     ) {
@@ -481,7 +486,7 @@ impl MusicWin {
         });
     }
 
-    fn import_next_release(self: &Rc<Self>, app: &Rc<App>, mut run: ImportRun) {
+    fn import_next_release(self: &Rc<Self>, app: &Rc<MusicPresenter>, mut run: ImportRun) {
         let Some(release) = run.remaining.pop_front() else {
             self.finish_artist_import(app, run);
             return;
@@ -536,7 +541,7 @@ impl MusicWin {
         });
     }
 
-    fn finish_artist_import(self: &Rc<Self>, app: &Rc<App>, run: ImportRun) {
+    fn finish_artist_import(self: &Rc<Self>, app: &Rc<MusicPresenter>, run: ImportRun) {
         let ms = self.state();
         ms.set_artist_importing(false);
         ms.set_artist_import_progress(1.0);

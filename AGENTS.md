@@ -62,10 +62,11 @@ crates/
   mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback. ZERO net/tokio/GUI.
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
+  mumina-session/       Shared headless QUIC sessions, auth, chat, transfers, files, bot panels and watch-party clocks. NO audio/video or GUI dependencies.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
   mumina-games-server/  Optional (feature `games`): race rooms, Draw & Guess and chicken hubs + their SQLite tables. Never depends on mumina-server.
   mumina-games-client/  Optional (feature `games`): `GamesClient` on top of client-core. Headless, NO GUI.
-  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
+  mumina-bot/           Bot SDK + `mumina-bot` CLI on top of mumina-session: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
   mumina-e2e-tests/     Loopback tests of client-core against a real mumina-server (test targets only, `publish = false`).
   mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). No Mumina crate deps.
 apps/
@@ -196,7 +197,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 ## 7. Current Project Status
 
 - **Current release:** `v8.5.1` (`PROTOCOL_VERSION = 8`).
-- **In progress:** v9.0 (`PROTOCOL_VERSION = 9` on `main`, workspace version still `8.5.1`). Phases 1–3 are written, Phase 4 is partly done and Phase 5 has not started. Read the Status section of [docs/V9_PLAN.md](./docs/V9_PLAN.md) for what is verified and what comes next.
+- **In progress:** v9.0 (`PROTOCOL_VERSION = 9` on `main`, workspace version still `8.5.1`). Phases 1–4 are implemented and Phase 5 has not started. Read the Status section of [docs/V9_PLAN.md](./docs/V9_PLAN.md) for what is verified and what comes next.
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

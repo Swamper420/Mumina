@@ -29,9 +29,9 @@ impl ClientController {
         let (session, deafened) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            let prev_muted = guard.self_muted;
-            guard.self_muted = muted;
-            if let Some(audio) = &guard.audio {
+            let prev_muted = guard.voice.self_muted;
+            guard.voice.self_muted = muted;
+            if let Some(audio) = &guard.voice.audio {
                 audio.set_muted(muted);
             }
             if prev_muted != muted {
@@ -41,7 +41,7 @@ impl ClientController {
                     SoundCue::Unmute
                 });
             }
-            (sess, guard.self_deafened)
+            (sess, guard.voice.self_deafened)
         };
 
         session.set_voice_state(muted, deafened).await?;
@@ -56,15 +56,15 @@ impl ClientController {
         let (session, muted) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            let prev_deafened = guard.self_deafened;
-            guard.self_deafened = deafened;
+            let prev_deafened = guard.voice.self_deafened;
+            guard.voice.self_deafened = deafened;
             self.video_hub.audio.set_deafened(deafened);
             if deafened {
-                guard.self_muted = true;
+                guard.voice.self_muted = true;
             }
-            if let Some(audio) = &guard.audio {
+            if let Some(audio) = &guard.voice.audio {
                 audio.set_deafened(deafened);
-                audio.set_muted(guard.self_muted);
+                audio.set_muted(guard.voice.self_muted);
             }
             if prev_deafened != deafened {
                 guard.play_cue(if deafened {
@@ -73,7 +73,7 @@ impl ClientController {
                     SoundCue::Undeafen
                 });
             }
-            (sess, guard.self_muted)
+            (sess, guard.voice.self_muted)
         };
 
         session.set_voice_state(muted, deafened).await?;
@@ -106,7 +106,7 @@ impl ClientController {
                     SoundCue::Unmute
                 });
             }
-            if let Some(audio) = &guard.audio {
+            if let Some(audio) = &guard.voice.audio {
                 audio.set_sender_gain(session_id, f32::from(clamped_pct) / 100.0);
                 audio.set_sender_muted(session_id, local_muted);
             }
@@ -123,9 +123,9 @@ impl ClientController {
     pub fn set_manual_ptt_now(&self, pressed: bool) {
         self.manual_ptt.store(pressed, Ordering::Release);
         if let Ok(guard) = self.state.try_read()
-            && let Some(audio) = &guard.audio
+            && let Some(audio) = &guard.voice.audio
         {
-            audio.set_ptt_pressed(pressed || guard.hotkey.is_pressed());
+            audio.set_ptt_pressed(pressed || guard.voice.hotkey.is_pressed());
         }
     }
 
@@ -176,15 +176,15 @@ impl ClientController {
             let (mut guard, saved) = tokio::task::spawn_blocking(move || {
                 let saved = guard.engine.update_settings(next)?;
                 if reset_ptt {
-                    guard.manual_ptt.store(false, Ordering::Release);
-                    if let Some(audio) = &guard.audio {
+                    guard.voice.manual_ptt.store(false, Ordering::Release);
+                    if let Some(audio) = &guard.voice.audio {
                         audio.reset_ptt();
                     }
                 }
                 if rebind {
                     // The retired input worker may still report a key edge
                     // while stopping. Never share its flag with a new binding.
-                    guard.hotkey = create_hotkey_backend(
+                    guard.voice.hotkey = create_hotkey_backend(
                         saved.linux_hotkey_mode,
                         &saved.ptt_hotkey,
                         Arc::new(AtomicBool::new(false)),
@@ -206,9 +206,11 @@ impl ClientController {
                     .await?;
             }
             guard
+                .screen
                 .video_hub
                 .set_prefer_hardware_decode(saved.video_hardware_decode);
             guard
+                .screen
                 .video_hub
                 .audio
                 .set_output_device(saved.output_device_id.clone());
@@ -228,15 +230,15 @@ impl ClientController {
             );
             self.cue_router.sync_settings(&saved);
 
-            let model_recheck = guard.model_auto_install_enabled
+            let model_recheck = guard.model.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);
             if model_recheck
                 && matches!(
-                    guard.model_auto_install,
+                    guard.model.model_auto_install,
                     ModelAutoInstallState::Failed { .. }
                 )
             {
-                guard.model_auto_install = ModelAutoInstallState::Idle;
+                guard.model.model_auto_install = ModelAutoInstallState::Idle;
             }
 
             let needs_audio_restart = prev.input_device_id != saved.input_device_id
@@ -257,19 +259,19 @@ impl ClientController {
                 || prev.jitter_target_ms != saved.jitter_target_ms
                 || prev.jitter_max_ms != saved.jitter_max_ms;
 
-            if guard.current_channel_id.is_some()
+            if guard.voice.current_channel_id.is_some()
                 && let Some(session) = guard.session.clone()
             {
-                if needs_audio_restart || guard.audio.is_none() {
+                if needs_audio_restart || guard.voice.audio.is_none() {
                     Self::start_audio_locked(&mut guard, session);
-                } else if let Some(audio) = &guard.audio {
+                } else if let Some(audio) = &guard.voice.audio {
                     audio.apply_live_params(live_params_from_settings(&saved));
                 }
-            } else if guard.loopback_active {
-                if needs_audio_restart || guard.audio.is_none() {
+            } else if guard.voice.loopback_active {
+                if needs_audio_restart || guard.voice.audio.is_none() {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
-                } else if let Some(audio) = &guard.audio {
+                } else if let Some(audio) = &guard.voice.audio {
                     audio.apply_live_params(live_params_from_settings(&saved));
                 }
             }
@@ -296,7 +298,7 @@ impl ClientController {
             .unwrap_or_default();
         let snap = {
             let mut guard = self.state.write().await;
-            guard.models.clone_from(&models);
+            guard.model.models.clone_from(&models);
             guard.build_snapshot().await
         };
         let _ = self
@@ -321,13 +323,13 @@ impl ClientController {
 
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.models = models;
+            guard.model.models = models;
             if guard.engine.settings().dpdfnet_model == model_id {
-                if guard.current_channel_id.is_some()
+                if guard.voice.current_channel_id.is_some()
                     && let Some(session) = guard.session.clone()
                 {
                     Self::start_audio_locked(&mut guard, session);
-                } else if guard.loopback_active {
+                } else if guard.voice.loopback_active {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
                 }
@@ -357,35 +359,35 @@ impl ClientController {
         let snapshot = {
             let mut guard = self.state.write().await;
             if enabled {
-                guard.loopback_playback = playback;
-                if guard.loopback_active
-                    && let Some(audio) = &guard.audio
+                guard.voice.loopback_playback = playback;
+                if guard.voice.loopback_active
+                    && let Some(audio) = &guard.voice.audio
                 {
                     audio.set_loopback_playback(playback);
-                } else if guard.current_channel_id.is_some()
+                } else if guard.voice.current_channel_id.is_some()
                     && let Some(session) = guard.session.clone()
                 {
-                    if guard.audio.is_some() {
+                    if guard.voice.audio.is_some() {
                         guard.resume_loopback();
                     } else {
-                        guard.loopback_active = true;
+                        guard.voice.loopback_active = true;
                         Self::start_audio_locked(&mut guard, session);
                     }
                 } else {
                     guard.stop_audio();
                     self.start_loopback_locked(&mut guard);
                 }
-                if !guard.loopback_active {
-                    start_err = guard.audio_error.clone();
+                if !guard.voice.loopback_active {
+                    start_err = guard.voice.audio_error.clone();
                 }
-            } else if guard.current_channel_id.is_some() {
-                if let Some(audio) = &guard.audio {
+            } else if guard.voice.current_channel_id.is_some() {
+                if let Some(audio) = &guard.voice.audio {
                     audio.set_loopback_enabled(false);
                 }
-                guard.loopback_active = false;
+                guard.voice.loopback_active = false;
             } else {
                 guard.stop_audio();
-                guard.audio_error = None;
+                guard.voice.audio_error = None;
             }
             guard.build_snapshot().await
         };
@@ -395,9 +397,9 @@ impl ClientController {
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
 
         if let Some(err) = start_err {
-            return Err(ClientError::Audio(mumina_audio::AudioError::DeviceError(
-                err,
-            )));
+            return Err(ClientError::Audio(
+                mumina_audio::AudioError::DeviceError(err).into(),
+            ));
         }
         Ok(snapshot)
     }
@@ -412,27 +414,27 @@ impl ClientController {
         guard: &mut ControllerState,
     ) {
         let mut cfg = audio_config(guard);
-        cfg.mic_test_playback = Some(guard.loopback_playback);
+        cfg.mic_test_playback = Some(guard.voice.loopback_playback);
         match AudioEngine::start_loopback(cfg) {
             Ok(audio) => {
                 guard.cue_router.set_audio_handle(audio.cue_handle());
-                guard.audio = Some(audio);
-                guard.audio_error = None;
-                guard.loopback_active = true;
+                guard.voice.audio = Some(audio);
+                guard.voice.audio_error = None;
+                guard.voice.loopback_active = true;
 
                 let state_tick = Arc::clone(state);
                 let tx_tick = events_tx.clone();
-                let last_telemetry = Arc::clone(&guard.last_telemetry);
-                guard.loopback_task = Some(tokio::spawn(async move {
+                let last_telemetry = Arc::clone(&guard.voice.last_telemetry);
+                guard.voice.loopback_task = Some(tokio::spawn(async move {
                     let mut interval = tokio::time::interval(Duration::from_millis(60));
                     loop {
                         interval.tick().await;
                         let telemetry = {
                             let guard = state_tick.read().await;
-                            if !guard.loopback_active || guard.session.is_some() {
+                            if !guard.voice.loopback_active || guard.session.is_some() {
                                 break;
                             }
-                            if let Some(audio) = &guard.audio {
+                            if let Some(audio) = &guard.voice.audio {
                                 let ls = audio.local_speaking();
                                 VoiceTelemetry {
                                     local_speaking: ls,
@@ -466,9 +468,9 @@ impl ClientController {
             Err(err) => {
                 warn!(error = %err, "failed to start loopback audio engine");
                 guard.cue_router.set_audio_handle(None);
-                guard.audio = None;
-                guard.loopback_active = false;
-                guard.audio_error = Some(err.to_string());
+                guard.voice.audio = None;
+                guard.voice.loopback_active = false;
+                guard.voice.audio_error = Some(err.to_string());
             }
         }
     }
@@ -481,17 +483,17 @@ impl ClientController {
 
         match AudioEngine::start(cfg, encoded_tx) {
             Ok(audio) => {
-                guard.loopback_active = testing;
-                for (&sid, ov) in &guard.peer_overrides {
+                guard.voice.loopback_active = testing;
+                for (&sid, ov) in &guard.social.peer_overrides {
                     audio.set_sender_gain(sid, f32::from(ov.volume_pct) / 100.0);
                     audio.set_sender_muted(sid, ov.muted);
                 }
-                for &sid in &guard.bot_sessions {
+                for &sid in &guard.social.bot_sessions {
                     audio.set_sender_normalization(sid, false);
                 }
                 guard.cue_router.set_audio_handle(audio.cue_handle());
-                guard.audio = Some(audio);
-                guard.audio_error = None;
+                guard.voice.audio = Some(audio);
+                guard.voice.audio_error = None;
 
                 let active_channel = guard.start_voice_route();
                 let generation = session.restart_voice_stream();
@@ -510,8 +512,8 @@ impl ClientController {
             Err(err) => {
                 warn!(error = %err, "failed to start live audio engine");
                 guard.cue_router.set_audio_handle(None);
-                guard.audio = None;
-                guard.audio_error = Some(err.to_string());
+                guard.voice.audio = None;
+                guard.voice.audio_error = Some(err.to_string());
             }
         }
     }
@@ -561,10 +563,13 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
     let denoiser_enabled =
         settings.noise_suppression_enabled && settings.denoiser_backend == DenoiserBackend::DpdfNet;
     AudioEngineConfig {
-        initially_muted: guard.self_muted,
-        initially_deafened: guard.self_deafened,
+        initially_muted: guard.voice.self_muted,
+        initially_deafened: guard.voice.self_deafened,
         capture_holds: Arc::clone(&guard.cue_router.capture_holds),
-        mic_test_playback: guard.loopback_active.then_some(guard.loopback_playback),
+        mic_test_playback: guard
+            .voice
+            .loopback_active
+            .then_some(guard.voice.loopback_playback),
         input_device_id: settings.input_device_id.clone(),
         output_device_id: settings.output_device_id.clone(),
         preferred_sample_rate_hz: settings.preferred_sample_rate_hz,

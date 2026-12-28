@@ -91,7 +91,7 @@ impl WaylandClipboard {
             return None;
         };
         // SAFETY: winit's `wl_display` outlives this reader: the app drops it (stopping and
-        // joining the thread) in `App::shutdown`, before the event loop and window go away.
+        // joining the thread) in `MainPresenter::shutdown`, before the event loop and window go away.
         #[allow(unsafe_code)] // Sharing the window's Wayland connection needs the raw pointer.
         let backend = unsafe {
             wayland_backend::client::Backend::from_foreign_display(handle.display.as_ptr().cast())

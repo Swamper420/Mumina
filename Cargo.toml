@@ -11,6 +11,7 @@ members = [
     "crates/mumina-net",
     "crates/mumina-games-server",
     "crates/mumina-server",
+    "crates/mumina-session",
     "crates/mumina-client-core",
     "crates/mumina-games-client",
     "crates/mumina-e2e-tests",
@@ -45,6 +46,7 @@ mumina-audio = { path = "crates/mumina-audio" }
 mumina-video = { path = "crates/mumina-video" }
 mumina-net = { path = "crates/mumina-net" }
 mumina-games-server = { path = "crates/mumina-games-server" }
+mumina-session = { path = "crates/mumina-session" }
 mumina-client-core = { path = "crates/mumina-client-core" }
 mumina-games-client = { path = "crates/mumina-games-client" }
 

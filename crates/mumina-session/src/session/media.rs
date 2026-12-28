@@ -24,7 +24,7 @@ impl ClientSession {
         self.upload_bytes_to(channel_id, filename, mime_type, data, false)
             .await
     }
-    pub(crate) async fn upload_bytes_to(
+    pub async fn upload_bytes_to(
         &self,
         channel_id: ChannelId,
         filename: String,
@@ -33,13 +33,7 @@ impl ClientSession {
         library: bool,
     ) -> Result<AttachmentMetaDto, ClientError> {
         let outcome = crate::media_transfer::upload_bytes_chunked(
-            &self.conn,
-            self.max_upload_bytes,
-            channel_id,
-            filename,
-            mime_type,
-            data,
-            library,
+            self, channel_id, filename, mime_type, data, library,
         )
         .await?;
         Ok(outcome.meta)
@@ -72,7 +66,7 @@ impl ClientSession {
         self.upload_file_to(channel_id, path, mime_type, observer, false)
             .await
     }
-    pub(crate) async fn upload_file_to(
+    pub async fn upload_file_to(
         &self,
         channel_id: ChannelId,
         path: &Path,
@@ -87,8 +81,7 @@ impl ClientSession {
             .to_string();
         let resolved_mime = mime_type.unwrap_or_else(|| guess_mime_from_filename(&filename));
         crate::media_transfer::upload_file_chunked(
-            &self.conn,
-            self.max_upload_bytes,
+            self,
             channel_id,
             path,
             filename,
@@ -99,7 +92,7 @@ impl ClientSession {
         .await
     }
 
-    pub(crate) async fn download_video_thumbnail(
+    pub async fn download_video_thumbnail(
         &self,
         media_id: &str,
     ) -> Result<Option<Vec<u8>>, ClientError> {
@@ -169,7 +162,7 @@ impl ClientSession {
             .await
     }
 
-    pub(crate) async fn open_remote_media_reader(
+    pub async fn open_remote_media_reader(
         &self,
         media_id: &str,
     ) -> Result<crate::media_transfer::RemoteReaderInit, ClientError> {

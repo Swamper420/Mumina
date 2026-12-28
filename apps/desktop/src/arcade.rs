@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Global};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::MenuState;
-use crate::app::App;
+use crate::app::ArcadeMenu;
 
 /// `MenuState.kind` of the Arcade menu.
 const MENU: i32 = 4;
@@ -46,7 +46,7 @@ impl Game {
     }
 }
 
-/// UI-thread state of the games (lives in `App`).
+/// UI-thread state of the games (lives in `ArcadeMenu`).
 pub struct Arcade {
     client: GamesClient,
     /// The open Draw & Guess rooms, as last heard.
@@ -95,13 +95,13 @@ impl Arcade {
     }
 }
 
-impl App {
+impl ArcadeMenu {
     pub fn games(&self) -> GamesClient {
-        self.arcade.client.clone()
+        self.model.client.clone()
     }
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<ArcadeMenu>) {
     let store = app.store();
     match app.snapshot() {
         Some(snap) => show_offered(app, &snap),
@@ -152,8 +152,8 @@ pub fn install(app: &Rc<App>) {
     start_event_pump(app);
 }
 
-fn start_event_pump(app: &Rc<App>) {
-    let mut rx = app.arcade.client.subscribe();
+fn start_event_pump(app: &Rc<ArcadeMenu>) {
+    let mut rx = app.model.client.subscribe();
     let app = Rc::clone(app);
     let spawned = slint::spawn_local(async move {
         loop {
@@ -162,7 +162,7 @@ fn start_event_pump(app: &Rc<App>) {
                 Err(RecvError::Lagged(n)) => {
                     tracing::debug!("UI lagged {n} game events; resyncing");
                     refresh(&app);
-                    let draw = app.arcade.draw.borrow().clone();
+                    let draw = app.model.draw.borrow().clone();
                     if let Some(draw) = draw {
                         draw.resync(&app);
                     }
@@ -176,10 +176,10 @@ fn start_event_pump(app: &Rc<App>) {
     }
 }
 
-fn on_event(app: &Rc<App>, event: GameEvent) {
+fn on_event(app: &Rc<ArcadeMenu>, event: GameEvent) {
     match event {
         GameEvent::DrawGame(env) => {
-            let draw = app.arcade.draw.borrow().clone();
+            let draw = app.model.draw.borrow().clone();
             if let Some(draw) = draw {
                 draw.on_event(app, env);
             }
@@ -196,7 +196,7 @@ fn on_event(app: &Rc<App>, event: GameEvent) {
 }
 
 /// The controller's state changed, and the games' part may have with it.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_snapshot(app: &Rc<ArcadeMenu>, snap: &ClientSnapshot) {
     crate::coop::on_snapshot(app, snap);
     crate::draw::on_snapshot(app, snap);
     show_offered(app, snap);
@@ -204,7 +204,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 }
 
 /// Hide the games this server doesn't offer.
-fn show_offered(app: &App, snap: &ClientSnapshot) {
+fn show_offered(app: &ArcadeMenu, snap: &ClientSnapshot) {
     let touch = app.ui.global::<crate::Theme>().get_touch();
     let any = Game::ALL.iter().any(|game| game.available(snap));
     let store = app.store();
@@ -215,12 +215,12 @@ fn show_offered(app: &App, snap: &ClientSnapshot) {
 }
 
 /// Fetch the games' snapshot and apply it.
-fn refresh(app: &Rc<App>) {
-    let number = app.arcade.asked.get() + 1;
-    app.arcade.asked.set(number);
+fn refresh(app: &Rc<ArcadeMenu>) {
+    let number = app.model.asked.get() + 1;
+    app.model.asked.set(number);
     let games = app.games();
     app.spawn(async move { games.snapshot().await }, move |app, games| {
-        let applied = &app.arcade.applied;
+        let applied = &app.model.applied;
         if number > applied.get() {
             applied.set(number);
             apply(app, games);
@@ -228,13 +228,13 @@ fn refresh(app: &Rc<App>) {
     });
 }
 
-fn apply(app: &Rc<App>, games: GamesSnapshot) {
-    if *app.arcade.snap.borrow() == games {
+fn apply(app: &Rc<ArcadeMenu>, games: GamesSnapshot) {
+    if *app.model.snap.borrow() == games {
         return;
     }
     let rooms: HashSet<u32> = games.draw_rooms.iter().map(|room| room.room_id).collect();
-    app.arcade.snap.replace(games);
-    crate::chat::set_games(app, rooms);
+    app.model.snap.replace(games);
+    app.set_games(rooms);
     show_waiting(app);
     if let Some(snap) = app.snapshot() {
         crate::draw::on_snapshot(app, &snap);
@@ -243,9 +243,9 @@ fn apply(app: &Rc<App>, games: GamesSnapshot) {
 
 /// Mirror what waits for an answer onto the Arcade button: chicken challenges, and Draw & Guess
 /// rooms somebody else has open.
-pub fn show_waiting(app: &App) {
+pub fn show_waiting(app: &ArcadeMenu) {
     let games = {
-        let snap = app.arcade.snap.borrow();
+        let snap = app.model.snap.borrow();
         snap.draw_rooms
             .iter()
             .filter(|room| Some(room.room_id) != snap.draw_room_id)
@@ -275,7 +275,7 @@ fn tip(challenges: i32, games: i32) -> String {
 
 /// Bring what is shared with the main window into a new game window. Slint generates globals per
 /// crate and keeps a copy per window, so the games' `Theme` and `UiSound` start out unset.
-pub fn dress<W>(app: &App, window: &W)
+pub fn dress<W>(app: &ArcadeMenu, window: &W)
 where
     W: ComponentHandle,
     for<'a> Theme<'a>: Global<'a, W>,
@@ -296,13 +296,13 @@ pub fn present<W: ComponentHandle>(window: &W) {
 }
 
 /// Close the game windows before the runtime shuts down.
-pub fn shutdown(app: &App) {
-    let draw = app.arcade.draw.borrow_mut().take();
+pub fn shutdown(app: &ArcadeMenu) {
+    let draw = app.model.draw.borrow_mut().take();
     if let Some(draw) = draw {
         draw.close();
     }
-    app.arcade.racing.borrow_mut().take();
-    app.arcade.coop.close();
+    app.model.racing.borrow_mut().take();
+    app.model.coop.close();
 }
 
 #[cfg(test)]

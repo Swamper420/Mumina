@@ -45,7 +45,8 @@ async fn watch_party_queue_end_to_end() {
     let srv_dir = temp_dir("server");
     let dir_a = temp_dir("alice");
     let dir_b = temp_dir("bob");
-    for d in [&srv_dir, &dir_a, &dir_b] {
+    let dir_c = temp_dir("carol");
+    for d in [&srv_dir, &dir_a, &dir_b, &dir_c] {
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -177,6 +178,33 @@ async fn watch_party_queue_end_to_end() {
         s.watch_parties.is_empty()
     })
     .await;
+    // Race login against a party change. Either AuthOk or the subscriber queue
+    // must contain the start, even for an observer outside the voice channel.
+    let carol = ClientController::open_in_dir(&dir_c).unwrap();
+    let (_, start) = tokio::join!(
+        connect(&carol, &store, port, "Carol", &cert_fp),
+        alice.watch_together(clips[0].clone())
+    );
+    start.unwrap();
+    wait_for(&carol, "party at login", |s| !s.watch_parties.is_empty()).await;
+    alice.join_channel(None).await.unwrap();
+    bob.join_channel(None).await.unwrap();
+    wait_for(&carol, "empty channel", |s| s.watch_parties.is_empty()).await;
+
+    // Delete an occupied channel with a running party.
+    let other = alice.snapshot().await.channels[1].id;
+    alice.join_channel(Some(other)).await.unwrap();
+    alice.watch_together(clips[0].clone()).await.unwrap();
+    wait_for(&carol, "new party", |s| {
+        s.watch_parties.iter().any(|p| p.channel_id == other)
+    })
+    .await;
+    bob.delete_channel(other).await.unwrap();
+    wait_for(&carol, "deleted channel", |s| {
+        s.watch_parties.is_empty() && s.channels.iter().all(|c| c.id != other)
+    })
+    .await;
+
     // The party volume is remembered in the settings.
     assert_eq!(
         bob.settings().await.watch_party_volume_pct,
@@ -189,7 +217,7 @@ async fn watch_party_queue_end_to_end() {
 
     let _ = shutdown_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(5), server_handle).await;
-    for d in [&srv_dir, &dir_a, &dir_b] {
+    for d in [&srv_dir, &dir_a, &dir_b, &dir_c] {
         let _ = std::fs::remove_dir_all(d);
     }
 }

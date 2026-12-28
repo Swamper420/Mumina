@@ -10,7 +10,7 @@ use slint::{SharedString, Timer, TimerMode};
 
 use super::text::{device_name, web_link};
 use super::{request, state};
-use crate::app::App;
+use crate::app::AccountInvitesPresenter;
 
 #[derive(Default)]
 pub struct Pairing {
@@ -24,7 +24,7 @@ fn seconds_left(deadline: Instant, now: Instant) -> i32 {
     i32::try_from(ms.div_ceil(1000)).unwrap_or(i32::MAX)
 }
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<AccountInvitesPresenter>) {
     let st = state(app);
     let a = Rc::clone(app);
     st.on_start_pairing(move || {
@@ -43,12 +43,11 @@ pub(super) fn install(app: &Rc<App>) {
 }
 
 /// The server made a code.
-pub(super) fn show(app: &Rc<App>, code: String, expires_in_secs: u32) {
+pub(super) fn show(app: &Rc<AccountInvitesPresenter>, code: String, expires_in_secs: u32) {
     let deadline = Instant::now() + Duration::from_secs(expires_in_secs.into());
     let web = {
-        let ui = app.st.borrow();
-        let url = ui
-            .snap
+        let url = app
+            .current()
             .as_ref()
             .and_then(|s| s.capabilities.web_url.clone());
         url.map(|url| web_link(&url, "pair", &code.replace('-', "")))
@@ -59,17 +58,17 @@ pub(super) fn show(app: &Rc<App>, code: String, expires_in_secs: u32) {
     st.set_pairing_link(link.unwrap_or_default().into());
     st.set_pairing_web_link(web.unwrap_or_default().into());
     st.set_pairing_code(code.into());
-    app.st.borrow_mut().account.pairing.deadline = Some(deadline);
+    app.model.borrow_mut().pairing.deadline = Some(deadline);
     resume(app);
 }
 
 /// Bring the countdown up to date and keep it going.
-pub(super) fn resume(app: &Rc<App>) {
+pub(super) fn resume(app: &Rc<AccountInvitesPresenter>) {
     if tick(app) == 0 {
         return;
     }
     let weak = Rc::downgrade(app);
-    app.st.borrow().account.pairing.timer.start(
+    app.model.borrow().pairing.timer.start(
         TimerMode::Repeated,
         Duration::from_secs(1),
         move || {
@@ -80,13 +79,13 @@ pub(super) fn resume(app: &Rc<App>) {
     );
 }
 
-pub(super) fn pause(app: &App) {
-    app.st.borrow().account.pairing.timer.stop();
+pub(super) fn pause(app: &AccountInvitesPresenter) {
+    app.model.borrow().pairing.timer.stop();
 }
 
-fn tick(app: &App) -> i32 {
-    let ui = app.st.borrow();
-    let pairing = &ui.account.pairing;
+fn tick(app: &AccountInvitesPresenter) -> i32 {
+    let ui = app.model.borrow();
+    let pairing = &ui.pairing;
     let left = pairing
         .deadline
         .map_or(0, |deadline| seconds_left(deadline, Instant::now()));
@@ -101,11 +100,11 @@ fn tick(app: &App) -> i32 {
     left
 }
 
-pub(super) fn clear(app: &App) {
+pub(super) fn clear(app: &AccountInvitesPresenter) {
     {
-        let mut ui = app.st.borrow_mut();
-        ui.account.pairing.timer.stop();
-        ui.account.pairing.deadline = None;
+        let mut ui = app.model.borrow_mut();
+        ui.pairing.timer.stop();
+        ui.pairing.deadline = None;
     }
     let st = state(app);
     st.set_pairing_busy(false);
@@ -116,7 +115,11 @@ pub(super) fn clear(app: &App) {
 }
 
 /// A device that was not there before used the code.
-pub(super) fn devices_changed(app: &App, before: &[DeviceInfo], after: &[DeviceInfo]) {
+pub(super) fn devices_changed(
+    app: &AccountInvitesPresenter,
+    before: &[DeviceInfo],
+    after: &[DeviceInfo],
+) {
     if before.is_empty() || !state(app).get_pairing_live() {
         return;
     }

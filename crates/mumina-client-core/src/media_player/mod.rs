@@ -73,28 +73,7 @@ pub struct MediaPlayerInfo {
     pub audio_error: Option<String>,
 }
 
-/// Live playback state polled by the UI.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MediaPlayerStatus {
-    pub player_id: u32,
-    pub position_ms: u64,
-    pub duration_ms: Option<u64>,
-    pub playing: bool,
-    pub ended: bool,
-    pub volume: f32,
-    pub error: Option<String>,
-    pub audio_error: Option<String>,
-}
-
-/// Transport controls.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum MediaPlayerCommand {
-    Play,
-    Pause,
-    Seek { position_ms: u64 },
-    SetVolume { volume: f32 },
-}
+pub use mumina_session::watch_party::{MediaPlayerCommand, MediaPlayerStatus};
 
 /// One converted picture handed to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]

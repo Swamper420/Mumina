@@ -10,7 +10,7 @@ use mumina_client_core::{
 };
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::{ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, TreeRow};
 use slint::ComponentHandle;
 
@@ -23,16 +23,16 @@ pub fn is_connected(snap: &ClientSnapshot) -> bool {
     matches!(snap.connection, ConnectionState::Connected { .. })
 }
 
-pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
+pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     let (was_connected, had_snapshot) = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         (
-            st.snap.as_ref().is_some_and(is_connected),
+            st.snap.as_deref().is_some_and(is_connected),
             st.snap.is_some(),
         )
     };
     let connected = is_connected(&snap);
-    if app.st.borrow().snap.as_ref().is_some_and(|prev| {
+    if app.model.st.borrow().snap.as_ref().is_some_and(|prev| {
         prev.current_channel_id != snap.current_channel_id
             || prev.settings.ptt_hotkey != snap.settings.ptt_hotkey
             || prev.settings.linux_hotkey_mode != snap.settings.linux_hotkey_mode
@@ -41,17 +41,20 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
         crate::window::release_ptt(app);
     }
     let prev_level = app
+        .model
         .st
         .borrow()
         .snap
         .as_ref()
         .map(|s| s.settings.log_level.clone());
     if prev_level.is_some_and(|l| l != snap.settings.log_level) {
-        crate::logging::reload(&app.log_reload, &snap.settings.log_level);
+        crate::logging::reload(&app.model.log_reload, &snap.settings.log_level);
     }
     #[cfg(target_os = "android")]
     crate::android::on_snapshot(&snap);
-    app.st.borrow_mut().snap = Some(snap.clone());
+    let snap = Rc::new(snap);
+    app.model.st.borrow_mut().snap = Some(Rc::clone(&snap));
+    app.model.chat.conversation_mut().snap = Some(Rc::clone(&snap));
 
     let store = app.store();
     store.set_ready(true);
@@ -114,28 +117,28 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
             .into(),
     );
 
-    crate::chat::on_snapshot(app, &snap, was_connected);
+    crate::chat::on_snapshot(&app.model.chat, &snap, was_connected);
     rebuild_tree(app);
     crate::video::sync(app, &snap);
     crate::stats::refresh(app);
     crate::media::sync_party(app, &snap);
-    crate::settings_ui::on_snapshot(app, &snap);
+    crate::settings_ui::on_snapshot(&app.model.settings, &snap);
     crate::connect::on_snapshot(app, &snap);
-    crate::account::on_snapshot(app, &snap);
-    crate::files::on_snapshot(app, &snap);
-    crate::music::on_snapshot(app, &snap);
+    crate::account::on_snapshot(&app.model.account, &snap);
+    crate::files::on_snapshot(&app.model.files, &snap);
+    crate::music::on_snapshot(&app.model.music, &snap);
     #[cfg(feature = "games")]
-    crate::arcade::on_snapshot(app, &snap);
+    crate::arcade::on_snapshot(&app.model.arcade, &snap);
     if !had_snapshot {
         crate::updater::on_first_snapshot(app, &snap);
     }
-    if snap.server_requires_update && !app.st.borrow().update.checked_for_server {
-        app.st.borrow_mut().update.checked_for_server = true;
+    if snap.server_requires_update && !app.model.st.borrow().update.checked_for_server {
+        app.model.st.borrow_mut().update.checked_for_server = true;
         crate::updater::check(app, false);
     }
 }
 
-fn on_disconnected(app: &Rc<App>) {
+fn on_disconnected(app: &Rc<MainPresenter>) {
     app.ui.global::<MenuState>().set_kind(0);
     app.ui.global::<ChannelDialogState>().set_mode(0);
     app.ui.global::<EditHistoryState>().set_open(false);
@@ -146,7 +149,7 @@ fn on_disconnected(app: &Rc<App>) {
     crate::share::set_fullscreen(app, false);
     store.set_search_open(false);
     store.set_search_query(SharedString::new());
-    app.st.borrow_mut().speaking.clear();
+    app.model.st.borrow_mut().speaking.clear();
 }
 
 fn status_text(snap: &ClientSnapshot, reconnecting: bool) -> (String, String) {
@@ -226,17 +229,19 @@ fn hotkey_warning(snap: &ClientSnapshot) -> String {
 }
 
 /// Rebuild the channel/peer tree from the stored snapshot and UI selection state.
-pub fn rebuild_tree(app: &App) {
-    let st = app.st.borrow();
+pub fn rebuild_tree(app: &MainPresenter) {
+    let st = app.model.st.borrow();
     let Some(snap) = st.snap.as_ref() else {
         return;
     };
+    let conversation = app.model.chat.conversation();
     let rows = if is_connected(snap) {
-        tree_rows(snap, &st.speaking, &st.chat)
+        tree_rows(snap, &st.speaking, &conversation.chat)
     } else {
         Vec::new()
     };
-    let selected = st.chat.selected;
+    let selected = conversation.chat.selected;
+    drop(conversation);
     drop(st);
     let store = app.store();
     store.set_tree(ModelRc::new(VecModel::from(rows)));
@@ -349,7 +354,7 @@ fn peer_row(
     }
 }
 
-pub fn apply_telemetry(app: &Rc<App>, t: VoiceTelemetry) {
+pub fn apply_telemetry(app: &Rc<MainPresenter>, t: VoiceTelemetry) {
     let store = app.store();
     store.set_local_speaking(t.local_speaking);
     store.set_input_level(meter_level(t.input_level_db));
@@ -367,10 +372,10 @@ pub fn apply_telemetry(app: &Rc<App>, t: VoiceTelemetry) {
         .into(),
     );
     let speaking: BTreeSet<u16> = t.speaking_session_ids.iter().copied().collect();
-    let changed = app.st.borrow().speaking != speaking;
-    crate::settings_ui::on_telemetry(app, &t);
+    let changed = app.model.st.borrow().speaking != speaking;
+    crate::settings_ui::on_telemetry(&app.model.settings, &t);
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         st.speaking = speaking;
         st.telemetry = Some(t);
     }

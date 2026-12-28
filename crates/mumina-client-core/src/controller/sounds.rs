@@ -173,7 +173,7 @@ impl ClientController {
         let (_, dir) = self.sound_settings().await;
         let router = Arc::clone(&self.cue_router);
         blocking(move || {
-            let encoded = clip.encode()?;
+            let encoded = clip.encode().map_err(|e| ClientError::Audio(e.into()))?;
             std::fs::create_dir_all(&dir)?;
             let path = dir.join(format!("{}.opus", cue.file_stem()));
             write_user_private(&path, &encoded)?;
@@ -222,7 +222,7 @@ impl ClientController {
         name: String,
         author: String,
     ) -> Result<PathBuf, ClientError> {
-        let downloads = self.state.read().await.downloads_dir.clone();
+        let downloads = self.state.read().await.transfers.downloads_dir.clone();
         let router = Arc::clone(&self.cue_router);
         blocking(move || {
             let pack = pack_custom(&router, &name, &author)?;
@@ -263,7 +263,12 @@ impl ClientController {
                 if !own.is_empty() {
                     let mut clips = Vec::new();
                     for cue in own {
-                        clips.extend(router.bank().custom_clips(cue)?);
+                        clips.extend(
+                            router
+                                .bank()
+                                .custom_clips(cue)
+                                .map_err(|e| ClientError::Audio(e.into()))?,
+                        );
                     }
                     folder.install(&SoundPack::build(SAVED_PACK_NAME, "", clips)?)?;
                     moved_to = Some(SAVED_PACK_NAME.to_string());
@@ -314,7 +319,12 @@ impl ClientController {
 fn pack_custom(router: &CueRouter, name: &str, author: &str) -> Result<SoundPack, ClientError> {
     let mut clips = Vec::new();
     for cue in SoundCue::ALL {
-        clips.extend(router.bank().custom_clips(cue)?);
+        clips.extend(
+            router
+                .bank()
+                .custom_clips(cue)
+                .map_err(|e| ClientError::Audio(e.into()))?,
+        );
     }
     SoundPack::build(name, author, clips)
 }

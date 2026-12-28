@@ -31,6 +31,7 @@ impl ClientController {
             let guard = self.state.read().await;
             let snapshot = guard.build_snapshot().await;
             let telemetry = guard
+                .voice
                 .last_telemetry
                 .lock()
                 .map(|g| g.clone())
@@ -87,9 +88,9 @@ impl ClientController {
                         let channel_join_cue = peer_join_channel_cue(&peer);
                         guard.hydrate_peer_preferences(&[peer]);
                         let next_channel = if peer_sid == sess_ctrl.session_id() {
-                            let prev_channel = guard.current_channel_id;
+                            let prev_channel = guard.voice.current_channel_id;
                             let next = sess_ctrl.current_channel().await;
-                            guard.current_channel_id = next;
+                            guard.voice.current_channel_id = next;
                             guard.drop_party_player_outside(next);
                             if prev_channel.is_some() && next.is_none() {
                                 if let Some(target) = &mut guard.reconnect_target {
@@ -97,13 +98,13 @@ impl ClientController {
                                 }
                                 guard.stop_local_screen_share();
                                 guard.stop_audio();
-                                guard.audio_error = None;
+                                guard.voice.audio_error = None;
                             }
                             next
                         } else {
-                            guard.current_channel_id
+                            guard.voice.current_channel_id
                         };
-                        if peer_sid != sess_ctrl.session_id() && !guard.self_deafened {
+                        if peer_sid != sess_ctrl.session_id() && !guard.voice.self_deafened {
                             if next_channel.is_some() && peer_ch == next_channel {
                                 guard.play_cue(channel_join_cue);
                             } else {
@@ -117,12 +118,13 @@ impl ClientController {
                     SessionEvent::PeerUpdated(peer) => {
                         let mut guard = state_ctrl.write().await;
                         let prev_peer_ch = guard
+                            .social
                             .peer_channels
                             .insert(peer.session_id, peer.channel_id)
                             .flatten();
-                        let prev_channel = guard.current_channel_id;
+                        let prev_channel = guard.voice.current_channel_id;
                         let next_channel = sess_ctrl.current_channel().await;
-                        guard.current_channel_id = next_channel;
+                        guard.voice.current_channel_id = next_channel;
                         guard.drop_party_player_outside(next_channel);
                         if prev_channel.is_some() && next_channel.is_none() {
                             if let Some(target) = &mut guard.reconnect_target {
@@ -130,10 +132,10 @@ impl ClientController {
                             }
                             guard.stop_local_screen_share();
                             guard.stop_audio();
-                            guard.audio_error = None;
+                            guard.voice.audio_error = None;
                         }
                         if peer.session_id != sess_ctrl.session_id()
-                            && !guard.self_deafened
+                            && !guard.voice.self_deafened
                             && prev_peer_ch != peer.channel_id
                             && let Some(my_ch) = next_channel
                         {
@@ -149,17 +151,17 @@ impl ClientController {
                     }
                     SessionEvent::PeerLeft { session_id } => {
                         let mut guard = state_ctrl.write().await;
-                        guard.peer_overrides.remove(&session_id);
-                        let prev_peer_ch = guard.peer_channels.remove(&session_id).flatten();
-                        if let Some(audio) = &guard.audio {
+                        guard.social.peer_overrides.remove(&session_id);
+                        let prev_peer_ch = guard.social.peer_channels.remove(&session_id).flatten();
+                        if let Some(audio) = &guard.voice.audio {
                             audio.remove_sender(session_id);
                         }
-                        if guard.watching.remove(&session_id) {
+                        if guard.screen.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
                         }
                         if session_id != sess_ctrl.session_id() {
-                            let was_here =
-                                prev_peer_ch.is_some() && prev_peer_ch == guard.current_channel_id;
+                            let was_here = prev_peer_ch.is_some()
+                                && prev_peer_ch == guard.voice.current_channel_id;
                             guard.announce(if was_here {
                                 SoundCue::PeerLeft
                             } else {
@@ -172,7 +174,8 @@ impl ClientController {
                     }
                     SessionEvent::ScreenShareStarted(info) => {
                         let guard = state_ctrl.read().await;
-                        if !guard.self_deafened && guard.current_channel_id == Some(info.channel_id)
+                        if !guard.voice.self_deafened
+                            && guard.voice.current_channel_id == Some(info.channel_id)
                         {
                             guard.play_cue(SoundCue::ScreenShareStart);
                         }
@@ -192,11 +195,11 @@ impl ClientController {
                     } => {
                         let mut guard = state_ctrl.write().await;
                         if session_id != sess_ctrl.session_id()
-                            && guard.current_channel_id == Some(channel_id)
+                            && guard.voice.current_channel_id == Some(channel_id)
                         {
                             guard.announce(SoundCue::ScreenShareStop);
                         }
-                        if guard.watching.remove(&session_id) {
+                        if guard.screen.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
                         }
                         let snap = guard.build_snapshot().await;
@@ -205,9 +208,12 @@ impl ClientController {
                     }
                     SessionEvent::WatchPartyUpdated(party) => {
                         let mut guard = state_ctrl.write().await;
-                        if guard.known_watch_party_channels.insert(party.channel_id)
-                            && !guard.self_deafened
-                            && guard.current_channel_id == Some(party.channel_id)
+                        if guard
+                            .social
+                            .known_watch_party_channels
+                            .insert(party.channel_id)
+                            && !guard.voice.self_deafened
+                            && guard.voice.current_channel_id == Some(party.channel_id)
                         {
                             guard.play_cue(SoundCue::WatchPartyStart);
                         }
@@ -217,12 +223,13 @@ impl ClientController {
                     }
                     SessionEvent::WatchPartyEnded { channel_id } => {
                         let mut guard = state_ctrl.write().await;
-                        if guard.known_watch_party_channels.remove(&channel_id)
-                            && guard.current_channel_id == Some(channel_id)
+                        if guard.social.known_watch_party_channels.remove(&channel_id)
+                            && guard.voice.current_channel_id == Some(channel_id)
                         {
                             guard.announce(SoundCue::WatchPartyEnd);
                         }
                         if guard
+                            .social
                             .party_player
                             .as_ref()
                             .is_some_and(|p| p.channel_id() == channel_id)
@@ -238,7 +245,7 @@ impl ClientController {
                     }
                     SessionEvent::RequestVideoKeyframe => {
                         let guard = state_ctrl.read().await;
-                        if let Some(local) = &guard.local_share {
+                        if let Some(local) = &guard.screen.local_share {
                             local.request_keyframe();
                         }
                     }
@@ -247,7 +254,7 @@ impl ClientController {
                         watcher_resyncs,
                     } => {
                         let guard = state_ctrl.read().await;
-                        if let Some(local) = &guard.local_share {
+                        if let Some(local) = &guard.screen.local_share {
                             local.on_uplink_report(queue_delay_ms, watcher_resyncs);
                         }
                     }
@@ -275,11 +282,11 @@ impl ClientController {
                         {
                             target.last_channel_id = None;
                         }
-                        if guard.current_channel_id == Some(channel_id) {
-                            guard.current_channel_id = None;
+                        if guard.voice.current_channel_id == Some(channel_id) {
+                            guard.voice.current_channel_id = None;
                             guard.stop_local_screen_share();
                             guard.stop_audio();
-                            guard.audio_error = None;
+                            guard.voice.audio_error = None;
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -301,7 +308,9 @@ impl ClientController {
                             let view = to_chat_message_view(dto, &sess_ctrl.account_id());
                             let router = Arc::clone(&guard.cue_router);
                             let on = |cue| router.level(cue).is_some();
-                            if let Some(cue) = guard.chat_cues.message(&view, Instant::now(), on) {
+                            if let Some(cue) =
+                                guard.social.chat_cues.message(&view, Instant::now(), on)
+                            {
                                 guard.announce(cue);
                             }
                             view
@@ -318,7 +327,11 @@ impl ClientController {
                             let mut guard = state_ctrl.write().await;
                             let me = sess_ctrl.account_id();
                             let now = Instant::now();
-                            let cue = guard.chat_cues.reacted(*message_id, reactions, &me, now);
+                            let cue =
+                                guard
+                                    .social
+                                    .chat_cues
+                                    .reacted(*message_id, reactions, &me, now);
                             if let Some(cue) = cue {
                                 guard.announce(cue);
                             }
@@ -366,12 +379,12 @@ impl ClientController {
                             guard.stop_local_screen_share();
                             guard.reset_video_receive();
                             guard.signals.send(&SessionSignal::Ended);
-                            guard.manual_ptt.store(false, Ordering::Release);
+                            guard.voice.manual_ptt.store(false, Ordering::Release);
                             guard.stop_audio();
                             if guard.session.take().is_some() {
                                 guard.announce(SoundCue::Disconnect);
                             }
-                            guard.current_channel_id = None;
+                            guard.voice.current_channel_id = None;
                             guard.connected_endpoint = None;
                             guard.rtt_ms = None;
                             if let Some(target) = guard.reconnect_target.clone() {
@@ -421,7 +434,7 @@ impl ClientController {
         let voice_rx_task = tokio::spawn(async move {
             while let Some(dgram) = sess_rx.recv_voice_datagram().await {
                 let guard = state_rx.read().await;
-                if let Some(audio) = &guard.audio {
+                if let Some(audio) = &guard.voice.audio {
                     audio.push_remote_packet(
                         dgram.sender_id,
                         JitterPacket {
@@ -495,17 +508,19 @@ impl ClientController {
                     {
                         break;
                     }
-                    let pressed =
-                        guard.hotkey.is_pressed() || guard.manual_ptt.load(Ordering::Acquire);
+                    let pressed = guard.voice.hotkey.is_pressed()
+                        || guard.voice.manual_ptt.load(Ordering::Acquire);
                     let effective_rtt = guard.rtt_ms.or(Some(net_stats.quic_rtt_ms));
-                    let video_encode_ms = guard.local_share.as_ref().map_or((0.0, 0, 0), |l| {
-                        (l.last_encode_ms(), l.target_kbps(), l.frames_dropped())
-                    });
+                    let video_encode_ms =
+                        guard.screen.local_share.as_ref().map_or((0.0, 0, 0), |l| {
+                            (l.last_encode_ms(), l.target_kbps(), l.frames_dropped())
+                        });
                     let total_vframes = guard
+                        .screen
                         .local_share
                         .as_ref()
                         .map_or(0, ActiveLocalShare::frames_sent);
-                    if let Some(audio) = &guard.audio {
+                    if let Some(audio) = &guard.voice.audio {
                         audio.set_ptt_pressed(pressed);
                         let ls = audio.local_speaking();
                         let lvl = audio.input_level_db();
@@ -514,37 +529,39 @@ impl ClientController {
                         let inf_ms = audio.denoiser_inference_ms();
                         let ss = audio.speaking_senders();
                         let mixer = audio.mixer_telemetry();
-                        let edge = ls != guard.local_speaking || ss != guard.speaking_senders;
+                        let edge =
+                            ls != guard.voice.local_speaking || ss != guard.voice.speaking_senders;
                         (
                             ls,
                             lvl,
                             peak,
                             pre_lvl,
                             inf_ms,
-                            guard.loopback_active,
+                            guard.voice.loopback_active,
                             ss,
                             effective_rtt,
                             mixer,
                             video_encode_ms,
                             total_vframes,
-                            Arc::clone(&guard.last_telemetry),
+                            Arc::clone(&guard.voice.last_telemetry),
                             edge,
                         )
                     } else {
-                        let edge = guard.local_speaking || !guard.speaking_senders.is_empty();
+                        let edge =
+                            guard.voice.local_speaking || !guard.voice.speaking_senders.is_empty();
                         (
                             false,
                             -100.0,
                             -100.0,
                             -100.0,
                             0.0,
-                            guard.loopback_active,
+                            guard.voice.loopback_active,
                             Vec::new(),
                             effective_rtt,
                             MixerTelemetry::default(),
                             video_encode_ms,
                             total_vframes,
-                            Arc::clone(&guard.last_telemetry),
+                            Arc::clone(&guard.voice.last_telemetry),
                             edge,
                         )
                     }
@@ -582,8 +599,8 @@ impl ClientController {
 
                 if changed {
                     let mut guard = state_tick.write().await;
-                    guard.local_speaking = local_speaking;
-                    guard.speaking_senders.clone_from(&speaking_senders);
+                    guard.voice.local_speaking = local_speaking;
+                    guard.voice.speaking_senders.clone_from(&speaking_senders);
                     let snap = guard.build_snapshot().await;
                     drop(guard);
                     let _ = tx_tick.send(ControllerEvent::StateChanged(Box::new(snap)));

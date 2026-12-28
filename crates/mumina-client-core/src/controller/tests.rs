@@ -8,13 +8,13 @@ async fn audio_restart_restores_voice_route_without_reviving_old_sender() {
     let dir = std::env::temp_dir().join(format!("mumina-route-{}", std::process::id()));
     let ctrl = ClientController::open_in_dir(&dir).unwrap();
     let mut state = ctrl.state.write().await;
-    state.current_channel_id = Some(7);
+    state.voice.current_channel_id = Some(7);
     let old = state.start_voice_route();
     state.stop_audio();
     let new = state.start_voice_route();
     assert_eq!(old.load(Ordering::Acquire), 0);
     assert_eq!(new.load(Ordering::Acquire), 7);
-    state.current_channel_id = None;
+    state.voice.current_channel_id = None;
     state.stop_audio();
     assert_eq!(new.load(Ordering::Acquire), 0);
     std::fs::remove_dir_all(dir).unwrap();

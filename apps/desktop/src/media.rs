@@ -10,7 +10,7 @@ use mumina_client_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
 use crate::{MediaState, PartyQueueRow, PartyState};
 
@@ -35,11 +35,11 @@ pub struct MediaUi {
     party_volume_save: Option<slint::Timer>,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let m = app.ui.global::<MediaState>();
     let a = Rc::clone(app);
     m.on_play_pause(move || {
-        let st = a.st.borrow();
+        let st = a.model.st.borrow();
         let Some(id) = st.media.player.as_ref().map(|p| p.player_id) else {
             return;
         };
@@ -54,7 +54,14 @@ pub fn install(app: &Rc<App>) {
     });
     let a = Rc::clone(app);
     m.on_seek(move |ms| {
-        let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);
+        let id = a
+            .model
+            .st
+            .borrow()
+            .media
+            .player
+            .as_ref()
+            .map(|p| p.player_id);
         if let Some(id) = id {
             control(
                 &a,
@@ -67,7 +74,14 @@ pub fn install(app: &Rc<App>) {
     });
     let a = Rc::clone(app);
     m.on_seek_relative(move |delta_ms| {
-        let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);
+        let id = a
+            .model
+            .st
+            .borrow()
+            .media
+            .player
+            .as_ref()
+            .map(|p| p.player_id);
         let Some(id) = id else { return };
         let m = a.ui.global::<MediaState>();
         let next = seek_relative_pos(m.get_player_position(), m.get_player_duration(), delta_ms);
@@ -83,7 +97,14 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     m.on_set_volume(move |v| {
         a.ui.global::<MediaState>().set_player_volume(v);
-        let id = a.st.borrow().media.player.as_ref().map(|p| p.player_id);
+        let id = a
+            .model
+            .st
+            .borrow()
+            .media
+            .player
+            .as_ref()
+            .map(|p| p.player_id);
         if let Some(id) = id {
             control(&a, id, MediaPlayerCommand::SetVolume { volume: v / 100.0 });
         }
@@ -92,7 +113,7 @@ pub fn install(app: &Rc<App>) {
     m.on_close_player(move || close_player(&a));
     let a = Rc::clone(app);
     m.on_party_from_player(move || {
-        let media = a.st.borrow().media.player_media.clone();
+        let media = a.model.st.borrow().media.player_media.clone();
         close_player(&a);
         if let Some(media) = media {
             let ctrl = a.ctrl();
@@ -103,8 +124,8 @@ pub fn install(app: &Rc<App>) {
     let p = app.ui.global::<PartyState>();
     let a = Rc::clone(app);
     p.on_join(move || {
-        a.st.borrow_mut().media.party_auto_joined = None;
-        a.st.borrow_mut().media.party_opted_out = false;
+        a.model.st.borrow_mut().media.party_auto_joined = None;
+        a.model.st.borrow_mut().media.party_opted_out = false;
         join_party(&a);
     });
     let a = Rc::clone(app);
@@ -135,7 +156,14 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     p.on_set_volume(move |v| {
         a.ui.global::<PartyState>().set_volume(v);
-        let id = a.st.borrow().media.party.as_ref().map(|p| p.player_id);
+        let id = a
+            .model
+            .st
+            .borrow()
+            .media
+            .party
+            .as_ref()
+            .map(|p| p.player_id);
         if let Some(id) = id {
             control(&a, id, MediaPlayerCommand::SetVolume { volume: v / 100.0 });
         }
@@ -186,19 +214,19 @@ pub fn install(app: &Rc<App>) {
 }
 
 /// Remember the slider's volume once it rests (`settings.toml` is rewritten on every save).
-fn save_party_volume_later(app: &Rc<App>) {
+fn save_party_volume_later(app: &Rc<MainPresenter>) {
     let timer = slint::Timer::default();
     let weak = Rc::downgrade(app);
     timer.start(slint::TimerMode::SingleShot, VOLUME_SAVE_DELAY, move || {
         let Some(app) = weak.upgrade() else {
             return;
         };
-        app.st.borrow_mut().media.party_volume_save = None;
+        app.model.st.borrow_mut().media.party_volume_save = None;
         let pct = volume_pct(app.ui.global::<PartyState>().get_volume());
         let ctrl = app.ctrl();
         app.spawn_try(async move { ctrl.set_watch_party_volume(pct).await });
     });
-    app.st.borrow_mut().media.party_volume_save = Some(timer);
+    app.model.st.borrow_mut().media.party_volume_save = Some(timer);
 }
 
 fn volume_pct(v: f32) -> u8 {
@@ -208,7 +236,7 @@ fn volume_pct(v: f32) -> u8 {
     pct
 }
 
-fn control(app: &App, id: u32, cmd: MediaPlayerCommand) {
+fn control(app: &MainPresenter, id: u32, cmd: MediaPlayerCommand) {
     if let Err(e) = app.ctrl.media_player_control(id, cmd) {
         app.error(format!("Player: {e}"));
     }
@@ -216,10 +244,10 @@ fn control(app: &App, id: u32, cmd: MediaPlayerCommand) {
 
 /// Start pulling frames of `player_id` into `on_frame`, and polling its status into `on_status`.
 fn start_pump(
-    app: &Rc<App>,
+    app: &Rc<MainPresenter>,
     player_id: u32,
-    on_frame: fn(&App, slint::Image),
-    on_status: fn(&App, &MediaPlayerStatus),
+    on_frame: fn(&MainPresenter, slint::Image),
+    on_status: fn(&MainPresenter, &MediaPlayerStatus),
 ) -> MediaPump {
     let weak_f = Rc::downgrade(app);
     let weak_s = Rc::downgrade(app);
@@ -239,7 +267,7 @@ fn start_pump(
     )
 }
 
-pub fn open_player(app: &Rc<App>, att: &AttachmentMetaDto) {
+pub fn open_player(app: &Rc<MainPresenter>, att: &AttachmentMetaDto) {
     close_player(app);
     let m = app.ui.global::<MediaState>();
     m.set_player_title(att.filename.clone().into());
@@ -257,7 +285,7 @@ pub fn open_player(app: &Rc<App>, att: &AttachmentMetaDto) {
             .is_some_and(|s| s.current_channel_id.is_some()),
     );
     m.set_player_open(true);
-    app.st.borrow_mut().media.player_media = Some(att.media_id.clone());
+    app.model.st.borrow_mut().media.player_media = Some(att.media_id.clone());
     let ctrl = app.ctrl();
     let media_id = att.media_id.clone();
     let volume = m.get_player_volume();
@@ -295,7 +323,7 @@ pub fn open_player(app: &Rc<App>, att: &AttachmentMetaDto) {
                         },
                     );
                     let pump = start_pump(app, info.player_id, player_frame, player_status);
-                    app.st.borrow_mut().media.player = Some(pump);
+                    app.model.st.borrow_mut().media.player = Some(pump);
                 }
                 Err(e) => m.set_player_error(format!("Cannot play this file: {e}").into()),
             }
@@ -303,13 +331,13 @@ pub fn open_player(app: &Rc<App>, att: &AttachmentMetaDto) {
     );
 }
 
-fn player_frame(app: &App, image: slint::Image) {
+fn player_frame(app: &MainPresenter, image: slint::Image) {
     let m = app.ui.global::<MediaState>();
     m.set_player_frame(image);
     m.set_player_has_frame(true);
 }
 
-fn player_status(app: &App, s: &MediaPlayerStatus) {
+fn player_status(app: &MainPresenter, s: &MediaPlayerStatus) {
     let m = app.ui.global::<MediaState>();
     m.set_player_playing(s.playing && !s.ended);
     m.set_player_position(ms_f32(s.position_ms));
@@ -322,9 +350,9 @@ fn player_status(app: &App, s: &MediaPlayerStatus) {
     }
 }
 
-fn close_player(app: &App) {
+fn close_player(app: &MainPresenter) {
     let pump = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         st.media.player_media = None;
         st.media.player.take()
     };
@@ -339,23 +367,23 @@ fn close_player(app: &App) {
 }
 
 /// Close the player and leave any party (app shutdown).
-pub fn close_all(app: &App) {
+pub fn close_all(app: &MainPresenter) {
     close_player(app);
-    if let Some(p) = app.st.borrow_mut().media.party.take() {
+    if let Some(p) = app.model.st.borrow_mut().media.party.take() {
         p.stop();
     }
 }
 
-fn party_action(app: &Rc<App>, action: WatchPartyAction) {
+fn party_action(app: &Rc<MainPresenter>, action: WatchPartyAction) {
     let ctrl = app.ctrl();
     app.spawn_try(async move { ctrl.watch_party_control(action).await });
 }
 
-fn join_party(app: &Rc<App>) {
-    if app.st.borrow().media.party_joining {
+fn join_party(app: &Rc<MainPresenter>) {
+    if app.model.st.borrow().media.party_joining {
         return;
     }
-    app.st.borrow_mut().media.party_joining = true;
+    app.model.st.borrow_mut().media.party_joining = true;
     let p = app.ui.global::<PartyState>();
     p.set_error(SharedString::new());
     let ctrl = app.ctrl();
@@ -365,7 +393,7 @@ fn join_party(app: &Rc<App>) {
                 .await
         },
         |app, res| {
-            app.st.borrow_mut().media.party_joining = false;
+            app.model.st.borrow_mut().media.party_joining = false;
             let p = app.ui.global::<PartyState>();
             match res {
                 Ok(info) => {
@@ -376,16 +404,16 @@ fn join_party(app: &Rc<App>) {
                         },
                     );
                     p.set_has_video(info.has_video);
-                    let old = app.st.borrow_mut().media.party.take();
+                    let old = app.model.st.borrow_mut().media.party.take();
                     if let Some(old) = old {
                         if old.player_id == info.player_id {
-                            app.st.borrow_mut().media.party = Some(old);
+                            app.model.st.borrow_mut().media.party = Some(old);
                             return;
                         }
                         old.stop();
                     }
                     let pump = start_pump(app, info.player_id, party_frame, party_status);
-                    app.st.borrow_mut().media.party = Some(pump);
+                    app.model.st.borrow_mut().media.party = Some(pump);
                     p.set_joined(true);
                 }
                 Err(e) => {
@@ -399,9 +427,9 @@ fn join_party(app: &Rc<App>) {
     );
 }
 
-fn leave_party(app: &Rc<App>) {
-    app.st.borrow_mut().media.party_opted_out = true;
-    if let Some(p) = app.st.borrow_mut().media.party.take() {
+fn leave_party(app: &Rc<MainPresenter>) {
+    app.model.st.borrow_mut().media.party_opted_out = true;
+    if let Some(p) = app.model.st.borrow_mut().media.party.take() {
         p.stop();
     }
     let p = app.ui.global::<PartyState>();
@@ -412,13 +440,13 @@ fn leave_party(app: &Rc<App>) {
     app.spawn(async move { ctrl.leave_watch_party().await }, |_, ()| {});
 }
 
-fn party_frame(app: &App, image: slint::Image) {
+fn party_frame(app: &MainPresenter, image: slint::Image) {
     let p = app.ui.global::<PartyState>();
     p.set_frame(image);
     p.set_has_frame(true);
 }
 
-fn party_status(app: &App, s: &MediaPlayerStatus) {
+fn party_status(app: &MainPresenter, s: &MediaPlayerStatus) {
     let p = app.ui.global::<PartyState>();
     p.set_position(ms_f32(s.position_ms));
     if let Some(d) = s.duration_ms {
@@ -431,7 +459,7 @@ fn party_status(app: &App, s: &MediaPlayerStatus) {
 }
 
 /// Show the party of our voice channel (auto-joining each new one once).
-pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn sync_party(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     let p = app.ui.global::<PartyState>();
     let party = crate::view::is_connected(snap)
         .then(|| {
@@ -446,9 +474,9 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
             p.set_has_frame(false);
             p.set_frame(slint::Image::default());
             p.set_queue(ModelRc::default());
-            app.st.borrow_mut().media.party_opted_out = false;
-            app.st.borrow_mut().media.party_auto_joined = None;
-            if let Some(pump) = app.st.borrow_mut().media.party.take() {
+            app.model.st.borrow_mut().media.party_opted_out = false;
+            app.model.st.borrow_mut().media.party_auto_joined = None;
+            if let Some(pump) = app.model.st.borrow_mut().media.party.take() {
                 pump.stop();
             }
         }
@@ -490,31 +518,31 @@ pub fn sync_party(app: &Rc<App>, snap: &ClientSnapshot) {
         .watch_party_player
         .as_ref()
         .is_some_and(|w| w.channel_id == party.channel_id && w.entry_id == party.entry_id);
-    if !joined || app.st.borrow().media.party.is_none() {
+    if !joined || app.model.st.borrow().media.party.is_none() {
         p.set_position(ms_f32(party.position_ms));
         p.set_time(time_text(party.position_ms, party.duration_ms).into());
     }
     let auto = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         st.media.party_auto_joined != Some(party.entry_id)
     };
-    let opted_out = app.st.borrow().media.party_opted_out;
-    if app.st.borrow().media.party_joining {
+    let opted_out = app.model.st.borrow().media.party_opted_out;
+    if app.model.st.borrow().media.party_joining {
         return;
     }
     if auto && !joined {
         p.set_duration(ms_f32(party.duration_ms.unwrap_or_default()));
         p.set_has_frame(false);
         p.set_joined(false);
-        if let Some(old) = app.st.borrow_mut().media.party.take() {
+        if let Some(old) = app.model.st.borrow_mut().media.party.take() {
             old.stop();
         }
     }
     if auto && !joined && !opted_out {
-        app.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
+        app.model.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
         join_party(app);
     } else if auto {
-        app.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
+        app.model.st.borrow_mut().media.party_auto_joined = Some(party.entry_id);
     }
 }
 

@@ -132,6 +132,31 @@ pub struct DownloadChunkHeader {
     pub chunk_sha256: [u8; 32],
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentMetaDto {
+    pub details: MediaDetails,
+    pub media_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub byte_len: u64,
+}
+
+/// Attachment ID requested on `StreamKind::MediaThumbnail`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaDownloadRequest {
+    pub media_id: String,
+}
+
+/// Maximum size of the JPEG payload on a thumbnail stream.
+pub const MAX_MEDIA_THUMBNAIL_BYTES: usize = 128 * 1024;
+
+/// Response on `StreamKind::MediaThumbnail`. `Jpeg` is followed by raw JPEG bytes until EOF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaThumbnailResponse {
+    Jpeg,
+    Unavailable,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,29 +290,4 @@ mod tests {
             dl_hdr
         );
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AttachmentMetaDto {
-    pub details: MediaDetails,
-    pub media_id: String,
-    pub filename: String,
-    pub mime_type: String,
-    pub byte_len: u64,
-}
-
-/// Attachment ID requested on `StreamKind::MediaThumbnail`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MediaDownloadRequest {
-    pub media_id: String,
-}
-
-/// Maximum size of the JPEG payload on a thumbnail stream.
-pub const MAX_MEDIA_THUMBNAIL_BYTES: usize = 128 * 1024;
-
-/// Response on `StreamKind::MediaThumbnail`. `Jpeg` is followed by raw JPEG bytes until EOF.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MediaThumbnailResponse {
-    Jpeg,
-    Unavailable,
 }

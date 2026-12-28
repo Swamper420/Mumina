@@ -15,8 +15,8 @@ use mumina_audio::{
     EncodedVoiceFrame, OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration, OpusMusicConfig,
     StereoOpusEncoder,
 };
-use mumina_client_core::ClientSession;
 use mumina_protocol::{SessionId, VoiceDatagram, VoiceFlags};
+use mumina_session::ClientSession;
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 

@@ -113,7 +113,7 @@ impl MusicBotCore {
         let mut playlist = Playlist::new();
         playlist.set_repeat(saved_repeat);
         let downloader = TrackDownloader::new(cache.clone(), Arc::clone(&resolver));
-        mumina_client_core::install_tls_crypto_provider();
+        mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::builder()
             .user_agent(concat!("mumina-music-bot/", env!("CARGO_PKG_VERSION")))
             .build()

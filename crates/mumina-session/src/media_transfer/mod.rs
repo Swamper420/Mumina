@@ -8,7 +8,7 @@ mod remote_reader;
 mod upload;
 
 pub(crate) use download::{download_bytes_chunked, download_to_path_chunked};
-pub(crate) use remote_reader::{RemoteMediaReader, RemoteReaderInit};
+pub use remote_reader::{RemoteMediaReader, RemoteReaderInit};
 pub(crate) use upload::{upload_bytes_chunked, upload_file_chunked};
 
 use std::collections::VecDeque;

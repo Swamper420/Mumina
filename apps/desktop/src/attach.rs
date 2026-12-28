@@ -13,7 +13,7 @@ use slint::{ComponentHandle, SharedString};
 use std::sync::Arc;
 use tokio::sync::watch;
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::chat::{Thumb, format_bytes};
 use crate::staged::{self, Pending, Source};
 use crate::{MediaState, pixels};
@@ -25,7 +25,7 @@ const THUMB_H: u32 = 360;
 const FULL_W: u32 = 2560;
 const FULL_H: u32 = 1600;
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
     store.on_attach_file(move || pick_file(&a));
@@ -43,7 +43,7 @@ pub fn install(app: &Rc<App>) {
     store.on_open_media(move |media_id, kind| open_media_by_id(&a, media_id.as_str(), kind));
     let a = Rc::clone(app);
     store.on_want_video_thumb(move |id| {
-        a.st.borrow_mut().chat.video_thumbs.want(&id);
+        a.model.chat.conversation_mut().chat.video_thumbs.want(&id);
         pump_video_thumbs(&a);
     });
     let a = Rc::clone(app);
@@ -58,12 +58,12 @@ pub fn install(app: &Rc<App>) {
     store.on_toggle_collapse(move |row| {
         if let Some(att) = attachment_at(&a, row) {
             {
-                let mut st = a.st.borrow_mut();
+                let mut st = a.model.chat.conversation_mut();
                 if !st.chat.collapsed.remove(&att.media_id) {
                     st.chat.collapsed.insert(att.media_id);
                 }
             }
-            crate::chat::render(&a);
+            crate::chat::render(&a.model.chat);
         }
     });
     let a = Rc::clone(app);
@@ -86,30 +86,35 @@ pub fn install(app: &Rc<App>) {
         a.ui.global::<MediaState>().set_lightbox_open(false);
         a.ui.global::<MediaState>()
             .set_lightbox_image(slint::Image::default());
-        a.st.borrow_mut().media.lightbox_media = None;
+        a.model.st.borrow_mut().media.lightbox_media = None;
     });
     let a = Rc::clone(app);
     media.on_save_lightbox(move || {
-        let id = a.st.borrow().media.lightbox_media.clone();
+        let id = a.model.st.borrow().media.lightbox_media.clone();
         if let Some(id) = id {
             save(&a, id);
         }
     });
 }
 
-fn attachment_at(app: &App, row: i32) -> Option<AttachmentMetaDto> {
-    app.st
-        .borrow()
+fn attachment_at(app: &MainPresenter, row: i32) -> Option<AttachmentMetaDto> {
+    app.model
+        .chat
+        .conversation()
         .chat
         .message_at(row)
         .and_then(|m| m.attachments.first().cloned())
 }
 
-fn find_attachment_by_id(app: &App, media_id: &str) -> Option<AttachmentMetaDto> {
-    app.st.borrow().chat.attachment_by_id(media_id)
+fn find_attachment_by_id(app: &MainPresenter, media_id: &str) -> Option<AttachmentMetaDto> {
+    app.model
+        .chat
+        .conversation()
+        .chat
+        .attachment_by_id(media_id)
 }
 
-fn open_media_by_id(app: &Rc<App>, media_id: &str, kind: i32) {
+fn open_media_by_id(app: &Rc<MainPresenter>, media_id: &str, kind: i32) {
     let Some(att) = find_attachment_by_id(app, media_id) else {
         save(app, media_id.to_string());
         return;
@@ -121,7 +126,7 @@ fn open_media_by_id(app: &Rc<App>, media_id: &str, kind: i32) {
     }
 }
 
-fn pick_file(app: &Rc<App>) {
+fn pick_file(app: &Rc<MainPresenter>) {
     app.spawn(crate::dialogs::pick_files("Attach files"), |app, paths| {
         for path in paths
             .into_iter()
@@ -133,7 +138,7 @@ fn pick_file(app: &Rc<App>) {
 }
 
 /// Stage a local file (from the picker, a drop, or the clipboard).
-pub fn attach_path(app: &Rc<App>, path: PathBuf) {
+pub fn attach_path(app: &Rc<MainPresenter>, path: PathBuf) {
     if !app.store().get_connected() {
         return;
     }
@@ -155,7 +160,7 @@ pub fn attach_path(app: &Rc<App>, path: PathBuf) {
     );
 }
 
-fn paste(app: &Rc<App>) {
+fn paste(app: &Rc<MainPresenter>) {
     let read = crate::clipboard::reader(app);
     app.spawn(
         async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
@@ -187,7 +192,7 @@ fn paste(app: &Rc<App>) {
 
 /// Upload all staged attachments, then post them with `body`.
 pub fn send_with_attachment(
-    app: &Rc<App>,
+    app: &Rc<MainPresenter>,
     channel: u16,
     body: String,
     message: crate::chat::delivery::Outgoing,
@@ -290,7 +295,7 @@ pub fn send_with_attachment(
             store.set_upload_text(SharedString::new());
             staged::sync(app);
             match res {
-                Ok(post) => crate::chat::delivery::submit(app, post),
+                Ok(post) => crate::chat::delivery::submit(&app.model.chat, post),
                 Err(e) => {
                     if store.get_composer().is_empty() {
                         store.set_composer(restore.into());
@@ -303,9 +308,9 @@ pub fn send_with_attachment(
 }
 
 /// Download and decode an inline preview once per media id.
-pub fn load_thumb(app: &Rc<App>, att: AttachmentMetaDto) {
+pub fn load_thumb(app: &Rc<MainPresenter>, att: AttachmentMetaDto) {
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.chat.conversation_mut();
         if st.chat.thumbs.contains_key(&att.media_id) {
             return;
         }
@@ -327,24 +332,30 @@ pub fn load_thumb(app: &Rc<App>, att: AttachmentMetaDto) {
                     Thumb::Failed
                 }
             };
-            app.st.borrow_mut().chat.thumbs.insert(id, thumb);
-            crate::chat::render(app);
+            app.model
+                .chat
+                .conversation_mut()
+                .chat
+                .thumbs
+                .insert(id, thumb);
+            crate::chat::render(&app.model.chat);
         },
     );
 }
 
-fn pump_video_thumbs(app: &Rc<App>) {
+fn pump_video_thumbs(app: &Rc<MainPresenter>) {
     loop {
-        let Some(id) = app.st.borrow_mut().chat.video_thumbs.next() else {
+        let Some(id) = app.model.chat.conversation_mut().chat.video_thumbs.next() else {
             return;
         };
         let ctrl = app.ctrl();
         let media_id = id.clone();
         let server = app
+            .model
             .st
             .borrow()
             .snap
-            .as_ref()
+            .as_deref()
             .map(crate::thumb_cache::server_key)
             .unwrap_or_default();
         app.spawn(
@@ -358,9 +369,14 @@ fn pump_video_thumbs(app: &Rc<App>) {
                     }
                 };
                 let ready = image.is_some();
-                app.st.borrow_mut().chat.video_thumbs.done(&id, image);
+                app.model
+                    .chat
+                    .conversation_mut()
+                    .chat
+                    .video_thumbs
+                    .done(&id, image);
                 if ready {
-                    crate::chat::render(app);
+                    crate::chat::render(&app.model.chat);
                 }
                 pump_video_thumbs(app);
             },
@@ -377,7 +393,7 @@ async fn download_decoded(
     pixels::download_decoded(ctrl, media_id, max_w, max_h).await
 }
 
-fn open_attachment(app: &Rc<App>, row: i32) {
+fn open_attachment(app: &Rc<MainPresenter>, row: i32) {
     let Some(att) = attachment_at(app, row) else {
         return;
     };
@@ -388,20 +404,20 @@ fn open_attachment(app: &Rc<App>, row: i32) {
     }
 }
 
-pub fn open_lightbox(app: &Rc<App>, att: AttachmentMetaDto) {
+pub fn open_lightbox(app: &Rc<MainPresenter>, att: AttachmentMetaDto) {
     let media = app.ui.global::<MediaState>();
     media.set_lightbox_title(format!("{} ({})", att.filename, format_bytes(att.byte_len)).into());
     media.set_lightbox_error(SharedString::new());
     media.set_lightbox_loading(true);
     media.set_lightbox_image(slint::Image::default());
     media.set_lightbox_open(true);
-    app.st.borrow_mut().media.lightbox_media = Some(att.media_id.clone());
+    app.model.st.borrow_mut().media.lightbox_media = Some(att.media_id.clone());
     let ctrl = app.ctrl();
     let id = att.media_id.clone();
     app.spawn(
         async move { download_decoded(&ctrl, &att.media_id, FULL_W, FULL_H).await },
         move |app, res| {
-            if app.st.borrow().media.lightbox_media.as_deref() != Some(id.as_str()) {
+            if app.model.st.borrow().media.lightbox_media.as_deref() != Some(id.as_str()) {
                 return;
             }
             let media = app.ui.global::<MediaState>();
@@ -414,7 +430,7 @@ pub fn open_lightbox(app: &Rc<App>, att: AttachmentMetaDto) {
     );
 }
 
-pub fn save(app: &Rc<App>, media_id: String) {
+pub fn save(app: &Rc<MainPresenter>, media_id: String) {
     let ctrl = app.ctrl();
     app.spawn(
         async move { ctrl.save_media_to_downloads(&media_id).await },
@@ -429,7 +445,7 @@ pub fn save(app: &Rc<App>, media_id: String) {
                 // Somebody's sounds: offer to use them right away.
                 let path = PathBuf::from(info.path);
                 if path.extension().is_some_and(|e| e == SOUND_PACK_EXTENSION) {
-                    crate::settings_ui::sound_packs::offer_pack(app, path);
+                    crate::settings_ui::sound_packs::offer_pack(&app.model.settings, path);
                 }
             }
             Err(e) => app.error(format!("Save failed: {e}")),

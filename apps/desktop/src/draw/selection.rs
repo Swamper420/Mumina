@@ -7,7 +7,7 @@ use std::rc::Rc;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use super::DrawUi;
-use crate::app::App;
+use crate::app::ArcadeMenu;
 
 /// Highlight colour of a magic lasso selection (the kit's selection blue), and its opacity.
 const HIGHLIGHT: [u8; 3] = [0x3c, 0x8c, 0xff];
@@ -17,7 +17,7 @@ impl DrawUi {
     /// A pointer event (0 down, 1 move, 2 up) for the Select or Lasso tool.
     pub(super) fn select_pointer(
         self: &Rc<Self>,
-        app: &Rc<App>,
+        app: &Rc<ArcadeMenu>,
         kind: i32,
         x: f64,
         y: f64,
@@ -51,7 +51,7 @@ impl DrawUi {
     }
 
     /// Ctrl+V: float a copy of the remembered selection (dropping an earlier copy).
-    pub(super) fn paste_selection(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn paste_selection(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         if !self.can_draw() {
             return;
         }
@@ -63,7 +63,7 @@ impl DrawUi {
     }
 
     /// Enter: drop the floating copy where it is.
-    pub(super) fn commit_selection(self: &Rc<Self>, app: &Rc<App>) {
+    pub(super) fn commit_selection(self: &Rc<Self>, app: &Rc<ArcadeMenu>) {
         let dropped = self.local.borrow_mut().select.commit();
         if let Some(op) = dropped
             && self.can_draw()

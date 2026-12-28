@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mumina_client_core::{MediaCompatibility, check_media_compatibility};
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::app::{App, UiState};
+use crate::app::{MainPresenter, UiState};
 use crate::chat::format_bytes;
 use crate::{PendingAttachment, pixels};
 
@@ -101,7 +101,7 @@ pub fn has_pending(st: &UiState) -> bool {
     !st.media.pending.is_empty()
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
     store.on_clear_attachment(move || clear(&a));
@@ -111,7 +111,7 @@ pub fn install(app: &Rc<App>) {
             return;
         };
         {
-            let mut st = a.st.borrow_mut();
+            let mut st = a.model.st.borrow_mut();
             if index >= st.media.pending.len() {
                 return;
             }
@@ -121,16 +121,16 @@ pub fn install(app: &Rc<App>) {
     });
 }
 
-pub fn clear(app: &Rc<App>) {
-    app.st.borrow_mut().media.pending.clear();
+pub fn clear(app: &Rc<MainPresenter>) {
+    app.model.st.borrow_mut().media.pending.clear();
     sync(app);
 }
 
-pub fn add(app: &Rc<App>, pending: Pending) {
+pub fn add(app: &Rc<MainPresenter>, pending: Pending) {
     let job = preview_job(&pending);
     let id = pending.id;
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.model.st.borrow_mut();
         if st.media.pending.len() >= mumina_protocol::MAX_MESSAGE_ATTACHMENTS {
             drop(st);
             app.error(format!(
@@ -149,8 +149,8 @@ pub fn add(app: &Rc<App>, pending: Pending) {
 
 /// Hand every staged attachment to the uploader. The tiles stay on screen (their remove buttons
 /// disabled) until [`sync`] runs when the upload ends.
-pub fn take(app: &Rc<App>) -> Vec<Upload> {
-    let pending = std::mem::take(&mut app.st.borrow_mut().media.pending);
+pub fn take(app: &Rc<MainPresenter>) -> Vec<Upload> {
+    let pending = std::mem::take(&mut app.model.st.borrow_mut().media.pending);
     let store = app.store();
     store.set_attachment_name(SharedString::new());
     store.set_attachment_warning(SharedString::new());
@@ -166,9 +166,9 @@ pub fn take(app: &Rc<App>) -> Vec<Upload> {
 }
 
 /// Push the staged list onto the composer's preview strip.
-pub fn sync(app: &App) {
+pub fn sync(app: &MainPresenter) {
     let store = app.store();
-    let st = app.st.borrow();
+    let st = app.model.st.borrow();
     let list = &st.media.pending;
     let limit = st.snap.as_ref().and_then(|s| s.max_upload_bytes);
     let mut first_warning = None;
@@ -237,7 +237,7 @@ fn preview_job(p: &Pending) -> Option<PreviewJob> {
     }
 }
 
-fn start_preview(app: &Rc<App>, id: u64, job: PreviewJob) {
+fn start_preview(app: &Rc<MainPresenter>, id: u64, job: PreviewJob) {
     app.spawn(
         async move {
             tokio::task::spawn_blocking(job)
@@ -253,7 +253,7 @@ fn start_preview(app: &Rc<App>, id: u64, job: PreviewJob) {
                 }
             };
             {
-                let mut st = app.st.borrow_mut();
+                let mut st = app.model.st.borrow_mut();
                 // Removed or already sent: nothing to show.
                 let Some(p) = st.media.pending.iter_mut().find(|p| p.id == id) else {
                     return;

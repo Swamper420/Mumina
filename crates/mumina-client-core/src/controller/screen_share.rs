@@ -214,7 +214,8 @@ impl ClientController {
             open_screen_capturer(requested_id.as_deref(), &cap_cfg)
         })
         .await
-        .map_err(|e| ClientError::InvalidInput(format!("screen capture init panicked: {e}")))??;
+        .map_err(|e| ClientError::InvalidInput(format!("screen capture init panicked: {e}")))?
+        .map_err(|e| ClientError::Video(e.into()))?;
 
         // Cameras use the existing voice channel. Never start loopback or change screen defaults.
         if capturer.source_info().kind == mumina_video::ScreenSourceKind::Camera {
@@ -257,7 +258,7 @@ impl ClientController {
         let (session, channel_id, settings) = {
             let guard = self.state.read().await;
             let session = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            let channel_id = guard.current_channel_id.ok_or_else(|| {
+            let channel_id = guard.voice.current_channel_id.ok_or_else(|| {
                 ClientError::InvalidInput(
                     "join a voice channel before starting screen sharing".to_string(),
                 )
@@ -270,8 +271,8 @@ impl ClientController {
             let mut guard = self.state.write().await;
             guard.stop_local_screen_share();
             self.video_hub.close_sink(session.session_id());
-            guard.screen_share_error = None;
-            guard.screen_share_notice = None;
+            guard.screen.screen_share_error = None;
+            guard.screen.screen_share_notice = None;
         }
 
         let src_info = capturer.source_info();
@@ -348,14 +349,14 @@ impl ClientController {
         let notice = (!notices.is_empty()).then(|| notices.join(" · "));
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.local_share = Some(ActiveLocalShare {
+            guard.screen.local_share = Some(ActiveLocalShare {
                 info: share_info,
                 pipeline,
                 monitor_task: Some(monitor_task),
             });
-            guard.local_video_preview = false;
-            guard.screen_share_error = None;
-            guard.screen_share_notice = notice;
+            guard.screen.local_video_preview = false;
+            guard.screen.screen_share_error = None;
+            guard.screen.screen_share_notice = notice;
             guard.build_snapshot().await
         };
 
@@ -418,10 +419,10 @@ impl ClientController {
                         }
                         let snap = {
                             let mut guard = state.write().await;
-                            if let Some(local) = guard.local_share.as_mut() {
+                            if let Some(local) = guard.screen.local_share.as_mut() {
                                 local.info = info.clone();
                             }
-                            guard.screen_share_notice = enc.fallback_reason.clone();
+                            guard.screen.screen_share_notice = enc.fallback_reason.clone();
                             guard.build_snapshot().await
                         };
                         let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
@@ -433,14 +434,14 @@ impl ClientController {
             let (session, snap) = {
                 let mut guard = state.write().await;
                 let session = guard.session.clone();
-                if let Some(local) = guard.local_share.take() {
+                if let Some(local) = guard.screen.local_share.take() {
                     // Our own task is the monitor; dropping the handle must not abort us.
                     let mut local = local;
                     local.monitor_task = None;
                     local.shutdown();
                 }
-                guard.local_video_preview = false;
-                guard.screen_share_error =
+                guard.screen.local_video_preview = false;
+                guard.screen.screen_share_error =
                     Some("Screen sharing stopped: the capture source ended".to_string());
                 (session, guard.build_snapshot().await)
             };
@@ -469,7 +470,7 @@ impl ClientController {
 
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.screen_share_notice = None;
+            guard.screen.screen_share_notice = None;
             guard.build_snapshot().await
         };
         let _ = self
@@ -511,9 +512,9 @@ impl ClientController {
         let snapshot = {
             let mut guard = self.state.write().await;
             if watch {
-                guard.watching.insert(presenter_session_id);
+                guard.screen.watching.insert(presenter_session_id);
             } else {
-                guard.watching.remove(&presenter_session_id);
+                guard.screen.watching.remove(&presenter_session_id);
             }
             guard.build_snapshot().await
         };
@@ -528,16 +529,16 @@ impl ClientController {
     pub async fn set_local_video_preview(&self, enabled: bool) -> ClientSnapshot {
         let snapshot = {
             let mut guard = self.state.write().await;
-            guard.local_video_preview = enabled && guard.local_share.is_some();
+            guard.screen.local_video_preview = enabled && guard.screen.local_share.is_some();
             if let Some(sess) = &guard.session {
-                if guard.local_video_preview {
+                if guard.screen.local_video_preview {
                     self.video_hub.open_sink(sess.session_id(), true);
                 } else {
                     self.video_hub.close_sink(sess.session_id());
                 }
             }
-            if let Some(share) = &guard.local_share {
-                share.set_local_preview(guard.local_video_preview);
+            if let Some(share) = &guard.screen.local_share {
+                share.set_local_preview(guard.screen.local_video_preview);
             }
             guard.build_snapshot().await
         };

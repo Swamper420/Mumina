@@ -10,7 +10,7 @@ use std::rc::Rc;
 use mumina_client_core::{ClientSnapshot, SharedFileView, SharedFilesStatus, SharedFilesView};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::FilesPresenter;
 use crate::chat::{format_bytes, format_time};
 use crate::pages::{self, Host};
 use crate::thumbs::Thumbs;
@@ -32,7 +32,7 @@ const THUMB_H: u32 = 208;
 
 pub struct FilesUi {
     host: Host<FilesWindow>,
-    app: std::rc::Weak<App>,
+    app: std::rc::Weak<FilesPresenter>,
     local: RefCell<Local>,
     rows: Rc<VecModel<FileRow>>,
     list: Rc<VecModel<FileTile>>,
@@ -70,14 +70,14 @@ struct Local {
     viewer: player::ViewerState,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<FilesPresenter>) {
     let a = Rc::clone(app);
     app.store().on_open_files(move || open(&a));
 }
 
 /// Show Files (a page of the main window unless it was detached) and load the list.
-pub fn open(app: &Rc<App>) {
-    let existing = app.files.borrow().clone();
+pub fn open(app: &Rc<FilesPresenter>) {
+    let existing = app.model.borrow().clone();
     if let Some(ui) = existing {
         ui.show(app);
         ui.reload(app);
@@ -102,7 +102,7 @@ pub fn open(app: &Rc<App>) {
     }
     wire(app, &ui, &ui.host.main_state());
     preferences::load(app, &ui);
-    *app.files.borrow_mut() = Some(Rc::clone(&ui));
+    *app.model.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         ui.apply_snapshot(app, &snap);
     }
@@ -112,22 +112,22 @@ pub fn open(app: &Rc<App>) {
 
 /// Leave the Files page. Transfers keep going (their progress shows when Files opens again);
 /// media players stop.
-pub fn back(app: &Rc<App>) {
-    let ui = app.files.borrow().clone();
+pub fn back(app: &Rc<FilesPresenter>) {
+    let ui = app.model.borrow().clone();
     if let Some(ui) = ui {
         player::close_all(app, &ui);
         ui.viewport(app, 0, 0);
     }
-    pages::hide(app, pages::FILES);
+    pages::hide(app, crate::PageId::Files);
 }
 
 /// A file dropped on the main window while the Files page shows: upload it to the library.
 /// Files dropped over Wayland on surface `surface`: upload them when it is the detached Files
 /// window. Returns whether they were taken.
 #[cfg(target_os = "linux")]
-pub fn drop_on_surface(app: &Rc<App>, surface: usize, paths: &[PathBuf]) -> bool {
+pub fn drop_on_surface(app: &Rc<FilesPresenter>, surface: usize, paths: &[PathBuf]) -> bool {
     use slint::winit_030::WinitWindowAccessor as _;
-    let Some(ui) = app.files.borrow().clone() else {
+    let Some(ui) = app.model.borrow().clone() else {
         return false;
     };
     let Some(own) = ui.host.window() else {
@@ -144,15 +144,15 @@ pub fn drop_on_surface(app: &Rc<App>, surface: usize, paths: &[PathBuf]) -> bool
     true
 }
 
-pub fn drop_on_page(app: &Rc<App>, path: PathBuf) {
-    let ui = app.files.borrow().clone();
+pub fn drop_on_page(app: &Rc<FilesPresenter>, path: PathBuf) {
+    let ui = app.model.borrow().clone();
     if let Some(ui) = ui {
         transfers::queue_uploads(app, &ui, vec![path]);
     }
 }
 
 /// Move Files into its own window.
-fn detach(app: &Rc<App>, ui: &Rc<FilesUi>) {
+fn detach(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     // Android has a single window: views stay pages.
     if cfg!(target_os = "android") {
         return;
@@ -172,39 +172,39 @@ fn detach(app: &Rc<App>, ui: &Rc<FilesUi>) {
     }
     pages::copy_files_state(&ui.host.main_state(), &own.global::<FilesState>());
     ui.host.set_detached(true);
-    pages::hide(app, pages::FILES);
+    pages::hide(app, crate::PageId::Files);
     pages::focus(own);
 }
 
 /// Put the detached Files window back into the main window.
-fn attach(app: &Rc<App>, ui: &Rc<FilesUi>) {
+fn attach(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(own) = ui.host.window() else {
         return;
     };
     pages::copy_files_state(&own.global::<FilesState>(), &ui.host.main_state());
     let _ = own.hide();
     ui.host.set_detached(false);
-    pages::show(app, pages::FILES);
+    pages::show(app, crate::PageId::Files);
 }
 
 /// The library changed in the core.
-pub fn on_changed(app: &Rc<App>) {
-    let ui = app.files.borrow().clone();
+pub fn on_changed(app: &Rc<FilesPresenter>) {
+    let ui = app.model.borrow().clone();
     if let Some(ui) = ui {
         ui.reload(app);
     }
 }
 
 /// Connection, channels or server changed.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
-    let ui = app.files.borrow().clone();
+pub fn on_snapshot(app: &Rc<FilesPresenter>, snap: &ClientSnapshot) {
+    let ui = app.model.borrow().clone();
     if let Some(ui) = ui {
         ui.apply_snapshot(app, snap);
     }
 }
 
-pub fn close(app: &App) {
-    let ui = app.files.borrow_mut().take();
+pub fn close(app: &FilesPresenter) {
+    let ui = app.model.borrow_mut().take();
     if let Some(ui) = ui {
         ui.local.borrow_mut().generation += 1;
         ui.local.borrow_mut().requests.clear();
@@ -214,7 +214,7 @@ pub fn close(app: &App) {
             let _ = own.hide();
         }
     }
-    pages::hide(app, pages::FILES);
+    pages::hide(app, crate::PageId::Files);
 }
 
 impl FilesUi {
@@ -223,14 +223,14 @@ impl FilesUi {
     }
 
     /// Bring Files up where it lives: its own window, or the main window's page.
-    fn show(&self, app: &Rc<App>) {
+    fn show(&self, app: &Rc<FilesPresenter>) {
         match self.host.window() {
             Some(own) => pages::focus(own),
-            None => pages::show(app, pages::FILES),
+            None => pages::show(app, crate::PageId::Files),
         }
     }
 
-    fn apply_snapshot(self: &Rc<Self>, app: &Rc<App>, snap: &ClientSnapshot) {
+    fn apply_snapshot(self: &Rc<Self>, app: &Rc<FilesPresenter>, snap: &ClientSnapshot) {
         let connected = crate::view::is_connected(snap);
         let (changed, folders_changed) = {
             let mut l = self.local.borrow_mut();
@@ -304,7 +304,7 @@ impl FilesUi {
     }
 
     /// Read the library from the core (coalescing bursts of changes).
-    fn reload(self: &Rc<Self>, app: &Rc<App>) {
+    fn reload(self: &Rc<Self>, app: &Rc<FilesPresenter>) {
         {
             let mut l = self.local.borrow_mut();
             if !l.connected {
@@ -370,7 +370,7 @@ impl FilesUi {
     }
 
     /// Where uploads go: the chosen folder, else the main window's channel, else the default.
-    fn upload_target(&self, app: &App) -> Option<(u16, String)> {
+    fn upload_target(&self, app: &FilesPresenter) -> Option<(u16, String)> {
         let l = self.local.borrow();
         let exists = |id: i32| {
             u16::try_from(id)

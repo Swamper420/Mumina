@@ -14,7 +14,7 @@ use mumina_protocol::{
 };
 use slint::ComponentHandle;
 
-use crate::app::App;
+use crate::app::MusicPresenter;
 use crate::thumbs::Thumbs;
 use crate::{MusicBar, pixels};
 
@@ -30,7 +30,7 @@ const ROW_PX: u16 = 96;
 /// Progress refresh while something plays.
 const TICK: Duration = Duration::from_millis(500);
 
-/// UI-thread state of the music players (lives in `App`).
+/// UI-thread state of the music players (lives in `MusicPresenter`).
 #[derive(Default)]
 pub struct MusicUi {
     local: RefCell<Local>,
@@ -78,12 +78,12 @@ pub(super) fn parse_thumb_id(id: &str) -> Option<(u16, u16, &str)> {
     ))
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MusicPresenter>) {
     let bar = app.ui.global::<MusicBar>();
     let a = Rc::downgrade(app);
     bar.on_open(move || {
         if let Some(app) = a.upgrade() {
-            let bot = app.music.local.borrow().bar_bot;
+            let bot = app.model.local.borrow().bar_bot;
             window::open_for(&app, bot);
         }
     });
@@ -113,9 +113,9 @@ pub fn install(app: &Rc<App>) {
     });
 }
 
-fn bar_request(app: &Rc<App>, make: impl FnOnce(&MusicPanel) -> MusicRequest) {
+fn bar_request(app: &Rc<MusicPresenter>, make: impl FnOnce(&MusicPanel) -> MusicRequest) {
     let request = {
-        let local = app.music.local.borrow();
+        let local = app.model.local.borrow();
         local
             .bar_bot
             .and_then(|bot| local.panel(bot).map(|v| (bot, v)))
@@ -132,10 +132,10 @@ fn bar_request(app: &Rc<App>, make: impl FnOnce(&MusicPanel) -> MusicRequest) {
 
 /// Send `request` to a music bot; `done` gets its answer on the UI thread.
 pub(crate) fn send(
-    app: &Rc<App>,
+    app: &Rc<MusicPresenter>,
     bot: u16,
     request: MusicRequest,
-    done: impl FnOnce(&Rc<App>, Result<BotPanelResponse, String>) + 'static,
+    done: impl FnOnce(&Rc<MusicPresenter>, Result<BotPanelResponse, String>) + 'static,
 ) {
     let ctrl = app.ctrl();
     app.spawn(
@@ -149,11 +149,11 @@ pub(crate) fn send(
 }
 
 /// Connection or channels changed.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_snapshot(app: &Rc<MusicPresenter>, snap: &ClientSnapshot) {
     let connected = crate::view::is_connected(snap);
     let session = snap.session_id.filter(|_| connected);
     let changed = {
-        let mut local = app.music.local.borrow_mut();
+        let mut local = app.model.local.borrow_mut();
         if local.session == session {
             false
         } else {
@@ -171,24 +171,24 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 }
 
 /// A bot panel was published, changed or removed.
-pub fn on_changed(app: &Rc<App>) {
+pub fn on_changed(app: &Rc<MusicPresenter>) {
     reload(app);
 }
 
-pub fn close(app: &App) {
-    app.music.timer.stop();
+pub fn close(app: &MusicPresenter) {
+    app.model.timer.stop();
     window::close(app);
 }
 
 /// Leave the player page (Back, Esc, mouse back, or another page opening).
-pub fn back(app: &Rc<App>) {
+pub fn back(app: &Rc<MusicPresenter>) {
     window::close(app);
     update_timer(app);
 }
 
-fn reload(app: &Rc<App>) {
+fn reload(app: &Rc<MusicPresenter>) {
     {
-        let mut local = app.music.local.borrow_mut();
+        let mut local = app.model.local.borrow_mut();
         if local.session.is_none() {
             return;
         }
@@ -201,7 +201,7 @@ fn reload(app: &Rc<App>) {
     let ctrl = app.ctrl();
     app.spawn(async move { ctrl.bot_panels().await }, |app, res| {
         let again = {
-            let mut local = app.music.local.borrow_mut();
+            let mut local = app.model.local.borrow_mut();
             local.loading = false;
             match res {
                 Ok(view) => {
@@ -224,23 +224,22 @@ fn reload(app: &Rc<App>) {
 }
 
 /// Redraw the bar and the window from the current panels.
-fn render(app: &Rc<App>) {
+fn render(app: &Rc<MusicPresenter>) {
     render_bar(app);
     window::render(app);
     update_timer(app);
 }
 
-fn render_bar(app: &Rc<App>) {
+fn render_bar(app: &Rc<MusicPresenter>) {
     let bar = app.ui.global::<MusicBar>();
     let (voice, chat) = {
-        let st = app.st.borrow();
         (
-            st.snap.as_ref().and_then(|s| s.current_channel_id),
-            st.chat.selected,
+            app.current().and_then(|s| s.current_channel_id),
+            u16::try_from(app.store().get_selected_channel()).ok(),
         )
     };
     let shown = {
-        let mut local = app.music.local.borrow_mut();
+        let mut local = app.model.local.borrow_mut();
         local.bar_bot = rows::pick_bar_bot(&local.panels, voice, chat);
         local.bar_bot.and_then(|bot| {
             let view = local.panel(bot)?;
@@ -275,9 +274,9 @@ fn render_bar(app: &Rc<App>) {
     tick_bar(app);
 }
 
-fn tick_bar(app: &Rc<App>) {
+fn tick_bar(app: &Rc<MusicPresenter>) {
     let bar = app.ui.global::<MusicBar>();
-    let local = app.music.local.borrow();
+    let local = app.model.local.borrow();
     let Some(view) = local.bar_bot.and_then(|bot| local.panel(bot)) else {
         return;
     };
@@ -300,9 +299,9 @@ fn tick_bar(app: &Rc<App>) {
 }
 
 /// Run the progress timer only while something visible is playing.
-fn update_timer(app: &Rc<App>) {
+fn update_timer(app: &Rc<MusicPresenter>) {
     let needed = {
-        let local = app.music.local.borrow();
+        let local = app.model.local.borrow();
         let bar_playing = local
             .bar_bot
             .and_then(|b| local.panel(b))
@@ -311,14 +310,14 @@ fn update_timer(app: &Rc<App>) {
         bar_playing || window::needs_tick(app)
     };
     if !needed {
-        app.music.timer.stop();
+        app.model.timer.stop();
         return;
     }
-    if app.music.timer.running() {
+    if app.model.timer.running() {
         return;
     }
     let a = Rc::downgrade(app);
-    app.music
+    app.model
         .timer
         .start(slint::TimerMode::Repeated, TICK, move || {
             if let Some(app) = a.upgrade() {
@@ -329,23 +328,23 @@ fn update_timer(app: &Rc<App>) {
 }
 
 /// A cover image if it is cached; otherwise queue its download and return `None`.
-fn thumb(app: &Rc<App>, bot: u16, key: &str, px: u16) -> Option<slint::Image> {
+fn thumb(app: &Rc<MusicPresenter>, bot: u16, key: &str, px: u16) -> Option<slint::Image> {
     let id = thumb_id(bot, px, key);
-    let ready = app.music.local.borrow().thumbs.get(&id);
+    let ready = app.model.local.borrow().thumbs.get(&id);
     if ready.is_none() {
-        app.music.local.borrow_mut().thumbs.want(&id);
+        app.model.local.borrow_mut().thumbs.want(&id);
         pump_thumbs(app);
     }
     ready
 }
 
-fn pump_thumbs(app: &Rc<App>) {
+fn pump_thumbs(app: &Rc<MusicPresenter>) {
     loop {
-        let Some(id) = app.music.local.borrow_mut().thumbs.next() else {
+        let Some(id) = app.model.local.borrow_mut().thumbs.next() else {
             return;
         };
         let Some((bot, px, key)) = parse_thumb_id(&id) else {
-            app.music.local.borrow_mut().thumbs.done(&id, None);
+            app.model.local.borrow_mut().thumbs.done(&id, None);
             continue;
         };
         let ctrl = app.ctrl();
@@ -366,7 +365,7 @@ fn pump_thumbs(app: &Rc<App>) {
             move |app, res| {
                 let image = res.ok().map(slint::Image::from_rgba8);
                 let got = image.is_some();
-                app.music.local.borrow_mut().thumbs.done(&id, image);
+                app.model.local.borrow_mut().thumbs.done(&id, image);
                 if got {
                     render_bar(app);
                     window::on_thumb(app, &id);

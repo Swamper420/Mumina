@@ -6,10 +6,10 @@ use slint::SharedString;
 
 use super::*;
 
-pub(super) fn search_changed(app: &Rc<App>) {
+pub(super) fn search_changed(app: &Rc<ChatPresenter>) {
     let query = app.store().get_search_query().to_string();
     let reset = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         st.chat
             .selected
             .and_then(|id| st.chat.logs.get(&id))
@@ -20,7 +20,7 @@ pub(super) fn search_changed(app: &Rc<App>) {
         history::latest(app);
     }
     let count = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         let hits = match chat.selected.and_then(|ch| chat.logs.get(&ch)) {
             Some(log) if !query.trim().is_empty() => {
@@ -39,9 +39,9 @@ pub(super) fn search_changed(app: &Rc<App>) {
     jump_to_hit(app);
 }
 
-pub(super) fn search_step(app: &Rc<App>, delta: i32) {
+pub(super) fn search_step(app: &Rc<ChatPresenter>, delta: i32) {
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         let n = chat.hits.len();
         if n == 0 {
@@ -55,9 +55,9 @@ pub(super) fn search_step(app: &Rc<App>, delta: i32) {
     jump_to_hit(app);
 }
 
-fn jump_to_hit(app: &Rc<App>) {
+fn jump_to_hit(app: &Rc<ChatPresenter>) {
     let (row, index) = {
-        let st = app.st.borrow();
+        let st = app.conversation();
         let chat = &st.chat;
         let Some(id) = chat.hits.get(chat.hit_index) else {
             return;
@@ -73,13 +73,13 @@ fn jump_to_hit(app: &Rc<App>) {
 
 /// Fetch a window around the target message, scroll to it,
 /// highlight it briefly, and focus the main chat window.
-pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
+pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64) {
     let window = app.ui.window();
     window.set_minimized(false);
     crate::window::focus_native(window);
 
     let (already_loaded, generation, can_load_more) = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         if chat.selected != Some(channel_id) {
             chat.reply_to = None;
@@ -114,7 +114,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     store.set_search_query(SharedString::new());
     store.set_search_count(0);
     render(app);
-    crate::view::rebuild_tree(app);
+    app.rebuild_tree();
     if let Some(snap) = app.snapshot() {
         update_header(app, &snap);
     }
@@ -123,7 +123,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     let clear_app = Rc::clone(app);
     slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
         let changed = {
-            let mut st = clear_app.st.borrow_mut();
+            let mut st = clear_app.conversation_mut();
             if st.chat.highlighted == Some(message_id) {
                 st.chat.highlighted = None;
                 true
@@ -159,7 +159,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
         },
         move |app, res| {
             {
-                let mut st = app.st.borrow_mut();
+                let mut st = app.conversation_mut();
                 let log = st.chat.logs.entry(channel_id).or_default();
                 if log.generation != generation {
                     return;
@@ -179,7 +179,7 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
             app.store().set_loading_history(false);
             match res {
                 Ok(_) => {
-                    if app.st.borrow().chat.selected == Some(channel_id) {
+                    if app.conversation().chat.selected == Some(channel_id) {
                         render(app);
                         if !scroll_to_message_id(app, message_id) {
                             app.notice("That message is no longer in this channel.");
@@ -192,10 +192,9 @@ pub fn jump_to_message(app: &Rc<App>, channel_id: u16, message_id: i64) {
     );
 }
 
-fn scroll_to_message_id(app: &Rc<App>, message_id: i64) -> bool {
+fn scroll_to_message_id(app: &Rc<ChatPresenter>, message_id: i64) -> bool {
     let row = app
-        .st
-        .borrow()
+        .conversation()
         .chat
         .row_ids
         .iter()

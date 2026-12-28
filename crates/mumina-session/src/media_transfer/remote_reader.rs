@@ -17,7 +17,7 @@ use super::{STREAM_BLOCK_BYTES, STREAM_CACHE_BLOCKS};
 use crate::ClientError;
 
 /// Outcome of probing a remote file for chunked streaming playback.
-pub(crate) struct RemoteReaderInit {
+pub struct RemoteReaderInit {
     pub reader: RemoteMediaReader,
     pub size: u64,
     pub cancel: Arc<AtomicBool>,
@@ -25,7 +25,7 @@ pub(crate) struct RemoteReaderInit {
 
 /// Seekable `Read + Seek` stream backed by `StreamKind::MediaDownloadChunked` with an LRU block
 /// cache (~16 MiB max RAM) so 5 GiB+ videos start playing and seeking instantaneously.
-pub(crate) struct RemoteMediaReader {
+pub struct RemoteMediaReader {
     rt: tokio::runtime::Handle,
     conn: quinn::Connection,
     media_id: String,

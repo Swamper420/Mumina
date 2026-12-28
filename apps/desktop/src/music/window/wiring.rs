@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
+pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
     macro_rules! on {
         ($setter:ident, |$ui:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
             let w = Rc::downgrade(ui);
@@ -75,7 +75,7 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
         .move_queued(&app, from, to));
     on!(on_open_link, |ui, app, url| {
         let _ = &ui;
-        crate::links::open(&app, &url);
+        app.open_link(&url);
     });
     on!(on_copy_link, |ui, app, url| {
         app.ui.invoke_copy_to_clipboard(url);
@@ -190,7 +190,7 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<MusicWin>, ms: &MusicState<'_>) {
 }
 
 /// Native window events of the player's own window.
-pub(super) fn wire_window(app: &Rc<App>, ui: &Rc<MusicWin>, own: &MusicWindow) {
+pub(super) fn wire_window(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, own: &MusicWindow) {
     let w1 = Rc::downgrade(ui);
     let w2 = Rc::downgrade(ui);
     let a = Rc::downgrade(app);

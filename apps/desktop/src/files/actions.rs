@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::transfers;
 use super::{FilesUi, player, view};
-use crate::app::App;
+use crate::app::FilesPresenter;
 
 fn notice(ui: &FilesUi, text: impl Into<SharedString>) {
     let fs = ui.state();
@@ -53,7 +53,7 @@ pub fn sync_speed_limits(ui: &FilesUi, up_kib: u32, down_kib: u32) {
     fs.set_limits_label(label.into());
 }
 
-pub fn apply_speed_limits(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn apply_speed_limits(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let fs = ui.state();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let up_kib = fs.get_upload_limit_kib().round().max(0.0) as u32;
@@ -66,7 +66,7 @@ pub fn apply_speed_limits(app: &Rc<App>, ui: &Rc<FilesUi>) {
 
 /// Open a file RIGHT INSIDE the Files window (images in the Files lightbox, videos/audio in the
 /// Files media player, other files saved to Downloads).
-pub fn open(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
+pub fn open(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
     let Some(file) = ui.file(id) else { return };
     match view::kind_of(&file.mime_type, &file.filename) {
         view::IMAGE => player::open_image(app, ui, &file),
@@ -76,7 +76,7 @@ pub fn open(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
 }
 
 /// Jump to the chat message carrying `id`, loading older history if needed, and focus main chat.
-pub fn go_to_message(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
+pub fn go_to_message(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
     let Some(file) = ui.file(id) else { return };
     let Some(message_id) = file.message_id else {
         notice(
@@ -85,12 +85,12 @@ pub fn go_to_message(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
         );
         return;
     };
-    crate::chat::jump_to_message(app, file.channel_id, message_id);
+    app.go_to_message(file.channel_id, message_id);
 }
 
 /// Start a synchronized watch party for everyone in the user's current voice channel (or queue
 /// the file in the party already running there).
-pub fn play_for_everyone(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
+pub fn play_for_everyone(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
     let Some(file) = ui.file(id) else { return };
     let kind = view::kind_of(&file.mime_type, &file.filename);
     if kind != view::VIDEO && kind != view::AUDIO {
@@ -140,17 +140,17 @@ pub fn play_for_everyone(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
     );
 }
 
-pub fn save_by_id(app: &Rc<App>, ui: &Rc<FilesUi>, id: &str) {
+pub fn save_by_id(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
     if let Some(file) = ui.file(id) {
         save_file(app, ui, &file);
     }
 }
 
-fn save_file(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
+fn save_file(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     transfers::download(app, ui, std::slice::from_ref(file));
 }
 
-pub fn post(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn post(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(file) = selected(ui) else { return };
     let channel = ui.channel_name(file.channel_id);
     let ctrl = app.ctrl();
@@ -164,7 +164,7 @@ pub fn post(app: &Rc<App>, ui: &Rc<FilesUi>) {
     );
 }
 
-pub fn publish(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn publish(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(file) = selected(ui) else { return };
     let ctrl = app.ctrl();
     let me = Rc::clone(ui);
@@ -185,7 +185,7 @@ pub fn rename_start(ui: &Rc<FilesUi>) {
     fs.set_rename_open(true);
 }
 
-pub fn rename_commit(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn rename_commit(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let fs = ui.state();
     let name = fs.get_rename_text().trim().to_string();
     fs.set_rename_open(false);
@@ -229,7 +229,7 @@ pub fn remove_ask(ui: &Rc<FilesUi>) {
     fs.set_confirm_open(true);
 }
 
-pub fn remove_confirm(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn remove_confirm(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     ui.state().set_confirm_open(false);
     let files = std::mem::take(&mut ui.local.borrow_mut().remove);
     if files.is_empty()
@@ -264,7 +264,7 @@ pub fn remove_confirm(app: &Rc<App>, ui: &Rc<FilesUi>) {
     );
 }
 
-pub fn refresh(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn refresh(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     ui.state().set_error(SharedString::new());
     ui.local.borrow_mut().load_error = None;
     ui.local.borrow_mut().thumbs.retry();

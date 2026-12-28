@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Duration};
 
 use slint::ComponentHandle;
 
-use super::{App, SettingsState, calibration, normalize_keybind, settings_error};
+use super::{SettingsPresenter, SettingsState, calibration, normalize_keybind, settings_error};
 use crate::{
     SettingsData,
     settings_map::{apply_edits, to_data},
@@ -30,10 +30,10 @@ impl AutoSave {
     }
 }
 
-pub(super) fn schedule(app: &Rc<App>) {
+pub(super) fn schedule(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
-    let st = app.st.borrow();
-    let save = &st.settings.save;
+    let st = app.model.borrow();
+    let save = &st.save;
     if save.writing || save.timer.running() || ss.get_draft() == save.applied {
         return;
     }
@@ -50,26 +50,26 @@ pub(super) fn schedule(app: &Rc<App>) {
     );
 }
 
-pub(crate) fn quit(app: &Rc<App>) {
+pub(crate) fn quit(app: &Rc<SettingsPresenter>) {
     if app.ui.global::<SettingsState>().get_open() {
-        app.st.borrow_mut().settings.save.quitting = true;
+        app.model.borrow_mut().save.quitting = true;
         close(app);
     } else {
         let _ = slint::quit_event_loop();
     }
 }
 
-pub(super) fn close(app: &Rc<App>) {
-    app.st.borrow_mut().settings.save.closing = true;
+pub(super) fn close(app: &Rc<SettingsPresenter>) {
+    app.model.borrow_mut().save.closing = true;
     flush(app);
 }
 
-fn flush(app: &Rc<App>) {
+fn flush(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
     let mut draft = ss.get_draft();
     let (before, devices) = {
-        let mut st = app.st.borrow_mut();
-        let save = &mut st.settings.save;
+        let mut st = app.model.borrow_mut();
+        let save = &mut st.save;
         save.timer.stop();
         if save.writing {
             return;
@@ -95,7 +95,7 @@ fn flush(app: &Rc<App>) {
             if close {
                 calibration::stop(app, 0);
                 ss.set_open(false);
-                crate::account::closed(app);
+                app.account_open(false);
                 if quit {
                     let _ = slint::quit_event_loop();
                 }
@@ -103,7 +103,7 @@ fn flush(app: &Rc<App>) {
             return;
         }
         save.writing = true;
-        (save.applied.clone(), st.settings.devices.clone())
+        (save.applied.clone(), st.devices.clone())
     };
     ss.set_saving(true);
     let ctrl = app.ctrl();
@@ -118,19 +118,19 @@ fn flush(app: &Rc<App>) {
         },
         move |app, result| {
             let ss = app.ui.global::<SettingsState>();
-            app.st.borrow_mut().settings.save.writing = false;
+            app.model.borrow_mut().save.writing = false;
             match result {
                 Ok(snap) => {
                     if ss.get_error().starts_with(SAVE_ERROR) {
                         ss.set_error(slint::SharedString::new());
                     }
                     if log_changed {
-                        crate::logging::reload(&app.log_reload, &snap.settings.log_level);
+                        app.reload_log(&snap.settings.log_level);
                     }
                     // Reflect clamped values (e.g. linked jitter bounds), but
                     // never overwrite newer input or trim text mid-keystroke.
-                    let mut st = app.st.borrow_mut();
-                    let devices = &st.settings.devices;
+                    let mut st = app.model.borrow_mut();
+                    let devices = &st.devices;
                     crate::settings_map::remap_devices(&mut draft, &original_devices, devices);
                     let mut saved = to_data(&snap.settings, devices);
                     saved.nickname = draft.nickname.clone();
@@ -141,13 +141,13 @@ fn flush(app: &Rc<App>) {
                     } else {
                         saved = draft;
                     }
-                    st.settings.save.applied = saved;
+                    st.save.applied = saved;
                     drop(st);
                     flush(app);
                 }
                 Err(e) => {
-                    let mut st = app.st.borrow_mut();
-                    let save = &mut st.settings.save;
+                    let mut st = app.model.borrow_mut();
+                    let save = &mut st.save;
                     save.closing = false;
                     save.quitting = false;
                     let newer = ss.get_draft() != submitted;

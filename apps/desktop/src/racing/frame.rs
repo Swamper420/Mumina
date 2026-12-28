@@ -105,7 +105,7 @@ impl Game {
         let s = self.state();
         s.set_joining(false);
         if let Some(owner) = self.owner.upgrade()
-            && let Some(snap) = owner.st.borrow().snap.as_ref()
+            && let Some(snap) = owner.current()
         {
             let level = if snap.self_deafened || s.get_editing() {
                 0.

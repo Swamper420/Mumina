@@ -9,7 +9,7 @@ use mumina_client_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::{ShareDialogState, ShareSource};
 
 /// Resolution presets offered by the dialog: (max width, max height), in `SegmentedButtons` order.
@@ -21,11 +21,11 @@ const FRAME_RATES: [u8; 3] = [15, 30, 60];
 #[derive(Default)]
 pub struct ShareChoices {
     sources: Vec<ScreenSource>,
-    /// App ids behind the "Sound from" combo (index 0 = no app selected).
+    /// MainPresenter ids behind the "Sound from" combo (index 0 = no app selected).
     apps: Vec<Option<String>>,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
     store.on_open_share_dialog(move || open_dialog(&a));
@@ -79,7 +79,7 @@ pub fn install(app: &Rc<App>) {
 }
 
 /// Enter or leave the window-filling screen-share view (also the native fullscreen state).
-pub fn set_fullscreen(app: &App, on: bool) {
+pub fn set_fullscreen(app: &MainPresenter, on: bool) {
     let store = app.store();
     if store.get_share_fullscreen() == on {
         return;
@@ -88,7 +88,7 @@ pub fn set_fullscreen(app: &App, on: bool) {
     crate::window::set_fullscreen(&app.ui, on);
 }
 
-fn open_dialog(app: &Rc<App>) {
+fn open_dialog(app: &Rc<MainPresenter>) {
     let sd = app.ui.global::<ShareDialogState>();
     sd.set_error(SharedString::new());
     sd.set_busy(false);
@@ -153,7 +153,7 @@ fn source_row(s: &ScreenSource) -> ShareSource {
     }
 }
 
-fn load_sources(app: &Rc<App>) {
+fn load_sources(app: &Rc<MainPresenter>) {
     let sd = app.ui.global::<ShareDialogState>();
     sd.set_error(SharedString::new());
     sd.set_loading(true);
@@ -191,7 +191,7 @@ fn load_sources(app: &Rc<App>) {
             sd.set_audio_app_index(index(selected));
             sd.set_audio_supported(audio.support.available);
             sd.set_audio_note(audio.support.reason.unwrap_or_default().into());
-            app.st.borrow_mut().media.share = ShareChoices {
+            app.model.st.borrow_mut().media.share = ShareChoices {
                 sources,
                 apps: app_ids,
             };
@@ -221,10 +221,10 @@ fn apply_quality(s: &mut ClientSettings, resolution: Option<usize>, fps: Option<
         )
 }
 
-fn start(app: &Rc<App>) {
+fn start(app: &Rc<MainPresenter>) {
     let sd = app.ui.global::<ShareDialogState>();
     let (source, app_id) = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         let choices = &st.media.share;
         (
             usize::try_from(sd.get_source_index())

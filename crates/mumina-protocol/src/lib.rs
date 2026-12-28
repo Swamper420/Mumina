@@ -54,7 +54,7 @@ pub use video::{
     ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader, VideoTile,
     decode_jpeg_tiles, encode_jpeg_tiles,
 };
-pub use voice::{VoiceDatagram, VoiceFlags};
+pub use voice::{EncodedVoiceFrame, VoiceDatagram, VoiceFlags};
 pub use watch_party::{
     MAX_WATCH_PARTY_QUEUE, WatchPartyAction, WatchPartyQueueItem, WatchPartyQueueRequest,
     WatchPartyState, is_watch_party_mime,

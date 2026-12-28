@@ -4,16 +4,16 @@ use crate::{EditHistoryRow, EditHistoryState};
 use mumina_protocol::AVATAR_SIDE;
 use slint::{ModelRc, VecModel};
 
-pub(super) fn install(app: &Rc<App>) {
+pub(super) fn install(app: &Rc<ChatPresenter>) {
     let store = app.store();
     let a = app.clone();
     store.on_reply(move |row| {
-        let msg = a.st.borrow().chat.message_at(row).cloned();
+        let msg = a.conversation().chat.message_at(row).cloned();
         if let Some(m) = msg {
-            if a.st.borrow().chat.editing.is_some() {
+            if a.conversation().chat.editing.is_some() {
                 cancel_edit(&a)
             }
-            a.st.borrow_mut().chat.reply_to = Some(m.id);
+            a.conversation_mut().chat.reply_to = Some(m.id);
             a.store()
                 .set_reply_label(label(&m.sender_nickname, &m.body).into());
         }
@@ -24,7 +24,7 @@ pub(super) fn install(app: &Rc<App>) {
     });
     let a = app.clone();
     store.on_jump_message(move |row, original| {
-        let target = a.st.borrow().chat.message_at(row).and_then(|m| {
+        let target = a.conversation().chat.message_at(row).and_then(|m| {
             Some((
                 m.channel_id,
                 if original { m.reply.as_ref()?.id } else { m.id },
@@ -36,11 +36,11 @@ pub(super) fn install(app: &Rc<App>) {
     });
     let a = app.clone();
     store.on_toggle_pin(move |row| {
-        let target =
-            a.st.borrow()
-                .chat
-                .message_at(row)
-                .map(|m| (m.channel_id, m.id, !m.pinned));
+        let target = a
+            .conversation()
+            .chat
+            .message_at(row)
+            .map(|m| (m.channel_id, m.id, !m.pinned));
         if let Some((ch, id, pin)) = target {
             let ctrl = a.ctrl();
             a.spawn_try(async move { ctrl.set_chat_pin(ch, id, pin).await });
@@ -100,13 +100,13 @@ pub(super) fn label(author: &str, text: &str) -> String {
     )
 }
 
-pub(super) fn take_reply(app: &App) -> Option<i64> {
+pub(super) fn take_reply(app: &ChatPresenter) -> Option<i64> {
     app.store().set_reply_label("".into());
-    app.st.borrow_mut().chat.reply_to.take()
+    app.conversation_mut().chat.reply_to.take()
 }
 
-fn pins(app: &Rc<App>) {
-    let Some(ch) = app.st.borrow().chat.selected else {
+fn pins(app: &Rc<ChatPresenter>) {
+    let Some(ch) = app.conversation().chat.selected else {
         return;
     };
     let store = app.store();
@@ -114,7 +114,7 @@ fn pins(app: &Rc<App>) {
     store.set_search_filter(false);
     store.set_search_open(false);
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         st.chat.hits.clear();
         let log = st.chat.logs.entry(ch).or_default();
         *log = ChannelLog {
@@ -127,9 +127,9 @@ fn pins(app: &Rc<App>) {
     fetch_page(app, ch, None, false);
 }
 
-pub fn pin_changed(app: &Rc<App>, ch: u16, id: i64, pinned: bool) {
+pub fn pin_changed(app: &Rc<ChatPresenter>, ch: u16, id: i64, pinned: bool) {
     let refresh = {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         let selected = st.chat.selected == Some(ch);
         let Some(log) = st.chat.logs.get_mut(&ch) else {
             return;
@@ -145,16 +145,16 @@ pub fn pin_changed(app: &Rc<App>, ch: u16, id: i64, pinned: bool) {
     if refresh { pins(app) } else { render(app) }
 }
 
-pub fn avatar_changed(app: &Rc<App>, fp: String, rgba: &[u8]) {
+pub fn avatar_changed(app: &Rc<ChatPresenter>, fp: String, rgba: &[u8]) {
     {
-        let mut st = app.st.borrow_mut();
+        let mut st = app.conversation_mut();
         if let Some(buf) = crate::pixels::rgba_from_bytes(rgba, AVATAR_SIDE, AVATAR_SIDE) {
             st.chat.avatars.insert(fp, slint::Image::from_rgba8(buf));
         } else {
             st.chat.avatars.remove(&fp);
         }
     }
-    crate::view::rebuild_tree(app);
+    app.rebuild_tree();
     render(app);
 }
 
@@ -171,8 +171,8 @@ pub(super) fn read_image(path: std::path::PathBuf) -> Result<image::DynamicImage
     reader.decode().map_err(|e| e.to_string())
 }
 
-fn open_edit_history(app: &Rc<App>, row: i32) {
-    let target = app.st.borrow().chat.message_at(row).cloned();
+fn open_edit_history(app: &Rc<ChatPresenter>, row: i32) {
+    let target = app.conversation().chat.message_at(row).cloned();
     let Some(msg) = target else { return };
     if msg.deleted_at_unix_ms.is_some() {
         return;

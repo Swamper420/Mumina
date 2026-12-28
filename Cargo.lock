@@ -3619,6 +3619,7 @@ dependencies = [
  "mumina-net",
  "mumina-protocol",
  "mumina-server",
+ "mumina-session",
  "mumina-video",
  "rand 0.8.8",
  "reqwest",
@@ -3653,13 +3654,13 @@ dependencies = [
  "mumina-crypto",
  "mumina-net",
  "mumina-protocol",
+ "mumina-session",
  "mumina-video",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",
  "tracing",
@@ -3859,6 +3860,23 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mumina-session"
+version = "8.5.1"
+dependencies = [
+ "bytes",
+ "mumina-crypto",
+ "mumina-net",
+ "mumina-protocol",
+ "rustls",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]

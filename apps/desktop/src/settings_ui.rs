@@ -9,7 +9,7 @@ use mumina_client_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::app::App;
+use crate::app::SettingsPresenter;
 use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, to_data};
 use crate::view::meter_level;
 use crate::{ModelRow, SettingsState};
@@ -28,7 +28,7 @@ pub struct SettingsUi {
     sounds: sounds::SoundsUi,
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<SettingsPresenter>) {
     let a = Rc::clone(app);
     app.store().on_open_settings(move |tab| open(&a, &tab));
     let ss = app.ui.global::<SettingsState>();
@@ -59,7 +59,7 @@ pub fn install(app: &Rc<App>) {
         a.spawn(async move { ctrl.download_model(id).await }, |app, res| {
             busy(app, false);
             match res {
-                Ok(snap) => crate::view::apply_snapshot(app, snap),
+                Ok(snap) => app.apply_snapshot(snap),
                 Err(e) => settings_error(app, format!("Model download failed: {e}")),
             }
         });
@@ -71,7 +71,7 @@ pub fn install(app: &Rc<App>) {
         a.spawn(
             async move { ctrl.delete_model(id).await },
             |app, res| match res {
-                Ok(snap) => crate::view::apply_snapshot(app, snap),
+                Ok(snap) => app.apply_snapshot(snap),
                 Err(e) => settings_error(app, e.to_string()),
             },
         );
@@ -105,7 +105,7 @@ pub fn install(app: &Rc<App>) {
                         ss.set_identity_import(SharedString::new());
                         ss.set_identity_export(SharedString::new());
                         ss.set_error(SharedString::new());
-                        crate::view::apply_snapshot(app, snap);
+                        app.apply_snapshot(snap);
                         app.notice("Identity key imported. This device now signs in with it.");
                     }
                     Err(e) => settings_error(app, format!("Import failed: {e}")),
@@ -174,7 +174,7 @@ pub fn install(app: &Rc<App>) {
 }
 
 /// Set the draft push-to-talk key (from the key capture or a mouse side button).
-pub fn set_hotkey(app: &App, raw: &str) {
+pub fn set_hotkey(app: &SettingsPresenter, raw: &str) {
     let ss = app.ui.global::<SettingsState>();
     if let Some(key) = normalize_keybind(raw) {
         let mut d = ss.get_draft();
@@ -210,28 +210,28 @@ pub fn key_name(text: &str) -> Option<String> {
     normalize_keybind(&name)
 }
 
-fn busy(app: &App, on: bool) {
+fn busy(app: &SettingsPresenter, on: bool) {
     app.ui.global::<SettingsState>().set_busy(on);
 }
 
-fn settings_error(app: &App, msg: String) {
+fn settings_error(app: &SettingsPresenter, msg: String) {
     let ss = app.ui.global::<SettingsState>();
     if ss.get_open() {
-        app.ctrl.play_cue_now(mumina_client_core::SoundCue::Fail);
+        app.sound(mumina_client_core::SoundCue::Fail);
         ss.set_error(msg.into());
     } else {
         app.error(msg);
     }
 }
 
-fn open(app: &Rc<App>, tab: &str) {
+fn open(app: &Rc<SettingsPresenter>, tab: &str) {
     let ss = app.ui.global::<SettingsState>();
     ss.set_tab(if tab.is_empty() { "general" } else { tab }.into());
     ss.set_error(SharedString::new());
     ss.set_diagnostics_result(SharedString::new());
     ss.set_identity_export(SharedString::new());
     ss.set_capturing_hotkey(false);
-    crate::account::opened(app);
+    app.account_open(true);
     ss.set_calib_phase(0);
     ss.set_calib_text(SharedString::new());
     ss.set_resolutions(strings(
@@ -256,7 +256,7 @@ fn open(app: &Rc<App>, tab: &str) {
             ss.set_log_dir(log_dir.into());
             let draft = to_data(&settings, &devices);
             set_devices(app, devices);
-            app.st.borrow_mut().settings.save = autosave::AutoSave::new(draft.clone());
+            app.model.borrow_mut().save = autosave::AutoSave::new(draft.clone());
             ss.set_draft(draft);
             ss.set_open(true);
             let ctrl = app.ctrl();
@@ -281,20 +281,20 @@ fn open(app: &Rc<App>, tab: &str) {
     );
 }
 
-fn set_devices(app: &App, devices: AudioDeviceInventory) {
+fn set_devices(app: &SettingsPresenter, devices: AudioDeviceInventory) {
     let ss = app.ui.global::<SettingsState>();
     // Keep the selected devices across a refresh by id.
     let mut d = ss.get_draft();
     {
-        let mut st = app.st.borrow_mut();
-        let settings = &mut st.settings;
+        let mut st = app.model.borrow_mut();
+        let settings = &mut *st;
         crate::settings_map::remap_devices(&mut d, &settings.devices, &devices);
         crate::settings_map::remap_devices(&mut settings.save.applied, &settings.devices, &devices);
     }
     ss.set_input_devices(strings(device_labels(&devices.inputs)));
     ss.set_output_devices(strings(device_labels(&devices.outputs)));
     ss.set_draft(d);
-    app.st.borrow_mut().settings.devices = devices;
+    app.model.borrow_mut().devices = devices;
 }
 
 fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
@@ -302,18 +302,21 @@ fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(v))
 }
 
-fn edit_bookmarks(app: &Rc<App>, edit: impl FnOnce(&mut Vec<ServerBookmark>) + Send + 'static) {
+fn edit_bookmarks(
+    app: &Rc<SettingsPresenter>,
+    edit: impl FnOnce(&mut Vec<ServerBookmark>) + Send + 'static,
+) {
     let ctrl = app.ctrl();
     app.spawn(
         async move { ctrl.edit_settings(move |s| edit(&mut s.bookmarks)).await },
         |app, res| match res {
-            Ok(snap) => crate::view::apply_snapshot(app, snap),
+            Ok(snap) => app.apply_snapshot(snap),
             Err(e) => settings_error(app, e.to_string()),
         },
     );
 }
 
-fn add_bookmark(app: &Rc<App>) {
+fn add_bookmark(app: &Rc<SettingsPresenter>) {
     let ss = app.ui.global::<SettingsState>();
     let host = ss.get_new_bm_host().trim().to_string();
     let label = ss.get_new_bm_label().trim().to_string();
@@ -386,7 +389,7 @@ fn codec_text(s: &VideoCodecStatus) -> String {
 }
 
 /// Live status lines while the dialog is open.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+pub fn on_snapshot(app: &Rc<SettingsPresenter>, snap: &ClientSnapshot) {
     let ss = app.ui.global::<SettingsState>();
     ss.set_identity_fingerprint(snap.identity_fingerprint.clone().into());
     ss.set_loopback_active(snap.loopback_active);
@@ -468,11 +471,11 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         .map(crate::connect::bookmark_row)
         .collect();
     ss.set_bookmarks(ModelRc::new(VecModel::from(bms)));
-    crate::updater::sync_state(app);
+    app.sync_updater();
 }
 
 /// Mic meters and calibration sampling.
-pub fn on_telemetry(app: &Rc<App>, t: &VoiceTelemetry) {
+pub fn on_telemetry(app: &Rc<SettingsPresenter>, t: &VoiceTelemetry) {
     let ss = app.ui.global::<SettingsState>();
     if !ss.get_open() {
         return;

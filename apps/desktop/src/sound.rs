@@ -4,12 +4,10 @@
 //! controller's lock-free `play_cue_now` so presses sound immediately without blocking the UI.
 //! The game windows have a `UiSound` type of their own (`arcade::dress`).
 
-use std::rc::Rc;
-
 use mumina_client_core::{ClientController, SoundCue};
 
 use crate::UiSound;
-use crate::app::App;
+use crate::app::UiContext;
 
 /// Map a Slint `UiSound.play(id)` code to a typed `SoundCue`.
 const fn cue_for_id(id: i32) -> Option<SoundCue> {
@@ -33,7 +31,7 @@ pub fn play(ctrl: &ClientController, id: i32) {
 }
 
 /// Wire one window's `UiSound` global to `app.ctrl.play_cue_now`.
-pub fn wire(app: &Rc<App>, sound: &UiSound<'_>) {
+pub fn wire(app: &UiContext, sound: &UiSound<'_>) {
     let ctrl = app.ctrl();
     sound.on_play(move |id| play(&ctrl, id));
 }

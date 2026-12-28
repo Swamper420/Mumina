@@ -574,6 +574,44 @@ fn a_database_that_went_back_to_v8_keeps_its_accounts() {
     );
 }
 
+#[test]
+fn reupgrade_respects_revoked_devices_and_disabled_accounts() {
+    let conn = database();
+    conn.execute_batch(V8).unwrap();
+    known_peer(&conn, 1, "Ann", 100, false);
+    migrate_v8(&conn, &[], NOW).unwrap();
+    pair_device(&conn, &[1; 32], &[2; 32], "Phone", true, NOW).unwrap();
+    revoke_device(&conn, &[1; 32], &[2; 32], NOW).unwrap();
+    let bob = join(&conn, &MEMBER, 3, "bob").id;
+    set_disabled(&conn, &bob, true, NOW).unwrap();
+
+    conn.execute_batch(V8.split(';').next().unwrap()).unwrap();
+    known_peer(&conn, 2, "Old phone", 200, false);
+    conn.execute("INSERT INTO avatars VALUES (?1)", [[3u8; 32]])
+        .unwrap();
+    known_peer(&conn, 4, "New user", 300, false);
+    let admins = [2, 3].map(|key| mumina_crypto::format_pubkey_fingerprint(&[key; 32]));
+    migrate_v8(&conn, &admins, NOW).unwrap();
+
+    let accounts = list_accounts(&conn).unwrap();
+    assert_eq!(accounts.len(), 3);
+    assert!(accounts.iter().all(|a| a.role != Role::Admin));
+    assert_refused(
+        log_in(&conn, &[2; 32], true, NOW),
+        AuthErrorCode::NotEnrolled,
+    );
+    assert_refused(
+        log_in(&conn, &[3; 32], true, NOW),
+        AuthErrorCode::AccountDisabled,
+    );
+    for key in [1, 4] {
+        assert_eq!(
+            log_in(&conn, &[key; 32], true, NOW).unwrap().account.id,
+            [key; 32]
+        );
+    }
+}
+
 /// A real store, turned back into what v8 left behind.
 #[tokio::test]
 async fn a_v8_store_opens_with_its_messages_and_owners() {

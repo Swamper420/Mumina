@@ -194,7 +194,7 @@ impl ClientController {
         session: &Arc<ClientSession>,
     ) -> Result<Arc<SharedFiles>, ClientError> {
         let mut guard = self.state.write().await;
-        if let Some(handle) = &guard.shared_files {
+        if let Some(handle) = &guard.transfers.shared_files {
             let same_session = handle
                 .session
                 .upgrade()
@@ -211,7 +211,7 @@ impl ClientController {
                 let _ = events_tx.send(ControllerEvent::SharedFilesChanged);
             }
         });
-        guard.shared_files = Some(SharedFilesHandle {
+        guard.transfers.shared_files = Some(SharedFilesHandle {
             session: Arc::downgrade(session),
             files: Arc::clone(&files),
             pump,

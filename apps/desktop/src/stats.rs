@@ -7,7 +7,7 @@ use mumina_client_core::{ClientSnapshot, VideoCodec, VoiceTelemetry};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::StatRow;
-use crate::app::App;
+use crate::app::MainPresenter;
 
 const NORMAL: i32 = 0;
 const GOOD: i32 = 1;
@@ -15,13 +15,13 @@ const WARN: i32 = 2;
 const BAD: i32 = 3;
 
 /// Refresh the panel from the latest telemetry and snapshot (no-op while it is hidden).
-pub fn refresh(app: &Rc<App>) {
+pub fn refresh(app: &Rc<MainPresenter>) {
     let store = app.store();
     if !store.get_show_telemetry() {
         return;
     }
     let rows = {
-        let st = app.st.borrow();
+        let st = app.model.st.borrow();
         let (Some(t), Some(snap)) = (st.telemetry.as_ref(), st.snap.as_ref()) else {
             return;
         };

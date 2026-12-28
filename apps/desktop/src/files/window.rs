@@ -1,12 +1,12 @@
 //! Callbacks shared by the embedded and detached browser.
 use super::{
-    App, FilesState, FilesUi, FilesWindow, actions, attach, back, close, detach, player,
+    FilesPresenter, FilesState, FilesUi, FilesWindow, actions, attach, back, close, detach, player,
     preferences, transfers,
 };
 use std::rc::Rc;
 
 /// Connect the callbacks of one window's copy of `FilesState`.
-pub(super) fn wire(app: &Rc<App>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
+pub(super) fn wire(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
     macro_rules! on {
         ($setter:ident, |$ui:ident, $app:ident $(, $arg:ident)*| $body:expr) => {{
             let w = Rc::downgrade(ui);
@@ -197,7 +197,7 @@ pub(super) fn wire(app: &Rc<App>, ui: &Rc<FilesUi>, fs: &FilesState<'_>) {
 }
 
 /// Native window events of the Files window once detached.
-pub(super) fn wire_window(app: &Rc<App>, ui: &Rc<FilesUi>, own: &FilesWindow) {
+pub(super) fn wire_window(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, own: &FilesWindow) {
     let w1 = Rc::downgrade(ui);
     let w2 = Rc::downgrade(ui);
     let w3 = Rc::downgrade(ui);

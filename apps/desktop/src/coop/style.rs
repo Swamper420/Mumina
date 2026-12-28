@@ -12,7 +12,7 @@ use mumina_chicken::{
 use mumina_games_client::{CLUCK_MAX, CluckRecording};
 
 use super::{art, state, text, toast};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 
 /// Level meter refresh while recording.
 const METER_TICK: Duration = Duration::from_millis(50);
@@ -122,7 +122,7 @@ pub fn sync(l: &mut super::Local, me: &Chicken) {
 }
 
 /// Everything the Style tab shows.
-pub fn show(app: &Rc<App>, l: &mut super::Local) {
+pub fn show(app: &Rc<ArcadeMenu>, l: &mut super::Local) {
     let st = state(app);
     let name = l.draft.fields.name.as_str();
     if st.get_draft_name() != name {
@@ -142,7 +142,7 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
 }
 
 /// The look-dependent parts: preview, pattern canvas, type text and dirty flag.
-fn look(app: &Rc<App>, d: &mut Draft) {
+fn look(app: &Rc<ArcadeMenu>, d: &mut Draft) {
     let st = state(app);
     let f = &d.fields;
     let element = element_of(f.color);
@@ -225,14 +225,14 @@ fn grown_level(stage: Stage) -> u8 {
 }
 
 /// Change the draft and refresh what depends on it.
-fn edit(app: &Rc<App>, change: impl FnOnce(&mut Draft) -> bool) {
-    let mut l = app.arcade.coop.local.borrow_mut();
+fn edit(app: &Rc<ArcadeMenu>, change: impl FnOnce(&mut Draft) -> bool) {
+    let mut l = app.model.coop.local.borrow_mut();
     if change(&mut l.draft) {
         look(app, &mut l.draft);
     }
 }
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<ArcadeMenu>) {
     let st = state(app);
     st.set_record_time(record_time(Duration::ZERO).into());
     let weak = Rc::downgrade(app);
@@ -312,7 +312,7 @@ pub fn install(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
     st.on_save_style(move || {
         if let Some(app) = weak.upgrade() {
-            let f = app.arcade.coop.local.borrow().draft.fields.clone();
+            let f = app.model.coop.local.borrow().draft.fields.clone();
             let name = f.clean_name();
             if name.is_empty() {
                 toast(&app, "Give your chicken a name first.", 2);
@@ -334,7 +334,7 @@ pub fn install(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
     st.on_revert_style(move || {
         if let Some(app) = weak.upgrade() {
-            let mut l = app.arcade.coop.local.borrow_mut();
+            let mut l = app.model.coop.local.borrow_mut();
             if let Some(base) = l.draft.base.clone() {
                 l.draft.fields = base;
                 show(&app, &mut l);
@@ -357,7 +357,7 @@ pub fn install(app: &Rc<App>) {
     st.on_play_cluck(move || {
         if let Some(app) = weak.upgrade() {
             let (take, me) = {
-                let l = app.arcade.coop.local.borrow();
+                let l = app.model.coop.local.borrow();
                 (l.cluck.take.clone(), l.view.me.as_ref().map(|c| c.pubkey))
             };
             match (take, me) {
@@ -370,14 +370,14 @@ pub fn install(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
     st.on_save_cluck(move || {
         if let Some(app) = weak.upgrade() {
-            let take = app.arcade.coop.local.borrow_mut().cluck.take.take();
+            let take = app.model.coop.local.borrow_mut().cluck.take.take();
             if let Some(data) = take {
                 let saved = super::send(&app, CoopRequest::SetCluck { data: data.clone() });
                 let st = state(&app);
                 if saved {
                     st.set_cluck_text("Cluck saved.".into());
                 } else {
-                    app.arcade.coop.local.borrow_mut().cluck.take = Some(data);
+                    app.model.coop.local.borrow_mut().cluck.take = Some(data);
                 }
                 st.set_has_take(!saved);
             }
@@ -406,9 +406,9 @@ fn meter_level(db: f32) -> f32 {
     ((db + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-fn record(app: &Rc<App>) {
+fn record(app: &Rc<ArcadeMenu>) {
     {
-        let l = app.arcade.coop.local.borrow();
+        let l = app.model.coop.local.borrow();
         if l.cluck.recording.is_some() || l.cluck.finishing {
             return;
         }
@@ -420,7 +420,7 @@ fn record(app: &Rc<App>) {
             return;
         }
     };
-    app.arcade.coop.local.borrow_mut().cluck.recording = Some(recording);
+    app.model.coop.local.borrow_mut().cluck.recording = Some(recording);
     let st = state(app);
     st.set_recording(true);
     st.set_record_level(0.0);
@@ -428,7 +428,7 @@ fn record(app: &Rc<App>) {
     st.set_record_time(record_time(Duration::ZERO).into());
     st.set_cluck_text("Recording… cluck now!".into());
     let weak = Rc::downgrade(app);
-    app.arcade
+    app.model
         .coop
         .meter
         .start(slint::TimerMode::Repeated, METER_TICK, move || {
@@ -438,16 +438,16 @@ fn record(app: &Rc<App>) {
         });
 }
 
-fn meter(app: &Rc<App>) {
+fn meter(app: &Rc<ArcadeMenu>) {
     let reading = {
-        let l = app.arcade.coop.local.borrow();
+        let l = app.model.coop.local.borrow();
         l.cluck
             .recording
             .as_ref()
             .map(|r| (r.level_db(), r.elapsed(), r.error()))
     };
     let Some((db, elapsed, error)) = reading else {
-        app.arcade.coop.meter.stop();
+        app.model.coop.meter.stop();
         return;
     };
     if let Some(e) = error {
@@ -465,10 +465,10 @@ fn meter(app: &Rc<App>) {
 }
 
 /// Stop recording and encode the take off the UI thread.
-fn stop(app: &Rc<App>) {
-    app.arcade.coop.meter.stop();
+fn stop(app: &Rc<ArcadeMenu>) {
+    app.model.coop.meter.stop();
     let recording = {
-        let mut l = app.arcade.coop.local.borrow_mut();
+        let mut l = app.model.coop.local.borrow_mut();
         let r = l.cluck.recording.take();
         l.cluck.finishing = r.is_some();
         r
@@ -484,11 +484,11 @@ fn stop(app: &Rc<App>) {
     app.spawn(
         async move { tokio::task::spawn_blocking(move || recording.finish()).await },
         move |app, res| {
-            app.arcade.coop.local.borrow_mut().cluck.finishing = false;
+            app.model.coop.local.borrow_mut().cluck.finishing = false;
             let st = state(app);
             match res {
                 Ok(Ok(data)) => {
-                    app.arcade.coop.local.borrow_mut().cluck.take = Some(data);
+                    app.model.coop.local.borrow_mut().cluck.take = Some(data);
                     st.set_has_take(true);
                     st.set_cluck_text(
                         format!("New take, {secs:.1} s. Play it, then Save to keep it.").into(),
@@ -508,9 +508,9 @@ fn stop(app: &Rc<App>) {
 }
 
 /// Drop a recording in progress (closing the window, a microphone error).
-pub fn cancel_recording(app: &Rc<App>) {
-    app.arcade.coop.meter.stop();
-    let dropped = app.arcade.coop.local.borrow_mut().cluck.recording.take();
+pub fn cancel_recording(app: &Rc<ArcadeMenu>) {
+    app.model.coop.meter.stop();
+    let dropped = app.model.coop.local.borrow_mut().cluck.recording.take();
     if dropped.is_some() {
         let st = state(app);
         st.set_recording(false);

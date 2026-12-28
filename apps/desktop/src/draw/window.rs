@@ -15,12 +15,12 @@ use mumina_games_ui::{DrawGameRow, DrawState, DrawWindow};
 use slint::{Color, ModelRc, SharedString, VecModel};
 
 use super::{DrawUi, Local, PALETTE, view};
-use crate::app::App;
+use crate::app::ArcadeMenu;
 use crate::arcade;
 
 /// Join a room, or go on playing in it, and show the window.
-pub fn open_game(app: &Rc<App>, room_id: u32) {
-    if app.arcade.snap.borrow().draw_room_id == Some(room_id) {
+pub fn open_game(app: &Rc<ArcadeMenu>, room_id: u32) {
+    if app.model.snap.borrow().draw_room_id == Some(room_id) {
         show_window(app);
         return;
     }
@@ -29,7 +29,7 @@ pub fn open_game(app: &Rc<App>, room_id: u32) {
 }
 
 /// Enter a room and show it.
-fn enter(app: &Rc<App>, room: impl Future<Output = Result<(), String>> + Send + 'static) {
+fn enter(app: &Rc<ArcadeMenu>, room: impl Future<Output = Result<(), String>> + Send + 'static) {
     app.spawn(room, |app, res| match res {
         Ok(()) => show_window(app),
         Err(e) => fail(app, &e),
@@ -37,8 +37,8 @@ fn enter(app: &Rc<App>, room: impl Future<Output = Result<(), String>> + Send + 
 }
 
 /// Show an error in the game window, or in the main window while there is none.
-fn fail(app: &Rc<App>, message: &str) {
-    let ui = app.arcade.draw.borrow().clone();
+fn fail(app: &Rc<ArcadeMenu>, message: &str) {
+    let ui = app.model.draw.borrow().clone();
     match ui {
         Some(ui) => ui.state().set_error(message.into()),
         None => app.error(format!("Draw & Guess: {message}")),
@@ -46,8 +46,8 @@ fn fail(app: &Rc<App>, message: &str) {
 }
 
 /// Open the room browser, or resume play.
-pub(crate) fn show_window(app: &Rc<App>) {
-    let existing = app.arcade.draw.borrow().clone();
+pub(crate) fn show_window(app: &Rc<ArcadeMenu>) {
+    let existing = app.model.draw.borrow().clone();
     if let Some(ui) = existing {
         ui.state().set_error(SharedString::new());
         arcade::present(&ui.window);
@@ -108,7 +108,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
     wire(app, &ui, &ui.state());
     super::word_lists::wire(app, &ui, &ui.state());
     wire_window(app, &ui);
-    *app.arcade.draw.borrow_mut() = Some(Rc::clone(&ui));
+    *app.model.draw.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         on_snapshot(app, &snap);
     }
@@ -118,7 +118,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
 }
 
 /// Connect the callbacks of `DrawState`.
-fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
+fn wire(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
     view::set_options(ds);
     let palette: Vec<Color> = PALETTE
         .iter()
@@ -171,8 +171,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         let ds = ui.state();
         let text = ds.get_guess().trim().to_string();
         if !text.is_empty() {
-            app.ctrl
-                .play_cue_now(mumina_client_core::SoundCue::ChatSend);
+            app.sound(mumina_client_core::SoundCue::ChatSend);
             ds.set_guess(SharedString::new());
             ui.request(&app, DrawGameRequest::Guess { text });
         }
@@ -274,7 +273,7 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
 }
 
 /// Native window events.
-fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>) {
+fn wire_window(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
     let w1 = Rc::downgrade(ui);
     let w2 = Rc::downgrade(ui);
     let w3 = Rc::downgrade(ui);
@@ -301,7 +300,7 @@ fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>) {
 }
 
 /// Leave the room for the room browser.
-fn back_to_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
+fn back_to_rooms(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
     let games = app.games();
     let ui = Rc::clone(ui);
     app.spawn(
@@ -311,14 +310,14 @@ fn back_to_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
 }
 
 /// Close the window, which also leaves the room. The connection stays up.
-fn close(app: &Rc<App>, ui: &Rc<DrawUi>) {
+fn close(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
     ui.close();
-    app.arcade.draw.borrow_mut().take();
+    app.model.draw.borrow_mut().take();
     let games = app.games();
     app.spawn(async move { games.leave_draw_game().await }, |_, ()| {});
 }
 
-fn refresh_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
+fn refresh_rooms(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
     let games = app.games();
     let ui = Rc::clone(ui);
     app.spawn(
@@ -328,8 +327,8 @@ fn refresh_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
 }
 
 /// Mirror the connection and the open rooms into the window.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
-    let Some(ui) = app.arcade.draw.borrow().clone() else {
+pub fn on_snapshot(app: &Rc<ArcadeMenu>, snap: &ClientSnapshot) {
+    let Some(ui) = app.model.draw.borrow().clone() else {
         return;
     };
     let previous_session = std::mem::replace(&mut ui.local.borrow_mut().own, snap.session_id);
@@ -348,7 +347,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
     ds.set_connected(connected);
     ds.set_offered(available);
     let rooms: Vec<DrawGameRow> = app
-        .arcade
+        .model
         .snap
         .borrow()
         .draw_rooms
@@ -388,8 +387,8 @@ impl Local {
 
 impl DrawUi {
     /// Invites follow the channel selected in the main window.
-    fn follow_channel(&self, app: &App) {
-        let selected = app.st.borrow().chat.selected;
+    fn follow_channel(&self, app: &ArcadeMenu) {
+        let selected = u16::try_from(app.store().get_selected_channel()).ok();
         if self.local.borrow().invite_channel == selected {
             return;
         }
@@ -413,7 +412,7 @@ impl DrawUi {
 }
 
 /// Post a Join card for our room in the channel the button names.
-fn invite(app: &Rc<App>, ui: &Rc<DrawUi>) {
+fn invite(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
     let target = {
         let l = ui.local.borrow();
         l.state.as_ref().map(|s| s.room_id).zip(l.invite_channel)

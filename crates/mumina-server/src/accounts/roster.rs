@@ -90,10 +90,6 @@ impl ServerState {
             let renamed = peer.display_name != session.peer.display_name;
             session.peer = peer.clone();
             if renamed {
-                let parties = self.rename_presenter(*id, &peer.display_name);
-                applied
-                    .messages
-                    .extend(parties.into_iter().map(ControlMessage::WatchPartyUpdated));
                 applied.renamed.push((*id, peer.display_name.clone()));
             }
             applied.messages.push(ControlMessage::PeerUpdated(peer));

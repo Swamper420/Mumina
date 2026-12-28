@@ -146,7 +146,8 @@ for ABI in "${ABIS[@]}"; do
     CARGO_ARGS=(-j "$JOBS" --target "$TRIPLE" -p mumina-android --locked)
     [ "$PROFILE" = release ] && CARGO_ARGS+=(--release)
     CARGO_CMD=(build "${CARGO_ARGS[@]}")
-    [ "$CLIPPY" = 1 ] && CARGO_CMD=(clippy "${CARGO_ARGS[@]}" -p mumina-desktop -- -D warnings)
+    # Selecting the desktop package explicitly would otherwise re-enable Arcade on Android.
+    [ "$CLIPPY" = 1 ] && CARGO_CMD=(clippy "${CARGO_ARGS[@]}" -p mumina-desktop --no-default-features -- -D warnings)
     if [ -n "$FFMPEG_ABI_DIR" ]; then
         (cd "$ROOT" && MUMINA_FFMPEG_DIR="$FFMPEG_ABI_DIR" MUMINA_REQUIRE_FFMPEG=1 \
             cargo "${CARGO_CMD[@]}")

@@ -1,6 +1,6 @@
 //! Track editor glue: maps the tool panel onto client-core's `Draft`, repaints only the
 //! part of the course an edit touched, and handles the local and server libraries.
-use super::{App, Draft, Game, PROPS, art, course, on, render};
+use super::{ArcadeMenu, Draft, Game, PROPS, art, course, on, render};
 use crate::ui_util::string_model;
 use mumina_games_client::racing::{
     CIRCUITS, Repaint, Tool, elevation, problems, surface, validate,
@@ -23,7 +23,7 @@ pub(super) struct Pace {
     waiting: Cell<bool>,
 }
 
-pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
+pub(super) fn refresh_library(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     let games = app.games();
     let weak = Rc::downgrade(game);
     let connected = app.snapshot().is_some_and(|s| s.capabilities.racing);
@@ -51,7 +51,7 @@ pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
     }
 }
 
-fn server(app: &Rc<App>, game: &Rc<Game>, request: TrackRequest, message: &'static str) {
+fn server(app: &Rc<ArcadeMenu>, game: &Rc<Game>, request: TrackRequest, message: &'static str) {
     let games = app.games();
     let weak = Rc::downgrade(game);
     game.state().set_busy(true);
@@ -439,7 +439,7 @@ impl Game {
     }
 }
 
-pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
+pub(super) fn wire(app: &Rc<ArcadeMenu>, game: &Rc<Game>) {
     on!(game, on_select_tool, |g| g.select_tool());
     on!(game, on_draw, |g, x, y, begin| g.draw(x, y, begin));
     on!(game, on_release, |g, x, y| g.release_at(x, y));

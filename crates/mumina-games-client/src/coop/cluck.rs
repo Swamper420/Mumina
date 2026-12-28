@@ -83,7 +83,8 @@ impl CluckRecording {
     /// Silence is trimmed; an all-silent take is an error. Takes up to a few tens of
     /// milliseconds (Opus encoding), so call it off the UI thread.
     pub fn finish(self) -> Result<Vec<u8>, ClientError> {
-        let packets = encode_clip(&self.0.finish().map_err(ClientError::Coop)?)?;
+        let packets = encode_clip(&self.0.finish().map_err(ClientError::Coop)?)
+            .map_err(|e| ClientError::Audio(e.into()))?;
         if packets.is_empty() {
             return Err(ClientError::Coop(
                 "Nothing was heard. Try clucking a little louder!".into(),

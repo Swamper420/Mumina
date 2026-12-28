@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, SharedString};
 
-use crate::app::App;
+use crate::app::MainPresenter;
 use crate::{ChannelDialogState, MenuState};
 
-pub fn install(app: &Rc<App>) {
+pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
     store.on_toggle_telemetry(move || {
@@ -20,7 +20,7 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     store.on_join_channel(move |id| {
         let Ok(id) = u16::try_from(id) else { return };
-        crate::chat::select_channel(&a, id);
+        crate::chat::select_channel(&a.model.chat, id);
         let ctrl = a.ctrl();
         a.spawn_snapshot(async move { ctrl.join_channel(Some(id)).await });
     });
@@ -94,7 +94,7 @@ pub fn install(app: &Rc<App>) {
         .on_submit(move || submit_channel_dialog(&a));
 }
 
-fn open_peer_menu(app: &Rc<App>, sid: i32, x: f32, y: f32) {
+fn open_peer_menu(app: &Rc<MainPresenter>, sid: i32, x: f32, y: f32) {
     let Some(snap) = app.snapshot() else { return };
     let Some(peer) = snap.peers.iter().find(|p| i32::from(p.session_id) == sid) else {
         return;
@@ -114,7 +114,7 @@ fn open_peer_menu(app: &Rc<App>, sid: i32, x: f32, y: f32) {
     m.set_kind(1);
 }
 
-fn open_channel_menu(app: &Rc<App>, ch: i32, x: f32, y: f32) {
+fn open_channel_menu(app: &Rc<MainPresenter>, ch: i32, x: f32, y: f32) {
     let Some(snap) = app.snapshot() else { return };
     let m = app.ui.global::<MenuState>();
     m.set_x(x);
@@ -138,7 +138,7 @@ fn open_channel_menu(app: &Rc<App>, ch: i32, x: f32, y: f32) {
     }
 }
 
-fn reorder_channel(app: &Rc<App>, ch: i32, delta: i32) {
+fn reorder_channel(app: &Rc<MainPresenter>, ch: i32, delta: i32) {
     let Ok(ch_id) = u16::try_from(ch) else { return };
     let Some(snap) = app.snapshot() else { return };
     let mut ids: Vec<u16> = snap.channels.iter().map(|c| c.id).collect();
@@ -158,7 +158,7 @@ fn reorder_channel(app: &Rc<App>, ch: i32, delta: i32) {
     app.spawn_try(async move { ctrl.reorder_channels(ids).await });
 }
 
-fn open_channel_dialog(app: &Rc<App>, mode: i32, ch: i32) {
+fn open_channel_dialog(app: &Rc<MainPresenter>, mode: i32, ch: i32) {
     let d = app.ui.global::<ChannelDialogState>();
     d.set_error(SharedString::new());
     d.set_channel_id(ch);
@@ -179,7 +179,7 @@ fn open_channel_dialog(app: &Rc<App>, mode: i32, ch: i32) {
     d.set_mode(mode);
 }
 
-fn submit_channel_dialog(app: &Rc<App>) {
+fn submit_channel_dialog(app: &Rc<MainPresenter>) {
     let d = app.ui.global::<ChannelDialogState>();
     let mode = d.get_mode();
     let name = d.get_name().trim().to_string();

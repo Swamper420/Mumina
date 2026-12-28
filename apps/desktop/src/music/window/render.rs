@@ -3,7 +3,7 @@
 use super::*;
 
 impl MusicWin {
-    pub(super) fn render_now_playing(&self, app: &Rc<App>, music: &MusicPanel) {
+    pub(super) fn render_now_playing(&self, app: &Rc<MusicPresenter>, music: &MusicPanel) {
         let ms = self.state();
         let bot = self.bot().unwrap_or_default();
         ms.set_status(rows::status_code(music.status));
@@ -66,7 +66,7 @@ impl MusicWin {
         ms.set_art(art.unwrap_or_default());
     }
 
-    pub(super) fn render_queue(self: &Rc<Self>, app: &Rc<App>, panel: &MusicPanel) {
+    pub(super) fn render_queue(self: &Rc<Self>, app: &Rc<MusicPresenter>, panel: &MusicPanel) {
         let Some(bot) = self.bot() else { return };
         let mut music = panel.clone();
         let revision = panel.queue_revision;
@@ -163,7 +163,11 @@ impl MusicWin {
     }
 
     /// Re-read history and library when the bot played or cached something new.
-    pub(super) fn refresh_stale_lists(self: &Rc<Self>, app: &Rc<App>, music: &MusicPanel) {
+    pub(super) fn refresh_stale_lists(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        music: &MusicPanel,
+    ) {
         let current = music.current.as_ref().map(|t| t.key.clone());
         let (history, library) = {
             let mut l = self.local.borrow_mut();
@@ -188,12 +192,16 @@ impl MusicWin {
     }
 
     /// Fill each row's cover from the cache, asking for the ones it lacks.
-    pub(super) fn with_thumbs(&self, app: &Rc<App>, mut rows: Vec<MusicRow>) -> Vec<MusicRow> {
+    pub(super) fn with_thumbs(
+        &self,
+        app: &Rc<MusicPresenter>,
+        mut rows: Vec<MusicRow>,
+    ) -> Vec<MusicRow> {
         let bot = self.bot().unwrap_or_default();
         for row in &mut rows {
             if row.art {
                 let id = super::super::thumb_id(bot, ROW_PX, &row.key);
-                if let Some(image) = app.music.local.borrow().thumbs.get(&id) {
+                if let Some(image) = app.model.local.borrow().thumbs.get(&id) {
                     row.thumb = image;
                     row.has_thumb = true;
                 }

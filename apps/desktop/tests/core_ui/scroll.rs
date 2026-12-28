@@ -1,7 +1,9 @@
 //! Exercise the real chat list and wheel dispatch.
 use std::rc::Rc;
 
-use mumina_desktop_ui::{AppWindow, FileRow, FileTile, FilesState, MenuState, Store, Theme};
+use mumina_desktop_ui::{
+    AppWindow, FileRow, FileTile, FilesState, MenuState, PageId, Store, Theme,
+};
 use slint::platform::{self, Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, VecModel};
 
@@ -135,7 +137,7 @@ fn chat_scroll_and_prepend() {
         }]))
         .into(),
     );
-    store.set_page(2);
+    store.set_page(PageId::Files);
     let _ = messages();
     window.dispatch_event(WindowEvent::KeyPressed {
         text: Key::Control.into(),
@@ -178,7 +180,7 @@ fn chat_scroll_and_prepend() {
 
     // Touch mode: dragging down on the chat ListView scrolls toward older messages
     // (Flickable.interactive is enabled when Theme.touch is true).
-    store.set_page(0);
+    store.set_page(PageId::None);
     ui.global::<Theme>().set_touch(true);
     store.set_mobile_pane(1);
     store.set_loading_history(false);

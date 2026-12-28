@@ -38,11 +38,11 @@ impl ClientController {
 
         let snapshot = {
             let mut guard = self.state.write().await;
-            let prev_channel = guard.current_channel_id;
+            let prev_channel = guard.voice.current_channel_id;
             if prev_channel != channel_id {
                 guard.stop_local_screen_share();
             }
-            guard.current_channel_id = channel_id;
+            guard.voice.current_channel_id = channel_id;
             if let Some(target) = &mut guard.reconnect_target {
                 target.last_channel_id = channel_id;
             }
@@ -50,11 +50,14 @@ impl ClientController {
                 Some(cid) => {
                     // A standalone mic test has no voice sender, even if a
                     // roster event already updated current_channel_id.
-                    if guard.loopback_task.is_some() {
+                    if guard.voice.loopback_task.is_some() {
                         guard.stop_audio();
                     }
-                    if let Some(audio) = &guard.audio {
-                        guard.active_channel_atomic.store(cid, Ordering::Release);
+                    if let Some(audio) = &guard.voice.audio {
+                        guard
+                            .voice
+                            .active_channel_atomic
+                            .store(cid, Ordering::Release);
                         audio.clear_mixer();
                     } else {
                         Self::start_audio_locked(&mut guard, Arc::clone(&session));
@@ -65,7 +68,7 @@ impl ClientController {
                 }
                 None => {
                     guard.stop_audio();
-                    guard.audio_error = None;
+                    guard.voice.audio_error = None;
                     if prev_channel.is_some() {
                         guard.play_cue(SoundCue::LeaveChannel);
                     }
@@ -153,7 +156,7 @@ impl ClientController {
             .into_iter()
             .map(|dto| to_chat_message_view(dto, &own_account))
             .collect();
-        self.state.write().await.chat_cues.seen(&messages);
+        self.state.write().await.social.chat_cues.seen(&messages);
         Ok(ChatHistoryPageView {
             channel_id: page.channel_id,
             messages,
@@ -459,7 +462,7 @@ impl ClientController {
         let (session, downloads_dir) = {
             let guard = self.state.read().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            (sess, guard.downloads_dir.clone())
+            (sess, guard.transfers.downloads_dir.clone())
         };
 
         tokio::fs::create_dir_all(&downloads_dir).await?;

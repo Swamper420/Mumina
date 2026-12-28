@@ -23,20 +23,21 @@ use super::types::{
     PendingPosts, ReceivedVideoFrame, SessionEvent,
 };
 use crate::watch_party::WatchPartyRegistry;
-use crate::{ClientError, ClientSettings};
+use crate::{ClientError, SessionOptions};
 
 impl ClientSession {
     /// Connect over QUIC with TOFU pinning and complete the challenge-response auth.
     pub async fn connect(
         identity: &IdentityKeypair,
-        settings: &ClientSettings,
+        options: impl Into<SessionOptions>,
         params: ConnectParams,
     ) -> Result<Self, ClientError> {
-        let max_datagram_bytes = settings.max_datagram_bytes.clamp(512, 1450);
+        let options = options.into();
+        let max_datagram_bytes = options.transport.max_datagram_bytes.clamp(512, 1450);
         let client_cfg = build_tofu_client_config_with_options(
             params.tofu_policy,
             ClientTransportOptions {
-                keepalive_secs: settings.quic_keepalive_secs,
+                keepalive_secs: options.transport.keepalive_secs,
                 max_datagram_bytes,
             },
         )?;
@@ -544,6 +545,7 @@ impl ClientSession {
         let _ = chat_ready_rx.await;
 
         Ok(Self {
+            media_probe: options.media_probe,
             endpoint,
             conn,
             session_id,

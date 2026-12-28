@@ -171,7 +171,7 @@ fn run_client() {
     }
     ui.global::<ShareDialogState>()
         .set_camera_only(cfg!(target_os = "android"));
-    let app = app::App::new(
+    let app = app::MainPresenter::new(
         ui.clone_strong(),
         runtime.handle().clone(),
         Arc::clone(&controller),

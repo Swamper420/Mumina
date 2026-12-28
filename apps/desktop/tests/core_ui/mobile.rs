@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mumina_desktop_ui::{
-    AppWindow, ChatRow, FilesState, MusicBar, SettingsState, ShareDialogState, ShareSource, Store,
-    Theme,
+    AppWindow, ChatRow, FilesState, MusicBar, MusicState, PageId, SettingsState, ShareDialogState,
+    ShareSource, Store, Theme,
 };
 use slint::platform::{self, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, VecModel};
@@ -44,10 +44,10 @@ fn mobile_navigation_and_video_actions() {
     let log = events.clone();
     store.on_watch_together(move |_| log.borrow_mut().push("party"));
     let weak = ui.as_weak();
-    store.on_open_files(move || weak.unwrap().global::<Store>().set_page(2));
+    store.on_open_files(move || weak.unwrap().global::<Store>().set_page(PageId::Files));
     let weak = ui.as_weak();
     ui.global::<FilesState>()
-        .on_back(move || weak.unwrap().global::<Store>().set_page(0));
+        .on_back(move || weak.unwrap().global::<Store>().set_page(PageId::None));
     let weak = ui.as_weak();
     store.on_open_settings(move |_| weak.unwrap().global::<SettingsState>().set_open(true));
 
@@ -74,21 +74,33 @@ fn mobile_navigation_and_video_actions() {
     tap(155., 224.);
     tap(70., 719.);
     dock(2.);
-    assert_eq!(store.get_page(), 2);
+    assert_eq!(store.get_page(), PageId::Files);
     ui.invoke_handle_back();
-    assert_eq!(store.get_page(), 0);
+    assert_eq!(store.get_page(), PageId::None);
     dock(3.);
     assert!(ui.global::<SettingsState>().get_open());
     ui.global::<SettingsState>().set_open(false);
     dock(2.);
-    assert_eq!(store.get_page(), 2);
+    assert_eq!(store.get_page(), PageId::Files);
     tap(70., 719.);
     dock(1.);
-    assert_eq!(store.get_page(), 0);
+    assert_eq!(store.get_page(), PageId::None);
     assert_eq!(store.get_composer(), "Unsent draft");
-    // A short screen, and a music bot's page makes more destinations than fit. Swipe to reveal
-    // Settings.
+    // Adding the optional destination must keep both Music and Chat reachable.
+    let weak = ui.as_weak();
+    ui.global::<MusicBar>()
+        .on_open(move || weak.unwrap().global::<Store>().set_page(PageId::Music));
+    let weak = ui.as_weak();
+    ui.global::<MusicState>()
+        .on_back(move || weak.unwrap().global::<Store>().set_page(PageId::None));
     ui.global::<MusicBar>().set_visible(true);
+    render(&window);
+    tap(273., 772.);
+    assert_eq!(store.get_page(), PageId::Music);
+    tap(117., 772.);
+    assert_eq!(store.get_page(), PageId::None);
+    assert_eq!(store.get_mobile_pane(), 1);
+    // On a narrow screen, swipe to reveal Settings.
     window.set_size(PhysicalSize::new(320, 568));
     render(&window);
     let button = PointerEventButton::Left;

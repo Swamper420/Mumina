@@ -24,16 +24,16 @@ mod config;
 pub mod music;
 mod voice;
 
-use mumina_client_core::{AuthErrorCode, ClientError};
+use mumina_session::{AuthErrorCode, ClientError};
 use thiserror::Error;
 
 pub use bot::{Bot, BotEvent, VoiceChunk};
 pub use config::{BotAudioMode, BotConfig, INVITE_ENV, KnownServers, ServerTarget, invite_or_env};
-pub use mumina_client_core::{IncomingPanelRequest, WatchPartyView};
 pub use mumina_protocol::{
     AttachmentMetaDto, BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, ChannelInfo,
     ChatMessageDto, PeerInfo, SessionId, WatchPartyAction, WatchPartyState,
 };
+pub use mumina_session::{IncomingPanelRequest, WatchPartyView};
 pub use voice::volume_pct_to_gain;
 
 /// Sample rate of all PCM the bot hears and speaks.

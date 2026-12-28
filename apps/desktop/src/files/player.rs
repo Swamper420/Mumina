@@ -10,7 +10,7 @@ use mumina_client_core::{
 use slint::SharedString;
 
 use super::{FilesUi, view};
-use crate::app::App;
+use crate::app::FilesPresenter;
 use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
 use crate::pixels::{self, FULL_IMAGE_H, FULL_IMAGE_W};
 use crate::ui_util::format_bytes;
@@ -71,7 +71,7 @@ fn neighbors(
 }
 
 /// Open an image right inside the Files window's full-window viewer.
-pub fn open_image(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
+pub fn open_image(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     if file.byte_len > MAX_VIEWER_IMAGE_BYTES {
         super::actions::save_by_id(app, ui, &file.media_id);
         return;
@@ -146,7 +146,7 @@ pub fn close_image(ui: &FilesUi) {
     fs.set_viewer_error(SharedString::new());
 }
 
-pub fn step_image(app: &Rc<App>, ui: &Rc<FilesUi>, delta: i32) {
+pub fn step_image(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, delta: i32) {
     let current = ui.local.borrow().viewer.viewer_media.clone();
     let Some(id) = current else { return };
     let (prev, next) = neighbors(ui, &id, |k| k == view::IMAGE);
@@ -159,7 +159,7 @@ pub fn step_image(app: &Rc<App>, ui: &Rc<FilesUi>, delta: i32) {
 }
 
 /// Play a video or audio file right inside the Files window using streaming chunked playback.
-pub fn open_media(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
+pub fn open_media(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     close_image(ui);
     close_media(app, ui);
 
@@ -247,7 +247,7 @@ pub fn open_media(app: &Rc<App>, ui: &Rc<FilesUi>, file: &SharedFileView) {
     );
 }
 
-pub fn close_media(app: &App, ui: &FilesUi) {
+pub fn close_media(app: &FilesPresenter, ui: &FilesUi) {
     let pump = {
         let mut l = ui.local.borrow_mut();
         l.viewer.player_seq = l.viewer.player_seq.wrapping_add(1);
@@ -267,12 +267,12 @@ pub fn close_media(app: &App, ui: &FilesUi) {
     fs.set_player_error(SharedString::new());
 }
 
-pub fn close_all(app: &App, ui: &FilesUi) {
+pub fn close_all(app: &FilesPresenter, ui: &FilesUi) {
     close_image(ui);
     close_media(app, ui);
 }
 
-pub fn play_pause(app: &App, ui: &FilesUi) {
+pub fn play_pause(app: &FilesPresenter, ui: &FilesUi) {
     let id = ui.local.borrow().viewer.pump.as_ref().map(|p| p.player_id);
     let Some(id) = id else { return };
     let playing = ui.state().get_player_playing();
@@ -284,7 +284,7 @@ pub fn play_pause(app: &App, ui: &FilesUi) {
     control(app, ui, id, cmd);
 }
 
-pub fn seek(app: &App, ui: &FilesUi, ms: f32) {
+pub fn seek(app: &FilesPresenter, ui: &FilesUi, ms: f32) {
     let id = ui.local.borrow().viewer.pump.as_ref().map(|p| p.player_id);
     if let Some(id) = id {
         control(
@@ -298,13 +298,13 @@ pub fn seek(app: &App, ui: &FilesUi, ms: f32) {
     }
 }
 
-pub fn seek_relative(app: &App, ui: &FilesUi, delta_ms: f32) {
+pub fn seek_relative(app: &FilesPresenter, ui: &FilesUi, delta_ms: f32) {
     let fs = ui.state();
     let next = seek_relative_pos(fs.get_player_position(), fs.get_player_duration(), delta_ms);
     seek(app, ui, next);
 }
 
-pub fn set_volume(app: &App, ui: &FilesUi, volume_pct: f32) {
+pub fn set_volume(app: &FilesPresenter, ui: &FilesUi, volume_pct: f32) {
     ui.state().set_player_volume(volume_pct);
     let id = ui.local.borrow().viewer.pump.as_ref().map(|p| p.player_id);
     if let Some(id) = id {
@@ -319,7 +319,7 @@ pub fn set_volume(app: &App, ui: &FilesUi, volume_pct: f32) {
     }
 }
 
-pub fn step_media(app: &Rc<App>, ui: &Rc<FilesUi>, delta: i32) {
+pub fn step_media(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, delta: i32) {
     let current = ui.local.borrow().viewer.player_media.clone();
     let Some(id) = current else { return };
     let is_video = ui.state().get_player_is_video();
@@ -370,13 +370,13 @@ pub fn refresh_nav(ui: &FilesUi) {
     }
 }
 
-fn control(app: &App, ui: &FilesUi, id: u32, cmd: MediaPlayerCommand) {
+fn control(app: &FilesPresenter, ui: &FilesUi, id: u32, cmd: MediaPlayerCommand) {
     if let Err(e) = app.ctrl.media_player_control(id, cmd) {
         ui.state().set_player_error(format!("Player: {e}").into());
     }
 }
 
-fn start_pump(app: &Rc<App>, ui: &Rc<FilesUi>, player_id: u32) -> MediaPump {
+fn start_pump(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, player_id: u32) -> MediaPump {
     let weak_f = Rc::downgrade(ui);
     let weak_s = Rc::downgrade(ui);
     MediaPump::start(

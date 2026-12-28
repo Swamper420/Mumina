@@ -1,6 +1,6 @@
 //! One queue per direction. Each attempt owns its control and progress stream.
 use super::{FilesUi, actions::error};
-use crate::{FileTransfer, app::App, chat::format_bytes};
+use crate::{FileTransfer, app::FilesPresenter, chat::format_bytes};
 use mumina_client_core::{
     SharedFileView, TransferControl, TransferObserver, TransferPhase, TransferProgress,
 };
@@ -168,7 +168,7 @@ pub fn reset(ui: &FilesUi) {
     ui.state().set_transfers_open(false);
 }
 
-pub fn pick_uploads(app: &Rc<App>, ui: &Rc<FilesUi>) {
+pub fn pick_uploads(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(target) = ui.upload_target(app) else {
         return;
     };
@@ -183,13 +183,18 @@ pub fn pick_uploads(app: &Rc<App>, ui: &Rc<FilesUi>) {
         },
     );
 }
-pub fn queue_uploads(app: &Rc<App>, ui: &Rc<FilesUi>, paths: Vec<PathBuf>) {
+pub fn queue_uploads(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, paths: Vec<PathBuf>) {
     let Some(target) = ui.upload_target(app) else {
         return error(ui, "Choose an upload folder first.");
     };
     enqueue(app, ui, target, paths);
 }
-fn enqueue(app: &Rc<App>, ui: &Rc<FilesUi>, (channel, name): (u16, String), paths: Vec<PathBuf>) {
+fn enqueue(
+    app: &Rc<FilesPresenter>,
+    ui: &Rc<FilesUi>,
+    (channel, name): (u16, String),
+    paths: Vec<PathBuf>,
+) {
     if paths.is_empty() {
         return;
     }
@@ -209,7 +214,7 @@ fn enqueue(app: &Rc<App>, ui: &Rc<FilesUi>, (channel, name): (u16, String), path
     ui.state().set_transfers_open(true);
     pump(app, ui);
 }
-pub fn download(app: &Rc<App>, ui: &Rc<FilesUi>, files: &[SharedFileView]) {
+pub fn download(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, files: &[SharedFileView]) {
     for file in files {
         let mut l = ui.local.borrow_mut();
         if !l.queue.items.iter().any(|i| {
@@ -226,7 +231,7 @@ pub fn download(app: &Rc<App>, ui: &Rc<FilesUi>, files: &[SharedFileView]) {
     pump(app, ui);
 }
 
-pub fn command(app: &Rc<App>, ui: &Rc<FilesUi>, id: i32, action: &str) {
+pub fn command(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: i32, action: &str) {
     let mut l = ui.local.borrow_mut();
     if action == "clear" {
         l.queue
@@ -265,7 +270,7 @@ pub fn command(app: &Rc<App>, ui: &Rc<FilesUi>, id: i32, action: &str) {
     drop(l);
     pump(app, ui);
 }
-fn pump(app: &Rc<App>, ui: &Rc<FilesUi>) {
+fn pump(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     for upload in [true, false] {
         let next = ui.local.borrow_mut().queue.start(upload);
         let Some((id, job, control)) = next else {
