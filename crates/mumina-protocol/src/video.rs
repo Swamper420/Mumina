@@ -330,4 +330,8 @@ pub struct ScreenShareInfo {
     /// The presenter also sends sound (`VideoCodec::Opus` frames on the same track).
     #[serde(default)]
     pub has_audio: bool,
+    /// Optional RFC 6381 codec profile string (e.g. `avc1.42E01E`, `avc1.640028`) for WebCodecs
+    /// `VideoDecoder` configuration on browser/iOS watchers.
+    #[serde(default)]
+    pub codec_profile: Option<String>,
 }

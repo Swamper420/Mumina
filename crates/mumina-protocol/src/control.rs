@@ -139,6 +139,8 @@ pub enum ControlMessage {
         bitrate_kbps: u32,
         #[serde(default)]
         has_audio: bool,
+        #[serde(default)]
+        codec_profile: Option<String>,
     },
     StopScreenShare,
     /// Subscribe to (`watch = true`) or unsubscribe from one presenter. A client may watch any
@@ -198,6 +200,8 @@ pub enum ControlMessage {
     Account(AccountRequest),
     /// Server -> client: the answers, and later changes.
     AccountEvent(AccountEvent),
+    /// Server -> all: server capabilities changed while connected (e.g. invites or games toggled).
+    CapabilitiesUpdated(ServerCapabilities),
     PeerJoined(PeerInfo),
     PeerUpdated(PeerInfo),
     PeerLeft {

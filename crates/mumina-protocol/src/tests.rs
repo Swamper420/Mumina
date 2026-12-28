@@ -432,6 +432,7 @@ fn screen_share_control_messages_round_trip() {
         encoder_name: "h264_vaapi".to_string(),
         bitrate_kbps: 8000,
         has_audio: true,
+        codec_profile: Some("avc1.640028".to_string()),
     };
     let msgs = [
         ControlMessage::StartScreenShare {
@@ -443,7 +444,15 @@ fn screen_share_control_messages_round_trip() {
             encoder_name: "h264_nvenc".to_string(),
             bitrate_kbps: 12_000,
             has_audio: true,
+            codec_profile: Some("avc1.640028".to_string()),
         },
+        ControlMessage::CapabilitiesUpdated(ServerCapabilities {
+            racing: true,
+            draw: false,
+            chickens: true,
+            member_invites: true,
+            web_url: Some("https://chat.example.org:7443".to_string()),
+        }),
         ControlMessage::StopScreenShare,
         ControlMessage::WatchScreenShare {
             presenter_session_id: 7,

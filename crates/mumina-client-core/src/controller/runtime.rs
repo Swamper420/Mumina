@@ -243,6 +243,10 @@ impl ClientController {
                     SessionEvent::Account(event) => {
                         let _ = tx_ctrl.send(ControllerEvent::Account(event));
                     }
+                    SessionEvent::CapabilitiesUpdated(_) => {
+                        let snap = state_ctrl.read().await.build_snapshot().await;
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    }
                     SessionEvent::RequestVideoKeyframe => {
                         let guard = state_ctrl.read().await;
                         if let Some(local) = &guard.screen.local_share {

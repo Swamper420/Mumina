@@ -84,6 +84,7 @@ pub struct ScreenShareRequest {
     pub encoder_name: String,
     pub bitrate_kbps: u32,
     pub has_audio: bool,
+    pub codec_profile: Option<String>,
 }
 
 /// Shared SFU server state guarded by an async `RwLock`.
@@ -326,6 +327,7 @@ impl ServerState {
             encoder_name,
             bitrate_kbps,
             has_audio,
+            codec_profile,
         } = request;
         if codec.is_audio() {
             return Err("a screen share's video codec cannot be an audio codec".to_string());
@@ -347,6 +349,16 @@ impl ServerState {
             .take(MAX_ENCODER_NAME_CHARS)
             .collect();
 
+        let clean_profile = codec_profile.and_then(|p| {
+            let s: String = p
+                .trim()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+                .take(MAX_ENCODER_NAME_CHARS)
+                .collect();
+            (!s.is_empty()).then_some(s)
+        });
+
         let info = ScreenShareInfo {
             session_id,
             channel_id,
@@ -359,6 +371,7 @@ impl ServerState {
             encoder_name: clean_encoder,
             bitrate_kbps: bitrate_kbps.min(500_000),
             has_audio,
+            codec_profile: clean_profile,
         };
 
         let share = match self.screen_shares.remove(&session_id) {

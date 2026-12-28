@@ -296,6 +296,7 @@ pub(super) async fn handle_control_message(
             encoder_name,
             bitrate_kbps,
             has_audio,
+            codec_profile,
         } => {
             let res = {
                 let mut guard = state.write().await;
@@ -310,6 +311,7 @@ pub(super) async fn handle_control_message(
                         encoder_name,
                         bitrate_kbps,
                         has_audio,
+                        codec_profile,
                     },
                 )
             };

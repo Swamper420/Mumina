@@ -356,7 +356,8 @@ async fn pump_session_events(
             | SessionEvent::RequestVideoKeyframe
             | SessionEvent::VideoUplinkReport { .. }
             | SessionEvent::Kicked { .. }
-            | SessionEvent::Account(_) => continue,
+            | SessionEvent::Account(_)
+            | SessionEvent::CapabilitiesUpdated(_) => continue,
         };
         if events.send(out).await.is_err() {
             return;

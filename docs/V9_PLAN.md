@@ -38,7 +38,7 @@ The Linux client was opened and inspected. Android ARM64 Clippy passed with the 
 
 **Before the v9.0 release:** refresh Graphify (`graphify extract . --code-only --cargo`), run `cargo clean` if `target/` exceeds 10 GiB, take new README screenshots, write the release notes and bump the version.
 
-**Known limits:** `ClientSnapshot.capabilities` updates only on reconnect, and two devices of one account count as two Draw & Guess players.
+**Known limits:** Two devices of one account count as two Draw & Guess players.
 
 ---
 

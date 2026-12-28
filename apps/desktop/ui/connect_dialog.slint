@@ -248,7 +248,7 @@ export component ConnectDialog inherits ModalBackdrop {
         title: ConnectState.kind == ConnectKind.invite ? "Join a Server" : ConnectState.kind == ConnectKind.pair ? "Link This Device" : "Connect to a Server";
         icon: @image-url("icons/connect.svg");
         width: min(parent.width - (Theme.touch ? 12px : 24px), 480px);
-        height: min(parent.height - (Theme.touch ? 8px : 16px), body.preferred-height + (Theme.touch ? 40px : 32px));
+        height: min(parent.height - (Theme.touch ? 8px : 16px), body.preferred-height + footer.preferred-height + (Theme.touch ? 40px : 32px));
         close => {
             ConnectState.cancel();
         }
@@ -338,24 +338,30 @@ export component ConnectDialog inherits ModalBackdrop {
                         ConnectState.error = "";
                     }
                 }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: end;
-                    AeroButton {
-                        text: ConnectState.busy ? "Stop" : "Cancel";
-                        sound: 7;
-                        clicked => {
-                            ConnectState.cancel();
-                        }
+            }
+        }
+        footer := Rectangle {
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 4px;
+                padding-bottom: 10px;
+                spacing: 6px;
+                alignment: end;
+                AeroButton {
+                    text: ConnectState.busy ? "Stop" : "Cancel";
+                    sound: 7;
+                    clicked => {
+                        ConnectState.cancel();
                     }
-                    AeroButton {
-                        text: ConnectState.busy ? "Connecting..." : ConnectState.kind == ConnectKind.invite ? "Join" : ConnectState.kind == ConnectKind.pair ? "Link Device" : "Connect";
-                        icon: @image-url("icons/connect.svg");
-                        primary: true;
-                        enabled: ConnectState.can-connect;
-                        clicked => {
-                            ConnectState.connect();
-                        }
+                }
+                AeroButton {
+                    text: ConnectState.busy ? "Connecting..." : ConnectState.kind == ConnectKind.invite ? "Join" : ConnectState.kind == ConnectKind.pair ? "Link Device" : "Connect";
+                    icon: @image-url("icons/connect.svg");
+                    primary: true;
+                    enabled: ConnectState.can-connect;
+                    clicked => {
+                        ConnectState.connect();
                     }
                 }
             }

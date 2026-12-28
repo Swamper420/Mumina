@@ -294,6 +294,10 @@ async function handleControlMessage(msg, pendingCredential) {
     renderSharesAndParties();
   } else if (msg.AccountEvent) {
     handleAccountEvent(msg.AccountEvent);
+  } else if (msg.CapabilitiesUpdated) {
+    state.capabilities = msg.CapabilitiesUpdated;
+    const canInvite = state.role === 'Admin' || !!state.capabilities.member_invites;
+    $('invites-panel').classList.toggle('hidden', !canInvite);
   } else if (msg.Kicked) {
     showAuthError(`Disconnected: ${msg.Kicked.reason}`);
     state.transport?.close();
@@ -467,6 +471,7 @@ function renderSharesAndParties() {
       mkBtn('Watch', 'small primary', async () => {
         state.watchingPresenter = sh.session_id;
         state.video.resetScreen();
+        state.video.setCodecProfile(sh.codec_profile);
         $('video-stage').classList.remove('hidden');
         $('screen-canvas').classList.remove('hidden');
         $('party-video').classList.add('hidden');

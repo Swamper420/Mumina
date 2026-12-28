@@ -36,7 +36,7 @@ pub struct ClientSession {
     pub(crate) conn: quinn::Connection,
     session_id: SessionId,
     account: Arc<std::sync::RwLock<AccountSnapshot>>,
-    capabilities: ServerCapabilities,
+    capabilities: Arc<std::sync::RwLock<ServerCapabilities>>,
     server_name: String,
     server_cert_fingerprint: [u8; 32],
     max_upload_bytes: u64,
@@ -93,10 +93,13 @@ impl ClientSession {
         self.read_account().role == Role::Admin
     }
 
-    /// What this server offers.
+    /// What this server offers (updated live on `CapabilitiesUpdated`).
     #[must_use]
-    pub const fn capabilities(&self) -> &ServerCapabilities {
-        &self.capabilities
+    pub fn capabilities(&self) -> ServerCapabilities {
+        self.capabilities
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     #[must_use]
@@ -248,6 +251,7 @@ impl ClientSession {
                 encoder_name: info.encoder_name.clone(),
                 bitrate_kbps: info.bitrate_kbps,
                 has_audio: info.has_audio,
+                codec_profile: info.codec_profile.clone(),
             })
             .await
             .map_err(|_| ClientError::ChannelClosed)

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use mumina_net::{TofuPolicy, quinn, write_video_frame};
 use mumina_protocol::{
     AccountEvent, AccountId, AuthCredential, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo,
-    PublicKeyBytes, Role, ScreenShareInfo, SessionId, VIDEO_FRAME_HEADER_LEN, VideoFrame,
-    WatchPartyState,
+    PublicKeyBytes, Role, ScreenShareInfo, ServerCapabilities, SessionId, VIDEO_FRAME_HEADER_LEN,
+    VideoFrame, WatchPartyState,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -115,6 +115,8 @@ pub enum SessionEvent {
     /// Answer to an [`ClientSession::account_request`](super::ClientSession::account_request),
     /// or a list that changed.
     Account(AccountEvent),
+    /// Server capabilities changed while connected (already applied to `ClientSession::capabilities`).
+    CapabilitiesUpdated(ServerCapabilities),
     Disconnected {
         reason: String,
     },

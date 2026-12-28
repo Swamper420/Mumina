@@ -155,6 +155,7 @@ impl ClientSession {
         let screen_shares = Arc::new(RwLock::new(share_map));
         let channels = Arc::new(RwLock::new(channels));
         let account = Arc::new(std::sync::RwLock::new(account));
+        let capabilities = Arc::new(std::sync::RwLock::new(capabilities));
         let current_channel = Arc::new(RwLock::new(None));
         let pending_pings: Arc<Mutex<HashMap<u64, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
 
@@ -181,6 +182,7 @@ impl ClientSession {
         let reader_pings = Arc::clone(&pending_pings);
         let reader_parties = watch_parties.clone();
         let reader_account = Arc::clone(&account);
+        let reader_capabilities = Arc::clone(&capabilities);
         let reader_conn = conn.clone();
         let reader_events = event_tx.clone();
         let reader_task = tokio::spawn(async move {
@@ -278,6 +280,14 @@ impl ClientSession {
                     }
                     Ok(Some(ControlMessage::AccountEvent(event))) => {
                         let _ = reader_events.send(SessionEvent::Account(event)).await;
+                    }
+                    Ok(Some(ControlMessage::CapabilitiesUpdated(caps))) => {
+                        *reader_capabilities
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = caps.clone();
+                        let _ = reader_events
+                            .send(SessionEvent::CapabilitiesUpdated(caps))
+                            .await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {

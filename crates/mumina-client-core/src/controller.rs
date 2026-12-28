@@ -360,7 +360,7 @@ impl ControllerState {
             capabilities: self
                 .session
                 .as_ref()
-                .map(|s| s.capabilities().clone())
+                .map(|s| s.capabilities())
                 .unwrap_or_default(),
             connection,
             session_id,

@@ -1,8 +1,9 @@
-// Watch-only Screen-Share renderer (WebCodecs H.264 VideoDecoder + JpegTiles canvas fallback)
+// Watch-only Screen-Share renderer (WebCodecs H.264 VideoDecoder + Jpeg/JpegTiles canvas fallback)
 // and Watch-Party synchronized HTML5 <video> player backed by HTTP Range `/api/media/{id}`.
 
-const CODEC_JPEG_TILES = 1;
-const CODEC_H264 = 2;
+const CODEC_JPEG = 1;
+const CODEC_JPEG_TILES = 2;
+const CODEC_H264 = 3;
 const FLAG_KEYFRAME = 1;
 
 export class VideoViewer {
@@ -12,7 +13,13 @@ export class VideoViewer {
     this.ctx = canvasEl.getContext('2d');
     this.partyVideo = partyVideoEl;
     this.decoder = null;
+    this.configuredProfile = null;
+    this.hintedProfile = null;
     this.waitingForKey = true;
+  }
+
+  setCodecProfile(profile) {
+    this.hintedProfile = profile || null;
   }
 
   resetScreen() {
@@ -20,6 +27,7 @@ export class VideoViewer {
       try { this.decoder.close(); } catch {}
       this.decoder = null;
     }
+    this.configuredProfile = null;
     this.waitingForKey = true;
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
@@ -28,12 +36,14 @@ export class VideoViewer {
     try {
       const hdr = JSON.parse(this.wasm.decode_video_frame_header(raw));
       const payload = raw.subarray(hdr.header_len, hdr.header_len + hdr.payload_len);
-      if (this.canvas.width !== hdr.width || this.canvas.height !== hdr.height) {
+      if (hdr.width > 0 && hdr.height > 0 && (this.canvas.width !== hdr.width || this.canvas.height !== hdr.height)) {
         this.canvas.width = hdr.width;
         this.canvas.height = hdr.height;
       }
 
-      if (hdr.codec === CODEC_JPEG_TILES) {
+      if (hdr.codec === CODEC_JPEG) {
+        this._drawFullJpeg(payload);
+      } else if (hdr.codec === CODEC_JPEG_TILES) {
         this._drawJpegTiles(payload);
       } else if (hdr.codec === CODEC_H264) {
         this._decodeH264(hdr, payload);
@@ -47,7 +57,13 @@ export class VideoViewer {
     if (this.waitingForKey && !isKey) return;
     this.waitingForKey = false;
 
-    if (!this.decoder) {
+    const spsProfile = isKey ? extractAvc1ProfileFromAnnexB(payload) : null;
+    const targetProfile = spsProfile || this.hintedProfile || 'avc1.42E01E';
+
+    if (!this.decoder || (spsProfile && this.configuredProfile !== spsProfile)) {
+      if (this.decoder) {
+        try { this.decoder.close(); } catch {}
+      }
       this.decoder = new VideoDecoder({
         output: (frame) => {
           this.ctx.drawImage(frame, 0, 0, this.canvas.width, this.canvas.height);
@@ -58,9 +74,10 @@ export class VideoViewer {
         },
       });
       this.decoder.configure({
-        codec: 'avc1.42E01E',
+        codec: targetProfile,
         optimizeForLatency: true,
       });
+      this.configuredProfile = targetProfile;
     }
 
     if (this.decoder.state === 'configured') {
@@ -72,6 +89,16 @@ export class VideoViewer {
         }),
       );
     }
+  }
+
+  _drawFullJpeg(payload) {
+    const blob = new Blob([payload], { type: 'image/jpeg' });
+    createImageBitmap(blob)
+      .then((bmp) => {
+        this.ctx.drawImage(bmp, 0, 0, this.canvas.width, this.canvas.height);
+        bmp.close();
+      })
+      .catch(() => {});
   }
 
   _drawJpegTiles(payload) {
@@ -116,4 +143,22 @@ export class VideoViewer {
       this.partyVideo.pause();
     }
   }
+}
+
+/** Parse `avc1.PPCCLL` from the first H.264 SPS NAL unit (type 7) in an Annex-B access unit. */
+function extractAvc1ProfileFromAnnexB(buf) {
+  for (let i = 0; i + 6 < buf.length; i++) {
+    let scLen = 0;
+    if (buf[i] === 0 && buf[i + 1] === 0 && buf[i + 2] === 1) scLen = 3;
+    else if (buf[i] === 0 && buf[i + 1] === 0 && buf[i + 2] === 0 && buf[i + 3] === 1) scLen = 4;
+    if (!scLen) continue;
+    const nalStart = i + scLen;
+    if (nalStart + 3 < buf.length && (buf[nalStart] & 0x1f) === 7) {
+      const p = buf[nalStart + 1].toString(16).padStart(2, '0').toUpperCase();
+      const c = buf[nalStart + 2].toString(16).padStart(2, '0').toUpperCase();
+      const l = buf[nalStart + 3].toString(16).padStart(2, '0').toUpperCase();
+      return `avc1.${p}${c}${l}`;
+    }
+  }
+  return null;
 }

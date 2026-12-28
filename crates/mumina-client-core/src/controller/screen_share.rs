@@ -324,6 +324,7 @@ impl ClientController {
             encoder_name: enc_info.encoder_name.clone(),
             bitrate_kbps,
             has_audio: audio.is_some(),
+            codec_profile: (enc_info.codec == VideoCodec::H264).then(|| "avc1.42E01E".to_string()),
         };
         session.start_screen_share(&share_info).await?;
         let video_sender = session.open_video_track_sender().await?;
