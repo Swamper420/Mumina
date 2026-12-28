@@ -187,7 +187,7 @@ pub async fn handle_bot_panel_stream(
             let Some(session) = guard.sessions.get(&peer.session_id) else {
                 break;
             };
-            peer.nickname.clone_from(&session.peer.nickname);
+            peer.nickname.clone_from(&session.peer.display_name);
         }
         on_frame(frame, stream, &peer, &hub, &tx).await;
     }

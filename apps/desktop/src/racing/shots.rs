@@ -2,10 +2,11 @@
 //! fills it in a real race. Checks what clicks and keys may do.
 //! `MUMINA_RACE_SHOTS=<dir>` saves each screen as a PNG for a visual check.
 use super::dents::Wear;
-use super::{art, course, garage, hud, pit, relief, render, smoke, trails};
-use crate::{RaceCar, RacePose, RaceRow, RaceState, RaceWindow, Theme};
-use mumina_client_core::racing::{Driver, Spectator, Timing, View, order};
-use mumina_protocol::{SessionId, racing::*};
+use super::{art, course, garage, hud, pit, render, smoke, trails};
+use mumina_games_client::racing::{Driver, Spectator, Timing, View, order};
+use mumina_games_ui::{RaceCar, RacePose, RaceRow, RaceState, RaceWindow, Theme};
+use mumina_protocol::SessionId;
+use mumina_racing::wire::*;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model as _, ModelRc, PhysicalSize, VecModel};
@@ -185,7 +186,7 @@ fn race(track: Arc<Track>) -> (View, Timing) {
     let mut timing = Timing::default();
     let now = sectors * 260 + 230;
     // Everyone but the last is just past the line, strung out along the road.
-    let (sin, cos) = mumina_client_core::racing::angle(track.direction).sin_cos();
+    let (sin, cos) = mumina_games_client::racing::angle(track.direction).sin_cos();
     let mut view = None;
     for tick in (0..=now).step_by(2) {
         let cars = ids
@@ -210,7 +211,7 @@ fn race(track: Arc<Track>) -> (View, Timing) {
                     },
                     x: f32::from(track.start.x) + along * cos - across * sin,
                     y: f32::from(track.start.y) + along * sin + across * cos,
-                    heading: mumina_client_core::racing::angle(track.direction),
+                    heading: mumina_games_client::racing::angle(track.direction),
                     speed: 83. + i as f32,
                     laps: (count / sectors) as u8,
                     gates: (count % sectors) as u8,
@@ -268,7 +269,7 @@ fn marks(view: &View) -> trails::Trails {
 #[test]
 fn the_race_window_reads_well_and_only_keys_drive() {
     let mut stage = Stage::new();
-    let track = Arc::new(mumina_client_core::racing::coast_run());
+    let track = Arc::new(mumina_games_client::racing::coast_run());
     let (mut view, timing) = race(track);
     {
         let me = car(&mut view, 1);
@@ -526,7 +527,7 @@ fn spectating(
 #[test]
 fn a_hilly_huge_circuit_reads_as_well() {
     let mut stage = Stage::new();
-    let (view, timing) = race(Arc::new(relief::sample(Layout::Huge)));
+    let (view, timing) = race(Arc::new(render::sample::sample(Layout::Huge)));
     let trails = marks(&view);
     assert!(trails.model.row_count() > 0, "marks on the largest layout");
     let _course = stage.board(&view, 1, &trails);

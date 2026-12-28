@@ -1,6 +1,11 @@
 # Mumina Server Configuration Example
-# Generated configs can also be created automatically via:
-#   mumina-server init --data-dir /var/lib/mumina --password "<your-shared-password>"
+# `mumina-server init` writes a config like this one, together with the server's certificate, and
+# prints the invite link for the first admin:
+#   mumina-server init --data-dir /var/lib/mumina --san chat.example.org
+#
+# There is no server password. People join with an invite, made in the app by an admin or with
+#   mumina-server invite create --config /var/lib/mumina/mumina-server.toml
+# (as the user the server runs as, also while it is running).
 
 # Human-readable server name displayed in client toolbars and bookmarks
 server_name = "Mumina Private Server"
@@ -11,7 +16,7 @@ listen_addr = "0.0.0.0:7474"
 # Directory holding mumina.db (SQLite WAL), storage.key, TLS keys, and media/ blobs
 data_dir = "/var/lib/mumina"
 
-# Maximum concurrent users (0 = unlimited)
+# Maximum concurrent connections (0 = unlimited). Someone on two devices counts twice.
 max_users = 0
 
 # Per-upload attachment cap (5 GiB default)
@@ -20,13 +25,14 @@ max_upload_bytes = 5368709120
 # Total deduplicated encrypted media quota on disk (100 GiB default)
 max_media_storage_bytes = 107374182400
 
-# Argon2id hash generated via `mumina-server hash-password --password "..."`
-server_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$REPLACE_WITH_HASH"
+# Let members, not only admins, invite new members
+allow_member_invites = false
 
-# Optional list of Ed25519 public key fingerprints granted admin privileges
-admin_pubkeys = []
+# Host name or address people reach this server at, for the links the command line prints
+# public_host = "chat.example.org"
 
-# Accept automated clients (`mumina-bot`, shown with a BOT badge). Bots count towards max_users.
+# Accept bots (`mumina-bot`, shown with a BOT badge). They join with an invite made with
+# `--role bot` and count towards max_users.
 # Watch parties play chat attachments, so raise max_upload_bytes if bots should host full movies.
 allow_bots = true
 
@@ -34,3 +40,16 @@ allow_bots = true
 # Leave omitted to use auto-generated self-signed TOFU certs in `data_dir`.
 # tls_cert_path = "/var/lib/mumina/server.crt.der"
 # tls_key_path = "/var/lib/mumina/server.key.der"
+
+# Games offered to desktop clients. Everything is on when this section or a line is missing, and
+# clients are told when a game is switched off. Saved circuits, word lists and chickens are kept.
+# Keep this section last: settings after it would belong to it.
+[games]
+# Master switch for all games
+enabled = true
+# Race rooms and shared circuits
+racing = true
+# Draw & Guess and its word lists
+draw = true
+# Pet chickens (nobody has one until they first open the page; none die while this is off)
+chickens = true

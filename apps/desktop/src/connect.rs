@@ -1,21 +1,23 @@
-//! Connect dialog: saved servers, address / invite parsing, and the TOFU certificate prompt.
+//! Connect dialog: saved servers, invite and pairing links, and the TOFU certificate prompt.
+//! What the fields mean is worked out in `connect/form.rs`.
 
 use std::rc::Rc;
 
 use mumina_client_core::{
-    ClientSnapshot, ConnectRequest, ConnectResult, ServerBookmark, parse_invite_uri,
+    ClientError, ClientSnapshot, ConnectCredential, ConnectRequest, ConnectResult, ServerBookmark,
 };
+use mumina_protocol::suggest_username;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::App;
-use crate::{BookmarkRow, ConnectState};
+use crate::{BookmarkRow, ConnectKind, ConnectState};
 
-pub const DEFAULT_PORT: u16 = 7474;
+mod form;
+use form::{Attempt, Form, NextStep, format_address};
 
-/// A certificate the user still has to approve.
+/// A certificate the user still has to approve, and the attempt that met it.
 struct Approval {
-    host: String,
-    port: u16,
+    attempt: Attempt,
     fingerprint: String,
 }
 
@@ -27,38 +29,8 @@ pub struct ConnectUi {
     cancelled: bool,
     /// The address field was prefilled from the first bookmark on open.
     prefilled: bool,
-}
-
-/// `host`, `host:port`, `[v6]:port` as people type them (default port omitted).
-pub fn format_address(host: &str, port: u16) -> String {
-    let h = if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    if port == DEFAULT_PORT {
-        host.to_string()
-    } else {
-        format!("{h}:{port}")
-    }
-}
-
-/// Accepts `host`, `host:port`, `[v6]:port`, a bare IPv6 address, or a `mumina://` invite.
-pub fn resolve_address(raw: &str) -> Result<(String, u16, Option<String>), String> {
-    let text = raw.trim();
-    if text.is_empty() {
-        return Err("Enter a server address or invite link.".into());
-    }
-    if text.len() >= 9 && text[..9].eq_ignore_ascii_case("mumina://") {
-        let parsed =
-            parse_invite_uri(&format!("mumina://{}", &text[9..])).map_err(|e| e.to_string())?;
-        return Ok((parsed.host, parsed.port, parsed.fingerprint));
-    }
-    if text.matches(':').count() > 1 && !text.starts_with('[') {
-        return Ok((text.to_string(), DEFAULT_PORT, None));
-    }
-    let parsed = parse_invite_uri(&format!("mumina://{text}")).map_err(|e| e.to_string())?;
-    Ok((parsed.host, parsed.port, None))
+    /// The user typed a username: it no longer follows the display name.
+    own_username: bool,
 }
 
 pub fn install(app: &Rc<App>) {
@@ -75,6 +47,25 @@ pub fn install(app: &Rc<App>) {
     let a = Rc::clone(app);
     cs.on_select_bookmark(move |i| select_bookmark(&a, i));
     let a = Rc::clone(app);
+    cs.on_address_edited(move || {
+        let cs = a.ui.global::<ConnectState>();
+        cs.set_selected(-1);
+        address_changed(&a);
+    });
+    let a = Rc::clone(app);
+    cs.on_username_edited(move || {
+        let name = a.ui.global::<ConnectState>().get_username();
+        a.st.borrow_mut().connect.own_username = !name.is_empty();
+        check_username(&a);
+    });
+    let a = Rc::clone(app);
+    cs.on_display_name_edited(move || suggest(&a));
+    let a = Rc::clone(app);
+    cs.on_code_edited(move || {
+        let cs = a.ui.global::<ConnectState>();
+        cs.set_code_problem(form::code_problem(&cs.get_code()).into());
+    });
+    let a = Rc::clone(app);
     cs.on_connect(move || connect(&a, false));
     let a = Rc::clone(app);
     cs.on_connect_bookmark(move |i| {
@@ -85,7 +76,7 @@ pub fn install(app: &Rc<App>) {
     cs.on_accept_certificate(move || {
         let approval = a.st.borrow_mut().connect.approval.take();
         if let Some(ap) = approval {
-            run(&a, ap.host, ap.port, Some(ap.fingerprint), None);
+            run(&a, ap.attempt, Some(ap.fingerprint));
         }
     });
     let a = Rc::clone(app);
@@ -100,6 +91,8 @@ pub fn install(app: &Rc<App>) {
             a.st.borrow_mut().connect.cancelled = true;
             a.ctrl.cancel_connect();
         } else {
+            a.st.borrow_mut().connect.approval = None;
+            cs.set_code(SharedString::new());
             cs.set_open(false);
         }
     });
@@ -108,14 +101,19 @@ pub fn install(app: &Rc<App>) {
 fn open(app: &Rc<App>) {
     let cs = app.ui.global::<ConnectState>();
     cs.set_error(SharedString::new());
+    cs.set_next_step(SharedString::new());
     cs.set_tofu_kind(0);
     cs.set_show_more(false);
+    cs.set_show_code(false);
+    cs.set_code(SharedString::new());
+    cs.set_code_problem(SharedString::new());
     cs.set_fingerprint(SharedString::new());
     let first = !app.st.borrow().connect.bookmarks.is_empty();
     if first && !app.st.borrow().connect.prefilled {
         app.st.borrow_mut().connect.prefilled = true;
         select_bookmark(app, 0);
     }
+    address_changed(app);
     cs.set_open(true);
 }
 
@@ -127,6 +125,7 @@ pub fn open_with_address(app: &Rc<App>, address: &str) {
     cs.set_selected(-1);
     cs.set_address(address.into());
     cs.set_label(SharedString::new());
+    address_changed(app);
 }
 
 fn select_bookmark(app: &Rc<App>, index: i32) {
@@ -137,11 +136,46 @@ fn select_bookmark(app: &Rc<App>, index: i32) {
     let cs = app.ui.global::<ConnectState>();
     cs.set_selected(index);
     cs.set_address(format_address(&bm.host, bm.port).into());
-    cs.set_password(bm.saved_password.clone().unwrap_or_default().into());
     cs.set_label(bm.label.clone().into());
     cs.set_fingerprint(SharedString::new());
     cs.set_tofu_kind(0);
     cs.set_error(SharedString::new());
+    cs.set_next_step(SharedString::new());
+    address_changed(app);
+}
+
+/// Ask for what the link in the address field needs, with names ready to accept.
+fn address_changed(app: &App) {
+    let cs = app.ui.global::<ConnectState>();
+    let kind = form::kind(&cs.get_address());
+    cs.set_kind(kind);
+    if kind == ConnectKind::Server {
+        return;
+    }
+    cs.set_next_step(SharedString::new());
+    cs.set_error(SharedString::new());
+    if kind == ConnectKind::Invite {
+        if cs.get_display_name().is_empty() {
+            let st = app.st.borrow();
+            let name = st.snap.as_ref().map(|s| s.settings.nickname.clone());
+            cs.set_display_name(name.unwrap_or_default().into());
+        }
+        suggest(app);
+    }
+}
+
+/// Until the user types their own, the username follows the display name.
+fn suggest(app: &App) {
+    let cs = app.ui.global::<ConnectState>();
+    if !app.st.borrow().connect.own_username {
+        cs.set_username(suggest_username(&cs.get_display_name()).into());
+    }
+    check_username(app);
+}
+
+fn check_username(app: &App) {
+    let cs = app.ui.global::<ConnectState>();
+    cs.set_username_problem(form::username_problem(&cs.get_username()).into());
 }
 
 fn connect(app: &Rc<App>, from_bookmark: bool) {
@@ -155,19 +189,35 @@ fn connect(app: &Rc<App>, from_bookmark: bool) {
             .and_then(|i| app.st.borrow().connect.bookmarks.get(i).cloned());
         if let Some(bm) = bm {
             // Saved servers keep their pin in settings; only pass one the user gave us.
-            run(app, bm.host.clone(), bm.port, None, Some(bm));
+            let attempt = Attempt {
+                address: format_address(&bm.host, bm.port),
+                credential: ConnectCredential::Enrolled,
+                label: Some(bm.label).filter(|l| !l.is_empty()),
+            };
+            run(app, attempt, None);
             return;
         }
     }
-    match resolve_address(&cs.get_address()) {
-        Ok((host, port, invite_fp)) => {
-            let typed = cs.get_fingerprint().trim().to_string();
-            let expected = if typed.is_empty() {
-                invite_fp
-            } else {
-                Some(typed)
+    let form = Form {
+        address: cs.get_address().to_string(),
+        username: cs.get_username().to_string(),
+        display_name: cs.get_display_name().to_string(),
+        code: if cs.get_show_code() {
+            cs.get_code().to_string()
+        } else {
+            String::new()
+        },
+        fingerprint: cs.get_fingerprint().to_string(),
+    };
+    match form.plan() {
+        Ok((address, credential, expected)) => {
+            let label = Some(cs.get_label().trim().to_string()).filter(|l| !l.is_empty());
+            let attempt = Attempt {
+                address,
+                credential,
+                label,
             };
-            run(app, host, port, expected, None);
+            run(app, attempt, expected);
         }
         Err(e) => cs.set_error(e.into()),
     }
@@ -191,90 +241,100 @@ fn display_fingerprint(value: &str, touch: bool) -> SharedString {
     display.into()
 }
 
-fn run(
-    app: &Rc<App>,
-    host: String,
-    port: u16,
-    expected: Option<String>,
-    bookmark: Option<ServerBookmark>,
-) {
+fn run(app: &Rc<App>, attempt: Attempt, expected: Option<String>) {
     let cs = app.ui.global::<ConnectState>();
-    let password = match &bookmark {
-        Some(bm) => bm.saved_password.clone(),
-        None => Some(cs.get_password().to_string()),
-    }
-    .filter(|p| !p.is_empty());
-    let label = match &bookmark {
-        Some(bm) => Some(bm.label.clone()),
-        None => Some(cs.get_label().trim().to_string()),
-    }
-    .filter(|l| !l.is_empty());
     let req = ConnectRequest {
-        host,
-        port,
-        password,
+        address: attempt.address.clone(),
+        credential: attempt.credential.clone(),
         expected_fingerprint: expected,
         save_bookmark: cs.get_save_bookmark(),
-        bookmark_label: label,
-        remember_password: cs.get_remember_password(),
+        bookmark_label: attempt.label.clone(),
     };
     cs.set_busy(true);
     cs.set_error(SharedString::new());
+    cs.set_next_step(SharedString::new());
     cs.set_tofu_kind(0);
     app.st.borrow_mut().connect.cancelled = false;
     let ctrl = app.ctrl();
-    app.spawn(async move { ctrl.connect(req).await }, |app, res| {
+    app.spawn(async move { ctrl.connect(req).await }, move |app, res| {
         let cs = app.ui.global::<ConnectState>();
         cs.set_busy(false);
-        let touch = app.ui.global::<crate::Theme>().get_touch();
         let cancelled = std::mem::take(&mut app.st.borrow_mut().connect.cancelled);
         match res {
             Ok(ConnectResult::Connected { snapshot }) => {
                 cs.set_open(false);
-                cs.set_password(SharedString::new());
+                forget_secrets(app);
                 app.store().set_error_text(SharedString::new());
                 crate::view::apply_snapshot(app, *snapshot);
             }
-            Ok(ConnectResult::TofuPrompt {
-                host,
-                port,
-                fingerprint,
-            }) => {
-                cs.set_open(true);
-                cs.set_tofu_kind(1);
-                cs.set_tofu_address(format_address(&host, port).into());
-                cs.set_tofu_fingerprint(display_fingerprint(&fingerprint, touch));
-                cs.set_tofu_previous(SharedString::new());
-                app.st.borrow_mut().connect.approval = Some(Approval {
-                    host,
-                    port,
-                    fingerprint,
-                });
+            Ok(ConnectResult::TofuPrompt { fingerprint, .. }) => {
+                ask_about_certificate(app, attempt, fingerprint, None);
             }
             Ok(ConnectResult::TofuMismatch {
-                host,
-                port,
                 expected_fingerprint,
                 actual_fingerprint,
+                ..
             }) => {
-                cs.set_open(true);
-                cs.set_tofu_kind(2);
-                cs.set_tofu_address(format_address(&host, port).into());
-                cs.set_tofu_fingerprint(display_fingerprint(&actual_fingerprint, touch));
-                cs.set_tofu_previous(display_fingerprint(&expected_fingerprint, touch));
-                app.st.borrow_mut().connect.approval = Some(Approval {
-                    host,
-                    port,
-                    fingerprint: actual_fingerprint,
-                });
+                ask_about_certificate(
+                    app,
+                    attempt,
+                    actual_fingerprint,
+                    Some(&expected_fingerprint),
+                );
             }
             Err(e) if !cancelled => {
                 cs.set_open(true);
-                cs.set_error(e.to_string().into());
+                show_failure(app, &e, &attempt);
             }
             Err(_) => {}
         }
     });
+}
+
+fn ask_about_certificate(app: &App, attempt: Attempt, fingerprint: String, previous: Option<&str>) {
+    let cs = app.ui.global::<ConnectState>();
+    let touch = app.ui.global::<crate::Theme>().get_touch();
+    cs.set_open(true);
+    cs.set_tofu_kind(if previous.is_some() { 2 } else { 1 });
+    cs.set_tofu_address(attempt.address.clone().into());
+    cs.set_tofu_fingerprint(display_fingerprint(&fingerprint, touch));
+    cs.set_tofu_previous(display_fingerprint(previous.unwrap_or_default(), touch));
+    app.st.borrow_mut().connect.approval = Some(Approval {
+        attempt,
+        fingerprint,
+    });
+}
+
+fn show_failure(app: &App, error: &ClientError, attempt: &Attempt) {
+    let cs = app.ui.global::<ConnectState>();
+    let ClientError::Auth { code, reason } = error else {
+        cs.set_error(error.to_string().into());
+        return;
+    };
+    let username = match &attempt.credential {
+        ConnectCredential::Invite { username, .. } => username.as_str(),
+        ConnectCredential::Enrolled | ConnectCredential::Pair { .. } => "",
+    };
+    match form::next_step(*code, reason, username) {
+        NextStep::Enroll(text) => {
+            cs.set_next_step(text.into());
+            cs.set_show_code(true);
+        }
+        NextStep::Username(text) => cs.set_username_problem(text.into()),
+        NextStep::Error(text) => cs.set_error(text.into()),
+    }
+}
+
+/// A used invite or code is worthless: leave the plain address in the field.
+fn forget_secrets(app: &App) {
+    let cs = app.ui.global::<ConnectState>();
+    cs.set_code(SharedString::new());
+    cs.set_show_code(false);
+    if cs.get_kind() != ConnectKind::Server {
+        let address = form::resolve_address(&cs.get_address()).map(|link| link.address);
+        cs.set_address(address.unwrap_or_default().into());
+        cs.set_kind(ConnectKind::Server);
+    }
 }
 
 pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
@@ -301,7 +361,6 @@ pub fn bookmark_row(bm: &ServerBookmark) -> BookmarkRow {
         .into(),
         address: format_address(&bm.host, bm.port).into(),
         pinned: bm.pinned_fingerprint.is_some(),
-        has_password: bm.saved_password.is_some(),
     }
 }
 
@@ -316,25 +375,5 @@ mod tests {
         let mobile = display_fingerprint(&value, true);
         assert!(mobile.split_whitespace().all(|word| word.len() <= 8));
         assert_eq!(mobile.replace(' ', ""), value);
-    }
-
-    #[test]
-    fn addresses() {
-        assert_eq!(format_address("example.org", DEFAULT_PORT), "example.org");
-        assert_eq!(format_address("example.org", 9000), "example.org:9000");
-        assert_eq!(format_address("::1", 9000), "[::1]:9000");
-        assert_eq!(
-            resolve_address(" example.org ").unwrap(),
-            ("example.org".into(), DEFAULT_PORT, None)
-        );
-        assert_eq!(
-            resolve_address("example.org:9000").unwrap(),
-            ("example.org".into(), 9000, None)
-        );
-        assert_eq!(
-            resolve_address("fe80::1").unwrap(),
-            ("fe80::1".into(), DEFAULT_PORT, None)
-        );
-        assert!(resolve_address("").is_err());
     }
 }

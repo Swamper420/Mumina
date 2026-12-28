@@ -127,6 +127,7 @@ fn f(v: u32) -> f32 {
 pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsData {
     SettingsData {
         nickname: s.nickname.clone().into(),
+        device_label: s.device_label.clone().into(),
         advanced_mode: s.advanced_mode,
         input_device: device_index(&devices.inputs, s.input_device_id.as_deref()),
         output_device: device_index(&devices.outputs, s.output_device_id.as_deref()),
@@ -142,7 +143,6 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         desktop_notifications: s.desktop_notifications,
         sound_cues: s.sound_cues,
         classic_sounds: s.classic_sounds,
-        roaming_chickens: s.roaming_chickens,
         sample_rate: i32::from(s.preferred_sample_rate_hz == 44_100),
         audio_buffer_ms: f32::from(s.audio_buffer_ms),
         wasapi_exclusive: s.wasapi_exclusive_mode,
@@ -221,6 +221,7 @@ pub fn from_data(
 ) -> ClientSettings {
     let mut s = base.clone();
     s.nickname = d.nickname.trim().to_string();
+    s.device_label = d.device_label.trim().to_string();
     s.advanced_mode = d.advanced_mode;
     s.input_device_id = device_id(&devices.inputs, d.input_device);
     s.output_device_id = device_id(&devices.outputs, d.output_device);
@@ -240,7 +241,6 @@ pub fn from_data(
     s.desktop_notifications = d.desktop_notifications;
     s.sound_cues = d.sound_cues;
     s.classic_sounds = d.classic_sounds;
-    s.roaming_chickens = d.roaming_chickens;
     s.preferred_sample_rate_hz = if d.sample_rate == 1 { 44_100 } else { 48_000 };
     s.audio_buffer_ms = clamp_u16(d.audio_buffer_ms);
     s.wasapi_exclusive_mode = d.wasapi_exclusive;
@@ -346,6 +346,7 @@ pub fn apply_edits(
     }
     copy_changes!(
         nickname,
+        device_label,
         advanced_mode,
         input_device_id,
         output_device_id,
@@ -361,7 +362,6 @@ pub fn apply_edits(
         desktop_notifications,
         sound_cues,
         classic_sounds,
-        roaming_chickens,
         preferred_sample_rate_hz,
         audio_buffer_ms,
         wasapi_exclusive_mode,

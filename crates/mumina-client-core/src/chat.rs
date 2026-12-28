@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use mumina_crypto::format_pubkey_fingerprint;
-use mumina_protocol::{AttachmentMetaDto, ChannelId, ChatMessageDto, PublicKeyBytes};
+use mumina_protocol::{AccountId, AttachmentMetaDto, ChannelId, ChatMessageDto, PublicKeyBytes};
 use mumina_video::{
     DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, MediaItem, media_playback_status,
 };
@@ -124,10 +124,10 @@ pub struct SavedMediaInfo {
 }
 
 #[must_use]
-pub fn to_chat_message_view(dto: ChatMessageDto, own_pubkey: &PublicKeyBytes) -> ChatMessageView {
+pub fn to_chat_message_view(dto: ChatMessageDto, own_account: &AccountId) -> ChatMessageView {
     ChatMessageView {
         sender_pubkey: dto.sender_pubkey,
-        mentioned: dto.mentions.iter().any(|m| m.pubkey == *own_pubkey),
+        mentioned: dto.mentions.iter().any(|m| m.pubkey == *own_account),
         mentions: dto.mentions,
         reactions: dto.reactions,
         reply: dto.reply,
@@ -136,7 +136,7 @@ pub fn to_chat_message_view(dto: ChatMessageDto, own_pubkey: &PublicKeyBytes) ->
         channel_id: dto.channel_id,
         sender_pubkey_fingerprint: format_pubkey_fingerprint(&dto.sender_pubkey),
         sender_nickname: dto.sender_nickname,
-        is_own: dto.sender_pubkey == *own_pubkey,
+        is_own: dto.sender_pubkey == *own_account,
         created_at_unix_ms: dto.created_at_unix_ms,
         edited_at_unix_ms: dto.edited_at_unix_ms,
         deleted_at_unix_ms: dto.deleted_at_unix_ms,

@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use directories::UserDirs;
 use mumina_audio::{AudioDeviceInventory, AudioEngine, SoundCue, list_audio_devices};
-use mumina_crypto::{IdentityKeypair, format_pubkey_fingerprint};
-use mumina_protocol::{ChannelId, PeerInfo, PublicKeyBytes, SessionId};
+use mumina_crypto::format_pubkey_fingerprint;
+use mumina_protocol::{ChannelId, PeerInfo, SessionId};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 use tokio::task::JoinHandle;
+use tracing::warn;
 
 use crate::hotkeys::{HotkeyBackend, create_hotkey_backend};
 use crate::media_player::MediaPlayerHub;
@@ -22,14 +23,13 @@ use crate::{ClientEngine, ClientError, ConnectionState};
 
 mod bot_panel;
 mod chat_cues;
-pub mod coop;
 mod cues;
-mod draw_game;
+mod extension;
 mod files;
+mod invite;
 mod media_playback;
 mod mic;
 mod model_install;
-pub mod racing;
 mod screen_share;
 mod share_audio;
 mod sounds;
@@ -44,7 +44,13 @@ mod tests;
 mod types;
 pub use bot_panel::{BotPanelView, BotPanelsView, panel_request_timeout};
 use cues::CueRouter;
+use extension::SessionSignals;
+pub use extension::{Cues, SessionSignal, install_cue_synth};
 pub use files::{SharedFileView, SharedFilesView};
+pub use invite::{
+    ConnectCredential, InviteSecret, InviteUri, join_address, parse_invite_uri, split_address,
+};
+pub use mic::MicTake;
 use screen_share::ActiveLocalShare;
 pub use screen_share::{EncoderProbe, VideoCodecStatus};
 pub use share_audio::{ShareAudioOptions, ShareAudioRequest};
@@ -56,14 +62,15 @@ use crate::video::VideoSinkHub;
 
 pub use types::{
     ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent, ModelAutoInstallState,
-    ModelInstallSource, ParsedInviteUri, PeerView, VoiceTelemetry, parse_invite_uri,
+    ModelInstallSource, PeerView, VoiceTelemetry,
 };
 
+/// Where to go back to when the connection drops. This device is enrolled by then, so there is
+/// no invite or code to keep.
 #[derive(Debug, Clone)]
 struct ReconnectTarget {
     host: String,
     port: u16,
-    password: Option<String>,
     pinned_fingerprint: [u8; 32],
     last_channel_id: Option<ChannelId>,
 }
@@ -109,13 +116,13 @@ struct ControllerState {
     video_hub: Arc<VideoSinkHub>,
     party_player: Option<PartyPlayer>,
     known_watch_party_channels: BTreeSet<ChannelId>,
-    draw_game: crate::draw_game::LocalDrawGame,
-    known_draw_games: BTreeSet<u32>,
     /// The Files stream, opened when the library is first used.
     shared_files: Option<files::SharedFilesHandle>,
     /// The BotPanel stream, opened when bot panels are first read.
     bot_panels: Option<bot_panel::BotPanelsHandle>,
     cue_router: Arc<CueRouter>,
+    signals: Arc<SessionSignals>,
+    server_link: Arc<std::sync::Mutex<Option<InviteUri>>>,
     chat_cues: chat_cues::ChatCues,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -127,8 +134,43 @@ impl ControllerState {
         }
     }
 
-    fn own_pubkey(&self) -> PublicKeyBytes {
-        IdentityKeypair::from_secret_bytes(self.engine.identity_secret_bytes()).public_key_bytes()
+    /// Stop trying to come back to the server, which has turned this device away.
+    fn give_up_reconnecting(&mut self) {
+        self.reconnect_target = None;
+        *lock_link(&self.server_link) = None;
+    }
+
+    /// Change how loud a connected device plays here, and remember it for its next visit.
+    /// Returns the preference from before.
+    async fn edit_peer_preference(
+        &mut self,
+        session_id: SessionId,
+        edit: impl FnOnce(&mut PeerPreference),
+    ) -> PeerPreference {
+        let peer = match &self.session {
+            Some(session) => session.peer(session_id).await,
+            None => None,
+        };
+        let before = self
+            .peer_overrides
+            .get(&session_id)
+            .copied()
+            .unwrap_or_default();
+        let mut pref = before;
+        edit(&mut pref);
+        if pref.is_default() {
+            self.peer_overrides.remove(&session_id);
+        } else {
+            self.peer_overrides.insert(session_id, pref);
+        }
+        if let Some(peer) = peer {
+            let mut next = self.engine.settings().clone();
+            next.set_peer_preference(&peer.account_id, &peer.device_label, pref);
+            if let Err(err) = self.engine.update_settings(next) {
+                warn!(error = %err, "failed to persist peer audio preference");
+            }
+        }
+        before
     }
 
     /// Forget every watched stream and the watch-party player (disconnect / reconnect / session
@@ -198,14 +240,10 @@ impl ControllerState {
     fn hydrate_peer_preferences(&mut self, peers: &[PeerInfo]) {
         for peer in peers {
             self.peer_channels.insert(peer.session_id, peer.channel_id);
-            let fp = format_pubkey_fingerprint(&peer.pubkey);
             let pref = self
                 .engine
                 .settings()
-                .peer_preferences
-                .get(&fp)
-                .copied()
-                .unwrap_or_default();
+                .peer_preference(&peer.account_id, &peer.device_label);
             if pref.is_default() {
                 self.peer_overrides.remove(&peer.session_id);
             } else {
@@ -244,9 +282,9 @@ impl ControllerState {
                 ),
                 None => (None, None, None, Vec::new(), Vec::new(), Vec::new()),
             };
-        let (watch_parties, draw_games) = match &self.session {
-            Some(sess) => (sess.watch_parties().await, sess.draw_games().await),
-            None => (Vec::new(), Vec::new()),
+        let watch_parties = match &self.session {
+            Some(sess) => sess.watch_parties().await,
+            None => Vec::new(),
         };
 
         let speaking_set: HashSet<SessionId> = self.speaking_senders.iter().copied().collect();
@@ -259,7 +297,6 @@ impl ControllerState {
                     &speaking_set,
                     self.local_speaking,
                     &self.peer_overrides,
-                    &settings.peer_preferences,
                 )
             })
             .collect();
@@ -294,6 +331,12 @@ impl ControllerState {
             server_fingerprint: self.session.as_ref().map(|s| s.server_cert_fingerprint()),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             identity_fingerprint: self.engine.identity_fingerprint(),
+            account: self.session.as_ref().map(|s| s.account()),
+            capabilities: self
+                .session
+                .as_ref()
+                .map(|s| s.capabilities().clone())
+                .unwrap_or_default(),
             connection,
             session_id,
             server_name,
@@ -324,8 +367,6 @@ impl ControllerState {
             screen_share_error: self.screen_share_error.clone(),
             watch_parties,
             watch_party_player: self.party_player.as_ref().map(PartyPlayer::view),
-            draw_games,
-            draw_game_channel_id: self.draw_game.channel_id(),
             server_requires_update: self.server_requires_update,
         }
     }
@@ -335,7 +376,7 @@ fn peer_join_channel_cue(peer: &PeerInfo) -> SoundCue {
     if peer.is_bot {
         return SoundCue::BotJoinedChannel;
     }
-    match peer.nickname.trim().to_ascii_lowercase().as_str() {
+    match peer.display_name.trim().to_ascii_lowercase().as_str() {
         "kalle" => SoundCue::PeerJoinedKalle,
         "linuxinvuosi2026" => SoundCue::PeerJoinedLinuxinvuosi2026,
         "tappi" => SoundCue::PeerJoinedTappi,
@@ -350,24 +391,20 @@ fn to_peer_view(
     speaking_set: &HashSet<SessionId>,
     local_speaking: bool,
     overrides: &HashMap<SessionId, PeerPreference>,
-    persisted: &std::collections::BTreeMap<String, PeerPreference>,
 ) -> PeerView {
-    let pubkey_fingerprint = format_pubkey_fingerprint(&peer.pubkey);
-    let ov = overrides
-        .get(&peer.session_id)
-        .or_else(|| persisted.get(&pubkey_fingerprint))
-        .copied()
-        .unwrap_or_default();
+    let ov = overrides.get(&peer.session_id).copied().unwrap_or_default();
     let speaking = if Some(peer.session_id) == local_session_id {
         local_speaking
     } else {
         speaking_set.contains(&peer.session_id)
     };
     PeerView {
-        pubkey: peer.pubkey,
+        pubkey: peer.account_id,
         session_id: peer.session_id,
-        pubkey_fingerprint,
-        nickname: peer.nickname,
+        pubkey_fingerprint: format_pubkey_fingerprint(&peer.account_id),
+        username: peer.username,
+        nickname: peer.display_name,
+        device_label: peer.device_label,
         channel_id: peer.channel_id,
         self_muted: peer.self_muted,
         self_deafened: peer.self_deafened,
@@ -399,6 +436,16 @@ pub struct ClientController {
     download_limit_bps: Arc<AtomicU64>,
     /// Lock-free sound cue router shared with `ControllerState` for instant UI feedback.
     cue_router: Arc<CueRouter>,
+    signals: Arc<SessionSignals>,
+    /// Address and certificate of the current server, for [`Self::share_uri`].
+    server_link: Arc<std::sync::Mutex<Option<InviteUri>>>,
+}
+
+fn lock_link(
+    link: &std::sync::Mutex<Option<InviteUri>>,
+) -> std::sync::MutexGuard<'_, Option<InviteUri>> {
+    link.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl ClientController {
@@ -426,7 +473,6 @@ impl ClientController {
         );
         let devices = list_audio_devices();
         let models = engine.model_manager().list_models();
-        // Roomy: Draw & Guess strokes stream through here (a lagging UI resyncs its canvas).
         let (events_tx, _) = broadcast::channel(1024);
         let video_hub = VideoSinkHub::new();
         video_hub.set_prefer_hardware_decode(settings.video_hardware_decode);
@@ -443,6 +489,8 @@ impl ClientController {
             cue_router.set_pack(pack.clips);
         }
 
+        let signals = Arc::new(SessionSignals::default());
+        let server_link = Arc::new(std::sync::Mutex::new(None));
         let state = ControllerState {
             engine,
             downloads_dir,
@@ -482,11 +530,11 @@ impl ClientController {
             video_hub: Arc::clone(&video_hub),
             party_player: None,
             known_watch_party_channels: BTreeSet::new(),
-            draw_game: crate::draw_game::LocalDrawGame::default(),
-            known_draw_games: BTreeSet::new(),
             shared_files: None,
             bot_panels: None,
             cue_router: Arc::clone(&cue_router),
+            signals: Arc::clone(&signals),
+            server_link: Arc::clone(&server_link),
             chat_cues: chat_cues::ChatCues::default(),
             tasks: Vec::new(),
         };
@@ -508,6 +556,8 @@ impl ClientController {
             upload_limit_bps,
             download_limit_bps,
             cue_router,
+            signals,
+            server_link,
         }
     }
 

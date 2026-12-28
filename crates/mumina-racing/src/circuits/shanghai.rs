@@ -7,7 +7,7 @@ use super::{
     kit::{Kit, curve},
     survey,
 };
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 use std::f32::consts::TAU;
 
 /// Car parks: rows of bays between tarmac lanes.

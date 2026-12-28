@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 
 use mumina_net::{TofuPolicy, quinn, write_video_frame};
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ChatMessageDto, DrawGameEvent, PeerInfo, ScreenShareInfo, SessionId,
-    VIDEO_FRAME_HEADER_LEN, VideoFrame, WatchPartyState,
+    AccountEvent, AccountId, AuthCredential, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo,
+    PublicKeyBytes, Role, ScreenShareInfo, SessionId, VIDEO_FRAME_HEADER_LEN, VideoFrame,
+    WatchPartyState,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::ClientError;
@@ -20,10 +22,34 @@ use crate::ClientError;
 pub struct ConnectParams {
     pub server_addr: SocketAddr,
     pub server_name: String,
-    pub password: Option<String>,
+    /// How this device proves which account it belongs to.
+    pub credential: AuthCredential,
     pub tofu_policy: Arc<dyn TofuPolicy>,
-    /// Announce this connection as an automated bot (shown with a BOT badge to everyone).
-    pub is_bot: bool,
+}
+
+/// The account this connection is signed in to, and the key of this device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSnapshot {
+    pub account_id: AccountId,
+    pub username: String,
+    pub display_name: String,
+    pub role: Role,
+    pub device_pubkey: PublicKeyBytes,
+}
+
+impl AccountSnapshot {
+    /// Follow a change the server announced for our own session.
+    pub(super) fn follow(&mut self, own: &PeerInfo) {
+        self.username.clone_from(&own.username);
+        self.display_name.clone_from(&own.display_name);
+        self.role = if own.is_bot {
+            Role::Bot
+        } else if own.is_admin {
+            Role::Admin
+        } else {
+            Role::Member
+        };
+    }
 }
 
 /// Asynchronous control-plane, chat, and connection lifecycle events emitted by `ClientSession`.
@@ -86,12 +112,9 @@ pub enum SessionEvent {
     WatchPartyEnded {
         channel_id: ChannelId,
     },
-    /// A Draw & Guess event (listings are already applied to `ClientSession::draw_games`).
-    /// `at` is when it arrived: its remaining times count from there.
-    DrawGame {
-        event: DrawGameEvent,
-        at: std::time::Instant,
-    },
+    /// Answer to an [`ClientSession::account_request`](super::ClientSession::account_request),
+    /// or a list that changed.
+    Account(AccountEvent),
     Disconnected {
         reason: String,
     },

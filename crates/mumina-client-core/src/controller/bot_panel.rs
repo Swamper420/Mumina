@@ -93,7 +93,7 @@ impl ClientController {
                     bot_session_id: live.bot_session_id,
                     bot_nickname: peer.map_or_else(
                         || format!("Bot #{}", live.bot_session_id),
-                        |p| p.nickname.clone(),
+                        |p| p.display_name.clone(),
                     ),
                     channel_id: peer.and_then(|p| p.channel_id),
                     age: live.age(),

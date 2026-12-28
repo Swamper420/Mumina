@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mumina_client_core::{ChatMessageDeletedEvent, ChatMessageView, ClientSnapshot};
-use mumina_protocol::{ChannelReadState, PublicKeyBytes};
+use mumina_protocol::{AccountId, ChannelReadState};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
 use crate::app::App;
@@ -20,7 +20,9 @@ mod social;
 pub use social::{avatar_changed, pin_changed};
 mod rows;
 mod search;
-pub use rows::{attachment_kind, format_bytes, format_time, invite_body, render, strip_invite};
+#[cfg(feature = "games")]
+pub use rows::invite_body;
+pub use rows::{attachment_kind, format_bytes, format_time, render, strip_invite};
 pub use search::jump_to_message;
 use search::search_changed;
 
@@ -63,6 +65,8 @@ pub struct ChatState {
     emoji: emoji::Catalog,
     /// Identities behind the `@name` suggestions shown, in order.
     mention_choices: Vec<mumina_protocol::Mention>,
+    /// Handles of everyone seen online, for mentions and tooltips of their messages.
+    usernames: HashMap<AccountId, String>,
     reply_to: Option<i64>,
     pub selected: Option<u16>,
     logs: HashMap<u16, ChannelLog>,
@@ -70,7 +74,7 @@ pub struct ChatState {
     unread_mentions: HashMap<u16, u32>,
     last_read_id: HashMap<u16, i64>,
     pub unread_divider_after: Option<i64>,
-    typing: HashMap<u16, Vec<(PublicKeyBytes, String, Instant)>>,
+    typing: HashMap<u16, Vec<(AccountId, String, Instant)>>,
     typing_expiry_timer: Option<Timer>,
     local_typing: Option<(u16, Instant)>,
     local_typing_timer: Option<Timer>,
@@ -86,11 +90,15 @@ pub struct ChatState {
     hits: Vec<i64>,
     hit_index: usize,
     bots: HashSet<String>,
-    /// Channels with a listed Draw & Guess game.
-    games: HashSet<u16>,
+    /// Open Draw & Guess rooms. Always empty without the `games` feature.
+    games: HashSet<u32>,
 }
 
 impl ChatState {
+    pub fn has_game(&self, room_id: u32) -> bool {
+        self.games.contains(&room_id)
+    }
+
     pub fn unread_for(&self, channel: u16) -> u32 {
         self.unread.get(&channel).copied().unwrap_or(0)
     }
@@ -131,6 +139,7 @@ impl ChatState {
         self.emoji = Default::default();
         self.delivery.tags.clear();
         self.mention_choices.clear();
+        self.usernames.clear();
         self.avatars.clear();
         self.reply_to = None;
         self.selected = None;
@@ -231,7 +240,6 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot, was_connected: bool) {
         .filter(|p| p.is_bot)
         .map(|p| p.pubkey_fingerprint.clone())
         .collect();
-    let games: HashSet<u16> = snap.draw_games.iter().map(|g| g.channel_id).collect();
     let (selection_valid, rerender) = {
         let mut st = app.st.borrow_mut();
         let chat = &mut st.chat;
@@ -239,9 +247,14 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot, was_connected: bool) {
             .selected
             .is_some_and(|id| snap.channels.iter().any(|c| c.id == id));
         let changed = chat.emoji.update_owner(snap);
-        let rerender = changed || chat.bots != bots || chat.games != games;
+        let mut rerender = changed || chat.bots != bots;
+        for p in &snap.peers {
+            if chat.usernames.get(&p.pubkey) != Some(&p.username) {
+                chat.usernames.insert(p.pubkey, p.username.clone());
+                rerender = true;
+            }
+        }
         chat.bots = bots;
-        chat.games = games;
         (valid, rerender)
     };
     if rerender || !was_connected {
@@ -273,20 +286,14 @@ fn update_header(app: &App, snap: &ClientSnapshot) {
             .unwrap_or_default()
             .into(),
     );
-    let game_here = selected.is_some_and(|id| snap.draw_games.iter().any(|g| g.channel_id == id));
-    let in_game = selected.is_some() && snap.draw_game_channel_id == selected;
-    store.set_game_here(game_here);
-    store.set_in_game(in_game);
-    store.set_game_label(
-        if in_game {
-            "Open game"
-        } else if game_here {
-            "Join game"
-        } else {
-            "Draw & Guess"
-        }
-        .into(),
-    );
+}
+
+/// The open Draw & Guess rooms changed: their invite cards follow.
+#[cfg(feature = "games")]
+pub fn set_games(app: &Rc<App>, games: HashSet<u32>) {
+    app.st.borrow_mut().chat.games = games;
+    render(app);
+    crate::view::rebuild_tree(app);
 }
 
 pub fn select_channel(app: &Rc<App>, id: u16) {
@@ -342,6 +349,8 @@ pub fn select_channel(app: &Rc<App>, id: u16) {
     crate::view::rebuild_tree(app);
     if let Some(snap) = app.snapshot() {
         update_header(app, &snap);
+        #[cfg(feature = "games")]
+        crate::draw::on_snapshot(app, &snap);
     }
     if let Some(latest_id) = mark_id {
         send_mark_read(app, id, latest_id);
@@ -737,12 +746,17 @@ fn stop_local_typing(app: &Rc<App>) {
 pub(super) fn on_typing(
     app: &Rc<App>,
     channel_id: u16,
-    pubkey: PublicKeyBytes,
+    pubkey: AccountId,
     nickname: String,
     typing: bool,
 ) {
     {
         let mut st = app.st.borrow_mut();
+        // Our own typing on another device is not news.
+        let own = st.snap.as_ref().and_then(|s| s.account.as_ref());
+        if own.is_some_and(|a| a.account_id == pubkey) {
+            return;
+        }
         let list = st.chat.typing.entry(channel_id).or_default();
         list.retain(|(pk, _, _)| *pk != pubkey);
         if typing {

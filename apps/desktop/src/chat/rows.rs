@@ -129,8 +129,10 @@ fn apply_rows(app: &App, rows: Vec<ChatRow>) {
 fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
     let deleted = m.deleted_at_unix_ms.is_some();
     let (body, game_channel) = match strip_invite(&m.body) {
-        Some(text) if chat.games.contains(&m.channel_id) => (text, i32::from(m.channel_id)),
-        Some(text) => (format!("{text} (game ended)"), -1),
+        Some((text, room_id)) if chat.has_game(room_id) => {
+            (text, i32::try_from(room_id).unwrap_or(-1))
+        }
+        Some((text, _)) => (format!("{text} {NO_GAME}"), -1),
         None => (m.body.clone(), -1),
     };
     let mentioned = !m.is_own && m.mentioned;
@@ -150,6 +152,12 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
             .cloned()
             .unwrap_or_default(),
         nickname: m.sender_nickname.clone().into(),
+        username: chat
+            .usernames
+            .get(&m.sender_pubkey)
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         mentioned,
         pinned: m.pinned,
         reply: m
@@ -279,13 +287,21 @@ pub fn format_time(unix_ms: i64) -> String {
     }
 }
 
-/// Chat body of a Draw & Guess invite for `game_id`.
-pub fn invite_body(game_id: u32) -> String {
-    format!("\u{1F3A8} Join my Draw & Guess game! [draw-game:{game_id:x}]")
+/// Follows an invite that can't be joined.
+const NO_GAME: &str = if cfg!(feature = "games") {
+    "(room closed)"
+} else {
+    "(this version of Mumina has no games)"
+};
+
+/// Chat body of an invite to a Draw & Guess room.
+#[cfg(any(feature = "games", test))]
+pub fn invite_body(room_id: u32) -> String {
+    format!("\u{1F3A8} Join my Draw & Guess game! [draw-game:{room_id:x}]")
 }
 
-/// If `body` ends in a `[draw-game:<hex>]` invite tag, the text before it.
-pub fn strip_invite(body: &str) -> Option<String> {
+/// If `body` ends in a `[draw-game:<hex>]` invite tag, the text before it and the room.
+pub fn strip_invite(body: &str) -> Option<(String, u32)> {
     let trimmed = body.trim_end();
     let inner = trimmed.strip_suffix(']')?;
     let start = inner.rfind("[draw-game:")?;
@@ -294,7 +310,8 @@ pub fn strip_invite(body: &str) -> Option<String> {
         && id
             .chars()
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
-    valid.then(|| inner[..start].trim_end().to_string())
+    let room_id = valid.then(|| u32::from_str_radix(id, 16).ok()).flatten()?;
+    Some((inner[..start].trim_end().to_string(), room_id))
 }
 
 #[cfg(test)]
@@ -305,8 +322,8 @@ mod tests {
     fn invite_round_trip() {
         let body = invite_body(0xbeef);
         assert_eq!(
-            strip_invite(&body).as_deref(),
-            Some("\u{1F3A8} Join my Draw & Guess game!")
+            strip_invite(&body),
+            Some(("\u{1F3A8} Join my Draw & Guess game!".to_string(), 0xbeef))
         );
         assert!(strip_invite("hello [draw-game:XYZ]").is_none());
         assert!(strip_invite("hello [draw-game:123456789]").is_none());

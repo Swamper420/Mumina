@@ -8,7 +8,7 @@ use super::{
     survey,
 };
 use crate::track::surface;
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// Crop or soil, the direction of the furrows in degrees, and the outline.
 type Field = (Surface, f32, &'static [(f32, f32)]);

@@ -1,0 +1,88 @@
+import { Theme } from "../ui/theme.slint";
+import { Label, Gloss } from "../ui/widgets.slint";
+
+export component Gauge inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    /// Replaces the percentage.
+    in property <string> readout;
+    /// Red below this.
+    in property <float> low: 25;
+    height: 20px;
+    background: Theme.input;
+    border-radius: Theme.radius-xs;
+    Rectangle {
+        x: 0;
+        width: clamp(root.value / 100, 0, 1) * parent.width;
+        background: (root.value < root.low ? Theme.led-danger : Theme.border-accent).with-alpha(0.6);
+        Gloss { }
+    }
+    // Sized by the gauge, not the text, so a new value is only drawn.
+    Label {
+        x: 6px;
+        width: root.width - 12px;
+        height: root.height;
+        text: root.readout != "" ? root.readout : root.label + "  " + round(root.value) + "%";
+        font-weight: 700;
+    }
+}
+
+/// Where the grip sits between the axles at speed. The middle is neutral.
+export component BalanceBar inherits Rectangle {
+    in property <float> front;
+    in property <string> verdict;
+    height: 18px;
+    background: Theme.input;
+    border-radius: Theme.radius-xs;
+    Label {
+        x: 6px; width: root.width * 0.55; height: root.height;
+        text: "Balance  " + root.verdict; font-weight: 700;
+    }
+    Rectangle {
+        x: root.width * 0.58; width: root.width * 0.38; height: 4px;
+        background: Theme.track-subtle;
+        border-radius: 2px;
+        Rectangle { x: (parent.width - self.width) / 2; width: 1px; height: 10px; background: Theme.text-secondary; }
+        Rectangle {
+            x: clamp((root.front - 0.16) / 0.6, 0, 1) * (parent.width - self.width);
+            width: 8px; height: 8px; border-radius: 4px;
+            background: abs(root.front - 0.46) <= 0.04 ? Theme.text-success : Theme.text-warn;
+        }
+    }
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <bool> lit;
+    in property <length> cap-width: 26px;
+    width: root.cap-width; height: 22px;
+    background: root.lit ? Theme.btn-primary : Theme.btn;
+    border-radius: Theme.radius-md; border-width: 1px;
+    border-color: root.lit ? Theme.border-accent : Theme.border-control;
+    Gloss {}
+    Label { text: root.label; font-weight: 700; horizontal-alignment: center; }
+}
+
+export component DrivingKeys inherits VerticalLayout {
+    in property <int> held;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "W"; lit: Math.mod(root.held, 2) == 1; }
+        Label { text: "Gas"; width: 52px; }
+        KeyCap { label: "S"; lit: Math.mod(floor(root.held / 2), 2) == 1; }
+        Label { text: "Brake / reverse"; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "A"; lit: Math.mod(floor(root.held / 4), 2) == 1; }
+        KeyCap { label: "D"; lit: Math.mod(floor(root.held / 8), 2) == 1; }
+        Label { text: "Steer"; width: 38px; }
+        Label { text: "or arrow keys"; color: Theme.text-secondary; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        KeyCap { label: "SPACE"; cap-width: 57px; lit: Math.mod(floor(root.held / 16), 2) == 1; }
+        Label { text: "Handbrake / Drift"; color: Theme.text-accent; horizontal-stretch: 1; }
+    }
+}

@@ -4,24 +4,23 @@
 mod art;
 mod camera;
 mod course;
-mod dents;
 mod editor;
 mod frame;
 mod garage;
 mod hud;
 mod keys;
 mod pit;
-mod relief;
-mod render;
 #[cfg(test)]
 mod shots;
 mod smoke;
 mod trails;
-mod wings;
 
-use crate::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow, UiSound, app::App};
-use mumina_client_core::racing::{CIRCUITS, Draft, Driver, RaceSound, Spectator, View};
-use mumina_protocol::{SessionId, racing::*};
+use crate::{app::App, arcade};
+use mumina_games_client::racing::{CIRCUITS, Draft, Driver, RaceSound, Spectator, View};
+use mumina_games_ui::{RaceCar, RaceLobbyRoom, RacePose, RaceRow, RaceState, RaceWindow};
+use mumina_protocol::SessionId;
+use mumina_racing::render::{self, dents};
+use mumina_racing::wire::*;
 use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -149,25 +148,19 @@ fn time(ticks: u32) -> String {
     )
 }
 
-pub fn install(app: &Rc<App>) {
-    let weak = Rc::downgrade(app);
-    app.store().on_open_racing(move || {
-        let Some(app) = weak.upgrade() else {
-            return;
-        };
-        if let Some(game) = app.racing.borrow().as_ref() {
-            game.window.window().set_minimized(false);
-            crate::window::focus_native(game.window.window());
-            return;
+/// Open the race window, or bring it to the front.
+pub fn show_window(app: &Rc<App>) {
+    if let Some(game) = app.arcade.racing.borrow().as_ref() {
+        arcade::present(&game.window);
+        return;
+    }
+    match open(app) {
+        Ok(game) => {
+            app.store().set_game_open(true);
+            *app.arcade.racing.borrow_mut() = Some(game);
         }
-        match open(&app) {
-            Ok(game) => {
-                app.store().set_game_open(true);
-                *app.racing.borrow_mut() = Some(game);
-            }
-            Err(e) => app.error(e.to_string()),
-        }
-    });
+        Err(e) => app.error(e.to_string()),
+    }
 }
 
 /// Wire a `RaceState` callback to a method of the game without keeping it alive.
@@ -208,7 +201,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         row_ids: RefCell::default(),
         lobbies: Rc::new(VecModel::default()),
         owner: Rc::downgrade(app),
-        sound: RefCell::new(app.ctrl.race_sound()),
+        sound: RefCell::new(app.games().race_sound()),
         sprites: RefCell::default(),
         cars: Rc::new(VecModel::default()),
         poses: Rc::new(VecModel::default()),
@@ -217,7 +210,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         smoke: RefCell::default(),
         camera: Cell::default(),
     });
-    crate::sound::wire(app, &win.global::<UiSound>());
+    arcade::dress(app, &win);
     let s = game.state();
     garage::palettes(&s);
     s.set_rooms(ModelRc::from(game.lobbies.clone()));
@@ -263,7 +256,7 @@ fn open(app: &Rc<App>) -> Result<Rc<Game>, slint::PlatformError> {
         move || {
             if let Some(app) = owner.upgrade() {
                 app.store().set_game_open(false);
-                app.racing.borrow_mut().take();
+                app.arcade.racing.borrow_mut().take();
             }
         },
         |_| {},
@@ -314,10 +307,10 @@ fn refresh_lobbies(app: &Rc<App>, game: &Rc<Game>) {
         game.lobbies.clear();
         return;
     }
-    let ctrl = app.ctrl();
+    let games = app.games();
     let target = Rc::downgrade(game);
     app.spawn(
-        async move { ctrl.list_race_lobbies().await },
+        async move { games.list_race_lobbies().await },
         move |_, result| {
             let Some(g) = target.upgrade() else {
                 return;
@@ -418,10 +411,10 @@ fn wire(app: &Rc<App>, game: &Rc<Game>) {
             return;
         }
         let paint = g.paint();
-        let ctrl = app.ctrl();
+        let games = app.games();
         let name = room_name.to_string();
         connect_driver(&app, &g, async move {
-            ctrl.create_race_lobby(name, paint).await
+            games.create_race_lobby(name, paint).await
         });
     });
     let owner = Rc::downgrade(app);
@@ -436,9 +429,9 @@ fn wire(app: &Rc<App>, game: &Rc<Game>) {
             return;
         }
         let paint = g.paint();
-        let ctrl = app.ctrl();
+        let games = app.games();
         connect_driver(&app, &g, async move {
-            ctrl.join_race_lobby(lobby_id as u32, paint).await
+            games.join_race_lobby(lobby_id as u32, paint).await
         });
     });
     let weak = Rc::downgrade(game);
@@ -458,8 +451,8 @@ fn wire(app: &Rc<App>, game: &Rc<Game>) {
             return;
         }
         let paint = g.paint();
-        let ctrl = app.ctrl();
-        connect_driver(&app, &g, async move { ctrl.join_race(paint).await });
+        let games = app.games();
+        connect_driver(&app, &g, async move { games.join_race(paint).await });
     });
 }
 

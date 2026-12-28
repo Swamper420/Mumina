@@ -6,7 +6,7 @@ use super::{
     kit::{Kit, curve},
     survey,
 };
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 pub fn kemora() -> Track {
     let mut k = Kit::new("Kemora", 2, &survey::kemora::DATA, Grass);

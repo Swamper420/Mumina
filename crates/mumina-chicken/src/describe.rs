@@ -3,7 +3,7 @@
 use crate::hats::hat_name;
 use crate::moves::move_info;
 use crate::types::ELEMENTS;
-use mumina_protocol::coop::{BattleEvent, Stat, Status};
+use crate::wire::{BattleEvent, Stat, Status};
 
 /// Display name of a stat, as used in battle messages.
 #[must_use]

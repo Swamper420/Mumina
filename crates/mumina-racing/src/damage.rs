@@ -4,7 +4,7 @@ use super::{
     Motion,
     body::{HALF_BEAM, HALF_LENGTH, Vec2, cross, dot},
 };
-use mumina_protocol::racing::{Car, Damage, HZ};
+use crate::wire::{Car, Damage, HZ};
 
 /// A blow that changes the car's speed by less than this, in m/s, only rubs paint.
 const NUDGE: f32 = 3.;

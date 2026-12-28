@@ -5,7 +5,7 @@
 //! out of the balance between the two ends rather than from rules of their own.
 use super::driving::{DT, GRAVITY, Ground, Spec};
 use super::{Motion, aero::Aero};
-use mumina_protocol::racing::Car;
+use crate::wire::Car;
 
 /// Solve the chassis this many times per tick. Stiff tires at low speed need it.
 const STEPS: usize = 4;

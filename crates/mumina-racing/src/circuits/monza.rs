@@ -2,7 +2,7 @@
 //! chicanes, the two Lesmos and the long Parabolica in between. The abandoned banked oval
 //! of the 1950s still runs through the trees and crosses over the lap before Ascari.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// A quarter turn or more of an ellipse, from one angle to another in degrees.
 fn arc(at: (f32, f32), size: (f32, f32), from: i32, to: i32) -> Vec<(f32, f32)> {

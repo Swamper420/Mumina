@@ -2,26 +2,24 @@
 // work happens in `mumina-client-core`, driven from `src/` in Rust.
 
 import { Theme } from "theme.slint";
-export { RaceWindow, RaceState, RaceCar, RacePose, RaceRow, RaceLobbyRoom, CourseTile, TrailTile, RacePuff, RaceMarker } from "racing.slint";
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
-import { Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
+import { Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
+import { ConnectKind, ConnectState } from "connect_state.slint";
+import { ConnectDialog } from "connect_dialog.slint";
+import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
 import { SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase } from "sounds_state.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
 import { WelcomeCard } from "chat_welcome.slint";
-import { ConnectDialog, ChannelDialog, ContextMenuLayer, EditHistoryDialog } from "dialogs.slint";
+import { ChannelDialog, ContextMenuLayer, EditHistoryDialog } from "dialogs.slint";
 import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
 import { StatsPanel } from "stats.slint";
-import { DrawWindow, DrawView, DrawState, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow } from "draw.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
-import { CoopView, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward } from "coop.slint";
-import { CoopBeat, RoamChickenRow } from "coop_state.slint";
-
-export { Theme, Store, ConnectState, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, DrawState, DrawWindow, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, DrawPlayerRow, DrawChatRow, DrawScoreRow, DrawWordRow, DrawGameRow, DrawHintWord, DrawChoiceRow, CoopState, CoopStat, CoopMove, CoopHat, CoopPlayerRow, CoopChallengeRow, CoopFighter, CoopBattleMove, CoopFoeCard, CoopTrainerRow, CoopReward, CoopBeat, RoamChickenRow, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
+export { Theme, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -60,7 +58,7 @@ export component AppWindow inherits Window {
         if Theme.touch && Store.editing-index < 0 { keys.focus(); } else { chat.focus-composer(); }
     }
 
-    // A page (music, files, game) over the window: Esc closes its top-most dialog, else goes
+    // A page (music, files) over the window: Esc closes its top-most dialog, else goes
     // back. Context menus and window dialogs close first.
     function page-escape() -> bool {
         if Store.page == 0 || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open {
@@ -71,12 +69,6 @@ export component AppWindow inherits Window {
         }
         if Store.page == 2 && !FilesState.escape() {
             FilesState.back();
-        }
-        if Store.page == 3 && !DrawState.escape() {
-            DrawState.back();
-        }
-        if Store.page == 4 && !CoopState.escape() {
-            CoopState.back();
         }
         true
     }
@@ -101,6 +93,10 @@ export component AppWindow inherits Window {
         }
         if SettingsState.open && SoundsState.dialog != SoundDialog.none {
             SoundsState.close();
+            return true;
+        }
+        if SettingsState.open && AccountState.confirm-open {
+            AccountState.cancel-confirm();
             return true;
         }
         if SettingsState.open && !SettingsState.capturing-hotkey {
@@ -170,7 +166,7 @@ export component AppWindow inherits Window {
     // Ctrl+F search, Escape closes the top-most overlay.
     keys := FocusScope {
         capture-key-pressed(e) => {
-            // A page (music, files, game) over the window: Esc closes its top-most dialog, else
+            // A page (music, files) over the window: Esc closes its top-most dialog, else
             // goes back. Context menus still close first.
             if e.text == Key.Back {
                 root.handle-back();
@@ -344,8 +340,8 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Music, Files, Draw & Guess or Chickens as a page: covers everything below the title bar on desktop,
-        // or the full safe area on phones (each page draws its own PageHeader with Back).
+        // Music or Files as a page: covers everything below the title bar on desktop, or the full
+        // safe area on phones (each page draws its own PageHeader with Back).
         if Store.page != 0: Rectangle {
             x: root.edge + root.inset-left;
             y: Theme.touch ? root.edge + root.inset-top : titlebar.absolute-position.y + titlebar.height - root.absolute-position.y;
@@ -369,12 +365,6 @@ export component AppWindow inherits Window {
                 embedded: true;
             }
             if Store.page == 2: FilesView {
-                embedded: true;
-            }
-            if Store.page == 3: DrawView {
-                embedded: true;
-            }
-            if Store.page == 4: CoopView {
                 embedded: true;
             }
         }

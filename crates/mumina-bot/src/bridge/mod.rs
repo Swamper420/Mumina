@@ -10,11 +10,11 @@
 
 mod protocol;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use mumina_protocol::{ChatMessageDto, PublicKeyBytes, SessionId};
+use mumina_protocol::{AccountId, ChannelId, ChatMessageDto, PeerInfo, SessionId};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
@@ -45,6 +45,28 @@ pub enum BridgeExit {
     Disconnected(String),
 }
 
+/// The connected sessions as the parent has been told about them: whose each is, and the voice
+/// channel it is in.
+#[derive(Default)]
+struct Roster(BTreeMap<SessionId, (AccountId, Option<ChannelId>)>);
+
+impl Roster {
+    fn update(&mut self, peer: &PeerInfo) {
+        let entry = (peer.account_id, peer.channel_id);
+        self.0.insert(peer.session_id, entry);
+    }
+
+    /// A session of `account`: one in `channel_id` if there is any, else one in voice, else
+    /// whichever connected first.
+    fn session_of(&self, account: &AccountId, channel_id: ChannelId) -> Option<SessionId> {
+        self.0
+            .iter()
+            .filter(|(_, (owner, _))| owner == account)
+            .min_by_key(|(_, (_, channel))| (*channel != Some(channel_id), channel.is_none()))
+            .map(|(session_id, _)| *session_id)
+    }
+}
+
 /// Write one event as a JSON line and flush it.
 pub async fn write_event<W: AsyncWrite + Unpin>(
     out: &mut W,
@@ -61,6 +83,7 @@ pub async fn ready_event(bot: &Bot) -> BridgeEvent {
     BridgeEvent::Ready {
         protocol: BRIDGE_PROTOCOL_VERSION,
         session_id: bot.session_id(),
+        account_id: hex::encode(bot.account_id()),
         nickname: bot.nickname().to_string(),
         server_name: bot.server_name().to_string(),
         identity_fingerprint: bot.identity_fingerprint().to_string(),
@@ -80,12 +103,10 @@ where
     let (events, events_rx) = mpsc::channel::<BridgeEvent>(EVENT_QUEUE);
     let writer = tokio::spawn(write_events(output, events_rx));
 
-    let mut senders: HashMap<PublicKeyBytes, SessionId> = bot
-        .peers()
-        .await
-        .into_iter()
-        .map(|p| (p.pubkey, p.session_id))
-        .collect();
+    let mut roster = Roster::default();
+    for peer in bot.peers().await {
+        roster.update(&peer);
+    }
     let exit = if events.send(ready_event(&bot).await).await.is_err() {
         BridgeExit::OutputClosed
     } else {
@@ -95,7 +116,7 @@ where
             commands_rx,
             events.clone(),
         ));
-        let exit = serve(&bot, input, &events, &commands, &mut senders).await;
+        let exit = serve(&bot, input, &events, &commands, &mut roster).await;
         drop(commands);
         worker.abort();
         // Wait for the abort so the worker's `Arc<Bot>` is gone before the caller disconnects.
@@ -114,7 +135,7 @@ async fn serve<R: AsyncBufRead + Unpin>(
     input: R,
     events: &mpsc::Sender<BridgeEvent>,
     commands: &mpsc::Sender<BridgeCommand>,
-    senders: &mut HashMap<PublicKeyBytes, SessionId>,
+    roster: &mut Roster,
 ) -> Result<BridgeExit, BotError> {
     let mut lines = input.lines();
     loop {
@@ -139,7 +160,7 @@ async fn serve<R: AsyncBufRead + Unpin>(
                     }
                     continue;
                 }
-                if let Some(out) = map_event(bot, event, senders).await
+                if let Some(out) = map_event(bot, event, roster).await
                     && events.send(out).await.is_err()
                 {
                     return Ok(BridgeExit::OutputClosed);
@@ -283,23 +304,19 @@ async fn execute(bot: &Bot, cmd: BridgeCommand, events: &mpsc::Sender<BridgeEven
 
 /// Translate an SDK event; `None` for events the bridge protocol does not carry
 /// (edits, deletions, watch parties, music tracks).
-async fn map_event(
-    bot: &Bot,
-    event: BotEvent,
-    senders: &mut HashMap<PublicKeyBytes, SessionId>,
-) -> Option<BridgeEvent> {
+async fn map_event(bot: &Bot, event: BotEvent, roster: &mut Roster) -> Option<BridgeEvent> {
     Some(match event {
-        BotEvent::Chat(msg) => chat_event(bot, msg, senders),
+        BotEvent::Chat(msg) => chat_event(bot, msg, roster),
         BotEvent::PeerJoined(peer) => {
-            senders.insert(peer.pubkey, peer.session_id);
+            roster.update(&peer);
             BridgeEvent::PeerJoined { peer: peer.into() }
         }
         BotEvent::PeerUpdated(peer) => {
-            senders.insert(peer.pubkey, peer.session_id);
+            roster.update(&peer);
             BridgeEvent::PeerUpdated { peer: peer.into() }
         }
         BotEvent::PeerLeft { session_id } => {
-            senders.retain(|_, s| *s != session_id);
+            roster.0.remove(&session_id);
             BridgeEvent::PeerLeft { session_id }
         }
         BotEvent::ChannelsChanged => BridgeEvent::Channels {
@@ -319,18 +336,39 @@ async fn map_event(
     })
 }
 
-fn chat_event(
-    bot: &Bot,
-    msg: ChatMessageDto,
-    senders: &HashMap<PublicKeyBytes, SessionId>,
-) -> BridgeEvent {
+fn chat_event(bot: &Bot, msg: ChatMessageDto, roster: &Roster) -> BridgeEvent {
     BridgeEvent::Chat {
         message_id: msg.id,
         channel_id: msg.channel_id,
-        sender_session: senders.get(&msg.sender_pubkey).copied(),
+        sender_account: hex::encode(msg.sender_pubkey),
+        sender_session: roster.session_of(&msg.sender_pubkey, msg.channel_id),
         sender_nickname: msg.sender_nickname,
-        is_own: msg.sender_pubkey == bot.public_key(),
+        is_own: msg.sender_pubkey == bot.account_id(),
         body: msg.body,
         attachment: msg.attachments.into_iter().next().map(Into::into),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sender_with_several_devices_is_found_in_the_channel() {
+        const ANN: AccountId = [1; 32];
+        const BO: AccountId = [2; 32];
+        let mut roster = Roster(BTreeMap::from([
+            (4, (ANN, None)),
+            (5, (ANN, Some(2))),
+            (6, (ANN, Some(1))),
+            (7, (BO, None)),
+        ]));
+        assert_eq!(roster.session_of(&ANN, 1), Some(6));
+        assert_eq!(roster.session_of(&ANN, 3), Some(5));
+        roster.0.remove(&6);
+        roster.0.remove(&5);
+        assert_eq!(roster.session_of(&ANN, 1), Some(4));
+        assert_eq!(roster.session_of(&BO, 1), Some(7));
+        assert_eq!(roster.session_of(&[3; 32], 1), None);
     }
 }

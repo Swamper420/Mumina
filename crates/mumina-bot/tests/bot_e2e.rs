@@ -7,6 +7,8 @@
 //!   follows with a synced native player (when FFmpeg and a sound device exist), and that ends when stopped
 //!   or when its channel empties.
 
+mod support;
+
 use std::f32::consts::TAU;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -18,16 +20,14 @@ use mumina_audio::{EncodedVoiceFrame, OpusConfig, OpusDecoder, OpusEncoder, comp
 use mumina_bot::audio_file::encode_wav_pcm16;
 use mumina_bot::{Bot, BotConfig, BotError, BotEvent, WatchPartyAction};
 use mumina_client_core::{
-    ClientController, ClientEngine, ClientError, ClientSession, ConnectParams, ConnectRequest,
-    ConnectResult, ControllerEvent, SessionEvent,
+    AuthCredential, AuthErrorCode, ClientController, ClientEngine, ClientError, ClientSession,
+    ConnectCredential, ConnectParams, ConnectRequest, ConnectResult, ControllerEvent, SessionEvent,
 };
-use mumina_crypto::{format_cert_fingerprint, hash_password};
+use mumina_crypto::format_cert_fingerprint;
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::VoiceFlags;
-use mumina_server::{MuminaServer, ServerConfig};
+use mumina_server::{MuminaServer, ServerConfig, ServerStore};
 use tokio::sync::{broadcast, watch};
-
-const PASSWORD: &str = "bot-test-password";
 
 fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mumina-bot-e2e-{tag}-{}", std::process::id()))
@@ -43,21 +43,19 @@ fn tone(freq_hz: f32, seconds: f32) -> Vec<f32> {
 struct TestServer {
     port: u16,
     fingerprint: [u8; 32],
+    store: ServerStore,
     shutdown: watch::Sender<bool>,
     handle: tokio::task::JoinHandle<Result<(), mumina_server::ServerError>>,
 }
 
 async fn start_server(tag: &str, allow_bots: bool) -> TestServer {
-    let pw_hash = tokio::task::spawn_blocking(|| hash_password(PASSWORD))
-        .await
-        .expect("hash task")
-        .expect("hash");
     let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
     let dir = temp_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
-    let mut cfg = ServerConfig::default_with_data_dir(dir, pw_hash);
+    let mut cfg = ServerConfig::default_with_data_dir(dir);
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     cfg.allow_bots = allow_bots;
+    let store = support::open_store(&cfg);
     let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
     let port = server.local_addr().expect("addr").port();
     let (shutdown, rx) = watch::channel(false);
@@ -65,16 +63,19 @@ async fn start_server(tag: &str, allow_bots: bool) -> TestServer {
     TestServer {
         port,
         fingerprint: cert.fingerprint_sha256,
+        store,
         shutdown,
         handle,
     }
 }
 
-fn bot_config(server: &TestServer, tag: &str, nickname: &str) -> BotConfig {
+/// A bot with an invite, which has not pinned the server.
+async fn bot_config(server: &TestServer, tag: &str, nickname: &str) -> BotConfig {
     let dir = temp_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = BotConfig::new(format!("127.0.0.1:{}", server.port), nickname, dir);
-    cfg.password = Some(PASSWORD.into());
+    let link = support::bot_invite(&server.store, server.port, &server.fingerprint).await;
+    cfg.invite_uri = link.split('#').next().map(str::to_string);
     cfg
 }
 
@@ -136,19 +137,15 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     // Alice: a raw headless human session (sends voice, chats).
     let alice_dir = temp_dir("alice");
     let _ = std::fs::remove_dir_all(&alice_dir);
-    let mut alice_engine = ClientEngine::open_in_dir(&alice_dir).expect("alice engine");
-    let mut s = alice_engine.settings().clone();
-    s.nickname = "Alice".into();
-    alice_engine.update_settings(s).expect("alice nick");
+    let alice_engine = ClientEngine::open_in_dir(&alice_dir).expect("alice engine");
     let alice = alice_engine
         .connect(ConnectParams {
             server_addr: SocketAddr::from(([127, 0, 0, 1], server.port)),
             server_name: "localhost".into(),
-            password: Some(PASSWORD.into()),
+            credential: support::human(&server.store, "Alice").await,
             tofu_policy: Arc::new(PinnedFingerprintPolicy {
                 expected_sha256: server.fingerprint,
             }),
-            is_bot: false,
         })
         .await
         .expect("alice connect");
@@ -157,19 +154,28 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     let bob_dir = temp_dir("bob");
     let _ = std::fs::remove_dir_all(&bob_dir);
     let bob = ClientController::open_in_dir(&bob_dir).expect("bob controller");
-    let mut bs = bob.settings().await;
-    bs.nickname = "Bob".into();
-    bob.update_settings(bs).await.expect("bob nick");
     let mut bob_rx = bob.subscribe_events();
+    let AuthCredential::RedeemInvite {
+        token,
+        username,
+        display_name,
+        ..
+    } = support::human(&server.store, "Bob").await
+    else {
+        unreachable!("people join with an invite");
+    };
+    let bob_credential = ConnectCredential::Invite {
+        token,
+        username,
+        display_name,
+    };
     let res = bob
         .connect(ConnectRequest {
-            host: "127.0.0.1".into(),
-            port: server.port,
-            password: Some(PASSWORD.into()),
+            address: format!("127.0.0.1:{}", server.port),
+            credential: bob_credential,
             expected_fingerprint: Some(fp_text.clone()),
             save_bookmark: false,
             bookmark_label: None,
-            remember_password: false,
         })
         .await
         .expect("bob connect");
@@ -180,7 +186,7 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     bob.set_mute(true).await.expect("bob mute");
 
     // The bot, pinned through an explicit fingerprint.
-    let mut cfg = bot_config(&server, "partybot", "PartyBot");
+    let mut cfg = bot_config(&server, "partybot", "PartyBot").await;
     cfg.fingerprint = Some(fp_text.clone());
     let bot = Bot::connect(cfg).await.expect("bot connect");
     assert_eq!(bot.nickname(), "PartyBot");
@@ -197,7 +203,7 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
             .peers()
             .await
             .iter()
-            .any(|p| p.is_bot && p.nickname == "Alice")
+            .any(|p| p.is_bot && p.display_name == "Alice")
     );
     let bob_view = wait_for_snapshot(&mut bob_rx, |snap| {
         snap.peers
@@ -239,14 +245,14 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
         _ => None,
     })
     .await;
-    assert_ne!(heard.sender_pubkey, bot.public_key());
+    assert_ne!(heard.sender_pubkey, bot.account_id());
     bot.send_message("hello Alice").await.expect("bot reply");
     let reply = next_session_event(&alice, |ev| match ev {
         SessionEvent::ChatMessage(m) if m.body == "hello Alice" => Some(m),
         _ => None,
     })
     .await;
-    assert_eq!(reply.sender_pubkey, bot.public_key());
+    assert_eq!(reply.sender_pubkey, bot.account_id());
     assert_eq!(reply.sender_nickname, "PartyBot");
     let page = bot.history(1, None, 10).await.expect("history");
     assert!(page.messages.iter().any(|m| m.body == "hello Alice"));
@@ -471,7 +477,7 @@ async fn bot_tofu_pinning_and_server_bot_policy() {
     let server = start_server("tofu", true).await;
 
     // Unknown certificate and no TOFU: refused, showing the fingerprint to pin.
-    let cfg = bot_config(&server, "tofu-bot", "TofuBot");
+    let cfg = bot_config(&server, "tofu-bot", "TofuBot").await;
     match Bot::connect(cfg.clone()).await {
         Err(BotError::UnknownFingerprint { observed }) => {
             assert_eq!(observed, format_cert_fingerprint(&server.fingerprint));
@@ -489,6 +495,7 @@ async fn bot_tofu_pinning_and_server_bot_policy() {
     assert!(pins.contains(&format_cert_fingerprint(&server.fingerprint)));
     let bot = Bot::connect(cfg.clone()).await.expect("pinned reconnect");
     let id_fp = bot.identity_fingerprint().to_string();
+    let account_id = bot.account_id();
     bot.disconnect().await;
 
     // A wrong explicit pin is a mismatch, never a silent connect.
@@ -499,28 +506,51 @@ async fn bot_tofu_pinning_and_server_bot_policy() {
         Err(BotError::FingerprintMismatch { .. })
     ));
 
-    // The identity is stable across runs.
-    let bot = Bot::connect(cfg.clone()).await.expect("reconnect");
+    // The identity and the account are stable across runs, and the invite is not needed again. A
+    // new name in the configuration becomes the account's display name.
+    let mut renamed = cfg.clone();
+    renamed.invite_uri = None;
+    renamed.nickname = "Tofu 2".into();
+    let bot = Bot::connect(renamed).await.expect("start without invite");
     assert_eq!(bot.identity_fingerprint(), id_fp);
+    assert_eq!(bot.account_id(), account_id);
+    let own = bot.session_id();
+    next_bot_event(&bot, |ev| match ev {
+        BotEvent::PeerUpdated(p) if p.session_id == own && p.display_name == "Tofu 2" => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(bot.session().account().username, "tofubot");
     bot.disconnect().await;
+
+    // A bot that never had an account says what it needs.
+    let mut stranger = bot_config(&server, "stranger-bot", "Stranger").await;
+    stranger.fingerprint = Some(format_cert_fingerprint(&server.fingerprint));
+    stranger.invite_uri = None;
+    match Bot::connect(stranger).await {
+        Err(err @ BotError::NoAccount) => assert!(err.is_fatal()),
+        Err(other) => panic!("expected NoAccount, got {other}"),
+        Ok(_) => panic!("expected NoAccount, got a connection"),
+    }
 
     let _ = server.shutdown.send(true);
     let _ = server.handle.await;
 
     // A server with allow_bots = false rejects bots (but not people).
     let strict = start_server("strict", false).await;
-    let mut cfg = bot_config(&strict, "strict-bot", "NopeBot");
+    let mut cfg = bot_config(&strict, "strict-bot", "NopeBot").await;
     cfg.fingerprint = Some(format_cert_fingerprint(&strict.fingerprint));
     match Bot::connect(cfg).await {
-        Err(BotError::Client(ClientError::AuthRejected(reason))) => {
+        Err(BotError::Client(ClientError::Auth { code, reason })) => {
+            assert_eq!(code, AuthErrorCode::Other);
             assert!(reason.contains("bots"), "reason: {reason}");
         }
-        Err(other) => panic!("expected AuthRejected, got {other}"),
-        Ok(_) => panic!("expected AuthRejected, got a connection"),
+        Err(other) => panic!("expected a refused sign-in, got {other}"),
+        Ok(_) => panic!("expected a refused sign-in, got a connection"),
     }
     let _ = strict.shutdown.send(true);
     let _ = strict.handle.await;
-    for tag in ["tofu", "tofu-bot", "strict", "strict-bot"] {
+    for tag in ["tofu", "tofu-bot", "stranger-bot", "strict", "strict-bot"] {
         let _ = std::fs::remove_dir_all(temp_dir(tag));
     }
 }

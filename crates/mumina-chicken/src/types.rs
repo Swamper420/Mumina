@@ -1,6 +1,6 @@
 //! The 18 battle types, the standard modern type chart and feather colour -> type.
 
-use mumina_protocol::coop::Effectiveness;
+use crate::wire::Effectiveness;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Element {

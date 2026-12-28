@@ -6,12 +6,14 @@ use std::time::Duration;
 use mumina_audio::SoundCue;
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint, parse_cert_fingerprint};
 use mumina_net::TofuProbePolicy;
+use mumina_protocol::{AuthCredential, AuthErrorCode};
 use tokio::sync::{RwLock, broadcast};
 use tracing::{debug, info, warn};
 
 use super::{
     ClientController, ClientSnapshot, ConnectRequest, ConnectResult, ControllerEvent,
-    ControllerState, ReconnectTarget,
+    ControllerState, InviteUri, ReconnectTarget, SessionSignal, join_address, lock_link,
+    split_address,
 };
 use crate::session::{ClientSession, ConnectParams};
 use crate::settings::{ClientSettings, ServerBookmark};
@@ -32,26 +34,18 @@ impl ClientController {
         // Created before the first await below so no cancellation can slip past unnoticed.
         let cancelled = self.connect_cancel.notified();
         tokio::pin!(cancelled);
-        let host = req
-            .host
-            .trim()
-            .trim_matches(['[', ']'])
-            .trim_end_matches('.')
-            .to_string();
-        if host.is_empty() || req.port == 0 {
-            return Err(ClientError::InvalidAddress(
-                "host and non-zero port are required".into(),
-            ));
-        }
+        let (host, port) = split_address(&req.address)?;
+        let device_label = self.settings().await.device_label;
+        let credential = req.credential.into_auth(&device_label)?;
 
         // Clean up any existing active session before connecting.
         let _ = self.disconnect_locked(false).await;
 
-        let addr_display = format!("{host}:{}", req.port);
+        let addr_display = join_address(&host, port);
         // Only the network phase is cancellable: nothing in it touches controller state.
         let attempt = async {
             let raw_addrs: Vec<std::net::SocketAddr> =
-                tokio::net::lookup_host((host.as_str(), req.port))
+                tokio::net::lookup_host((host.as_str(), port))
                     .await?
                     .collect();
             let addrs = interleave_addrs(raw_addrs);
@@ -76,20 +70,13 @@ impl ClientController {
             let bookmarked_fp = settings
                 .bookmarks
                 .iter()
-                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
+                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == port)
                 .and_then(|b| b.pinned_fingerprint.as_deref())
                 .and_then(|raw| parse_cert_fingerprint(raw).ok());
 
             let pinned_fp = explicit_fp.or(bookmarked_fp);
-            connect_resolved_addrs(
-                &identity,
-                &settings,
-                &addrs,
-                &host,
-                &req.password,
-                pinned_fp,
-            )
-            .await
+            connect_resolved_addrs(&identity, &settings, &addrs, &host, &credential, pinned_fp)
+                .await
         };
         let outcome = tokio::select! {
             res = attempt => match res {
@@ -109,7 +96,7 @@ impl ClientController {
             ConnectAttemptOutcome::TofuMismatch { expected, actual } => {
                 return Ok(ConnectResult::TofuMismatch {
                     host,
-                    port: req.port,
+                    port,
                     expected_fingerprint: expected,
                     actual_fingerprint: actual,
                 });
@@ -117,7 +104,7 @@ impl ClientController {
             ConnectAttemptOutcome::TofuPrompt { fingerprint } => {
                 return Ok(ConnectResult::TofuPrompt {
                     host,
-                    port: req.port,
+                    port,
                     fingerprint,
                 });
             }
@@ -125,11 +112,6 @@ impl ClientController {
 
         let server_fp_bytes = session.server_cert_fingerprint();
         let server_fp_str = format_cert_fingerprint(&server_fp_bytes);
-        let password_to_save = if req.remember_password {
-            req.password.clone().filter(|p| !p.is_empty())
-        } else {
-            None
-        };
         let snapshot = {
             let mut guard = self.state.write().await;
             guard.server_requires_update = false;
@@ -139,7 +121,7 @@ impl ClientController {
             if let Some(existing) = next_settings
                 .bookmarks
                 .iter_mut()
-                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == req.port)
+                .find(|b| b.host.eq_ignore_ascii_case(&host) && b.port == port)
             {
                 if existing.pinned_fingerprint.as_deref() != Some(server_fp_str.as_str()) {
                     existing.pinned_fingerprint = Some(server_fp_str);
@@ -151,10 +133,6 @@ impl ClientController {
                     existing.label = label.trim().to_string();
                     settings_changed = true;
                 }
-                if existing.saved_password != password_to_save {
-                    existing.saved_password = password_to_save;
-                    settings_changed = true;
-                }
             } else if req.save_bookmark {
                 let label = req
                     .bookmark_label
@@ -163,14 +141,13 @@ impl ClientController {
                     .filter(|s| !s.is_empty())
                     .map(ToString::to_string)
                     .unwrap_or_else(|| session.server_name().to_string());
-                let id = format!("bm-{}-{}", host.to_lowercase().replace(':', "-"), req.port);
+                let id = format!("bm-{}-{}", host.to_lowercase().replace(':', "-"), port);
                 next_settings.bookmarks.push(ServerBookmark {
                     id,
                     label,
                     host: host.clone(),
-                    port: req.port,
+                    port,
                     pinned_fingerprint: Some(server_fp_str),
-                    saved_password: password_to_save,
                 });
                 settings_changed = true;
             }
@@ -203,18 +180,20 @@ impl ClientController {
                 .into_iter()
                 .map(|p| p.channel_id)
                 .collect();
-            guard.known_draw_games = session
-                .draw_games()
-                .await
-                .into_iter()
-                .map(|g| g.game_id)
-                .collect();
+            *lock_link(&self.server_link) = Some(InviteUri {
+                address: join_address(&host, port),
+                fingerprint: Some(format_cert_fingerprint(&server_fp_bytes)),
+                secret: None,
+            });
             guard.reconnect_target = Some(ReconnectTarget {
                 host,
-                port: req.port,
-                password: req.password,
+                port,
                 pinned_fingerprint: server_fp_bytes,
                 last_channel_id: None,
+            });
+            guard.signals.send(&SessionSignal::Connected {
+                session: Arc::clone(&session),
+                reconnected: false,
             });
             guard.tasks = Self::spawn_session_tasks(
                 Arc::clone(&self.state),
@@ -267,7 +246,7 @@ impl ClientController {
     pub(super) async fn disconnect_locked(&self, play_cue: bool) -> ClientSnapshot {
         let (session_opt, snapshot) = {
             let mut guard = self.state.write().await;
-            guard.reconnect_target = None;
+            guard.give_up_reconnecting();
             if let Some(handle) = guard.reconnect_task.take() {
                 handle.abort();
             }
@@ -275,8 +254,7 @@ impl ClientController {
             guard.stop_local_screen_share();
             guard.reset_video_receive();
             guard.known_watch_party_channels.clear();
-            guard.draw_game.reset();
-            guard.known_draw_games.clear();
+            guard.signals.send(&SessionSignal::Ended);
             guard.shared_files = None;
             guard.bot_panels = None;
             guard.screen_share_error = None;
@@ -362,7 +340,7 @@ async fn connect_resolved_addrs(
     settings: &ClientSettings,
     addrs: &[std::net::SocketAddr],
     host: &str,
-    password: &Option<String>,
+    credential: &AuthCredential,
     pinned_fp: Option<[u8; 32]>,
 ) -> Result<ConnectAttemptOutcome, ClientError> {
     let mut last_err: Option<ClientError> = None;
@@ -378,9 +356,8 @@ async fn connect_resolved_addrs(
             ConnectParams {
                 server_addr,
                 server_name: host.to_string(),
-                password: password.clone(),
+                credential: credential.clone(),
                 tofu_policy: Arc::clone(&policy) as _,
-                is_bot: false,
             },
         );
 
@@ -425,7 +402,7 @@ async fn connect_resolved_addrs(
                 }
                 if matches!(
                     err,
-                    ClientError::AuthRejected(_)
+                    ClientError::Auth { .. }
                         | ClientError::Protocol(_)
                         | ClientError::ProtocolMismatch { .. }
                 ) {
@@ -463,7 +440,7 @@ pub(super) async fn run_reconnect_loop(
     target: ReconnectTarget,
 ) {
     let mut backoff_secs: u64 = 1;
-    let addr_display = format!("{}:{}", target.host, target.port);
+    let addr_display = join_address(&target.host, target.port);
 
     loop {
         tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
@@ -501,7 +478,7 @@ pub(super) async fn run_reconnect_loop(
             &settings,
             &addrs,
             &active_target.host,
-            &active_target.password,
+            &AuthCredential::EnrolledDevice,
             Some(active_target.pinned_fingerprint),
         )
         .await
@@ -554,6 +531,10 @@ pub(super) async fn run_reconnect_loop(
                     if rejoined_channel.is_some() {
                         ClientController::start_audio_locked(&mut guard, Arc::clone(&session));
                     }
+                    guard.signals.send(&SessionSignal::Connected {
+                        session: Arc::clone(&session),
+                        reconnected: true,
+                    });
                     guard.tasks = ClientController::spawn_session_tasks(
                         Arc::clone(&state),
                         events_tx.clone(),
@@ -574,6 +555,24 @@ pub(super) async fn run_reconnect_loop(
                 return;
             }
             Err(err) => {
+                if let ClientError::Auth {
+                    code: AuthErrorCode::NotEnrolled | AuthErrorCode::AccountDisabled,
+                    ..
+                } = &err
+                {
+                    info!("this device may no longer sign in; not reconnecting");
+                    let snap = {
+                        let mut guard = state.write().await;
+                        guard.give_up_reconnecting();
+                        guard.reconnect_task = None;
+                        guard.engine.set_connection(ConnectionState::Disconnected);
+                        guard.build_snapshot().await
+                    };
+                    let message = err.to_string();
+                    let _ = events_tx.send(ControllerEvent::ChatError { message });
+                    let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                    return;
+                }
                 debug!(error = %err, backoff_secs, "reconnect attempt failed");
                 if err.server_protocol_newer().is_some() {
                     let mut guard = state.write().await;

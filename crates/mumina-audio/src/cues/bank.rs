@@ -14,8 +14,12 @@ use crate::AudioError;
 const MAX_CUSTOM_SOUND_BYTES: u64 = 4 * 1024 * 1024;
 /// Files the user put into the folder by hand may be longer than recorded sounds.
 const MAX_CUSTOM_FRAMES: usize = 30 * 48_000;
-/// The loudest a synthesised chicken gets, in line with the other bundled sounds.
-const CHICKEN_PEAK: f32 = 0.45;
+/// The loudest a [`CueSynth`] sound gets, in line with the other bundled sounds.
+const SYNTH_PEAK: f32 = 0.45;
+
+/// Renders the bundled sound of a cue the app synthesises itself (the chickens) as 48 kHz mono
+/// PCM, so this crate needs no game code.
+pub type CueSynth = fn(SoundCue) -> Vec<f32>;
 
 /// One sound of a sound pack, still encoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +43,7 @@ pub enum SoundOrigin {
 struct Sources {
     dir: Option<PathBuf>,
     pack: Vec<PackClip>,
+    synth: Option<CueSynth>,
 }
 
 /// One decoded take: the same audio in both bundled sets when it is a custom one.
@@ -72,11 +77,20 @@ impl SoundBank {
             sources: RwLock::new(Sources {
                 dir,
                 pack: Vec::new(),
+                synth: None,
             }),
             slots: [const { RwLock::new(None) }; SoundCue::COUNT],
             rng: AtomicU64::new(seed()),
             last: [const { AtomicU64::new(u64::MAX) }; SoundCue::COUNT],
         }
+    }
+
+    /// Render the cues without a sound in this crate with `synth`. Until then they are silent
+    /// unless the user or a sound pack has a sound for them.
+    #[must_use]
+    pub fn with_synth(self, synth: CueSynth) -> Self {
+        write(&self.sources).synth = Some(synth);
+        self
     }
 
     /// Use the clips of this sound pack under the user's own files (none: no pack).
@@ -248,13 +262,18 @@ fn load(sources: &Sources, cue: SoundCue, take: usize) -> Take {
     }
     Take {
         origin: SoundOrigin::Bundled,
-        dial_up: bundled(cue, take, false).into(),
-        classic: bundled(cue, take, true).into(),
+        dial_up: bundled(cue, take, false, sources.synth).into(),
+        classic: bundled(cue, take, true, sources.synth).into(),
         encoded: None,
     }
 }
 
-pub(super) fn bundled(cue: SoundCue, take: usize, classic: bool) -> Vec<f32> {
+pub(super) fn bundled(
+    cue: SoundCue,
+    take: usize,
+    classic: bool,
+    synth: Option<CueSynth>,
+) -> Vec<f32> {
     match cue.bundled(classic) {
         Bundled::Clips(takes) => {
             debug_assert!(takes[take].len() <= MAX_SOUND_BYTES);
@@ -263,10 +282,10 @@ pub(super) fn bundled(cue: SoundCue, take: usize, classic: bool) -> Vec<f32> {
                 .pcm
         }
         Bundled::Notes(hz) => notes::render(hz),
-        Bundled::Chicken(sfx) => {
-            let mono = sfx.synthesize(0);
+        Bundled::Synth => {
+            let mono = synth.map_or_else(Vec::new, |render| render(cue));
             let peak = mono.iter().fold(1e-6_f32, |m, s| m.max(s.abs()));
-            let gain = (CHICKEN_PEAK / peak).min(1.0);
+            let gain = (SYNTH_PEAK / peak).min(1.0);
             mono.iter().flat_map(|s| [s * gain; 2]).collect()
         }
     }

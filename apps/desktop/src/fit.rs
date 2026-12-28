@@ -1,12 +1,16 @@
-//! Every screen has to be usable at the smallest size its window allows. Renders the main
-//! and Draw & Guess windows headless; `MUMINA_UI_SHOTS=<dir>` saves each screen as a PNG.
+//! Every screen has to be usable at the smallest size its window allows. Renders the windows
+//! headless; `MUMINA_UI_SHOTS=<dir>` saves each screen as a PNG. The race window's screens are in
+//! `racing/shots.rs`, connecting and accounts in `fit/account.rs`.
 use crate::*;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{Image, LogicalPosition, ModelRc, PhysicalSize, SharedString};
+use slint::{LogicalPosition, ModelRc, PhysicalSize, SharedString};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod account;
+#[cfg(feature = "games")]
+mod games;
 mod readme;
 
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -101,90 +105,6 @@ fn texts(rows: &[&str]) -> ModelRc<SharedString> {
     model(rows.iter().map(|&r| SharedString::from(r)))
 }
 
-/// A full lobby as its host sees it, with a few words added.
-fn draw_lobby(d: &DrawState) {
-    d.set_phase(0);
-    d.set_is_host(true);
-    d.set_host_name("Joe".into());
-    d.set_subtitle("Lobby in #general".into());
-    d.set_rounds_options(texts(&["3"]));
-    d.set_draw_time_options(texts(&["80 s"]));
-    d.set_word_choices_options(texts(&["3"]));
-    d.set_hints_options(texts(&["2"]));
-    d.set_word_list_options(texts(&["Built-in words (English)"]));
-    d.set_word_lists_ready(true);
-    d.set_can_save_words(true);
-    d.set_others_words(4);
-    d.set_my_words(model((0..9).map(|i| DrawWordRow {
-        text: format!("rubber duck {i}").into(),
-        used: i == 2,
-    })));
-    d.set_players(model((1..=16).map(|i| DrawPlayerRow {
-        session_id: i,
-        nickname: format!("Player {i}").into(),
-        rank: i,
-        score: 1000 - 50 * i,
-        host: i == 1,
-        is_self: i == 1,
-        ..DrawPlayerRow::default()
-    })));
-    d.set_canvas(Image::default());
-}
-
-#[test]
-fn draw_and_guess_fits_its_window() {
-    let screen = Screen::new();
-    let ui = DrawWindow::new().unwrap();
-    ui.show().unwrap();
-    let d = ui.global::<DrawState>();
-    draw_lobby(&d);
-    for (w, h) in [(860, 600), (1180, 780), (1920, 1080)] {
-        screen.shot("draw-lobby", w, h);
-    }
-    // The last button of the lobby, at the smallest size.
-    let (saved, raise) = flag();
-    d.on_save_words_as_list(raise);
-    screen.shot("draw-lobby", 860, 600);
-    screen.scroll_down(300., 400.);
-    screen.shot("draw-lobby-end", 860, 600);
-    assert!(screen.reaches(&saved, (20, 600), (120, 600)));
-    d.set_word_lists_open(true);
-    screen.shot("draw-word-lists", 860, 600);
-    d.set_word_list_editor(true);
-    screen.shot("draw-word-list-editor", 860, 600);
-    d.set_word_lists_open(false);
-    d.set_phase(4);
-    d.set_reveal_word("duck".into());
-    let (back, raise) = flag();
-    d.on_return_lobby(raise);
-    screen.shot("draw-over", 860, 600);
-    screen.scroll_down(300., 400.);
-    screen.shot("draw-over-end", 860, 600);
-    assert!(screen.reaches(&back, (120, 500), (120, 600)));
-    d.set_phase(3);
-    d.set_reveal_scores(model((1..=16).map(|i| DrawScoreRow {
-        name: format!("Player {i}").into(),
-        points: 10 * i,
-        drew: i == 1,
-    })));
-    screen.shot("draw-reveal", 860, 600);
-    d.set_phase(1);
-    d.set_is_drawer(true);
-    d.set_choices(model((0..5).map(|_| DrawChoiceRow {
-        word: "duck".into(),
-        count: "4".into(),
-    })));
-    screen.shot("draw-choose", 860, 600);
-    d.set_phase(2);
-    d.set_can_clear(true);
-    d.set_palette(model(
-        (0..24).map(|i| slint::Color::from_rgb_u8(10 * i, 90, 200)),
-    ));
-    for (w, h) in [(860, 600), (1000, 660), (1180, 780)] {
-        screen.shot("draw-drawing", w, h);
-    }
-}
-
 #[test]
 fn the_main_window_fits() {
     let screen = Screen::new();
@@ -192,19 +112,14 @@ fn the_main_window_fits() {
     ui.show().unwrap();
     let store = ui.global::<Store>();
     store.set_connected(true);
-    draw_lobby(&ui.global::<DrawState>());
-    store.set_page(3);
-    for (w, h) in [(760, 500), (1000, 660), (1920, 1080)] {
-        screen.shot("app-draw", w, h);
-    }
-    let (saved, raise) = flag();
-    ui.global::<DrawState>().on_save_words_as_list(raise);
-    screen.shot("app-draw", 760, 500);
-    screen.scroll_down(300., 300.);
-    screen.shot("app-draw-end", 760, 500);
-    assert!(screen.reaches(&saved, (20, 510), (120, 495)));
+    store.set_arcade(true);
+    store.set_arcade_challenges(2);
+    store.set_arcade_games(1);
+    let (menu, raise) = flag();
+    store.on_open_arcade_menu(move |_, _| raise());
+    screen.shot("app", 760, 500);
+    assert!(screen.reaches(&menu, (5, 250), (36, 62)));
 
-    store.set_page(0);
     let share = ui.global::<ShareDialogState>();
     share.set_open(true);
     share.set_loading(false);
@@ -233,20 +148,6 @@ fn the_main_window_fits() {
     screen.shot("party", 760, 500);
     assert!(screen.reaches(&skipped, (500, 750), (400, 495)));
     party.set_active(false);
-
-    ui.global::<ConnectState>().set_open(true);
-    screen.shot("connect", 760, 500);
-    ui.global::<ConnectState>().set_open(false);
-
-    let coop = ui.global::<CoopState>();
-    coop.set_ready(true);
-    store.set_page(4);
-    for tab in 0..3 {
-        coop.set_tab(tab);
-        screen.shot(&format!("coop-{tab}"), 760, 500);
-        screen.scroll_down(380., 300.);
-        screen.shot(&format!("coop-{tab}-end"), 760, 500);
-    }
 }
 
 #[test]
@@ -281,24 +182,13 @@ fn settings_fit_the_main_window() {
 }
 
 #[test]
-fn draw_and_guess_fits_a_phone() {
+fn a_watch_party_fits_a_phone() {
     let screen = Screen::new();
     let ui = AppWindow::new().unwrap();
     ui.global::<Theme>().set_touch(true);
     ui.show().unwrap();
     let store = ui.global::<Store>();
     store.set_connected(true);
-    store.set_page(3);
-    let d = ui.global::<DrawState>();
-    draw_lobby(&d);
-    for (w, h) in [(390, 800), (800, 390)] {
-        d.set_phase(0);
-        screen.shot("phone-lobby", w, h);
-        d.set_phase(4);
-        screen.shot("phone-over", w, h);
-    }
-    d.set_phase(-1);
-    store.set_page(0);
     let party = ui.global::<PartyState>();
     party.set_active(true);
     party.set_joined(true);

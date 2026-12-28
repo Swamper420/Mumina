@@ -4,7 +4,7 @@
 use crate::battle::{Battle, Combatant, immune, staged};
 use crate::moves::{Category, Effect, Move, STRUGGLE, move_info};
 use crate::types::{ELEMENTS, effectiveness};
-use mumina_protocol::coop::{Stat, Status};
+use crate::wire::{Stat, Status};
 
 /// Average hits of a multi-hit move.
 const MULTI_HITS: f32 = 3.1;

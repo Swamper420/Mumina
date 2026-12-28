@@ -1,9 +1,10 @@
 //! The race HUD: everything in `RaceState` that follows the state rather than the pose.
 //! While you spectate, the instruments show the car you follow and `result` shows yours.
 use super::{Game, color, dents, frame::line, pit::Pit, time};
-use crate::{RaceRow, RaceState};
-use mumina_client_core::racing::{Gap, Split, Timing, View, order, surface};
-use mumina_protocol::{SessionId, racing::*};
+use mumina_games_client::racing::{Gap, Split, Timing, View, order, surface};
+use mumina_games_ui::{RaceRow, RaceState};
+use mumina_protocol::SessionId;
+use mumina_racing::wire::*;
 use slint::ComponentHandle;
 
 pub(super) fn ordinal(n: usize) -> String {
@@ -106,7 +107,7 @@ impl Game {
 
     fn look(
         &self,
-        change: impl FnOnce(&mut mumina_client_core::racing::Spectator, SessionId, &[&Car]),
+        change: impl FnOnce(&mut mumina_games_client::racing::Spectator, SessionId, &[&Car]),
     ) {
         let view = self.view.borrow().clone();
         if let Some(view) = view {

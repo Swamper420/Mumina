@@ -8,30 +8,12 @@ import { SettingsState, SettingsCheckBox, SettingsComboBox, SettingsLineEdit, Nu
 export component GeneralTab inherits VerticalLayout {
     spacing: 8px;
     GroupBox {
-        title: "Profile & Notifications";
-        FieldRow {
-            label: "Nickname";
-            tip: "Changes your nickname immediately on the connected server";
-            SettingsLineEdit {
-                value: SettingsState.draft.nickname;
-                edited(t) => {
-                    SettingsState.draft.nickname = t;
-                }
-            }
-        }
+        title: "Notifications";
         SettingsCheckBox {
             text: Theme.touch ? "Chat notifications" : "Desktop notifications for chat messages (unfocused or other channels)";
             checked: SettingsState.draft.desktop-notifications;
             toggled(v) => {
                 SettingsState.draft.desktop-notifications = v;
-            }
-        }
-        if !Theme.touch: SettingsCheckBox {
-            text: "Show chickens in the sidebar";
-            tip: "A few small chickens from your current channel stand or doze at the bottom of the channel list when there is room. They are silent and stay out of the way. Click one to pet it, right-click it for more.";
-            checked: SettingsState.draft.roaming-chickens;
-            toggled(v) => {
-                SettingsState.draft.roaming-chickens = v;
             }
         }
         SettingsCheckBox {
@@ -115,20 +97,12 @@ export component GeneralTab inherits VerticalLayout {
                     overflow: elide;
                 }
                 Text {
-                    text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
+                    text: bm.pinned ? "TOFU pinned" : "Unpinned";
                     color: Theme.text-muted;
                     font-size: Theme.font-size-small;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
-                }
-                if bm.has-password: AeroButton {
-                    compact: true;
-                    text: "Forget Password";
-                    tip: "Clear the saved server password from this bookmark";
-                    clicked => {
-                        SettingsState.forget-password(bm.id);
-                    }
                 }
                 if bm.pinned: AeroButton {
                     compact: true;
@@ -171,7 +145,7 @@ export component GeneralTab inherits VerticalLayout {
                     }
                 }
                 Text {
-                    text: (bm.pinned ? "TOFU pinned" : "Unpinned") + (bm.has-password ? " · password saved" : "");
+                    text: bm.pinned ? "TOFU pinned" : "Unpinned";
                     color: Theme.text-muted;
                     font-size: Theme.font-size-small;
                     overflow: elide;
@@ -179,13 +153,6 @@ export component GeneralTab inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    if bm.has-password: AeroButton {
-                        compact: true;
-                        text: "Forget Password";
-                        clicked => {
-                            SettingsState.forget-password(bm.id);
-                        }
-                    }
                     if bm.pinned: AeroButton {
                         compact: true;
                         text: "Revoke Pin";

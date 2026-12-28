@@ -1,0 +1,12 @@
+[alias]
+# Desktop client with a hot-reloading UI: `.slint` edits show up on save. It has its own target
+# directory, so switching back to a normal build does not rebuild Slint. Add
+# `--features games` for the game windows.
+dev-ui = "run --target-dir target/preview -p mumina-desktop --no-default-features --features preview"
+
+# Everyday loop without the game crates.
+check-core = "check --workspace --exclude mumina-racing --exclude mumina-chicken --exclude mumina-draw --exclude mumina-games-server --exclude mumina-games-client --exclude mumina-games-ui --exclude mumina-e2e-tests --no-default-features"
+clippy-core = "clippy --workspace --exclude mumina-racing --exclude mumina-chicken --exclude mumina-draw --exclude mumina-games-server --exclude mumina-games-client --exclude mumina-games-ui --exclude mumina-e2e-tests --no-default-features --all-targets"
+# Needs cargo-nextest (`cargo install cargo-nextest --locked`).
+test-core = "nextest run --workspace --exclude mumina-racing --exclude mumina-chicken --exclude mumina-draw --exclude mumina-games-server --exclude mumina-games-client --exclude mumina-games-ui --exclude mumina-e2e-tests --no-default-features"
+run-core = "run -p mumina-desktop --no-default-features"

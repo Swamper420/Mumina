@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use mumina_audio::SoundCue;
-use mumina_crypto::{IdentityKeypair, format_pubkey_fingerprint};
-use mumina_protocol::{AttachmentMetaDto, ChannelId, PublicKeyBytes, SessionId};
+use mumina_crypto::format_pubkey_fingerprint;
+use mumina_protocol::{AccountId, AttachmentMetaDto, ChannelId, SessionId};
 
 use super::{ClientController, ClientSnapshot, ControllerEvent};
 use crate::ClientError;
@@ -146,12 +146,12 @@ impl ClientController {
         query: mumina_protocol::HistoryQuery,
         limit: u16,
     ) -> Result<ChatHistoryPageView, ClientError> {
-        let (session, own_pubkey) = self.active_session_and_pubkey().await?;
+        let (session, own_account) = self.active_session_and_pubkey().await?;
         let page = session.query_chat_history(channel_id, query, limit).await?;
         let messages: Vec<_> = page
             .messages
             .into_iter()
-            .map(|dto| to_chat_message_view(dto, &own_pubkey))
+            .map(|dto| to_chat_message_view(dto, &own_account))
             .collect();
         self.state.write().await.chat_cues.seen(&messages);
         Ok(ChatHistoryPageView {
@@ -293,17 +293,20 @@ impl ClientController {
             .set_reaction(channel_id, message_id, emoji, selected)
             .await
     }
-    /// Never replay a queued message under a different identity or on a different server.
+    /// Never replay a queued message under a different account or on a different server.
+    /// `identity` is the fingerprint of the account, or of this device's key.
     pub async fn send_post_to(
         &self,
         server: [u8; 32],
         identity: &str,
         post: mumina_protocol::ChatPost,
     ) -> Result<i64, ClientError> {
-        let (session, public) = self.active_session_and_pubkey().await?;
-        if session.server_cert_fingerprint() != server
-            || format_pubkey_fingerprint(&public) != identity
-        {
+        let session = self.active_session_and_pubkey().await?.0;
+        let account = session.account();
+        let ours = [account.account_id, account.device_pubkey]
+            .iter()
+            .any(|key| format_pubkey_fingerprint(key) == identity);
+        if session.server_cert_fingerprint() != server || !ours {
             return Err(ClientError::InvalidInput(
                 "The active server or identity changed".into(),
             ));
@@ -479,13 +482,15 @@ impl ClientController {
         })
     }
 
-    pub(super) async fn active_session_and_pubkey(
+    /// The running session and our account id on it, or [`ClientError::NotConnected`].
+    /// Everything social (message senders, reactions, file and chicken owners) is compared with
+    /// this id, not with the key of the device.
+    pub async fn active_session_and_pubkey(
         &self,
-    ) -> Result<(Arc<ClientSession>, PublicKeyBytes), ClientError> {
-        let guard = self.state.read().await;
-        let session = guard.session.clone().ok_or(ClientError::NotConnected)?;
-        let pubkey = IdentityKeypair::from_secret_bytes(guard.engine.identity_secret_bytes())
-            .public_key_bytes();
-        Ok((session, pubkey))
+    ) -> Result<(Arc<ClientSession>, AccountId), ClientError> {
+        let session = self.active_session().await;
+        let session = session.ok_or(ClientError::NotConnected)?;
+        let account = session.account_id();
+        Ok((session, account))
     }
 }

@@ -10,7 +10,7 @@ use crate::learn::{hatch, learn, offer};
 use crate::moves::{Category, Effect, MOVES};
 use crate::rng::Rng;
 use crate::types::{ELEMENTS, Element, effectiveness, element_of};
-use mumina_protocol::coop::{
+use crate::wire::{
     Career, Chicken, EGG_SECS, MAX_LEVEL, MAX_MOVES, MoveId, Opponent, xp_at_level, xp_to_next,
 };
 

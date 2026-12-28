@@ -185,7 +185,7 @@ impl ServerState {
         let host_nickname = self
             .sessions
             .get(&session_id)
-            .map(|s| s.peer.nickname.clone())
+            .map(|s| s.peer.display_name.clone())
             .unwrap_or_default();
         let revision = self.next_party_revision();
         let party = ActiveWatchParty {
@@ -257,7 +257,7 @@ impl ServerState {
         let added_by_nickname = self
             .sessions
             .get(&session_id)
-            .map(|s| s.peer.nickname.clone())
+            .map(|s| s.peer.display_name.clone())
             .unwrap_or_default();
         let revision = self.next_party_revision();
         let party = self

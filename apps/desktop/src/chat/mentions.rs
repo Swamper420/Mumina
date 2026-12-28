@@ -1,6 +1,6 @@
-//! `@name` completion in the composer. Candidates are the server's online peers, then recent
-//! senders in the open channel. Picking one inserts `@nick ` and registers an explicit mention
-//! tag, so the server pings that identity even when nicknames collide.
+//! `@username` completion in the composer. Candidates are the server's online accounts, then
+//! recent senders in the open channel. Picking one inserts `@username ` and registers an explicit
+//! mention tag, so the server pings that account whatever its display name is.
 
 use super::*;
 use mumina_protocol::Mention;
@@ -11,11 +11,15 @@ use crate::app::UiState;
 
 /// Rows shown at most.
 const MAX_SUGGESTIONS: usize = 6;
-/// Longest query still completed (nicknames are short; longer text is not a mention).
+/// Longest query still completed (names are short; longer text is not a mention).
 const MAX_QUERY_CHARS: usize = 32;
 
 struct Candidate {
+    /// What is inserted after the `@`, and whom it means.
     tag: Mention,
+    display_name: String,
+    /// `tag` has a username, not just the display name of an old message.
+    has_username: bool,
     fingerprint: String,
     online: bool,
 }
@@ -45,20 +49,24 @@ fn trailing_query(text: &str) -> Option<(usize, &str)> {
     Some((at, query))
 }
 
-/// Online peers first, then the channel's recent senders (newest first), one per identity.
+/// Online people first, then the channel's recent senders (newest first), one per account and
+/// never ourselves, whatever other devices we use.
 fn gather(st: &UiState) -> Vec<Candidate> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     if let Some(snap) = &st.snap {
+        seen.extend(snap.account.as_ref().map(|a| a.account_id));
         for p in &snap.peers {
-            if Some(p.session_id) == snap.session_id || !seen.insert(p.pubkey) {
+            if !seen.insert(p.pubkey) {
                 continue;
             }
             out.push(Candidate {
                 tag: Mention {
-                    nickname: p.nickname.clone(),
+                    nickname: p.username.clone(),
                     pubkey: p.pubkey,
                 },
+                display_name: p.nickname.clone(),
+                has_username: true,
                 fingerprint: p.pubkey_fingerprint.clone(),
                 online: true,
             });
@@ -70,11 +78,14 @@ fn gather(st: &UiState) -> Vec<Candidate> {
             if m.is_own || !seen.insert(m.sender_pubkey) {
                 continue;
             }
+            let username = chat.usernames.get(&m.sender_pubkey);
             out.push(Candidate {
                 tag: Mention {
-                    nickname: m.sender_nickname.clone(),
+                    nickname: username.unwrap_or(&m.sender_nickname).clone(),
                     pubkey: m.sender_pubkey,
                 },
+                display_name: m.sender_nickname.clone(),
+                has_username: username.is_some(),
                 fingerprint: m.sender_pubkey_fingerprint.clone(),
                 online: false,
             });
@@ -90,10 +101,10 @@ fn rank(candidates: Vec<Candidate>, query: &str) -> Vec<Candidate> {
     let mut scored: Vec<(u8, Candidate)> = candidates
         .into_iter()
         .filter_map(|c| {
-            let name = c.tag.nickname.to_lowercase();
-            let score = if name.starts_with(&query) {
+            let names = [c.tag.nickname.to_lowercase(), c.display_name.to_lowercase()];
+            let score = if names.iter().any(|n| n.starts_with(&query)) {
                 0
-            } else if name.contains(&query) {
+            } else if names.iter().any(|n| n.contains(&query)) {
                 2
             } else {
                 return None;
@@ -123,7 +134,12 @@ pub(super) fn update(app: &App, text: &str) {
         found
             .iter()
             .map(|c| MentionItem {
-                nickname: c.tag.nickname.clone().into(),
+                username: if c.has_username {
+                    c.tag.nickname.clone().into()
+                } else {
+                    slint::SharedString::new()
+                },
+                nickname: c.display_name.clone().into(),
                 avatar: st
                     .chat
                     .avatars
@@ -177,6 +193,8 @@ mod tests {
                 nickname: name.into(),
                 pubkey: [key; 32],
             },
+            display_name: name.into(),
+            has_username: true,
             fingerprint: String::new(),
             online,
         }
@@ -211,6 +229,18 @@ mod tests {
         assert_eq!(
             names(&rank(list, "AL")),
             ["Alice", "alba", "alex", "Malice"]
+        );
+    }
+
+    #[test]
+    fn display_names_find_people_too() {
+        let mut terry = cand("tr0y", 1, true);
+        terry.display_name = "Terry".into();
+        let found = rank(vec![terry, cand("Bob", 2, true)], "ter");
+        assert_eq!(
+            names(&found),
+            ["tr0y"],
+            "the username is what gets inserted"
         );
     }
 

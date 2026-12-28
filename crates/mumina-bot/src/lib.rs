@@ -1,7 +1,7 @@
 //! Headless Mumina bot SDK.
 //!
-//! A bot is an ordinary authenticated Mumina client that announces itself as a bot (everyone sees
-//! a BOT badge). It can:
+//! A bot is an ordinary Mumina client whose account was made with a bot invite (everyone sees a BOT
+//! badge). It can:
 //! - **hear**: receive every voice packet of its channel decoded to 48 kHz mono PCM, per speaker
 //!   ([`BotEvent::Voice`] / [`BotEvent::VoiceEnded`]);
 //! - **speak**: queue 48 kHz mono PCM (or an audio file) that is Opus-encoded and sent in real
@@ -24,10 +24,11 @@ mod config;
 pub mod music;
 mod voice;
 
+use mumina_client_core::{AuthErrorCode, ClientError};
 use thiserror::Error;
 
 pub use bot::{Bot, BotEvent, VoiceChunk};
-pub use config::{BotAudioMode, BotConfig, KnownServers, ServerTarget};
+pub use config::{BotAudioMode, BotConfig, INVITE_ENV, KnownServers, ServerTarget, invite_or_env};
 pub use mumina_client_core::{IncomingPanelRequest, WatchPartyView};
 pub use mumina_protocol::{
     AttachmentMetaDto, BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, ChannelInfo,
@@ -52,12 +53,30 @@ impl BotError {
             _ => None,
         }
     }
+
+    /// Whether connecting again can only fail the same way until someone changes the bot's
+    /// configuration or its account.
+    #[must_use]
+    pub const fn is_fatal(&self) -> bool {
+        match self {
+            Self::UnknownFingerprint { .. }
+            | Self::FingerprintMismatch { .. }
+            | Self::Config(_)
+            | Self::Crypto(_)
+            | Self::NoAccount => true,
+            Self::Client(ClientError::Auth { code, .. }) => !matches!(
+                code,
+                AuthErrorCode::TooManyAttempts | AuthErrorCode::ServerFull
+            ),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Error)]
 pub enum BotError {
     #[error(transparent)]
-    Client(#[from] mumina_client_core::ClientError),
+    Client(#[from] ClientError),
     #[error("crypto error: {0}")]
     Crypto(#[from] mumina_crypto::CryptoError),
     #[error("I/O error: {0}")]
@@ -71,6 +90,11 @@ pub enum BotError {
          or an invite URI, or allow --trust-on-first-use"
     )]
     UnknownFingerprint { observed: String },
+    #[error(
+        "this bot has no account on the server: ask an admin for a bot invite link and pass it once \
+         with --invite"
+    )]
+    NoAccount,
     #[error("server certificate mismatch: pinned {expected}, server presented {actual}")]
     FingerprintMismatch { expected: String, actual: String },
     #[error("the bot is not in a voice channel")]

@@ -227,7 +227,10 @@ fn share_rows(rows: &mut Vec<StatRow>, t: &VoiceTelemetry, snap: &ClientSnapshot
             .peers
             .iter()
             .find(|p| p.session_id == *sid)
-            .map_or_else(|| format!("Session {sid}"), |p| p.nickname.clone());
+            .map_or_else(
+                || format!("Session {sid}"),
+                |p| crate::view::peer_name(snap, p),
+            );
         rows.push(section(format!("{name}'s screen")));
         rows.push(row("Source", info.source_name.clone(), NORMAL));
         let stream = t

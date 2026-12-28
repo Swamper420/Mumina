@@ -8,8 +8,7 @@ use mumina_audio::{
     AudioEngine, AudioEngineConfig, DenoiserEngineConfig, EncodedVoiceFrame, JitterBufferConfig,
     LiveAudioParams, OpusConfig, OpusFrameDuration, SoundCue,
 };
-use mumina_crypto::format_pubkey_fingerprint;
-use mumina_protocol::SessionId;
+use mumina_protocol::{AccountRequest, SessionId};
 use tokio::sync::{RwLock, broadcast};
 use tracing::warn;
 
@@ -92,59 +91,24 @@ impl ClientController {
         local_muted: bool,
     ) -> Result<ClientSnapshot, ClientError> {
         let clamped_pct = volume_pct.min(MAX_PEER_VOLUME_PCT);
-        let peer_fp = {
-            let session = self.state.read().await.session.clone();
-            if let Some(sess) = session {
-                sess.peers()
-                    .await
-                    .into_iter()
-                    .find(|p| p.session_id == session_id)
-                    .map(|p| format_pubkey_fingerprint(&p.pubkey))
-            } else {
-                None
-            }
-        };
         let snapshot = {
             let mut guard = self.state.write().await;
-            let mut pref = guard
-                .peer_overrides
-                .get(&session_id)
-                .copied()
-                .or_else(|| {
-                    peer_fp
-                        .as_deref()
-                        .and_then(|fp| guard.engine.settings().peer_preferences.get(fp).copied())
+            let before = guard
+                .edit_peer_preference(session_id, |pref| {
+                    pref.volume_pct = clamped_pct;
+                    pref.muted = local_muted;
                 })
-                .unwrap_or_default();
-            let prev_muted = pref.muted;
-            pref.volume_pct = clamped_pct;
-            pref.muted = local_muted;
-            if prev_muted != local_muted {
+                .await;
+            if before.muted != local_muted {
                 guard.play_cue(if local_muted {
                     SoundCue::Mute
                 } else {
                     SoundCue::Unmute
                 });
             }
-            if pref.is_default() {
-                guard.peer_overrides.remove(&session_id);
-            } else {
-                guard.peer_overrides.insert(session_id, pref);
-            }
             if let Some(audio) = &guard.audio {
                 audio.set_sender_gain(session_id, f32::from(clamped_pct) / 100.0);
                 audio.set_sender_muted(session_id, local_muted);
-            }
-            if let Some(fp) = peer_fp {
-                let mut next = guard.engine.settings().clone();
-                if pref.is_default() {
-                    next.peer_preferences.remove(&fp);
-                } else {
-                    next.peer_preferences.insert(fp, pref);
-                }
-                if let Err(err) = guard.engine.update_settings(next) {
-                    warn!(error = %err, "failed to persist peer audio preference");
-                }
             }
             guard.build_snapshot().await
         };
@@ -231,10 +195,15 @@ impl ClientController {
             .await
             .map_err(std::io::Error::other)??;
 
-            if prev.nickname != saved.nickname
+            if prev.device_label != saved.device_label
                 && let Some(session) = &guard.session
             {
-                session.set_nickname(saved.nickname.clone()).await?;
+                session
+                    .account_request(AccountRequest::RenameDevice {
+                        device: session.account().device_pubkey,
+                        label: saved.device_label.clone(),
+                    })
+                    .await?;
             }
             guard
                 .video_hub

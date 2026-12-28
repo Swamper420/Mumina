@@ -7,11 +7,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use mumina_protocol::SessionId;
-use mumina_protocol::coop::{
+use crate::wire::{
     MAX_ROAM_ITEMS, ROAM_SCALE, RoamAction, RoamChicken, RoamEmote, RoamItem, RoamItemKind,
     RoamPose, RoamSnapshot,
 };
+use mumina_protocol::SessionId;
 
 use crate::rng::Rng;
 

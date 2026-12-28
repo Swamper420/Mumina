@@ -2,8 +2,8 @@
 //! Stat arrays are `[HP, Attack, Defense, Sp. Atk, Sp. Def, Speed]`.
 
 use crate::rng::{Rng, seed_from};
+use crate::wire::{Chicken, Stat};
 use mumina_protocol::PublicKeyBytes;
-use mumina_protocol::coop::{Chicken, Stat};
 
 pub const BASE: [u16; 6] = [60, 70, 55, 55, 55, 75];
 const IV_SALT: u64 = 0x4956_5300_0000_0000;
@@ -115,7 +115,7 @@ pub fn stats(chicken: &Chicken) -> Option<[u16; 6]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_protocol::coop::{HATCH_SECS, LEVEL_SECS};
+    use crate::wire::{HATCH_SECS, LEVEL_SECS};
 
     #[test]
     fn formula_matches_known_values() {

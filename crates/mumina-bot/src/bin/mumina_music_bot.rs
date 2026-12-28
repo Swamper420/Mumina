@@ -6,8 +6,7 @@
 //! keeping its playlist and volume intact.
 //!
 //! ```text
-//! MUMINA_BOT_PASSWORD=secret mumina-music-bot \
-//!     --server 'mumina://host#sha256:...' \
+//! MUMINA_BOT_INVITE='mumina://host?invite=...#sha256:...' mumina-music-bot \
 //!     --channel "Music"
 //! ```
 
@@ -20,7 +19,7 @@ use clap::Parser;
 use mumina_bot::music::{
     AsyncMusicCache, MusicBotCore, MusicEngineConfig, YtDlpConfig, YtDlpResolver,
 };
-use mumina_bot::{Bot, BotConfig, BotError, BotEvent, ChannelId};
+use mumina_bot::{Bot, BotConfig, BotError, BotEvent, ChannelId, invite_or_env};
 use tracing::{error, info, warn};
 
 #[derive(Debug, Parser)]
@@ -30,12 +29,14 @@ use tracing::{error, info, warn};
     about = "Mumina stereo music bot (yt-dlp + local song cache)"
 )]
 struct Cli {
-    /// Server address: host[:port] or a mumina://host[:port]#sha256:... invite URI.
-    #[arg(long)]
+    /// Server address: host[:port] or a mumina://host[:port]#sha256:... link. Not needed with an
+    /// invite link.
+    #[arg(long, default_value = "")]
     server: String,
-    /// Server password (prefer the MUMINA_BOT_PASSWORD environment variable).
+    /// Bot invite link from an admin, needed only until the bot has its account (prefer the
+    /// MUMINA_BOT_INVITE environment variable).
     #[arg(long)]
-    password: Option<String>,
+    invite: Option<String>,
     #[arg(long, default_value = "MusicBot")]
     nickname: String,
     /// Folder holding identity.key, known_servers.txt, and default music-cache/.
@@ -171,13 +172,7 @@ async fn main() -> ExitCode {
     loop {
         match run_session(&cli, &core, first_run).await {
             Ok(()) => return ExitCode::SUCCESS,
-            Err(
-                err @ (BotError::UnknownFingerprint { .. }
-                | BotError::FingerprintMismatch { .. }
-                | BotError::Config(_)
-                | BotError::Crypto(_)
-                | BotError::Client(mumina_client_core::ClientError::AuthRejected(_))),
-            ) => {
+            Err(err) if err.is_fatal() => {
                 error!("{err}");
                 return ExitCode::FAILURE;
             }
@@ -200,10 +195,7 @@ async fn main() -> ExitCode {
 
 async fn run_session(cli: &Cli, core: &Arc<MusicBotCore>, first_run: bool) -> Result<(), BotError> {
     let mut config = BotConfig::new_music(&cli.server, &cli.nickname, cli.data_dir.clone());
-    config.password = cli
-        .password
-        .clone()
-        .or_else(|| std::env::var("MUMINA_BOT_PASSWORD").ok());
+    config.invite_uri = invite_or_env(cli.invite.as_deref());
     config.fingerprint.clone_from(&cli.fingerprint);
     config.trust_on_first_use = cli.trust_on_first_use;
     config.voice_bitrate_kbps = cli.bitrate.clamp(32, 256);

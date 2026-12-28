@@ -4,7 +4,7 @@
 use super::Battle;
 use crate::moves::{Effect, Move};
 use crate::types::{ELEMENTS, effectiveness};
-use mumina_protocol::coop::{BattleEvent, Stat, Status};
+use crate::wire::{BattleEvent, Stat, Status};
 
 const ALL_STATS: [Stat; 7] = [
     Stat::Attack,

@@ -97,7 +97,8 @@ fn install_native_events(app: &Rc<App>) {
             WindowEvent::DroppedFile(path) => drop_files(&app, vec![path.clone()]),
             WindowEvent::Focused(focused) => {
                 app.store().set_focused(*focused);
-                app.ctrl.set_window_focused(*focused);
+                #[cfg(feature = "games")]
+                app.arcade.main_focus(*focused);
                 if !focused {
                     release_ptt(&app);
                 }
@@ -110,7 +111,7 @@ fn install_native_events(app: &Rc<App>) {
                 }
                 let _ = size;
             }
-            // Leaves a Music / Files / Draw & Guess page (wherever the pointer is: list rows
+            // Leaves a Music / Files page (wherever the pointer is: list rows
             // would swallow it as a Slint pointer event).
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -214,7 +215,7 @@ pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
 }
 
 /// Wire standard winit window events (focus, maximize sync on resize, optional file drop,
-/// and close request) for a detached sub-window (`DrawWindow`, `FilesWindow`, `MusicWindow`).
+/// and close request) for a window beside the main one (detached views, the games).
 pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop>(
     win: &W,
     mut on_focus: FFocus,

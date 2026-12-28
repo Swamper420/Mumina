@@ -13,7 +13,7 @@ mod egg_styles;
 mod hat_art;
 mod shape;
 
-use mumina_protocol::coop::{Chicken, HatId};
+use crate::wire::{Chicken, HatId};
 
 pub const SPRITE_SIDE: usize = 64;
 const SIDE: i32 = SPRITE_SIDE as i32;

@@ -121,10 +121,11 @@ pub fn apply_snapshot(app: &Rc<App>, snap: ClientSnapshot) {
     crate::media::sync_party(app, &snap);
     crate::settings_ui::on_snapshot(app, &snap);
     crate::connect::on_snapshot(app, &snap);
-    crate::draw::on_snapshot(app, &snap);
+    crate::account::on_snapshot(app, &snap);
     crate::files::on_snapshot(app, &snap);
     crate::music::on_snapshot(app, &snap);
-    crate::coop::on_snapshot(app, &snap);
+    #[cfg(feature = "games")]
+    crate::arcade::on_snapshot(app, &snap);
     if !had_snapshot {
         crate::updater::on_first_snapshot(app, &snap);
     }
@@ -175,10 +176,9 @@ fn status_text(snap: &ClientSnapshot, reconnecting: bool) -> (String, String) {
             if let Some(sid) = snap.session_id {
                 tip.push_str(&format!("\nSession #{sid}"));
             }
-            tip.push_str(&format!(
-                "\nYour fingerprint: {}",
-                snap.identity_fingerprint
-            ));
+            if let Some(account) = &snap.account {
+                tip.push_str(&format!("\nSigned in as @{}", account.username));
+            }
             (format!("{name} ({rtt_ms} ms)"), tip)
         }
     }
@@ -273,11 +273,10 @@ fn tree_rows(
             unread: i32::try_from(chat.unread_for(ch.id)).unwrap_or(i32::MAX),
             unread_mentions: i32::try_from(chat.unread_mentions_for(ch.id)).unwrap_or(i32::MAX),
             party: party.into(),
-            game: snap.draw_games.iter().any(|g| g.channel_id == ch.id),
             ..TreeRow::default()
         });
         for p in members {
-            rows.push(peer_row(snap, p, own, speaking));
+            rows.push(peer_row(snap, p, own, speaking, chat));
         }
     }
     let lobby: Vec<&PeerView> = snap
@@ -294,15 +293,24 @@ fn tree_rows(
             ..TreeRow::default()
         });
         for p in lobby {
-            rows.push(peer_row(snap, p, own, speaking));
-        }
-    }
-    for row in &mut rows {
-        if let Some(img) = chat.avatars.get(row.fingerprint.as_str()) {
-            row.avatar = img.clone();
+            rows.push(peer_row(snap, p, own, speaking, chat));
         }
     }
     rows
+}
+
+/// The device of `p`, when its account is online on more than one.
+fn device_of<'a>(peers: &[PeerView], p: &'a PeerView) -> Option<&'a str> {
+    let several = peers.iter().filter(|o| o.pubkey == p.pubkey).count() > 1;
+    (several && !p.device_label.is_empty()).then_some(p.device_label.as_str())
+}
+
+/// Who `p` is, as in the member list: "Terry", or "Terry · Linux PC".
+pub fn peer_name(snap: &ClientSnapshot, p: &PeerView) -> String {
+    match device_of(&snap.peers, p) {
+        Some(device) => format!("{} · {device}", p.nickname),
+        None => p.nickname.clone(),
+    }
 }
 
 fn peer_row(
@@ -310,12 +318,20 @@ fn peer_row(
     p: &PeerView,
     own: Option<u16>,
     speaking: &BTreeSet<u16>,
+    chat: &crate::chat::ChatState,
 ) -> TreeRow {
     let is_self = own == Some(p.session_id);
     TreeRow {
         kind: 1,
         channel_id: p.channel_id.map_or(-1, i32::from),
         name: p.nickname.clone().into(),
+        username: p.username.clone().into(),
+        device: device_of(&snap.peers, p).unwrap_or_default().into(),
+        avatar: chat
+            .avatars
+            .get(&p.pubkey_fingerprint)
+            .cloned()
+            .unwrap_or_default(),
         session_id: i32::from(p.session_id),
         is_self,
         speaking: p.speaking || speaking.contains(&p.session_id),
@@ -329,7 +345,6 @@ fn peer_row(
         local_volume: i32::from(p.local_volume_pct),
         sharing: p.screen_sharing,
         watching: snap.watching_session_ids.contains(&p.session_id),
-        fingerprint: p.pubkey_fingerprint.clone().into(),
         ..TreeRow::default()
     }
 }
@@ -367,7 +382,43 @@ pub fn apply_telemetry(app: &Rc<App>, t: VoiceTelemetry) {
 
 #[cfg(test)]
 mod tests {
-    use super::meter_level;
+    use super::{device_of, meter_level};
+    use mumina_client_core::PeerView;
+
+    fn peer(account: u8, session_id: u16, device: &str) -> PeerView {
+        PeerView {
+            pubkey: [account; 32],
+            session_id,
+            pubkey_fingerprint: String::new(),
+            username: "terry".into(),
+            nickname: "Terry".into(),
+            device_label: device.into(),
+            channel_id: None,
+            self_muted: false,
+            self_deafened: false,
+            server_muted: false,
+            is_admin: false,
+            speaking: false,
+            local_volume_pct: 100,
+            local_muted: false,
+            screen_share_volume_pct: 100,
+            screen_share_muted: false,
+            screen_sharing: false,
+            is_bot: false,
+        }
+    }
+
+    #[test]
+    fn the_device_shows_only_when_an_account_is_online_twice() {
+        let mut peers = vec![peer(1, 1, "Linux PC"), peer(2, 2, "Pixel 9")];
+        assert_eq!(device_of(&peers, &peers[0]), None);
+        peers.push(peer(1, 3, "iPhone"));
+        assert_eq!(device_of(&peers, &peers[0]), Some("Linux PC"));
+        assert_eq!(device_of(&peers, &peers[1]), None);
+        assert_eq!(device_of(&peers, &peers[2]), Some("iPhone"));
+        peers[2].device_label.clear();
+        assert_eq!(device_of(&peers, &peers[2]), None);
+    }
 
     #[test]
     fn meter_maps_db_range() {

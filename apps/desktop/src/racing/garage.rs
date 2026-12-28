@@ -1,9 +1,9 @@
 //! The personal car creator: choices, saved builds and what a build can do.
 use super::{Game, art, color, dents, on};
-use crate::RaceState;
 use crate::app::App;
-use mumina_client_core::racing::stats;
-use mumina_protocol::racing::*;
+use mumina_games_client::racing::stats;
+use mumina_games_ui::RaceState;
+use mumina_racing::wire::*;
 use slint::{ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -143,9 +143,9 @@ pub(super) fn palettes(s: &RaceState<'_>) {
 }
 
 pub(super) fn refresh(app: &Rc<App>, game: &Rc<Game>) {
-    let ctrl = app.ctrl();
+    let games = app.games();
     let weak = Rc::downgrade(game);
-    app.spawn(async move { ctrl.saved_cars().await }, move |_, result| {
+    app.spawn(async move { games.saved_cars().await }, move |_, result| {
         let Some(g) = weak.upgrade() else {
             return;
         };
@@ -213,10 +213,10 @@ pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
             name: name.to_string(),
             paint: g.paint(),
         };
-        let ctrl = app.ctrl();
+        let games = app.games();
         let target = weak.clone();
         app.spawn(
-            async move { ctrl.save_car(car).await },
+            async move { games.save_car(car).await },
             move |app, result| {
                 let Some(g) = target.upgrade() else {
                     return;
@@ -243,10 +243,10 @@ pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
         let Some(name) = g.saved_cars.borrow().get(i).map(|c| c.name.clone()) else {
             return;
         };
-        let ctrl = app.ctrl();
+        let games = app.games();
         let target = weak.clone();
         app.spawn(
-            async move { ctrl.delete_car(name).await },
+            async move { games.delete_car(name).await },
             move |app, result| {
                 let Some(g) = target.upgrade() else {
                     return;

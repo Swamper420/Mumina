@@ -3,25 +3,29 @@
 //! Boundary invariant: ZERO networking, audio DSP, or cryptography logic lives here. Every
 //! feature is implemented in `mumina-client-core`; this crate maps its typed state onto the
 //! Slint view model (`ui/*.slint`) and forwards user intents back to the `ClientController`.
+//!
+//! The games live behind the `games` feature: `arcade` and the modules it opens, with their own
+//! Slint crate (`games-ui/`) and client (`mumina-games-client`).
 
 use mumina_desktop_ui::*;
 
+mod account;
 #[cfg(target_os = "android")]
 pub mod android;
 mod app;
+#[cfg(feature = "games")]
+mod arcade;
 mod attach;
 mod chat;
 mod clipboard;
 #[cfg(target_os = "linux")]
 mod clipboard_wayland;
 mod connect;
+#[cfg(feature = "games")]
 mod coop;
 mod dialogs;
+#[cfg(feature = "games")]
 mod draw;
-mod draw_input;
-mod draw_mask;
-mod draw_select;
-mod draw_surface;
 mod files;
 #[cfg(test)]
 mod fit;
@@ -35,6 +39,7 @@ mod music;
 mod notify;
 mod pages;
 mod pixels;
+#[cfg(feature = "games")]
 mod racing;
 mod settings_map;
 mod settings_ui;

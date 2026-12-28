@@ -24,6 +24,7 @@ pub struct UiState {
     pub speaking: BTreeSet<u16>,
     pub chat: crate::chat::ChatState,
     pub connect: crate::connect::ConnectUi,
+    pub account: crate::account::AccountUi,
     pub settings: crate::settings_ui::SettingsUi,
     pub media: crate::media::MediaUi,
     pub video: crate::video::VideoUi,
@@ -31,8 +32,6 @@ pub struct UiState {
     pub clipboard: crate::clipboard::ClipboardUi,
     pub notify: crate::notify::NotifyUi,
     pub update: crate::updater::UpdaterUi,
-    /// Channel whose freshly created Draw & Guess game still needs its chat invite.
-    pub pending_invite: Option<u16>,
 }
 
 pub struct App {
@@ -42,11 +41,10 @@ pub struct App {
     pub log_reload: LogReload,
     pub st: RefCell<UiState>,
     pub chat_rows: Rc<VecModel<ChatRow>>,
-    pub draw: RefCell<Option<Rc<crate::draw::DrawUi>>>,
     pub files: RefCell<Option<Rc<crate::files::FilesUi>>>,
     pub music: crate::music::MusicUi,
-    pub racing: RefCell<Option<Rc<crate::racing::Game>>>,
-    pub coop: crate::coop::CoopUi,
+    #[cfg(feature = "games")]
+    pub arcade: crate::arcade::Arcade,
 }
 
 impl App {
@@ -57,17 +55,16 @@ impl App {
         log_reload: LogReload,
     ) -> Rc<Self> {
         Rc::new(Self {
+            #[cfg(feature = "games")]
+            arcade: crate::arcade::Arcade::new(&ctrl),
             ui,
             rt,
             ctrl,
             log_reload,
             st: RefCell::new(UiState::default()),
             chat_rows: Rc::new(VecModel::default()),
-            draw: RefCell::new(None),
             files: RefCell::new(None),
             music: crate::music::MusicUi::default(),
-            racing: RefCell::default(),
-            coop: crate::coop::CoopUi::default(),
         })
     }
 
@@ -129,6 +126,7 @@ impl App {
         self.st.borrow().snap.clone()
     }
 
+    #[cfg(feature = "games")]
     pub fn session_id(&self) -> Option<u16> {
         self.st.borrow().snap.as_ref().and_then(|s| s.session_id)
     }
@@ -158,12 +156,10 @@ impl App {
         crate::clipboard::shutdown(self);
         self.st.borrow_mut().video.stop_all();
         crate::media::close_all(self);
-        if let Some(draw) = self.draw.borrow_mut().take() {
-            draw.close();
-        }
         crate::files::close(self);
         crate::music::close(self);
-        self.racing.borrow_mut().take();
+        #[cfg(feature = "games")]
+        crate::arcade::shutdown(self);
     }
 }
 
@@ -180,12 +176,13 @@ pub fn install(app: &Rc<App>) {
     crate::chat::install(app);
     crate::attach::install(app);
     crate::connect::install(app);
+    crate::account::install(app);
     crate::settings_ui::install(app);
     crate::media::install(app);
     crate::files::install(app);
     crate::music::install(app);
-    crate::racing::install(app);
-    crate::coop::install(app);
+    #[cfg(feature = "games")]
+    crate::arcade::install(app);
     crate::updater::install(app);
     start_event_pump(app);
     app.refresh();
@@ -201,9 +198,6 @@ fn start_event_pump(app: &Rc<App>) {
                 Err(RecvError::Lagged(n)) => {
                     tracing::debug!("UI lagged {n} controller events; resyncing");
                     app.refresh();
-                    if let Some(draw) = app.draw.borrow().clone() {
-                        draw.resync(&app);
-                    }
                     crate::files::on_changed(&app);
                 }
                 Err(RecvError::Closed) => break,
@@ -238,21 +232,8 @@ fn on_event(app: &Rc<App>, event: ControllerEvent) {
             }
             app.error(message);
         }
-        ControllerEvent::RaceRooms { opened, .. } => {
-            if let Some(room) = opened.first() {
-                app.notice(format!(
-                    "{} opened the race room \"{}\" ({})",
-                    room.host, room.name, room.track
-                ));
-            }
-        }
+        ControllerEvent::Account(event) => crate::account::on_event(app, event),
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(app),
         ControllerEvent::BotPanelsChanged => crate::music::on_changed(app),
-        ControllerEvent::DrawGame(env) => {
-            let draw = app.draw.borrow().clone();
-            if let Some(draw) = draw {
-                draw.on_event(app, env);
-            }
-        }
     }
 }

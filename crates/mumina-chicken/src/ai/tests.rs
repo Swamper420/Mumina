@@ -3,7 +3,7 @@ use crate::battle::Combatant;
 use crate::moves::MOVES;
 use crate::stats::{Nature, stats_at};
 use crate::types::Element::{self, *};
-use mumina_protocol::coop::BattleEvent;
+use crate::wire::BattleEvent;
 
 fn id(name: &str) -> u8 {
     MOVES.iter().position(|m| m.name == name).expect(name) as u8
@@ -98,7 +98,7 @@ fn ailments_and_cures_are_not_repeated() {
     let mut b = Battle::new(5, me, foe);
     let first = sharp(&b);
     assert!(["Static Ruffle", "Foul Fumes"].contains(&first), "{first}");
-    while b.state(1).2 == mumina_protocol::coop::Status::None {
+    while b.state(1).2 == crate::wire::Status::None {
         act(&mut b, 2, 0);
     }
     assert_eq!(sharp(&b), "Wing Slap");

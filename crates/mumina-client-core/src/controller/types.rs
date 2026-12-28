@@ -1,27 +1,39 @@
-//! Public DTOs, snapshot structs, events, and invite URI parser for `ClientController`.
+//! Public DTOs, snapshot structs, and events for `ClientController`.
 
 use mumina_audio::{AudioDeviceInventory, DenoiserStatus};
-use mumina_crypto::{format_cert_fingerprint, parse_cert_fingerprint};
-use mumina_net::DEFAULT_PORT;
-use mumina_protocol::{ChannelId, ChannelInfo, ScreenShareInfo, SessionId};
+use mumina_protocol::{
+    AccountEvent, AccountId, ChannelId, ChannelInfo, ScreenShareInfo, ServerCapabilities, SessionId,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::ConnectionState;
 use crate::chat::{ChatMessageDeletedEvent, ChatMessageView};
 use crate::hotkeys::HotkeyBackendStatus;
 use crate::models::ModelInstallStatus;
+use crate::session::AccountSnapshot;
 use crate::settings::ClientSettings;
 use crate::video::VideoStreamTelemetry;
-use crate::{ClientError, ConnectionState};
 
+use super::invite::ConnectCredential;
 use super::watch_party::WatchPartyPlayerView;
 
-/// Peer view DTO exposed to the UI channel tree.
+/// Peer view DTO exposed to the UI channel tree. One per connection: an account that is
+/// online on two devices has two.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerView {
-    pub pubkey: mumina_protocol::PublicKeyBytes,
+    /// The account id (what chat senders and mentions carry), the same for all its devices.
+    pub pubkey: AccountId,
     pub session_id: SessionId,
+    /// Fingerprint of the account id, the key of avatars.
     pub pubkey_fingerprint: String,
+    /// Unique on the server; `@username` mentions the account.
+    #[serde(default)]
+    pub username: String,
+    /// The account's display name.
     pub nickname: String,
+    /// Which of the account's devices this is.
+    #[serde(default)]
+    pub device_label: String,
     pub channel_id: Option<ChannelId>,
     pub self_muted: bool,
     pub self_deafened: bool,
@@ -48,7 +60,14 @@ const fn default_volume_pct() -> u16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientSnapshot {
     pub app_version: String,
+    /// Fingerprint of this device's key (not of the account).
     pub identity_fingerprint: String,
+    /// The account we are signed in to while connected.
+    #[serde(default)]
+    pub account: Option<AccountSnapshot>,
+    /// What the connected server offers (nothing while disconnected).
+    #[serde(default)]
+    pub capabilities: ServerCapabilities,
     pub connection: ConnectionState,
     pub session_id: Option<SessionId>,
     pub server_fingerprint: Option<[u8; 32]>,
@@ -92,12 +111,6 @@ pub struct ClientSnapshot {
     /// Our local player following the current channel's party, when joined.
     #[serde(default)]
     pub watch_party_player: Option<WatchPartyPlayerView>,
-    /// Open Draw & Guess games in every channel.
-    #[serde(default)]
-    pub draw_games: Vec<mumina_protocol::DrawGameSummary>,
-    /// Channel of the Draw & Guess game we play in.
-    #[serde(default)]
-    pub draw_game_channel_id: Option<ChannelId>,
     /// The last connection attempt found a server on a newer protocol: update this client.
     #[serde(default)]
     pub server_requires_update: bool,
@@ -133,15 +146,12 @@ pub enum ModelAutoInstallState {
 /// Request parameters for connecting to a Mumina server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectRequest {
-    pub host: String,
-    pub port: u16,
-    pub password: Option<String>,
+    /// `host[:port]`, with an IPv6 host in brackets.
+    pub address: String,
+    pub credential: ConnectCredential,
     pub expected_fingerprint: Option<String>,
     pub save_bookmark: bool,
     pub bookmark_label: Option<String>,
-    /// Store `password` in the server's bookmark for next time (clears it when `false`).
-    #[serde(default)]
-    pub remember_password: bool,
 }
 
 /// Explicit outcome of a TOFU-verified connection attempt.
@@ -252,84 +262,10 @@ pub enum ControllerEvent {
     ChatError {
         message: String,
     },
-    /// A Draw & Guess event for the game window.
-    DrawGame(crate::draw_game::DrawGameEnvelope),
-    /// The race rooms on the server, sent when they change. `opened` are those somebody else
-    /// just opened. Only from servers 8.5 and later.
-    RaceRooms {
-        rooms: Vec<mumina_protocol::racing::LobbySummary>,
-        opened: Vec<mumina_protocol::racing::LobbySummary>,
-    },
     /// The Shared Files list or its status changed (read it with `shared_files`).
     SharedFilesChanged,
     /// A bot panel was published, changed or removed (read them with `bot_panels`).
     BotPanelsChanged,
-}
-
-/// Parsed components of a `mumina://host:port#sha256:...` invite URI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ParsedInviteUri {
-    pub host: String,
-    pub port: u16,
-    pub fingerprint: Option<String>,
-}
-
-/// Parse an invite URI (`mumina://host[:port][#sha256:...]`).
-pub fn parse_invite_uri(uri: &str) -> Result<ParsedInviteUri, ClientError> {
-    let trimmed = uri.trim();
-    let rest = trimmed
-        .strip_prefix("mumina://")
-        .ok_or_else(|| ClientError::InvalidAddress("URI must start with mumina://".into()))?;
-
-    let (authority_raw, fragment) = match rest.split_once('#') {
-        Some((auth, frag)) => (auth, Some(frag.trim())),
-        None => (rest, None),
-    };
-
-    let authority = authority_raw.trim_end_matches('/');
-    if authority.is_empty() {
-        return Err(ClientError::InvalidAddress("missing server host".into()));
-    }
-
-    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
-        let (ipv6, tail) = after_open
-            .split_once(']')
-            .ok_or_else(|| ClientError::InvalidAddress("unclosed IPv6 bracket".into()))?;
-        let port = if let Some(port_str) = tail.strip_prefix(':') {
-            port_str
-                .parse::<u16>()
-                .map_err(|_| ClientError::InvalidAddress("invalid port".into()))?
-        } else if tail.is_empty() {
-            DEFAULT_PORT
-        } else {
-            return Err(ClientError::InvalidAddress(
-                "invalid characters after IPv6 host".into(),
-            ));
-        };
-        (ipv6.to_string(), port)
-    } else if let Some((h, p)) = authority.rsplit_once(':') {
-        if h.is_empty() {
-            return Err(ClientError::InvalidAddress("missing server host".into()));
-        }
-        let port = p
-            .parse::<u16>()
-            .map_err(|_| ClientError::InvalidAddress("invalid port".into()))?;
-        (h.to_string(), port)
-    } else {
-        (authority.to_string(), DEFAULT_PORT)
-    };
-
-    let fingerprint = match fragment {
-        Some(f) if !f.is_empty() => {
-            let parsed = parse_cert_fingerprint(f)?;
-            Some(format_cert_fingerprint(&parsed))
-        }
-        _ => None,
-    };
-
-    Ok(ParsedInviteUri {
-        host,
-        port,
-        fingerprint,
-    })
+    /// An answer to `ClientController::account_request`, or a list that changed since.
+    Account(AccountEvent),
 }

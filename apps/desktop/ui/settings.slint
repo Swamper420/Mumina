@@ -2,8 +2,11 @@
 
 import { EmojiTab } from "emoji.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
+import { AeroButton, AeroComboBox, ConfirmDialog, DialogFrame, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
 import { SettingsState } from "settings_state.slint";
+import { AccountState } from "account_state.slint";
+import { AccountTab } from "settings_account.slint";
+import { MembersTab } from "settings_members.slint";
 import { GeneralTab, AudioTab } from "settings_basic.slint";
 import { SoundsTab } from "settings_sounds.slint";
 import { SoundsState, SoundDialog } from "sounds_state.slint";
@@ -58,17 +61,31 @@ export component SettingsDialog inherits ModalBackdrop {
             SettingsState.close-settings();
         }
         // Phones: a tab picker above the content instead of the tab column.
-        property <[string]> tab-ids: SettingsState.draft.advanced-mode
-            ? ["general", "audio", "sounds", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics", "emoji"]
-            : ["general", "audio", "sounds", "share", "emoji"];
-        property <[string]> tab-names: SettingsState.draft.advanced-mode
-            ? ["General", "Audio", "Sounds", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics", "Server emoji"]
-            : ["General", "Audio", "Sounds", "Screen Share", "Server emoji"];
-        property <int> tab-index: SettingsState.tab == "general" ? 0 : SettingsState.tab == "audio" ? 1 : SettingsState.tab == "sounds" ? 2
-            : SettingsState.tab == "share" ? 3 : SettingsState.tab == "audio_io" ? 4 : SettingsState.tab == "dpdfnet" ? 5
-            : SettingsState.tab == "vad" ? 6 : SettingsState.tab == "opus" ? 7 : SettingsState.tab == "network" ? 8
-            : SettingsState.tab == "identity" ? 9 : SettingsState.tab == "diagnostics" ? 10
-            : SettingsState.tab == "emoji" ? (SettingsState.draft.advanced-mode ? 11 : 4) : 0;
+        // Members & Invites comes and goes with the server's permission.
+        property <bool> advanced: SettingsState.draft.advanced-mode;
+        property <[string]> tab-ids: AccountState.can-invite
+            ? (self.advanced
+                ? ["general", "account", "members", "audio", "sounds", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics", "emoji"]
+                : ["general", "account", "members", "audio", "sounds", "share", "emoji"])
+            : (self.advanced
+                ? ["general", "account", "audio", "sounds", "share", "audio_io", "dpdfnet", "vad", "opus", "network", "identity", "diagnostics", "emoji"]
+                : ["general", "account", "audio", "sounds", "share", "emoji"]);
+        property <[string]> tab-names: AccountState.can-invite
+            ? (self.advanced
+                ? ["General", "Account & Devices", "Members & Invites", "Audio", "Sounds", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics", "Server emoji"]
+                : ["General", "Account & Devices", "Members & Invites", "Audio", "Sounds", "Screen Share", "Server emoji"])
+            : (self.advanced
+                ? ["General", "Account & Devices", "Audio", "Sounds", "Screen Share", "Audio I/O", "DPDFNet", "VAD & PTT", "Opus & Jitter", "Network", "Identity & TOFU", "Diagnostics", "Server emoji"]
+                : ["General", "Account & Devices", "Audio", "Sounds", "Screen Share", "Server emoji"]);
+        // Where "audio" is: every tab after it keeps its distance.
+        property <int> audio-index: AccountState.can-invite ? 3 : 2;
+        property <int> tab-index: SettingsState.tab == "account" ? 1 : SettingsState.tab == "members" ? 2
+            : SettingsState.tab == "audio" ? self.audio-index : SettingsState.tab == "sounds" ? self.audio-index + 1
+            : SettingsState.tab == "share" ? self.audio-index + 2 : SettingsState.tab == "audio_io" ? self.audio-index + 3
+            : SettingsState.tab == "dpdfnet" ? self.audio-index + 4 : SettingsState.tab == "vad" ? self.audio-index + 5
+            : SettingsState.tab == "opus" ? self.audio-index + 6 : SettingsState.tab == "network" ? self.audio-index + 7
+            : SettingsState.tab == "identity" ? self.audio-index + 8 : SettingsState.tab == "diagnostics" ? self.audio-index + 9
+            : SettingsState.tab == "emoji" ? self.audio-index + (self.advanced ? 10 : 3) : 0;
         HorizontalLayout {
             padding: frame.narrow ? 4px : 8px;
             spacing: frame.narrow ? 4px : 8px;
@@ -78,6 +95,14 @@ export component SettingsDialog inherits ModalBackdrop {
                 TabButton {
                     text: "General";
                     id: "general";
+                }
+                TabButton {
+                    text: "Account & Devices";
+                    id: "account";
+                }
+                if AccountState.can-invite: TabButton {
+                    text: "Members & Invites";
+                    id: "members";
                 }
                 TabButton {
                     text: "Audio";
@@ -150,6 +175,8 @@ export component SettingsDialog inherits ModalBackdrop {
                         alignment: start;
                         if SettingsState.tab == "emoji": EmojiTab { }
                         if SettingsState.tab == "general": GeneralTab { }
+                        if SettingsState.tab == "account": AccountTab { }
+                        if SettingsState.tab == "members" && AccountState.can-invite: MembersTab { }
                         if SettingsState.tab == "audio": AudioTab { }
                         if SettingsState.tab == "sounds": SoundsTab { narrow: scroll.visible-width < 540px; }
                         if SettingsState.tab == "share": ShareTab { }
@@ -185,6 +212,20 @@ export component SettingsDialog inherits ModalBackdrop {
                     }
                 }
             }
+        }
+    }
+    if AccountState.confirm-open: ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        title: AccountState.confirm-title;
+        body: AccountState.confirm-body;
+        confirm-text: AccountState.confirm-text;
+        danger: AccountState.confirm-danger;
+        confirm => {
+            AccountState.confirm();
+        }
+        cancel => {
+            AccountState.cancel-confirm();
         }
     }
     if SoundsState.dialog != SoundDialog.none: SoundDialogs {

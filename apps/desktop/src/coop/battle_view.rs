@@ -1,16 +1,16 @@
 //! Battle views, playback steps and rewards mapped onto the Slint structs of `CoopState`.
 
-use mumina_client_core::chicken::{
+use mumina_chicken::{
     BattleEvent, BattlePhase, BattleReward, BattleView, Category, Effect, Fighter, MAX_LEVEL,
     Opponent, TRAINERS, Trainer, describe, effectiveness, element_of, hat_name, level_for_xp,
     move_info, xp_at_level, xp_to_next,
 };
+use mumina_games_ui::{CoopBattleMove, CoopBeat, CoopFighter, CoopReward, CoopState};
 use slint::{ModelRc, SharedString, VecModel};
 
 use super::art::Art;
 use super::battle_playback::{Standing, Step, Tone};
 use super::text;
-use crate::{CoopBattleMove, CoopBeat, CoopFighter, CoopReward, CoopState};
 
 /// My side's index in `fighters`.
 pub fn mine(b: &BattleView) -> usize {
@@ -283,7 +283,7 @@ pub fn turn(b: &BattleView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_client_core::chicken::{Chicken, MOVES, Status};
+    use mumina_chicken::{Chicken, MOVES, Status};
     use slint::Model;
 
     fn fighting(opponent: Opponent, log: Vec<BattleEvent>) -> BattleView {

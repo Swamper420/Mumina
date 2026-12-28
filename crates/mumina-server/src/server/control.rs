@@ -1,27 +1,27 @@
 //! Per-session `ControlMessage` dispatch.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use mumina_protocol::{ControlMessage, SessionId};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{debug, warn};
 
-use crate::coop::Coop;
-use crate::draw_game::{deliver, handle_draw_game_request};
+use crate::accounts::Accounts;
+use crate::games::Games;
 use crate::state::{ScreenShareRequest, ServerState};
 use crate::store::ServerStore;
 use crate::watch_party::{broadcast_parties_ended, handle_watch_party_message};
 
-use super::broadcast_control;
 use super::video::spawn_watcher_stream;
+use super::{broadcast_control, disconnect};
 
 pub(super) async fn handle_control_message(
     msg: ControlMessage,
     session_id: SessionId,
     state: &Arc<RwLock<ServerState>>,
     store: &ServerStore,
-    coop: &Coop,
+    games: &Games,
+    accounts: &Accounts,
     control_tx: &mpsc::Sender<ControlMessage>,
 ) -> bool {
     match msg {
@@ -47,7 +47,7 @@ pub(super) async fn handle_control_message(
                 )
                 .await;
                 broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
-                coop.set_channel(session_id, upd.peer.channel_id).await;
+                games.moved(session_id, upd.peer.channel_id).await;
             }
         }
         ControlMessage::CreateChannel { name, description } => {
@@ -131,12 +131,7 @@ pub(super) async fn handle_control_message(
             session_id: target_id,
             muted,
         } => {
-            let is_admin = state
-                .read()
-                .await
-                .sessions
-                .get(&session_id)
-                .is_some_and(|s| s.peer.is_admin);
+            let is_admin = state.read().await.is_admin(session_id);
             if !is_admin {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -160,12 +155,7 @@ pub(super) async fn handle_control_message(
             session_id: target_id,
             channel_id,
         } => {
-            let is_admin = state
-                .read()
-                .await
-                .sessions
-                .get(&session_id)
-                .is_some_and(|s| s.peer.is_admin);
+            let is_admin = state.read().await.is_admin(session_id);
             if !is_admin {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -192,7 +182,7 @@ pub(super) async fn handle_control_message(
                 )
                 .await;
                 broadcast_parties_ended(&upd.control_targets, &upd.ended_parties).await;
-                coop.set_channel(target_id, upd.peer.channel_id).await;
+                games.moved(target_id, upd.peer.channel_id).await;
             } else {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -205,12 +195,7 @@ pub(super) async fn handle_control_message(
             session_id: target_id,
             reason,
         } => {
-            let is_admin = state
-                .read()
-                .await
-                .sessions
-                .get(&session_id)
-                .is_some_and(|s| s.peer.is_admin);
+            let is_admin = state.read().await.is_admin(session_id);
             if !is_admin {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -233,16 +218,7 @@ pub(super) async fn handle_control_message(
                     .map(|r| r.trim().to_string())
                     .filter(|r| !r.is_empty())
                     .unwrap_or_else(|| "Kicked by server administrator".to_string());
-                let _ = target_tx
-                    .send(ControlMessage::Kicked {
-                        reason: msg.clone(),
-                    })
-                    .await;
-                // Give the control writer a brief moment to flush the Kicked frame before closing.
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(120)).await;
-                    target_conn.close(0u32.into(), msg.as_bytes());
-                });
+                disconnect(target_conn, &target_tx, &msg);
             } else {
                 let _ = control_tx
                     .send(ControlMessage::ControlError {
@@ -276,7 +252,7 @@ pub(super) async fn handle_control_message(
                     }
                     broadcast_parties_ended(&removed.control_targets, &removed.ended_parties).await;
                     for peer in removed.evicted {
-                        coop.set_channel(peer.session_id, peer.channel_id).await;
+                        games.moved(peer.session_id, peer.channel_id).await;
                         broadcast_control(
                             &removed.control_targets,
                             ControlMessage::PeerUpdated(peer),
@@ -290,8 +266,6 @@ pub(super) async fn handle_control_message(
                         },
                     )
                     .await;
-                    let orphaned = state.write().await.close_orphaned_draw_games();
-                    deliver(orphaned).await;
                 }
                 Err(err) => {
                     let _ = control_tx
@@ -299,30 +273,6 @@ pub(super) async fn handle_control_message(
                             message: err.to_string(),
                         })
                         .await;
-                }
-            }
-        }
-        ControlMessage::SetNickname { nickname } => {
-            let update = {
-                let mut guard = state.write().await;
-                guard.rename(session_id, nickname).map(|p| {
-                    let games = guard.rename_player(session_id, &p.nickname);
-                    let parties = guard.rename_presenter(session_id, &p.nickname);
-                    (p, guard.all_control_txs(), games, parties)
-                })
-            };
-            if let Some((peer, targets, games, parties)) = update {
-                if let Err(e) = store
-                    .upsert_known_peer(peer.pubkey, peer.nickname.clone(), peer.is_bot)
-                    .await
-                {
-                    warn!(error=%e,"could not save updated nickname");
-                }
-                coop.rename(session_id, &peer.nickname).await;
-                broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
-                deliver(games).await;
-                for party in parties {
-                    broadcast_control(&targets, ControlMessage::WatchPartyUpdated(party)).await;
                 }
             }
         }
@@ -455,8 +405,8 @@ pub(super) async fn handle_control_message(
         | ControlMessage::StopWatchParty { .. } => {
             handle_watch_party_message(&msg, session_id, state, store, control_tx).await;
         }
-        ControlMessage::DrawGame(request) => {
-            handle_draw_game_request(request, session_id, state, control_tx, store, coop).await;
+        ControlMessage::Account(request) => {
+            accounts.handle(request, session_id, control_tx).await;
         }
         ControlMessage::Ping { nonce } => {
             if control_tx

@@ -6,13 +6,11 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mumina_audio::EncodedVoiceFrame;
-use mumina_net::{
-    quinn, read_cbor_frame, send_voice_datagram, write_cbor_frame, write_stream_kind,
-};
+use mumina_net::{quinn, send_voice_datagram, write_stream_kind};
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ChatFrame, ControlMessage, DrawGameRequest, DrawGameSummary,
-    PROTOCOL_VERSION, PeerInfo, ScreenShareInfo, SessionId, StreamKind, VOICE_DATAGRAM_HEADER_LEN,
-    VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
+    AccountId, AccountRequest, ChannelId, ChannelInfo, ChatFrame, ControlMessage, PROTOCOL_VERSION,
+    PeerInfo, Role, ScreenShareInfo, ServerCapabilities, SessionId, StreamKind,
+    VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
 };
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio::task::JoinHandle;
@@ -26,8 +24,8 @@ mod media;
 mod types;
 
 pub use types::{
-    ChatHistoryPageRaw, ConnectParams, ReceivedVideoFrame, SessionEvent, SessionNetworkStats,
-    VideoTrackSender,
+    AccountSnapshot, ChatHistoryPageRaw, ConnectParams, ReceivedVideoFrame, SessionEvent,
+    SessionNetworkStats, VideoTrackSender,
 };
 use types::{PendingEditHistoryMap, PendingHistoryMap, PendingPosts};
 
@@ -36,7 +34,8 @@ pub struct ClientSession {
     endpoint: quinn::Endpoint,
     conn: quinn::Connection,
     session_id: SessionId,
-    is_admin: bool,
+    account: Arc<std::sync::RwLock<AccountSnapshot>>,
+    capabilities: ServerCapabilities,
     server_name: String,
     server_cert_fingerprint: [u8; 32],
     max_upload_bytes: u64,
@@ -45,7 +44,6 @@ pub struct ClientSession {
     peers: Arc<RwLock<HashMap<SessionId, PeerInfo>>>,
     screen_shares: Arc<RwLock<HashMap<SessionId, ScreenShareInfo>>>,
     watch_parties: WatchPartyRegistry,
-    draw_games: Arc<RwLock<HashMap<ChannelId, DrawGameSummary>>>,
     current_channel: Arc<RwLock<Option<ChannelId>>>,
     control_tx: mpsc::Sender<ControlMessage>,
     chat_tx: mpsc::Sender<ChatFrame>,
@@ -66,44 +64,38 @@ pub struct ClientSession {
 }
 
 impl ClientSession {
-    /// Send one authenticated request to the server's word list catalog.
-    pub(crate) async fn draw_word_list_request(
-        &self,
-        request: mumina_protocol::DrawWordListRequest,
-    ) -> Result<mumina_protocol::DrawWordListResponse, ClientError> {
-        use mumina_protocol::DrawWordListResponse;
-
-        tokio::time::timeout(Duration::from_secs(8), async {
-            let (mut send, mut recv) = self
-                .conn
-                .open_bi()
-                .await
-                .map_err(mumina_net::NetError::from)?;
-            write_stream_kind(&mut send, StreamKind::DrawWordLists).await?;
-            write_cbor_frame(&mut send, &request).await?;
-            let _ = send.finish();
-            match read_cbor_frame(&mut recv).await? {
-                Some(DrawWordListResponse::Error(message)) => {
-                    Err(ClientError::DrawWordList(message))
-                }
-                Some(response) => Ok(response),
-                None => Err(ClientError::DrawWordList(
-                    "The word list stream closed before the server replied.".into(),
-                )),
-            }
-        })
-        .await
-        .map_err(|_| ClientError::DrawWordList("The word list request timed out.".into()))?
-    }
-
     #[must_use]
     pub const fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Our account as the server last described it.
     #[must_use]
-    pub const fn is_admin(&self) -> bool {
-        self.is_admin
+    pub fn account(&self) -> AccountSnapshot {
+        self.read_account().clone()
+    }
+
+    fn read_account(&self) -> std::sync::RwLockReadGuard<'_, AccountSnapshot> {
+        self.account
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Our account id: what messages, reactions, reads and files are compared with.
+    #[must_use]
+    pub fn account_id(&self) -> AccountId {
+        self.read_account().account_id
+    }
+
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.read_account().role == Role::Admin
+    }
+
+    /// What this server offers.
+    #[must_use]
+    pub const fn capabilities(&self) -> &ServerCapabilities {
+        &self.capabilities
     }
 
     #[must_use]
@@ -121,8 +113,19 @@ impl ClientSession {
         self.max_upload_bytes
     }
 
-    pub(crate) fn racing_connection(&self) -> &quinn::Connection {
-        &self.conn
+    /// Open a bidirectional stream of `kind`, for an optional feature with a stream of its own.
+    /// A server without the feature closes it.
+    pub async fn open_stream(
+        &self,
+        kind: StreamKind,
+    ) -> Result<(quinn::SendStream, quinn::RecvStream), ClientError> {
+        let (mut send, recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        write_stream_kind(&mut send, kind).await?;
+        Ok((send, recv))
     }
 
     /// Open the bot panel stream (see `crate::bot_panel`).
@@ -143,6 +146,10 @@ impl ClientSession {
         let mut out: Vec<_> = self.peers.read().await.values().cloned().collect();
         out.sort_by_key(|p| p.session_id);
         out
+    }
+
+    pub async fn peer(&self, session_id: SessionId) -> Option<PeerInfo> {
+        self.peers.read().await.get(&session_id).cloned()
     }
 
     pub async fn screen_shares(&self) -> Vec<ScreenShareInfo> {
@@ -215,16 +222,9 @@ impl ClientSession {
             .await
     }
 
-    /// Open Draw & Guess games, by channel.
-    pub async fn draw_games(&self) -> Vec<DrawGameSummary> {
-        let mut out: Vec<_> = self.draw_games.read().await.values().cloned().collect();
-        out.sort_by_key(|g| g.channel_id);
-        out
-    }
-
-    /// Send a Draw & Guess request (results arrive as `SessionEvent::DrawGame`).
-    pub async fn draw_game_request(&self, request: DrawGameRequest) -> Result<(), ClientError> {
-        self.send_control(ControlMessage::DrawGame(request)).await
+    /// Manage our account, devices and invites. Answers arrive as `SessionEvent::Account`.
+    pub async fn account_request(&self, request: AccountRequest) -> Result<(), ClientError> {
+        self.send_control(ControlMessage::Account(request)).await
     }
 
     pub(super) async fn send_control(&self, msg: ControlMessage) -> Result<(), ClientError> {
@@ -344,11 +344,6 @@ impl ClientSession {
             .send(ControlMessage::DeleteChannel { channel_id })
             .await
             .map_err(|_| ClientError::ChannelClosed)
-    }
-
-    pub async fn set_nickname(&self, nickname: String) -> Result<(), ClientError> {
-        self.send_control(ControlMessage::SetNickname { nickname })
-            .await
     }
 
     pub async fn set_voice_state(

@@ -189,7 +189,7 @@ impl MusicBotEngine {
     pub async fn handle_event(&self, event: BotEvent) {
         match event {
             BotEvent::Chat(msg) => {
-                if msg.sender_pubkey == self.bot.public_key() {
+                if msg.sender_pubkey == self.bot.account_id() {
                     return;
                 }
                 match parse_music_command(&self.core.config.prefix, &msg.body) {

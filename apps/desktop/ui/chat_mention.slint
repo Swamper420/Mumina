@@ -1,4 +1,4 @@
-// `@name` completions above the chat composer. Up/Down move the highlight, Tab or Enter
+// `@username` completions above the chat composer. Up/Down move the highlight, Tab or Enter
 // inserts it, Esc closes the list (keys handled by the composer in `chat.slint`).
 
 import { Theme } from "theme.slint";
@@ -50,13 +50,21 @@ export component MentionAutocomplete inherits Rectangle {
                 color: Theme.text;
                 font-size: Theme.font-size;
                 vertical-alignment: center;
+                horizontal-stretch: item.username == "" ? 1 : 0;
+                overflow: elide;
+            }
+            if item.username != "": Text {
+                text: "@" + item.username;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
             }
             if item.online: Led { tone: Theme.led-online; }
         }
         ta := TipArea {
-            tip: item.online ? "Mention " + item.nickname + " (online)" : "Mention " + item.nickname;
+            tip: "Mention " + (item.username != "" ? "@" + item.username : item.nickname) + (item.online ? " (online)" : "");
             mouse-cursor: pointer;
             clicked => { Store.insert-mention(i); }
         }

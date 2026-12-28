@@ -107,7 +107,7 @@ pub(super) fn mentions(db: &Connection, id: i64) -> rusqlite::Result<Vec<Mention
     .collect()
 }
 
-// Resolve typed names once. Picker selections and unchanged tags on edits take precedence.
+// Resolve typed usernames and display names once. Picker selections and unchanged tags on edits take precedence.
 // Never deliver an ambiguous plain-text tag to several different people.
 pub(super) fn resolve(
     db: &Connection,
@@ -120,11 +120,17 @@ pub(super) fn resolve(
     if picked.len() > 10 {
         return Err(ServerError::Store("Too many mention targets".into()));
     }
+    let mut usernames = if body.contains('@') {
+        accounts::usernames(db)?
+    } else {
+        Vec::new()
+    };
     let mut candidates = Vec::new();
     for tag in picked {
         if roster.contains(&tag)
             || db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM known_peers WHERE pubkey=?1 AND last_nickname=?2)
+                "SELECT EXISTS(SELECT 1 FROM accounts WHERE account_id=?1
+                               AND (display_name=?2 OR username=?2))
              OR EXISTS(SELECT 1 FROM messages WHERE sender_pubkey=?1 AND sender_nickname=?2)",
                 params![tag.pubkey, tag.nickname],
                 |r| r.get::<_, bool>(0),
@@ -133,10 +139,18 @@ pub(super) fn resolve(
             candidates.push(tag);
         } else {
             // A stale picker selection must never silently ping a new holder of the name.
-            roster.retain(|peer| peer.nickname.to_lowercase() != tag.nickname.to_lowercase());
+            let stale = tag.nickname.to_lowercase();
+            roster.retain(|peer| peer.nickname.to_lowercase() != stale);
+            usernames.retain(|(_, name)| name.to_lowercase() != stale);
         }
     }
     candidates.extend(previous);
+    // A username belongs to one person, so it wins over someone else's equal display name.
+    candidates.extend(
+        usernames
+            .into_iter()
+            .map(|(pubkey, nickname)| Mention { nickname, pubkey }),
+    );
     let explicit = candidates.len();
     candidates.append(&mut roster);
     let mut names: Vec<_> = candidates
@@ -189,8 +203,8 @@ pub(super) fn resolve(
 
 pub(super) fn reactions(db: &Connection, id: i64) -> rusqlite::Result<Vec<Reaction>> {
     let mut stmt = db.prepare_cached(
-        "SELECT r.emoji,r.pubkey,COALESCE(k.last_nickname,'')
-         FROM reactions r LEFT JOIN known_peers k ON k.pubkey=r.pubkey
+        "SELECT r.emoji,r.pubkey,COALESCE(a.display_name,'')
+         FROM reactions r LEFT JOIN accounts a ON a.account_id=r.pubkey
          WHERE r.message_id=?1 ORDER BY r.rowid",
     )?;
     let mut rows = stmt.query([id])?;
@@ -754,5 +768,47 @@ mod tests {
         assert_eq!(history.len(), 2);
         drop(db);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_username_wins_over_an_equal_display_name() {
+        let dir = std::env::temp_dir().join(format!("mumina-usernames-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let db = ServerStore::open(&dir, 1 << 20, 1 << 24).unwrap();
+        db.add_test_account([2; 32], "bob", mumina_protocol::Role::Member)
+            .await;
+        let mention = |key: u8, name: &str| Mention {
+            pubkey: [key; 32],
+            nickname: name.into(),
+        };
+        let post = |body: &str, mentions| ChatPost {
+            client_id: mumina_crypto::new_message_id(),
+            channel_id: 1,
+            body: body.into(),
+            attachment_ids: vec![],
+            reply_to: None,
+            mentions,
+        };
+        for (body, picked, want) in [
+            // Bob is offline, and somebody else calls themselves Bob.
+            ("hi @bob", vec![], vec![mention(2, "bob")]),
+            // Picked from the list, the other Bob is meant.
+            ("hi @Bob", vec![mention(3, "Bob")], vec![mention(3, "Bob")]),
+            // Whoever was picked is no longer called that: nobody else is pinged instead.
+            ("hi @bob", vec![mention(4, "bob")], vec![]),
+        ] {
+            let sent = db
+                .commit_post(
+                    [1; 32],
+                    "Ann".into(),
+                    post(body, picked),
+                    vec![mention(3, "Bob")],
+                )
+                .await
+                .unwrap();
+            assert_eq!(sent.1.unwrap().mentions, want, "{body}");
+        }
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

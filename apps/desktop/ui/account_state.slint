@@ -1,0 +1,100 @@
+// The signed-in account: its devices, pairing codes, and the server's members and invites
+// (`src/account.rs`).
+
+export struct DeviceRow {
+    id: string,
+    label: string,
+    // "Last seen 2026-12-24 18:05", or "Online now".
+    detail: string,
+    online: bool,
+    current: bool,
+}
+
+export struct InviteRow {
+    id: string,
+    title: string,
+    detail: string,
+}
+
+export struct AccountRow {
+    id: string,
+    name: string,
+    username: string,
+    detail: string,
+    admin: bool,
+    bot: bool,
+    disabled: bool,
+    online: bool,
+    is-self: bool,
+}
+
+export global AccountState {
+    // Signed in: everything below is about the connected server.
+    in property <bool> connected;
+    in property <string> server-name;
+    in property <string> username;
+    in property <string> role;
+    in property <bool> is-admin;
+    // Admins, and members of servers that let them.
+    in property <bool> can-invite;
+    in-out property <string> error;
+
+    // --- This account ---
+    // The name on the server, and what is typed over it.
+    in property <string> display-name;
+    in-out property <string> display-name-draft;
+    in property <[DeviceRow]> devices;
+    in property <bool> devices-loading;
+
+    // --- Link New Device ---
+    in property <string> pairing-code;
+    in property <int> pairing-seconds;
+    in property <string> pairing-link;
+    // Only when the server hosts the web client.
+    in property <string> pairing-web-link;
+    in property <bool> pairing-busy;
+    out property <bool> pairing-live: self.pairing-code != "" && self.pairing-seconds > 0;
+    out property <string> pairing-clock: floor(self.pairing-seconds / 60) + ":"
+        + (mod(self.pairing-seconds, 60) < 10 ? "0" : "") + mod(self.pairing-seconds, 60);
+
+    // --- Members & Invites ---
+    in-out property <int> invite-role;
+    in-out property <int> invite-uses;
+    in-out property <int> invite-expiry: 2;
+    in property <[string]> invite-roles;
+    in property <[string]> invite-use-names;
+    in property <[string]> invite-expiry-names;
+    // Why the chosen invite cannot be made, empty when it can.
+    in property <string> invite-problem;
+    in property <bool> invite-busy;
+    // The invite just made. Its link cannot be shown again.
+    in property <string> new-invite-title;
+    in property <string> new-invite-link;
+    in property <string> new-invite-web-link;
+    in property <[InviteRow]> invites;
+    in property <bool> invites-loading;
+    in property <[AccountRow]> accounts;
+    in property <bool> accounts-loading;
+
+    // --- Confirmation of the last asked action ---
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+    in property <bool> confirm-danger;
+
+    callback save-display-name();
+    callback start-pairing();
+    callback cancel-pairing();
+    callback copy(string);
+    callback ask-revoke-device(string);
+    callback invite-edited();
+    callback create-invite();
+    callback dismiss-invite();
+    callback ask-revoke-invite(string);
+    callback ask-set-admin(string, bool);
+    callback ask-set-disabled(string, bool);
+    callback ask-recover(string);
+    callback confirm();
+    callback cancel-confirm();
+}

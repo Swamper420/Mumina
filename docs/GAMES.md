@@ -1,10 +1,10 @@
 # Games
 
-Racing and Pet Chickens, explained. Draw & Guess needs no manual: open it from a channel's chat.
+Racing and Pet Chickens, explained. All games open from the **Arcade** button in the desktop client's sidebar, each in its own window. The Android app has no games. Draw & Guess needs no manual: open it from the Arcade and create or join a room, or click an invite in a channel's chat.
 
 ## Racing
 
-Open **Race** in the sidebar. The tabbed panel offers **Lobby** (pick a circuit, set laps as host, ready up, kick, start), **Garage** (customize one of four body styles — **Korolla**, **Nauris**, **Vipera**, or **Brawler** — with RGB paint, accent, wheel rim finish, 6 liveries, 7 spoilers, 5 front wings, racing numbers, road or off-road tires, and 18 tuning points to spread over Engine, Handling and Drift, up to 10 each, saved locally), and **Rooms** (browse, create, or join up to 8 concurrent multiplayer lobbies on your server). **Start race** works offline. Hold **Space** for the handbrake to kick out the tail into a drift; wings trade top speed for cornering grip, and the balance between front and rear decides whether the car understeers or oversteers at speed. Eighteen circuits are built in. Fourteen are real, drawn from survey data with their true corners and relief: **Spa-Francorchamps**, the **Nürburgring Nordschleife**, **Monza**, **Le Mans**, **Monaco**, **Suzuka** (with its flyover), **Silverstone**, **Interlagos**, **Mount Panorama** at Bathurst, **Laguna Seca**, **Kyalami**, **Shanghai**, **Kemora** in Veteli and **Kirkkotie** between Toholampi and Lestijoki.
+Open **Arcade → Race** in the sidebar. The tabbed panel offers **Lobby** (pick a circuit, set laps as host, ready up, kick, start), **Garage** (customize one of four body styles — **Korolla**, **Nauris**, **Vipera**, or **Brawler** — with RGB paint, accent, wheel rim finish, 6 liveries, 7 spoilers, 5 front wings, racing numbers, road or off-road tires, and 18 tuning points to spread over Engine, Handling and Drift, up to 10 each, saved locally), and **Rooms** (browse, create, or join up to 8 concurrent multiplayer lobbies on your server). **Start race** works offline. Hold **Space** for the handbrake to kick out the tail into a drift; wings trade top speed for cornering grip, and the balance between front and rear decides whether the car understeers or oversteers at speed. Eighteen circuits are built in. Fourteen are real, drawn from survey data with their true corners and relief: **Spa-Francorchamps**, the **Nürburgring Nordschleife**, **Monza**, **Le Mans**, **Monaco**, **Suzuka** (with its flyover), **Silverstone**, **Interlagos**, **Mount Panorama** at Bathurst, **Laguna Seca**, **Kyalami**, **Shanghai**, **Kemora** in Veteli and **Kirkkotie** between Toholampi and Lestijoki.
 
 Circuit data: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL, for the centrelines and landmarks of the Nordschleife, Le Mans, Bathurst, Laguna Seca, Kemora and Kirkkotie, and the surroundings of Kyalami and Shanghai) and [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/).
 
@@ -34,7 +34,7 @@ Under **Course**, click a road with **Checkpoint** to span it, or drag to draw y
 
 ## Pet chickens
 
-Open **Chickens** in the chat header (or the dock on a phone). Everyone gets an egg on each server. It hatches after 10 minutes connected to the server. From then on it levels up by battling, up to level 100, and grows features such as a comb, tail feathers, spurs and a crest along the way.
+Open **Arcade → Chickens**. You get an egg on each server the first time you open it there. It hatches after 10 minutes connected to the server. From then on it levels up by battling, up to level 100, and grows features such as a comb, tail feathers, spurs and a crest along the way.
 
 **Battle** is where it happens:
 
@@ -48,4 +48,4 @@ At every new level, pick one of two offered moves or skip. A chicken knows up to
 
 Each turn, both sides pick a move, and against other players you have 45 seconds. Speed and priority decide who goes first. Types, critical hits, stat changes, burns, sleep and the other status effects work much like in classic handheld monster games. Forfeiting or disconnecting loses.
 
-On desktop, up to five chickens from your current channel (yours first) stand or doze at the bottom of the channel list when there is room for them. They make no sound on their own: click one to pet it and hear its cluck, or right-click it to toss it seeds, challenge it or hide the chickens. You can also turn them off in **Settings → General**. Battles, hatching and level-ups are only heard while the Chickens page is open.
+Battles, hatching and level-ups are only heard while the Chickens window is open. A number on the **Arcade** button shows waiting challenges and open Draw & Guess games. Challenges only show there after you have opened Chickens once since starting Mumina.

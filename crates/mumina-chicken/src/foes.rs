@@ -11,10 +11,10 @@ use crate::moves::{Category, Effect, MOVES, Move};
 use crate::rng::{Rng, seed_from};
 use crate::stats::{ivs, nature, stats_at};
 use crate::types::{Element, effectiveness, element_of};
-use mumina_protocol::PublicKeyBytes;
-use mumina_protocol::coop::{
+use crate::wire::{
     Career, Chicken, EGG_SECS, Encounter, MAX_LEVEL, MAX_MOVES, MoveId, xp_at_level,
 };
+use mumina_protocol::PublicKeyBytes;
 
 const WILD_SALT: u64 = 0x5749_4C44_0000_0000;
 

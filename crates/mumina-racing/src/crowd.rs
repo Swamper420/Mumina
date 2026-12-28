@@ -8,7 +8,7 @@ use super::{
     body::{BODY_REACH, Body},
     radius,
 };
-use mumina_protocol::racing::*;
+use crate::wire::*;
 
 const CELL: f32 = 16.;
 /// Spectators stand about a metre wide.

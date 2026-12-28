@@ -9,10 +9,12 @@ User=mumina-bot
 Group=mumina-bot
 StateDirectory=mumina-music-bot
 WorkingDirectory=/var/lib/mumina-music-bot
-# Keep the server password out of the command line (and out of `ps`):
-#   /etc/mumina-bot.env  ->  MUMINA_BOT_PASSWORD=<shared server password>
-EnvironmentFile=-/etc/mumina-bot.env
-# Pin the server certificate with the invite URI printed by `mumina-server init`.
+# The bot joins once with an invite, and is known by its own key (in --data-dir) from then on.
+# Make one with `mumina-server invite create --role bot`, and keep it out of the command line
+# (and out of `ps`). The line can go again when the bot has joined:
+#   /etc/mumina-music-bot.env  ->  MUMINA_BOT_INVITE=<the printed link>
+EnvironmentFile=-/etc/mumina-music-bot.env
+# The part after # pins the server certificate. It is at the end of every invite link.
 ExecStart=/opt/mumina-bot/mumina-music-bot \
   --server "mumina://127.0.0.1:7474#sha256:REPLACE_WITH_SERVER_FINGERPRINT" \
   --nickname MusicBot \

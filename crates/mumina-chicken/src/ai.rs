@@ -13,8 +13,8 @@ use crate::battle::Battle;
 use crate::moves::{Category, move_info};
 use crate::rng::Rng;
 use crate::types::effectiveness;
+use crate::wire::BattleAction;
 use model::Model;
-use mumina_protocol::coop::BattleAction;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Skill {

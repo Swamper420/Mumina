@@ -3,7 +3,7 @@
 //! right that drops as far as a five storey building.
 //! Surroundings traced from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// Sun-bleached grass: straw patches with ragged edges that thicken and thin over the hills.
 fn hillside(x: f32, y: f32) -> Surface {

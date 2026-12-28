@@ -6,19 +6,18 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use mumina_client_core::chicken::{
+use mumina_chicken::{
     BattleAction, BattlePhase, BattleView, CLAIM_SECS, CoopRequest, Opponent, TURN_SECS, element_of,
 };
-use mumina_client_core::controller::coop::{battle_event_sfx, battle_result_sfx};
+use mumina_games_client::{battle_event_sfx, battle_result_sfx};
+use mumina_games_ui::{CoopBeat, CoopReward};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::battle_art::{self, Place};
 use super::battle_playback::{Playback, Standing, Take};
 use super::{battle_view, state, view};
 use crate::app::App;
-use crate::pages;
 use crate::ui_util::sync_model_prop;
-use crate::{CoopBeat, CoopReward};
 
 #[derive(Default)]
 pub struct Local {
@@ -52,9 +51,9 @@ pub fn show(app: &Rc<App>, l: &mut super::Local) {
     if l.battle.playback.battle() != Some(b.battle_id) {
         open(app, l, b);
     }
-    let page_shown = app.store().get_page() == pages::COOP;
+    let window_shown = super::shown(app);
     let lines = view.battle_log.len();
-    match l.battle.playback.take(b, lines, page_shown) {
+    match l.battle.playback.take(b, lines, window_shown) {
         Take::Keep => {}
         Take::Settle => settle(app, l),
         Take::Play { events } => {
@@ -77,15 +76,15 @@ fn closed(app: &Rc<App>) {
     st.set_confirm_forfeit(false);
     st.set_battle_beat(CoopBeat::default());
     st.set_reward(CoopReward::default());
-    if app.store().get_page() != pages::COOP {
+    if !super::shown(app) {
         return;
     }
     // Keys go to the focused item, and the overlay that had the focus is gone. Deferred:
-    // this runs while the page's state is borrowed.
+    // this runs while the coop's state is borrowed.
     let weak = Rc::downgrade(app);
     slint::Timer::single_shot(Duration::ZERO, move || {
         if let Some(app) = weak.upgrade() {
-            app.ui.invoke_focus_composer();
+            super::window(&app).invoke_focus_window();
         }
     });
 }
@@ -147,22 +146,22 @@ fn advance(app: &Rc<App>, l: &mut super::Local) {
     l.battle.beat_tick += 1;
     battle_view::step(&state(app), &mut l.art, b, &step, l.battle.beat_tick);
     let sound = step.event.and_then(|e| battle_event_sfx(b, &e));
-    app.ctrl.play_battle_sfx(sound.into_iter().collect());
+    app.games().play_battle_sfx(sound.into_iter().collect());
     let weak = Rc::downgrade(app);
     l.battle.timer.start(
         slint::TimerMode::SingleShot,
         Duration::from_millis(step.ms.into()),
         move || {
             if let Some(app) = weak.upgrade() {
-                advance(&app, &mut app.coop.local.borrow_mut());
+                advance(&app, &mut app.arcade.coop.local.borrow_mut());
             }
         },
     );
 }
 
-/// End a running playback at once (a click on the field, or the page closing).
+/// End a running playback at once (a click on the field, or the window closing).
 pub fn skip(app: &Rc<App>) {
-    let mut l = app.coop.local.borrow_mut();
+    let mut l = app.arcade.coop.local.borrow_mut();
     if l.battle.playback.playing() {
         settle(app, &mut l);
     }
@@ -221,7 +220,7 @@ fn settle(app: &Rc<App>, l: &mut super::Local) {
             st.set_result_detail(detail.into());
             st.set_reward(battle_view::reward(&mut l.art, b.reward.as_ref()));
             if !std::mem::replace(&mut l.battle.result_heard, true) {
-                app.ctrl.play_battle_sfx(battle_result_sfx(b));
+                app.games().play_battle_sfx(battle_result_sfx(b));
             }
             2
         }
@@ -255,7 +254,7 @@ pub fn act(app: &Rc<App>, slot: i32) {
         return;
     };
     let current = {
-        let l = app.coop.local.borrow();
+        let l = app.arcade.coop.local.borrow();
         if l.battle.playback.playing() {
             return;
         }
@@ -264,7 +263,7 @@ pub fn act(app: &Rc<App>, slot: i32) {
     if super::send(app, CoopRequest::Act(BattleAction::Move(index)))
         && let Some((id, turn)) = current
     {
-        app.coop.local.borrow_mut().battle.chosen = Some((id, turn, slot));
+        app.arcade.coop.local.borrow_mut().battle.chosen = Some((id, turn, slot));
         // Shown as chosen until the turn resolves (the server refuses a second pick anyway).
         let st = state(app);
         st.set_chosen(true);

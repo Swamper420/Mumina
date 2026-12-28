@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelId, DrawGameEvent, DrawGameRequest, DrawGameSummary, PublicKeyBytes, ScreenShareInfo,
-    SessionId, VideoCodec, WatchPartyAction, WatchPartyQueueRequest, WatchPartyState,
+    AccountEvent, AccountId, AccountRequest, AuthCredential, AuthErrorCode, ChannelId,
+    PublicKeyBytes, Role, ScreenShareInfo, ServerCapabilities, SessionId, VideoCodec,
+    WatchPartyAction, WatchPartyQueueRequest, WatchPartyState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,11 +18,16 @@ pub struct ChannelInfo {
     pub position: u16,
 }
 
+/// One connected device. An account with several devices online has several entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerInfo {
     pub session_id: SessionId,
-    pub pubkey: PublicKeyBytes,
-    pub nickname: String,
+    pub account_id: AccountId,
+    /// Unique handle, for `@mentions`.
+    pub username: String,
+    pub display_name: String,
+    /// E.g. "Linux PC".
+    pub device_label: String,
     pub channel_id: Option<ChannelId>,
     pub self_muted: bool,
     pub self_deafened: bool,
@@ -29,7 +35,7 @@ pub struct PeerInfo {
     pub is_admin: bool,
     #[serde(default)]
     pub screen_sharing: bool,
-    /// Automated client (announced by the client at auth, shown with a BOT badge).
+    /// The account has the bot role (shown with a BOT badge).
     #[serde(default)]
     pub is_bot: bool,
 }
@@ -44,17 +50,17 @@ pub enum ControlMessage {
         max_upload_bytes: u64,
     },
     ClientAuth {
-        pubkey: PublicKeyBytes,
-        nickname: String,
-        password: Option<String>,
+        device_pubkey: PublicKeyBytes,
+        /// Over the server nonce and the server's certificate fingerprint.
         signature: Vec<u8>,
-        /// This client is an automated bot (`mumina-bot`), not a person.
-        #[serde(default)]
-        is_bot: bool,
+        credential: AuthCredential,
     },
     AuthOk {
         session_id: SessionId,
-        is_admin: bool,
+        account_id: AccountId,
+        username: String,
+        display_name: String,
+        role: Role,
         channels: Vec<ChannelInfo>,
         peers: Vec<PeerInfo>,
         #[serde(default)]
@@ -62,10 +68,12 @@ pub enum ControlMessage {
         #[serde(default)]
         active_watch_parties: Vec<WatchPartyState>,
         #[serde(default)]
-        active_draw_games: Vec<DrawGameSummary>,
+        capabilities: ServerCapabilities,
     },
     AuthErr {
         reason: String,
+        #[serde(default)]
+        code: AuthErrorCode,
     },
     JoinChannel {
         channel_id: Option<ChannelId>,
@@ -114,9 +122,6 @@ pub enum ControlMessage {
     },
     ControlError {
         message: String,
-    },
-    SetNickname {
-        nickname: String,
     },
     VoiceStateUpdate {
         self_muted: bool,
@@ -189,10 +194,10 @@ pub enum ControlMessage {
     WatchPartyEnded {
         channel_id: ChannelId,
     },
-    /// Client -> server: a Draw & Guess request (see `draw_game`).
-    DrawGame(DrawGameRequest),
-    /// Server -> client: a Draw & Guess event.
-    DrawGameEvent(DrawGameEvent),
+    /// Client -> server: account, device and invite management.
+    Account(AccountRequest),
+    /// Server -> client: the answers, and later changes.
+    AccountEvent(AccountEvent),
     PeerJoined(PeerInfo),
     PeerUpdated(PeerInfo),
     PeerLeft {

@@ -5,16 +5,13 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
+mod account;
 mod bot_panel;
-pub(crate) mod cbor_bytes;
+pub mod cbor_bytes;
 mod chat;
 mod control;
-pub mod coop;
-mod draw_game;
-mod draw_word_lists;
 mod files;
 mod media;
-pub mod racing;
 pub mod search;
 mod video;
 mod voice;
@@ -23,6 +20,13 @@ mod watch_party;
 #[cfg(test)]
 mod tests;
 
+pub use account::{
+    AccountEvent, AccountId, AccountInfo, AccountRequest, AuthCredential, AuthErrorCode,
+    DeviceInfo, InviteInfo, InviteKind, MAX_DEVICE_LABEL_CHARS, MAX_DISPLAY_NAME_CHARS,
+    MAX_USERNAME_CHARS, MIN_USERNAME_CHARS, PAIRING_ALPHABET, PAIRING_CODE_CHARS, PAIRING_TTL_SECS,
+    Role, ServerCapabilities, format_pairing_code, is_valid_username, normalize_pairing_code,
+    suggest_username,
+};
 pub use bot_panel::{
     BotPanel, BotPanelEntry, BotPanelFrame, BotPanelRequest, BotPanelResponse, MAX_ARTIST_RELEASES,
     MAX_CHANNEL_RESULTS, MAX_PANEL_PAGE, MAX_PANEL_QUEUE, MAX_PANEL_TEXT, MAX_PLAYLIST_NAME,
@@ -38,18 +42,6 @@ pub use chat::{
     ReplyPreview, ServerEmoji, SocialEvent,
 };
 pub use control::{ChannelInfo, ControlMessage, PeerInfo};
-pub use draw_game::{
-    CanvasReject, DRAW_CANVAS_HEIGHT, DRAW_CANVAS_WIDTH, DRAW_LOW_TIME_MS, DRAW_SUBPIXEL,
-    DrawCanvas, DrawChatEntry, DrawChatKind, DrawCustomWord, DrawGameEvent, DrawGamePhase,
-    DrawGameRequest, DrawGameSettings, DrawGameState, DrawGameSummary, DrawOp, DrawPlayerInfo,
-    DrawTurnEndReason, DrawTurnScore, MAX_BRUSH_DIAMETER_PX, MAX_CANVAS_POINTS,
-    MAX_CUSTOM_WORDS_PER_PLAYER, MAX_DRAW_GUESS_CHARS, MAX_DRAW_OPS_PER_BATCH, MAX_DRAW_WORD_CHARS,
-    MAX_LASSO_POINTS, MAX_POINTS_PER_OP, MAX_SAVEABLE_WORDS, PasteTransform,
-};
-pub use draw_word_lists::{
-    DrawWordListDraft, DrawWordListRequest, DrawWordListResponse, DrawWordListSummary,
-    DrawWordListVersion, MAX_DRAW_LIST_WORDS,
-};
 pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_file};
 pub use media::{
     AttachmentMetaDto, ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest,
@@ -68,8 +60,8 @@ pub use watch_party::{
     WatchPartyState, is_watch_party_mime,
 };
 
-/// Current Mumina wire protocol version (v7 adds replies, pins and avatars).
-pub const PROTOCOL_VERSION: u8 = 8;
+/// Current Mumina wire protocol version (v9 replaces the server password with accounts).
+pub const PROTOCOL_VERSION: u8 = 9;
 
 pub const AVATAR_SIDE: u32 = 48;
 pub const AVATAR_BYTES: usize = AVATAR_SIDE as usize * AVATAR_SIDE as usize * 4;
@@ -114,7 +106,7 @@ pub type SessionId = u16;
 /// Channel identifier.
 pub type ChannelId = u16;
 
-/// Stable 32-byte Ed25519 client public key.
+/// 32-byte Ed25519 public key of one device.
 pub type PublicKeyBytes = [u8; 32];
 
 #[derive(Debug, Error)]
@@ -160,13 +152,16 @@ pub enum StreamKind {
     /// Bidirectional bot panel stream: bots publish panels, clients send them requests
     /// (see `BotPanelFrame`).
     BotPanel = 0x0A,
-    /// Optional bidirectional arcade race (one driver per authenticated session).
+    /// Optional bidirectional arcade race, one driver per authenticated session (see
+    /// `mumina_racing::wire`).
     Racing = 0x0D,
     TrackLibrary = 0x0E,
-    /// Optional bidirectional pet-chicken stream (see `coop`).
+    /// Optional bidirectional pet-chicken stream (see `mumina_chicken::wire`).
     Coop = 0x0F,
     /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
     VideoTrack = 0x10,
+    /// Optional bidirectional Draw & Guess room (see `mumina_draw::wire`).
+    DrawGame = 0x11,
 }
 
 impl StreamKind {
@@ -193,6 +188,7 @@ impl TryFrom<u8> for StreamKind {
             0x0E => Ok(Self::TrackLibrary),
             0x0F => Ok(Self::Coop),
             0x10 => Ok(Self::VideoTrack),
+            0x11 => Ok(Self::DrawGame),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
     }

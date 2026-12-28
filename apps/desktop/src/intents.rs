@@ -73,22 +73,6 @@ pub fn install(app: &Rc<App>) {
         a.spawn_try(async move { ctrl.kick_peer(sid, None).await });
     });
     let a = Rc::clone(app);
-    store.on_browse_games(move || crate::draw::show_window(&a));
-    let a = Rc::clone(app);
-    store.on_open_game(move |ch| {
-        if let Ok(ch) = u16::try_from(ch) {
-            crate::draw::open_game(&a, ch);
-        }
-    });
-    let a = Rc::clone(app);
-    store.on_create_game(move || {
-        let ch = a.st.borrow().chat.selected;
-        if let Some(ch) = ch {
-            crate::draw::open_game(&a, ch);
-        }
-    });
-
-    let a = Rc::clone(app);
     app.ui
         .global::<MenuState>()
         .on_set_volume(move |volume, muted| {
@@ -117,14 +101,14 @@ fn open_peer_menu(app: &Rc<App>, sid: i32, x: f32, y: f32) {
     };
     let m = app.ui.global::<MenuState>();
     m.set_session_id(sid);
-    m.set_title(peer.nickname.clone().into());
+    m.set_title(crate::view::peer_name(&snap, peer).into());
     m.set_is_self(snap.session_id == Some(peer.session_id));
     m.set_volume(f32::from(peer.local_volume_pct));
     m.set_local_muted(peer.local_muted);
     m.set_server_muted(peer.server_muted);
     m.set_sharing(peer.screen_sharing);
     m.set_watching(snap.watching_session_ids.contains(&peer.session_id));
-    m.set_fingerprint(peer.pubkey_fingerprint.clone().into());
+    m.set_username(peer.username.clone().into());
     m.set_x(x);
     m.set_y(y);
     m.set_kind(1);

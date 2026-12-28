@@ -1,5 +1,3 @@
-use mumina_net::DEFAULT_PORT;
-
 use crate::VoiceActivationMode;
 
 use super::connect::interleave_addrs;
@@ -52,31 +50,6 @@ async fn manual_ptt_edges_and_rebinding_cannot_latch_the_microphone() {
         .unwrap();
     assert!(!ctrl.manual_ptt.load(Ordering::Acquire));
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn parse_invite_uri_variants() {
-    let hex_fp = "a".repeat(64);
-    let uri = format!("mumina://voice.example.org:7474#sha256:{hex_fp}");
-    let parsed = parse_invite_uri(&uri).expect("valid uri");
-    assert_eq!(parsed.host, "voice.example.org");
-    assert_eq!(parsed.port, 7474);
-    assert_eq!(
-        parsed.fingerprint.as_deref(),
-        Some(format!("sha256:{hex_fp}").as_str())
-    );
-
-    let v6 = parse_invite_uri("mumina://[::1]:8443").expect("ipv6 uri");
-    assert_eq!(v6.host, "::1");
-    assert_eq!(v6.port, 8443);
-    assert!(v6.fingerprint.is_none());
-
-    let default_port = parse_invite_uri("mumina://10.0.0.5").expect("default port");
-    assert_eq!(default_port.host, "10.0.0.5");
-    assert_eq!(default_port.port, DEFAULT_PORT);
-
-    assert!(parse_invite_uri("https://example.com").is_err());
-    assert!(parse_invite_uri("mumina://host#sha256:bad").is_err());
 }
 
 #[test]

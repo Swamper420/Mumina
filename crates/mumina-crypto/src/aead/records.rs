@@ -1,0 +1,198 @@
+//! Encryption of small server records, each bound to its owner (and name, or list revision)
+//! under its own domain prefix.
+
+use super::StorageKey;
+use crate::CryptoError;
+
+impl StorageKey {
+    /// Encrypt the prompts in a saved Draw & Guess list.
+    pub fn encrypt_draw_words(
+        &self,
+        list_id: u32,
+        revision: u32,
+        owner: &[u8; 32],
+        plaintext: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&draw_words_aad(list_id, revision, owner), plaintext)
+    }
+
+    /// Decrypt prompts bound to their list, revision and creator.
+    pub fn decrypt_draw_words(
+        &self,
+        list_id: u32,
+        revision: u32,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&draw_words_aad(list_id, revision, owner), nonce, ciphertext)
+    }
+
+    pub fn encrypt_avatar(
+        &self,
+        owner: &[u8; 32],
+        rgba: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/avatar/1".as_slice(), owner].concat(), rgba)
+    }
+    pub fn decrypt_avatar(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/avatar/1".as_slice(), owner].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    /// Encrypt a pet chicken profile bound to its owner.
+    pub fn encrypt_chicken(
+        &self,
+        owner: &[u8; 32],
+        profile: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/chicken/1".as_slice(), owner].concat(), profile)
+    }
+    pub fn decrypt_chicken(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/chicken/1".as_slice(), owner].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    /// Encrypt a recorded chicken cluck bound to its owner.
+    pub fn encrypt_cluck(
+        &self,
+        owner: &[u8; 32],
+        cluck: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&[b"mumina/cluck/1".as_slice(), owner].concat(), cluck)
+    }
+    pub fn decrypt_cluck(
+        &self,
+        owner: &[u8; 32],
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&[b"mumina/cluck/1".as_slice(), owner].concat(), nonce, data)
+    }
+
+    pub fn encrypt_track(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        track: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(
+            &[b"mumina/track/1".as_slice(), owner, name.as_bytes()].concat(),
+            track,
+        )
+    }
+    pub fn decrypt_track(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/track/1".as_slice(), owner, name.as_bytes()].concat(),
+            nonce,
+            data,
+        )
+    }
+
+    pub fn encrypt_emoji(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        rgba: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(
+            &[b"mumina/emoji/1".as_slice(), owner, name.as_bytes()].concat(),
+            rgba,
+        )
+    }
+    pub fn decrypt_emoji(
+        &self,
+        owner: &[u8; 32],
+        name: &str,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(
+            &[b"mumina/emoji/1".as_slice(), owner, name.as_bytes()].concat(),
+            nonce,
+            data,
+        )
+    }
+}
+
+fn draw_words_aad(list_id: u32, revision: u32, owner: &[u8; 32]) -> Vec<u8> {
+    let mut aad = b"mumina-draw-words-v1".to_vec();
+    aad.extend_from_slice(&list_id.to_be_bytes());
+    aad.extend_from_slice(&revision.to_be_bytes());
+    aad.extend_from_slice(owner);
+    aad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn track_aead_binds_owner_name_and_domain() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let (nonce, ct) = key.encrypt_track(&owner, "Dunes", b"circuit").unwrap();
+        assert_eq!(
+            key.decrypt_track(&owner, "Dunes", &nonce, &ct).unwrap(),
+            b"circuit"
+        );
+        assert!(key.decrypt_track(&owner, "Lake", &nonce, &ct).is_err());
+        assert!(key.decrypt_track(&[8; 32], "Dunes", &nonce, &ct).is_err());
+        assert!(key.decrypt_emoji(&owner, "Dunes", &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn chicken_and_cluck_aead_bind_owner_and_domain() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let (nonce, ct) = key.encrypt_chicken(&owner, b"profile").unwrap();
+        assert_eq!(
+            key.decrypt_chicken(&owner, &nonce, &ct).unwrap(),
+            b"profile"
+        );
+        assert!(key.decrypt_chicken(&[8; 32], &nonce, &ct).is_err());
+        assert!(key.decrypt_cluck(&owner, &nonce, &ct).is_err());
+        let (nonce, ct) = key.encrypt_cluck(&owner, b"cluck").unwrap();
+        assert_eq!(key.decrypt_cluck(&owner, &nonce, &ct).unwrap(), b"cluck");
+        assert!(key.decrypt_cluck(&[8; 32], &nonce, &ct).is_err());
+        assert!(key.decrypt_chicken(&owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_avatar(&owner, &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn draw_word_list_aead_binds_list_owner_and_revision() {
+        let key = StorageKey::generate();
+        let owner = [9u8; 32];
+        let words = "jäätelö".as_bytes();
+        let (nonce, ct) = key.encrypt_draw_words(5, 1, &owner, words).unwrap();
+        assert_eq!(
+            key.decrypt_draw_words(5, 1, &owner, &nonce, &ct).unwrap(),
+            words
+        );
+        assert!(key.decrypt_draw_words(6, 1, &owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_draw_words(5, 2, &owner, &nonce, &ct).is_err());
+        assert!(key.decrypt_draw_words(5, 1, &[8; 32], &nonce, &ct).is_err());
+    }
+}

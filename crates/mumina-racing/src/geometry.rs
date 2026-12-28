@@ -1,5 +1,5 @@
 //! Finite checkpoints and raised, two-way crossings.
-use mumina_protocol::racing::*;
+use crate::wire::*;
 
 pub(crate) mod body;
 

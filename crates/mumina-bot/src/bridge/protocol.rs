@@ -36,7 +36,13 @@ impl From<ChannelInfo> for BridgeChannel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgePeer {
     pub session_id: SessionId,
+    /// Whose session this is, in hex. A person has one session for each connected device.
+    pub account_id: String,
+    /// Unique on the server and never changes.
+    pub username: String,
+    /// The display name, which its owner can change.
     pub nickname: String,
+    pub device_label: String,
     /// `None` while the peer is connected but not in a voice channel.
     pub channel_id: Option<ChannelId>,
     pub self_muted: bool,
@@ -48,7 +54,10 @@ impl From<PeerInfo> for BridgePeer {
     fn from(p: PeerInfo) -> Self {
         Self {
             session_id: p.session_id,
-            nickname: p.nickname,
+            account_id: hex::encode(p.account_id),
+            username: p.username,
+            nickname: p.display_name,
+            device_label: p.device_label,
             channel_id: p.channel_id,
             self_muted: p.self_muted,
             self_deafened: p.self_deafened,
@@ -86,6 +95,8 @@ pub enum BridgeEvent {
     Ready {
         protocol: u32,
         session_id: SessionId,
+        /// The bot's own account.
+        account_id: String,
         nickname: String,
         server_name: String,
         identity_fingerprint: String,
@@ -95,7 +106,7 @@ pub enum BridgeEvent {
         peers: Vec<BridgePeer>,
     },
     /// Connecting failed; the bridge exits right after this. `retryable` is `false` for
-    /// certificate pin problems, rejected credentials and bad configuration.
+    /// certificate pin problems, a refused sign-in and bad configuration.
     ConnectFailed {
         message: String,
         retryable: bool,
@@ -118,7 +129,10 @@ pub enum BridgeEvent {
     Chat {
         message_id: i64,
         channel_id: ChannelId,
-        /// The sender's current session, if they are still connected.
+        /// The sender's account; the same whichever device they write from.
+        sender_account: String,
+        /// A current session of the sender, if they are still connected. With several devices
+        /// it is preferably the one in this channel.
         sender_session: Option<SessionId>,
         sender_nickname: String,
         is_own: bool,
@@ -287,5 +301,28 @@ mod tests {
         .expect("json");
         assert_eq!(json["type"], "connect_failed");
         assert_eq!(json["retryable"], false);
+    }
+
+    #[test]
+    fn peers_carry_their_account_in_hex() {
+        let peer = BridgePeer::from(PeerInfo {
+            session_id: 4,
+            account_id: [0xAB; 32],
+            username: "aino".into(),
+            display_name: "Aino".into(),
+            device_label: "Laptop".into(),
+            channel_id: Some(1),
+            self_muted: false,
+            self_deafened: false,
+            server_muted: false,
+            is_admin: false,
+            screen_sharing: false,
+            is_bot: false,
+        });
+        let json = serde_json::to_value(peer).expect("json");
+        assert_eq!(json["account_id"], "ab".repeat(32));
+        assert_eq!(json["username"], "aino");
+        assert_eq!(json["nickname"], "Aino");
+        assert_eq!(json["device_label"], "Laptop");
     }
 }

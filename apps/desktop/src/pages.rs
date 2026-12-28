@@ -1,6 +1,6 @@
-//! Music, Files, Draw & Guess and Chickens open as a page over the main window by default.
-//! Back, Esc or the mouse back button leave the page; Detach moves the view (all but Chickens)
-//! into its own window, and the dock button in that window's title bar brings it back.
+//! Music and Files open as a page over the main window by default. Back, Esc or the mouse back
+//! button leave the page; Detach moves the view into its own window, and the dock button in that
+//! window's title bar brings it back.
 //!
 //! Every Slint window holds its own copy of a global, so a view's Rust side talks to whichever
 //! copy is on screen (`Host::state`). Moving a view copies its global across with functions that
@@ -14,7 +14,7 @@ use slint::ComponentHandle;
 use crate::AppWindow;
 use crate::app::App;
 #[cfg(not(target_os = "android"))]
-use crate::{DrawState, FilesState, MusicState, SettingsState};
+use crate::{FilesState, MusicState, SettingsState};
 
 include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 
@@ -22,8 +22,6 @@ include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 pub const NONE: i32 = 0;
 pub const MUSIC: i32 = 1;
 pub const FILES: i32 = 2;
-pub const DRAW: i32 = 3;
-pub const COOP: i32 = 4;
 
 /// Where a view is shown: a page of the main window, or its own window `W` once detached.
 pub struct Host<W> {
@@ -100,7 +98,6 @@ pub fn show(app: &Rc<App>, page: i32) {
         leave(app, current);
     }
     app.store().set_page(page);
-    app.ctrl.set_coop_page_open(page == COOP);
     if !app.store().get_focused() {
         let _ = app.ui.show();
         // Defer Win32 focus so `WM_ACTIVATE`/`WM_SETFOCUS` does not re-enter inside a click.
@@ -117,7 +114,6 @@ pub fn show(app: &Rc<App>, page: i32) {
 pub fn hide(app: &App, page: i32) {
     if app.store().get_page() == page {
         app.store().set_page(NONE);
-        app.ctrl.set_coop_page_open(false);
         app.ui.invoke_focus_composer();
     }
 }
@@ -127,8 +123,6 @@ fn leave(app: &Rc<App>, page: i32) {
     match page {
         MUSIC => crate::music::back(app),
         FILES => crate::files::back(app),
-        DRAW => crate::draw::back(app),
-        COOP => crate::coop::back(app),
         _ => {}
     }
 }
@@ -147,8 +141,6 @@ pub fn mouse_back(app: &Rc<App>) {
     let closed_something = match page {
         MUSIC => app.ui.global::<MusicState>().invoke_escape(),
         FILES => app.ui.global::<FilesState>().invoke_escape(),
-        DRAW => app.ui.global::<DrawState>().invoke_escape(),
-        COOP => app.ui.global::<crate::CoopState>().invoke_escape(),
         _ => false,
     };
     if !closed_something {
@@ -156,7 +148,7 @@ pub fn mouse_back(app: &Rc<App>) {
     }
 }
 
-/// Focus a detached view's window.
+/// Show a view's own window and give it the focus.
 pub fn focus<W: ComponentHandle>(window: &W) {
     let _ = window.show();
     crate::window::focus_native(window.window());

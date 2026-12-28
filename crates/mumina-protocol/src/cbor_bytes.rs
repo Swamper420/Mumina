@@ -1,5 +1,6 @@
-//! `#[serde(with = "crate::cbor_bytes")]` for `Vec<u8>` fields: encodes a CBOR byte string (one
-//! byte per byte) instead of serde's default array of integers (up to two bytes per byte).
+//! `#[serde(with = "mumina_protocol::cbor_bytes")]` for `Vec<u8>` fields: encodes a CBOR byte
+//! string (one byte per byte) instead of serde's default array of integers (up to two bytes per
+//! byte).
 
 use std::fmt;
 
@@ -43,7 +44,7 @@ impl<'de> Visitor<'de> for BytesVisitor {
     }
 }
 
-/// `#[serde(with = "crate::cbor_bytes::list")]` for `Vec<Vec<u8>>` fields.
+/// `#[serde(with = "mumina_protocol::cbor_bytes::list")]` for `Vec<Vec<u8>>` fields.
 pub mod list {
     use serde::ser::SerializeSeq;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

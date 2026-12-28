@@ -1,5 +1,5 @@
 use super::*;
-use mumina_client_core::chicken::{EGG_SECS, MOVES, xp_at_level};
+use mumina_chicken::{EGG_SECS, MOVES, xp_at_level};
 
 const FIRE: u32 = 0xD8352A;
 const WATER: u32 = 0x3A6FD8;

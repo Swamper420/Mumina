@@ -1,6 +1,6 @@
 //! The pit stop card: ten letters to type, the wait after a wrong one, then repairs.
-use crate::RaceState;
-use mumina_protocol::racing::*;
+use mumina_games_ui::RaceState;
+use mumina_racing::wire::*;
 use slint::{ModelRc, SharedString, VecModel};
 
 /// What the card needs to remember between states. The simulation only counts down, so the

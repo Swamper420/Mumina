@@ -61,9 +61,9 @@ impl MusicBotEngine {
             .filter(|p| p.channel_id.is_some() && p.channel_id == here)
             .map(|p| {
                 if p.is_bot {
-                    format!("{} [bot]", p.nickname)
+                    format!("{} [bot]", p.display_name)
                 } else {
-                    p.nickname
+                    p.display_name
                 }
             })
             .collect();

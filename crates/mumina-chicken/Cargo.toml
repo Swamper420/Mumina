@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 mumina-protocol.workspace = true
+serde.workspace = true

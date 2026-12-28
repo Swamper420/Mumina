@@ -1,0 +1,233 @@
+// Settings → Account & Devices (Basic Mode): the account on the connected server, this device,
+// linking another one, and the devices already linked.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { SettingsLineEdit, SettingsState } from "settings_state.slint";
+import { AccountState, DeviceRow } from "account_state.slint";
+
+/// A secret or link in a read-only field with its Copy button.
+export component CopyRow inherits FieldRow {
+    in property <string> value;
+    in property <string> copy-text: "Copy";
+    AeroLineEdit {
+        mono: true;
+        read-only: true;
+        text: root.value;
+    }
+    AeroButton {
+        text: root.copy-text;
+        clicked => {
+            AccountState.copy(root.value);
+        }
+    }
+}
+
+component AccountBox inherits GroupBox {
+    title: AccountState.server-name != "" ? "Your Account on " + AccountState.server-name : "Your Account";
+    FieldRow {
+        label: "Username";
+        tip: "Your unique handle on this server";
+        Text {
+            text: "@" + AccountState.username;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if AccountState.role != "": Tag {
+            text: AccountState.role;
+            tone: Theme.led-warn;
+        }
+        AeroButton {
+            compact: true;
+            text: "Copy";
+            clicked => {
+                AccountState.copy("@" + AccountState.username);
+            }
+        }
+    }
+    FieldRow {
+        label: "Display name";
+        tip: "The name others see on this server";
+        AeroLineEdit {
+            text <=> AccountState.display-name-draft;
+            accepted => {
+                AccountState.save-display-name();
+            }
+        }
+        AeroButton {
+            text: "Save";
+            enabled: AccountState.display-name-draft != "" && AccountState.display-name-draft != AccountState.display-name;
+            clicked => {
+                AccountState.save-display-name();
+            }
+        }
+    }
+}
+
+component ThisDeviceBox inherits GroupBox {
+    title: "This Device";
+    FieldRow {
+        label: "Device label";
+        tip: "Tells your devices apart when several are online, like Terry · Linux PC";
+        SettingsLineEdit {
+            placeholder: "Linux PC";
+            value: SettingsState.draft.device-label;
+            edited(t) => {
+                SettingsState.draft.device-label = t;
+            }
+        }
+    }
+    FieldRow {
+        label: "Name for new servers";
+        tip: "Suggested as your display name when you join another server";
+        SettingsLineEdit {
+            value: SettingsState.draft.nickname;
+            edited(t) => {
+                SettingsState.draft.nickname = t;
+            }
+        }
+    }
+}
+
+component PairingBox inherits GroupBox {
+    title: "Link New Device";
+    if AccountState.pairing-code == "": Muted {
+        text: "Use this account on another phone or computer. Make a code here, then connect there and type the code or open the link.";
+    }
+    if AccountState.pairing-code != "": HorizontalLayout {
+        spacing: 12px;
+        Text {
+            text: AccountState.pairing-code;
+            color: AccountState.pairing-live ? Theme.text-accent : Theme.text-muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-heading;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: AccountState.pairing-live ? "Works once, for " + AccountState.pairing-clock : "Expired";
+            color: !AccountState.pairing-live ? Theme.text-danger : AccountState.pairing-seconds <= 30 ? Theme.text-warn : Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    if AccountState.pairing-live && AccountState.pairing-link != "": CopyRow {
+        label: "Link";
+        tip: "Opens Mumina on the other device with the code filled in";
+        value: AccountState.pairing-link;
+        copy-text: "Copy Link";
+    }
+    if AccountState.pairing-live && AccountState.pairing-web-link != "": CopyRow {
+        label: "Browser link";
+        tip: "For a device without the Mumina app, like an iPhone";
+        value: AccountState.pairing-web-link;
+        copy-text: "Copy Link";
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        if !AccountState.pairing-live: AeroButton {
+            text: AccountState.pairing-code == "" ? "Link New Device" : "New Code";
+            primary: true;
+            enabled: !AccountState.pairing-busy;
+            clicked => {
+                AccountState.start-pairing();
+            }
+        }
+        if AccountState.pairing-live: AeroButton {
+            text: "Copy Code";
+            primary: true;
+            clicked => {
+                AccountState.copy(AccountState.pairing-code);
+            }
+        }
+        if AccountState.pairing-live: AeroButton {
+            text: "Cancel Code";
+            clicked => {
+                AccountState.cancel-pairing();
+            }
+        }
+    }
+}
+
+component DeviceView inherits HorizontalLayout {
+    in property <DeviceRow> data;
+    spacing: 8px;
+    Led {
+        tone: root.data.online ? Theme.led-online : Theme.led-offline;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: root.data.label;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+    if root.data.current: Tag {
+        text: "THIS DEVICE";
+        tone: Theme.led-online;
+    }
+    if !root.data.current: VerticalLayout {
+        alignment: center;
+        AeroButton {
+            compact: true;
+            danger: true;
+            text: "Revoke...";
+            tip: "Sign this device out and remove its access";
+            clicked => {
+                AccountState.ask-revoke-device(root.data.id);
+            }
+        }
+    }
+}
+
+export component AccountTab inherits VerticalLayout {
+    spacing: 8px;
+    if AccountState.error != "": Banner {
+        text: AccountState.error;
+        tone: Theme.text-danger;
+        close => {
+            AccountState.error = "";
+        }
+    }
+    if !AccountState.connected: Banner {
+        text: "Connect to a server to see your account and link devices.";
+        tone: Theme.text-accent;
+        closable: false;
+    }
+    if AccountState.connected: AccountBox { }
+    ThisDeviceBox { }
+    if AccountState.connected: PairingBox { }
+    if AccountState.connected: GroupBox {
+        title: "Your Devices";
+        if AccountState.devices.length == 0: Muted {
+            text: AccountState.devices-loading ? "Loading your devices..." : "The device list is not available.";
+        }
+        for device[i] in AccountState.devices: VerticalLayout {
+            spacing: 6px;
+            if i > 0: Separator { }
+            DeviceView {
+                data: device;
+            }
+        }
+        Muted {
+            text: "Lost a device? Revoke it here and it can no longer connect as you.";
+        }
+    }
+}

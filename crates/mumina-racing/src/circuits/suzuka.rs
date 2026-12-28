@@ -2,7 +2,7 @@
 //! Dunlop, under the bridge to the hairpin and Spoon, then back over it to 130R and the
 //! Casio Triangle. The amusement park and its Ferris wheel stand beside the last corner.
 use super::{centerline, kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 use std::f32::consts::TAU;
 
 pub fn suzuka() -> Track {

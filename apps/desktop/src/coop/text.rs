@@ -1,6 +1,6 @@
-//! Pure text and colour formatting for the chickens page.
+//! Pure text and colour formatting for the Chickens window.
 
-use mumina_client_core::chicken::{
+use mumina_chicken::{
     Category, Chicken, Element, HATCH_SECS, LEVEL_SECS, MAX_LEVEL, Nature, Stat, Status,
     element_of, level_for_xp, stat_name, xp_at_level, xp_to_next,
 };
@@ -202,7 +202,7 @@ pub fn stages(stages: &[i8; 7]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_client_core::chicken::{Career, EGG_SECS};
+    use mumina_chicken::{Career, EGG_SECS};
     use std::collections::HashSet;
 
     #[test]

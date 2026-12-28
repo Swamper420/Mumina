@@ -2,7 +2,7 @@
 //! Dévote to the Casino, down through the slowest hairpin in racing, flat out through the
 //! tunnel beside the sea, then along the quays past the yachts and the swimming pool.
 use super::{kit::Kit, p, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 type Spot = (f32, f32);
 

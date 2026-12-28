@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use mumina_client_core::chicken::{BattleEvent, BattleView, Fighter, Stat, Status};
+use mumina_chicken::{BattleEvent, BattleView, Fighter, Stat, Status};
 
 /// A whole turn plays within this many milliseconds, however long its log.
 const TURN_MS: u32 = 4000;
@@ -245,7 +245,7 @@ impl Playback {
         self.battle
     }
 
-    /// Take in `view`, whose battle has `lines` log lines by now. Without `animate` (the page
+    /// Take in `view`, whose battle has `lines` log lines by now. Without `animate` (the window
     /// is closed) it always settles.
     pub fn take(&mut self, view: &BattleView, lines: usize, animate: bool) -> Take {
         let after = view.fighters.each_ref().map(Standing::of);

@@ -10,6 +10,42 @@ This blueprint captures all finalized architectural decisions for Mumina's `v8.5
 
 ---
 
+## Status (2026-12-28)
+
+`v8.5.1` is still the released version. The v9 work below is on `main` but not released, and the workspace version is still `8.5.1`.
+
+| Phase | State |
+|---|---|
+| 1. Build speed | Done |
+| 2. Arcade separation | Done (ADR 0018) |
+| 3. Protocol v9, accounts, invites, devices | Code and docs done (ADR 0016), two checks left (below) |
+| 4. Maintainability | Partly done, paused |
+| 5. Web / iOS PWA | Not started (ADR 0017 is reserved for it) |
+
+**Phase 3, verified:** the last full test run passed (core 768 passed, 8 skipped; UI 180 passed, 4 skipped), and so did the full desktop clippy and `cargo fmt --check`. Upgrading a server from the published v8.5.1 binaries, going back to v8.5.1 and upgrading again kept all messages. The upgraded identities were bots; human ones are covered by unit tests only.
+
+**Phase 3, still to run:**
+- `apps/android/build-apk.sh --clippy --abi arm64-v8a` (interrupted, no result)
+- `cargo test -p mumina-server --no-default-features` (last run in Phase 2)
+
+**Not tested in v9 so far:** a Windows build, a full APK build, the Docker build, `cargo dev-ui` as a running app and `scripts/with-sccache.sh`.
+
+**Phase 4, done:** `mumina-crypto` split into modules, `argon2` removed, and the video capture `linux.rs`, `blobs.rs` and music `library.rs` split.
+
+**Phase 4, to do** (nothing of this is in the tree yet):
+- `crates/mumina-session`: session, transfers, files, bot panels, watch-party registry, invite parsing and `ClientError`, without audio or video dependencies. `mumina-client-core` re-exports it at today's paths. `mumina-bot` moves to it, with `cpal`, `ort` and `rustfft` behind a default feature of `mumina-audio`.
+- `WatchPartyHub` with its own lock, outside `RwLock<ServerState>`. Keep the cases one lock covers today correct: a channel emptying or being deleted, and somebody joining while a party changes.
+- Check that a device or account revoked in v9 can't return when a server goes back to v8 and is upgraded again (`store/accounts/migrate.rs`). Not checked yet.
+- Desktop `UiContext` and presenters, `PageId`, a data-driven mobile dock.
+- `ControllerState` grouped into sub-structs.
+- Split the files over 900 lines: `apps/desktop/src/chat.rs`, `mumina-bot/src/bot.rs`, `mumina-client-core/src/video/sink.rs`, `mumina-bot/tests/music_bot_e2e.rs`.
+
+**Before the v9.0 release:** refresh Graphify (`graphify extract . --code-only --cargo`), run `cargo clean` (`target/` is far over 10 GiB), take new README screenshots, write the release notes and bump the version.
+
+**Known limits:** `ClientSnapshot.capabilities` updates only on reconnect, and two devices of one account count as two Draw & Guess players.
+
+---
+
 ## 0. Baseline Audit Summary (`v8.5.1` — `173,638` LOC)
 
 | Subsystem | Rust LOC | Slint LOC | Total LOC | Share | Target Disposition in `v9` |

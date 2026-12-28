@@ -2,14 +2,14 @@
 
 use std::rc::Rc;
 
-use mumina_protocol::{
+use mumina_draw::wire::{
     DrawGameRequest, DrawWordListDraft, DrawWordListRequest, DrawWordListResponse,
     DrawWordListSummary, DrawWordListVersion, MAX_DRAW_LIST_WORDS,
 };
+use mumina_games_ui::DrawState;
 use slint::{ModelRc, SharedString, VecModel};
 
 use super::{DrawUi, view};
-use crate::DrawState;
 use crate::app::App;
 
 #[derive(Default)]
@@ -168,10 +168,10 @@ impl DrawUi {
         ds.set_word_lists_error(SharedString::new());
         let generation = self.word_lists.borrow().generation;
         let list_only = matches!(request, DrawWordListRequest::List);
-        let ctrl = app.ctrl();
+        let games = app.games();
         let weak = Rc::downgrade(self);
         app.spawn(
-            async move { ctrl.draw_word_list_request(request).await },
+            async move { games.draw_word_list_request(request).await },
             move |_, result| {
                 let Some(ui) = weak.upgrade() else { return };
                 if ui.word_lists.borrow().generation != generation {

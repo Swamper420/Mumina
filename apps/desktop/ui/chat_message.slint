@@ -242,6 +242,9 @@ export component MessageRow inherits Rectangle {
                     font-size: Theme.font-size;
                     vertical-alignment: center;
                     overflow: elide;
+                    if root.data.username != "" && !Theme.touch: TipArea {
+                        tip: "@" + root.data.username;
+                    }
                 }
                 if root.data.bot: Tag {
                     text: "BOT";
@@ -257,7 +260,7 @@ export component MessageRow inherits Rectangle {
                 if root.data.mentioned: Tag {
                     text: "MENTIONED YOU";
                     tone: Theme.accent-bot;
-                    tip: "This message tags your nickname";
+                    tip: "This message mentions you";
                 }
                 Text {
                     text: root.data.time;
@@ -604,8 +607,8 @@ export component MessageRow inherits Rectangle {
                 if !root.data.own: AeroButton {
                     compact: true;
                     text: "@";
-                    tip: "Mention " + root.data.nickname;
-                    clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.nickname); }
+                    tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
+                    clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
                 }
                 AeroButton {
                     compact: true;
@@ -662,8 +665,8 @@ export component MessageRow inherits Rectangle {
             if !root.data.own: AeroButton {
                 compact: true;
                 text: "@";
-                tip: "Mention " + root.data.nickname;
-                clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.nickname); }
+                tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
+                clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
             }
             AeroButton {
                 compact: true;

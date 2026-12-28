@@ -31,10 +31,10 @@ There are also a few [games](docs/GAMES.md).
 The server is one Linux program (x86_64 or ARM64) that needs one open port, `7474/udp`. It stores everything in SQLite, so there is no separate database to run. A small VPS or a home mini-PC is enough.
 
 1. Download the server from the [latest release](https://github.com/Swamper420/Mumina/releases/latest) and follow the [setup guide](docs/DEPLOYMENT.md).
-2. Send your friends the invite link and the password you chose.
+2. Open the admin invite that the setup prints, then make an invite link for each friend under **Settings → Members & Invites**.
 3. They install the client from the same release page (`.AppImage`, `.exe` or `.apk`) and paste the link.
 
-There are no accounts: each client has its own key, and the group shares one password. The server and the clients can update themselves with signed releases.
+There are no passwords and no sign-up: an invite makes your account, and every device you link to it has its own key. You can be online on several devices at once. The server and the clients can update themselves with signed releases.
 
 ## Security
 

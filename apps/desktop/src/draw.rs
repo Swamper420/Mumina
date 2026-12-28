@@ -1,23 +1,22 @@
 //! Draw & Guess game window: mirrors the core's game view into `DrawState`, rasterizes the
-//! canvas with the deterministic surface port, and sends the drawer's ops in ordered batches.
+//! canvas with the deterministic `mumina-draw` surface, and sends the drawer's ops in ordered batches.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mumina_client_core::{
-    DrawClock, DrawGameEnvelope, DrawGameEvent, DrawGameRequest, DrawGameView,
+use mumina_draw::input::{Action, Input, OpQueue, Tool, Tools, preview_path};
+use mumina_draw::select::{SelectTool, Selection};
+use mumina_draw::surface::{DrawingSurface, H, MAX_DIAMETER_PX, W, sanitize_op};
+use mumina_draw::wire::{
+    DrawChatEntry, DrawChatKind, DrawGameEvent, DrawGamePhase, DrawGameRequest, DrawGameState,
+    DrawOp, MAX_CANVAS_POINTS,
 };
-use mumina_protocol::{
-    DrawChatEntry, DrawChatKind, DrawGamePhase, DrawGameState, DrawOp, MAX_CANVAS_POINTS,
-};
+use mumina_games_client::{DrawClock, DrawGameEnvelope, DrawGameView};
+use mumina_games_ui::{DrawChatRow, DrawState, DrawWindow};
 use slint::{Color, ComponentHandle, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::app::App;
-use crate::draw_input::{Action, Input, OpQueue, Tool, Tools, preview_path};
-use crate::draw_select::{SelectTool, Selection};
-use crate::draw_surface::{DrawingSurface, H, MAX_DIAMETER_PX, W, sanitize_op};
-use crate::{DrawChatRow, DrawState, DrawWindow};
 
 mod screenshot;
 mod selection;
@@ -25,7 +24,7 @@ mod view;
 mod window;
 mod word_lists;
 pub(crate) use window::show_window;
-pub use window::{back, on_snapshot, open_game};
+pub use window::{on_snapshot, open_game};
 
 /// Batching interval for outgoing drawing ops (about 30 updates per second for viewers).
 const FLUSH_MS: u64 = 30;
@@ -58,8 +57,10 @@ struct Local {
     flush_timer: Option<slint::Timer>,
     paint_timer: Option<slint::Timer>,
     own: Option<u16>,
-    /// Game whose chat invite was posted (the lobby shows "Invite Posted").
-    invite_sent_for: Option<u32>,
+    /// The main window's selected channel, where an invite goes.
+    invite_channel: Option<u16>,
+    /// Room and channel of the last posted invite (the lobby shows "Invite Posted").
+    invite_sent_for: Option<(u32, u16)>,
     /// Turn whose start already focused the guess box.
     focus_turn: u32,
     /// Word & drawer of the most recent reveal (used by Save Picture).
@@ -68,12 +69,12 @@ struct Local {
     /// Turn whose round picture has already been saved.
     screenshot_saved_turn: u32,
     screenshot_path: String,
-    /// `(game_id, turn_id)` whose 5-second countdown cue has already fired.
+    /// `(room_id, turn_id)` whose 5-second countdown cue has already fired.
     warned_critical_turn: Option<(u32, u32)>,
 }
 
 pub struct DrawUi {
-    host: crate::pages::Host<DrawWindow>,
+    window: DrawWindow,
     local: RefCell<Local>,
     word_lists: RefCell<word_lists::WordLists>,
     _ticker: slint::Timer,
@@ -81,14 +82,11 @@ pub struct DrawUi {
 
 impl DrawUi {
     pub fn close(&self) {
-        if let Some(own) = self.host.window() {
-            let _ = own.hide();
-        }
+        let _ = self.window.hide();
     }
 
-    /// `DrawState` in the window that shows the game.
     fn state(&self) -> DrawState<'_> {
-        self.host.state::<DrawState>()
+        self.window.global::<DrawState>()
     }
 
     pub fn on_event(self: &Rc<Self>, app: &Rc<App>, env: DrawGameEnvelope) {
@@ -100,7 +98,11 @@ impl DrawUi {
             l.seq = env.seq;
         }
         match env.event {
-            DrawGameEvent::Listed(_) | DrawGameEvent::Closed { .. } => {}
+            DrawGameEvent::Rooms(_) => {}
+            DrawGameEvent::Error(text) => {
+                self.apply_state(None, None);
+                self.state().set_error(text.into());
+            }
             DrawGameEvent::State(state) => {
                 let old_list = self
                     .local
@@ -154,10 +156,10 @@ impl DrawUi {
 
     /// Reload everything from the core's view (after a lag or on open).
     pub fn resync(self: &Rc<Self>, app: &Rc<App>) {
-        let ctrl = app.ctrl();
+        let games = app.games();
         let me = Rc::clone(self);
         app.spawn(
-            async move { ctrl.draw_game_view().await },
+            async move { games.draw_game_view().await },
             move |_, view| {
                 me.load_view(view);
             },
@@ -402,17 +404,18 @@ impl DrawUi {
             l.in_flight = true;
             l.queue.take_batch()
         };
-        let ctrl = app.ctrl();
+        let games = app.games();
         let me = Rc::clone(self);
         app.spawn(
             async move {
-                ctrl.draw_game_request(DrawGameRequest::Draw { ops: batch })
+                games
+                    .draw_game_request(DrawGameRequest::Draw { ops: batch })
                     .await
             },
             move |app, res| {
                 me.local.borrow_mut().in_flight = false;
                 if let Err(e) = res {
-                    me.state().set_error(e.to_string().into());
+                    me.state().set_error(e.into());
                 }
                 if !me.local.borrow().queue.is_empty() {
                     me.schedule_flush(app);
@@ -422,15 +425,15 @@ impl DrawUi {
     }
 
     fn request(self: &Rc<Self>, app: &Rc<App>, req: DrawGameRequest) {
-        let ctrl = app.ctrl();
+        let games = app.games();
         let me = Rc::clone(self);
         app.spawn(
-            async move { ctrl.draw_game_request(req).await },
+            async move { games.draw_game_request(req).await },
             move |_, res| {
                 let ds = me.state();
                 match res {
                     Ok(()) => ds.set_error(SharedString::new()),
-                    Err(e) => ds.set_error(e.to_string().into()),
+                    Err(e) => ds.set_error(e.into()),
                 }
             },
         );

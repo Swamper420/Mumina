@@ -1,0 +1,66 @@
+// The Arcade: one button that opens the games, each in its own window. Desktop builds with the
+// `games` feature only (`Store.arcade`).
+
+import { Theme } from "theme.slint";
+import { AeroButton, ContextMenuItem } from "widgets.slint";
+import { MenuState, Store } from "store.slint";
+
+/// Shown while `Store.arcade` is set, with a count of whoever is waiting for you to play.
+export component ArcadeButton inherits Rectangle {
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        AeroButton {
+            icon: @image-url("icons/game.svg");
+            text: "Arcade";
+            tip: Store.arcade-tip;
+            active: MenuState.kind == 4;
+            clicked => {
+                Store.open-arcade-menu(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            }
+        }
+    }
+    if Store.arcade-challenges + Store.arcade-games > 0: Rectangle {
+        x: parent.width - self.width + 4px;
+        y: -5px;
+        width: max(15px, count.preferred-width + 8px);
+        height: 15px;
+        border-radius: 7.5px;
+        // Red for a challenge, which runs out in a minute.
+        background: Store.arcade-challenges > 0 ? Theme.led-danger : Theme.accent-unread;
+        count := Text {
+            text: Store.arcade-challenges + Store.arcade-games;
+            color: Theme.text-bright;
+            font-size: Theme.font-size-micro;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// The games in the context menu (`MenuState.kind == 4`).
+export component ArcadeMenu inherits VerticalLayout {
+    spacing: 1px;
+    function open(game: int) {
+        MenuState.kind = 0;
+        Store.open-arcade(game);
+    }
+    if Store.arcade-racing: ContextMenuItem {
+        text: "Race";
+        clicked => {
+            root.open(1);
+        }
+    }
+    if Store.arcade-draw: ContextMenuItem {
+        text: "Draw & Guess" + (Store.arcade-games > 0 ? " (" + Store.arcade-games + " open)" : "");
+        clicked => {
+            root.open(2);
+        }
+    }
+    if Store.arcade-chickens: ContextMenuItem {
+        text: "Chickens" + (Store.arcade-challenges == 1 ? " (1 challenge)" : Store.arcade-challenges > 1 ? " (" + Store.arcade-challenges + " challenges)" : "");
+        clicked => {
+            root.open(3);
+        }
+    }
+}

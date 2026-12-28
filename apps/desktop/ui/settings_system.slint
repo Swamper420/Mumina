@@ -219,7 +219,7 @@ export component ShareTab inherits VerticalLayout {
 export component IdentityTab inherits VerticalLayout {
     spacing: 8px;
     GroupBox {
-        title: "Ed25519 Identity";
+        title: "This Device's Key (Ed25519)";
         FieldRow {
             label: "Fingerprint";
             AeroLineEdit {
@@ -238,7 +238,7 @@ export component IdentityTab inherits VerticalLayout {
             spacing: 6px;
             AeroButton {
                 text: "Export Private Key";
-                tip: "Reveal your identity key (hex) so you can move it to another machine. Keep it secret.";
+                tip: "Reveal this device's key (hex) as a backup. Keep it secret. To use another device, link it under Account & Devices instead.";
                 clicked => {
                     SettingsState.export-identity();
                 }

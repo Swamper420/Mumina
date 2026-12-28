@@ -2,8 +2,9 @@
 # Build a signed Mumina APK without Gradle: cargo (NDK clang) -> libmumina_android.so,
 # javac + d8 -> classes.dex, aapt2 -> resources/manifest, zipalign + apksigner.
 #
-# Usage: apps/android/build-apk.sh [--debug] [--clippy] [--abi arm64-v8a|x86_64]... [--out DIR]
+# Usage: apps/android/build-apk.sh [--debug|--release] [--clippy] [--abi arm64-v8a|x86_64]... [--out DIR]
 #   --clippy  Only lint the Android build (mumina-android + mumina-desktop, -D warnings).
+#             Uses the debug profile unless --release is given.
 #
 # Environment:
 #   ANDROID_HOME          Android SDK (build-tools 35, platforms;android-35, NDK).
@@ -17,18 +18,19 @@
 #   MUMINA_ANDROID_FFMPEG Optional output directory of build-ffmpeg.sh (<dir>/<abi>/): compiles
 #                         the FFmpeg shim against it and bundles its libraries (H.264 screen
 #                         share decoding, chat video playback, watch parties).
-#   CARGO_BUILD_JOBS      Parallel cargo jobs (default: 2).
+#   CARGO_BUILD_JOBS      Parallel cargo jobs (default: from the CPU cores and free memory).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/apps/android"
-PROFILE=release
+PROFILE=""
 CLIPPY=0
 ABIS=()
 OUT="$ROOT/target/android"
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) PROFILE=debug ;;
+        --release) PROFILE=release ;;
         --clippy) CLIPPY=1 ;;
         --abi) ABIS+=("$2"); shift ;;
         --out) OUT="$2"; shift ;;
@@ -37,6 +39,23 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64-v8a)
+if [ -z "$PROFILE" ]; then
+    # Linting needs no optimized dependencies.
+    [ "$CLIPPY" = 1 ] && PROFILE=debug || PROFILE=release
+fi
+
+# The generated UI crate alone can take about 10 GB, so keep that free and allow one more job
+# per 2 GB beyond it.
+default_jobs() {
+    local cores available_gb jobs
+    cores="$(nproc)"
+    available_gb="$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)"
+    jobs=$(((available_gb - 10) / 2))
+    [ "$jobs" -le "$cores" ] || jobs="$cores"
+    [ "$jobs" -ge 1 ] || jobs=1
+    echo "$jobs"
+}
+JOBS="${CARGO_BUILD_JOBS:-$(default_jobs)}"
 # Absolute: LIBOPUS_LIB_DIR and other paths under $OUT are read by build scripts that run in
 # their own crate directory (CI passes `--out dist`).
 mkdir -p "$OUT"
@@ -89,7 +108,7 @@ build_opus() {
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
         -DBUILD_TESTING=OFF > /dev/null
-    cmake --build "$src/build" --target install -j "${CARGO_BUILD_JOBS:-2}" > /dev/null
+    cmake --build "$src/build" --target install -j "$JOBS" > /dev/null
     rm -rf "$src"
 }
 
@@ -124,7 +143,7 @@ for ABI in "${ABIS[@]}"; do
     build_opus "$ABI"
     export LIBOPUS_LIB_DIR="$OUT/opus/$ABI" LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1
 
-    CARGO_ARGS=(-j "${CARGO_BUILD_JOBS:-2}" --target "$TRIPLE" -p mumina-android --locked)
+    CARGO_ARGS=(-j "$JOBS" --target "$TRIPLE" -p mumina-android --locked)
     [ "$PROFILE" = release ] && CARGO_ARGS+=(--release)
     CARGO_CMD=(build "${CARGO_ARGS[@]}")
     [ "$CLIPPY" = 1 ] && CARGO_CMD=(clippy "${CARGO_ARGS[@]}" -p mumina-desktop -- -D warnings)

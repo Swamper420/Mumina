@@ -4,7 +4,6 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
 import { Store } from "store.slint";
-import { CoopState } from "coop_state.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
@@ -130,34 +129,6 @@ export component ChatPane inherits Rectangle {
                         tip: "Browse every image, video, song and file shared on this server";
                         clicked => {
                             Store.open-files();
-                        }
-                    }
-                }
-                if Store.selected-channel >= 0: VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: @image-url("icons/game.svg");
-                        text: Theme.touch ? "" : Store.game-label;
-                        tip: Store.in-game ? "Open the Draw & Guess window" : Store.game-here ? "Join the Draw & Guess game in this channel" : "Start a Draw & Guess game in this channel";
-                        clicked => {
-                            if Store.game-here || Store.in-game {
-                                Store.open-game(Store.selected-channel);
-                            } else {
-                                Store.create-game();
-                            }
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    AeroButton {
-                        compact: true;
-                        icon: @image-url("icons/chicken.svg");
-                        text: Theme.touch ? "" : "Chickens";
-                        tip: "Your pet chicken: style it, learn moves and battle other players' chickens";
-                        clicked => {
-                            CoopState.open();
                         }
                     }
                 }

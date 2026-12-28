@@ -7,14 +7,15 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use mumina_client_core::{
-    BotPanels, BotPanelsStatus, ChatHistoryPageRaw, ClientError, ClientSession, ClientSettings,
-    ConnectParams, IncomingPanelRequest, SessionEvent, WatchPartyView, guess_mime_from_filename,
+    AccountEvent, AccountId, AccountRequest, AuthCredential, AuthErrorCode, BotPanels,
+    BotPanelsStatus, ChatHistoryPageRaw, ClientError, ClientSession, ClientSettings, ConnectParams,
+    IncomingPanelRequest, Role, SessionEvent, WatchPartyView, guess_mime_from_filename,
 };
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint};
 use mumina_net::TofuProbePolicy;
 use mumina_protocol::{
     AttachmentMetaDto, BotPanel, BotPanelResponse, ChannelId, ChannelInfo, ChatMessageDto,
-    PeerInfo, SessionId, WatchPartyAction, WatchPartyState, is_watch_party_mime,
+    PeerInfo, SessionId, WatchPartyAction, WatchPartyState, is_watch_party_mime, suggest_username,
 };
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -88,7 +89,6 @@ pub enum BotEvent {
 /// A connected bot. All methods take `&self`; share it with `Arc<Bot>`.
 pub struct Bot {
     session: Arc<ClientSession>,
-    public_key: [u8; 32],
     identity_fingerprint: String,
     nickname: String,
     audio_mode: BotAudioMode,
@@ -104,8 +104,8 @@ pub struct Bot {
 }
 
 impl Bot {
-    /// Load (or create) the bot identity, verify the server certificate (pinned, invite URI or
-    /// TOFU) and authenticate as a bot.
+    /// Load (or create) the bot identity, verify the server certificate (pinned, invite link or
+    /// TOFU) and sign in. A bot the server does not know yet redeems its invite.
     pub async fn connect(config: BotConfig) -> Result<Self, BotError> {
         let identity_path = config.identity_path();
         let known_path = config.known_servers_path();
@@ -120,7 +120,7 @@ impl Bot {
         .await
         .map_err(|e| BotError::Task(e.to_string()))??;
 
-        let target = ServerTarget::parse(&config.server)?;
+        let (target, token) = config.resolve()?;
         let explicit = config
             .fingerprint
             .as_deref()
@@ -140,10 +140,23 @@ impl Bot {
 
         let mut settings = ClientSettings::default();
         settings.nickname.clone_from(&config.nickname);
+        let invite = token.map(|token| AuthCredential::RedeemInvite {
+            token,
+            username: suggest_username(&config.nickname),
+            display_name: config.nickname.clone(),
+            device_label: settings.device_label.clone(),
+        });
+        let sign_in = SignIn {
+            identity: &identity,
+            settings: &settings,
+            target: &target,
+            invite,
+            trust_on_first_use: config.trust_on_first_use,
+        };
 
         let mut last_err: Option<BotError> = None;
         for addr in addrs {
-            match connect_one(&identity, &settings, &config, &target, addr, pinned).await {
+            match sign_in.connect(addr, pinned).await {
                 Ok((session, fingerprint)) => {
                     if pinned.is_none() || known.get(&target.key()) != Some(fingerprint) {
                         known.insert(target.key(), fingerprint);
@@ -153,13 +166,14 @@ impl Bot {
                             warn!("could not save the server pin to known_servers.txt");
                         }
                     }
-                    return Self::start(session, &identity, &config);
+                    let bot = Self::start(session, &identity, &config)?;
+                    bot.check_account().await;
+                    return Ok(bot);
                 }
-                Err(
-                    err @ (BotError::UnknownFingerprint { .. }
-                    | BotError::FingerprintMismatch { .. }
-                    | BotError::Client(ClientError::AuthRejected(_))),
-                ) => return Err(err),
+                // `Config` covers timeouts too: the next address may still work.
+                Err(err) if err.is_fatal() && !matches!(err, BotError::Config(_)) => {
+                    return Err(err);
+                }
                 Err(err) => last_err = Some(err),
             }
         }
@@ -224,7 +238,6 @@ impl Bot {
         );
         Ok(Self {
             session,
-            public_key: identity.public_key_bytes(),
             identity_fingerprint: identity.fingerprint(),
             nickname: config.nickname.clone(),
             audio_mode: config.audio_mode,
@@ -236,6 +249,23 @@ impl Bot {
             panel_task: std::sync::Mutex::new(None),
             tasks,
         })
+    }
+
+    /// Bring the account in line with the configuration.
+    async fn check_account(&self) {
+        let account = self.session.account();
+        if account.role != Role::Bot {
+            warn!("this is not a bot account, so people see no BOT badge; use a bot invite");
+        }
+        let display_name = self.nickname.trim();
+        if account.display_name != display_name {
+            let request = AccountRequest::SetDisplayName {
+                display_name: display_name.to_string(),
+            };
+            if let Err(err) = self.session.account_request(request).await {
+                warn!(error = %err, "could not change the bot's name");
+            }
+        }
     }
 
     // ---- identity & roster ------------------------------------------------------------------
@@ -250,13 +280,13 @@ impl Bot {
         &self.nickname
     }
 
-    /// The bot's Ed25519 public key (compare with `ChatMessageDto::sender_pubkey`).
+    /// The bot's account (compare with `ChatMessageDto::sender_pubkey`).
     #[must_use]
-    pub const fn public_key(&self) -> [u8; 32] {
-        self.public_key
+    pub fn account_id(&self) -> AccountId {
+        self.session.account_id()
     }
 
-    /// Short fingerprint of the bot's Ed25519 identity (as shown in the UI).
+    /// Short fingerprint of the bot's Ed25519 identity, the key of this device.
     #[must_use]
     pub fn identity_fingerprint(&self) -> &str {
         &self.identity_fingerprint
@@ -735,65 +765,101 @@ impl Drop for Bot {
     }
 }
 
-async fn connect_one(
-    identity: &IdentityKeypair,
-    settings: &ClientSettings,
-    config: &BotConfig,
-    target: &ServerTarget,
-    addr: SocketAddr,
-    pinned: Option<[u8; 32]>,
-) -> Result<(ClientSession, [u8; 32]), BotError> {
-    let policy = Arc::new(match pinned {
-        Some(fp) => TofuProbePolicy::pinned(fp),
-        None => TofuProbePolicy::probe(),
-    });
-    let attempt = |policy: Arc<TofuProbePolicy>| {
-        tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            ClientSession::connect(
-                identity,
-                settings,
-                ConnectParams {
-                    server_addr: addr,
-                    server_name: target.host.clone(),
-                    password: config.password.clone(),
-                    tofu_policy: policy as _,
-                    is_bot: true,
-                },
-            ),
-        )
-    };
-    let result = attempt(Arc::clone(&policy))
-        .await
-        .map_err(|_| BotError::Config(format!("timed out connecting to {addr}")))?;
-    match (result, pinned) {
-        (Ok(session), Some(fp)) => Ok((session, fp)),
-        // A probe policy rejects every certificate, so this only happens if that ever changes.
-        (Ok(session), None) => policy
-            .observed()
-            .map(|fp| (session, fp))
-            .ok_or_else(|| BotError::Config("server presented no certificate".into())),
-        (Err(err), Some(expected)) => match policy.observed() {
-            Some(actual) if actual != expected => Err(BotError::FingerprintMismatch {
+/// Everything one sign-in needs, whichever address of the server it goes to.
+struct SignIn<'a> {
+    identity: &'a IdentityKeypair,
+    settings: &'a ClientSettings,
+    target: &'a ServerTarget,
+    /// Redeemed when the server does not know the bot yet.
+    invite: Option<AuthCredential>,
+    trust_on_first_use: bool,
+}
+
+impl SignIn<'_> {
+    /// Returns the session and the certificate fingerprint of the server.
+    async fn connect(
+        &self,
+        addr: SocketAddr,
+        pinned: Option<[u8; 32]>,
+    ) -> Result<(ClientSession, [u8; 32]), BotError> {
+        let fingerprint = match pinned {
+            Some(fingerprint) => fingerprint,
+            None => self.probe(addr).await?,
+        };
+        let known = self
+            .attempt(addr, fingerprint, AuthCredential::EnrolledDevice)
+            .await;
+        let session = match (known, &self.invite) {
+            (Err(BotError::NoAccount), Some(invite)) => {
+                info!("redeeming the bot's invite");
+                self.attempt(addr, fingerprint, invite.clone()).await?
+            }
+            (known, _) => known?,
+        };
+        Ok((session, fingerprint))
+    }
+
+    /// Learn the fingerprint of an unknown server. The probe policy accepts no certificate, so
+    /// nothing is sent to the server.
+    async fn probe(&self, addr: SocketAddr) -> Result<[u8; 32], BotError> {
+        let policy = Arc::new(TofuProbePolicy::probe());
+        let result = self
+            .session(addr, Arc::clone(&policy), AuthCredential::EnrolledDevice)
+            .await?;
+        let Some(observed) = policy.observed() else {
+            return Err(result.err().map_or_else(
+                || BotError::Config("server presented no certificate".into()),
+                Into::into,
+            ));
+        };
+        let shown = format_cert_fingerprint(&observed);
+        if !self.trust_on_first_use {
+            return Err(BotError::UnknownFingerprint { observed: shown });
+        }
+        info!(fingerprint = %shown, server = %self.target.key(), "trusting server certificate on first use");
+        Ok(observed)
+    }
+
+    async fn attempt(
+        &self,
+        addr: SocketAddr,
+        expected: [u8; 32],
+        credential: AuthCredential,
+    ) -> Result<ClientSession, BotError> {
+        let policy = Arc::new(TofuProbePolicy::pinned(expected));
+        let result = self.session(addr, Arc::clone(&policy), credential).await?;
+        result.map_err(|err| match policy.observed() {
+            Some(actual) if actual != expected => BotError::FingerprintMismatch {
                 expected: format_cert_fingerprint(&expected),
                 actual: format_cert_fingerprint(&actual),
-            }),
-            _ => Err(err.into()),
-        },
-        (Err(err), None) => {
-            let Some(observed) = policy.observed() else {
-                return Err(err.into());
-            };
-            let shown = format_cert_fingerprint(&observed);
-            if !config.trust_on_first_use {
-                return Err(BotError::UnknownFingerprint { observed: shown });
-            }
-            info!(fingerprint = %shown, server = %target.key(), "trusting server certificate on first use");
-            let session = attempt(Arc::new(TofuProbePolicy::pinned(observed)))
-                .await
-                .map_err(|_| BotError::Config(format!("timed out connecting to {addr}")))??;
-            Ok((session, observed))
-        }
+            },
+            _ => match err {
+                ClientError::Auth {
+                    code: AuthErrorCode::NotEnrolled,
+                    ..
+                } => BotError::NoAccount,
+                err => err.into(),
+            },
+        })
+    }
+
+    /// The outer error is a timeout.
+    async fn session(
+        &self,
+        addr: SocketAddr,
+        tofu_policy: Arc<TofuProbePolicy>,
+        credential: AuthCredential,
+    ) -> Result<Result<ClientSession, ClientError>, BotError> {
+        let params = ConnectParams {
+            server_addr: addr,
+            server_name: self.target.host.clone(),
+            credential,
+            tofu_policy,
+        };
+        let connecting = ClientSession::connect(self.identity, self.settings, params);
+        tokio::time::timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| BotError::Config(format!("timed out connecting to {addr}")))
     }
 }
 
@@ -845,7 +911,8 @@ async fn pump_session_events(
                 let _ = events.send(BotEvent::Disconnected { reason }).await;
                 return;
             }
-            // Bots do not present screen shares, play Draw & Guess or care about RTT pongs.
+            SessionEvent::Account(AccountEvent::Error { message }) => BotEvent::Error(message),
+            // Bots do not present screen shares, manage accounts or care about RTT pongs.
             SessionEvent::Social(_)
             | SessionEvent::PinChanged { .. }
             | SessionEvent::AvatarChanged { .. }
@@ -856,7 +923,7 @@ async fn pump_session_events(
             | SessionEvent::RequestVideoKeyframe
             | SessionEvent::VideoUplinkReport { .. }
             | SessionEvent::Kicked { .. }
-            | SessionEvent::DrawGame { .. } => continue,
+            | SessionEvent::Account(_) => continue,
         };
         if events.send(out).await.is_err() {
             return;

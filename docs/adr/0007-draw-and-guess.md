@@ -41,3 +41,9 @@ Constraints:
 - A protocol v5 server rejects v4 clients and vice versa.
 - Game state is lost on server restart (acceptable for a party game).
 - Canvases are capped at 60 000 points per turn to bound snapshots below the 1 MiB frame limit.
+
+## Update (v9): rooms instead of channels
+
+Games are no longer tied to a chat channel or the control stream. They are named rooms on their own
+stream, `StreamKind::DrawGame`, like the race rooms. The engine and rasterizer live in
+`mumina-draw`. See [ADR 0018](0018-optional-arcade.md) and `ARCHITECTURE.md` §4.5.

@@ -1,15 +1,15 @@
-//! Channel CRUD, reordering, and known-peer persistence.
+//! Channel CRUD and reordering.
 
 use std::sync::Arc;
 
 use mumina_protocol::{
-    ChannelId, ChannelInfo, MAX_CHANNEL_DESCRIPTION_CHARS, MAX_CHANNEL_NAME_CHARS, PublicKeyBytes,
+    ChannelId, ChannelInfo, MAX_CHANNEL_DESCRIPTION_CHARS, MAX_CHANNEL_NAME_CHARS,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::config::ServerError;
 
-use super::{ServerStore, library, unix_now_ms};
+use super::{ServerStore, library};
 
 impl ServerStore {
     /// Synchronously load all persisted channels (used during server startup).
@@ -219,34 +219,6 @@ impl ServerStore {
         })
         .await
         .map_err(|e| ServerError::Store(format!("reorder_channels task failed: {e}")))?
-    }
-
-    pub async fn upsert_known_peer(
-        &self,
-        pubkey: PublicKeyBytes,
-        nickname: String,
-        is_bot: bool,
-    ) -> Result<(), ServerError> {
-        let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || {
-            let now = unix_now_ms();
-            let conn = inner
-                .conn
-                .lock()
-                .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
-            conn.execute(
-                "INSERT INTO known_peers (pubkey, last_nickname, first_seen_ms, last_seen_ms, is_bot)
-                 VALUES (?1, ?2, ?3, ?3, ?4)
-                 ON CONFLICT(pubkey) DO UPDATE SET
-                     last_nickname = excluded.last_nickname,
-                     last_seen_ms = excluded.last_seen_ms,
-                     is_bot = excluded.is_bot",
-                params![pubkey.as_slice(), nickname, now, i64::from(is_bot)],
-            )?;
-            Ok(())
-        })
-        .await
-        .map_err(|e| ServerError::Store(format!("store task failed: {e}")))?
     }
 }
 

@@ -1,10 +1,12 @@
 //! Typed client settings (Basic + exhaustive Advanced Mode) persisted as TOML.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use mumina_audio::SoundCue;
+use mumina_crypto::format_pubkey_fingerprint;
+use mumina_protocol::{AccountId, MAX_DEVICE_LABEL_CHARS};
 use mumina_video::{CodecPreference, EncoderPreference};
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +83,6 @@ pub struct ServerBookmark {
     pub host: String,
     pub port: u16,
     pub pinned_fingerprint: Option<String>,
-    /// Server password remembered for this bookmark (opt-in via "Remember password").
-    /// Kept in the user-only settings file and masked in diagnostic bundles.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saved_password: Option<String>,
 }
 
 /// Highest local playback volume for one peer's voice (matches `mumina_audio::MAX_SENDER_GAIN`).
@@ -129,8 +127,8 @@ impl SoundPref {
     }
 }
 
-/// Persisted per-user audio preferences placed on another peer, keyed by their Ed25519
-/// public key fingerprint so volume/mute choices survive reconnects and restarts.
+/// How loud somebody plays here. Saved per device, so two devices of one person have sliders of
+/// their own (see [`ClientSettings::peer_preference`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PeerPreference {
@@ -172,7 +170,10 @@ pub struct ClientSettings {
     pub schema_version: u32,
 
     // --- Basic Mode ---
+    /// Suggested display name when creating an account.
     pub nickname: String,
+    /// What this device is called in the account's device list.
+    pub device_label: String,
     pub advanced_mode: bool,
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
@@ -197,8 +198,6 @@ pub struct ClientSettings {
     pub sounds: BTreeMap<String, SoundPref>,
     /// The sound pack in use, by its id in the pack folder.
     pub sound_pack: Option<String>,
-    /// Show channel-synced roaming chickens in the desktop main window.
-    pub roaming_chickens: bool,
     /// Watch party playback volume (0-100%), remembered from the party panel's slider.
     pub watch_party_volume_pct: u8,
     pub bookmarks: Vec<ServerBookmark>,
@@ -288,6 +287,7 @@ impl Default for ClientSettings {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             nickname: "Guest".to_string(),
+            device_label: default_device_label(),
             advanced_mode: false,
             input_device_id: None,
             output_device_id: None,
@@ -305,7 +305,6 @@ impl Default for ClientSettings {
             classic_sounds: false,
             sounds: BTreeMap::new(),
             sound_pack: None,
-            roaming_chickens: true,
             watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
             bookmarks: vec![ServerBookmark {
                 id: "local-dev".to_string(),
@@ -313,7 +312,6 @@ impl Default for ClientSettings {
                 host: "127.0.0.1".to_string(),
                 port: mumina_net::DEFAULT_PORT,
                 pinned_fingerprint: None,
-                saved_password: None,
             }],
             peer_preferences: BTreeMap::new(),
             preferred_sample_rate_hz: mumina_audio::INTERNAL_SAMPLE_RATE_HZ,
@@ -387,11 +385,25 @@ impl ClientSettings {
         if self.nickname.is_empty() {
             self.nickname = "Guest".to_string();
         }
+        self.device_label = clean_device_label(&self.device_label);
+        if self.device_label.is_empty() {
+            self.device_label = default_device_label();
+        }
         self.input_volume_pct = self.input_volume_pct.min(200);
         self.output_volume_pct = self.output_volume_pct.min(200);
-        self.peer_preferences.retain(|fp, pref| {
+        let accounts: BTreeSet<String> = self
+            .peer_preferences
+            .iter()
+            .filter(|(key, pref)| !key.contains('/') && !pref.is_default())
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.peer_preferences.retain(|key, pref| {
             pref.sanitize();
-            !fp.trim().is_empty() && !pref.is_default()
+            // A device set back to normal still has to win over its account's own entry.
+            let hides_account = key
+                .split_once('/')
+                .is_some_and(|(a, _)| accounts.contains(a));
+            !key.trim().is_empty() && (!pref.is_default() || hides_account)
         });
 
         // Entries of cues this version doesn't know are kept for the one that wrote them.
@@ -501,6 +513,31 @@ impl ClientSettings {
         };
     }
 
+    /// How loud `device_label` of `account` plays here. A device never touched plays the way
+    /// its account does, which is where versions before v9 kept these.
+    #[must_use]
+    pub fn peer_preference(&self, account: &AccountId, device_label: &str) -> PeerPreference {
+        let account = format_pubkey_fingerprint(account);
+        self.peer_preferences
+            .get(&format!("{account}/{device_label}"))
+            .or_else(|| self.peer_preferences.get(&account))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Remember how loud one device of `account` plays. [`Self::sanitize`] drops entries that
+    /// say nothing.
+    pub fn set_peer_preference(
+        &mut self,
+        account: &AccountId,
+        device_label: &str,
+        pref: PeerPreference,
+    ) {
+        let account = format_pubkey_fingerprint(account);
+        self.peer_preferences
+            .insert(format!("{account}/{device_label}"), pref);
+    }
+
     /// How `cue` is set.
     #[must_use]
     pub fn sound_pref(&self, cue: SoundCue) -> SoundPref {
@@ -533,22 +570,24 @@ impl ClientSettings {
         write_user_private(path, rendered.as_bytes())?;
         Ok(())
     }
+}
 
-    /// Copy of these settings with secrets (saved server passwords) masked, for diagnostics.
-    #[must_use]
-    pub fn redacted(&self) -> Self {
-        let mut out = self.clone();
-        for bm in &mut out.bookmarks {
-            if bm.saved_password.is_some() {
-                bm.saved_password = Some("[REDACTED]".to_string());
-            }
-        }
-        out
-    }
+fn clean_device_label(raw: &str) -> String {
+    let label: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_DEVICE_LABEL_CHARS)
+        .collect();
+    label.trim().to_string()
+}
+
+/// The system's name, cut to what a label may hold.
+fn default_device_label() -> String {
+    clean_device_label(&crate::device_label::default_device_label())
 }
 
 /// Publish a complete file in one rename. A failed autosave must leave the
-/// previous settings (including saved passwords) intact.
+/// previous settings intact.
 pub(crate) fn write_user_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -603,6 +642,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_from_before_v9_with_roaming_chickens_still_loads() {
+        let path = settings_path("roaming-chickens");
+        fs::write(
+            &path,
+            "nickname = \"Aino\"\nroaming_chickens = false\nsound_cues = false\n",
+        )
+        .unwrap();
+        let settings = ClientSettings::load_or_default(&path).expect("old settings load");
+        assert_eq!(
+            (settings.nickname.as_str(), settings.sound_cues),
+            ("Aino", false)
+        );
+        settings.save(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("roaming"));
+    }
+
+    #[test]
     fn default_uses_highest_opus_bitrate() {
         let s = ClientSettings::default();
         assert_eq!(s.opus_bitrate_kbps, MAX_OPUS_BITRATE_KBPS);
@@ -621,30 +677,20 @@ mod tests {
     }
 
     #[test]
-    fn saved_passwords_are_redacted_and_settings_file_is_user_only() {
-        let dir = std::env::temp_dir().join(format!("mumina-settings-pw-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("settings.toml");
-
-        let mut s = ClientSettings::default();
-        s.bookmarks[0].saved_password = Some("hunter2".to_string());
-        s.save(&path).expect("save");
-
-        let loaded = ClientSettings::load_or_default(&path).expect("load");
-        assert_eq!(
-            loaded.bookmarks[0].saved_password.as_deref(),
-            Some("hunter2")
-        );
-        let redacted = loaded.redacted();
-        assert_eq!(
-            redacted.bookmarks[0].saved_password.as_deref(),
-            Some("[REDACTED]")
-        );
-        assert!(
-            !toml::to_string(&redacted)
-                .expect("toml")
-                .contains("hunter2")
-        );
+    fn a_saved_v8_password_is_dropped_and_the_file_is_user_only() {
+        let path = settings_path("old-password");
+        fs::write(
+            &path,
+            "nickname = \"Aino\"\n\n[[bookmarks]]\nid = \"bm\"\nlabel = \"Home\"\n\
+             host = \"example.org\"\nport = 7474\nsaved_password = \"hunter2\"\n",
+        )
+        .unwrap();
+        let settings = ClientSettings::load_or_default(&path).expect("old settings load");
+        assert_eq!(settings.bookmarks.len(), 1);
+        assert_eq!(settings.bookmarks[0].host, "example.org");
+        settings.save(&path).expect("save");
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("hunter2") && !saved.contains("password"));
 
         #[cfg(unix)]
         {
@@ -652,7 +698,49 @@ mod tests {
             let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
-        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_device_label_is_never_empty_or_too_long() {
+        let mut s = ClientSettings::default();
+        assert!(!s.device_label.is_empty());
+        let default = s.device_label.clone();
+        s.device_label = " \n\t ".into();
+        s.sanitize();
+        assert_eq!(s.device_label, default);
+        s.device_label = format!(" Laptop\n{}", "ä".repeat(60));
+        s.sanitize();
+        assert!(s.device_label.starts_with("Laptopä"));
+        assert!(s.device_label.chars().count() <= MAX_DEVICE_LABEL_CHARS);
+        let old: ClientSettings = toml::from_str("nickname = \"Aino\"").unwrap();
+        assert_eq!(old.device_label, default);
+    }
+
+    #[test]
+    fn devices_of_one_account_have_their_own_volume() {
+        let quiet = PeerPreference {
+            volume_pct: 40,
+            ..PeerPreference::default()
+        };
+        let (aino, normal) = ([7; 32], PeerPreference::default());
+        let mut s = ClientSettings::default();
+        // As v8 saved it: for the whole account.
+        s.peer_preferences
+            .insert(format_pubkey_fingerprint(&aino), quiet);
+        assert_eq!(s.peer_preference(&aino, "Laptop"), quiet);
+        assert_eq!(s.peer_preference(&aino, "Phone"), quiet);
+        assert_eq!(s.peer_preference(&[8; 32], "Phone"), normal);
+
+        // Back to normal on one device sticks, and leaves the other alone.
+        s.set_peer_preference(&aino, "Phone", normal);
+        s.sanitize();
+        assert_eq!(s.peer_preference(&aino, "Phone"), normal);
+        assert_eq!(s.peer_preference(&aino, "Laptop"), quiet);
+
+        // An entry that says nothing is not kept.
+        s.set_peer_preference(&[8; 32], "Phone", normal);
+        s.sanitize();
+        assert_eq!(s.peer_preferences.len(), 2);
     }
 
     #[test]

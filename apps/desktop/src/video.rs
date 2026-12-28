@@ -95,7 +95,10 @@ pub fn sync(app: &Rc<App>, snap: &ClientSnapshot) {
                     .find(|s| s.session_id == *sid)
             };
             let peer = snap.peers.iter().find(|p| p.session_id == *sid);
-            let name = peer.map_or_else(|| format!("Session {sid}"), |p| p.nickname.clone());
+            let name = peer.map_or_else(
+                || format!("Session {sid}"),
+                |p| crate::view::peer_name(snap, p),
+            );
             let frame = app
                 .st
                 .borrow()

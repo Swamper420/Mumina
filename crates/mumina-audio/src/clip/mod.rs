@@ -13,7 +13,7 @@ use crate::opus_codec::{
 };
 use crate::{AudioError, DPDFNET_HOP_SAMPLES, compute_rms_db};
 
-// Copies of `mumina_protocol::coop::{CLUCK_FRAME_SAMPLES, MAX_CLUCK_PACKETS,
+// Copies of `mumina_chicken::wire::{CLUCK_FRAME_SAMPLES, MAX_CLUCK_PACKETS,
 // MAX_CLUCK_PACKET_BYTES}`; mumina-audio keeps the cluck codec independent of the wire crate.
 // Keep them in sync.
 const CLUCK_FRAME_SAMPLES: usize = 960;

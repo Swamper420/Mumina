@@ -2,7 +2,7 @@
 
 use crate::moves::MOVES;
 use crate::rng::{Rng, seed_from};
-use mumina_protocol::coop::{Chicken, MAX_MOVES, MoveId};
+use crate::wire::{Chicken, MAX_MOVES, MoveId};
 
 /// The moves every chicken hatches with: Peck and Growl.
 pub const STARTERS: [MoveId; 2] = [0, 1];
@@ -103,7 +103,7 @@ pub fn learn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_protocol::coop::{HATCH_SECS, LEVEL_SECS};
+    use crate::wire::{HATCH_SECS, LEVEL_SECS};
 
     fn chicken(level: u64) -> Chicken {
         Chicken {

@@ -8,28 +8,36 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["games"]
+# Races, Draw & Guess and pet chickens. Without it the server has no game code at all, refuses
+# game streams and leaves the games' tables in `mumina.db` alone.
+games = ["dep:mumina-games-server"]
+
 [dependencies]
 bytes.workspace = true
 clap.workspace = true
 hex.workspace = true
-icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
-icu_properties = "2"
-mumina-chicken.workspace = true
 mumina-crypto.workspace = true
+mumina-games-server = { workspace = true, optional = true }
 mumina-net.workspace = true
 mumina-protocol.workspace = true
-mumina-racing.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "process"] }
+tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-unicode-segmentation = "1"
+
+[dev-dependencies]
+# The messages of the game streams, for `tests/server/games.rs`.
+mumina-chicken.workspace = true
+mumina-draw.workspace = true
+mumina-racing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }

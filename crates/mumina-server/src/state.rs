@@ -5,16 +5,16 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
-use mumina_crypto::format_pubkey_fingerprint;
 use mumina_net::quinn;
 use mumina_protocol::{
-    ChannelId, ChannelInfo, ChatFrame, ControlMessage, DrawGameSummary,
-    MAX_SCREEN_SOURCE_NAME_CHARS, PeerInfo, PublicKeyBytes, ScreenShareInfo, SessionId, VideoCodec,
-    VideoFlags, VideoFrame, VoiceDatagram, WatchPartyState,
+    AccountId, ChannelId, ChannelInfo, ChatFrame, ControlMessage, MAX_SCREEN_SOURCE_NAME_CHARS,
+    PeerInfo, PublicKeyBytes, Role, ScreenShareInfo, SessionId, VideoCodec, VideoFlags, VideoFrame,
+    VoiceDatagram, WatchPartyState,
 };
 use tokio::sync::mpsc;
 
-use crate::draw_game::DrawGame;
+use crate::accounts::AskedLists;
+use crate::store::accounts::Login;
 use crate::video_relay::{
     ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
 };
@@ -23,8 +23,12 @@ use crate::watch_party::ActiveWatchParty;
 /// Longest encoder label accepted from a presenter (informational only).
 const MAX_ENCODER_NAME_CHARS: usize = 32;
 
+/// One connection. An account can have several at a time, each with its own roster entry.
 pub struct ActiveSession {
     pub peer: PeerInfo,
+    /// The device key this connection proved.
+    pub(crate) device: PublicKeyBytes,
+    pub(crate) asked: AskedLists,
     pub conn: quinn::Connection,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
@@ -36,7 +40,6 @@ pub struct SessionRegistration {
     pub all_peers: Vec<PeerInfo>,
     pub active_screen_shares: Vec<ScreenShareInfo>,
     pub active_watch_parties: Vec<WatchPartyState>,
-    pub active_draw_games: Vec<DrawGameSummary>,
     pub existing_txs: Vec<mpsc::Sender<ControlMessage>>,
 }
 
@@ -94,46 +97,51 @@ pub struct ScreenShareRequest {
 pub struct ServerState {
     pub(crate) channels: Vec<ChannelInfo>,
     pub(crate) sessions: HashMap<SessionId, ActiveSession>,
-    known_peers: HashMap<PublicKeyBytes, String>,
     screen_shares: HashMap<SessionId, ActiveScreenShare>,
     /// Watch party per voice channel (see `crate::watch_party`).
     pub(crate) watch_parties: HashMap<ChannelId, ActiveWatchParty>,
     /// Server-wide monotonic watch-party revision counter.
     pub(crate) party_revision: u32,
-    /// Draw & Guess game per channel (see `crate::draw_game`).
-    pub(crate) draw_games: HashMap<ChannelId, DrawGame>,
     next_session_id: SessionId,
     max_users: u16,
-    admin_pubkeys: Vec<String>,
+    /// An enabled account is an admin (kept current by `ServerState::apply_accounts`).
+    pub(crate) has_admin: bool,
 }
 
 impl ServerState {
     #[must_use]
-    pub fn new(max_users: u16, admin_pubkeys: Vec<String>, channels: Vec<ChannelInfo>) -> Self {
+    pub fn new(max_users: u16, has_admin: bool, channels: Vec<ChannelInfo>) -> Self {
         Self {
             channels,
             sessions: HashMap::new(),
-            known_peers: HashMap::new(),
             screen_shares: HashMap::new(),
             watch_parties: HashMap::new(),
             party_revision: 0,
-            draw_games: HashMap::new(),
             next_session_id: 1,
             max_users,
-            admin_pubkeys,
+            has_admin,
         }
     }
 
-    /// Allow channel management for configured admins, or any authenticated peer when
-    /// `admin_pubkeys` is empty (default small-group setup).
+    /// Admins manage channels. While a server has no admin, everyone may.
     #[must_use]
     pub fn can_manage_channels(&self, session_id: SessionId) -> bool {
-        if self.admin_pubkeys.is_empty() {
-            return self.sessions.contains_key(&session_id);
-        }
+        self.sessions
+            .get(&session_id)
+            .is_some_and(|s| s.peer.is_admin || !self.has_admin)
+    }
+
+    #[must_use]
+    pub fn is_admin(&self, session_id: SessionId) -> bool {
         self.sessions
             .get(&session_id)
             .is_some_and(|s| s.peer.is_admin)
+    }
+
+    /// `max_users` counts sessions, so somebody on two devices takes two places.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.max_users > 0 && self.sessions.len() >= usize::from(self.max_users)
     }
 
     pub fn add_channel(&mut self, channel: ChannelInfo) -> Vec<mpsc::Sender<ControlMessage>> {
@@ -180,12 +188,6 @@ impl ServerState {
         }
     }
 
-    #[must_use]
-    pub fn is_admin_pubkey(&self, pubkey: &PublicKeyBytes) -> bool {
-        let fp = format_pubkey_fingerprint(pubkey);
-        self.admin_pubkeys.iter().any(|entry| entry.trim() == fp)
-    }
-
     fn allocate_session_id(&mut self) -> Option<SessionId> {
         for _ in 0..u16::MAX {
             let candidate = self.next_session_id;
@@ -200,43 +202,34 @@ impl ServerState {
         None
     }
 
-    /// Register a newly authenticated peer and return its initial state & broadcast targets.
-    pub fn register_session(
+    /// Register a newly authenticated session and return its initial state & broadcast targets.
+    /// `None` when the server is full.
+    pub(crate) fn register_session(
         &mut self,
-        pubkey: PublicKeyBytes,
-        nickname: String,
-        is_bot: bool,
+        login: &Login,
+        device: PublicKeyBytes,
         conn: quinn::Connection,
         control_tx: mpsc::Sender<ControlMessage>,
-    ) -> Result<SessionRegistration, String> {
-        if self.max_users > 0 && self.sessions.len() >= usize::from(self.max_users) {
-            return Err("server user limit reached".to_string());
+    ) -> Option<SessionRegistration> {
+        if self.is_full() {
+            return None;
         }
-        let session_id = self
-            .allocate_session_id()
-            .ok_or_else(|| "no free session IDs available".to_string())?;
-
-        let clean_nick: String = nickname.trim().chars().take(32).collect();
-        let final_nick = if clean_nick.is_empty() {
-            "Guest".to_string()
-        } else {
-            clean_nick
-        };
-
-        let is_admin = self.is_admin_pubkey(&pubkey);
-        self.known_peers.insert(pubkey, final_nick.clone());
+        let session_id = self.allocate_session_id()?;
+        let account = &login.account;
 
         let peer = PeerInfo {
             session_id,
-            pubkey,
-            nickname: final_nick,
+            account_id: account.id,
+            username: account.username.clone(),
+            display_name: account.display_name.clone(),
+            device_label: login.device_label.clone(),
             channel_id: None,
             self_muted: false,
             self_deafened: false,
             server_muted: false,
-            is_admin,
+            is_admin: account.role == Role::Admin,
             screen_sharing: false,
-            is_bot,
+            is_bot: account.role == Role::Bot,
         };
 
         let existing_txs: Vec<_> = self
@@ -249,6 +242,8 @@ impl ServerState {
             session_id,
             ActiveSession {
                 peer: peer.clone(),
+                device,
+                asked: AskedLists::default(),
                 conn,
                 control_tx,
                 chat_tx: None,
@@ -265,13 +260,12 @@ impl ServerState {
             .collect();
         active_screen_shares.sort_by_key(|s| s.session_id);
 
-        Ok(SessionRegistration {
+        Some(SessionRegistration {
             peer,
             channels: self.channels.clone(),
             all_peers,
             active_screen_shares,
             active_watch_parties: self.active_watch_parties(),
-            active_draw_games: self.active_draw_games(),
             existing_txs,
         })
     }
@@ -310,25 +304,6 @@ impl ServerState {
             ended_parties,
             control_targets,
         })
-    }
-
-    /// Use the same nickname limits as registration.
-    pub fn rename(&mut self, id: SessionId, nickname: String) -> Option<PeerInfo> {
-        let session = self.sessions.get_mut(&id)?;
-        let name: String = nickname
-            .trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(32)
-            .collect();
-        let name = if name.is_empty() {
-            "Guest".into()
-        } else {
-            name
-        };
-        session.peer.nickname.clone_from(&name);
-        self.known_peers.insert(session.peer.pubkey, name);
-        Some(session.peer.clone())
     }
 
     /// Update a peer's self-mute / self-deafen state and return updated peer & broadcast list.
@@ -681,20 +656,21 @@ impl ServerState {
             .collect()
     }
 
+    /// The chat streams of everybody else, not counting other devices of the same account.
     #[must_use]
-    pub fn other_chat_txs(&self, exclude_session_id: SessionId) -> Vec<mpsc::Sender<ChatFrame>> {
+    pub fn chat_txs_of_others(&self, account: AccountId) -> Vec<mpsc::Sender<ChatFrame>> {
         self.sessions
-            .iter()
-            .filter(|(sid, _)| **sid != exclude_session_id)
-            .filter_map(|(_, s)| s.chat_tx.clone())
+            .values()
+            .filter(|s| s.peer.account_id != account)
+            .filter_map(|s| s.chat_tx.clone())
             .collect()
     }
 
     #[must_use]
-    pub fn chat_txs_for_pubkey(&self, pubkey: PublicKeyBytes) -> Vec<mpsc::Sender<ChatFrame>> {
+    pub fn chat_txs_of(&self, account: AccountId) -> Vec<mpsc::Sender<ChatFrame>> {
         self.sessions
             .values()
-            .filter(|s| s.peer.pubkey == pubkey)
+            .filter(|s| s.peer.account_id == account)
             .filter_map(|s| s.chat_tx.clone())
             .collect()
     }

@@ -59,6 +59,7 @@ pub fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec
 
 /// Update a Slint `ModelRc<T>` property in place when it already holds a `VecModel<T>`,
 /// avoiding tearing down and recreating repeated items mid-hover or mid-click.
+#[cfg(any(test, feature = "games"))]
 pub fn sync_model_prop<T: Clone + PartialEq + 'static>(
     current: ModelRc<T>,
     set: impl FnOnce(ModelRc<T>),

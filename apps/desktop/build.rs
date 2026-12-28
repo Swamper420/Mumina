@@ -2,10 +2,9 @@ use std::fmt::Write as _;
 
 /// Views that move between the main window (as a page) and their own window: (`.slint` file,
 /// global, generated copy function).
-const MOVABLE_STATES: [(&str, &str, &str); 3] = [
+const MOVABLE_STATES: [(&str, &str, &str); 2] = [
     ("ui/music_state.slint", "MusicState", "copy_music_state"),
     ("ui/files_state.slint", "FilesState", "copy_files_state"),
-    ("ui/draw_state.slint", "DrawState", "copy_draw_state"),
 ];
 
 /// Per-window chrome that is not carried over.

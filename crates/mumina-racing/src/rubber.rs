@@ -5,7 +5,7 @@
 //! One `u16` per terrain cell counts from fresh to worn in. Only the cells under the wheels
 //! are touched, so a tick costs the same on every map.
 use super::Motion;
-use mumina_protocol::racing::*;
+use crate::wire::*;
 
 /// Share of the way to fully worn in that one wheel rolling across a cell covers. Two axles
 /// and a handful of cars make a line in a few laps.

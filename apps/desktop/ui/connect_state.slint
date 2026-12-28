@@ -1,0 +1,57 @@
+// What the Connect dialog shows, and the intents it raises (`src/connect.rs`).
+
+import { BookmarkRow } from "store.slint";
+
+/// What the address field holds, and with it what the Connect dialog asks for.
+export enum ConnectKind {
+    // An address: a server that knows this device just connects.
+    server,
+    // An invite link: pick a username and a display name.
+    invite,
+    // A link made by another device of the same account.
+    pair,
+}
+
+export global ConnectState {
+    in-out property <bool> open;
+    in property <[BookmarkRow]> bookmarks;
+    in-out property <int> selected: -1;
+    in-out property <string> address;
+    in property <ConnectKind> kind;
+    in-out property <string> username;
+    in-out property <string> display-name;
+    // Why `username` cannot be used, empty when it can.
+    in property <string> username-problem;
+    // The code field for joining with another device's code, and what is typed into it.
+    in-out property <bool> show-code;
+    in-out property <string> code;
+    in property <string> code-problem;
+    // What to do next after a server turned this device away.
+    in-out property <string> next-step;
+    in-out property <string> fingerprint;
+    in-out property <string> label;
+    in-out property <bool> save-bookmark: true;
+    in-out property <bool> show-more;
+    in property <bool> busy;
+    in-out property <string> error;
+    // 0 none, 1 first-use prompt, 2 mismatch
+    in property <int> tofu-kind;
+    in property <string> tofu-address;
+    in property <string> tofu-fingerprint;
+    in property <string> tofu-previous;
+
+    out property <bool> can-connect: !self.busy && self.address != ""
+        && (self.kind != ConnectKind.invite || (self.username != "" && self.username-problem == ""))
+        && (self.kind != ConnectKind.server || !self.show-code || self.code == "" || self.code-problem == "");
+
+    callback select-bookmark(int);
+    callback address-edited();
+    callback username-edited();
+    callback display-name-edited();
+    callback code-edited();
+    callback connect();
+    callback connect-bookmark(int);
+    callback accept-certificate();
+    callback reject-certificate();
+    callback cancel();
+}

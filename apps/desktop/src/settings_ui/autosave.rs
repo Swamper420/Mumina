@@ -95,6 +95,7 @@ fn flush(app: &Rc<App>) {
             if close {
                 calibration::stop(app, 0);
                 ss.set_open(false);
+                crate::account::closed(app);
                 if quit {
                     let _ = slint::quit_event_loop();
                 }
@@ -133,6 +134,7 @@ fn flush(app: &Rc<App>) {
                     crate::settings_map::remap_devices(&mut draft, &original_devices, devices);
                     let mut saved = to_data(&snap.settings, devices);
                     saved.nickname = draft.nickname.clone();
+                    saved.device_label = draft.device_label.clone();
                     saved.share_forced_encoder = draft.share_forced_encoder.clone();
                     if ss.get_draft() == draft {
                         ss.set_draft(saved.clone());

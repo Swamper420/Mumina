@@ -1,4 +1,4 @@
-//! A short take from the configured microphone, for clucks and custom sounds.
+//! A short take from the configured microphone, for custom sounds and the like.
 //!
 //! The device opens on its own OS thread so the UI thread never waits on the audio stack. While
 //! a take runs, the voice engine sends nothing: what is recorded here isn't meant for the call.
@@ -37,7 +37,7 @@ impl Drop for Hold {
 }
 
 /// A take being recorded. Dropping it cancels.
-pub(super) struct MicTake {
+pub struct MicTake {
     mic: Arc<Mutex<Mic>>,
     starter: Option<JoinHandle<()>>,
     _hold: Hold,
@@ -48,7 +48,7 @@ impl ClientController {
     ///
     /// Returns at once; a device that doesn't open shows up in [`MicTake::error`] and
     /// [`MicTake::finish`].
-    pub(super) fn record_mic(&self, max: Duration) -> Result<MicTake, ClientError> {
+    pub fn record_mic(&self, max: Duration) -> Result<MicTake, ClientError> {
         let hold = Hold::new(&self.cue_router.capture_holds);
         let mic = Arc::new(Mutex::new(Mic::Starting));
         let slot = Arc::clone(&mic);
@@ -80,7 +80,7 @@ impl ClientController {
 
 impl MicTake {
     /// Live input level in dBFS (−100 before the microphone is open).
-    pub(super) fn level_db(&self) -> f32 {
+    pub fn level_db(&self) -> f32 {
         match &*lock(&self.mic) {
             Mic::Recording(recorder) => recorder.level_db(),
             _ => SILENCE_DB,
@@ -88,7 +88,7 @@ impl MicTake {
     }
 
     /// Audio recorded so far; stops growing at the longest take.
-    pub(super) fn elapsed(&self) -> Duration {
+    pub fn elapsed(&self) -> Duration {
         match &*lock(&self.mic) {
             Mic::Recording(recorder) => recorder.elapsed(),
             _ => Duration::ZERO,
@@ -96,7 +96,7 @@ impl MicTake {
     }
 
     /// Why the microphone could not be opened, if it failed.
-    pub(super) fn error(&self) -> Option<String> {
+    pub fn error(&self) -> Option<String> {
         match &*lock(&self.mic) {
             Mic::Failed(e) => Some(e.clone()),
             _ => None,
@@ -104,7 +104,7 @@ impl MicTake {
     }
 
     /// Stop, and return the 48 kHz mono audio. Joins audio threads; not for the UI thread.
-    pub(super) fn finish(mut self) -> Result<Vec<f32>, String> {
+    pub fn finish(mut self) -> Result<Vec<f32>, String> {
         if let Some(starter) = self.starter.take() {
             let _ = starter.join();
         }

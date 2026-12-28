@@ -6,16 +6,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use mumina_client_core::chicken::{
+use mumina_chicken::{
     BattlePhase, BattleView, Career, Category, Challenge, Chicken, CoopPlayer, CoopRequest, Effect,
     Element, Encounter, MoveId, Opponent, TRAINERS, effectiveness, element_of, foe_for, league_foe,
     league_unlocked, move_info, wild_foes, xp_preview,
 };
 
+use mumina_games_ui::{CoopFoeCard, CoopPlayerRow, CoopTrainerRow};
+
 use super::{art::Art, state, text};
 use crate::app::App;
 use crate::ui_util::sync_model_prop;
-use crate::{CoopFoeCard, CoopPlayerRow, CoopTrainerRow};
 
 /// A second click on Fight within this time is a double click, not another battle.
 const DOUBLE_CLICK: Duration = Duration::from_secs(1);
@@ -311,7 +312,7 @@ fn fight_request(
 /// Start a solo battle.
 pub fn fight(app: &Rc<App>, encounter: Encounter) {
     let request = {
-        let mut l = app.coop.local.borrow_mut();
+        let mut l = app.arcade.coop.local.borrow_mut();
         let asked = l.arena.asked.replace(Instant::now());
         if asked.is_some_and(|at| at.elapsed() < DOUBLE_CLICK) {
             return;

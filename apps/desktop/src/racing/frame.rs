@@ -5,9 +5,9 @@
 //! simulation, then asks for the next frame while a race is running. The software
 //! renderer has no frame hook, so the window's timer drives the same path instead.
 use super::{Game, camera, course, dents::Wear, render, smoke};
-use crate::{RaceCar, RaceMarker, RacePose};
-use mumina_client_core::racing::{View, deck, extent, order};
-use mumina_protocol::racing::*;
+use mumina_games_client::racing::{View, deck, extent, order};
+use mumina_games_ui::{RaceCar, RaceMarker, RacePose};
+use mumina_racing::wire::*;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -157,12 +157,12 @@ impl Game {
             drop(shown);
             for i in fans {
                 if let Some(o) = t.objects.get(i as usize) {
-                    let area = mumina_client_core::racing::Area::around(
+                    let area = mumina_games_client::racing::Area::around(
                         o.at.x as f32,
                         o.at.y as f32,
                         extent(o.kind),
                     );
-                    self.repaint(&t, &downed, render::damage(t.layout, area));
+                    self.repaint(&t, &downed, course::damage(t.layout, area));
                 }
             }
             return;

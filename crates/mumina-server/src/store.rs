@@ -6,20 +6,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mumina_crypto::StorageKey;
 use mumina_protocol::FilesFrame;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::config::ServerError;
 
+pub(crate) mod accounts;
 mod blobs;
 mod channels;
-mod chickens;
-mod draw_word_lists;
 mod history;
 mod interactions;
 mod library;
@@ -29,7 +28,6 @@ mod social;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thumbnails;
-mod tracks;
 mod video_emoji;
 
 pub use blobs::OpenedMediaBlob;
@@ -37,6 +35,10 @@ use channels::migrate_channel_positions;
 pub use library::LibraryRemoval;
 use media_io::{decode_attachment_meta, generate_media_id};
 pub use media_io::{is_valid_media_id, sanitize_filename, sanitize_mime_type};
+
+/// How long to wait for the command line, or for the server when this is the command line, to
+/// finish a write.
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredAttachmentMeta {
@@ -47,7 +49,8 @@ struct StoredAttachmentMeta {
 }
 
 struct ServerStoreInner {
-    conn: Mutex<Connection>,
+    /// Shared with the games' store (see `ServerStore::game_store`).
+    conn: Arc<Mutex<Connection>>,
     media_dir: PathBuf,
     storage_key: Arc<StorageKey>,
     max_upload_bytes: u64,
@@ -73,6 +76,17 @@ impl ServerStore {
         max_upload_bytes: u64,
         max_media_storage_bytes: u64,
     ) -> Result<Self, ServerError> {
+        Self::open_with_v8_admins(data_dir, max_upload_bytes, max_media_storage_bytes, &[])
+    }
+
+    /// Like [`Self::open`]. If this is still a v8 database, the identities with a fingerprint in
+    /// `v8_admins` become admins.
+    pub(crate) fn open_with_v8_admins(
+        data_dir: &Path,
+        max_upload_bytes: u64,
+        max_media_storage_bytes: u64,
+        v8_admins: &[String],
+    ) -> Result<Self, ServerError> {
         fs::create_dir_all(data_dir)?;
         let media_dir = data_dir.join("media");
         fs::create_dir_all(&media_dir)?;
@@ -80,6 +94,10 @@ impl ServerStore {
         let storage_key = Arc::new(StorageKey::load_or_create(&data_dir.join("storage.key"))?);
         let db_path = data_dir.join("mumina.db");
         let mut conn = Connection::open(db_path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        // The command line writes to the same file. A transaction that reads before it writes
+        // would fail if that happened in between.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
 
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -91,13 +109,6 @@ impl ServerStore {
                  name TEXT NOT NULL,
                  description TEXT NOT NULL,
                  is_default INTEGER NOT NULL DEFAULT 0
-             );
-
-             CREATE TABLE IF NOT EXISTS known_peers (
-                 pubkey BLOB PRIMARY KEY,
-                 last_nickname TEXT NOT NULL,
-                 first_seen_ms INTEGER NOT NULL,
-                 last_seen_ms INTEGER NOT NULL
              );
 
              CREATE TABLE IF NOT EXISTS attachments (
@@ -135,12 +146,11 @@ impl ServerStore {
         CREATE TABLE IF NOT EXISTS avatars(owner BLOB PRIMARY KEY, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL);")?;
         interactions::migrate(&conn)?;
         library::migrate(&conn)?;
-        tracks::migrate(&conn)?;
-        chickens::migrate(&conn)?;
-        draw_word_lists::migrate(&conn)?;
         thumbnails::migrate(&conn)?;
         blobs::migrate_blobs(&mut conn, &media_dir)?;
         migrate_channel_positions(&conn)?;
+        accounts::create_tables(&conn)?;
+        accounts::migrate_v8(&conn, v8_admins, unix_now_ms())?;
         let uploads = blobs::UploadManager::new(&media_dir)?;
 
         let channel_count: i64 =
@@ -159,7 +169,7 @@ impl ServerStore {
         Ok(Self {
             reaction_order: Arc::default(),
             inner: Arc::new(ServerStoreInner {
-                conn: Mutex::new(conn),
+                conn: Arc::new(Mutex::new(conn)),
                 media_dir,
                 storage_key,
                 max_upload_bytes,
@@ -170,9 +180,20 @@ impl ServerStore {
             }),
         })
     }
+
+    /// The games' tables in the same database, created or upgraded if needed. Blocking.
+    ///
+    /// # Errors
+    /// Database failure.
+    #[cfg(feature = "games")]
+    pub fn game_store(&self) -> Result<mumina_games_server::GameStore, ServerError> {
+        let conn = Arc::clone(&self.inner.conn);
+        let key = Arc::clone(&self.inner.storage_key);
+        Ok(mumina_games_server::GameStore::open(conn, key)?)
+    }
 }
 
-fn unix_now_ms() -> i64 {
+pub(crate) fn unix_now_ms() -> i64 {
     i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

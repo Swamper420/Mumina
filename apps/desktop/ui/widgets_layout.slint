@@ -515,7 +515,8 @@ export component Banner inherits Rectangle {
     in property <color> tone: Theme.text-warn;
     in property <bool> closable: true;
     callback close();
-    min-height: Theme.touch ? 32px : 24px;
+    // Grows with a text that wraps.
+    min-height: max(Theme.touch ? 32px : 24px, message.preferred-height + (Theme.touch ? 12px : 6px));
     border-radius: Theme.radius-xs;
     background: root.tone.with-alpha(0.12);
     border-width: 1px;
@@ -535,7 +536,7 @@ export component Banner inherits Rectangle {
                 colorize: root.tone;
             }
         }
-        Text {
+        message := Text {
             text: root.text;
             color: root.tone;
             font-size: Theme.font-size;

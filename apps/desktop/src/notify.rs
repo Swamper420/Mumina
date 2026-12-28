@@ -88,7 +88,8 @@ pub fn on_chat_message(app: &Rc<App>, msg: &ChatMessageView, selected_channel: b
 
 /// Format a concise single-line notification body from message text and optional attachment name.
 pub fn format_preview(body: &str, attachment_name: Option<&str>) -> String {
-    let cleaned = crate::chat::strip_invite(body).unwrap_or_else(|| body.to_string());
+    let cleaned =
+        crate::chat::strip_invite(body).map_or_else(|| body.to_string(), |(text, _)| text);
     let single_line = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let raw = match (single_line.is_empty(), attachment_name) {
         (true, Some(name)) => format!("Sent attachment: {name}"),

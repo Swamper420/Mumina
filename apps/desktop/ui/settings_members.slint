@@ -1,0 +1,223 @@
+// Settings → Members & Invites: invite people, and for admins the accounts of the server.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { AccountRow, AccountState, InviteRow } from "account_state.slint";
+import { CopyRow } from "settings_account.slint";
+
+component InviteBox inherits GroupBox {
+    title: "Invite Someone";
+    if AccountState.is-admin: FieldRow {
+        label: "Joins as";
+        tip: "Admins can invite, ban and move people. Bots get a BOT badge.";
+        AeroComboBox {
+            model: AccountState.invite-roles;
+            current-index <=> AccountState.invite-role;
+            selected => {
+                AccountState.invite-edited();
+            }
+        }
+    }
+    FieldRow {
+        label: "Can be used";
+        AeroComboBox {
+            model: AccountState.invite-use-names;
+            current-index <=> AccountState.invite-uses;
+            selected => {
+                AccountState.invite-edited();
+            }
+        }
+    }
+    FieldRow {
+        label: "Expires after";
+        AeroComboBox {
+            model: AccountState.invite-expiry-names;
+            current-index <=> AccountState.invite-expiry;
+            selected => {
+                AccountState.invite-edited();
+            }
+        }
+    }
+    if AccountState.invite-problem != "": Muted {
+        text: AccountState.invite-problem;
+        color: Theme.text-warn;
+    }
+    HorizontalLayout {
+        alignment: start;
+        AeroButton {
+            text: "Create Invite Link";
+            primary: true;
+            enabled: !AccountState.invite-busy && AccountState.invite-problem == "";
+            clicked => {
+                AccountState.create-invite();
+            }
+        }
+    }
+}
+
+component NewInviteBox inherits GroupBox {
+    title: AccountState.new-invite-title;
+    border-color: Theme.border-accent;
+    Muted {
+        text: "Copy the link now: it is shown only this once. Anyone who has it can use it, so send it privately.";
+        color: Theme.text-warn;
+    }
+    CopyRow {
+        label: "Link";
+        value: AccountState.new-invite-link;
+        copy-text: "Copy Link";
+    }
+    if AccountState.new-invite-web-link != "": CopyRow {
+        label: "Browser link";
+        tip: "For people without the Mumina app";
+        value: AccountState.new-invite-web-link;
+        copy-text: "Copy Link";
+    }
+    HorizontalLayout {
+        alignment: start;
+        AeroButton {
+            text: "Done";
+            clicked => {
+                AccountState.dismiss-invite();
+            }
+        }
+    }
+}
+
+component InviteView inherits HorizontalLayout {
+    in property <InviteRow> data;
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: root.data.title;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        AeroButton {
+            compact: true;
+            danger: true;
+            text: "Revoke...";
+            clicked => {
+                AccountState.ask-revoke-invite(root.data.id);
+            }
+        }
+    }
+}
+
+component AccountView inherits VerticalLayout {
+    in property <AccountRow> data;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        Led {
+            tone: root.data.disabled ? Theme.led-danger : root.data.online ? Theme.led-online : Theme.led-offline;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.data.name + (root.data.is-self ? " (you)" : "");
+                color: root.data.disabled ? Theme.text-muted : Theme.text;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: "@" + root.data.username + " · " + root.data.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+        if root.data.admin: Tag {
+            text: "ADMIN";
+            tone: Theme.led-warn;
+        }
+        if root.data.bot: Tag {
+            text: "BOT";
+            tone: Theme.accent-bot;
+        }
+        if root.data.disabled: Tag {
+            text: "BANNED";
+            tone: Theme.led-danger;
+        }
+    }
+    if !root.data.is-self: HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        if !root.data.bot && !root.data.disabled: AeroButton {
+            compact: true;
+            text: root.data.admin ? "Remove Admin..." : "Make Admin...";
+            clicked => {
+                AccountState.ask-set-admin(root.data.id, !root.data.admin);
+            }
+        }
+        if !root.data.disabled: AeroButton {
+            compact: true;
+            text: "Recover...";
+            tip: "Make a link that lets this person back into their account after losing every device";
+            clicked => {
+                AccountState.ask-recover(root.data.id);
+            }
+        }
+        AeroButton {
+            compact: true;
+            danger: !root.data.disabled;
+            text: root.data.disabled ? "Unban..." : "Ban...";
+            clicked => {
+                AccountState.ask-set-disabled(root.data.id, !root.data.disabled);
+            }
+        }
+    }
+}
+
+export component MembersTab inherits VerticalLayout {
+    spacing: 8px;
+    if AccountState.error != "": Banner {
+        text: AccountState.error;
+        tone: Theme.text-danger;
+        close => {
+            AccountState.error = "";
+        }
+    }
+    if AccountState.new-invite-link != "": NewInviteBox { }
+    InviteBox { }
+    GroupBox {
+        title: AccountState.is-admin ? "Open Invites" : "Your Open Invites";
+        if AccountState.invites.length == 0: Muted {
+            text: AccountState.invites-loading ? "Loading invites..." : "No open invites.";
+        }
+        for invite[i] in AccountState.invites: VerticalLayout {
+            spacing: 6px;
+            if i > 0: Separator { }
+            InviteView {
+                data: invite;
+            }
+        }
+    }
+    if AccountState.is-admin: GroupBox {
+        title: "Members";
+        if AccountState.accounts.length == 0: Muted {
+            text: AccountState.accounts-loading ? "Loading members..." : "The member list is not available.";
+        }
+        for account[i] in AccountState.accounts: VerticalLayout {
+            spacing: 6px;
+            if i > 0: Separator { }
+            AccountView {
+                data: account;
+            }
+        }
+    }
+}

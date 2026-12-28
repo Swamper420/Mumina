@@ -2,7 +2,7 @@
 //! straight up to Les Combes, then downhill through Pouhon to Stavelot and back past
 //! Blanchimont to the Bus Stop.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 pub fn spa() -> Track {
     let mut k = Kit::new("Spa-Francorchamps", 2, &survey::spa::DATA, Grass);

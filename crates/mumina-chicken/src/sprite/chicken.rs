@@ -4,7 +4,7 @@ use super::breed_art::{self, Traits};
 use super::shape::{ell, ell_n, rot_ell, tri, zigzag};
 use super::{Canvas, Look, Px, Rgb, SIDE, Tone, ball, blend, hat_art, part, px, shade, to_px};
 use crate::look::{has, palette_color, pattern_pixel, scale};
-use mumina_protocol::coop::HatId;
+use crate::wire::HatId;
 
 /// Top-left of the `PATTERN_SIDE`² design-space box the pattern maps onto (1 cell = 1 unit).
 pub(super) const BOX_X: f32 = 16.0;

@@ -3,7 +3,7 @@
 //! corners, then the long climb from Junção back to the line. The abandoned outer circuit
 //! still sweeps around the outside and the city presses against the fence.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// City blocks: concrete streets around red-earth lots, with a house or a yard on
 /// every lot that has room. `turn` is in degrees clockwise.

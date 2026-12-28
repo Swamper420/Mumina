@@ -35,10 +35,17 @@ pub(super) fn install(app: &Rc<App>) {
     let store = app.store();
     let a = app.clone();
     store.on_tag_message(move |row| {
-        let tag = a.st.borrow().chat.message_at(row).map(|m| Mention {
-            nickname: m.sender_nickname.clone(),
-            pubkey: m.sender_pubkey,
-        });
+        let tag = {
+            let chat = &a.st.borrow().chat;
+            chat.message_at(row).map(|m| Mention {
+                nickname: chat
+                    .usernames
+                    .get(&m.sender_pubkey)
+                    .unwrap_or(&m.sender_nickname)
+                    .clone(),
+                pubkey: m.sender_pubkey,
+            })
+        };
         if let Some(tag) = tag {
             remember(&a, tag)
         }
@@ -51,7 +58,7 @@ pub(super) fn install(app: &Rc<App>) {
                 .as_ref()
                 .and_then(|s| s.peers.iter().find(|p| i32::from(p.session_id) == sid))
                 .map(|p| Mention {
-                    nickname: p.nickname.clone(),
+                    nickname: p.username.clone(),
                     pubkey: p.pubkey,
                 });
         if let Some(tag) = tag {

@@ -7,7 +7,7 @@ use super::Tone::{self, Base as B, Deep as D, Light as L, Shadow as S};
 use super::ball;
 use super::shape::{ell, ell_n, hash, rect, rot_ell, seg, tri, zigzag};
 use crate::hats::HATS;
-use mumina_protocol::coop::HatId;
+use crate::wire::HatId;
 
 type Hit = Option<(u32, Tone)>;
 

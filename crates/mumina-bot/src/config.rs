@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mumina_client_core::parse_invite_uri;
+use mumina_client_core::{InviteSecret, InviteUri, parse_invite_uri, split_address};
 use mumina_crypto::{format_cert_fingerprint, parse_cert_fingerprint};
 
 use crate::BotError;
@@ -21,12 +21,19 @@ pub enum BotAudioMode {
     MusicStereo,
 }
 
-/// How to reach and authenticate with a server.
-#[derive(Debug, Clone)]
+/// Environment variable with the bot's invite link, so it stays out of the process list.
+pub const INVITE_ENV: &str = "MUMINA_BOT_INVITE";
+
+/// How to reach a server and sign in to it.
+#[derive(Clone)]
 pub struct BotConfig {
-    /// `host[:port]` or a `mumina://host[:port]#sha256:...` invite URI.
+    /// `host[:port]` or a `mumina://host[:port]#sha256:...` link. May be empty when `invite_uri`
+    /// is set.
     pub server: String,
-    pub password: Option<String>,
+    /// Bot invite link from an admin. It is used once, when the server does not know the bot's
+    /// identity yet; later starts sign in with the identity alone.
+    pub invite_uri: Option<String>,
+    /// Shown to everyone. The bot's username is derived from it when its account is created.
     pub nickname: String,
     /// Holds `identity.key` (the bot's stable Ed25519 identity) and `known_servers.txt`.
     pub data_dir: PathBuf,
@@ -49,7 +56,7 @@ impl BotConfig {
     pub fn new(server: impl Into<String>, nickname: impl Into<String>, data_dir: PathBuf) -> Self {
         Self {
             server: server.into(),
-            password: None,
+            invite_uri: None,
             nickname: nickname.into(),
             data_dir,
             fingerprint: None,
@@ -85,6 +92,70 @@ impl BotConfig {
     pub fn known_servers_path(&self) -> PathBuf {
         self.data_dir.join("known_servers.txt")
     }
+
+    /// Where to connect, and the invite token if the configuration has one.
+    pub(crate) fn resolve(&self) -> Result<(ServerTarget, Option<String>), BotError> {
+        let invite = self.invite_uri.as_deref().map(parse_link).transpose()?;
+        let server = match self.server.trim() {
+            "" => None,
+            server => Some(parse_link(server)?),
+        };
+        let mut target = match (&server, &invite) {
+            (Some(link), _) | (None, Some(link)) => ServerTarget::from_link(link)?,
+            (None, None) => {
+                return Err(BotError::Config(
+                    "no server address: pass --server or --invite".into(),
+                ));
+            }
+        };
+        if let (None, Some(invite)) = (target.fingerprint, &invite) {
+            target.fingerprint = ServerTarget::from_link(invite)?.fingerprint;
+        }
+        let token = match invite.or(server).and_then(|link| link.secret) {
+            Some(InviteSecret::Invite(token)) => Some(token),
+            Some(InviteSecret::Pair(_)) => {
+                return Err(BotError::Config(
+                    "a bot signs in with an invite link, not with a pairing link".into(),
+                ));
+            }
+            None if self.invite_uri.is_some() => {
+                return Err(BotError::Config(
+                    "the invite link has no invite in it".into(),
+                ));
+            }
+            None => None,
+        };
+        Ok((target, token))
+    }
+}
+
+/// Leaves out the addresses, because they may carry an invite.
+impl std::fmt::Debug for BotConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotConfig")
+            .field("nickname", &self.nickname)
+            .field("data_dir", &self.data_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The invite link given on the command line, or else in [`INVITE_ENV`].
+#[must_use]
+pub fn invite_or_env(flag: Option<&str>) -> Option<String> {
+    flag.map(str::to_string)
+        .or_else(|| std::env::var(INVITE_ENV).ok())
+        .filter(|link| !link.trim().is_empty())
+}
+
+/// Parse `host`, `host:port`, `[v6]:port` or a full `mumina://` link.
+fn parse_link(server: &str) -> Result<InviteUri, BotError> {
+    let trimmed = server.trim();
+    let parsed = if trimmed.starts_with("mumina://") {
+        parse_invite_uri(trimmed)
+    } else {
+        parse_invite_uri(&format!("mumina://{trimmed}"))
+    };
+    parsed.map_err(|e| BotError::Config(e.to_string()))
 }
 
 /// Parsed server address.
@@ -96,23 +167,22 @@ pub struct ServerTarget {
 }
 
 impl ServerTarget {
-    /// Parse `host`, `host:port`, `[v6]:port` or a full `mumina://` invite URI.
+    /// Parse `host`, `host:port`, `[v6]:port` or a full `mumina://` link.
     pub fn parse(server: &str) -> Result<Self, BotError> {
-        let trimmed = server.trim();
-        let uri = if trimmed.starts_with("mumina://") {
-            trimmed.to_string()
-        } else {
-            format!("mumina://{trimmed}")
-        };
-        let parsed = parse_invite_uri(&uri).map_err(|e| BotError::Config(e.to_string()))?;
-        let fingerprint = parsed
+        Self::from_link(&parse_link(server)?)
+    }
+
+    fn from_link(link: &InviteUri) -> Result<Self, BotError> {
+        let (host, port) =
+            split_address(&link.address).map_err(|e| BotError::Config(e.to_string()))?;
+        let fingerprint = link
             .fingerprint
             .as_deref()
             .map(parse_cert_fingerprint)
             .transpose()?;
         Ok(Self {
-            host: parsed.host,
-            port: parsed.port,
+            host,
+            port,
             fingerprint,
         })
     }
@@ -197,6 +267,43 @@ mod tests {
         assert_eq!(t.fingerprint, Some([7u8; 32]));
         assert_eq!(t.key(), "::1:7475");
         assert!(ServerTarget::parse("host:notaport").is_err());
+    }
+
+    #[test]
+    fn an_invite_link_is_enough_to_find_the_server() {
+        let fp = format_cert_fingerprint(&[7u8; 32]);
+        let config = |server: &str, invite: Option<String>| BotConfig {
+            invite_uri: invite,
+            ..BotConfig::new(server, "Bot", PathBuf::new())
+        };
+        let link = format!("mumina://example.org?invite=abc123#{fp}");
+
+        let (target, token) = config("", Some(link.clone())).resolve().expect("invite");
+        assert_eq!((target.host.as_str(), target.port), ("example.org", 7474));
+        assert_eq!(target.fingerprint, Some([7u8; 32]));
+        assert_eq!(token.as_deref(), Some("abc123"));
+
+        // An explicit address wins, but the server is still the one the invite pins.
+        let (target, token) = config("10.0.0.2", Some(link.clone()))
+            .resolve()
+            .expect("both");
+        assert_eq!(target.host, "10.0.0.2");
+        assert_eq!(target.fingerprint, Some([7u8; 32]));
+        assert!(token.is_some());
+
+        let (_, token) = config(&link, None).resolve().expect("invite as server");
+        assert!(token.is_some());
+        let (_, token) = config("example.org", None).resolve().expect("no invite");
+        assert_eq!(token, None);
+
+        assert!(config("", None).resolve().is_err());
+        let no_invite = Some("mumina://example.org".to_string());
+        assert!(config("", no_invite).resolve().is_err());
+        let pairing = Some("mumina://example.org?pair=K7M9P4X2".to_string());
+        assert!(config("", pairing).resolve().is_err());
+
+        let shown = format!("{:?}", config(&link, Some(link.clone())));
+        assert!(!shown.contains("abc123"), "{shown}");
     }
 
     #[test]

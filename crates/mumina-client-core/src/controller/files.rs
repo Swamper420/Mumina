@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use mumina_crypto::format_pubkey_fingerprint;
-use mumina_protocol::{ChannelId, PublicKeyBytes, SharedFileDto, can_manage_shared_file};
+use mumina_protocol::{AccountId, ChannelId, SharedFileDto, can_manage_shared_file};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
@@ -57,10 +57,10 @@ pub struct SharedFilesView {
     pub files: Vec<SharedFileView>,
 }
 
-fn to_view(file: SharedFileDto, own_pubkey: &PublicKeyBytes, is_admin: bool) -> SharedFileView {
+fn to_view(file: SharedFileDto, own_account: &AccountId, is_admin: bool) -> SharedFileView {
     SharedFileView {
-        can_manage: can_manage_shared_file(&file, own_pubkey, is_admin),
-        own: &file.uploader_pubkey == own_pubkey,
+        can_manage: can_manage_shared_file(&file, own_account, is_admin),
+        own: &file.uploader_pubkey == own_account,
         uploader_fingerprint: format_pubkey_fingerprint(&file.uploader_pubkey),
         media_id: file.meta.media_id,
         filename: file.meta.filename,
@@ -79,7 +79,7 @@ fn to_view(file: SharedFileDto, own_pubkey: &PublicKeyBytes, is_admin: bool) -> 
 impl ClientController {
     /// Every shared file on the server (opens the Files stream on first use).
     pub async fn shared_files(&self) -> Result<SharedFilesView, ClientError> {
-        let (session, own_pubkey) = self.active_session_and_pubkey().await?;
+        let (session, own_account) = self.active_session_and_pubkey().await?;
         let files = self.shared_files_handle(&session).await?;
         let (status, list) = files.files();
         let is_admin = session.is_admin();
@@ -87,7 +87,7 @@ impl ClientController {
             status,
             files: list
                 .into_iter()
-                .map(|f| to_view(f, &own_pubkey, is_admin))
+                .map(|f| to_view(f, &own_account, is_admin))
                 .collect(),
         })
     }

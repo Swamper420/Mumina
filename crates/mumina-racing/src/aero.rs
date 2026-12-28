@@ -2,8 +2,8 @@
 //!
 //! Coefficients are accelerations per (m/s)² on a car with half a tank, so `k * v²` adds
 //! directly to the other forces in `driving`.
+use crate::wire::*;
 use crate::{driving, elevation};
-use mumina_protocol::racing::*;
 
 /// Share of drag a full slipstream removes.
 pub(super) const TOW: f32 = 0.37;

@@ -106,20 +106,12 @@ pub fn install(app: &Rc<App>) {
                         ss.set_identity_export(SharedString::new());
                         ss.set_error(SharedString::new());
                         crate::view::apply_snapshot(app, snap);
-                        app.notice("Identity key imported. Servers will see your new fingerprint.");
+                        app.notice("Identity key imported. This device now signs in with it.");
                     }
                     Err(e) => settings_error(app, format!("Import failed: {e}")),
                 }
             },
         );
-    });
-    let a = Rc::clone(app);
-    ss.on_forget_password(move |id| {
-        edit_bookmarks(&a, move |bms| {
-            if let Some(b) = bms.iter_mut().find(|b| b.id == id.as_str()) {
-                b.saved_password = None;
-            }
-        });
     });
     let a = Rc::clone(app);
     ss.on_revoke_pin(move |id| {
@@ -157,7 +149,7 @@ pub fn install(app: &Rc<App>) {
                 match res {
                     Ok(info) => ss.set_diagnostics_result(
                         format!(
-                            "Saved {} ({}). Passwords and keys are redacted.",
+                            "Saved {} ({}). Keys are redacted.",
                             info.path,
                             crate::chat::format_bytes(info.byte_len)
                         )
@@ -239,6 +231,7 @@ fn open(app: &Rc<App>, tab: &str) {
     ss.set_diagnostics_result(SharedString::new());
     ss.set_identity_export(SharedString::new());
     ss.set_capturing_hotkey(false);
+    crate::account::opened(app);
     ss.set_calib_phase(0);
     ss.set_calib_text(SharedString::new());
     ss.set_resolutions(strings(
@@ -350,7 +343,6 @@ fn add_bookmark(app: &Rc<App>) {
             host,
             port,
             pinned_fingerprint: None,
-            saved_password: None,
         });
     });
 }

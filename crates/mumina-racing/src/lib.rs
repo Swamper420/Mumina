@@ -1,4 +1,5 @@
-//! Fixed-step racing simulation. Offline practice and the server apply the same rules.
+//! Fixed-step racing simulation and its wire types. Offline practice and the server apply the
+//! same rules.
 mod aero;
 pub use aero::{Stats, stats};
 mod chassis;
@@ -17,10 +18,13 @@ pub use geometry::*;
 mod pit;
 mod progress;
 use progress::progress;
+pub mod render;
 mod rubber;
 use rubber::Rubber;
 mod track;
-use mumina_protocol::{SessionId, racing::*};
+pub mod wire;
+use crate::wire::*;
+use mumina_protocol::SessionId;
 use std::sync::Arc;
 pub use track::*;
 

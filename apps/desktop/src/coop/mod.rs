@@ -1,10 +1,10 @@
-//! Pet chickens page (`Store.page == 4`): mirrors the core's `CoopView` into `CoopState` and
-//! forwards the page's intents as `CoopRequest`s.
+//! Pet chickens (`CoopWindow`): mirrors the core's `CoopView` into `CoopState` and forwards the
+//! window's intents as `CoopRequest`s.
 //!
-//! The coop stream opens the first time the page is shown and stays open while the session
-//! lasts, so challenges and hat drops arrive with the page closed too. Updates are driven by
-//! `Coop::changed`; the only timers run while a countdown, the page's progress or a
-//! cluck recording is on screen.
+//! The coop stream opens the first time the window is shown, so nobody gets a chicken without
+//! asking. From then on it stays open while connected: challenges reach the Arcade button with
+//! the window closed too. Updates are driven by `Coop::changed`; the only timers run while a
+//! countdown, the window's progress or a cluck recording is on screen.
 
 mod arena;
 mod art;
@@ -13,41 +13,50 @@ mod battle_art;
 mod battle_playback;
 mod battle_view;
 mod obituary;
-pub mod roam;
-mod roam_ledge;
 mod style;
 mod text;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mumina_client_core::chicken::{BattleAction, CoopRequest, Encounter};
-use mumina_client_core::{ClientSnapshot, Coop, CoopView};
+use mumina_chicken::{BattleAction, CoopRequest, Encounter};
+use mumina_client_core::ClientSnapshot;
+use mumina_games_client::{Coop, CoopView};
+use mumina_games_ui::{CoopState, CoopWindow};
 use mumina_protocol::PublicKeyBytes;
 use slint::ComponentHandle;
 
-use crate::CoopState;
 use crate::app::App;
-use crate::pages;
+use crate::arcade;
 
 /// How long a toast stays up.
 const TOAST_FOR: Duration = Duration::from_secs(6);
 
-/// UI-thread state of the chickens page (lives in `App`).
+/// UI-thread state of the chickens (lives in `Arcade`).
 #[derive(Default)]
 pub struct CoopUi {
+    /// Made when Chickens is first opened, then kept (hidden when closed).
+    window: OnceCell<CoopWindow>,
+    shown: Cell<bool>,
     local: RefCell<Local>,
     /// Countdowns (challenges, turns, hat claim), once a second while one is shown.
     tick: slint::Timer,
-    /// Hatching progress and the daily bonus while the page is shown.
+    /// Hatching progress and the daily bonus while the window is shown.
     slow: slint::Timer,
     /// The level meter while a cluck is being recorded.
     meter: slint::Timer,
     toast: slint::Timer,
-    pub roam: roam::RoamUi,
+}
+
+impl CoopUi {
+    pub fn close(&self) {
+        if let Some(window) = self.window.get() {
+            let _ = window.hide();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -76,8 +85,35 @@ struct Local {
     pending_cluck: Option<PublicKeyBytes>,
 }
 
+/// The window. Everything here but `show_window`, `on_snapshot` and `challenges` runs after it
+/// was made.
+fn window(app: &App) -> &CoopWindow {
+    app.arcade.coop.window.get().expect("made by `show_window`")
+}
+
 fn state(app: &App) -> CoopState<'_> {
-    app.ui.global::<CoopState>()
+    window(app).global::<CoopState>()
+}
+
+fn shown(app: &App) -> bool {
+    app.arcade.coop.shown.get()
+}
+
+/// Players waiting for my answer to their challenge.
+pub fn challenges(app: &App) -> i32 {
+    match app.arcade.coop.window.get() {
+        Some(window) => window.global::<CoopState>().get_challenge_count(),
+        None => 0,
+    }
+}
+
+/// Show how many challenge me, here and on the Arcade button.
+fn set_challenges(app: &App, count: i32) {
+    let st = state(app);
+    if st.get_challenge_count() != count {
+        st.set_challenge_count(count);
+        arcade::show_waiting(app);
+    }
 }
 
 macro_rules! on {
@@ -91,7 +127,8 @@ macro_rules! on {
     }};
 }
 
-pub fn install(app: &Rc<App>) {
+/// Set up a new window.
+fn install(app: &Rc<App>) {
     let st = state(app);
     st.set_swatches(slint::ModelRc::new(slint::VecModel::from(
         text::SWATCHES
@@ -100,23 +137,12 @@ pub fn install(app: &Rc<App>) {
             .collect::<Vec<_>>(),
     )));
     st.set_pattern_palette(slint::ModelRc::new(slint::VecModel::from(
-        mumina_client_core::chicken::PATTERN_PALETTE
+        mumina_chicken::PATTERN_PALETTE
             .iter()
             .map(|&c| text::color(c))
             .collect::<Vec<_>>(),
     )));
-    st.set_name_max(mumina_client_core::chicken::MAX_CHICKEN_NAME_CHARS as i32);
-    on!(app, on_open, |app| {
-        // Defer past the current pointer dispatch (e.g. context menu `clicked`) before tearing
-        // down the menu and constructing `CoopView`.
-        let weak = Rc::downgrade(&app);
-        slint::Timer::single_shot(Duration::ZERO, move || {
-            if let Some(app) = weak.upgrade() {
-                open(&app);
-            }
-        });
-    });
-    on!(app, on_back, |app| back(&app));
+    st.set_name_max(mumina_chicken::MAX_CHICKEN_NAME_CHARS as i32);
     on!(app, on_learn, |app, pick, replace| view::learn(
         &app, pick, replace
     ));
@@ -153,7 +179,7 @@ pub fn install(app: &Rc<App>) {
         CoopRequest::Claim { hat: hat as u8 }
     ));
     on!(app, on_close_battle, |app| {
-        let coop = app.coop.local.borrow().coop.clone();
+        let coop = app.arcade.coop.local.borrow().coop.clone();
         if let Some(coop) = coop {
             coop.dismiss_battle();
         }
@@ -164,17 +190,70 @@ pub fn install(app: &Rc<App>) {
         |app, session| play_session_cluck(&app, session)
     );
     on!(app, on_dismiss_toast, |app| {
-        app.coop.toast.stop();
+        app.arcade.coop.toast.stop();
         state(&app).set_toast("".into());
     });
+    on!(app, on_close_window, |app| {
+        app.arcade.coop.close();
+        closed(&app);
+    });
+    on!(app, on_drag_window, |app| crate::window::start_move(
+        window(&app)
+    ));
+    on!(app, on_start_resize, |app, dir| {
+        crate::window::start_resize(window(&app), dir);
+    });
+    on!(app, on_minimize, |app| crate::window::minimize(window(
+        &app
+    )));
+    on!(app, on_toggle_maximize, |app| {
+        let next = crate::window::toggle_maximize(window(&app));
+        state(&app).set_maximized(next);
+    });
     style::install(app);
-    roam::install(app);
     obituary::install(app);
+    let (a, b, c) = (Rc::downgrade(app), Rc::downgrade(app), Rc::downgrade(app));
+    crate::window::wire_detached_window(
+        window(app),
+        move |focused| {
+            if let Some(app) = a.upgrade() {
+                state(&app).set_focused(focused);
+                app.arcade.coop_focus(focused);
+            }
+        },
+        move |maximized| {
+            if let Some(app) = b.upgrade() {
+                state(&app).set_maximized(maximized);
+            }
+        },
+        move || {
+            if let Some(app) = c.upgrade() {
+                closed(&app);
+            }
+        },
+        |_| {},
+    );
 }
 
-/// Show the page and make sure the stream is open.
-fn open(app: &Rc<App>) {
-    pages::show(app, pages::COOP);
+/// Show the window and make sure the stream is open.
+pub fn show_window(app: &Rc<App>) {
+    let coop = &app.arcade.coop;
+    if coop.window.get().is_none() {
+        let window = match CoopWindow::new() {
+            Ok(window) => window,
+            Err(e) => {
+                app.error(format!("Cannot open the Chickens window: {e}"));
+                return;
+            }
+        };
+        arcade::dress(app, &window);
+        let _ = coop.window.set(window);
+        install(app);
+        state(app).set_connected(app.session_id().is_some());
+    }
+    coop.shown.set(true);
+    app.games().set_coop_page_open(true);
+    arcade::present(window(app));
     ensure(app, true);
     view::apply(app);
     view::progress(app);
@@ -183,7 +262,7 @@ fn open(app: &Rc<App>) {
         state(app).set_tab(0);
     }
     let weak = Rc::downgrade(app);
-    app.coop.slow.start(
+    app.arcade.coop.slow.start(
         slint::TimerMode::Repeated,
         Duration::from_secs(30),
         move || {
@@ -194,23 +273,29 @@ fn open(app: &Rc<App>) {
     );
 }
 
-/// Leaving the page (Back, Esc, or another page): stop recording and the page-only timer.
-pub fn back(app: &Rc<App>) {
-    app.coop.slow.stop();
+/// The window closed: stop recording and the timer only it needs.
+fn closed(app: &Rc<App>) {
+    app.arcade.coop.shown.set(false);
+    app.arcade.coop_focus(false);
+    app.games().set_coop_page_open(false);
+    app.arcade.coop.slow.stop();
     battle::skip(app);
     style::cancel_recording(app);
-    pages::hide(app, pages::COOP);
 }
 
-/// Follow the connection: a new or lost session drops the stream; the page reopens it.
+/// Follow the connection: a new or lost session drops the stream, and the next one opens it
+/// again. Before Chickens was first opened there is nothing to follow.
 pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+    if app.arcade.coop.window.get().is_none() {
+        return;
+    }
     let session = if crate::view::is_connected(snap) {
         snap.session_id
     } else {
         None
     };
     let stale = {
-        let l = app.coop.local.borrow();
+        let l = app.arcade.coop.local.borrow();
         (l.coop.is_some() || l.opening) && l.session != session
     };
     if stale {
@@ -218,12 +303,7 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
         view::apply(app);
         obituary::apply(app);
     }
-    roam::on_settings(app, snap.settings.roaming_chickens);
-    #[cfg(not(target_os = "android"))]
-    let auto_open = session.is_some() && roam::enabled(app);
-    #[cfg(target_os = "android")]
-    let auto_open = false;
-    if (app.store().get_page() == pages::COOP || auto_open) && session.is_some() {
+    if session.is_some() {
         ensure(app, false);
     }
     state(app).set_connected(session.is_some());
@@ -231,18 +311,17 @@ pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
 
 /// Drop the stream and everything learned from it.
 fn reset(app: &Rc<App>) {
-    let generation = app.coop.local.borrow().generation + 1;
-    *app.coop.local.borrow_mut() = Local {
+    let generation = app.arcade.coop.local.borrow().generation + 1;
+    *app.arcade.coop.local.borrow_mut() = Local {
         generation,
         ..Local::default()
     };
-    app.coop.tick.stop();
-    app.coop.meter.stop();
-    roam::reset(app);
+    app.arcade.coop.tick.stop();
+    app.arcade.coop.meter.stop();
 }
 
 /// Open the stream unless it is open, opening, or the server has no chickens. A stream that
-/// closed or failed to open is only retried with `retry` (the page being opened again), so a
+/// closed or failed to open is only retried with `retry` (the window being opened again), so a
 /// broken server can't cause a reconnect loop.
 fn ensure(app: &Rc<App>, retry: bool) {
     let session = app
@@ -253,9 +332,8 @@ fn ensure(app: &Rc<App>, retry: bool) {
         return;
     };
     let generation = {
-        let mut l = app.coop.local.borrow_mut();
-        let no_coop =
-            l.view.error.as_deref() == Some(mumina_client_core::controller::coop::NO_COOP);
+        let mut l = app.arcade.coop.local.borrow_mut();
+        let no_coop = l.view.error.as_deref() == Some(mumina_games_client::coop::NO_COOP);
         let open = l.coop.is_some() && !l.view.closed;
         let same = l.session == Some(session);
         let given_up = same && (l.failed || l.view.closed);
@@ -275,27 +353,26 @@ fn ensure(app: &Rc<App>, retry: bool) {
         l.generation
     };
     state(app).set_status_text("Connecting to the coop…".into());
-    let ctrl = app.ctrl();
-    app.spawn(async move { ctrl.open_coop().await }, move |app, res| {
-        if app.coop.local.borrow().generation != generation {
+    let games = app.games();
+    app.spawn(async move { games.open_coop().await }, move |app, res| {
+        if app.arcade.coop.local.borrow().generation != generation {
             return;
         }
-        app.coop.local.borrow_mut().opening = false;
+        app.arcade.coop.local.borrow_mut().opening = false;
         match res {
             Ok(coop) => {
                 let (stop, stopped) = tokio::sync::oneshot::channel();
                 {
-                    let mut l = app.coop.local.borrow_mut();
+                    let mut l = app.arcade.coop.local.borrow_mut();
                     l.coop = Some(coop.clone());
                     l.stop = Some(stop);
                 }
                 pump(app, coop, stopped, generation);
-                roam::on_stream_opened(app);
                 view::apply(app);
                 obituary::apply(app);
             }
             Err(e) => {
-                app.coop.local.borrow_mut().failed = true;
+                app.arcade.coop.local.borrow_mut().failed = true;
                 state(app).set_status_text(format!("Couldn't open the coop: {e}").into());
             }
         }
@@ -320,7 +397,7 @@ fn pump(
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            if app.coop.local.borrow().generation != generation {
+            if app.arcade.coop.local.borrow().generation != generation {
                 return;
             }
             view::apply(&app);
@@ -337,7 +414,7 @@ fn pump(
 
 /// Queue a request; a closed or flooded stream shows why.
 fn send(app: &Rc<App>, request: CoopRequest) -> bool {
-    let coop = app.coop.local.borrow().coop.clone();
+    let coop = app.arcade.coop.local.borrow().coop.clone();
     let sent = coop.is_some_and(|c| c.send(request));
     if !sent {
         toast(app, "The coop isn't reachable right now.", 2);
@@ -351,7 +428,8 @@ fn toast(app: &Rc<App>, text: &str, kind: i32) {
     st.set_toast(text.into());
     st.set_toast_kind(kind);
     let weak = Rc::downgrade(app);
-    app.coop
+    app.arcade
+        .coop
         .toast
         .start(slint::TimerMode::SingleShot, TOAST_FOR, move || {
             if let Some(app) = weak.upgrade() {
@@ -363,7 +441,7 @@ fn toast(app: &Rc<App>, text: &str, kind: i32) {
 /// Play the cluck of whoever has `session` (me, another player or a fighter).
 fn play_session_cluck(app: &Rc<App>, session: i32) {
     let pubkey = {
-        let l = app.coop.local.borrow();
+        let l = app.arcade.coop.local.borrow();
         let v = &l.view;
         let me = (app.session_id() == Some(session as u16))
             .then(|| v.me.as_ref().map(|c| c.pubkey))
@@ -390,15 +468,15 @@ fn play_session_cluck(app: &Rc<App>, session: i32) {
 
 /// Play a cached cluck now, or once it has been fetched.
 fn play_cluck(app: &Rc<App>, pubkey: PublicKeyBytes) {
-    let coop = app.coop.local.borrow().coop.clone();
+    let coop = app.arcade.coop.local.borrow().coop.clone();
     let Some(coop) = coop else {
         return;
     };
     match coop.cluck(pubkey) {
         Some(data) => {
-            app.coop.local.borrow_mut().pending_cluck = None;
-            app.ctrl.play_cluck(&data);
+            app.arcade.coop.local.borrow_mut().pending_cluck = None;
+            app.games().play_cluck(&data);
         }
-        None => app.coop.local.borrow_mut().pending_cluck = Some(pubkey),
+        None => app.arcade.coop.local.borrow_mut().pending_cluck = Some(pubkey),
     }
 }

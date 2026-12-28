@@ -7,6 +7,8 @@
 //! - hears a human's voice as base64 s16le PCM `voice` events;
 //! - quits cleanly.
 
+mod support;
+
 use std::f32::consts::TAU;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -20,14 +22,11 @@ use mumina_bot::bridge::{
 };
 use mumina_bot::{Bot, BotConfig};
 use mumina_client_core::{ClientEngine, ClientSession, ConnectParams, SessionEvent};
-use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::VoiceFlags;
 use mumina_server::{MuminaServer, ServerConfig};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use tokio::sync::watch;
-
-const PASSWORD: &str = "bridge-test-password";
 
 fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mumina-bridge-e2e-{tag}-{}", std::process::id()))
@@ -95,16 +94,13 @@ async fn next_session_event<T>(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bridge_relays_chat_voice_and_commands() {
     // Server.
-    let pw_hash = tokio::task::spawn_blocking(|| hash_password(PASSWORD))
-        .await
-        .expect("hash task")
-        .expect("hash");
     let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
     let server_dir = temp_dir("server");
     let _ = std::fs::remove_dir_all(&server_dir);
-    let mut cfg = ServerConfig::default_with_data_dir(server_dir, pw_hash);
+    let mut cfg = ServerConfig::default_with_data_dir(server_dir);
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     cfg.allow_bots = true;
+    let store = support::open_store(&cfg);
     let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
     let port = server.local_addr().expect("addr").port();
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -113,19 +109,15 @@ async fn bridge_relays_chat_voice_and_commands() {
     // Alice: a headless human in channel 1.
     let alice_dir = temp_dir("alice");
     let _ = std::fs::remove_dir_all(&alice_dir);
-    let mut alice_engine = ClientEngine::open_in_dir(&alice_dir).expect("alice engine");
-    let mut s = alice_engine.settings().clone();
-    s.nickname = "Alice".into();
-    alice_engine.update_settings(s).expect("alice nick");
+    let alice_engine = ClientEngine::open_in_dir(&alice_dir).expect("alice engine");
     let alice = alice_engine
         .connect(ConnectParams {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port)),
             server_name: "localhost".into(),
-            password: Some(PASSWORD.into()),
+            credential: support::human(&store, "Alice").await,
             tofu_policy: Arc::new(PinnedFingerprintPolicy {
                 expected_sha256: cert.fingerprint_sha256,
             }),
-            is_bot: false,
         })
         .await
         .expect("alice connect");
@@ -134,9 +126,9 @@ async fn bridge_relays_chat_voice_and_commands() {
     // The bridged bot, in channel 1 before the bridge starts (as the binary does).
     let bot_dir = temp_dir("butler");
     let _ = std::fs::remove_dir_all(&bot_dir);
-    let mut bot_cfg = BotConfig::new(format!("127.0.0.1:{port}"), "Butler", bot_dir);
-    bot_cfg.password = Some(PASSWORD.into());
-    bot_cfg.fingerprint = Some(format_cert_fingerprint(&cert.fingerprint_sha256));
+    // The invite link alone says where the server is and which certificate it has.
+    let mut bot_cfg = BotConfig::new("", "Butler", bot_dir);
+    bot_cfg.invite_uri = Some(support::bot_invite(&store, port, &cert.fingerprint_sha256).await);
     let bot = Arc::new(Bot::connect(bot_cfg).await.expect("bot connect"));
     bot.join_channel(Some(1)).await.expect("bot join");
     let bot_session = bot.session_id();
@@ -153,11 +145,14 @@ async fn bridge_relays_chat_voice_and_commands() {
         input: parent_in,
     };
 
+    let alice_account = hex::encode(alice.account_id());
+
     // 1. `ready` comes first, with the roster (bot included) and the channel.
     let ready = parent.next_event().await;
     let BridgeEvent::Ready {
         protocol,
         session_id,
+        account_id,
         nickname,
         channel_id,
         channels,
@@ -169,6 +164,7 @@ async fn bridge_relays_chat_voice_and_commands() {
     };
     assert_eq!(protocol, mumina_bot::bridge::BRIDGE_PROTOCOL_VERSION);
     assert_eq!(session_id, bot_session);
+    assert_eq!(account_id, hex::encode(bot.account_id()));
     assert_eq!(nickname, "Butler");
     assert_eq!(channel_id, Some(1));
     assert!(channels.iter().any(|c| c.id == 1));
@@ -177,11 +173,10 @@ async fn bridge_relays_chat_voice_and_commands() {
             .iter()
             .any(|p| p.session_id == bot_session && p.is_bot)
     );
-    assert!(
-        peers
-            .iter()
-            .any(|p| p.nickname == "Alice" && p.channel_id == Some(1) && !p.is_bot)
-    );
+    assert!(peers.iter().any(|p| p.account_id == alice_account
+        && p.nickname == "Alice"
+        && p.channel_id == Some(1)
+        && !p.is_bot));
 
     // 2. Chat in: Alice's message arrives with her session id.
     alice
@@ -189,18 +184,20 @@ async fn bridge_relays_chat_voice_and_commands() {
         .await
         .expect("alice chat");
     let alice_id = alice.session_id();
-    let (sender, is_own) = parent
+    let (account, sender, is_own) = parent
         .wait_for(|ev| match ev {
             BridgeEvent::Chat {
                 body,
+                sender_account,
                 sender_session,
                 is_own,
                 channel_id: 1,
                 ..
-            } if body == "?ping" => Some((sender_session, is_own)),
+            } if body == "?ping" => Some((sender_account, sender_session, is_own)),
             _ => None,
         })
         .await;
+    assert_eq!(account, alice_account);
     assert_eq!(sender, Some(alice_id));
     assert!(!is_own);
 

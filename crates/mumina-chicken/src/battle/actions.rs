@@ -3,7 +3,7 @@
 use super::{Battle, immune, staged};
 use crate::moves::{Category, Effect, Move, STRUGGLE, move_info};
 use crate::types::{Element, effectiveness};
-use mumina_protocol::coop::{BattleEvent, Effectiveness, MoveId, Stat, Status};
+use crate::wire::{BattleEvent, Effectiveness, MoveId, Stat, Status};
 
 impl Battle {
     pub(super) fn act(

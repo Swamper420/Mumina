@@ -27,21 +27,16 @@ const LISTED_FILE_SELECT: &str = "SELECT a.media_id, a.channel_id, a.uploader_pu
             (SELECT MAX(ma.message_id) FROM message_attachments ma
               JOIN messages m ON m.id = ma.message_id
               WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL),
-            kp.last_nickname, COALESCE(kp.is_bot, 0), a.content_sha256
+            acc.display_name, COALESCE(acc.role = 2, 0), a.content_sha256
      FROM attachments a
      JOIN channels c ON c.id = a.channel_id
-     LEFT JOIN known_peers kp ON kp.pubkey = a.uploader_pubkey";
+     LEFT JOIN accounts acc ON acc.account_id = a.uploader_pubkey";
 
 /// Add the library columns and indexes to databases created before the Files library.
 pub(super) fn migrate(conn: &Connection) -> Result<(), ServerError> {
     if !has_column(conn, "attachments", "library")? {
         conn.execute_batch(
             "ALTER TABLE attachments ADD COLUMN library INTEGER NOT NULL DEFAULT 0;",
-        )?;
-    }
-    if !has_column(conn, "known_peers", "is_bot")? {
-        conn.execute_batch(
-            "ALTER TABLE known_peers ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0;",
         )?;
     }
     conn.execute_batch(
@@ -492,6 +487,7 @@ mod tests {
     use std::path::PathBuf;
 
     use mumina_crypto::MEDIA_CHUNK_PLAINTEXT_LEN;
+    use mumina_protocol::Role;
     use sha2::{Digest, Sha256};
     use tokio::sync::mpsc;
 
@@ -548,10 +544,7 @@ mod tests {
         let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open");
         let alice = [0x11u8; 32];
         let bob = [0x22u8; 32];
-        store
-            .upsert_known_peer(alice, "Alice".into(), false)
-            .await
-            .expect("peer");
+        store.add_test_account(alice, "Alice", Role::Member).await;
         let mut feed = store.subscribe_library();
 
         // An upload that is neither published nor posted is not listed.
@@ -627,10 +620,7 @@ mod tests {
         let store = ServerStore::open(&dir, 1024 * 1024, 10 * 1024 * 1024).expect("open");
         let alice = [0x11u8; 32];
         let bot = [0x33u8; 32];
-        store
-            .upsert_known_peer(bot, "Music".into(), true)
-            .await
-            .expect("peer");
+        store.add_test_account(bot, "Music", Role::Bot).await;
 
         let thumb = upload(&store, 2, bot, "cover.jpg").await;
         let first = store

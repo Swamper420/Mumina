@@ -1,14 +1,19 @@
 //! Authenticated chat stream, shared channel history and social updates.
-use super::*;
-use mumina_protocol::{ChannelId, ChatFrame, Mention, SocialEvent};
+use std::collections::HashSet;
 
+use super::*;
+use mumina_protocol::{AccountId, ChannelId, ChatFrame, Mention, SocialEvent};
+
+/// Everyone who is online, once each however many devices they use.
 fn roster(state: &ServerState) -> Vec<Mention> {
+    let mut seen = HashSet::new();
     state
         .sessions
         .values()
+        .filter(|s| seen.insert(s.peer.account_id))
         .map(|s| Mention {
-            nickname: s.peer.nickname.clone(),
-            pubkey: s.peer.pubkey,
+            nickname: s.peer.display_name.clone(),
+            pubkey: s.peer.account_id,
         })
         .collect()
 }
@@ -23,8 +28,7 @@ pub(super) async fn handle_chat_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
     session_id: SessionId,
-    pubkey: PublicKeyBytes,
-    is_admin: bool,
+    account: AccountId,
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
 ) {
@@ -81,7 +85,7 @@ pub(super) async fn handle_chat_stream(
                 .await;
         }
     }
-    match store.read_states(pubkey).await {
+    match store.read_states(account).await {
         Ok(states) => {
             let _ = chat_tx
                 .send(ChatFrame::Social(SocialEvent::ReadState(states)))
@@ -99,11 +103,20 @@ pub(super) async fn handle_chat_stream(
     let mut typing_channel: Option<ChannelId> = None;
     let mut typing_nickname = String::new();
     while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut recv).await {
+        // Looked up each time: the role can change, and a kicked session has no say.
+        let is_admin = match state.read().await.sessions.get(&session_id) {
+            Some(session) => session.peer.is_admin,
+            None => break,
+        };
         match frame {
-            ChatFrame::SetAvatar { rgba } => match store.set_avatar(pubkey, rgba.clone()).await {
+            ChatFrame::SetAvatar { rgba } => match store.set_avatar(account, rgba.clone()).await {
                 Ok(()) => {
                     let targets = state.read().await.all_chat_txs();
-                    broadcast_chat(&targets, ChatFrame::AvatarChanged { pubkey, rgba }).await;
+                    let event = ChatFrame::AvatarChanged {
+                        pubkey: account,
+                        rgba,
+                    };
+                    broadcast_chat(&targets, event).await;
                 }
                 Err(e) => {
                     let _ = chat_tx
@@ -148,7 +161,7 @@ pub(super) async fn handle_chat_stream(
             } => {
                 let _order = store.reaction_order.lock().await;
                 let event = store
-                    .react(channel_id, message_id, pubkey, emoji, selected)
+                    .react(channel_id, message_id, account, emoji, selected)
                     .await
                     .map(|reactions| SocialEvent::Reactions {
                         channel_id,
@@ -164,7 +177,7 @@ pub(super) async fn handle_chat_stream(
             } => {
                 let _order = store.reaction_order.lock().await;
                 let event = store
-                    .set_emoji(pubkey, is_admin, name, frame_delay_ms, frames)
+                    .set_emoji(account, is_admin, name, frame_delay_ms, frames)
                     .await
                     .map(SocialEvent::Emoji);
                 publish(&state, &chat_tx, event).await;
@@ -172,7 +185,7 @@ pub(super) async fn handle_chat_stream(
             ChatFrame::CreateVideoEmoji { name, media_id } => {
                 let _order = store.reaction_order.lock().await;
                 let event = store
-                    .create_video_emoji(pubkey, is_admin, name, media_id)
+                    .create_video_emoji(account, is_admin, name, media_id)
                     .await
                     .map(SocialEvent::Emoji);
                 publish(&state, &chat_tx, event).await;
@@ -204,10 +217,12 @@ pub(super) async fn handle_chat_stream(
                     if !guard.has_channel(channel_id) {
                         None
                     } else {
-                        guard
-                            .sessions
-                            .get(&session_id)
-                            .map(|s| (s.peer.nickname.clone(), guard.other_chat_txs(session_id)))
+                        guard.sessions.get(&session_id).map(|s| {
+                            (
+                                s.peer.display_name.clone(),
+                                guard.chat_txs_of_others(account),
+                            )
+                        })
                     }
                 };
                 if let Some((nickname, targets)) = info {
@@ -219,7 +234,7 @@ pub(super) async fn handle_chat_stream(
                                 &targets,
                                 ChatFrame::Social(SocialEvent::Typing {
                                     channel_id: prev_ch,
-                                    pubkey,
+                                    pubkey: account,
                                     nickname: nickname.clone(),
                                     typing: false,
                                 }),
@@ -235,7 +250,7 @@ pub(super) async fn handle_chat_stream(
                         &targets,
                         ChatFrame::Social(SocialEvent::Typing {
                             channel_id,
-                            pubkey,
+                            pubkey: account,
                             nickname,
                             typing,
                         }),
@@ -251,11 +266,11 @@ pub(super) async fn handle_chat_stream(
                     continue;
                 }
                 match store
-                    .mark_read(pubkey, channel_id, last_read_message_id)
+                    .mark_read(account, channel_id, last_read_message_id)
                     .await
                 {
                     Ok(read_state) => {
-                        let targets = state.read().await.chat_txs_for_pubkey(pubkey);
+                        let targets = state.read().await.chat_txs_of(account);
                         broadcast_chat(
                             &targets,
                             ChatFrame::Social(SocialEvent::ReadState(vec![read_state])),
@@ -302,10 +317,10 @@ pub(super) async fn handle_chat_stream(
                     };
                     guard
                         .has_channel(post.channel_id)
-                        .then(|| (session.peer.nickname.clone(), roster(&guard)))
+                        .then(|| (session.peer.display_name.clone(), roster(&guard)))
                 };
                 let result = match context {
-                    Some((name, peers)) => store.commit_post(pubkey, name, post, peers).await,
+                    Some((name, peers)) => store.commit_post(account, name, post, peers).await,
                     None => Err(ServerError::Store("Unknown channel".into())),
                 };
                 match result {
@@ -341,7 +356,7 @@ pub(super) async fn handle_chat_stream(
             } => {
                 let peers = roster(&*state.read().await);
                 match store
-                    .edit_with_roster(message_id, pubkey, body, peers, mentions)
+                    .edit_with_roster(message_id, account, body, peers, mentions)
                     .await
                 {
                     Ok(dto) => {
@@ -359,7 +374,7 @@ pub(super) async fn handle_chat_stream(
                 }
             }
             ChatFrame::DeleteMessage { message_id } => {
-                match store.delete_message(message_id, pubkey, is_admin).await {
+                match store.delete_message(message_id, account, is_admin).await {
                     Ok((channel_id, msg_id, deleted_at_unix_ms)) => {
                         let targets = state.read().await.all_chat_txs();
                         broadcast_chat(
@@ -429,12 +444,12 @@ pub(super) async fn handle_chat_stream(
     }
 
     if let Some(channel_id) = typing_channel.take() {
-        let targets = state.read().await.other_chat_txs(session_id);
+        let targets = state.read().await.chat_txs_of_others(account);
         broadcast_chat(
             &targets,
             ChatFrame::Social(SocialEvent::Typing {
                 channel_id,
-                pubkey,
+                pubkey: account,
                 nickname: typing_nickname,
                 typing: false,
             }),

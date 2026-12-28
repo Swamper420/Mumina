@@ -1,5 +1,5 @@
 use super::*;
-use mumina_protocol::coop::{EGG_SECS, level_for_xp};
+use crate::wire::{EGG_SECS, level_for_xp};
 
 const TODAY: u32 = 20_000;
 

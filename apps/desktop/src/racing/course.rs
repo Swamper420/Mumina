@@ -1,15 +1,14 @@
 //! The course image as a grid of 256 px tiles. Slint keeps the last image it drew,
 //! so changing one pixel of a single full-course buffer copies and re-uploads all of
 //! it. Tiles keep repaints for brush strokes and fallen fans to the area touched.
-use super::art::Canvas;
-use super::render::{self, Rect};
-use crate::CourseTile;
-use mumina_protocol::racing::{Layout, Track};
+use super::art::copy;
+use mumina_games_client::racing::Area;
+use mumina_games_ui::CourseTile;
+use mumina_racing::render::tiles::{self, TILE, grid};
+use mumina_racing::render::{self, Canvas, Rect};
+use mumina_racing::wire::{Layout, Track};
 use slint::{Image, Model, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-const TILE: usize = 256;
 
 pub type Tiles = Vec<(usize, SharedPixelBuffer<Rgba8Pixel>)>;
 
@@ -20,66 +19,22 @@ pub struct Course {
     tiles: Vec<SharedPixelBuffer<Rgba8Pixel>>,
 }
 
-fn grid(layout: Layout) -> (usize, usize, usize, usize) {
-    let (w, h) = render::size(layout);
-    (w, h, w.div_ceil(TILE), h.div_ceil(TILE))
-}
-
-/// Threads for one course. Each holds a row of tiles while it paints.
-const PAINTERS: usize = 6;
-
-/// Paint the whole course as tiles, off the UI thread. No full image exists at any time: a
-/// huge circuit's would be another 77 MB. Gives up as soon as `wanted` says no.
+/// Paint the whole course as tiles, off the UI thread. Gives up as soon as `wanted` says no.
 pub fn paint(t: &Track, downed: &[u16], wanted: &(dyn Fn() -> bool + Sync)) -> Option<Tiles> {
-    let (_, _, cols, rows) = grid(t.layout);
-    let next = AtomicUsize::new(0);
-    let painter = || {
-        let mut done = Tiles::new();
-        loop {
-            let r = next.fetch_add(1, Ordering::Relaxed);
-            if r >= rows || !wanted() {
-                return done;
-            }
-            band(t, downed, r, cols, &mut done);
+    tiles::paint(t, downed, wanted, &|tile| {
+        let mut buffer =
+            SharedPixelBuffer::<Rgba8Pixel>::new(tile.width as u32, tile.height as u32);
+        let rows = buffer.make_mut_slice().chunks_mut(tile.width);
+        for (to, from) in rows.zip(tile.rows()) {
+            copy(to, from);
         }
-    };
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2);
-    let mut tiles: Tiles = std::thread::scope(|s| {
-        let painters: Vec<_> = (0..threads.clamp(1, PAINTERS))
-            .map(|_| s.spawn(painter))
-            .collect();
-        painters
-            .into_iter()
-            .flat_map(|p| p.join().expect("course painter"))
-            .collect()
-    });
-    tiles.sort_unstable_by_key(|(i, _)| *i);
-    wanted().then_some(tiles)
+        buffer
+    })
 }
 
-/// Paint one row of tiles.
-fn band(t: &Track, downed: &[u16], r: usize, cols: usize, out: &mut Tiles) {
-    let (w, h) = render::size(t.layout);
-    let canvas = render::paint(
-        t,
-        downed,
-        Rect {
-            x0: 0,
-            y0: (r * TILE) as i32,
-            x1: w as i32,
-            y1: ((r + 1) * TILE).min(h) as i32,
-        },
-    );
-    let src = canvas.px.as_slice();
-    for c in 0..cols {
-        let x0 = c * TILE;
-        let tw = (w - x0).min(TILE);
-        let mut tile = SharedPixelBuffer::<Rgba8Pixel>::new(tw as u32, canvas.px.height());
-        for (to, from) in tile.make_mut_slice().chunks_mut(tw).zip(src.chunks(w)) {
-            to.copy_from_slice(&from[x0..x0 + tw]);
-        }
-        out.push((r * cols + c, tile));
-    }
+/// Pixels an edit of `a` can change.
+pub fn damage(layout: Layout, a: Area) -> Rect {
+    render::damage(layout, (a.x0, a.y0), (a.x1, a.y1))
 }
 
 impl Course {
@@ -134,7 +89,7 @@ impl Course {
         if area.is_empty() {
             return;
         }
-        let src = canvas.px.as_slice();
+        let src = &canvas.px;
         let cw = canvas.width() as usize;
         let scale = render::scale(layout) as f32;
         for r in area.y0 as usize / TILE..=(area.y1 as usize - 1) / TILE {
@@ -158,7 +113,7 @@ impl Course {
                 for y in y0..y1 {
                     let from = (y - oy) as usize * cw + (x0 - ox) as usize;
                     let to = (y - ty) as usize * tw as usize + (x0 - tx) as usize;
-                    dst[to..to + n].copy_from_slice(&src[from..from + n]);
+                    copy(&mut dst[to..to + n], &src[from..from + n]);
                 }
                 if i < self.model.row_count() {
                     self.model.set_row_data(
@@ -180,8 +135,16 @@ impl Course {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::racing::relief::sample;
-    use mumina_client_core::racing::{Area, harbor_loop};
+    use mumina_games_client::racing::{Draft, harbor_loop};
+    use mumina_racing::render::sample::sample;
+
+    #[test]
+    fn a_blank_editor_keeps_the_size_of_the_default_circuit() {
+        let mut draft = Draft::new(harbor_loop());
+        assert_eq!(render::size(draft.track.layout), (1500, 800));
+        draft.clear(Layout::Standard);
+        assert_eq!(render::size(draft.track.layout), (1500, 800));
+    }
 
     #[test]
     fn patches_only_touch_overlapping_tiles() {
@@ -208,27 +171,6 @@ mod tests {
         assert_eq!(changed, 1);
     }
 
-    #[test]
-    fn tiles_painted_side_by_side_make_the_same_picture() {
-        let t = sample(Layout::Grand);
-        let full = render::paint(&t, &[], Rect::full(t.layout));
-        let tiles = paint(&t, &[], &|| true).unwrap();
-        let (w, _, cols, rows) = grid(t.layout);
-        assert_eq!(tiles.len(), cols * rows);
-        for (k, (i, tile)) in tiles.iter().enumerate() {
-            assert_eq!(k, *i);
-            let (x, y) = (i % cols * TILE, i / cols * TILE);
-            let tw = tile.width() as usize;
-            for (j, row) in tile.as_slice().chunks(tw).enumerate() {
-                let from = (y + j) * w + x;
-                assert!(
-                    row == &full.px.as_slice()[from..from + tw],
-                    "tile {i} row {j}"
-                );
-            }
-        }
-    }
-
     /// Not a check: prints what a course costs. With `MUMINA_RACE_SHOTS=<dir>` it also saves
     /// the synthetic hills, whole and close up, for a look.
     #[test]
@@ -241,11 +183,7 @@ mod tests {
             let took = now.elapsed();
             let bytes: usize = tiles.iter().map(|(_, t)| t.as_bytes().len()).sum();
             let now = std::time::Instant::now();
-            render::paint(
-                &t,
-                &[],
-                render::damage(layout, Area::around(150., 75., 24.)),
-            );
+            render::paint(&t, &[], damage(layout, Area::around(150., 75., 24.)));
             eprintln!(
                 "{layout:?}: {took:?}, {} MB in {} tiles; a brush stroke {:?}",
                 bytes >> 20,
@@ -257,7 +195,7 @@ mod tests {
             };
             let save = |name: &str, c: &Canvas, every: usize| {
                 let w = c.width() as usize;
-                let px: Vec<u8> = (c.px.as_slice().chunks(w).step_by(every))
+                let px: Vec<u8> = (c.px.chunks(w).step_by(every))
                     .flat_map(|row| row.iter().step_by(every).flat_map(|p| [p.r, p.g, p.b]))
                     .collect();
                 let size = [w, c.height() as usize].map(|n| n.div_ceil(every) as u32);
@@ -291,15 +229,13 @@ mod tests {
         let Some(dir) = std::env::var_os("MUMINA_RACE_SHOTS") else {
             return;
         };
-        for build in mumina_client_core::racing::CIRCUITS {
+        for build in mumina_games_client::racing::CIRCUITS {
             let t = build();
             let now = std::time::Instant::now();
             paint(&t, &[], &|| true).unwrap();
             eprintln!("{}: {:?}", t.name, now.elapsed());
             let c = render::paint(&t, &[], Rect::full(t.layout));
-            let px: Vec<u8> = (c.px.as_slice().iter())
-                .flat_map(|p| [p.r, p.g, p.b])
-                .collect();
+            let px: Vec<u8> = (c.px.iter()).flat_map(|p| [p.r, p.g, p.b]).collect();
             let name: String = (t.name.chars())
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
                 .collect();
@@ -307,20 +243,11 @@ mod tests {
             image::save_buffer(
                 path,
                 &px,
-                c.px.width(),
-                c.px.height(),
+                c.width() as u32,
+                c.height() as u32,
                 image::ColorType::Rgb8,
             )
             .unwrap();
         }
-    }
-
-    #[test]
-    fn an_outdated_course_stops_painting() {
-        let asked = AtomicUsize::new(0);
-        let wanted = || asked.fetch_add(1, Ordering::Relaxed) < 3;
-        assert!(paint(&sample(Layout::Grand), &[], &wanted).is_none());
-        // Every painter asks once per row of tiles, so none went far.
-        assert!(asked.load(Ordering::Relaxed) <= 3 + PAINTERS + 1);
     }
 }

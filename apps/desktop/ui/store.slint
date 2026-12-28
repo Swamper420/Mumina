@@ -8,6 +8,9 @@ export struct TreeRow {
     kind: int,
     channel-id: int,
     name: string,
+    // Peers: the unique handle, and the device when the account is online more than once.
+    username: string,
+    device: string,
     description: string,
     joined: bool,
     selected: bool,
@@ -15,7 +18,6 @@ export struct TreeRow {
     unread: int,
     unread-mentions: int,
     party: string,
-    game: bool,
     session-id: int,
     is-self: bool,
     speaking: bool,
@@ -29,7 +31,6 @@ export struct TreeRow {
     local-volume: int,
     sharing: bool,
     watching: bool,
-    fingerprint: string,
 }
 
 /// A clip waiting in the watch party queue.
@@ -74,8 +75,10 @@ export struct PendingAttachment {
     warning: bool,
 }
 
-/// An `@name` completion offered while typing a mention.
+/// An `@username` completion offered while typing a mention.
 export struct MentionItem {
+    // Empty for people whose handle this client has not seen yet: `nickname` is inserted then.
+    username: string,
     nickname: string,
     avatar: image,
     online: bool,
@@ -89,6 +92,8 @@ export struct ChatRow {
     extra-attachments: [ExtraAttachment],
     avatar: image,
     nickname: string,
+    // Empty until the sender was seen online.
+    username: string,
     reply: string,
     pinned: bool,
     mentioned: bool,
@@ -157,7 +162,6 @@ export struct BookmarkRow {
     label: string,
     address: string,
     pinned: bool,
-    has-password: bool,
 }
 
 export struct ModelRow {
@@ -245,9 +249,19 @@ export global Store {
     in-out property <bool> search-filter;
     in property <int> search-count;
     in property <int> search-index;
-    in property <string> game-label;
-    in property <bool> game-here;
-    in property <bool> in-game;
+
+    // --- Arcade ---
+    /// The Arcade button is shown: a desktop build with the games.
+    in property <bool> arcade;
+    /// The games to list: all of them, or what the connected server offers.
+    in property <bool> arcade-racing: true;
+    in property <bool> arcade-draw: true;
+    in property <bool> arcade-chickens: true;
+    in property <string> arcade-tip;
+    /// Players waiting for my chicken's answer.
+    in property <int> arcade-challenges;
+    /// Open Draw & Guess games I'm not in.
+    in property <int> arcade-games;
 
     // --- Screen share stage ---
     in property <[ShareTile]> shares;
@@ -271,8 +285,7 @@ export global Store {
     // (key text, pressed, auto-repeat, a text field has focus)
     callback key-event(string, bool, bool, bool) -> bool;
     callback mouse-button(int, bool);
-    // View shown as a page over the main window: 0 none, 1 music, 2 files, 3 Draw & Guess,
-    // 4 chickens.
+    // View shown as a page over the main window: 0 none, 1 music, 2 files.
     in-out property <int> page;
     // Narrow touch layout (phones) shows one pane at a time: 0 = channels & voice, 1 = chat.
     in-out property <int> mobile-pane;
@@ -378,39 +391,14 @@ export global Store {
     callback watch-media(string);
     callback search-changed();
     callback search-step(int);
-    callback browse-games();
+    // Join the Draw & Guess game of a channel (invite cards).
     callback open-game(int);
-    callback open-racing();
-    callback create-game();
+    // Show the Arcade menu at a window position.
+    callback open-arcade-menu(length, length);
+    // Open a game's window: 1 racing, 2 Draw & Guess, 3 chickens.
+    callback open-arcade(int);
     // Open the Files window (Shared Files library).
     callback open-files();
-}
-
-export global ConnectState {
-    in-out property <bool> open;
-    in property <[BookmarkRow]> bookmarks;
-    in-out property <int> selected: -1;
-    in-out property <string> address;
-    in-out property <string> password;
-    in-out property <string> fingerprint;
-    in-out property <string> label;
-    in-out property <bool> save-bookmark: true;
-    in-out property <bool> remember-password: true;
-    in-out property <bool> show-more;
-    in property <bool> busy;
-    in-out property <string> error;
-    // 0 none, 1 first-use prompt, 2 mismatch
-    in property <int> tofu-kind;
-    in property <string> tofu-address;
-    in property <string> tofu-fingerprint;
-    in property <string> tofu-previous;
-
-    callback select-bookmark(int);
-    callback connect();
-    callback connect-bookmark(int);
-    callback accept-certificate();
-    callback reject-certificate();
-    callback cancel();
 }
 
 export global ChannelDialogState {
@@ -434,7 +422,7 @@ export global EditHistoryState {
 }
 
 export global MenuState {
-    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 a chicken on the ledge
+    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 the Arcade
     in-out property <int> kind;
     in-out property <length> x;
     in-out property <length> y;
@@ -446,15 +434,12 @@ export global MenuState {
     in property <bool> server-muted;
     in property <bool> sharing;
     in property <bool> watching;
-    in property <string> fingerprint;
+    in property <string> username;
     in property <int> channel-id;
     in property <bool> channel-joined;
     in property <bool> channel-default;
     in property <bool> can-move-up;
     in property <bool> can-move-down;
-    in property <int> roam-session: -1;
-    in property <bool> roam-can-cluck;
-    in property <bool> roam-can-challenge;
     callback set-volume(float, bool);
 }
 

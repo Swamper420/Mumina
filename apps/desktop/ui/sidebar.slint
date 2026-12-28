@@ -1,11 +1,11 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
+import { AeroButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
-import { RoamLedge } from "coop_roam.slint";
+import { ArcadeButton } from "arcade.slint";
 
 export component TitleBar inherits WindowTitleBar {
     subtitle: Store.window-subtitle;
@@ -92,11 +92,6 @@ component ChannelRowView inherits Rectangle {
             tone: Theme.accent-party;
             tip: "Watch party: " + root.data.party + "\nJoin the channel to watch along";
         }
-        if root.data.game: Tag {
-            text: "GAME";
-            tone: Theme.accent-live;
-            tip: "A Draw & Guess game is open in this channel";
-        }
         if root.data.unread > 0: VerticalLayout {
             alignment: center;
             Rectangle {
@@ -133,7 +128,7 @@ component PeerRowView inherits Rectangle {
     height: Theme.touch ? 34px : 21px;
     background: ta.has-hover || (Theme.touch && ta.pressed) ? Theme.row-hover : transparent;
     ta := TipArea {
-        tip: root.data.name + (root.data.is-self ? " (you)" : "") + "\n" + (root.data.is-self ? "Right-click for audio & voice options" : "Right-click for per-user volume, local mute & options") + "\nFingerprint: " + root.data.fingerprint;
+        tip: "@" + root.data.username + (root.data.device != "" ? " · " + root.data.device : "") + (root.data.is-self ? " (you)" : "") + "\n" + (root.data.is-self ? "Right-click for audio & voice options" : "Right-click for per-user volume, local mute & options");
         // Touch: single tap opens the peer volume/options menu directly.
         clicked => {
             if Theme.touch && !self.long-pressed {
@@ -160,7 +155,7 @@ component PeerRowView inherits Rectangle {
             height: self.width;
         }
         Text {
-            text: root.data.name + (root.data.is-self ? " (you)" : "");
+            text: root.data.name + (root.data.device != "" ? " · " + root.data.device : "") + (root.data.is-self ? " (you)" : "");
             color: root.data.speaking ? Theme.text : Theme.text-secondary;
             font-size: Theme.font-size;
             vertical-alignment: center;
@@ -274,12 +269,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
-                if !Theme.touch: AeroButton {
-                    icon: @image-url("icons/racing.svg");
-                    text: "Race";
-                    tip: "Open racing, practice or build a circuit";
-                    clicked => { Store.open-racing(); }
-                }
+                if Store.arcade && !Theme.touch: ArcadeButton { }
                 AeroButton {
                     icon: @image-url("icons/telemetry.svg");
                     active: Store.show-telemetry;
@@ -385,7 +375,7 @@ export component Sidebar inherits Rectangle {
             }
             if Store.connected: Rectangle {
                 ScrollView {
-                    rows := VerticalLayout {
+                    VerticalLayout {
                         padding-top: Theme.touch ? 4px : 2px;
                         padding-bottom: Theme.touch ? 8px : 4px;
                         spacing: Theme.touch ? 1px : 0px;
@@ -409,13 +399,6 @@ export component Sidebar inherits Rectangle {
                             }
                         }
                     }
-                }
-                // Chickens stand on the dock's top edge, and leave when the channels need the room.
-                if !Theme.touch: RoamLedge {
-                    x: 8px;
-                    y: parent.height - self.height;
-                    width: parent.width - 16px;
-                    fits: rows.preferred-height + self.height <= parent.height;
                 }
             }
         }

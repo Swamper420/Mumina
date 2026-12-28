@@ -5,7 +5,7 @@ use super::body::{BODY_REACH, Body, Contact, Vec2, cross, dot};
 use super::{
     CAR_LENGTH, CAR_WIDTH, Motion, crowd::Index, damage::crumple, deck, elevation, radius,
 };
-use mumina_protocol::racing::{Car, HZ, MAX_DRIVERS, Prop, Track};
+use crate::wire::{Car, HZ, MAX_DRIVERS, Prop, Track};
 
 const DT: f32 = 1. / HZ as f32;
 /// Furthest a car moves between contact checks.

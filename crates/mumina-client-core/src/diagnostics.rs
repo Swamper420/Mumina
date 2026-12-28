@@ -58,25 +58,24 @@ pub fn read_log_tail(log_file: &Path, max_lines: usize) -> Vec<String> {
         .collect()
 }
 
+/// What comes before a secret: an exported identity, and the invite or code of a link.
+const SECRET_PREFIXES: [&str; 3] = ["mumina-id-v1:", "?invite=", "?pair="];
+
 fn redact_sensitive_line(line: &str) -> String {
-    if line.contains("mumina-id-v1:") {
-        let mut out = String::with_capacity(line.len());
-        let mut rest = line;
-        while let Some(idx) = rest.find("mumina-id-v1:") {
-            out.push_str(&rest[..idx]);
-            out.push_str("mumina-id-v1:[REDACTED]");
-            let after_prefix = &rest[idx + "mumina-id-v1:".len()..];
-            let hex_len = after_prefix
+    let mut out = line.to_string();
+    for prefix in SECRET_PREFIXES {
+        let mut from = 0;
+        while let Some(found) = out[from..].find(prefix) {
+            let start = from + found + prefix.len();
+            let len = out[start..]
                 .bytes()
-                .take_while(|b| b.is_ascii_hexdigit())
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                 .count();
-            rest = &after_prefix[hex_len..];
+            out.replace_range(start..start + len, "[REDACTED]");
+            from = start + "[REDACTED]".len();
         }
-        out.push_str(rest);
-        out
-    } else {
-        line.to_string()
     }
+    out
 }
 
 #[must_use]
@@ -115,5 +114,14 @@ mod tests {
         let redacted = redact_sensitive_line(sample);
         assert!(!redacted.contains("0123456789abcdef"));
         assert!(redacted.contains("mumina-id-v1:[REDACTED]"));
+    }
+
+    #[test]
+    fn redact_sensitive_line_strips_link_secrets() {
+        let sample = "open mumina://a:1?invite=c0ffee#sha256:ab and mumina://b:2?pair=K7M9-P4X2";
+        assert_eq!(
+            redact_sensitive_line(sample),
+            "open mumina://a:1?invite=[REDACTED]#sha256:ab and mumina://b:2?pair=[REDACTED]"
+        );
     }
 }

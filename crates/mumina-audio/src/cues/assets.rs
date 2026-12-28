@@ -1,7 +1,6 @@
 //! Where each cue's bundled sound comes from. Both sets keep the same variant schedule so
 //! numbered overrides work in either.
 use super::SoundCue;
-use crate::ChickenSfx;
 
 /// A cue's own sound, before any user file or sound pack.
 pub(super) enum Bundled {
@@ -9,8 +8,8 @@ pub(super) enum Bundled {
     Clips(&'static [&'static [u8]]),
     /// Beeps of the race game, in Hz.
     Notes(&'static [f32]),
-    /// A synthesised chicken.
-    Chicken(ChickenSfx),
+    /// Synthesised by the app, see [`super::CueSynth`].
+    Synth,
 }
 
 macro_rules! embed_one {
@@ -108,7 +107,7 @@ impl SoundCue {
     pub const fn variant_count(self) -> usize {
         match self.bundled(false) {
             Bundled::Clips(takes) => takes.len(),
-            Bundled::Notes(_) | Bundled::Chicken(_) => 1,
+            Bundled::Notes(_) | Bundled::Synth => 1,
         }
     }
 
@@ -122,14 +121,14 @@ impl SoundCue {
             Self::RaceWarning => Bundled::Notes(&[392., 294., 392.]),
             Self::RacePitWrong => Bundled::Notes(&[147., 131.]),
             Self::RacePitDone => Bundled::Notes(&[740., 988.]),
-            Self::ChickenChallenge => Bundled::Chicken(ChickenSfx::Challenge),
-            Self::ChickenBattleStart => Bundled::Chicken(ChickenSfx::Crow),
-            Self::ChickenVictory => Bundled::Chicken(ChickenSfx::Victory),
-            Self::ChickenDefeat => Bundled::Chicken(ChickenSfx::Defeat),
-            Self::ChickenLevelUp => Bundled::Chicken(ChickenSfx::LevelUp),
-            Self::ChickenHatch => Bundled::Chicken(ChickenSfx::Hatch),
-            Self::ChickenHat => Bundled::Chicken(ChickenSfx::HatFound),
-            Self::ChickenDied => Bundled::Chicken(ChickenSfx::Dirge),
+            Self::ChickenChallenge
+            | Self::ChickenBattleStart
+            | Self::ChickenVictory
+            | Self::ChickenDefeat
+            | Self::ChickenLevelUp
+            | Self::ChickenHatch
+            | Self::ChickenHat
+            | Self::ChickenDied => Bundled::Synth,
             _ if classic => Bundled::Clips(self.classic_variants()),
             _ => Bundled::Clips(self.dial_up_variants()),
         }

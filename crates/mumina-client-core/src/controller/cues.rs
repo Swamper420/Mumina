@@ -16,10 +16,6 @@ use crate::settings::ClientSettings;
 
 pub(crate) struct CueRouter {
     enabled: AtomicBool,
-    /// Whether the app window has focus (set by the UI); game sound effects stay quiet without it.
-    window_focused: AtomicBool,
-    /// Whether the Chickens page is open (set by the UI); coop events are only heard there.
-    coop_page_open: AtomicBool,
     classic: AtomicBool,
     /// Loudness of each cue in percent, 0 when the user switched it off.
     levels: [AtomicU16; SoundCue::COUNT],
@@ -45,15 +41,13 @@ impl CueRouter {
     pub(crate) fn new(settings: &ClientSettings, sound_dir: Option<PathBuf>) -> Self {
         let router = Self {
             enabled: AtomicBool::new(true),
-            window_focused: AtomicBool::new(true),
-            coop_page_open: AtomicBool::new(false),
             classic: AtomicBool::new(false),
             levels: [const { AtomicU16::new(100) }; SoundCue::COUNT],
             output_volume_pct: AtomicU16::new(100),
             output_device_id: RwLock::new(None),
             active_audio: Mutex::new(None),
             player: CuePlayer::new(),
-            bank: SoundBank::new(sound_dir),
+            bank: SoundBank::new(sound_dir).with_synth(super::extension::installed_synth),
             pack: Mutex::default(),
             capture_holds: Arc::default(),
         };
@@ -192,26 +186,9 @@ impl CueRouter {
         self.player.play(device_id, volume_pct, sound);
     }
 
-    /// Whether game sound effects (chicken sounds) should play: they follow
-    /// `ClientSettings::sound_cues` and only play while the app window has focus.
-    pub(crate) fn sfx_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed) && self.window_focused.load(Ordering::Relaxed)
-    }
-
-    /// The UI reports whether the app window has focus.
-    pub(crate) fn set_window_focused(&self, focused: bool) {
-        self.window_focused.store(focused, Ordering::Relaxed);
-    }
-
-    /// Whether coop events (battles, hatching, level-ups...) should be heard: like
-    /// [`Self::sfx_enabled`], and only while the Chickens page is open.
-    pub(crate) fn coop_events_enabled(&self) -> bool {
-        self.sfx_enabled() && self.coop_page_open.load(Ordering::Relaxed)
-    }
-
-    /// The UI reports whether the Chickens page is open.
-    pub(crate) fn set_coop_page_open(&self, open: bool) {
-        self.coop_page_open.store(open, Ordering::Relaxed);
+    /// `ClientSettings::sound_cues`.
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
     }
 
     /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).
@@ -231,37 +208,13 @@ mod tests {
     use mumina_audio::{SoundClip, SoundOrigin};
 
     #[test]
-    fn chicken_sfx_only_play_while_the_window_has_focus() {
-        let router = CueRouter::new(&ClientSettings::default(), None);
-        assert!(router.sfx_enabled(), "focused by default");
-        router.set_window_focused(false);
-        assert!(!router.sfx_enabled(), "silent in the background");
-        router.set_window_focused(true);
-        assert!(router.sfx_enabled());
-    }
-
-    #[test]
-    fn coop_events_are_only_heard_on_the_open_chickens_page() {
-        let router = CueRouter::new(&ClientSettings::default(), None);
-        assert!(!router.coop_events_enabled(), "silent by default");
-        router.set_coop_page_open(true);
-        assert!(router.coop_events_enabled());
-        router.set_window_focused(false);
-        assert!(!router.coop_events_enabled(), "silent in the background");
-        router.set_window_focused(true);
-        router.set_coop_page_open(false);
-        assert!(!router.coop_events_enabled(), "silent once the page closes");
-        assert!(router.sfx_enabled(), "my own clicks still sound");
-    }
-
-    #[test]
     fn router_syncs_sound_cues_flag_and_ignores_when_disabled() {
         let mut settings = ClientSettings {
             sound_cues: false,
             ..ClientSettings::default()
         };
         let router = Arc::new(CueRouter::new(&settings, None));
-        assert!(!router.sfx_enabled());
+        assert!(!router.enabled());
         // Should be a clean no-op without spawning a thread when disabled.
         router.play(SoundCue::UiClick);
 
@@ -269,7 +222,7 @@ mod tests {
         settings.classic_sounds = true;
         settings.output_volume_pct = 85;
         router.sync_settings(&settings);
-        assert!(router.sfx_enabled());
+        assert!(router.enabled());
         assert!(router.classic.load(Ordering::Relaxed));
         assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
     }

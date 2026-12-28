@@ -1,10 +1,10 @@
-//! Chicken pixel art for the page: sprites (cached by look), hat icons and the pattern canvas.
+//! Chicken pixel art for the window: sprites (cached by look), hat icons and the pattern canvas.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use mumina_client_core::chicken::{
-    self, Chicken, HatId, Look, PATTERN_SIDE, SPRITE_SIDE, Stage, palette_color, pattern_mask,
+use mumina_chicken::{
+    Chicken, HatId, Look, PATTERN_SIDE, SPRITE_SIDE, Stage, palette_color, pattern_mask,
     pattern_pixel, set_pattern_pixel,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
@@ -114,7 +114,7 @@ impl Art {
             egg_style: key.egg_style,
         };
         let image = if key.portrait {
-            let rgba = chicken::render(&look);
+            let rgba = mumina_chicken::render(&look);
             let (x, y, side) = portrait_box(&rgba);
             crop(&rgba, x, y, side)
         } else {
@@ -129,7 +129,7 @@ impl Art {
         self.hats
             .entry(hat)
             .or_insert_with(|| {
-                let rgba = chicken::render_hat(hat);
+                let rgba = mumina_chicken::render_hat(hat);
                 diff_box(&rgba, &vec![0; rgba.len()]).map_or_else(Image::default, |b| {
                     let (x, y, side) = square_around(b, SPRITE_SIDE, 1);
                     crop(&rgba, x, y, side)
@@ -141,7 +141,7 @@ impl Art {
 
 /// Render a look without caching (the style preview changes with every brush stroke).
 pub fn sprite(look: &Look) -> Image {
-    let rgba = chicken::render(look);
+    let rgba = mumina_chicken::render(look);
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         &rgba,
         SPRITE_SIDE as u32,
@@ -304,7 +304,7 @@ pub fn canvas(pattern: &[u8], feathers: u32) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_client_core::chicken::PATTERN_BYTES;
+    use mumina_chicken::PATTERN_BYTES;
 
     #[test]
     fn canvas_points_map_to_cells() {
@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn portraits_keep_the_whole_bird() {
         for level in [1, 5, 12, 30, 60, 100] {
-            for breed in 0..chicken::BREEDS.len() as u8 {
+            for breed in 0..mumina_chicken::BREEDS.len() as u8 {
                 let look = Look {
                     color: 0xD8352A,
                     pattern: &[],
@@ -360,7 +360,7 @@ mod tests {
                     breed,
                     egg_style: 0,
                 };
-                let rgba = chicken::render(&look);
+                let rgba = mumina_chicken::render(&look);
                 let (x, y, side) = portrait_box(&rgba);
                 assert!((PORTRAIT_MIN..=SPRITE_SIDE).contains(&side));
                 let (x0, y0, x1, y1) = diff_box(&rgba, &vec![0; rgba.len()]).unwrap();

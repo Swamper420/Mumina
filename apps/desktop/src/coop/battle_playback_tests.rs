@@ -1,6 +1,6 @@
 use super::*;
 use BattleEvent as E;
-use mumina_client_core::chicken::{BattlePhase, Chicken, Opponent};
+use mumina_chicken::{BattlePhase, Chicken, Opponent};
 
 fn at(hp: u16) -> Standing {
     Standing {

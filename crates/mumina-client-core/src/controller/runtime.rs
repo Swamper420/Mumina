@@ -13,8 +13,8 @@ use tracing::debug;
 use super::connect::run_reconnect_loop;
 use super::screen_share::ActiveLocalShare;
 use super::{
-    ClientController, ControllerEvent, ControllerState, VoiceTelemetry, draw_game,
-    peer_join_channel_cue, racing::rooms::watch_lobbies,
+    ClientController, ControllerEvent, ControllerState, SessionSignal, VoiceTelemetry,
+    join_address, peer_join_channel_cue,
 };
 use crate::chat::{ChatMessageDeletedEvent, to_chat_message_view};
 use crate::diagnostics::{
@@ -54,7 +54,7 @@ impl ClientController {
                 hotkey_status: snapshot.hotkey_status,
                 devices: snapshot.devices,
                 models: snapshot.models,
-                settings: snapshot.settings.redacted(),
+                settings: snapshot.settings,
                 telemetry,
                 recent_logs,
             };
@@ -233,8 +233,8 @@ impl ClientController {
                         drop(guard);
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
-                    SessionEvent::DrawGame { event, at } => {
-                        draw_game::on_draw_game_event(&state_ctrl, &tx_ctrl, event, at).await;
+                    SessionEvent::Account(event) => {
+                        let _ = tx_ctrl.send(ControllerEvent::Account(event));
                     }
                     SessionEvent::RequestVideoKeyframe => {
                         let guard = state_ctrl.read().await;
@@ -262,7 +262,7 @@ impl ClientController {
                     SessionEvent::Kicked { reason } => {
                         {
                             let mut guard = state_ctrl.write().await;
-                            guard.reconnect_target = None;
+                            guard.give_up_reconnecting();
                         }
                         let _ = tx_ctrl.send(ControllerEvent::ChatError {
                             message: format!("Kicked from server: {reason}"),
@@ -298,7 +298,7 @@ impl ClientController {
                     SessionEvent::ChatMessage(dto) => {
                         let view = {
                             let mut guard = state_ctrl.write().await;
-                            let view = to_chat_message_view(dto, &guard.own_pubkey());
+                            let view = to_chat_message_view(dto, &sess_ctrl.account_id());
                             let router = Arc::clone(&guard.cue_router);
                             let on = |cue| router.level(cue).is_some();
                             if let Some(cue) = guard.chat_cues.message(&view, Instant::now(), on) {
@@ -316,7 +316,7 @@ impl ClientController {
                         } = &event
                         {
                             let mut guard = state_ctrl.write().await;
-                            let me = guard.own_pubkey();
+                            let me = sess_ctrl.account_id();
                             let now = Instant::now();
                             let cue = guard.chat_cues.reacted(*message_id, reactions, &me, now);
                             if let Some(cue) = cue {
@@ -340,8 +340,7 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::AvatarChanged { fingerprint, rgba });
                     }
                     SessionEvent::ChatMessageUpdated(dto) => {
-                        let own_pubkey = state_ctrl.read().await.own_pubkey();
-                        let view = to_chat_message_view(dto, &own_pubkey);
+                        let view = to_chat_message_view(dto, &sess_ctrl.account_id());
                         let _ = tx_ctrl.send(ControllerEvent::ChatMessageUpdated(view));
                     }
                     SessionEvent::ChatMessageDeleted {
@@ -366,7 +365,7 @@ impl ClientController {
                             let mut guard = state_ctrl.write().await;
                             guard.stop_local_screen_share();
                             guard.reset_video_receive();
-                            guard.draw_game.reset();
+                            guard.signals.send(&SessionSignal::Ended);
                             guard.manual_ptt.store(false, Ordering::Release);
                             guard.stop_audio();
                             if guard.session.take().is_some() {
@@ -376,7 +375,7 @@ impl ClientController {
                             guard.connected_endpoint = None;
                             guard.rtt_ms = None;
                             if let Some(target) = guard.reconnect_target.clone() {
-                                let server_label = format!("{}:{}", target.host, target.port);
+                                let server_label = join_address(&target.host, target.port);
                                 guard.engine.set_connection(ConnectionState::Connecting {
                                     server: server_label,
                                 });
@@ -625,11 +624,8 @@ impl ClientController {
             }
         });
 
-        let races_task = tokio::spawn(watch_lobbies(session, state, events_tx));
-
         vec![
             ctrl_task,
-            races_task,
             ping_task,
             voice_rx_task,
             video_rx_task,

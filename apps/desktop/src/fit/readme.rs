@@ -1,7 +1,7 @@
 //! The pictures in the README, drawn from the real UI with made-up people. Refresh them with
 //! `cargo test -p mumina-desktop --lib readme_pictures -- --ignored`.
 use super::*;
-use slint::{Rgba8Pixel, SharedPixelBuffer};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// A plain round avatar, light at the top.
 fn avatar(rgb: [u8; 3]) -> Image {
@@ -176,6 +176,7 @@ fn picture(name: &str, touch: bool, width: u32, height: u32) {
         .0
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
     stage(&ui);
+    ui.global::<Store>().set_arcade(!touch);
     let bytes = screen.shot(name, 2 * width, 2 * height);
     let path = format!(
         "{}/../../docs/images/{name}.png",

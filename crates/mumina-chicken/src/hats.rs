@@ -1,7 +1,7 @@
 //! Hat catalog and drops. Ids are indices into [`HATS`] (append-only).
 
 use crate::rng::Rng;
-use mumina_protocol::coop::HatId;
+use crate::wire::HatId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rarity {

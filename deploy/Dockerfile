@@ -6,6 +6,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 # Every workspace member manifest must be present for Cargo to resolve the workspace.
 COPY apps/desktop ./apps/desktop
+COPY apps/android ./apps/android
 
 RUN cargo build --release -p mumina-server
 

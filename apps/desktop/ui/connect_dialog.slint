@@ -1,0 +1,369 @@
+// The Connect dialog: saved servers, joining with an invite or another device's code, and the
+// TOFU certificate prompts.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, FieldRow, Icon, LinkButton, ModalBackdrop, Muted, ScrollView, TipArea } from "widgets.slint";
+import { ConnectKind, ConnectState } from "connect_state.slint";
+
+component SavedServers inherits VerticalLayout {
+    property <length> row-height: Theme.touch ? 42px : 22px;
+    spacing: 4px;
+    Text {
+        text: Theme.touch ? "Saved servers" : "Saved servers (double-click to connect)";
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-small;
+    }
+    Rectangle {
+        height: min(Theme.touch ? 172px : 140px, ConnectState.bookmarks.length * root.row-height + 4px);
+        border-width: 1px;
+        border-color: Theme.border-inset;
+        background: Theme.input;
+        ScrollView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            VerticalLayout {
+                for bm[i] in ConnectState.bookmarks: Rectangle {
+                    height: root.row-height;
+                    background: i == ConnectState.selected ? Theme.row-selected : bta.has-hover ? Theme.row-hover : transparent;
+                    bta := TipArea {
+                        tip: bm.pinned ? "Certificate pinned (TOFU)" : "";
+                        clicked => {
+                            ConnectState.select-bookmark(i);
+                        }
+                        double-clicked => {
+                            ConnectState.connect-bookmark(i);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.touch ? 8px : 6px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        if !Theme.touch: Text {
+                            text: bm.label;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            max-width: 220px;
+                            overflow: elide;
+                        }
+                        if !Theme.touch: Text {
+                            text: bm.address;
+                            color: Theme.text-muted;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if Theme.touch: VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: bm.label;
+                                color: Theme.text;
+                                font-size: Theme.font-size;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: bm.address;
+                                color: Theme.text-muted;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.font-size-caption;
+                                overflow: elide;
+                            }
+                        }
+                        if bm.pinned: Icon {
+                            source: @image-url("icons/lock.svg");
+                            size: Theme.touch ? 13px : 11px;
+                            tone: Theme.led-online;
+                        }
+                        if Theme.touch: VerticalLayout {
+                            alignment: center;
+                            AeroButton {
+                                compact: true;
+                                text: "Connect";
+                                primary: true;
+                                enabled: !ConnectState.busy;
+                                clicked => {
+                                    ConnectState.connect-bookmark(i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An invite link was pasted: who to be on that server.
+component InviteFields inherits VerticalLayout {
+    spacing: 6px;
+    Muted {
+        text: "You're invited. Choose how people see you on this server. With a recovery link you get your old account back instead, and both names are ignored.";
+        color: Theme.text-secondary;
+    }
+    FieldRow {
+        label: "Username";
+        label-width: 110px;
+        tip: "Your unique handle on this server. It cannot be changed later.";
+        AeroLineEdit {
+            placeholder: "nina";
+            text <=> ConnectState.username;
+            invalid: ConnectState.username-problem != "";
+            enabled: !ConnectState.busy;
+            edited => {
+                ConnectState.username-edited();
+            }
+            accepted => {
+                if ConnectState.can-connect {
+                    ConnectState.connect();
+                }
+            }
+        }
+    }
+    Muted {
+        text: ConnectState.username-problem != "" ? ConnectState.username-problem : "Friends mention you with @" + ConnectState.username + ".";
+        color: ConnectState.username-problem != "" ? Theme.text-danger : Theme.text-muted;
+    }
+    FieldRow {
+        label: "Display name";
+        label-width: 110px;
+        tip: "The name others see. You can change it at any time.";
+        AeroLineEdit {
+            placeholder: "Nina";
+            text <=> ConnectState.display-name;
+            enabled: !ConnectState.busy;
+            edited => {
+                ConnectState.display-name-edited();
+            }
+            accepted => {
+                if ConnectState.can-connect {
+                    ConnectState.connect();
+                }
+            }
+        }
+    }
+}
+
+component CodeField inherits VerticalLayout {
+    spacing: 4px;
+    FieldRow {
+        label: "Device code";
+        label-width: 110px;
+        tip: "On a device you already use here: Settings, Account & Devices, Link New Device";
+        code := AeroLineEdit {
+            mono: true;
+            placeholder: "XXXX-XXXX";
+            text <=> ConnectState.code;
+            invalid: ConnectState.code-problem != "";
+            enabled: !ConnectState.busy;
+            edited => {
+                ConnectState.code-edited();
+            }
+            accepted => {
+                if ConnectState.can-connect {
+                    ConnectState.connect();
+                }
+            }
+        }
+    }
+    Muted {
+        text: ConnectState.code-problem != "" ? ConnectState.code-problem : "Get it on a device you already use here: Settings → Account & Devices → Link New Device.";
+    }
+    init => {
+        if !Theme.touch {
+            code.focus-input();
+        }
+    }
+}
+
+component CertificateCard inherits Rectangle {
+    property <bool> mismatch: ConnectState.tofu-kind == 2;
+    background: self.mismatch ? #5a1e1e40 : #1e3a5a40;
+    border-width: 1px;
+    border-color: self.mismatch ? Theme.led-danger : Theme.border-accent;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        Text {
+            text: root.mismatch
+                ? "WARNING: the certificate of " + ConnectState.tofu-address + " changed. This can mean a man-in-the-middle attack — or the server was reinstalled. Only continue if the admin confirms the new fingerprint."
+                : "First connection to " + ConnectState.tofu-address + ". Verify the server certificate fingerprint with the server admin before trusting it:";
+            color: root.mismatch ? Theme.text-danger : Theme.text;
+            wrap: word-wrap;
+            font-size: Theme.font-size;
+        }
+        Text {
+            text: root.mismatch
+                ? "Previous: " + ConnectState.tofu-previous + "\nNew: " + ConnectState.tofu-fingerprint
+                : ConnectState.tofu-fingerprint;
+            color: root.mismatch ? Theme.text : Theme.text-accent;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            AeroButton {
+                text: root.mismatch ? "Cancel" : "Don't Trust";
+                clicked => {
+                    ConnectState.reject-certificate();
+                }
+            }
+            if !root.mismatch: AeroButton {
+                text: "Trust & Connect";
+                primary: true;
+                enabled: !ConnectState.busy;
+                clicked => {
+                    ConnectState.accept-certificate();
+                }
+            }
+            if root.mismatch: AeroButton {
+                text: Theme.touch ? "Replace & connect" : "Replace Pin & Connect";
+                danger: true;
+                active: true;
+                enabled: !ConnectState.busy;
+                clicked => {
+                    ConnectState.accept-certificate();
+                }
+            }
+        }
+    }
+}
+
+export component ConnectDialog inherits ModalBackdrop {
+    dismiss => {
+        if !ConnectState.busy {
+            ConnectState.open = false;
+        }
+    }
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
+        title: ConnectState.kind == ConnectKind.invite ? "Join a Server" : ConnectState.kind == ConnectKind.pair ? "Link This Device" : "Connect to a Server";
+        icon: @image-url("icons/connect.svg");
+        width: min(parent.width - (Theme.touch ? 12px : 24px), 480px);
+        height: min(parent.height - (Theme.touch ? 8px : 16px), body.preferred-height + (Theme.touch ? 40px : 32px));
+        close => {
+            ConnectState.cancel();
+        }
+        ScrollView {
+            body := VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                if ConnectState.bookmarks.length > 0 && ConnectState.kind == ConnectKind.server: SavedServers { }
+                if ConnectState.next-step != "": Banner {
+                    text: ConnectState.next-step;
+                    tone: Theme.text-accent;
+                    close => {
+                        ConnectState.next-step = "";
+                    }
+                }
+                FieldRow {
+                    label: "Address or invite";
+                    label-width: 110px;
+                    tip: "An invite link, or the address of a server this device already joined: host, host:port or [IPv6]:port";
+                    address := AeroLineEdit {
+                        mono: true;
+                        placeholder: "example.org or mumina://...";
+                        text <=> ConnectState.address;
+                        enabled: !ConnectState.busy;
+                        edited => {
+                            ConnectState.address-edited();
+                        }
+                        accepted => {
+                            if ConnectState.can-connect {
+                                ConnectState.connect();
+                            }
+                        }
+                    }
+                }
+                if ConnectState.kind == ConnectKind.invite: InviteFields { }
+                if ConnectState.kind == ConnectKind.pair: Muted {
+                    text: "This link adds this device to the account it was made with. It works once, for a few minutes.";
+                    color: Theme.text-secondary;
+                }
+                if ConnectState.kind == ConnectKind.server && ConnectState.show-code: CodeField { }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    if ConnectState.kind == ConnectKind.server && !ConnectState.show-code: LinkButton {
+                        text: "I have a code from another device";
+                        clicked => {
+                            ConnectState.show-code = true;
+                        }
+                    }
+                    LinkButton {
+                        text: ConnectState.show-more ? "Fewer options ▲" : "More options ▼";
+                        clicked => {
+                            ConnectState.show-more = !ConnectState.show-more;
+                        }
+                    }
+                }
+                if ConnectState.show-more: VerticalLayout {
+                    spacing: 6px;
+                    FieldRow {
+                        label: "Bookmark label";
+                        label-width: 110px;
+                        AeroLineEdit {
+                            text <=> ConnectState.label;
+                            placeholder: "Friendly name";
+                        }
+                    }
+                    FieldRow {
+                        label: "Expected fingerprint";
+                        label-width: 110px;
+                        tip: "Optional sha256:... certificate fingerprint to verify before trusting the server";
+                        AeroLineEdit {
+                            mono: true;
+                            text <=> ConnectState.fingerprint;
+                            placeholder: "sha256:... (optional)";
+                        }
+                    }
+                    AeroCheckBox {
+                        text: "Save this server to my bookmarks";
+                        checked <=> ConnectState.save-bookmark;
+                    }
+                }
+                if ConnectState.tofu-kind != 0: CertificateCard { }
+                if ConnectState.error != "": Banner {
+                    text: ConnectState.error;
+                    tone: Theme.text-danger;
+                    close => {
+                        ConnectState.error = "";
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    AeroButton {
+                        text: ConnectState.busy ? "Stop" : "Cancel";
+                        sound: 7;
+                        clicked => {
+                            ConnectState.cancel();
+                        }
+                    }
+                    AeroButton {
+                        text: ConnectState.busy ? "Connecting..." : ConnectState.kind == ConnectKind.invite ? "Join" : ConnectState.kind == ConnectKind.pair ? "Link Device" : "Connect";
+                        icon: @image-url("icons/connect.svg");
+                        primary: true;
+                        enabled: ConnectState.can-connect;
+                        clicked => {
+                            ConnectState.connect();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    init => {
+        if !Theme.touch || ConnectState.bookmarks.length == 0 {
+            address.focus-input();
+        }
+    }
+}

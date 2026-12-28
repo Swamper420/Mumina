@@ -1,19 +1,23 @@
 //! `StreamKind::Files`: the Shared Files library. Answers list / add / rename / remove requests
 //! and forwards the store's change feed to the client for as long as the stream stays open.
 
+use std::sync::Arc;
+
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
-use mumina_protocol::{FilesFrame, PublicKeyBytes};
+use mumina_protocol::{AccountId, FilesFrame, SessionId};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
 use tracing::debug;
 
+use crate::state::ServerState;
 use crate::store::ServerStore;
 
 pub async fn handle_files_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
-    pubkey: PublicKeyBytes,
-    is_admin: bool,
+    session_id: SessionId,
+    account: AccountId,
+    state: Arc<RwLock<ServerState>>,
     store: ServerStore,
 ) {
     // Subscribe before answering anything, so no change between a listing and the events after
@@ -43,7 +47,12 @@ pub async fn handle_files_stream(
     });
 
     while let Ok(Some(frame)) = read_cbor_frame::<FilesFrame>(&mut recv).await {
-        let replies = answer(frame, pubkey, is_admin, &store).await;
+        // Looked up each time: the role can change, and a kicked session has no say.
+        let is_admin = match state.read().await.sessions.get(&session_id) {
+            Some(session) => session.peer.is_admin,
+            None => break,
+        };
+        let replies = answer(frame, account, is_admin, &store).await;
         for reply in replies {
             if reply_tx.send(reply).await.is_err() {
                 break;
@@ -57,7 +66,7 @@ pub async fn handle_files_stream(
 
 async fn answer(
     frame: FilesFrame,
-    pubkey: PublicKeyBytes,
+    account: AccountId,
     is_admin: bool,
     store: &ServerStore,
 ) -> Vec<FilesFrame> {
@@ -84,7 +93,7 @@ async fn answer(
         FilesFrame::AddToLibrary {
             request_id,
             media_id,
-        } => match store.add_to_library(media_id, pubkey, is_admin).await {
+        } => match store.add_to_library(media_id, account, is_admin).await {
             Ok(_) => vec![FilesFrame::Done { request_id }],
             Err(err) => vec![error(request_id, err)],
         },
@@ -93,7 +102,7 @@ async fn answer(
             media_id,
             filename,
         } => match store
-            .rename_shared_file(media_id, pubkey, is_admin, filename)
+            .rename_shared_file(media_id, account, is_admin, filename)
             .await
         {
             Ok(_) => vec![FilesFrame::Done { request_id }],
@@ -102,7 +111,7 @@ async fn answer(
         FilesFrame::Remove {
             request_id,
             media_id,
-        } => match store.remove_from_library(media_id, pubkey, is_admin).await {
+        } => match store.remove_from_library(media_id, account, is_admin).await {
             Ok(_) => vec![FilesFrame::Done { request_id }],
             Err(err) => vec![error(request_id, err)],
         },

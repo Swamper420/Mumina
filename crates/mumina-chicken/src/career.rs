@@ -4,7 +4,7 @@
 use crate::foes::TRAINERS;
 use crate::hats::random_hat;
 use crate::rng::Rng;
-use mumina_protocol::coop::{
+use crate::wire::{
     BattleReward, Career, Chicken, HATCH_SECS, LEVEL_SECS, MAX_HATS, MAX_LEVEL, Opponent,
     level_for, xp_at_level, xp_to_next,
 };

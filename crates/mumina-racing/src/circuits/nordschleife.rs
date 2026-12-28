@@ -4,7 +4,7 @@
 //! the village and castle ruin of Nürburg.
 //! Surroundings traced from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// Streams, roads and lanes as x, y pairs. The brooks of Quiddelbach, the Fuchsröhre and
 /// Herschbroich meet in the Adenau valley and leave through the town.

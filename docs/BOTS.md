@@ -1,7 +1,7 @@
 # Mumina Bots & Watch Parties
 
-A **bot** is an automated Mumina client. It authenticates like everyone else (Ed25519 identity + the
-server password, certificate pinned) but announces itself as a bot, so every client shows a blue
+A **bot** is an automated Mumina client. It signs in like everyone else (its own
+Ed25519 key, certificate pinned) to an account with the bot role, so every client shows a blue
 **BOT** badge next to it in the channel tree and on its chat messages.
 
 Bots can:
@@ -76,9 +76,9 @@ cargo build --release -p mumina-bot
 Run it:
 
 ```bash
-export MUMINA_BOT_PASSWORD='the shared server password'
+# From Settings → Members & Invites, or: mumina-server invite create --role bot
+export MUMINA_BOT_INVITE='mumina://chat.example.org:7474?invite=...#sha256:...'
 ./mumina-bot \
-  --server 'mumina://chat.example.org:7474#sha256:AB:CD:...' \
   --nickname PartyBot \
   --channel "Movie night" \
   --media-dir ~/party-videos
@@ -86,11 +86,11 @@ export MUMINA_BOT_PASSWORD='the shared server password'
 
 | Option | Meaning |
 |---|---|
-| `--server` | `host[:port]` or the invite URI printed by `mumina-server init` (the URI also pins the certificate). |
-| `--password` | Server password. Prefer the `MUMINA_BOT_PASSWORD` environment variable, which `ps` does not show. |
+| `--invite` | Bot invite link. Only used until the bot has its account, so it can stay set. Prefer the `MUMINA_BOT_INVITE` environment variable, which `ps` does not show. |
+| `--server` | `host[:port]` or a `mumina://` link without an invite. Needed on later starts if `--invite` is not set. |
 | `--fingerprint sha256:...` | Pin the server certificate explicitly. |
 | `--trust-on-first-use` | Pin an unknown certificate on first connect (SSH-style), stored in `<data-dir>/known_servers.txt`. Without a pin or this flag the bot refuses to connect and prints the fingerprint it saw. A changed certificate is always refused. |
-| `--data-dir` | Holds `identity.key`, the bot's stable Ed25519 identity, which admins can add to `admin_pubkeys`. Default `./mumina-bot-data`. |
+| `--data-dir` | Holds `identity.key`, the key the bot signs in with. Keep it: without it the bot needs a new invite. Default `./mumina-bot-data`. |
 | `--channel` | Voice channel to sit in (name or id). Default: the server's default channel. |
 | `--media-dir` | Folder of videos and sounds the bot may play. Chat can only choose files listed in this folder, never arbitrary paths. |
 | `--play FILE` | Start a watch party with `FILE` as soon as the bot joins. |
@@ -166,9 +166,8 @@ cargo build --release -p mumina-bot --bin mumina-music-bot
 Run it:
 
 ```bash
-export MUMINA_BOT_PASSWORD='the shared server password'
+export MUMINA_BOT_INVITE='mumina://chat.example.org:7474?invite=...#sha256:...'
 ./mumina-music-bot \
-  --server 'mumina://chat.example.org:7474#sha256:AB:CD:...' \
   --nickname MusicBot \
   --channel "Music" \
   --volume 50 \
@@ -177,8 +176,8 @@ export MUMINA_BOT_PASSWORD='the shared server password'
 
 | Option | Meaning |
 |---|---|
-| `--server` | `host[:port]` or invite URI (`mumina://host[:port]#sha256:...`). |
-| `--password` | Server password (prefer `MUMINA_BOT_PASSWORD`). |
+| `--invite` | Bot invite link (prefer `MUMINA_BOT_INVITE`), needed until the bot has its account. |
+| `--server` | `host[:port]` or a `mumina://` link. Not needed with an invite link. |
 | `--fingerprint` / `--trust-on-first-use` | Explicit certificate pin or SSH-style TOFU in `<data-dir>/known_servers.txt`. |
 | `--data-dir` | Holds `identity.key`, `known_servers.txt`, and default `music-cache/`. Default `./mumina-music-bot-data`. |
 | `--cache-dir` | Override where `cache.db` and saved audio files (`tracks/`) are stored. |
@@ -271,13 +270,14 @@ The `mumina-bot` crate is also a library:
 use mumina_bot::{Bot, BotConfig, BotEvent};
 
 let mut config = BotConfig::new("mumina://host#sha256:...", "Greeter", "greeter-data".into());
-config.password = std::env::var("MUMINA_BOT_PASSWORD").ok();
+// Needed until the bot has its account.
+config.invite_uri = std::env::var("MUMINA_BOT_INVITE").ok();
 let bot = Bot::connect(config).await?;
 bot.join_channel(Some(1)).await?;
 
 while let Some(event) = bot.next_event().await {
     match event {
-        BotEvent::PeerJoined(peer) => bot.send_message(format!("Welcome, {}!", peer.nickname)).await?,
+        BotEvent::PeerJoined(peer) => bot.send_message(format!("Welcome, {}!", peer.display_name)).await?,
         BotEvent::Chat(msg) if msg.body == "!party" => {
             bot.host_watch_party("movie.mp4".as_ref(), "Movie time").await?;
         }
@@ -314,7 +314,7 @@ bridge writes its logs to stderr only.
 (wake word → STT → LLM → TTS), connects to Mumina this way.
 
 ```bash
-MUMINA_BOT_PASSWORD=secret mumina-bot-bridge --server 'mumina://host:7474#sha256:...' \
+MUMINA_BOT_INVITE='mumina://host:7474?invite=...#sha256:...' mumina-bot-bridge \
   --nickname Butler --channel General [--data-dir butler-data] [--bitrate-kbps 64] [--deaf]
 ```
 
@@ -326,7 +326,10 @@ connection. Exit codes:
 |---|---|---|
 | `0` | The parent sent `quit` or closed stdin. | Nothing. |
 | `1` | The connection dropped or timed out. | Start a new bridge. |
-| `2` | The certificate pin, password or channel is wrong. | Fix the configuration first. |
+| `2` | The certificate pin, invite or channel is wrong, or the bot has no account. | Fix the configuration first. |
+
+Account IDs are hex strings. One person can be connected from several devices, each with its own
+`session_id`; use `account_id` to recognise the person.
 
 **Audio** is 48 kHz mono signed 16-bit little-endian PCM, base64-encoded, in both directions.
 
@@ -334,11 +337,11 @@ Events (bridge → parent, `type` field):
 
 | `type` | Fields |
 |---|---|
-| `ready` | `protocol` (currently `1`), `session_id`, `nickname`, `server_name`, `identity_fingerprint`, `channel_id`, `channels`, `peers` (includes the bot itself). Always first on success. |
+| `ready` | `protocol` (currently `1`), `session_id`, `account_id`, `nickname`, `server_name`, `identity_fingerprint`, `channel_id`, `channels`, `peers` (includes the bot itself). Always first on success. |
 | `connect_failed` | `message`, `retryable`. The bridge exits right after. |
-| `chat` | `message_id`, `channel_id`, `sender_session` (null if they left), `sender_nickname`, `is_own`, `body` (plain text), `attachment` |
+| `chat` | `message_id`, `channel_id`, `sender_session` (null if they left), `sender_account`, `sender_nickname`, `is_own`, `body` (plain text), `attachment` |
 | `voice` / `voice_ended` | `session_id`, `channel_id`, `seq`, `pcm` / `session_id`. Voice is dropped, not queued, if the parent reads too slowly. |
-| `peer_joined` / `peer_updated` | `peer`: `session_id`, `nickname`, `channel_id`, `self_muted`, `self_deafened`, `is_bot` |
+| `peer_joined` / `peer_updated` | `peer`: `session_id`, `account_id`, `username`, `nickname` (display name), `device_label`, `channel_id`, `self_muted`, `self_deafened`, `is_bot` |
 | `peer_left` | `session_id` |
 | `channels` | `channels`: `id`, `name`, `description`, `is_default` |
 | `result` | `id`, `ok`, `error`: the outcome of a command that carried an `id` |

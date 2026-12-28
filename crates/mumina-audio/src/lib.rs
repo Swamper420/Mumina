@@ -3,7 +3,6 @@
 //! Boundary invariant: ZERO networking (`quinn`) and ZERO GUI (Slint) dependencies.
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
-pub mod chicken_sfx;
 pub mod clip;
 pub mod cue_player;
 pub mod cues;
@@ -22,12 +21,11 @@ pub mod share_audio;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use chicken_sfx::ChickenSfx;
 pub use clip::{ClipRecorder, decode_clip, encode_clip};
 pub use cue_player::CuePlayer;
 pub use cues::{
-    CueMixer, CueSound, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue, SoundGroup,
-    SoundOrigin,
+    CueMixer, CueSound, CueSynth, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue,
+    SoundGroup, SoundOrigin,
 };
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 pub use engine::{

@@ -1,9 +1,11 @@
 //! Track editor glue: maps the tool panel onto client-core's `Draft`, repaints only the
 //! part of the course an edit touched, and handles the local and server libraries.
-use super::{App, Draft, Game, PROPS, art, on, render};
+use super::{App, Draft, Game, PROPS, art, course, on, render};
 use crate::ui_util::string_model;
-use mumina_client_core::racing::{CIRCUITS, Repaint, Tool, elevation, problems, surface, validate};
-use mumina_protocol::racing::*;
+use mumina_games_client::racing::{
+    CIRCUITS, Repaint, Tool, elevation, problems, surface, validate,
+};
+use mumina_racing::wire::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,14 +24,14 @@ pub(super) struct Pace {
 }
 
 pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
-    let ctrl = app.ctrl();
+    let games = app.games();
     let weak = Rc::downgrade(game);
-    let connected = app.session_id().is_some();
+    let connected = app.snapshot().is_some_and(|s| s.capabilities.racing);
     game.state().set_connected(connected);
     game.shared.borrow_mut().clear();
     game.labels();
     app.spawn(
-        async move { ctrl.saved_tracks().await },
+        async move { games.saved_tracks().await },
         move |_, result| {
             let Some(g) = weak.upgrade() else {
                 return;
@@ -50,11 +52,11 @@ pub(super) fn refresh_library(app: &Rc<App>, game: &Rc<Game>) {
 }
 
 fn server(app: &Rc<App>, game: &Rc<Game>, request: TrackRequest, message: &'static str) {
-    let ctrl = app.ctrl();
+    let games = app.games();
     let weak = Rc::downgrade(game);
     game.state().set_busy(true);
     app.spawn(
-        async move { ctrl.server_tracks(request).await },
+        async move { games.server_tracks(request).await },
         move |_, result| {
             let Some(g) = weak.upgrade() else { return };
             g.state().set_busy(false);
@@ -266,7 +268,7 @@ impl Game {
             Repaint::None => return,
             Repaint::Full => self.paint_course(Arc::new(t.clone()), vec![]),
             Repaint::Area(a) => {
-                let rect = render::damage(t.layout, a);
+                let rect = course::damage(t.layout, a);
                 if rect.pixels() > BACKGROUND {
                     self.paint_course(Arc::new(t.clone()), vec![]);
                 } else {
@@ -550,10 +552,10 @@ pub(super) fn wire(app: &Rc<App>, game: &Rc<Game>) {
             server(&app, &g, TrackRequest::Save(t), "Shared on the server.");
             return;
         }
-        let ctrl = app.ctrl();
+        let games = app.games();
         let target = weak.clone();
         app.spawn(
-            async move { ctrl.save_track(t).await },
+            async move { games.save_track(t).await },
             move |app, result| {
                 let Some(g) = target.upgrade() else {
                     return;

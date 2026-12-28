@@ -18,6 +18,7 @@ export component SettingsLineEdit inherits AeroLineEdit {
 
 export struct SettingsData {
     nickname: string,
+    device-label: string,
     advanced-mode: bool,
     input-device: int,
     output-device: int,
@@ -33,7 +34,6 @@ export struct SettingsData {
     desktop-notifications: bool,
     sound-cues: bool,
     classic-sounds: bool,
-    roaming-chickens: bool,
     sample-rate: int,
     audio-buffer-ms: float,
     wasapi-exclusive: bool,
@@ -131,7 +131,6 @@ export global SettingsState {
     callback delete-model(string);
     callback export-identity();
     callback import-identity();
-    callback forget-password(string);
     callback revoke-pin(string);
     callback remove-bookmark(string);
     callback add-bookmark();

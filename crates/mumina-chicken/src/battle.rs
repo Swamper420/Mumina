@@ -4,9 +4,7 @@
 use crate::moves::{MOVES, STRUGGLE, move_info};
 use crate::rng::Rng;
 use crate::types::{Element, element_of};
-use mumina_protocol::coop::{
-    BattleAction, BattleEvent, Chicken, MAX_MOVES, MAX_TURNS, MoveId, Stat, Status,
-};
+use crate::wire::{BattleAction, BattleEvent, Chicken, MAX_MOVES, MAX_TURNS, MoveId, Stat, Status};
 use std::cmp::Ordering;
 
 /// A chicken as it enters a battle. Stats are `[HP, Atk, Def, SpA, SpD, Spe]`.

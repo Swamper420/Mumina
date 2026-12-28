@@ -3,7 +3,7 @@
 //! then flat out again down Conrod Straight past the vineyards to the Chase.
 //! Surroundings traced from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// The mountain's name stands in white letters on the hillside, five rows of bits each.
 const M: [u8; 5] = [17, 27, 21, 17, 17];

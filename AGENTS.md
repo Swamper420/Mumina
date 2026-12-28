@@ -11,7 +11,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
 1. **Ship vertical slices, not horizontal frameworks.** Never leave half-built layers; every change should build, pass tests, and work end-to-end.
 2. **Optimize for small groups.** Reject enterprise bloat. Do NOT introduce:
    - Microservices, Docker-only dependencies, Redis, Postgres, or external DB servers (SQLite only).
-   - Account registration systems, OAuth/OIDC, email verification, or complex RBAC.
+   - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`.
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
    - WebView/web UI stacks (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`).
@@ -54,20 +54,25 @@ graphify god-nodes
 ```text
 crates/
   mumina-protocol/      Pure wire types, datagram/stream codecs, protocol version. ZERO I/O, ZERO tokio.
-  mumina-racing/        Pure racing simulation and circuit geometry for client-core and server. ZERO I/O, ZERO tokio.
-  mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, roaming simulation. ZERO I/O, ZERO tokio.
-  mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD, Argon2id. ZERO net/tokio.
+  mumina-racing/        Pure racing simulation, circuit geometry and course/car pixel renderer. ZERO I/O, ZERO tokio, ZERO Slint.
+  mumina-draw/          Pure Draw & Guess engine, word matcher and canvas rasterizer. ZERO I/O, ZERO tokio, ZERO Slint.
+  mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds, roaming simulation. ZERO I/O, ZERO tokio.
+  mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD. ZERO net/tokio.
   mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/GUI.
   mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim + pure-Rust tile-delta JPEG fallback. ZERO net/tokio/GUI.
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
+  mumina-games-server/  Optional (feature `games`): race rooms, Draw & Guess and chicken hubs + their SQLite tables. Never depends on mumina-server.
+  mumina-games-client/  Optional (feature `games`): `GamesClient` on top of client-core. Headless, NO GUI.
   mumina-bot/           Bot SDK + `mumina-bot` CLI on top of client-core: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
+  mumina-e2e-tests/     Loopback tests of client-core against a real mumina-server (test targets only, `publish = false`).
   mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). No Mumina crate deps.
 apps/
   desktop/
     src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
-    ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs, Draw & Guess window.
+    ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs. NO games.
+    games-ui/           Optional (feature `games`): Race, Draw & Guess and Chickens windows (`mumina-games-ui`).
     packaging/          AppImage (linux/) and per-user NSIS installer (windows/) used by release CI.
     src/android/        Android-only glue for the same client (JNI to MuminaActivity, storage paths, picker, Back, voice service).
   android/              `mumina-android` cdylib (`android_main`), Java NativeActivity + services, manifest, Gradle-free `build-apk.sh` and LGPL `build-ffmpeg.sh`.
@@ -75,7 +80,8 @@ apps/
 
 ### Enforced Boundary Rules
 - **Respect the DAG:** `mumina-protocol` and `mumina-crypto` are leaf crates. Never invert dependencies.
-- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` so it can be integration-tested against `mumina-server` via `cargo test` without launching the desktop UI or a display server.
+- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` (games: `mumina-games-client`) so it can be integration-tested against `mumina-server` (in `crates/mumina-e2e-tests`) via `cargo test` without launching the desktop UI or a display server.
+- **Games stay optional:** Game code lives only in the game crates and behind the `games` feature. The main window, Android and the core crates must build without it (`cargo check-core`).
 - **Typed UI boundary:** `apps/desktop/src` maps typed core state onto typed Slint structs and globals (`Store`, `SettingsState` + `SettingsData`, ...). Never pass opaque JSON strings for core state or settings.
 - **No giant files:** Keep modules focused (~300–500 LOC target). Split cleanly by responsibility when a file grows beyond ~600 LOC.
 
@@ -95,7 +101,7 @@ Instead: transfer audio samples between `cpal` callbacks and dedicated OS DSP/mi
 ### 4.2 Async Runtime Hygiene (`tokio`)
 Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - DPDFNet inference, Opus encode/decode, and resampling run on **dedicated OS audio threads** (not Tokio tasks).
-- Argon2id password hashing/verification, SQLite queries (`rusqlite`), and file I/O run inside `tokio::task::spawn_blocking`.
+- SQLite queries (`rusqlite`) and file I/O run inside `tokio::task::spawn_blocking`.
 
 ### 4.3 DPDFNet Noise Cancellation Contract
 - Always implement noise cancellation behind the `Denoiser` trait in `mumina-audio` (`BypassDenoiser`, `DpdfNetDenoiser`).
@@ -105,14 +111,15 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - **Never commit binary `.onnx` / model weight files to Git.** Track URLs and SHA-256 checksums in `models/manifest.json` and load verified weights from the OS app data directory.
 
 ### 4.4 Security & Cryptography (`mumina-crypto`)
-- Use only audited RustCrypto crates (`ed25519-dalek`, `chacha20poly1305`, `argon2`, `blake3`, `rcgen`, `rustls`). Never write custom cryptographic primitives.
+- Use only audited RustCrypto crates (`ed25519-dalek`, `chacha20poly1305`, `blake3`, `rcgen`, `rustls`). Never write custom cryptographic primitives.
 - Always generate nonces/keys with `OsRng`. Never reuse a nonce under the same key.
 - Always bind Associated Data (AAD) for `XChaCha20-Poly1305`:
   - Chat messages: bind `channel_id`, `message_id`, `sender_pubkey`.
   - Chunked media blobs: bind `media_id`, `chunk_index`, and `is_final` flag.
 - Auth challenge signatures MUST bind both the server nonce AND the server TLS certificate SHA-256 fingerprint (prevents MITM relay).
 - Server MUST overwrite/validate `SenderId` on forwarded voice datagrams using the authenticated QUIC session—never trust client-claimed sender IDs.
-- Never log plaintext passwords, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
+- Permissions follow the server's `AccountId` and role. Never trust an account, role or bot flag a client claims. Store invite tokens and pairing codes only as SHA-256 digests.
+- Never log invite tokens, pairing codes, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
 - Enforce server-side upload size limits (`max_upload_bytes`), storage quotas, and safe filename sanitization.
 
 ### 4.5 Cross-Platform Client Discipline (Linux + Windows + Android)
@@ -128,7 +135,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - **In-house controls only:** Do NOT import `std-widgets.slint`; add any missing control to the in-house kit (`widgets_base/layout/input/window.slint`, re-exported by `widgets.slint`).
 - **Simple Main Screen, Exhaustive Advanced Settings:**
   - Keep the main chat + voice window compact and uncluttered.
-  - Settings defaults to **Basic Mode** (devices, volume, PTT/VAD, noise cancellation toggle, bookmarks, nickname).
+  - Settings defaults to **Basic Mode** (devices, volume, PTT/VAD, noise cancellation toggle, bookmarks, account and devices, invites).
   - Turning on **Advanced Mode** reveals comprehensive DSP, DPDFNet, Opus, jitter buffer, VAD hysteresis, network/telemetry, identity/TOFU, and diagnostic controls—all bound directly to the typed `ClientSettings` struct in `mumina-client-core`.
 - **Design tokens:** Colours, fonts and metrics live in `apps/desktop/ui/theme.slint` (`Theme` global). Keep `.slint` files modular (one concern per file), with no third-party component kits.
 
@@ -151,6 +158,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
    ```bash
    cargo test --workspace
    ```
+   While iterating, `cargo check-core`, `clippy-core` and `test-core` (`.cargo/config.toml`) skip the game crates' own targets, and `cargo dev-ui` runs the desktop client with `.slint` hot reload. With several worktrees side by side, prefix cargo with `scripts/with-sccache.sh`.
 3. **Android (when touching `apps/android`, `apps/desktop/src/android/` or `cfg(target_os = "android")` code):** `apps/android/build-apk.sh --clippy --abi arm64-v8a` (needs the Android SDK + NDK r30, see `docs/DEPLOYMENT.md` §7.0); for UI changes also build an APK and look at it on a phone or emulator. `MUMINA_TOUCH_UI=1 cargo run -p mumina-desktop` previews the touch layout on the desktop.
 4. **Desktop UI:** the `.slint` files are compiled by `apps/desktop/ui/build.rs`, so steps 1–2 already check them. For UI changes, also run the client (`cargo run -p mumina-desktop`) and look at the result, because layout bugs don't fail the build.
 5. **Graphify Sync (when code structure or docs changed):**
@@ -175,7 +183,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 | Pitfall | Correct Approach |
 |---|---|
 | Putting audio or QUIC logic inside `apps/desktop` | Put it in `mumina-audio` / `mumina-client-core`; keep `apps/desktop` a thin view layer. |
-| Calling `rusqlite` or `argon2` directly inside an `async fn` | Wrap in `tokio::task::spawn_blocking`. |
+| Calling `rusqlite` directly inside an `async fn` | Wrap in `tokio::task::spawn_blocking`. |
 | Using `Mutex` or `Vec::push` inside `cpal` audio callbacks | Pre-allocate buffers and use lock-free SPSC `ringbuf`. |
 | Sending voice over reliable QUIC streams | Voice ALWAYS uses QUIC unreliable datagrams (`send_datagram` / `read_datagram`). |
 | Relying on `serde` untyped JSON for wire protocol or UI state | Use versioned typed structs in `mumina-protocol` (CBOR for streams, fixed binary header for voice datagrams). |
@@ -188,6 +196,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 ## 7. Current Project Status
 
 - **Current release:** `v8.5.1` (`PROTOCOL_VERSION = 8`).
+- **In progress:** v9.0 (`PROTOCOL_VERSION = 9` on `main`, workspace version still `8.5.1`). Phases 1–3 are written, Phase 4 is partly done and Phase 5 has not started. Read the Status section of [docs/V9_PLAN.md](./docs/V9_PLAN.md) for what is verified and what comes next.
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

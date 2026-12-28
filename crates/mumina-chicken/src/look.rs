@@ -1,6 +1,6 @@
 //! Customisation helpers: the pattern palette and grid, growth and level features.
 
-use mumina_protocol::coop::{MAX_LEVEL, PATTERN_BYTES, PATTERN_SIDE};
+use crate::wire::{MAX_LEVEL, PATTERN_BYTES, PATTERN_SIDE};
 
 /// Pattern colours `0xRRGGBB`; pattern value `v` in 1..=15 is `PATTERN_PALETTE[v - 1]`.
 pub const PATTERN_PALETTE: [u32; 15] = [

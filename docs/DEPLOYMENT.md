@@ -43,36 +43,57 @@ preview is unavailable, the attachment card still offers playback and download.
 
 ---
 
-## 2. First-Run Initialization & Invite URI
+## 2. First Run & Invites
 
 Create a dedicated system user and initialize `/var/lib/mumina`:
 
 ```bash
 sudo useradd --system --home-dir /var/lib/mumina --create-home --shell /usr/sbin/nologin mumina
-sudo -u mumina mumina-server init \
-  --data-dir /var/lib/mumina \
-  --password "your-shared-group-password" \
-  --san your.domain.or.ip
+sudo -u mumina mumina-server init --data-dir /var/lib/mumina --san your.domain.or.ip
 ```
 
 This creates:
-- `/var/lib/mumina/mumina-server.toml` (server config with Argon2id password hash)
+- `/var/lib/mumina/mumina-server.toml` (server config)
+- `/var/lib/mumina/mumina.db` (accounts, channels and messages)
 - `/var/lib/mumina/storage.key` (256-bit AEAD master key, `0600`)
 - `/var/lib/mumina/server.crt.der` & `/var/lib/mumina/server.key.der` (self-signed TLS 1.3 cert/key, `0600`)
 - `/var/lib/mumina/media/` (encrypted media blob directory)
 
-`init` prints the server's **TOFU SHA-256 fingerprint**, e.g.:
+`init` prints the invite for the first admin. It works once, within 7 days:
 ```text
-Server TOFU fingerprint: sha256:<64-hex-chars>
+mumina://<your-host-or-ip>:7474?invite=<token>#sha256:<64-hex-chars>
+```
+Start the server (§4), put your host name or address into the link, and open or paste it in Mumina under **Connect**. You are now the admin, and the link has pinned the server's certificate.
+
+There is no server password. Invite everyone else under **Settings → Members & Invites**. Each invite works once unless you allow more uses. To use your account on a second device, choose **Settings → Account & Devices → Link New Device** and type the code there.
+
+The same is possible on the command line, also while the server runs:
+
+```bash
+sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-server.toml --host your.domain
+sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-server.toml --recover <username>
+sudo -u mumina mumina-server account list --config /var/lib/mumina/mumina-server.toml
+sudo -u mumina mumina-server account set-role --config /var/lib/mumina/mumina-server.toml <username> admin
 ```
 
-Share the invite URI with your trusted group:
-```text
-mumina://<your-host-or-ip>:7474#sha256:<64-hex-chars>
-```
-Clients pasting this URI into **Connect... → Paste Invite URI** automatically verify and pin the server certificate on first connect.
+`--recover` lets somebody who lost all their devices back into their account. `--role admin` or `--role bot` makes other kinds of accounts, and `--max-uses` and `--expires` change the limits. Set `public_host` in the config to leave out `--host`.
 
-See [`deploy/mumina-server.toml.example`](../deploy/mumina-server.toml.example) for all configuration options (`max_users`, `max_upload_bytes`, `max_media_storage_bytes`, `admin_pubkeys`, and optional `tls_cert_path` / `tls_key_path`).
+See [`deploy/mumina-server.toml.example`](../deploy/mumina-server.toml.example) for all configuration options (`max_users`, `max_upload_bytes`, `max_media_storage_bytes`, `allow_member_invites`, and optional `tls_cert_path` / `tls_key_path`).
+
+### 2.1 Upgrading from v8
+
+v8 and v9 cannot talk to each other, so update the server, all clients and all bots together. Back up `/var/lib/mumina` first (§5): a v8 server cannot be started on the data again after the upgrade.
+
+- Everyone who used the server keeps their messages, files and chickens. The device they used is already linked, so they just connect. Usernames are made from the old nicknames, with a number where two are the same.
+- A device the server has never seen needs an invite, or a code from a linked device.
+- Keys in `admin_pubkeys` become admins. If that list was empty, everyone may still manage channels, but nobody can invite people in the app. Make yourself an admin with `account set-role`.
+- `server_password_hash` and `admin_pubkeys` are no longer used. You can delete them from the config.
+
+### 2.2 Games (optional)
+
+The `[games]` section turns the games off for the whole server: `enabled = false` for all of them, or `racing`, `draw` and `chickens` one by one. Everything is on by default, and a config without the section keeps working. Turning a game off keeps its saved data. No chicken dies of neglect while chickens are off.
+
+`cargo build --release -p mumina-server --no-default-features` builds a server without any game code. That build cannot pause the 14-day neglect rule, so if you later go back to a normal build, chickens whose owners seem to have been away that long are gone. To pause the games, prefer `[games]`.
 
 ---
 
@@ -173,7 +194,7 @@ Build and initialize using [`deploy/Dockerfile`](../deploy/Dockerfile):
 docker build -f deploy/Dockerfile -t mumina-server:latest .
 docker volume create mumina-data
 docker run --rm -v mumina-data:/var/lib/mumina mumina-server:latest \
-  init --data-dir /var/lib/mumina --password "your-shared-group-password"
+  init --data-dir /var/lib/mumina
 docker run -d --name mumina-server --restart unless-stopped \
   -p 7474:7474/udp -v mumina-data:/var/lib/mumina mumina-server:latest
 ```
@@ -189,7 +210,8 @@ docker run -d --name mumina-server --restart unless-stopped \
   these in `mumina-server.toml` if your group needs even larger files or storage.
 - **Running the party bot.** Extract `mumina-bot-linux-x86_64.tar.gz` (or
   `mumina-bot-linux-aarch64.tar.gz` on ARM64) to `/opt` (it creates `/opt/mumina-bot/`). Put
-  `MUMINA_BOT_PASSWORD=...` in `/etc/mumina-bot.env`, set the invite URI in
+  a bot invite (`invite create --role bot`) as `MUMINA_BOT_INVITE=...` in `/etc/mumina-bot.env` (the
+  music bot reads `/etc/mumina-music-bot.env` and needs an invite of its own), check the options in
   [`deploy/mumina-bot.service`](../deploy/mumina-bot.service), then enable it with systemd.
 - **Bot updates.** The `mumina-update` timer from §4.1 also updates `/opt/mumina-bot` (on a
   bot-only host, link `/usr/local/bin/mumina-update` to `/opt/mumina-bot/mumina-update`).

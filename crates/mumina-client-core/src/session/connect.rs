@@ -12,21 +12,21 @@ use mumina_net::{
     recv_voice_datagram, write_cbor_frame, write_stream_kind,
 };
 use mumina_protocol::{
-    ChatFrame, ControlMessage, DrawGameEvent, PROTOCOL_VERSION, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    ChatFrame, ControlMessage, PROTOCOL_VERSION, StreamKind, VIDEO_FRAME_HEADER_LEN,
     VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram,
 };
 use tokio::sync::{Mutex, RwLock, mpsc};
 
 use super::ClientSession;
 use super::types::{
-    ChatHistoryPageRaw, ConnectParams, PendingEditHistoryMap, PendingHistoryMap, PendingPosts,
-    ReceivedVideoFrame, SessionEvent,
+    AccountSnapshot, ChatHistoryPageRaw, ConnectParams, PendingEditHistoryMap, PendingHistoryMap,
+    PendingPosts, ReceivedVideoFrame, SessionEvent,
 };
 use crate::watch_party::WatchPartyRegistry;
 use crate::{ClientError, ClientSettings};
 
 impl ClientSession {
-    /// Connect over QUIC with TOFU pinning and complete Mumble-style challenge-response auth.
+    /// Connect over QUIC with TOFU pinning and complete the challenge-response auth.
     pub async fn connect(
         identity: &IdentityKeypair,
         settings: &ClientSettings,
@@ -80,11 +80,9 @@ impl ClientSession {
 
         let signature = identity.sign_auth_challenge(&nonce, &server_cert_fingerprint);
         let auth_msg = ControlMessage::ClientAuth {
-            pubkey: identity.public_key_bytes(),
-            nickname: settings.nickname.clone(),
-            password: params.password,
+            device_pubkey: identity.public_key_bytes(),
             signature: signature.to_vec(),
-            is_bot: params.is_bot,
+            credential: params.credential,
         };
         write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
 
@@ -92,48 +90,57 @@ impl ClientSession {
             return Err(ClientError::ChannelClosed);
         };
         let auth_received_at = Instant::now();
-        let (session_id, is_admin, channels, initial_peers, initial_shares, initial_parties, games) =
-            match auth_reply {
-                ControlMessage::AuthOk {
-                    session_id,
-                    is_admin,
-                    channels,
-                    peers,
-                    active_screen_shares,
-                    active_watch_parties,
-                    active_draw_games,
-                } => (
-                    session_id,
-                    is_admin,
-                    channels,
-                    peers,
-                    active_screen_shares,
-                    active_watch_parties,
-                    active_draw_games,
-                ),
-                ControlMessage::AuthErr { reason } => {
-                    conn.close(0u32.into(), b"auth rejected");
-                    return Err(ClientError::AuthRejected(reason));
-                }
-                other => {
-                    return Err(ClientError::UnexpectedProtocolMessage(format!(
-                        "expected AuthOk or AuthErr, got {other:?}"
-                    )));
-                }
-            };
+        let (
+            session_id,
+            account,
+            capabilities,
+            channels,
+            initial_peers,
+            initial_shares,
+            initial_parties,
+        ) = match auth_reply {
+            ControlMessage::AuthOk {
+                session_id,
+                account_id,
+                username,
+                display_name,
+                role,
+                channels,
+                peers,
+                active_screen_shares,
+                active_watch_parties,
+                capabilities,
+            } => (
+                session_id,
+                AccountSnapshot {
+                    account_id,
+                    username,
+                    display_name,
+                    role,
+                    device_pubkey: identity.public_key_bytes(),
+                },
+                capabilities,
+                channels,
+                peers,
+                active_screen_shares,
+                active_watch_parties,
+            ),
+            ControlMessage::AuthErr { reason, code } => {
+                conn.close(0u32.into(), b"auth rejected");
+                return Err(ClientError::Auth { code, reason });
+            }
+            other => {
+                return Err(ClientError::UnexpectedProtocolMessage(format!(
+                    "expected AuthOk or AuthErr, got {other:?}"
+                )));
+            }
+        };
         let watch_parties = WatchPartyRegistry::new();
         for party in initial_parties {
             watch_parties
                 .apply(party, auth_received_at, conn.rtt())
                 .await;
         }
-
-        let draw_games = Arc::new(RwLock::new(
-            games
-                .into_iter()
-                .map(|g| (g.channel_id, g))
-                .collect::<HashMap<_, _>>(),
-        ));
 
         let mut peer_map = HashMap::new();
         for peer in initial_peers {
@@ -146,6 +153,7 @@ impl ClientSession {
         let peers = Arc::new(RwLock::new(peer_map));
         let screen_shares = Arc::new(RwLock::new(share_map));
         let channels = Arc::new(RwLock::new(channels));
+        let account = Arc::new(std::sync::RwLock::new(account));
         let current_channel = Arc::new(RwLock::new(None));
         let pending_pings: Arc<Mutex<HashMap<u64, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
 
@@ -171,7 +179,7 @@ impl ClientSession {
         let reader_channel = Arc::clone(&current_channel);
         let reader_pings = Arc::clone(&pending_pings);
         let reader_parties = watch_parties.clone();
-        let reader_games = Arc::clone(&draw_games);
+        let reader_account = Arc::clone(&account);
         let reader_conn = conn.clone();
         let reader_events = event_tx.clone();
         let reader_task = tokio::spawn(async move {
@@ -187,6 +195,10 @@ impl ClientSession {
                     Ok(Some(ControlMessage::PeerUpdated(peer))) => {
                         if peer.session_id == session_id {
                             *reader_channel.write().await = peer.channel_id;
+                            reader_account
+                                .write()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .follow(&peer);
                         }
                         reader_peers
                             .write()
@@ -263,29 +275,8 @@ impl ClientSession {
                             .send(SessionEvent::WatchPartyEnded { channel_id })
                             .await;
                     }
-                    Ok(Some(ControlMessage::DrawGameEvent(event))) => {
-                        let at = Instant::now();
-                        match &event {
-                            DrawGameEvent::Listed(summary) => {
-                                reader_games
-                                    .write()
-                                    .await
-                                    .insert(summary.channel_id, summary.clone());
-                            }
-                            DrawGameEvent::Closed {
-                                channel_id,
-                                game_id,
-                            } => {
-                                let mut games = reader_games.write().await;
-                                if games.get(channel_id).is_some_and(|g| g.game_id == *game_id) {
-                                    games.remove(channel_id);
-                                }
-                            }
-                            _ => {}
-                        }
-                        let _ = reader_events
-                            .send(SessionEvent::DrawGame { event, at })
-                            .await;
+                    Ok(Some(ControlMessage::AccountEvent(event))) => {
+                        let _ = reader_events.send(SessionEvent::Account(event)).await;
                     }
                     Ok(Some(ControlMessage::ChannelCreated(channel))) => {
                         {
@@ -556,7 +547,8 @@ impl ClientSession {
             endpoint,
             conn,
             session_id,
-            is_admin,
+            account,
+            capabilities,
             server_name,
             server_cert_fingerprint,
             max_upload_bytes,
@@ -565,7 +557,6 @@ impl ClientSession {
             peers,
             screen_shares,
             watch_parties,
-            draw_games,
             current_channel,
             control_tx,
             chat_tx,

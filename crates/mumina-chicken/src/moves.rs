@@ -1,7 +1,7 @@
 //! The move catalog. Append-only: a move's id is its index in `MOVES`.
 
 use crate::types::Element::{self, *};
-use mumina_protocol::coop::{MoveId, Stat, Status};
+use crate::wire::{MoveId, Stat, Status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -309,7 +309,7 @@ pub static MOVES: &[Move] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mumina_protocol::coop::MAX_MOVES;
+    use crate::wire::MAX_MOVES;
 
     #[test]
     fn required_moves() {

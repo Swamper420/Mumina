@@ -1,7 +1,7 @@
 //! Geometry shared by the authoritative simulation, editor and course renderer.
 use crate::body::{Body, HALF_BEAM, HALF_LENGTH};
 use crate::geometry::*;
-use mumina_protocol::racing::*;
+use crate::wire::*;
 
 pub const PIT_RADIUS: f32 = 5.;
 /// The whole drawn car, bumper to bumper and tire to tire. Contact, checkpoints and the

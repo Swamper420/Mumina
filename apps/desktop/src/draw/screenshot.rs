@@ -10,7 +10,7 @@ use fontique::{Collection, CollectionOptions, FontWeight, GenericFamily, QueryFo
 use image::{ImageBuffer, Rgba, RgbaImage};
 use jiff::ZonedDateTime;
 
-use crate::draw_surface::{H, W};
+use mumina_draw::surface::{H, W};
 
 /// Height of the Dark Aero word banner above the 1200×900 canvas.
 const BANNER_H: u32 = 84;

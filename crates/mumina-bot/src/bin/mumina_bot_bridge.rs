@@ -3,10 +3,10 @@
 //!
 //! One process is one connection. It exits when the parent sends `quit` or closes stdin (code 0),
 //! when the connection drops (code 1, retry), or when connecting cannot succeed without a
-//! configuration change (code 2: certificate pin, credentials, unknown channel).
+//! configuration change (code 2: certificate pin, refused sign-in, unknown channel).
 //!
 //! ```text
-//! MUMINA_BOT_PASSWORD=secret mumina-bot-bridge --server 'mumina://host#sha256:...' \
+//! MUMINA_BOT_INVITE='mumina://host?invite=...#sha256:...' mumina-bot-bridge \
 //!     --nickname Butler --channel General
 //! ```
 
@@ -17,8 +17,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use mumina_bot::bridge::{BridgeEvent, BridgeExit, run_bridge, write_event};
-use mumina_bot::{Bot, BotConfig, BotError};
-use mumina_client_core::ClientError;
+use mumina_bot::{Bot, BotConfig, BotError, invite_or_env};
 use tracing::{error, info};
 
 const EXIT_RETRY: u8 = 1;
@@ -32,12 +31,14 @@ const CLOSE_GRACE: Duration = Duration::from_millis(250);
     about = "Drive a Mumina bot from another program over JSON lines on stdin/stdout"
 )]
 struct Cli {
-    /// Server address: host[:port] or a mumina://host[:port]#sha256:... invite URI.
-    #[arg(long)]
+    /// Server address: host[:port] or a mumina://host[:port]#sha256:... link. Not needed with an
+    /// invite link.
+    #[arg(long, default_value = "")]
     server: String,
-    /// Server password (prefer the MUMINA_BOT_PASSWORD environment variable).
+    /// Bot invite link from an admin, needed only until the bot has its account (prefer the
+    /// MUMINA_BOT_INVITE environment variable).
     #[arg(long)]
-    password: Option<String>,
+    invite: Option<String>,
     #[arg(long, default_value = "BridgeBot")]
     nickname: String,
     /// Folder holding the bot identity (identity.key) and pinned servers (known_servers.txt).
@@ -80,7 +81,7 @@ async fn main() -> ExitCode {
     let bot = match connect(&cli).await {
         Ok(bot) => Arc::new(bot),
         Err(err) => {
-            let retryable = is_retryable(&err);
+            let retryable = !err.is_fatal();
             error!("{err}");
             let failed = BridgeEvent::ConnectFailed {
                 message: err.to_string(),
@@ -119,10 +120,7 @@ async fn main() -> ExitCode {
 
 async fn connect(cli: &Cli) -> Result<Bot, BotError> {
     let mut config = BotConfig::new(&cli.server, &cli.nickname, cli.data_dir.clone());
-    config.password = cli
-        .password
-        .clone()
-        .or_else(|| std::env::var("MUMINA_BOT_PASSWORD").ok());
+    config.invite_uri = invite_or_env(cli.invite.as_deref());
     config.fingerprint.clone_from(&cli.fingerprint);
     config.trust_on_first_use = cli.trust_on_first_use;
     config.receive_voice = !cli.deaf;
@@ -151,16 +149,4 @@ async fn connect(cli: &Cli) -> Result<Bot, BotError> {
         "bridge bot joined its channel"
     );
     Ok(bot)
-}
-
-/// Whether trying again later (without changing configuration) can succeed.
-const fn is_retryable(err: &BotError) -> bool {
-    !matches!(
-        err,
-        BotError::UnknownFingerprint { .. }
-            | BotError::FingerprintMismatch { .. }
-            | BotError::Config(_)
-            | BotError::Crypto(_)
-            | BotError::Client(ClientError::AuthRejected(_))
-    )
 }

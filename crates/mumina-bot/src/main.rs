@@ -5,7 +5,7 @@
 //! sound files into voice, and can echo back what people say. It reconnects on its own.
 //!
 //! ```text
-//! MUMINA_BOT_PASSWORD=secret mumina-bot --server 'mumina://host#sha256:...' \
+//! MUMINA_BOT_INVITE='mumina://host?invite=...#sha256:...' mumina-bot \
 //!     --channel "Movie night" --media-dir ~/Videos/party
 //! ```
 
@@ -19,7 +19,7 @@ use clap::Parser;
 use mumina_bot::commands::{BotCommand, HELP_TEXT, WatchTarget, format_timestamp, parse_command};
 use mumina_bot::{
     AttachmentMetaDto, BOT_SAMPLE_RATE_HZ, Bot, BotConfig, BotError, BotEvent, ChannelId,
-    ChatMessageDto, SessionId, WatchPartyAction,
+    ChatMessageDto, SessionId, WatchPartyAction, invite_or_env,
 };
 use mumina_client_core::guess_mime_from_filename;
 use mumina_protocol::is_watch_party_mime;
@@ -35,12 +35,14 @@ const MAX_ECHO_SECONDS: usize = 15;
     about = "Mumina party bot: voice, chat and watch parties"
 )]
 struct Cli {
-    /// Server address: host[:port] or a mumina://host[:port]#sha256:... invite URI.
-    #[arg(long)]
+    /// Server address: host[:port] or a mumina://host[:port]#sha256:... link. Not needed with an
+    /// invite link.
+    #[arg(long, default_value = "")]
     server: String,
-    /// Server password (prefer the MUMINA_BOT_PASSWORD environment variable).
+    /// Bot invite link from an admin, needed only until the bot has its account (prefer the
+    /// MUMINA_BOT_INVITE environment variable).
     #[arg(long)]
-    password: Option<String>,
+    invite: Option<String>,
     #[arg(long, default_value = "PartyBot")]
     nickname: String,
     /// Folder holding the bot identity (identity.key) and pinned servers (known_servers.txt).
@@ -98,13 +100,7 @@ async fn main() -> ExitCode {
     loop {
         match run_session(&cli, first_run).await {
             Ok(()) => return ExitCode::SUCCESS,
-            Err(
-                err @ (BotError::UnknownFingerprint { .. }
-                | BotError::FingerprintMismatch { .. }
-                | BotError::Config(_)
-                | BotError::Crypto(_)
-                | BotError::Client(mumina_client_core::ClientError::AuthRejected(_))),
-            ) => {
+            Err(err) if err.is_fatal() => {
                 error!("{err}");
                 return ExitCode::FAILURE;
             }
@@ -128,10 +124,7 @@ async fn main() -> ExitCode {
 /// One connection: returns `Ok` on Ctrl-C, `Err` when the connection drops.
 async fn run_session(cli: &Cli, first_run: bool) -> Result<(), BotError> {
     let mut config = BotConfig::new(&cli.server, &cli.nickname, cli.data_dir.clone());
-    config.password = cli
-        .password
-        .clone()
-        .or_else(|| std::env::var("MUMINA_BOT_PASSWORD").ok());
+    config.invite_uri = invite_or_env(cli.invite.as_deref());
     config.fingerprint.clone_from(&cli.fingerprint);
     config.trust_on_first_use = cli.trust_on_first_use;
     config.receive_voice = !cli.deaf;
@@ -239,7 +232,7 @@ impl PartyBot {
         match event {
             BotEvent::Chat(msg) => {
                 self.remember_attachment(&msg);
-                if msg.sender_pubkey == self.bot.public_key() {
+                if msg.sender_pubkey == self.bot.account_id() {
                     return; // never react to our own messages
                 }
                 match parse_command(&self.prefix, &msg.body) {
@@ -352,9 +345,9 @@ impl PartyBot {
                     .filter(|p| p.channel_id.is_some() && p.channel_id == here)
                     .map(|p| {
                         if p.is_bot {
-                            format!("{} [bot]", p.nickname)
+                            format!("{} [bot]", p.display_name)
                         } else {
-                            p.nickname
+                            p.display_name
                         }
                     })
                     .collect();

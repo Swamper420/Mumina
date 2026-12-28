@@ -1,65 +1,70 @@
-//! Draw & Guess lifecycle: create / join a game, show it (a page of the main window, or the
-//! `DrawWindow` once detached), leave, and post the chat invite once the server lists a game we
-//! just created.
+//! Draw & Guess lifecycle: show `DrawWindow` with its room browser, create or join a room, leave,
+//! and post chat invites.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mumina_client_core::{ClientSnapshot, DrawGameRequest};
-use mumina_protocol::DrawOp;
-use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use mumina_client_core::ClientSnapshot;
+use mumina_draw::MAX_PLAYERS;
+use mumina_draw::input::{Action, Input, OpQueue};
+use mumina_draw::select::SelectTool;
+use mumina_draw::surface::DrawingSurface;
+use mumina_draw::wire::{DrawGameRequest, DrawOp, DrawRoomSummary};
+use mumina_games_ui::{DrawGameRow, DrawState, DrawWindow};
+use slint::{Color, ModelRc, SharedString, VecModel};
 
 use super::{DrawUi, Local, PALETTE, view};
 use crate::app::App;
-use crate::draw_input::{Input, OpQueue};
-use crate::draw_surface::DrawingSurface;
-use crate::pages::{self, Host};
-use crate::{DrawGameRow, DrawState, DrawWindow};
+use crate::arcade;
 
-/// Create or join the game of `channel` and show the window.
-pub fn open_game(app: &Rc<App>, channel: u16) {
-    let Some(snap) = app.snapshot() else { return };
-    let already = snap.draw_game_channel_id == Some(channel);
-    if already {
+/// Join a room, or go on playing in it, and show the window.
+pub fn open_game(app: &Rc<App>, room_id: u32) {
+    if app.arcade.snap.borrow().draw_room_id == Some(room_id) {
         show_window(app);
         return;
     }
-    let existing = snap.draw_games.iter().any(|g| g.channel_id == channel);
-    app.st.borrow_mut().pending_invite = (!existing).then_some(channel);
-    let req = if existing {
-        DrawGameRequest::Join {
-            channel_id: channel,
-        }
-    } else {
-        DrawGameRequest::Create {
-            channel_id: channel,
-        }
-    };
-    let ctrl = app.ctrl();
-    app.spawn(
-        async move { ctrl.draw_game_request(req).await },
-        |app, res| match res {
-            Ok(()) => show_window(app),
-            Err(e) => {
-                app.st.borrow_mut().pending_invite = None;
-                app.error(format!("Draw & Guess: {e}"));
-            }
-        },
-    );
+    let games = app.games();
+    enter(app, async move { games.join_draw_room(room_id).await });
 }
 
-/// Open the game browser or resume play without creating or joining a game.
+/// Enter a room and show it.
+fn enter(app: &Rc<App>, room: impl Future<Output = Result<(), String>> + Send + 'static) {
+    app.spawn(room, |app, res| match res {
+        Ok(()) => show_window(app),
+        Err(e) => fail(app, &e),
+    });
+}
+
+/// Show an error in the game window, or in the main window while there is none.
+fn fail(app: &Rc<App>, message: &str) {
+    let ui = app.arcade.draw.borrow().clone();
+    match ui {
+        Some(ui) => ui.state().set_error(message.into()),
+        None => app.error(format!("Draw & Guess: {message}")),
+    }
+}
+
+/// Open the room browser, or resume play.
 pub(crate) fn show_window(app: &Rc<App>) {
-    let existing = app.draw.borrow().clone();
+    let existing = app.arcade.draw.borrow().clone();
     if let Some(ui) = existing {
-        show(app, &ui);
+        ui.state().set_error(SharedString::new());
+        arcade::present(&ui.window);
         ui.resync(app);
         return;
     }
+    let window = match DrawWindow::new() {
+        Ok(window) => window,
+        Err(e) => {
+            app.error(format!("Cannot open the Draw & Guess window: {e}"));
+            return;
+        }
+    };
+    arcade::dress(app, &window);
     let ticker = slint::Timer::default();
     let ui = Rc::new(DrawUi {
-        host: Host::new(&app.ui),
+        window,
         local: RefCell::new(Local {
             surface: DrawingSurface::new(),
             turn_id: 0,
@@ -68,7 +73,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
             clock: None,
             chat: Vec::new(),
             input: Input::default(),
-            select: crate::draw_select::SelectTool::default(),
+            select: SelectTool::default(),
             float_image_for: None,
             sel_image_for: None,
             queue: OpQueue::default(),
@@ -76,6 +81,7 @@ pub(crate) fn show_window(app: &Rc<App>) {
             flush_timer: None,
             paint_timer: None,
             own: app.session_id(),
+            invite_channel: None,
             invite_sent_for: None,
             focus_turn: 0,
             last_reveal_word: String::new(),
@@ -88,82 +94,30 @@ pub(crate) fn show_window(app: &Rc<App>) {
         _ticker: ticker,
     });
     let weak = Rc::downgrade(&ui);
-    let tick_ctrl = app.ctrl();
+    let tick_app = Rc::downgrade(app);
     ui._ticker.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(100),
         move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.tick(Some(&tick_ctrl));
+            if let (Some(ui), Some(app)) = (weak.upgrade(), tick_app.upgrade()) {
+                ui.tick(Some(&app.ctrl));
+                ui.follow_channel(&app);
             }
         },
     );
-    {
-        let ds = ui.host.main_state::<DrawState>();
-        wire(app, &ui, &ds);
-        super::word_lists::wire(app, &ui, &ds);
-    }
-    *app.draw.borrow_mut() = Some(Rc::clone(&ui));
+    wire(app, &ui, &ui.state());
+    super::word_lists::wire(app, &ui, &ui.state());
+    wire_window(app, &ui);
+    *app.arcade.draw.borrow_mut() = Some(Rc::clone(&ui));
     if let Some(snap) = app.snapshot() {
         on_snapshot(app, &snap);
     }
-    show(app, &ui);
+    arcade::present(&ui.window);
     ui.resync(app);
     ui.refresh_word_lists(app);
 }
 
-/// Bring the game up where it lives: its own window, or the main window's page.
-fn show(app: &Rc<App>, ui: &DrawUi) {
-    match ui.host.window() {
-        Some(own) => pages::focus(own),
-        None => pages::show(app, pages::DRAW),
-    }
-}
-
-/// Leave the game page; the game goes on (Leave, or closing a detached game window, leaves it).
-pub fn back(app: &Rc<App>) {
-    pages::hide(app, pages::DRAW);
-}
-
-/// Move the game into its own window.
-fn detach(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    // Android has a single window: views stay pages.
-    if cfg!(target_os = "android") {
-        return;
-    }
-    let (own, created) = match ui.host.own_or_create(DrawWindow::new) {
-        Ok(own) => own,
-        Err(e) => {
-            ui.state()
-                .set_error(format!("Cannot open the game window: {e}").into());
-            return;
-        }
-    };
-    if created {
-        crate::sound::wire(app, &own.global::<crate::UiSound>());
-        let ds = own.global::<DrawState>();
-        wire(app, ui, &ds);
-        super::word_lists::wire(app, ui, &ds);
-        wire_window(app, ui, own);
-    }
-    pages::copy_draw_state(&ui.host.main_state(), &own.global::<DrawState>());
-    ui.host.set_detached(true);
-    pages::hide(app, pages::DRAW);
-    pages::focus(own);
-}
-
-/// Put the detached game back into the main window.
-fn attach(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    let Some(own) = ui.host.window() else {
-        return;
-    };
-    pages::copy_draw_state(&own.global::<DrawState>(), &ui.host.main_state());
-    let _ = own.hide();
-    ui.host.set_detached(false);
-    pages::show(app, pages::DRAW);
-}
-
-/// Connect the callbacks of one window's copy of `DrawState`.
+/// Connect the callbacks of `DrawState`.
 fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
     view::set_options(ds);
     let palette: Vec<Color> = PALETTE
@@ -196,19 +150,23 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
     on!(on_configure, |ui, app| {
         ui.configure(&app);
     });
-    on!(on_join, |ui, app, channel| ui.request(
-        &app,
-        DrawGameRequest::Join {
-            channel_id: u16::try_from(channel).unwrap_or(0)
-        }
-    ));
+    on!(on_join, |ui, app, room_id| {
+        let _ = &ui;
+        open_game(&app, u32::try_from(room_id).unwrap_or(0));
+    });
+    on!(on_create, |ui, app| {
+        let name = ui.state().get_room_name().to_string();
+        let games = app.games();
+        enter(&app, async move { games.create_draw_room(name).await });
+    });
+    on!(on_refresh, |ui, app| refresh_rooms(&app, &ui));
     on!(on_invite, |ui, app| invite(&app, &ui));
     on!(on_return_lobby, |ui, app| ui
         .request(&app, DrawGameRequest::ReturnToLobby));
     on!(on_skip, |ui, app| ui
         .request(&app, DrawGameRequest::SkipTurn));
-    on!(on_leave, |ui, app| leave(&app, &ui));
-    on!(on_close_window, |ui, app| leave(&app, &ui));
+    on!(on_leave, |ui, app| back_to_rooms(&app, &ui));
+    on!(on_close_window, |ui, app| close(&app, &ui));
     on!(on_send_guess, |ui, app| {
         let ds = ui.state();
         let text = ds.get_guess().trim().to_string();
@@ -260,10 +218,10 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
                     l.input.finish_polygon(&tools)
                 } else {
                     l.input.reset();
-                    crate::draw_input::Action::None
+                    Action::None
                 }
             };
-            if let crate::draw_input::Action::Emit(op) = action {
+            if let Action::Emit(op) = action {
                 ui.emit(&app, op);
             }
             let path = ui.local.borrow().input.polygon_path();
@@ -296,47 +254,33 @@ fn wire(app: &Rc<App>, ui: &Rc<DrawUi>, ds: &DrawState<'_>) {
         ui.save_words_as_list();
     });
     on!(on_save_screenshot, |ui, app| ui.save_screenshot(&app));
-    on!(on_back, |ui, app| {
-        let _ = &ui;
-        back(&app);
-    });
-    on!(on_detach, |ui, app| detach(&app, &ui));
-    on!(on_attach, |ui, app| attach(&app, &ui));
     on!(on_drag_window, |ui, app| {
         let _ = &app;
-        if let Some(own) = ui.host.window() {
-            crate::window::start_move(own);
-        }
+        crate::window::start_move(&ui.window);
     });
     on!(on_start_resize, |ui, app, dir| {
         let _ = &app;
-        if let Some(own) = ui.host.window() {
-            crate::window::start_resize(own, dir);
-        }
+        crate::window::start_resize(&ui.window, dir);
     });
     on!(on_minimize, |ui, app| {
         let _ = &app;
-        if let Some(own) = ui.host.window() {
-            crate::window::minimize(own);
-        }
+        crate::window::minimize(&ui.window);
     });
     on!(on_toggle_maximize, |ui, app| {
         let _ = &app;
-        if let Some(own) = ui.host.window() {
-            let next = crate::window::toggle_maximize(own);
-            ui.state().set_maximized(next);
-        }
+        let next = crate::window::toggle_maximize(&ui.window);
+        ui.state().set_maximized(next);
     });
 }
 
-/// Native window events of the game's own window.
-fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>, own: &DrawWindow) {
+/// Native window events.
+fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>) {
     let w1 = Rc::downgrade(ui);
     let w2 = Rc::downgrade(ui);
     let w3 = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
     crate::window::wire_detached_window(
-        own,
+        &ui.window,
         move |focused| {
             if let Some(ui) = w1.upgrade() {
                 ui.state().set_focused(focused);
@@ -349,129 +293,148 @@ fn wire_window(app: &Rc<App>, ui: &Rc<DrawUi>, own: &DrawWindow) {
         },
         move || {
             if let (Some(ui), Some(app)) = (w3.upgrade(), a.upgrade()) {
-                // Closing the game window leaves the game; the connection stays up.
-                leave(&app, &ui);
+                close(&app, &ui);
             }
         },
         |_| {},
     );
 }
 
-fn leave(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    ui.close();
-    pages::hide(app, pages::DRAW);
-    app.draw.borrow_mut().take();
-    let ctrl = app.ctrl();
-    app.spawn(async move { ctrl.leave_draw_game().await }, |_, ()| {});
-}
-
-/// Mirror connection, open games and the game's channel into the window, and post the chat
-/// invite for a game we just created once the server lists it.
-pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
-    let channel_name = |id: u16| {
-        snap.channels
-            .iter()
-            .find(|c| c.id == id)
-            .map_or_else(|| format!("channel {id}"), |c| c.name.clone())
-    };
-    let ui = app.draw.borrow().clone();
-    if let Some(ui) = &ui {
-        let previous_session = std::mem::replace(&mut ui.local.borrow_mut().own, snap.session_id);
-        let connected = crate::view::is_connected(snap);
-        if !connected {
-            ui.apply_state(None, None);
-        }
-        if previous_session != snap.session_id {
-            ui.reset_word_lists();
-            if connected {
-                ui.refresh_word_lists(app);
-            }
-        }
-        let ds = ui.state();
-        ds.set_connected(connected);
-        ds.set_subtitle(
-            snap.draw_game_channel_id
-                .map_or_else(
-                    || "Draw & Guess".to_string(),
-                    |id| format!("#{}", channel_name(id)),
-                )
-                .into(),
-        );
-        let games: Vec<DrawGameRow> = snap
-            .draw_games
-            .iter()
-            .map(|g| DrawGameRow {
-                channel_id: i32::from(g.channel_id),
-                channel: channel_name(g.channel_id).into(),
-                detail: format!(
-                    "hosted by {} · {} player{} · {}",
-                    g.host_nickname,
-                    g.player_count,
-                    if g.player_count == 1 { "" } else { "s" },
-                    if g.in_progress {
-                        format!("round {}/{}", g.round, g.rounds)
-                    } else {
-                        "in the lobby".to_string()
-                    }
-                )
-                .into(),
-            })
-            .collect();
-        ds.set_games(ModelRc::new(VecModel::from(games)));
-    }
-    let Some(channel) = app.st.borrow().pending_invite else {
-        return;
-    };
-    if snap.draw_game_channel_id != Some(channel) {
-        return;
-    }
-    let Some(game) = snap.draw_games.iter().find(|g| g.channel_id == channel) else {
-        return;
-    };
-    app.st.borrow_mut().pending_invite = None;
-    if game.host_nickname != snap.settings.nickname || game.player_count > 1 {
-        return;
-    }
-    let body = crate::chat::invite_body(game.game_id);
-    let game_id = game.game_id;
-    let ctrl = app.ctrl();
+/// Leave the room for the room browser.
+fn back_to_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let games = app.games();
+    let ui = Rc::clone(ui);
     app.spawn(
-        async move { ctrl.send_chat_message(channel, body, None).await },
-        move |app, res| match res {
-            Ok(_) => mark_invited(app, game_id),
-            Err(e) => app.error(format!("Could not post the game invite: {e}")),
-        },
+        async move { games.leave_draw_game().await },
+        move |app, ()| ui.resync(app),
     );
 }
 
-/// Post a Join card for the current game in its channel's chat.
-fn invite(app: &Rc<App>, ui: &Rc<DrawUi>) {
-    let Some((channel, game_id)) = ui
-        .local
-        .borrow()
-        .state
-        .as_ref()
-        .map(|s| (s.channel_id, s.game_id))
-    else {
+/// Close the window, which also leaves the room. The connection stays up.
+fn close(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    ui.close();
+    app.arcade.draw.borrow_mut().take();
+    let games = app.games();
+    app.spawn(async move { games.leave_draw_game().await }, |_, ()| {});
+}
+
+fn refresh_rooms(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let games = app.games();
+    let ui = Rc::clone(ui);
+    app.spawn(
+        async move { games.refresh_draw_rooms().await },
+        move |_, res| ui.state().set_error(res.err().unwrap_or_default().into()),
+    );
+}
+
+/// Mirror the connection and the open rooms into the window.
+pub fn on_snapshot(app: &Rc<App>, snap: &ClientSnapshot) {
+    let Some(ui) = app.arcade.draw.borrow().clone() else {
         return;
     };
-    let body = crate::chat::invite_body(game_id);
+    let previous_session = std::mem::replace(&mut ui.local.borrow_mut().own, snap.session_id);
+    let connected = crate::view::is_connected(snap);
+    let available = arcade::Game::Draw.available(snap);
+    if !connected {
+        ui.apply_state(None, None);
+    }
+    if previous_session != snap.session_id {
+        ui.reset_word_lists();
+        if connected && available {
+            ui.refresh_word_lists(app);
+        }
+    }
+    let ds = ui.state();
+    ds.set_connected(connected);
+    ds.set_offered(available);
+    let rooms: Vec<DrawGameRow> = app
+        .arcade
+        .snap
+        .borrow()
+        .draw_rooms
+        .iter()
+        .map(room_row)
+        .collect();
+    ds.set_games(ModelRc::new(VecModel::from(rooms)));
+    ui.show_channel(snap);
+}
+
+fn room_row(room: &DrawRoomSummary) -> DrawGameRow {
+    let status = if room.in_progress {
+        format!("round {}/{}", room.round, room.rounds)
+    } else {
+        "in the lobby".to_string()
+    };
+    DrawGameRow {
+        room_id: i32::try_from(room.room_id).unwrap_or(0),
+        name: room.name.as_str().into(),
+        detail: format!(
+            "hosted by {} · {}/{MAX_PLAYERS} players · {status}",
+            room.host_name, room.player_count
+        )
+        .into(),
+        full: usize::from(room.player_count) >= MAX_PLAYERS,
+    }
+}
+
+impl Local {
+    /// Our room's invite is already in the selected channel.
+    pub(super) fn invite_sent(&self) -> bool {
+        let room = self.state.as_ref().map(|s| s.room_id);
+        room.zip(self.invite_channel)
+            .is_some_and(|here| self.invite_sent_for == Some(here))
+    }
+}
+
+impl DrawUi {
+    /// Invites follow the channel selected in the main window.
+    fn follow_channel(&self, app: &App) {
+        let selected = app.st.borrow().chat.selected;
+        if self.local.borrow().invite_channel == selected {
+            return;
+        }
+        self.local.borrow_mut().invite_channel = selected;
+        if let Some(snap) = app.snapshot() {
+            self.show_channel(&snap);
+        }
+    }
+
+    fn show_channel(&self, snap: &ClientSnapshot) {
+        let l = self.local.borrow();
+        let name = l
+            .invite_channel
+            .and_then(|id| snap.channels.iter().find(|c| c.id == id))
+            .map(|c| c.name.as_str().into())
+            .unwrap_or_default();
+        let ds = self.state();
+        ds.set_invite_channel(name);
+        ds.set_invite_sent(l.invite_sent());
+    }
+}
+
+/// Post a Join card for our room in the channel the button names.
+fn invite(app: &Rc<App>, ui: &Rc<DrawUi>) {
+    let target = {
+        let l = ui.local.borrow();
+        l.state.as_ref().map(|s| s.room_id).zip(l.invite_channel)
+    };
+    let Some((room_id, channel)) = target else {
+        return;
+    };
+    let body = crate::chat::invite_body(room_id);
     let ctrl = app.ctrl();
-    let me = Rc::clone(ui);
+    let ui = Rc::clone(ui);
     app.spawn(
         async move { ctrl.send_chat_message(channel, body, None).await },
-        move |app, res| match res {
-            Ok(_) => mark_invited(app, game_id),
-            Err(e) => me
+        move |_, res| match res {
+            Ok(_) => {
+                let mut l = ui.local.borrow_mut();
+                l.invite_sent_for = Some((room_id, channel));
+                ui.state().set_invite_sent(l.invite_sent());
+            }
+            Err(e) => ui
                 .state()
                 .set_error(format!("Could not post the invite: {e}").into()),
         },
     );
-}
-
-fn mark_invited(app: &Rc<App>, game_id: u32) {
-    if let Some(ui) = app.draw.borrow().clone() {
-        ui.local.borrow_mut().invite_sent_for = Some(game_id);
-        ui.render_state();
-    }
 }

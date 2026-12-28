@@ -6,6 +6,8 @@
 //! - downloaded songs are saved locally and replayed from disk without re-downloading when
 //!   requested again (even via a different URL variant).
 
+mod support;
+
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::net::SocketAddr;
@@ -30,16 +32,13 @@ use mumina_client_core::{
     BotPanels, ClientEngine, ClientError, ClientSession, ConnectParams, SessionEvent,
     TransferObserver,
 };
-use mumina_crypto::{format_cert_fingerprint, hash_password};
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::{
     BotPanel, BotPanelRequest, BotPanelResponse, MusicLibrarySort, MusicPanel, MusicPlacement,
     MusicRepeat, MusicRequest, MusicResponse, MusicSource, MusicStatus,
 };
-use mumina_server::{MuminaServer, ServerConfig};
+use mumina_server::{MuminaServer, ServerConfig, ServerStore};
 use tokio::sync::watch;
-
-const PASSWORD: &str = "music-bot-test-password";
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mumina-music-e2e-{tag}-{}", std::process::id()));
@@ -72,6 +71,7 @@ fn stereo_tone_wav(left_hz: f32, right_hz: f32, seconds: f32) -> Vec<u8> {
 struct TestServer {
     port: u16,
     fingerprint: [u8; 32],
+    store: ServerStore,
     shutdown: watch::Sender<bool>,
     handle: tokio::task::JoinHandle<Result<(), mumina_server::ServerError>>,
     dir: PathBuf,
@@ -79,15 +79,12 @@ struct TestServer {
 
 impl TestServer {
     async fn start(tag: &str) -> Self {
-        let pw_hash = tokio::task::spawn_blocking(|| hash_password(PASSWORD))
-            .await
-            .expect("hash task")
-            .expect("hash");
         let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
         let dir = temp_dir(tag);
-        let mut cfg = ServerConfig::default_with_data_dir(dir.clone(), pw_hash);
+        let mut cfg = ServerConfig::default_with_data_dir(dir.clone());
         cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         cfg.allow_bots = true;
+        let store = support::open_store(&cfg);
         let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
         let port = server.local_addr().expect("addr").port();
         let (shutdown, rx) = watch::channel(false);
@@ -95,10 +92,15 @@ impl TestServer {
         Self {
             port,
             fingerprint: cert.fingerprint_sha256,
+            store,
             shutdown,
             handle,
             dir,
         }
+    }
+
+    async fn bot_invite(&self) -> String {
+        support::bot_invite(&self.store, self.port, &self.fingerprint).await
     }
 
     async fn stop(self) {
@@ -110,19 +112,15 @@ impl TestServer {
 
 async fn connect_human(server: &TestServer, tag: &str, name: &str) -> (ClientSession, PathBuf) {
     let dir = temp_dir(tag);
-    let mut engine = ClientEngine::open_in_dir(&dir).expect("open client");
-    let mut settings = engine.settings().clone();
-    settings.nickname = name.to_string();
-    engine.update_settings(settings).expect("save settings");
+    let engine = ClientEngine::open_in_dir(&dir).expect("open client");
     let session = engine
         .connect(ConnectParams {
             server_addr: SocketAddr::from(([127, 0, 0, 1], server.port)),
             server_name: "localhost".into(),
-            password: Some(PASSWORD.into()),
+            credential: support::human(&server.store, name).await,
             tofu_policy: Arc::new(PinnedFingerprintPolicy {
                 expected_sha256: server.fingerprint,
             }),
-            is_bot: false,
         })
         .await
         .expect("human connect");
@@ -179,13 +177,8 @@ async fn stereo_bot_voice_preserves_left_right_separation_end_to_end() {
     let (human, human_dir) = connect_human(&server, "stereo-human", "Listener").await;
 
     let bot_dir = temp_dir("stereo-bot");
-    let mut cfg = BotConfig::new_music(
-        format!("127.0.0.1:{}", server.port),
-        "StereoBot",
-        bot_dir.clone(),
-    );
-    cfg.password = Some(PASSWORD.into());
-    cfg.fingerprint = Some(format_cert_fingerprint(&server.fingerprint));
+    let mut cfg = BotConfig::new_music("", "StereoBot", bot_dir.clone());
+    cfg.invite_uri = Some(server.bot_invite().await);
 
     let bot = Bot::connect(cfg).await.expect("bot connect");
     bot.join_channel(Some(1)).await.expect("bot join");
@@ -488,17 +481,12 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
         .await,
     );
 
-    let mut cfg = BotConfig::new_music(
-        format!("127.0.0.1:{}", server.port),
-        "MusicBot",
-        bot_dir.clone(),
-    );
-    cfg.password = Some(PASSWORD.into());
-    cfg.fingerprint = Some(format_cert_fingerprint(&server.fingerprint));
+    let mut cfg = BotConfig::new_music("", "MusicBot", bot_dir.clone());
+    cfg.invite_uri = Some(server.bot_invite().await);
 
     let bot = Arc::new(Bot::connect(cfg).await.expect("bot connect"));
     bot.join_channel(Some(1)).await.expect("bot join");
-    let bot_pk = bot.public_key();
+    let bot_pk = bot.account_id();
     let engine = core.attach(Arc::clone(&bot), 1).await;
 
     // Pump bot events in the background just like the real binary.
@@ -835,13 +823,8 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
         )
         .await,
     );
-    let mut cfg = BotConfig::new_music(
-        format!("127.0.0.1:{}", server.port),
-        "PanelBot",
-        bot_dir.clone(),
-    );
-    cfg.password = Some(PASSWORD.into());
-    cfg.fingerprint = Some(format_cert_fingerprint(&server.fingerprint));
+    let mut cfg = BotConfig::new_music("", "PanelBot", bot_dir.clone());
+    cfg.invite_uri = Some(server.bot_invite().await);
     let bot = Arc::new(Bot::connect(cfg).await.expect("bot connect"));
     bot.join_channel(Some(1)).await.expect("bot join");
     let bot_id = bot.session_id();

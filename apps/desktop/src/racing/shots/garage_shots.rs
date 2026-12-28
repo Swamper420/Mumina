@@ -89,7 +89,7 @@ fn garage_and_car_art() {
     let models = [Model::Korolla, Model::Nauris, Model::Vipera, Model::Brawler];
     let zoom = 5;
     let (w, h) = (56 * zoom + 20, 30 * zoom + 20);
-    let mut sheet = art::Canvas::new((w * 5) as usize, (h * 8) as usize);
+    let mut sheet = render::Canvas::new((w * 5) as usize, (h * 8) as usize);
     sheet.rect(0, 0, w * 5, h * 8, 0x535960);
     let wear = |n| match n {
         0 => Wear::default(),
@@ -117,8 +117,8 @@ fn garage_and_car_art() {
             )
         };
         for col in 0..5 {
-            let body = art::body(paint, wear(col));
-            for (i, px) in body.px.as_slice().iter().enumerate() {
+            let body = render::art::body(paint, wear(col));
+            for (i, px) in body.px.iter().enumerate() {
                 if px.a > 0 {
                     let (x, y) = (i as i32 % 56, i as i32 / 56);
                     let at = (i32::from(col) * w + 10, row as i32 * h + 10);
@@ -127,11 +127,6 @@ fn garage_and_car_art() {
             }
         }
     }
-    let bytes: Vec<u8> = sheet
-        .px
-        .as_slice()
-        .iter()
-        .flat_map(|p| [p.r, p.g, p.b, 255])
-        .collect();
+    let bytes: Vec<u8> = sheet.px.iter().flat_map(|p| [p.r, p.g, p.b, 255]).collect();
     save("cars", &bytes, (w * 5) as u32, (h * 8) as u32);
 }

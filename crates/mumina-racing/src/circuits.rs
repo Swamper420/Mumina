@@ -1,7 +1,7 @@
 //! The built-in circuits. The fantasy ones are hand-drawn splines below. The real ones
 //! live in `circuits/`, one file each, built from survey data with the landscaping kit.
 use crate::track::*;
-use mumina_protocol::racing::*;
+use crate::wire::*;
 
 mod bathurst;
 mod interlagos;

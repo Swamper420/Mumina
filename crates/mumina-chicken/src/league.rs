@@ -2,7 +2,7 @@
 //! by index), at most 32 entries.
 
 use crate::ai::Skill;
-use mumina_protocol::coop::{Chicken, HatId, MAX_MOVES, MoveId};
+use crate::wire::{Chicken, HatId, MAX_MOVES, MoveId};
 
 /// A league trainer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +210,7 @@ mod tests {
     use crate::moves::{Category, MOVES};
     use crate::types::Element::{self, *};
     use crate::types::element_of;
-    use mumina_protocol::coop::{Career, MAX_CHICKEN_NAME_CHARS};
+    use crate::wire::{Career, MAX_CHICKEN_NAME_CHARS};
     use std::collections::HashSet;
 
     type Row = (

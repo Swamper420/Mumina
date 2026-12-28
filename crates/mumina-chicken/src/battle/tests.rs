@@ -48,7 +48,7 @@ fn from_chicken() {
         ..Chicken::default()
     };
     assert_eq!(Combatant::from_chicken(&c), None, "egg");
-    c.online_secs = mumina_protocol::coop::HATCH_SECS;
+    c.online_secs = crate::wire::HATCH_SECS;
     let f = Combatant::from_chicken(&c).unwrap();
     assert_eq!((f.level, f.element, f.moves), (1, Fire, vec![0, 1, 2, 3]));
     c.moves = vec![200];

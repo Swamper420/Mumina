@@ -9,15 +9,13 @@ pub mod chat;
 pub use mumina_crypto::new_message_id;
 pub mod clipboard;
 pub mod controller;
+mod device_label;
 pub mod diagnostics;
-pub mod draw_game;
 pub mod files;
 pub mod hotkeys;
 pub mod media_player;
 pub mod media_transfer;
 pub mod models;
-pub use controller::racing;
-pub use mumina_chicken as chicken;
 pub mod session;
 pub mod settings;
 pub mod sound_pack;
@@ -52,16 +50,15 @@ pub use clipboard::{
     ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,
     read_clipboard_attachment,
 };
-pub use controller::coop::{CLUCK_MAX, ChickenSfx, CluckRecording, Coop, CoopView};
 pub use controller::{
-    BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectRequest, ConnectResult,
-    ControllerEvent, EncoderProbe, ModelAutoInstallState, ModelInstallSource, ParsedInviteUri,
-    PeerView, SOUND_MAX, SavedSounds, ShareAudioOptions, ShareAudioRequest, SharedFileView,
-    SharedFilesView, SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry,
-    panel_request_timeout, parse_invite_uri,
+    BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectCredential,
+    ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe, InviteSecret, InviteUri,
+    MicTake, ModelAutoInstallState, ModelInstallSource, PeerView, SOUND_MAX, SavedSounds,
+    SessionSignal, ShareAudioOptions, ShareAudioRequest, SharedFileView, SharedFilesView,
+    SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry, install_cue_synth,
+    join_address, panel_request_timeout, parse_invite_uri, split_address,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
-pub use draw_game::{DrawClock, DrawGameEnvelope, DrawGameView, LocalDrawGame};
 pub use files::{SharedFiles, SharedFilesStatus};
 pub use hotkeys::{HotkeyBackend, HotkeyBackendStatus, create_hotkey_backend, normalize_keybind};
 pub use media_player::{
@@ -74,7 +71,8 @@ pub use media_transfer::{
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_audio::ShareAudioMode;
 pub use mumina_protocol::{
-    AttachmentMetaDto, DrawGameEvent, DrawGameRequest, DrawGameSummary, ScreenShareInfo,
+    AccountEvent, AccountId, AccountInfo, AccountRequest, AttachmentMetaDto, AuthCredential,
+    AuthErrorCode, DeviceInfo, InviteInfo, InviteKind, Role, ScreenShareInfo, ServerCapabilities,
     SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
 #[cfg(target_os = "android")]
@@ -85,8 +83,8 @@ pub use mumina_video::{
     set_ffmpeg_search_dirs,
 };
 pub use session::{
-    ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame, SessionEvent,
-    VideoTrackSender,
+    AccountSnapshot, ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame,
+    SessionEvent, VideoTrackSender,
 };
 pub use settings::{
     ClientSettings, DEFAULT_WATCH_PARTY_VOLUME_PCT, DenoiserBackend, LinuxHotkeyMode,
@@ -128,8 +126,12 @@ pub enum ClientError {
     Net(#[from] mumina_net::NetError),
     #[error("protocol error: {0}")]
     Protocol(#[from] mumina_protocol::ProtocolError),
-    #[error("authentication rejected by server: {0}")]
-    AuthRejected(String),
+    /// The server refused to sign us in; `reason` is user-facing.
+    #[error("sign-in refused: {reason}")]
+    Auth {
+        code: mumina_protocol::AuthErrorCode,
+        reason: String,
+    },
     /// The server speaks another wire protocol version (it, or this client, needs an update).
     #[error("{}", protocol_mismatch_text(.server, .client))]
     ProtocolMismatch { server: u8, client: u8 },

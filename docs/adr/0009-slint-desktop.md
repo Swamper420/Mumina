@@ -45,7 +45,7 @@ and a TypeScript consumer. Pictures crossed a custom `mumvid://` URI scheme. Rec
    available); JPEG-tile streams are composited in Rust (`pixels::JpegCompositor`). Attachments use
    the existing native `MediaPlayerHub`. The `mumvid://` scheme, WebCodecs path and WebView
    `<video>` fallback are gone.
-6. **Draw & Guess rasterizer ported to Rust** (`src/draw_surface.rs`). It is the same algorithm as the
+6. **Draw & Guess rasterizer ported to Rust** (now `mumina-draw::surface`). It is the same algorithm as the
    TypeScript one (union-of-coverage capsules, anti-aliased flood fill, checkpointed undo), kept
    IEEE-exact so every client renders identical pixels. The game runs in a second Slint window,
    `DrawWindow`.
@@ -81,7 +81,7 @@ and a TypeScript consumer. Pictures crossed a custom `mumvid://` URI scheme. Rec
   with `x11rb`. `wl-paste`/`xclip` are only a silent last resort.
 - Attachment playback and H.264 viewing require FFmpeg, which every release bundle ships. Without
   it, JPEG-tile shares still work and video attachments can be downloaded.
-- `ui/draw.slint` (one window component) and `src/draw_surface.rs` (one rasterizer) stay somewhat
+- `ui/draw.slint` (one window component) and `mumina-draw::surface` (one rasterizer) stay somewhat
   above the ~600-line guideline because they are single cohesive units.
 - AGENTS.md §4.6's CSS rules (`tokens.css`, the root `transition: none` rule) are replaced by
   `ui/theme.slint` tokens and "no `animate` in `.slint` files".

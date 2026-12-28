@@ -1,0 +1,26 @@
+[package]
+name = "mumina-e2e-tests"
+description = "Loopback tests: the headless client (mumina-client-core, mumina-games-client) against a real mumina-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Test targets only (tests/*/main.rs): a separate package keeps `mumina-server` (bundled
+# SQLite) out of the client crate's own unit test builds.
+[dev-dependencies]
+mumina-audio.workspace = true
+mumina-client-core.workspace = true
+mumina-crypto.workspace = true
+mumina-draw.workspace = true
+mumina-games-client.workspace = true
+mumina-net.workspace = true
+mumina-protocol.workspace = true
+mumina-racing.workspace = true
+mumina-server = { path = "../mumina-server" }
+mumina-video.workspace = true
+tokio.workspace = true

@@ -3,7 +3,7 @@
 //! the pines. Indianapolis, Arnage and the Porsche Curves lead back to the Ford chicanes.
 //! Surroundings traced from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0.
 use super::{kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// Everything below is listed as x, y pairs. The Roules Crotte stream crosses the lap at
 /// the Porsche Curves and again at the first Mulsanne chicane.

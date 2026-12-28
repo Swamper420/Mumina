@@ -334,8 +334,10 @@ fn bot_and_watch_party_control_messages_round_trip() {
     };
     let peer = PeerInfo {
         session_id: 4,
-        pubkey: [1u8; 32],
-        nickname: "PartyBot".to_string(),
+        account_id: [1u8; 32],
+        username: "partybot".to_string(),
+        display_name: "PartyBot".to_string(),
+        device_label: "Server".to_string(),
         channel_id: Some(2),
         self_muted: false,
         self_deafened: false,
@@ -346,20 +348,45 @@ fn bot_and_watch_party_control_messages_round_trip() {
     };
     let msgs = [
         ControlMessage::ClientAuth {
-            pubkey: [1u8; 32],
-            nickname: "PartyBot".to_string(),
-            password: None,
+            device_pubkey: [1u8; 32],
             signature: vec![9; 64],
-            is_bot: true,
+            credential: AuthCredential::RedeemInvite {
+                token: "ab".repeat(32),
+                username: "partybot".to_string(),
+                display_name: "PartyBot".to_string(),
+                device_label: "Server".to_string(),
+            },
         },
+        ControlMessage::AuthErr {
+            reason: "that username is taken".to_string(),
+            code: AuthErrorCode::UsernameTaken,
+        },
+        ControlMessage::Account(AccountRequest::CreateInvite {
+            kind: InviteKind::RecoverAccount {
+                account_id: [7; 32],
+            },
+            max_uses: 1,
+            expires_in_secs: Some(3600),
+        }),
+        ControlMessage::AccountEvent(AccountEvent::Devices(vec![DeviceInfo {
+            pubkey: [1; 32],
+            label: "Server".to_string(),
+            created_at_ms: 1,
+            last_seen_ms: 2,
+            online: true,
+            current: true,
+        }])),
         ControlMessage::AuthOk {
             session_id: 4,
-            is_admin: false,
+            account_id: [1; 32],
+            username: "partybot".to_string(),
+            display_name: "PartyBot".to_string(),
+            role: Role::Bot,
             channels: Vec::new(),
             peers: vec![peer.clone()],
             active_screen_shares: Vec::new(),
             active_watch_parties: vec![party.clone()],
-            active_draw_games: Vec::new(),
+            capabilities: ServerCapabilities::default(),
         },
         ControlMessage::PeerJoined(peer),
         ControlMessage::StartWatchParty {
@@ -387,99 +414,6 @@ fn bot_and_watch_party_control_messages_round_trip() {
         let encoded = encode_cbor_frame(&msg).expect("encode bot/party msg");
         let decoded: ControlMessage =
             decode_cbor_payload(&encoded[4..]).expect("decode bot/party msg");
-        assert_eq!(decoded, msg);
-    }
-}
-
-#[test]
-fn draw_game_control_messages_round_trip() {
-    let summary = DrawGameSummary {
-        game_id: 77,
-        channel_id: 2,
-        host_nickname: "Ann".to_string(),
-        player_count: 3,
-        in_progress: true,
-        round: 1,
-        rounds: 3,
-    };
-    let state = DrawGameState {
-        game_id: 77,
-        channel_id: 2,
-        host_session_id: 1,
-        settings: DrawGameSettings::default(),
-        players: vec![DrawPlayerInfo {
-            session_id: 1,
-            nickname: "Ann".to_string(),
-            score: 120,
-            guessed: true,
-            words_submitted: 2,
-        }],
-        phase: DrawGamePhase::Drawing {
-            drawer: 1,
-            remaining_ms: 40_000,
-            total_ms: 80_000,
-            hint: "_a_".to_string(),
-            word: None,
-        },
-        round: 1,
-        turn_id: 4,
-        my_words: vec![DrawCustomWord {
-            text: "rocket".to_string(),
-            used: false,
-        }],
-        custom_words_left: 5,
-        saveable_words: vec!["rocket".to_string()],
-    };
-    let msgs = [
-        ControlMessage::DrawGame(DrawGameRequest::Create { channel_id: 2 }),
-        ControlMessage::DrawGame(DrawGameRequest::Draw {
-            ops: vec![
-                DrawOp::Paste {
-                    transform: Default::default(),
-                    x: 1,
-                    y: 2,
-                    width: 30,
-                    height: 40,
-                    to_x: 500,
-                    to_y: 600,
-                    transparent: true,
-                    lasso: vec![1, 2, 31, 2, 16, 42],
-                },
-                DrawOp::Stroke {
-                    color: 0xFF_0000,
-                    points: vec![10, 20, 16, 30, 40, 16],
-                },
-                DrawOp::Extend {
-                    points: vec![50, 60, 16],
-                },
-                DrawOp::Fill {
-                    x: 3,
-                    y: 4,
-                    color: 0,
-                },
-                DrawOp::Undo,
-            ],
-        }),
-        ControlMessage::DrawGame(DrawGameRequest::SubmitWords {
-            words: vec!["rocket".to_string()],
-        }),
-        ControlMessage::DrawGameEvent(DrawGameEvent::Listed(summary)),
-        ControlMessage::DrawGameEvent(DrawGameEvent::State(state)),
-        ControlMessage::DrawGameEvent(DrawGameEvent::Closed {
-            channel_id: 2,
-            game_id: 77,
-        }),
-        ControlMessage::DrawGameEvent(DrawGameEvent::Chat(DrawChatEntry {
-            kind: DrawChatKind::Correct,
-            session_id: Some(3),
-            nickname: "Bo".to_string(),
-            text: "Bo guessed the word!".to_string(),
-        })),
-    ];
-    for msg in msgs {
-        let encoded = encode_cbor_frame(&msg).expect("encode draw game msg");
-        let decoded: ControlMessage =
-            decode_cbor_payload(&encoded[4..]).expect("decode draw game msg");
         assert_eq!(decoded, msg);
     }
 }

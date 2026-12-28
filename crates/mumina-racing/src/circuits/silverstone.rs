@@ -2,7 +2,7 @@
 //! with the old runways still crossing the infield. Off the Hamilton Straight past the Wing,
 //! round the Loop and Luffield, then flat out through Copse, Maggotts and Becketts to Stowe.
 use super::{centerline, kit::Kit, survey};
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 pub fn silverstone() -> Track {
     let mut k = Kit::new("Silverstone", 2, &survey::silverstone::DATA, Grass);

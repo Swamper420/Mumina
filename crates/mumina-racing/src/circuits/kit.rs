@@ -9,7 +9,7 @@ use super::p;
 use super::survey::Survey;
 use crate::geometry::bridge_axes;
 use crate::track::{distance, hill, hill_weights, radius, surface};
-use mumina_protocol::racing::*;
+use crate::wire::*;
 use std::f32::consts::TAU;
 use std::ops::Range;
 

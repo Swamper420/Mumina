@@ -7,7 +7,7 @@ use super::{
     survey,
 };
 use crate::track::surface;
-use mumina_protocol::racing::{Prop::*, Surface::*, *};
+use crate::wire::{Prop::*, Surface::*, *};
 
 /// Highveld grass in a dry winter: straw, with green in the hollows and red soil on the tops.
 fn veld(x: f32, y: f32) -> Surface {

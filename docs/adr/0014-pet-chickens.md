@@ -66,3 +66,11 @@ roaming the main window were noisy and left droppings. This replaces the progres
   change saved chickens.
 - Feather colour sets the battle type, so restyling is refused during a battle.
 - Battle state is in memory only. A server restart ends running battles without a result.
+
+## Update (v9): opt-in, desktop only
+
+A chicken now starts when its owner first opens Chickens, no longer on connect. The roaming ledge and
+the Android page are gone. See [ADR 0018](0018-optional-arcade.md).
+
+A chicken belongs to an account. Time counts once however many devices are connected, a battle shows
+on every device with Chickens open, and a side forfeits only when its last one closes.

@@ -4,14 +4,16 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use mumina_protocol::{
+use mumina_draw::wire::{
     DRAW_LOW_TIME_MS, DrawGamePhase, DrawGameSettings, DrawGameState, DrawTurnEndReason,
+};
+use mumina_games_ui::{
+    DrawChoiceRow, DrawHintWord, DrawPlayerRow, DrawScoreRow, DrawState, DrawWordRow,
 };
 use slint::{ModelRc, SharedString, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::DrawUi;
-use crate::{DrawChoiceRow, DrawHintWord, DrawPlayerRow, DrawScoreRow, DrawState, DrawWordRow};
 
 /// Lobby setting choices (the server sanitizes whatever is sent).
 const ROUNDS: [u16; 8] = [1, 2, 3, 4, 5, 6, 8, 10];
@@ -151,6 +153,7 @@ impl DrawUi {
         let mut l = self.local.borrow_mut();
         let Some(s) = l.state.as_ref() else {
             ds.set_phase(-1);
+            ds.set_subtitle(SharedString::new());
             ds.set_round_text(SharedString::new());
             ds.set_timer(SharedString::new());
             ds.set_word_label(SharedString::new());
@@ -164,6 +167,7 @@ impl DrawUi {
             ds.set_is_drawer(false);
             return;
         };
+        ds.set_subtitle(s.room_name.clone().into());
         let own = l.own;
         let name = |sid: u16| {
             s.players
@@ -314,7 +318,7 @@ impl DrawUi {
                 })
                 .collect(),
         ));
-        ds.set_invite_sent(l.invite_sent_for == Some(s.game_id));
+        ds.set_invite_sent(l.invite_sent());
         ds.set_screenshot_saved(
             l.screenshot_saved_turn == s.turn_id && !l.screenshot_path.is_empty(),
         );
@@ -339,7 +343,7 @@ impl DrawUi {
         let ds = self.state();
         let mut l = self.local.borrow_mut();
         let drawing_turn = l.state.as_ref().and_then(|s| {
-            matches!(s.phase, DrawGamePhase::Drawing { .. }).then_some((s.game_id, s.turn_id))
+            matches!(s.phase, DrawGamePhase::Drawing { .. }).then_some((s.room_id, s.turn_id))
         });
         let drawing = drawing_turn.is_some();
         match l.clock {
@@ -349,7 +353,7 @@ impl DrawUi {
                 ds.set_timer_low(drawing && left <= DRAW_LOW_TIME_MS);
                 if let (Some(ctrl), Some(turn)) = (ctrl, drawing_turn)
                     && left > 0
-                    && left <= mumina_client_core::draw_game::DRAW_CRITICAL_TIME_MS
+                    && left <= mumina_games_client::draw_game::DRAW_CRITICAL_TIME_MS
                     && l.warned_critical_turn != Some(turn)
                 {
                     l.warned_critical_turn = Some(turn);
