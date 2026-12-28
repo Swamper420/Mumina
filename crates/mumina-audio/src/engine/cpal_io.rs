@@ -36,11 +36,13 @@ pub(crate) fn select_output_device(requested_id: Option<&str>) -> Result<cpal::D
 
 /// Compute a safe ALSA `BufferSize::Fixed` frame count for `cpal` on Linux.
 ///
-/// `cpal`'s ALSA backend divides `BufferSize::Fixed(v)` by 4 for `period_size` and uses `v` for
-/// total `buffer_size`. Passing 10 ms (480 frames) directly therefore requests a 120-frame (2.5 ms)
-/// period, which collapses PipeWire's audio quantum and causes periodic XRUN buzzing even on silent
-/// streams. We treat `buffer_ms` as the target period, enforce a 512-frame PipeWire-friendly power-of-two
-/// floor (~10.7 ms at 48 kHz), and pass `period * 4` so ALSA gets `period_size == period`.
+/// In `cpal` 0.18, `BufferSize::Fixed(v)` is the ALSA period (one callback) and the hardware
+/// buffer holds two of them, and `buffer_size_range` is the range of the period. `cpal` 0.15 used
+/// `v` as the whole buffer and `v / 4` as the period: check this again when updating `cpal`.
+///
+/// We treat `buffer_ms` as the target period and enforce a 512-frame power-of-two floor (~10.7 ms
+/// at 48 kHz), because tiny periods collapse PipeWire's audio quantum and cause periodic XRUN
+/// buzzing even on silent streams.
 #[cfg(any(target_os = "linux", test))]
 fn compute_alsa_buffer_size(
     sample_rate_hz: u32,
@@ -49,14 +51,50 @@ fn compute_alsa_buffer_size(
 ) -> BufferSize {
     let raw_period = (sample_rate_hz.saturating_mul(u32::from(buffer_ms.clamp(5, 60)))) / 1000;
     let period = raw_period.max(512).next_power_of_two().min(4096);
-    let total_buffer = period.saturating_mul(4);
     if let cpal::SupportedBufferSize::Range { min, max } = buffer_size_range
-        && total_buffer >= min
-        && total_buffer <= max
+        && (min..=max).contains(&period)
     {
-        return BufferSize::Fixed(total_buffer);
+        return BufferSize::Fixed(period);
     }
     BufferSize::Default
+}
+
+/// Fill levels of the ring between a mixer thread and the device callback, in interleaved stereo
+/// floats (2 per audio frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlaybackWatermarks {
+    /// Below this the next callback could run dry, so mix at once instead of on schedule.
+    pub low: usize,
+    /// At or above this nothing more is mixed.
+    pub target: usize,
+}
+
+impl PlaybackWatermarks {
+    /// Levels for `stream`, from the callback size the device really granted.
+    pub fn for_stream(
+        stream: &Stream,
+        device_rate: u32,
+        mix_frames: usize,
+        wanted_frames: usize,
+    ) -> Self {
+        // A nonsensical size must not outgrow the ring buffers (half a second or more).
+        let callback_frames = stream
+            .buffer_size()
+            .map_or(0, |frames| frames.min(device_rate / 8) as usize);
+        Self::new(mix_frames, wanted_frames, callback_frames)
+    }
+
+    /// A callback takes `callback_frames` in one go, so that much must always be queued. The
+    /// target holds twice that, otherwise every callback would end below `low` and drain the
+    /// jitter buffer in bursts. With less than one callback queued, every callback plays a gap
+    /// and the device consumes voice slower than it arrives.
+    fn new(mix_frames: usize, wanted_frames: usize, callback_frames: usize) -> Self {
+        let low = mix_frames.max(callback_frames).max(512);
+        Self {
+            low: low * 2,
+            target: wanted_frames.max(low * 2) * 2,
+        }
+    }
 }
 
 /// Compute a safe non-ALSA (WASAPI/CoreAudio) `BufferSize` with a 20 ms minimum floor so
@@ -352,27 +390,47 @@ mod tests {
             max: 16_384,
         };
 
-        // Default 10 ms -> 512-frame period (10.67 ms), 2048-frame total ALSA buffer (v / 4 = 512).
+        // Default 10 ms -> 512-frame period (10.67 ms).
         assert_eq!(
             compute_alsa_buffer_size(48_000, range, 10),
-            BufferSize::Fixed(2048)
+            BufferSize::Fixed(512)
         );
         // 5 ms still stays floored at 512-frame period so PipeWire never drops to 120 frames.
         assert_eq!(
             compute_alsa_buffer_size(48_000, range, 5),
-            BufferSize::Fixed(2048)
+            BufferSize::Fixed(512)
         );
-        // 20 ms -> 1024-frame period (21.33 ms), 4096-frame total ALSA buffer.
+        // 20 ms -> 1024-frame period (21.33 ms).
         assert_eq!(
             compute_alsa_buffer_size(48_000, range, 20),
-            BufferSize::Fixed(4096)
+            BufferSize::Fixed(1024)
         );
         // Out-of-range hardware cap falls back cleanly to Default.
-        let tiny_range = cpal::SupportedBufferSize::Range { min: 64, max: 1024 };
+        let tiny_range = cpal::SupportedBufferSize::Range { min: 64, max: 256 };
         assert_eq!(
             compute_alsa_buffer_size(48_000, tiny_range, 10),
             BufferSize::Default
         );
+    }
+
+    #[test]
+    fn playback_ring_always_covers_a_device_callback() {
+        // 20 ms voice frames on 512-frame callbacks: 20 ms low, 40 ms target.
+        assert_eq!(
+            PlaybackWatermarks::new(960, 1440, 512),
+            PlaybackWatermarks {
+                low: 960 * 2,
+                target: 1920 * 2
+            }
+        );
+        // Whatever period the device insists on, one whole callback stays queued.
+        for callback in [0, 256, 512, 2048, 6000] {
+            for (mix, wanted) in [(480, 1440), (960, 1440), (2880, 8640)] {
+                let marks = PlaybackWatermarks::new(mix, wanted, callback);
+                assert!(marks.low >= callback * 2);
+                assert!(marks.target >= marks.low * 2);
+            }
+        }
     }
 
     #[test]

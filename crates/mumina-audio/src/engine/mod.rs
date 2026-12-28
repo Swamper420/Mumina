@@ -12,8 +12,8 @@ mod workers;
 
 pub use config::{AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};
 pub(crate) use cpal_io::{
-    build_capture_stream, build_playback_stream, pick_input_config, pick_output_config,
-    select_input_device, select_output_device,
+    PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
+    pick_output_config, select_input_device, select_output_device,
 };
 pub use workers::play_cue_oneshot;
 

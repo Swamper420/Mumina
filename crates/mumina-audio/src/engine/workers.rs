@@ -25,8 +25,8 @@ use crate::{
 
 use super::config::{AudioEngineConfig, DenoiserEngineConfig, PlaybackCommand, SharedAudioState};
 use super::cpal_io::{
-    build_capture_stream, build_playback_stream, pick_input_config, pick_output_config,
-    select_input_device, select_output_device,
+    PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
+    pick_output_config, select_input_device, select_output_device,
 };
 
 /// First-order 48 kHz IIR high-pass filter (DC + rumble removal).
@@ -435,7 +435,7 @@ pub(super) fn run_playback_thread(
         Ok((stream, device_rate, prod, mixer))
     })();
 
-    let (_stream, device_rate, mut prod, mut mixer) = match setup {
+    let (stream, device_rate, mut prod, mut mixer) = match setup {
         Ok(parts) => {
             let _ = ready_tx.send(Ok(()));
             parts
@@ -448,17 +448,16 @@ pub(super) fn run_playback_thread(
 
     let frame_samples = config.opus_config.frame_duration.samples();
     let frame_duration = Duration::from_millis(u64::from(config.opus_config.frame_duration.ms()));
-    // All ring-buffer watermarks are in interleaved stereo floats (2 floats per audio frame).
-    let frame_device_floats =
-        ((device_rate as usize * (config.opus_config.frame_duration.ms() as usize)) / 1000) * 2;
-    let min_device_buffer = frame_device_floats * 2;
-    let configured_buffer =
-        ((device_rate as usize * usize::from(config.audio_buffer_ms.clamp(5, 60))) / 1000) * 3 * 2;
-    let target_device_buffer = configured_buffer.max(min_device_buffer);
-    let low_water_buffer = frame_device_floats.max(512 * 2);
+    let device_frames = |ms: usize| (device_rate as usize * ms) / 1000;
+    let watermarks = PlaybackWatermarks::for_stream(
+        &stream,
+        device_rate,
+        device_frames(config.opus_config.frame_duration.ms() as usize),
+        device_frames(usize::from(config.audio_buffer_ms.clamp(5, 60))) * 3,
+    );
     // Pre-fill the device ring buffer with stereo silence so the first hardware callback does not
     // underrun and force `mix_frame_stereo()` to burst-drain the jitter buffer.
-    for _ in 0..(target_device_buffer / 2) {
+    for _ in 0..(watermarks.target / 2) {
         if prod.vacant_len() < 2 {
             break;
         }
@@ -485,8 +484,8 @@ pub(super) fn run_playback_thread(
         let occupied = prod.occupied_len();
         // Mix on schedule, or early if a slightly fast hardware DAC clock drained the
         // ring buffer below one frame so the RT callback never underruns.
-        if now >= next_mix_at || occupied < low_water_buffer {
-            if occupied < target_device_buffer {
+        if now >= next_mix_at || occupied < watermarks.low {
+            if occupied < watermarks.target {
                 if mixer.mix_frame_stereo(&mut mixed_48k).is_ok() {
                     let out_gain =
                         f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
@@ -522,7 +521,7 @@ pub(super) fn run_playback_thread(
                     *guard = mixer.telemetry();
                 }
 
-                if occupied < low_water_buffer {
+                if occupied < watermarks.low {
                     next_mix_at = now + frame_duration;
                 } else {
                     next_mix_at += frame_duration;

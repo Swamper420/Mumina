@@ -17,7 +17,9 @@ use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::INTERNAL_SAMPLE_RATE_HZ;
 use crate::cues::{CueMixer, CueSound};
-use crate::engine::{build_playback_stream, pick_output_config, select_output_device};
+use crate::engine::{
+    PlaybackWatermarks, build_playback_stream, pick_output_config, select_output_device,
+};
 use crate::resampler::StereoResampler;
 
 /// Keep the output stream warm this long after the last cue finishes so consecutive clicks
@@ -108,8 +110,7 @@ struct ActiveStream {
     device_rate: u32,
     prod: ringbuf::HeapProd<f32>,
     resampler: StereoResampler,
-    target_device_floats: usize,
-    low_water_floats: usize,
+    watermarks: PlaybackWatermarks,
 }
 
 impl ActiveStream {
@@ -122,13 +123,13 @@ impl ActiveStream {
         let rb = HeapRb::<f32>::new((device_rate as usize).max(4096));
         let (mut prod, cons) = rb.split();
 
-        let frame_device_floats = ((device_rate as usize * MIX_FRAME_MS) / 1000).max(64) * 2;
-        let target_device_floats = frame_device_floats * 3;
-        let low_water_floats = frame_device_floats.max(256 * 2);
+        let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons).ok()?;
+        let mix_frames = (device_rate as usize * MIX_FRAME_MS) / 1000;
+        let watermarks =
+            PlaybackWatermarks::for_stream(&stream, device_rate, mix_frames, mix_frames * 3);
 
-        // Pre-fill 20 ms of silence so hardware start never underruns or clicks.
-        let prefill = frame_device_floats * 2;
-        for _ in 0..(prefill / 2) {
+        // Pre-fill with silence so hardware start never underruns or clicks.
+        for _ in 0..(watermarks.target / 2) {
             if prod.vacant_len() < 2 {
                 break;
             }
@@ -136,15 +137,13 @@ impl ActiveStream {
             let _ = prod.try_push(0.0);
         }
 
-        let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons).ok()?;
         Some(Self {
             _stream: stream,
             device_id: device_id.map(ToOwned::to_owned),
             device_rate,
             prod,
             resampler: StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate),
-            target_device_floats,
-            low_water_floats,
+            watermarks,
         })
     }
 }
@@ -212,8 +211,8 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
 
         let now = Instant::now();
         let occupied = stream.prod.occupied_len();
-        if now >= next_mix_at || occupied < stream.low_water_floats {
-            if occupied < stream.target_device_floats {
+        if now >= next_mix_at || occupied < stream.watermarks.low {
+            if occupied < stream.watermarks.target {
                 mixed_48k.fill(0.0);
                 if cues.is_active() {
                     let gain = (f32::from(volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
@@ -228,7 +227,7 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
                 let fit = (stream.prod.vacant_len() / 2).min(resampled_out.len() / 2) * 2;
                 let _ = stream.prod.push_slice(&resampled_out[..fit]);
 
-                if occupied < stream.low_water_floats {
+                if occupied < stream.watermarks.low {
                     next_mix_at = now + frame_duration;
                 } else {
                     next_mix_at += frame_duration;
