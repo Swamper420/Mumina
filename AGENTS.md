@@ -196,7 +196,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v9.1.0` (`PROTOCOL_VERSION = 9`). All 5 phases of [docs/V9_PLAN.md](./docs/V9_PLAN.md) are implemented.
+- **Current release:** `v9.2.0` (`PROTOCOL_VERSION = 9`). All 5 phases of [docs/V9_PLAN.md](./docs/V9_PLAN.md) are implemented.
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.
