@@ -117,7 +117,7 @@ fn run_recorder(
         let device = select_input_device(device_id.as_deref())?;
         let (stream_cfg, sample_format) =
             pick_input_config(&device, INTERNAL_SAMPLE_RATE_HZ, CAPTURE_BUFFER_MS)?;
-        let device_rate = stream_cfg.sample_rate.0.max(8_000);
+        let device_rate = stream_cfg.sample_rate.max(8_000);
         // One second of headroom; the callback drops samples if this thread falls behind.
         let (prod, cons) = HeapRb::<f32>::new(device_rate as usize).split();
         let stream = build_capture_stream(&device, &stream_cfg, sample_format, prod)?;

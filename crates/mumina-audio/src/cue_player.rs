@@ -117,7 +117,7 @@ impl ActiveStream {
         let device = select_output_device(device_id).ok()?;
         let (stream_cfg, sample_format) =
             pick_output_config(&device, INTERNAL_SAMPLE_RATE_HZ, 15).ok()?;
-        let device_rate = stream_cfg.sample_rate.0.max(8_000);
+        let device_rate = stream_cfg.sample_rate.max(8_000);
         // 0.5 second stereo float ring buffer.
         let rb = HeapRb::<f32>::new((device_rate as usize).max(4096));
         let (mut prod, cons) = rb.split();

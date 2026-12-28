@@ -13,7 +13,7 @@ pub(crate) fn select_input_device(requested_id: Option<&str>) -> Result<cpal::De
     let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
     if let Some(id) = requested_id
         && let Ok(mut devs) = host.input_devices()
-        && let Some(found) = devs.find(|d| d.name().ok().as_deref() == Some(id))
+        && let Some(found) = devs.find(|d| d.description().is_ok_and(|desc| desc.name() == id))
     {
         return Ok(found);
     }
@@ -26,7 +26,7 @@ pub(crate) fn select_output_device(requested_id: Option<&str>) -> Result<cpal::D
     let requested_id = requested_id.filter(|_| !cfg!(target_os = "android"));
     if let Some(id) = requested_id
         && let Ok(mut devs) = host.output_devices()
-        && let Some(found) = devs.find(|d| d.name().ok().as_deref() == Some(id))
+        && let Some(found) = devs.find(|d| d.description().is_ok_and(|desc| desc.name() == id))
     {
         return Ok(found);
     }
@@ -86,12 +86,12 @@ fn apply_buffer_hint(
 ) -> StreamConfig {
     #[cfg(target_os = "linux")]
     {
-        cfg.buffer_size = compute_alsa_buffer_size(cfg.sample_rate.0, buffer_size_range, buffer_ms);
+        cfg.buffer_size = compute_alsa_buffer_size(cfg.sample_rate, buffer_size_range, buffer_ms);
     }
     #[cfg(not(target_os = "linux"))]
     {
         cfg.buffer_size =
-            compute_non_alsa_buffer_size(cfg.sample_rate.0, buffer_size_range, buffer_ms);
+            compute_non_alsa_buffer_size(cfg.sample_rate, buffer_size_range, buffer_ms);
     }
     cfg
 }
@@ -113,11 +113,11 @@ fn pick_f32_config(
         for target_rate in target_rates {
             for r in &collected {
                 if r.sample_format() == SampleFormat::F32
-                    && r.min_sample_rate().0 <= target_rate
-                    && r.max_sample_rate().0 >= target_rate
+                    && r.min_sample_rate() <= target_rate
+                    && r.max_sample_rate() >= target_rate
                     && (!match_channels || r.channels() == preferred_channels)
                 {
-                    let chosen = (*r).with_sample_rate(cpal::SampleRate(target_rate));
+                    let chosen = (*r).with_sample_rate(target_rate);
                     let buf_range = *chosen.buffer_size();
                     let cfg = apply_buffer_hint(chosen.into(), buf_range, buffer_ms);
                     return Some((cfg, SampleFormat::F32));
@@ -179,7 +179,7 @@ pub(crate) fn build_capture_stream(
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_input_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &[f32], _| {
                 let inv = 1.0 / channels as f32;
                 for frame in data.chunks_exact(channels) {
@@ -194,7 +194,7 @@ pub(crate) fn build_capture_stream(
             None,
         ),
         SampleFormat::I16 => device.build_input_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &[i16], _| {
                 let inv = 1.0 / (channels as f32 * 32_768.0);
                 for frame in data.chunks_exact(channels) {
@@ -209,7 +209,7 @@ pub(crate) fn build_capture_stream(
             None,
         ),
         SampleFormat::U16 => device.build_input_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &[u16], _| {
                 let inv = 1.0 / (channels as f32 * 32_768.0);
                 for frame in data.chunks_exact(channels) {
@@ -263,7 +263,7 @@ pub(crate) fn build_playback_stream(
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_output_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &mut [f32], _| {
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {
@@ -278,7 +278,7 @@ pub(crate) fn build_playback_stream(
             None,
         ),
         SampleFormat::I16 => device.build_output_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &mut [i16], _| {
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {
@@ -293,7 +293,7 @@ pub(crate) fn build_playback_stream(
             None,
         ),
         SampleFormat::U16 => device.build_output_stream(
-            stream_cfg,
+            *stream_cfg,
             move |data: &mut [u16], _| {
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {

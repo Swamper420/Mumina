@@ -90,9 +90,11 @@ impl MediaAudioOutput {
     /// Open `device_id` (or the default output device when `None` / not found).
     pub fn open(device_id: Option<&str>, buffer_ms: u16) -> Result<Self, AudioError> {
         let device = select_output_device(device_id)?;
-        let device_name = device.name().unwrap_or_else(|_| "output".to_string());
+        let device_name = device
+            .description()
+            .map_or_else(|_| "output".to_string(), |d| d.name().to_string());
         let (cfg, format) = pick_output_config(&device, crate::INTERNAL_SAMPLE_RATE_HZ, buffer_ms)?;
-        let sample_rate = cfg.sample_rate.0.max(8_000);
+        let sample_rate = cfg.sample_rate.max(8_000);
         let rb = HeapRb::<f32>::new(sample_rate as usize * 2 * RING_SECONDS);
         let (prod, cons) = rb.split();
         let shared = Arc::new(MediaAudioShared::new());
@@ -142,13 +144,13 @@ fn build_stream(
     shared: Arc<MediaAudioShared>,
 ) -> Result<Stream, AudioError> {
     let err_shared = Arc::clone(&shared);
-    let err_cb = move |_err: cpal::StreamError| err_shared.failed.store(true, Ordering::Release);
+    let err_cb = move |_err: cpal::Error| err_shared.failed.store(true, Ordering::Release);
     let channels = usize::from(cfg.channels).max(1);
     let stream = match format {
         SampleFormat::F32 => {
             let mut fill = Filler::new(cons, shared, channels);
             device.build_output_stream(
-                cfg,
+                *cfg,
                 move |d: &mut [f32], _| fill.run(d, |s| s),
                 err_cb,
                 None,
@@ -157,7 +159,7 @@ fn build_stream(
         SampleFormat::I16 => {
             let mut fill = Filler::new(cons, shared, channels);
             device.build_output_stream(
-                cfg,
+                *cfg,
                 move |d: &mut [i16], _| fill.run(d, |s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16),
                 err_cb,
                 None,
@@ -166,7 +168,7 @@ fn build_stream(
         SampleFormat::U16 => {
             let mut fill = Filler::new(cons, shared, channels);
             device.build_output_stream(
-                cfg,
+                *cfg,
                 move |d: &mut [u16], _| {
                     fill.run(d, |s| (s.clamp(-1.0, 1.0) * 32_767.0 + 32_768.0) as u16);
                 },

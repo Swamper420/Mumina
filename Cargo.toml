@@ -80,7 +80,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 
 # Audio
 opus2 = { version = "0.4", default-features = false, features = ["backend-libopus"] }
-cpal = "0.15"
+cpal = "0.18"
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 ringbuf = "0.6"
 rustfft = "6"

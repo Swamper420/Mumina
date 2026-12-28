@@ -156,7 +156,7 @@ pub(super) fn run_capture_thread(
                 config.preferred_sample_rate_hz,
                 config.audio_buffer_ms,
             )?;
-            let device_rate = stream_cfg.sample_rate.0;
+            let device_rate = stream_cfg.sample_rate;
             let rb = HeapRb::<f32>::new(device_rate as usize);
             let (prod, cons) = rb.split();
             let stream = build_capture_stream(&device, &stream_cfg, sample_format, prod)?;
@@ -384,7 +384,7 @@ pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, 
     else {
         return;
     };
-    let device_rate = stream_cfg.sample_rate.0;
+    let device_rate = stream_cfg.sample_rate;
     let gain = (f32::from(output_volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
     // The longest that is waited for below.
     let frames = cue.pcm.len() / if cue.stereo { 2 } else { 1 };
@@ -423,7 +423,7 @@ pub(super) fn run_playback_thread(
             config.preferred_sample_rate_hz,
             config.audio_buffer_ms,
         )?;
-        let device_rate = stream_cfg.sample_rate.0;
+        let device_rate = stream_cfg.sample_rate;
         // Interleaved stereo ring buffer (1 second of stereo floats).
         let rb = HeapRb::<f32>::new(device_rate as usize * 2);
         let (prod, cons) = rb.split();

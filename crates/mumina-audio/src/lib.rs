@@ -359,13 +359,14 @@ pub fn list_audio_devices() -> AudioDeviceInventory {
 pub fn list_audio_devices() -> AudioDeviceInventory {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
-    let default_in = host.default_input_device().and_then(|d| d.name().ok());
-    let default_out = host.default_output_device().and_then(|d| d.name().ok());
+    let device_name = |d: cpal::Device| d.description().ok().map(|desc| desc.name().to_string());
+    let default_in = host.default_input_device().and_then(device_name);
+    let default_out = host.default_output_device().and_then(device_name);
 
     let inputs = host
         .input_devices()
         .map(|devs| {
-            devs.filter_map(|d| d.name().ok())
+            devs.filter_map(device_name)
                 .map(|name| AudioDeviceInfo {
                     is_default: default_in.as_deref() == Some(name.as_str()),
                     id: name.clone(),
@@ -378,7 +379,7 @@ pub fn list_audio_devices() -> AudioDeviceInventory {
     let outputs = host
         .output_devices()
         .map(|devs| {
-            devs.filter_map(|d| d.name().ok())
+            devs.filter_map(device_name)
                 .map(|name| AudioDeviceInfo {
                     is_default: default_out.as_deref() == Some(name.as_str()),
                     id: name.clone(),
