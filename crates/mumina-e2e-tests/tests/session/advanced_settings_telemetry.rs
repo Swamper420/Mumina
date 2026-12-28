@@ -39,7 +39,6 @@ fn settings_sanitize_clamps_all_advanced_fields() {
         opus_bitrate_kbps: 999,
         opus_expected_packet_loss_pct: 99,
         jitter_min_ms: 200,
-        jitter_target_ms: 5,
         jitter_max_ms: 50,
         quic_keepalive_secs: 1,
         max_datagram_bytes: 9999,
@@ -65,7 +64,6 @@ fn settings_sanitize_clamps_all_advanced_fields() {
     assert_eq!(s.opus_expected_packet_loss_pct, 50);
     assert_eq!(s.jitter_min_ms, 120);
     assert_eq!(s.jitter_max_ms, 120);
-    assert_eq!(s.jitter_target_ms, 120);
     assert_eq!(s.quic_keepalive_secs, 2);
     assert_eq!(s.max_datagram_bytes, 1450);
     assert_eq!(s.reconnect_max_backoff_secs, 120);

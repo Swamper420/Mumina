@@ -30,7 +30,7 @@ pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToT
 pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
 
 /// Current on-disk settings schema version.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -238,7 +238,6 @@ pub struct ClientSettings {
     pub opus_expected_packet_loss_pct: u8,
     pub opus_dtx: bool,
     pub jitter_min_ms: u16,
-    pub jitter_target_ms: u16,
     pub jitter_max_ms: u16,
 
     // --- Advanced Mode: Network & Telemetry ---
@@ -331,14 +330,13 @@ impl Default for ClientSettings {
             vad_release_ms: 80,
             ptt_release_delay_ms: 120,
             linux_hotkey_mode: LinuxHotkeyMode::Auto,
-            opus_frame_duration: OpusFrameDurationMs::Ms20,
+            opus_frame_duration: OpusFrameDurationMs::Ms10,
             opus_bitrate_kbps: MAX_OPUS_BITRATE_KBPS,
             opus_vbr: true,
             opus_inband_fec: true,
             opus_expected_packet_loss_pct: 5,
             opus_dtx: true,
             jitter_min_ms: 20,
-            jitter_target_ms: 40,
             jitter_max_ms: 160,
             quic_keepalive_secs: mumina_net::DEFAULT_KEEPALIVE_SECS,
             max_datagram_bytes: 1200,
@@ -470,9 +468,6 @@ impl ClientSettings {
         self.opus_expected_packet_loss_pct = self.opus_expected_packet_loss_pct.min(50);
         self.jitter_min_ms = self.jitter_min_ms.clamp(10, 120);
         self.jitter_max_ms = self.jitter_max_ms.clamp(self.jitter_min_ms, 500);
-        self.jitter_target_ms = self
-            .jitter_target_ms
-            .clamp(self.jitter_min_ms, self.jitter_max_ms);
 
         self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
         self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
@@ -557,6 +552,12 @@ impl ClientSettings {
         }
         let raw = fs::read_to_string(path)?;
         let mut settings: Self = toml::from_str(&raw)?;
+        // Every file holds every setting, so an old default looks like a choice. 20 ms was the
+        // default before version 5.
+        if settings.schema_version < 5 && settings.opus_frame_duration == OpusFrameDurationMs::Ms20
+        {
+            settings.opus_frame_duration = OpusFrameDurationMs::Ms10;
+        }
         settings.schema_version = SETTINGS_SCHEMA_VERSION;
         settings.sanitize();
         Ok(settings)
@@ -712,8 +713,34 @@ mod tests {
         s.sanitize();
         assert!(s.device_label.starts_with("Laptopä"));
         assert!(s.device_label.chars().count() <= MAX_DEVICE_LABEL_CHARS);
-        let old: ClientSettings = toml::from_str("nickname = \"Aino\"").unwrap();
+        // `jitter_target_ms` was a setting until the jitter buffer became adaptive.
+        let old: ClientSettings =
+            toml::from_str("nickname = \"Aino\"\njitter_target_ms = 60").unwrap();
         assert_eq!(old.device_label, default);
+    }
+
+    #[test]
+    fn the_old_default_frame_duration_moves_to_10_ms_once() {
+        let path = settings_path("frame-duration");
+        for (raw, expected) in [
+            (
+                "schema_version = 4\nopus_frame_duration = \"ms20\"",
+                OpusFrameDurationMs::Ms10,
+            ),
+            (
+                "schema_version = 4\nopus_frame_duration = \"ms40\"",
+                OpusFrameDurationMs::Ms40,
+            ),
+            (
+                "schema_version = 5\nopus_frame_duration = \"ms20\"",
+                OpusFrameDurationMs::Ms20,
+            ),
+        ] {
+            fs::write(&path, raw).unwrap();
+            let settings = ClientSettings::load_or_default(&path).unwrap();
+            assert_eq!(settings.opus_frame_duration, expected, "{raw}");
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

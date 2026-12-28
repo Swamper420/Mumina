@@ -1,5 +1,5 @@
 // Mumina PWA Service Worker: caches static shell assets, bypasses API/WS/WT/CA routes.
-const CACHE = 'mumina-pwa-v9-1';
+const CACHE = 'mumina-pwa-v9-2';
 const SHELL = [
   '/',
   '/index.html',

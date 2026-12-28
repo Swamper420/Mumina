@@ -27,6 +27,8 @@ pub mod pipeline;
 pub mod resampler;
 #[cfg(feature = "devices")]
 pub mod share_audio;
+#[cfg(feature = "opus")]
+mod splice;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -493,41 +495,46 @@ mod tests {
     fn jitter_buffer_reorders_plc_and_drains_eos() {
         let mut jb = JitterBuffer::new(JitterBufferConfig {
             min_delay_ms: 20,
-            target_delay_ms: 40,
             max_delay_ms: 160,
             frame_ms: 20,
         });
 
         // Push packet 0 and out-of-order packet 2 (leaving gap at 1).
-        jb.push(JitterPacket {
-            generation: 0,
-            seq: 0,
-            timestamp: 0,
-            flags: VoiceFlags::NONE,
-            payload: Bytes::from_static(&[1]),
-        });
-        // Still buffering (target = 2 frames), so pop yields Silence.
-        assert_eq!(jb.pop(), JitterPop::Silence);
+        jb.push(
+            JitterPacket {
+                generation: 0,
+                seq: 0,
+                timestamp: 0,
+                flags: VoiceFlags::NONE,
+                payload: Bytes::from_static(&[1]),
+            },
+            0.0,
+        );
+        // Still buffering (40 ms until the connection is measured), so pop yields Silence.
+        assert_eq!(jb.pop(0.0), JitterPop::Silence);
 
-        jb.push(JitterPacket {
-            generation: 0,
-            seq: 2,
-            timestamp: 1920,
-            flags: VoiceFlags::END_OF_STREAM,
-            payload: Bytes::from_static(&[3]),
-        });
+        jb.push(
+            JitterPacket {
+                generation: 0,
+                seq: 2,
+                timestamp: 1920,
+                flags: VoiceFlags::END_OF_STREAM,
+                payload: Bytes::from_static(&[3]),
+            },
+            20.0,
+        );
 
-        match jb.pop() {
+        match jb.pop(20.0) {
             JitterPop::Packet(p) => assert_eq!(p.seq, 0),
             other => panic!("expected packet 0, got {other:?}"),
         }
-        assert_eq!(jb.pop(), JitterPop::Plc);
-        match jb.pop() {
+        assert_eq!(jb.pop(20.0), JitterPop::Plc);
+        match jb.pop(20.0) {
             JitterPop::Packet(p) => assert_eq!(p.seq, 2),
             other => panic!("expected packet 2, got {other:?}"),
         }
         // Clean EOS drain returns to Silence.
-        assert_eq!(jb.pop(), JitterPop::Silence);
+        assert_eq!(jb.pop(20.0), JitterPop::Silence);
         assert!(!jb.is_active());
     }
 

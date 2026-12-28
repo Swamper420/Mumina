@@ -337,7 +337,7 @@ export component OpusTab inherits VerticalLayout {
         FieldRow {
             label: "Frame duration";
             SettingsComboBox {
-                model: ["10 ms (Lowest latency)", "20 ms (Default balanced)", "40 ms (Lossy links)"];
+                model: ["10 ms (Default, lowest delay)", "20 ms (Fewer packets)", "40 ms (Slow links)"];
                 current-index: SettingsState.draft.opus-frame;
                 selected(i) => {
                     SettingsState.draft.opus-frame = i;
@@ -389,11 +389,17 @@ export component OpusTab inherits VerticalLayout {
     }
     GroupBox {
         title: "Jitter Buffer";
+        Text {
+            text: "The voice delay adapts to each person's connection and stays between these limits.";
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
         NumberRow {
             label: "Minimum";
             value: SettingsState.draft.jitter-min;
-            minimum: 0;
-            maximum: 200;
+            minimum: 10;
+            maximum: 120;
             step: 5;
             unit: "ms";
             changed(v) => {
@@ -401,21 +407,10 @@ export component OpusTab inherits VerticalLayout {
             }
         }
         NumberRow {
-            label: "Target";
-            value: SettingsState.draft.jitter-target;
-            minimum: 10;
-            maximum: 300;
-            step: 5;
-            unit: "ms";
-            changed(v) => {
-                SettingsState.draft.jitter-target = v;
-            }
-        }
-        NumberRow {
             label: "Maximum";
             value: SettingsState.draft.jitter-max;
             minimum: 20;
-            maximum: 1000;
+            maximum: 500;
             step: 10;
             unit: "ms";
             changed(v) => {

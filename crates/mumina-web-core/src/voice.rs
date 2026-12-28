@@ -96,12 +96,74 @@ impl WebCaptureDsp {
     }
 }
 
+/// Mean square below which a frame counts as silence (−50 dBFS).
+const QUIET_POWER: f32 = 1e-5;
+
+/// Samples in one playback tick (20 ms).
+const TICK_SAMPLES: usize = 960;
+
+/// Duration of an Opus packet in 48 kHz samples, read from its header (RFC 6716, section 3.1).
+fn opus_packet_samples(packet: &[u8]) -> Option<usize> {
+    let toc = *packet.first()?;
+    let config = usize::from(toc >> 3);
+    let frame = match config {
+        0..12 => [480, 960, 1920, 2880][config & 3],
+        12..16 => [480, 960][config & 1],
+        _ => [120, 240, 480, 960][config & 3],
+    };
+    let frames = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => usize::from(packet.get(1)? & 0x3F),
+    };
+    // No legal packet is longer than 120 ms.
+    (480..=5760)
+        .contains(&(frame * frames))
+        .then_some(frame * frames)
+}
+
 struct PeerTrack {
     jitter: JitterBuffer,
     normalizer: VoiceNormalizer,
     gain: f32,
     muted: bool,
     active: bool,
+    /// The last decoded frame was near silence.
+    quiet: bool,
+    /// Samples handed out for decoding beyond the ticks played so far.
+    ahead: usize,
+}
+
+impl PeerTrack {
+    fn new(config: JitterBufferConfig) -> Self {
+        Self {
+            jitter: JitterBuffer::new(config),
+            normalizer: VoiceNormalizer::new(),
+            gain: 1.0,
+            muted: false,
+            active: false,
+            quiet: false,
+            ahead: 0,
+        }
+    }
+}
+
+/// The jitter buffers' clock, in milliseconds.
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> f64 {
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = performance, js_name = now)]
+        fn performance_now() -> f64;
+    }
+    performance_now()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now_ms() -> f64 {
+    static START: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_secs_f64() * 1000.0
 }
 
 #[derive(serde::Serialize)]
@@ -138,24 +200,18 @@ impl WebJitterMixer {
     }
 
     pub fn set_peer_gain(&mut self, sender_id: u16, gain: f32) {
-        let track = self.peers.entry(sender_id).or_insert_with(|| PeerTrack {
-            jitter: JitterBuffer::new(self.config),
-            normalizer: VoiceNormalizer::new(),
-            gain: 1.0,
-            muted: false,
-            active: false,
-        });
+        let track = self
+            .peers
+            .entry(sender_id)
+            .or_insert_with(|| PeerTrack::new(self.config));
         track.gain = gain.clamp(0.0, 2.0);
     }
 
     pub fn set_peer_muted(&mut self, sender_id: u16, muted: bool) {
-        let track = self.peers.entry(sender_id).or_insert_with(|| PeerTrack {
-            jitter: JitterBuffer::new(self.config),
-            normalizer: VoiceNormalizer::new(),
-            gain: 1.0,
-            muted: false,
-            active: false,
-        });
+        let track = self
+            .peers
+            .entry(sender_id)
+            .or_insert_with(|| PeerTrack::new(self.config));
         track.muted = muted;
     }
 
@@ -172,52 +228,60 @@ impl WebJitterMixer {
         flags: u8,
         opus: &[u8],
     ) {
-        let track = self.peers.entry(sender_id).or_insert_with(|| PeerTrack {
-            jitter: JitterBuffer::new(self.config),
-            normalizer: VoiceNormalizer::new(),
-            gain: 1.0,
-            muted: false,
-            active: false,
-        });
-        track.jitter.push(JitterPacket {
+        let track = self
+            .peers
+            .entry(sender_id)
+            .or_insert_with(|| PeerTrack::new(self.config));
+        if let Some(samples) = opus_packet_samples(opus) {
+            track
+                .jitter
+                .set_frame_ms(u16::try_from(samples / 48).unwrap_or(u16::MAX));
+        }
+        let packet = JitterPacket {
             generation,
             seq,
             timestamp,
             flags: VoiceFlags::from_bits(flags),
             payload: Bytes::copy_from_slice(opus),
-        });
+        };
+        track.jitter.push(packet, now_ms());
     }
 
     /// Pop one 20 ms tick from every active peer's jitter buffer as JSON array for Opus decoding.
     #[must_use]
     pub fn pop_tick_json(&mut self) -> String {
         let mut out = Vec::new();
+        let now = now_ms();
         for (&sender_id, track) in &mut self.peers {
-            match track.jitter.pop() {
-                JitterPop::Packet(pkt) => {
-                    track.active = true;
-                    if !track.muted {
-                        out.push(PoppedPacket {
-                            sender_id,
-                            kind: "packet",
-                            opus_b64: BASE64.encode(&pkt.payload),
-                        });
-                    }
-                }
-                JitterPop::Plc => {
-                    track.active = true;
-                    if !track.muted {
-                        out.push(PoppedPacket {
-                            sender_id,
-                            kind: "plc",
-                            opus_b64: String::new(),
-                        });
-                    }
-                }
-                JitterPop::Silence => {
-                    track.active = false;
+            // Packets are decoded in JavaScript, so the delay is adjusted by whole packets and
+            // only while it cannot be heard.
+            let inaudible = track.quiet || track.muted;
+            let packet_ms = f64::from(track.jitter.frame_ms());
+            if inaudible && track.jitter.shrink_due().is_some_and(|ms| ms >= packet_ms) {
+                track.jitter.adjusted();
+                let _ = track.jitter.pop(now);
+            } else if inaudible && track.jitter.grow_due() {
+                track.jitter.adjusted();
+                continue;
+            }
+            // A 10 ms sender needs two packets per tick, a 40 ms sender one every other tick.
+            while track.ahead < TICK_SAMPLES {
+                let (kind, opus_b64) = match track.jitter.pop(now) {
+                    JitterPop::Packet(pkt) => ("packet", BASE64.encode(&pkt.payload)),
+                    JitterPop::Plc => ("plc", String::new()),
+                    JitterPop::Silence => break,
+                };
+                track.ahead += usize::from(track.jitter.frame_ms()) * 48;
+                if !track.muted {
+                    out.push(PoppedPacket {
+                        sender_id,
+                        kind,
+                        opus_b64,
+                    });
                 }
             }
+            track.active = track.ahead > 0;
+            track.ahead = track.ahead.saturating_sub(TICK_SAMPLES);
         }
         serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
     }
@@ -244,6 +308,8 @@ impl WebJitterMixer {
                 continue;
             }
             let mut buf = flat_pcm[start..end].to_vec();
+            let power = buf.iter().map(|s| s * s).sum::<f32>() / frame_samples.max(1) as f32;
+            track.quiet = power <= QUIET_POWER;
             let frame_secs = frame_samples as f32 / 48_000.0;
             track
                 .normalizer
@@ -292,6 +358,42 @@ mod tests {
         assert_eq!(dsp.process_frame(&mut silent, false, false), 1);
         assert_eq!(dsp.process_frame(&mut silent, false, false), 3); // EOS
         assert_eq!(dsp.process_frame(&mut silent, false, false), 0);
+    }
+
+    #[test]
+    fn packet_duration_is_read_from_the_opus_header() {
+        // (config << 3 | frame count code), and the count byte for code 3.
+        for (packet, samples) in [
+            (&[31 << 3][..], Some(960)),
+            (&[30 << 3], Some(480)),
+            (&[(31 << 3) | 1], Some(1920)),
+            (&[1 << 3], Some(960)),
+            (&[2 << 3], Some(1920)),
+            (&[14 << 3], Some(480)),
+            (&[(31 << 3) | 3, 3], Some(2880)),
+            (&[(31 << 3) | 3], None),
+            (&[], None),
+        ] {
+            assert_eq!(opus_packet_samples(packet), samples, "{packet:?}");
+        }
+    }
+
+    #[test]
+    fn every_tick_plays_20_ms_whatever_the_packet_duration() {
+        for (toc, per_ten_ticks) in [(30_u8 << 3, 20), (31 << 3, 10), ((31 << 3) | 1, 5)] {
+            let mut mixer = WebJitterMixer::new();
+            for seq in 0..if per_ten_ticks == 5 { 4 } else { 8 } {
+                mixer.push_packet(7, 1, seq, 0, 0, &[toc, 0]);
+            }
+            let queued = if per_ten_ticks == 5 { 4 } else { 8 };
+            let ticks = queued * 10 / per_ten_ticks;
+            let mut played = 0;
+            for _ in 0..ticks {
+                played += mixer.pop_tick_json().matches("\"packet\"").count();
+                assert_eq!(mixer.speaking_senders(), vec![7]);
+            }
+            assert_eq!(played, queued as usize, "toc {toc}");
+        }
     }
 
     #[test]

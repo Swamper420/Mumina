@@ -1,5 +1,8 @@
 //! Real-time safe `cpal` device selection, buffer sizing, and stream builders.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer};
@@ -69,6 +72,14 @@ pub(crate) struct PlaybackWatermarks {
     pub target: usize,
 }
 
+/// Frames `stream` takes per callback, or 0 if unknown.
+pub(crate) fn callback_frames(stream: &Stream, device_rate: u32) -> usize {
+    // A nonsensical size must not outgrow the ring buffers (half a second or more).
+    stream
+        .buffer_size()
+        .map_or(0, |frames| frames.min(device_rate / 8) as usize)
+}
+
 impl PlaybackWatermarks {
     /// Levels for `stream`, from the callback size the device really granted.
     pub fn for_stream(
@@ -77,11 +88,11 @@ impl PlaybackWatermarks {
         mix_frames: usize,
         wanted_frames: usize,
     ) -> Self {
-        // A nonsensical size must not outgrow the ring buffers (half a second or more).
-        let callback_frames = stream
-            .buffer_size()
-            .map_or(0, |frames| frames.min(device_rate / 8) as usize);
-        Self::new(mix_frames, wanted_frames, callback_frames)
+        Self::new(
+            mix_frames,
+            wanted_frames,
+            callback_frames(stream, device_rate),
+        )
     }
 
     /// A callback takes `callback_frames` in one go, so that much must always be queued. The
@@ -290,11 +301,13 @@ fn write_stereo_frame<T: Copy>(frame: &mut [T], l: f32, r: f32, convert: &impl F
     }
 }
 
+/// Play the interleaved stereo in `cons`. `gaps` counts the callbacks that ran out of it.
 pub(crate) fn build_playback_stream(
     device: &cpal::Device,
     stream_cfg: &StreamConfig,
     sample_format: SampleFormat,
     mut cons: ringbuf::HeapCons<f32>,
+    gaps: Arc<AtomicU32>,
 ) -> Result<Stream, AudioError> {
     let channels = usize::from(stream_cfg.channels).max(1);
     let err_cb = |_| {};
@@ -303,6 +316,9 @@ pub(crate) fn build_playback_stream(
         SampleFormat::F32 => device.build_output_stream(
             *stream_cfg,
             move |data: &mut [f32], _| {
+                if cons.occupied_len() < data.len() / channels * 2 {
+                    gaps.fetch_add(1, Ordering::Relaxed);
+                }
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {
                         (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
@@ -318,6 +334,9 @@ pub(crate) fn build_playback_stream(
         SampleFormat::I16 => device.build_output_stream(
             *stream_cfg,
             move |data: &mut [i16], _| {
+                if cons.occupied_len() < data.len() / channels * 2 {
+                    gaps.fetch_add(1, Ordering::Relaxed);
+                }
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {
                         (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
@@ -333,6 +352,9 @@ pub(crate) fn build_playback_stream(
         SampleFormat::U16 => device.build_output_stream(
             *stream_cfg,
             move |data: &mut [u16], _| {
+                if cons.occupied_len() < data.len() / channels * 2 {
+                    gaps.fetch_add(1, Ordering::Relaxed);
+                }
                 for frame in data.chunks_exact_mut(channels) {
                     let (l, r) = if cons.occupied_len() >= 2 {
                         (cons.try_pop().unwrap_or(0.0), cons.try_pop().unwrap_or(0.0))
@@ -363,8 +385,6 @@ pub(crate) fn build_playback_stream(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
-
     use super::super::config::{AudioEngineConfig, SharedAudioState};
     use super::*;
 

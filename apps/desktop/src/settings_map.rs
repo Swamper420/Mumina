@@ -180,7 +180,6 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         opus_loss: f32::from(s.opus_expected_packet_loss_pct),
         opus_dtx: s.opus_dtx,
         jitter_min: f32::from(s.jitter_min_ms),
-        jitter_target: f32::from(s.jitter_target_ms),
         jitter_max: f32::from(s.jitter_max_ms),
         keepalive: f32::from(s.quic_keepalive_secs),
         max_datagram: f32::from(s.max_datagram_bytes),
@@ -283,7 +282,6 @@ pub fn from_data(
     s.opus_expected_packet_loss_pct = clamp_u8(d.opus_loss);
     s.opus_dtx = d.opus_dtx;
     s.jitter_min_ms = clamp_u16(d.jitter_min);
-    s.jitter_target_ms = clamp_u16(d.jitter_target);
     s.jitter_max_ms = clamp_u16(d.jitter_max);
     s.quic_keepalive_secs = clamp_u16(d.keepalive);
     s.max_datagram_bytes = clamp_u16(d.max_datagram);
@@ -386,7 +384,6 @@ pub fn apply_edits(
         opus_expected_packet_loss_pct,
         opus_dtx,
         jitter_min_ms,
-        jitter_target_ms,
         jitter_max_ms,
         quic_keepalive_secs,
         max_datagram_bytes,

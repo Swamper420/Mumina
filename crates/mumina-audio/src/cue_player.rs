@@ -6,8 +6,8 @@
 //! and releases the audio device automatically after a short idle grace period (zero idle CPU).
 //! Real-time invariant: the `cpal` callback only reads from a pre-allocated lock-free `ringbuf`.
 
-use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -123,7 +123,9 @@ impl ActiveStream {
         let rb = HeapRb::<f32>::new((device_rate as usize).max(4096));
         let (mut prod, cons) = rb.split();
 
-        let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons).ok()?;
+        let stream =
+            build_playback_stream(&device, &stream_cfg, sample_format, cons, Arc::default())
+                .ok()?;
         let mix_frames = (device_rate as usize * MIX_FRAME_MS) / 1000;
         let watermarks =
             PlaybackWatermarks::for_stream(&stream, device_rate, mix_frames, mix_frames * 3);

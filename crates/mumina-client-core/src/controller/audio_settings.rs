@@ -256,7 +256,6 @@ impl ClientController {
                 || prev.opus_expected_packet_loss_pct != saved.opus_expected_packet_loss_pct
                 || prev.opus_dtx != saved.opus_dtx
                 || prev.jitter_min_ms != saved.jitter_min_ms
-                || prev.jitter_target_ms != saved.jitter_target_ms
                 || prev.jitter_max_ms != saved.jitter_max_ms;
 
             if guard.voice.current_channel_id.is_some()
@@ -585,7 +584,6 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
         },
         jitter_config: JitterBufferConfig {
             min_delay_ms: settings.jitter_min_ms,
-            target_delay_ms: settings.jitter_target_ms,
             max_delay_ms: settings.jitter_max_ms,
             frame_ms,
         },

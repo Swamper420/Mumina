@@ -28,7 +28,7 @@ use crate::transport::{PeerConn, PeerRecv, PeerSend, WebPeerConn};
 /// Unidirectional server->client tag carrying the short-lived HTTP Range media bearer token.
 const WT_UNI_TAG_MEDIA_TOKEN: u8 = 0xFE;
 const DUPLEX_BUF_BYTES: usize = 64 * 1024;
-const MAX_VOICE_QUEUE_FRAMES: usize = 4;
+const MAX_VOICE_QUEUE_FRAMES: usize = 8;
 
 pub fn bind_webtransport(
     listen_addr: SocketAddr,

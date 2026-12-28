@@ -6,6 +6,7 @@
 //! separation inside the normal voice channel mix.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use mumina_protocol::{SessionId, VoiceFlags};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use crate::normalizer::{NormalizerConfig, VoiceNormalizer};
 use crate::opus_codec::{
     MAX_OPUS_PACKET_SAMPLES, MAX_OPUS_STEREO_PACKET_SAMPLES, StereoOpusDecoder, opus_packet_samples,
 };
+use crate::splice;
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
 /// Aggregated jitter-buffer and packet-loss telemetry across all active remote senders.
@@ -53,6 +55,9 @@ impl Default for SenderOverride {
 /// boosted locally; the soft limiter keeps the boosted mix from hard-clipping.
 pub const MAX_SENDER_GAIN: f32 = 10.0;
 
+/// A sender's packet duration until its first packet tells (20 ms). The decoder takes any.
+const START_PACKET_SAMPLES: usize = 960;
+
 struct SenderChannel {
     generation: u32,
     jitter: JitterBuffer,
@@ -71,10 +76,101 @@ struct SenderChannel {
     /// Pre-allocated so the mixer thread never reallocates.
     pending: Vec<f32>,
     pending_frames: usize,
+    /// Frames of audio to skip because the voice delay is longer than the connection needs. A
+    /// packet was already taken early to make up for them.
+    surplus_frames: usize,
+    /// The most recent packet was near silence, so filler added now is not heard.
+    quiet: bool,
 }
 
 impl SenderChannel {
+    /// Move one item from the jitter buffer into `pending`. Returns false if there is nothing to
+    /// play.
+    fn pull(&mut self, now_ms: f64) -> bool {
+        match self.jitter.pop(now_ms) {
+            JitterPop::Packet(pkt) => {
+                let is_dtx = pkt.flags.contains(VoiceFlags::DTX);
+                let is_eos = pkt.flags.contains(VoiceFlags::END_OF_STREAM);
+                if pkt.payload.is_empty() {
+                    self.append_silence(self.packet_samples);
+                    self.quiet = true;
+                } else {
+                    // A corrupt packet from one sender is concealed; it must never
+                    // abort the mix for everyone else.
+                    match self
+                        .decoder
+                        .decode_packet(&pkt.payload, &mut self.decode_buf)
+                    {
+                        Ok(n) if n > 0 => {
+                            self.append_decoded(n);
+                            self.quiet = splice::is_quiet(&self.decode_buf[..n * 2]);
+                        }
+                        _ => self.append_concealment(),
+                    }
+                }
+                self.speaking = !(is_dtx || (is_eos && !self.jitter.is_active()));
+                true
+            }
+            JitterPop::Plc => {
+                self.append_concealment();
+                self.speaking = true;
+                true
+            }
+            JitterPop::Silence => false,
+        }
+    }
+
+    /// Queue at least `frame_samples` of this sender's audio, if it has any, keeping its delay
+    /// near what the connection needs.
+    fn fill(&mut self, frame_samples: usize, now_ms: f64) {
+        if self.quiet && self.pending_frames < frame_samples && self.jitter.grow_due() {
+            self.jitter.adjusted();
+            self.append_concealment();
+        }
+        // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
+        // per 20 ms tick, a 40 ms sender one pop every other tick.
+        while self.pending_frames < frame_samples {
+            if !self.pull(now_ms) {
+                self.surplus_frames = 0;
+                if self.pending_frames > 0 {
+                    // Stream ended mid-tick: pad the tail with silence.
+                    self.append_silence(frame_samples - self.pending_frames);
+                } else {
+                    self.speaking = false;
+                }
+                return;
+            }
+        }
+
+        let has_room = (self.pending_frames + self.packet_samples) * 2 <= self.pending.len();
+        if self.surplus_frames < splice::MIN_CUT
+            && has_room
+            && let Some(ms) = self.jitter.shrink_due()
+        {
+            self.jitter.adjusted();
+            let excess = (ms * f64::from(INTERNAL_SAMPLE_RATE_HZ) / 1000.0) as usize;
+            self.surplus_frames += excess.min(self.packet_samples);
+            self.pull(now_ms);
+        }
+        if self.surplus_frames >= splice::MIN_CUT {
+            let spare = self.pending_frames - frame_samples;
+            let cut = splice::cut(
+                &mut self.pending[..self.pending_frames * 2],
+                self.surplus_frames.min(spare),
+            );
+            self.pending_frames -= cut;
+            self.surplus_frames -= cut;
+        }
+    }
+
+    /// `frames`, or as many as `pending` still has room for. Queued packets may be longer than
+    /// `packet_samples` when a sender switches durations.
+    fn fitting(&self, frames: usize) -> usize {
+        frames.min(self.pending.len() / 2 - self.pending_frames)
+    }
+
     fn append_decoded(&mut self, frames: usize) {
+        let frames = self.fitting(frames);
         let start = self.pending_frames * 2;
         let len = frames * 2;
         self.pending[start..start + len].copy_from_slice(&self.decode_buf[..len]);
@@ -82,6 +178,7 @@ impl SenderChannel {
     }
 
     fn append_silence(&mut self, frames: usize) {
+        let frames = self.fitting(frames);
         let start = self.pending_frames * 2;
         let len = frames * 2;
         self.pending[start..start + len].fill(0.0);
@@ -111,6 +208,9 @@ pub struct VoiceMixer {
     sender_overrides: HashMap<SessionId, SenderOverride>,
     /// Pre-allocated stereo scratch buffer used by the mono compatibility helper [`Self::mix_frame`].
     mono_scratch: Vec<f32>,
+    started: Instant,
+    #[cfg(test)]
+    simulated_ms: Option<f64>,
 }
 
 impl VoiceMixer {
@@ -128,7 +228,19 @@ impl VoiceMixer {
             senders: HashMap::new(),
             sender_overrides: HashMap::new(),
             mono_scratch: vec![0.0; frame_samples * 2],
+            started: Instant::now(),
+            #[cfg(test)]
+            simulated_ms: None,
         }
+    }
+
+    /// The jitter buffers' clock.
+    fn now_ms(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(ms) = self.simulated_ms {
+            return ms;
+        }
+        self.started.elapsed().as_secs_f64() * 1000.0
     }
 
     /// Push a received voice packet into `sender_id`'s jitter buffer.
@@ -137,6 +249,7 @@ impl VoiceMixer {
         sender_id: SessionId,
         packet: JitterPacket,
     ) -> Result<(), AudioError> {
+        let now_ms = self.now_ms();
         let override_cfg = self
             .sender_overrides
             .get(&sender_id)
@@ -145,7 +258,7 @@ impl VoiceMixer {
         let ch = match self.senders.entry(sender_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                let decoder = StereoOpusDecoder::new(self.frame_samples)?;
+                let decoder = StereoOpusDecoder::new(START_PACKET_SAMPLES)?;
                 e.insert(SenderChannel {
                     generation: packet.generation,
                     jitter: JitterBuffer::new(self.jitter_config),
@@ -155,10 +268,12 @@ impl VoiceMixer {
                     speaking: false,
                     normalize: override_cfg.normalize,
                     normalizer: VoiceNormalizer::new(),
-                    packet_samples: self.frame_samples,
+                    packet_samples: START_PACKET_SAMPLES,
                     decode_buf: vec![0.0; MAX_OPUS_STEREO_PACKET_SAMPLES],
                     pending: vec![0.0; (self.frame_samples + MAX_OPUS_PACKET_SAMPLES) * 2],
                     pending_frames: 0,
+                    surplus_frames: 0,
+                    quiet: false,
                 })
             }
         };
@@ -166,22 +281,21 @@ impl VoiceMixer {
             if packet.generation.wrapping_sub(ch.generation) > u32::MAX / 2 {
                 return Ok(()); // A delayed datagram must never reopen a retired stream.
             }
-            ch.decoder = StereoOpusDecoder::new(self.frame_samples)?;
+            ch.decoder = StereoOpusDecoder::new(START_PACKET_SAMPLES)?;
             ch.jitter.reset();
             ch.pending_frames = 0;
+            ch.surplus_frames = 0;
             ch.speaking = false;
             ch.normalizer = VoiceNormalizer::new();
             ch.generation = packet.generation;
         }
-        if let Some(samples) = opus_packet_samples(&packet.payload)
-            && samples != ch.packet_samples
-        {
+        if let Some(samples) = opus_packet_samples(&packet.payload) {
             ch.packet_samples = samples;
             let frame_ms = u16::try_from(samples * 1000 / INTERNAL_SAMPLE_RATE_HZ as usize)
                 .unwrap_or(u16::MAX);
             ch.jitter.set_frame_ms(frame_ms);
         }
-        ch.jitter.push(packet);
+        ch.jitter.push(packet, now_ms);
         Ok(())
     }
 
@@ -259,11 +373,13 @@ impl VoiceMixer {
         }
 
         let mut total_buffered_ms = 0.0_f32;
+        let mut waited_frames = 0_u64;
         for ch in self.senders.values() {
             let st = ch.jitter.stats();
             out.packets_received = out.packets_received.saturating_add(st.packets_pushed);
             out.packets_popped = out.packets_popped.saturating_add(st.packets_popped);
             out.plc_frames = out.plc_frames.saturating_add(st.plc_frames);
+            waited_frames += st.waited_frames;
             out.late_dropped = out.late_dropped.saturating_add(st.late_dropped);
             out.overflow_dropped = out.overflow_dropped.saturating_add(st.overflow_dropped);
             total_buffered_ms +=
@@ -272,7 +388,9 @@ impl VoiceMixer {
 
         out.avg_jitter_buffer_ms = total_buffered_ms / self.senders.len() as f32;
 
-        let lost = out.plc_frames + out.late_dropped + out.overflow_dropped;
+        // A gap spent waiting for a late packet lost nothing: that packet was still played.
+        let lost =
+            out.plc_frames.saturating_sub(waited_frames) + out.late_dropped + out.overflow_dropped;
         let denom = out.packets_popped + lost;
         if denom > 0 {
             out.packet_loss_pct = (lost as f32 / denom as f32) * 100.0;
@@ -294,47 +412,13 @@ impl VoiceMixer {
         let mix = &mut out_stereo[..expected_floats];
         mix.fill(0.0);
 
+        let now_ms = self.now_ms();
         let frame_samples = self.frame_samples;
         let frame_secs = frame_samples as f32 / INTERNAL_SAMPLE_RATE_HZ as f32;
         let normalizer = self.normalizer;
         let unnormalized = NormalizerConfig::disabled();
         for ch in self.senders.values_mut() {
-            // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
-            // per 20 ms tick, a 40 ms sender one pop every other tick.
-            while ch.pending_frames < frame_samples {
-                match ch.jitter.pop() {
-                    JitterPop::Packet(pkt) => {
-                        let is_dtx = pkt.flags.contains(VoiceFlags::DTX);
-                        let is_eos = pkt.flags.contains(VoiceFlags::END_OF_STREAM);
-                        if pkt.payload.is_empty() {
-                            ch.append_silence(ch.packet_samples);
-                        } else {
-                            // A corrupt packet from one sender is concealed; it must never
-                            // abort the mix for everyone else.
-                            match ch.decoder.decode_packet(&pkt.payload, &mut ch.decode_buf) {
-                                Ok(n) if n > 0 => ch.append_decoded(n),
-                                _ => ch.append_concealment(),
-                            }
-                        }
-                        ch.speaking = !(is_dtx || (is_eos && !ch.jitter.is_active()));
-                    }
-                    JitterPop::Plc => {
-                        ch.append_concealment();
-                        ch.speaking = true;
-                    }
-                    JitterPop::Silence => {
-                        if ch.pending_frames > 0 {
-                            // Stream ended mid-tick: pad the tail with silence.
-                            let pad = frame_samples - ch.pending_frames;
-                            ch.append_silence(pad);
-                        } else {
-                            ch.speaking = false;
-                        }
-                        break;
-                    }
-                }
-            }
-
+            ch.fill(frame_samples, now_ms);
             if ch.pending_frames == 0 {
                 continue;
             }
@@ -582,6 +666,7 @@ mod tests {
         let mut seqs: Vec<u32> = (500..504).collect();
         seqs.extend(0..16);
         for (i, &seq) in seqs.iter().enumerate() {
+            mixer.simulated_ms = Some(i as f64 * 20.0);
             mixer
                 .push_packet(
                     9,
@@ -599,7 +684,8 @@ mod tests {
             }
             mixer.mix_frame(&mut out).expect("mix");
         }
-        for _ in 0..8 {
+        for tick in 20..28 {
+            mixer.simulated_ms = Some(f64::from(tick) * 20.0);
             mixer.mix_frame(&mut out).expect("mix");
         }
         let t = mixer.telemetry();
@@ -710,3 +796,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mixer_network_tests.rs"]
+mod network_tests;

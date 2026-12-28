@@ -38,8 +38,8 @@ pub const TAG_VIDEO_FRAME: u8 = 0x05;
 pub const TAG_MEDIA_TOKEN: u8 = 0x06;
 pub const TAG_CERT_FINGERPRINT: u8 = 0x07;
 
-/// Outbound voice queue depth: 4 frames × 20 ms = ~80 ms max queuing before dropping stale voice.
-const MAX_VOICE_QUEUE_FRAMES: usize = 4;
+/// Outbound voice queue depth: 8 frames × 10 ms = 80 ms (160 ms of 20 ms frames) before dropping stale voice.
+const MAX_VOICE_QUEUE_FRAMES: usize = 8;
 const DUPLEX_BUF_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_STREAMS: usize = 64;
 
@@ -68,7 +68,7 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
 
     // Reliable outbound channel for streams, video, and control frames.
     let (ws_out_tx, mut ws_out_rx) = mpsc::channel::<Bytes>(256);
-    // Bounded voice channel (~80 ms); `PeerConn::send_datagram` uses `try_send` to drop stale audio.
+    // Bounded voice channel; `PeerConn::send_datagram` uses `try_send` to drop stale audio.
     let (voice_tx, mut voice_rx) = mpsc::channel::<Bytes>(MAX_VOICE_QUEUE_FRAMES);
     let (video_open_tx, mut video_open_rx) = mpsc::channel::<mpsc::Receiver<Bytes>>(8);
     let (close_tx, mut close_rx) = mpsc::channel::<String>(2);

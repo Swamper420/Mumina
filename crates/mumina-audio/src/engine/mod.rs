@@ -8,6 +8,7 @@
 
 mod config;
 mod cpal_io;
+mod playback_buffer;
 mod workers;
 
 pub use config::{AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, LiveAudioParams};

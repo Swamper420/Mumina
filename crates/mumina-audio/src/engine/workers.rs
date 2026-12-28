@@ -1,7 +1,7 @@
 //! Dedicated OS worker threads for audio capture DSP and playback mixing.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,9 +25,10 @@ use crate::{
 
 use super::config::{AudioEngineConfig, DenoiserEngineConfig, PlaybackCommand, SharedAudioState};
 use super::cpal_io::{
-    PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
+    build_capture_stream, build_playback_stream, callback_frames, pick_input_config,
     pick_output_config, select_input_device, select_output_device,
 };
+use super::playback_buffer::{MIX_FRAMES, MIX_MS, PlaybackBuffer};
 
 /// First-order 48 kHz IIR high-pass filter (DC + rumble removal).
 struct OnePoleHpf {
@@ -403,11 +404,19 @@ pub fn play_cue_oneshot(output_device_id: Option<&str>, output_volume_pct: u16, 
     let (mut prod, cons) = rb.split();
     let _ = prod.push_slice(&resampled);
 
-    let Ok(_stream) = build_playback_stream(&device, &stream_cfg, sample_format, cons) else {
+    let Ok(_stream) =
+        build_playback_stream(&device, &stream_cfg, sample_format, cons, Arc::default())
+    else {
         return;
     };
     let duration_ms = ((resampled.len() / 2) as u64 * 1000) / u64::from(device_rate).max(1);
     thread::sleep(Duration::from_millis(duration_ms.clamp(120, 4100)));
+}
+
+fn push_silence(prod: &mut ringbuf::HeapProd<f32>, frames: usize) {
+    for _ in 0..frames.min(prod.vacant_len() / 2) * 2 {
+        let _ = prod.try_push(0.0);
+    }
 }
 
 pub(super) fn run_playback_thread(
@@ -416,6 +425,7 @@ pub(super) fn run_playback_thread(
     playback_rx: Receiver<PlaybackCommand>,
     ready_tx: SyncSender<Result<(), AudioError>>,
 ) {
+    let gaps = Arc::new(AtomicU32::new(0));
     let setup = (|| -> Result<(Stream, u32, ringbuf::HeapProd<f32>, VoiceMixer), AudioError> {
         let device = select_output_device(config.output_device_id.as_deref())?;
         let (stream_cfg, sample_format) = pick_output_config(
@@ -427,10 +437,10 @@ pub(super) fn run_playback_thread(
         // Interleaved stereo ring buffer (1 second of stereo floats).
         let rb = HeapRb::<f32>::new(device_rate as usize * 2);
         let (prod, cons) = rb.split();
-        let stream = build_playback_stream(&device, &stream_cfg, sample_format, cons)?;
+        let stream =
+            build_playback_stream(&device, &stream_cfg, sample_format, cons, Arc::clone(&gaps))?;
 
-        let frame_samples = config.opus_config.frame_duration.samples();
-        let mut mixer = VoiceMixer::new(frame_samples, config.jitter_config, config.soft_limiter);
+        let mut mixer = VoiceMixer::new(MIX_FRAMES, config.jitter_config, config.soft_limiter);
         mixer.set_normalizer(config.normalizer);
         Ok((stream, device_rate, prod, mixer))
     })();
@@ -446,30 +456,22 @@ pub(super) fn run_playback_thread(
         }
     };
 
-    let frame_samples = config.opus_config.frame_duration.samples();
-    let frame_duration = Duration::from_millis(u64::from(config.opus_config.frame_duration.ms()));
-    let device_frames = |ms: usize| (device_rate as usize * ms) / 1000;
-    let watermarks = PlaybackWatermarks::for_stream(
-        &stream,
+    let mix_duration = Duration::from_millis(MIX_MS as u64);
+    let mut buffer = PlaybackBuffer::new(
         device_rate,
-        device_frames(config.opus_config.frame_duration.ms() as usize),
-        device_frames(usize::from(config.audio_buffer_ms.clamp(5, 60))) * 3,
+        callback_frames(&stream, device_rate),
+        config.audio_buffer_ms,
     );
-    // Pre-fill the device ring buffer with stereo silence so the first hardware callback does not
-    // underrun and force `mix_frame_stereo()` to burst-drain the jitter buffer.
-    for _ in 0..(watermarks.target / 2) {
-        if prod.vacant_len() < 2 {
-            break;
-        }
-        let _ = prod.try_push(0.0);
-        let _ = prod.try_push(0.0);
-    }
+    // Pre-fill with silence so the first hardware callback does not underrun and force
+    // `mix_frame_stereo()` to burst-drain the jitter buffer.
+    push_silence(&mut prod, buffer.target());
+    gaps.store(0, Ordering::Relaxed);
 
     let mut resampler = StereoResampler::new(INTERNAL_SAMPLE_RATE_HZ, device_rate);
     let mut cues = CueMixer::new();
-    let mut mixed_48k = vec![0.0_f32; frame_samples * 2];
-    let mut resampled_out = Vec::<f32>::with_capacity(frame_samples * 4);
-    let mut next_mix_at = Instant::now() + frame_duration;
+    let mut mixed_48k = vec![0.0_f32; MIX_FRAMES * 2];
+    let mut resampled_out = Vec::<f32>::with_capacity(MIX_FRAMES * 4);
+    let mut next_mix_at = Instant::now() + mix_duration;
 
     while !shared.stop.load(Ordering::Acquire) {
         loop {
@@ -480,12 +482,16 @@ pub(super) fn run_playback_thread(
             }
         }
 
+        if gaps.swap(0, Ordering::Relaxed) > 0 {
+            push_silence(&mut prod, buffer.grow());
+        }
+
         let now = Instant::now();
-        let occupied = prod.occupied_len();
+        let occupied = prod.occupied_len() / 2;
         // Mix on schedule, or early if a slightly fast hardware DAC clock drained the
-        // ring buffer below one frame so the RT callback never underruns.
-        if now >= next_mix_at || occupied < watermarks.low {
-            if occupied < watermarks.target {
+        // ring buffer too far, so the RT callback never underruns.
+        if now >= next_mix_at || occupied < buffer.low() {
+            if occupied < buffer.target() {
                 if mixer.mix_frame_stereo(&mut mixed_48k).is_ok() {
                     let out_gain =
                         f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
@@ -521,17 +527,17 @@ pub(super) fn run_playback_thread(
                     *guard = mixer.telemetry();
                 }
 
-                if occupied < watermarks.low {
-                    next_mix_at = now + frame_duration;
+                if occupied < buffer.low() {
+                    next_mix_at = now + mix_duration;
                 } else {
-                    next_mix_at += frame_duration;
+                    next_mix_at += mix_duration;
                     // Cap catch-up after an OS scheduling stall so we never burst-drain the jitter buffer.
-                    if now.saturating_duration_since(next_mix_at) > frame_duration * 2 {
-                        next_mix_at = now + frame_duration;
+                    if now.saturating_duration_since(next_mix_at) > mix_duration * 2 {
+                        next_mix_at = now + mix_duration;
                     }
                 }
             } else {
-                next_mix_at = now + frame_duration;
+                next_mix_at = now + mix_duration;
             }
         }
 

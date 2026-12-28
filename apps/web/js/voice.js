@@ -1,6 +1,45 @@
 // Browser/iOS voice pipeline: getUserMedia (hardware AEC/NS/AGC) + AudioWorklet + WASM
 // WebCaptureDsp & WebJitterMixer + WebCodecs Opus AudioEncoder/AudioDecoder + Screen WakeLock.
 
+const TICK_SAMPLES = 960; // 20 ms at 48 kHz
+const MAX_QUEUED_SAMPLES = 6 * TICK_SAMPLES;
+// Ticks an incomplete rest is held back for more audio before it is played out.
+const FLUSH_TICKS = 3;
+
+/** Decoded audio of one peer, cut into ticks whatever Opus frame duration the peer sends. */
+export class PcmQueue {
+  constructor() {
+    this.chunks = [];
+    this.samples = 0;
+    this.waited = 0;
+  }
+
+  push(pcm) {
+    if (this.samples + pcm.length > MAX_QUEUED_SAMPLES) return;
+    this.chunks.push(pcm);
+    this.samples += pcm.length;
+  }
+
+  /** One tick of audio, or null if there is not enough yet. */
+  take() {
+    if (this.samples === 0) return null;
+    if (this.samples < TICK_SAMPLES && ++this.waited < FLUSH_TICKS) return null;
+    this.waited = 0;
+    const out = new Float32Array(TICK_SAMPLES);
+    let filled = 0;
+    while (filled < TICK_SAMPLES && this.chunks.length > 0) {
+      const chunk = this.chunks[0];
+      const n = Math.min(chunk.length, TICK_SAMPLES - filled);
+      out.set(chunk.subarray(0, n), filled);
+      filled += n;
+      if (n === chunk.length) this.chunks.shift();
+      else this.chunks[0] = chunk.subarray(n);
+    }
+    this.samples -= filled;
+    return out;
+  }
+}
+
 export class VoiceEngine {
   constructor(wasm, transport, onSpeakingChange) {
     this.wasm = wasm;
@@ -201,15 +240,16 @@ export class VoiceEngine {
       const readyIds = [];
       const chunks = [];
       for (const [sid, entry] of this.opusDecoders.entries()) {
-        if (entry.queue.length > 0) {
+        const pcm = entry.queue.take();
+        if (pcm) {
           readyIds.push(sid);
-          chunks.push(entry.queue.shift());
+          chunks.push(pcm);
         }
       }
       if (readyIds.length > 0 && this.worklet) {
-        const flat = new Float32Array(readyIds.length * 960);
-        chunks.forEach((c, i) => flat.set(c.subarray(0, 960), i * 960));
-        const mixed = this.mixer.mix_decoded_frames(new Uint16Array(readyIds), flat, 960);
+        const flat = new Float32Array(readyIds.length * TICK_SAMPLES);
+        chunks.forEach((c, i) => flat.set(c, i * TICK_SAMPLES));
+        const mixed = this.mixer.mix_decoded_frames(new Uint16Array(readyIds), flat, TICK_SAMPLES);
         this.worklet.port.postMessage(mixed);
       }
     }, 20);
@@ -219,13 +259,13 @@ export class VoiceEngine {
     if (typeof globalThis.AudioDecoder !== 'function') return;
     let entry = this.opusDecoders.get(senderId);
     if (!entry) {
-      entry = { queue: [], dec: null };
+      entry = { queue: new PcmQueue(), dec: null };
       entry.dec = new AudioDecoder({
         output: (audioData) => {
           const pcm = new Float32Array(audioData.numberOfFrames);
           audioData.copyTo(pcm, { planeIndex: 0, format: 'f32-planar' });
           audioData.close();
-          if (entry.queue.length < 6) entry.queue.push(pcm);
+          entry.queue.push(pcm);
         },
         error: () => {},
       });
