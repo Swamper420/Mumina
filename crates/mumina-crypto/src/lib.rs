@@ -12,8 +12,8 @@ mod tofu;
 use std::fs;
 use std::path::Path;
 
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use thiserror::Error;
 
 pub use aead::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
@@ -34,11 +34,25 @@ pub enum CryptoError {
     DecryptFailed,
 }
 
+/// `N` random bytes straight from the operating system's CSPRNG.
+///
+/// Every key, nonce and secret ID comes from here.
+///
+/// # Panics
+/// If the OS cannot supply randomness: carrying on without it would mean predictable keys.
+#[must_use]
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("the operating system's random number generator failed");
+    bytes
+}
+
 /// An opaque idempotency key for one outgoing message.
+#[must_use]
 pub fn new_message_id() -> [u8; 16] {
-    let mut id = [0; 16];
-    OsRng.fill_bytes(&mut id);
-    id
+    random_bytes()
 }
 
 /// Write key material with restricted permissions (`0600` on Unix).

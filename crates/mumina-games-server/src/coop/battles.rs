@@ -9,9 +9,8 @@ use mumina_chicken::wire::{
     BattleAction, BattleEvent, BattlePhase, BattleReward, BattleView, CHALLENGE_SECS, Challenge,
     Chicken, CoopEvent, Fighter, Opponent, TURN_SECS,
 };
+use mumina_crypto::random_bytes;
 use mumina_protocol::{PublicKeyBytes, SessionId};
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use super::solo::Npc;
 use super::{Hub, Reply, UNAVAILABLE};
@@ -326,7 +325,7 @@ impl Hub {
             !drop
         });
         let id = loop {
-            let candidate = OsRng.next_u32();
+            let candidate = u32::from_ne_bytes(random_bytes());
             if candidate != 0 && !self.battles.iter().any(|b| b.id == candidate) {
                 break candidate;
             }
@@ -335,7 +334,7 @@ impl Hub {
             id,
             opponent,
             sides,
-            engine: Battle::new(OsRng.next_u64(), a, b),
+            engine: Battle::new(u64::from_ne_bytes(random_bytes()), a, b),
             phase: Phase::Choose,
             deadline: now + secs(TURN_SECS),
         };

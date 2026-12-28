@@ -8,9 +8,8 @@ use mumina_chicken::rng::Rng;
 use mumina_chicken::wire::{
     BattleEvent, CLAIM_SECS, Chicken, CoopEvent, HatId, MAX_HATS, Opponent,
 };
+use mumina_crypto::random_bytes;
 use mumina_protocol::PublicKeyBytes;
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use super::battles::{Phase, secs};
 use super::{Hub, Reply};
@@ -83,7 +82,11 @@ impl Hub {
                 turns: fight.engine.turn(),
                 today,
             };
-            let reward = settle(&mut chicken, &result, &mut Rng::new(OsRng.next_u64()));
+            let reward = settle(
+                &mut chicken,
+                &result,
+                &mut Rng::new(u64::from_ne_bytes(random_bytes())),
+            );
             self.battles[i].sides[usize::from(side)].reward = Some(reward);
             self.commit(chicken).await;
         }
@@ -128,7 +131,10 @@ impl Hub {
             let pos = match hat {
                 Some(hat) => l.hats.iter().position(|&h| h == hat),
                 None if l.hats.is_empty() => None,
-                None => usize::try_from(Rng::new(OsRng.next_u64()).below(l.hats.len() as u64)).ok(),
+                None => usize::try_from(
+                    Rng::new(u64::from_ne_bytes(random_bytes())).below(l.hats.len() as u64),
+                )
+                .ok(),
             };
             if let Some(pos) = pos
                 && w.hats.len() < MAX_HATS

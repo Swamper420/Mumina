@@ -10,10 +10,8 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
 
-use crate::{CryptoError, write_secret_file};
+use crate::{CryptoError, random_bytes, write_secret_file};
 
 const MESSAGE_AAD_PREFIX: &[u8] = b"mumina-msg-v1";
 const MEDIA_AAD_PREFIX: &[u8] = b"mumina-media-v1";
@@ -35,9 +33,9 @@ pub struct StorageKey {
 impl StorageKey {
     #[must_use]
     pub fn generate() -> Self {
-        let mut bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut bytes);
-        Self { bytes }
+        Self {
+            bytes: random_bytes(),
+        }
     }
 
     #[must_use]
@@ -70,12 +68,11 @@ impl StorageKey {
         plaintext: &[u8],
     ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
-        let mut nonce_bytes = [0u8; 24];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        let nonce_bytes = random_bytes();
         let aad = message_aad(channel_id, message_id, sender_pubkey);
         let ciphertext = cipher
             .encrypt(
-                XNonce::from_slice(&nonce_bytes),
+                &XNonce::from(nonce_bytes),
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -98,7 +95,7 @@ impl StorageKey {
         let aad = message_aad(channel_id, message_id, sender_pubkey);
         cipher
             .decrypt(
-                XNonce::from_slice(nonce_bytes),
+                &XNonce::from(*nonce_bytes),
                 Payload {
                     msg: ciphertext,
                     aad: &aad,
@@ -121,7 +118,7 @@ impl StorageKey {
         let aad = media_chunk_aad(media_id, chunk_index, is_final);
         cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -144,7 +141,7 @@ impl StorageKey {
         let aad = media_chunk_aad(media_id, chunk_index, is_final);
         cipher
             .decrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: ciphertext,
                     aad: &aad,
@@ -258,11 +255,10 @@ impl StorageKey {
         plaintext: &[u8],
     ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
-        let mut nonce_bytes = [0u8; 24];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        let nonce_bytes = random_bytes();
         let ciphertext = cipher
             .encrypt(
-                XNonce::from_slice(&nonce_bytes),
+                &XNonce::from(nonce_bytes),
                 Payload {
                     msg: plaintext,
                     aad,
@@ -281,7 +277,7 @@ impl StorageKey {
         let cipher = XChaCha20Poly1305::new((&self.bytes).into());
         cipher
             .decrypt(
-                XNonce::from_slice(nonce_bytes),
+                &XNonce::from(*nonce_bytes),
                 Payload {
                     msg: ciphertext,
                     aad,
@@ -438,6 +434,34 @@ mod tests {
             master
                 .decrypt_attachment_meta("media-123", &nonce, &ct)
                 .is_err()
+        );
+    }
+
+    /// Values written by v8.1.0 (chacha20poly1305 0.10). Servers upgrade in place,
+    /// so a dependency bump must keep reading what an older release stored.
+    #[test]
+    fn reads_data_stored_by_older_releases() {
+        let key = StorageKey::from_bytes([7; 32]);
+
+        let nonce = hex::decode("efa2928818bf3ff910d14a1e21da72847b74f02fddf3081a").unwrap();
+        let body =
+            hex::decode("962e78ab98709ce03fb601123489c597b0fabdb30ecd847af305e13b243b58").unwrap();
+        assert_eq!(
+            key.decrypt_message(3, 41, &[9; 32], &nonce.try_into().unwrap(), &body)
+                .expect("old message"),
+            b"written by v8.1"
+        );
+
+        let chunk = hex::decode("65726f9ec85cee921ba11e61490cd773f9cb5bccdb").unwrap();
+        assert_eq!(
+            key.decrypt_media_chunk("media-1", &[5; 15], 2, true, &chunk)
+                .expect("old media chunk"),
+            b"chunk"
+        );
+        assert_eq!(
+            key.encrypt_media_chunk("media-1", &[5; 15], 2, true, b"chunk")
+                .expect("encrypt"),
+            chunk
         );
     }
 }

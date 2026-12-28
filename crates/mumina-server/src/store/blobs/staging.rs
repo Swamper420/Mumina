@@ -7,13 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mumina_crypto::{MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
+use mumina_crypto::{MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey, random_bytes};
 use mumina_protocol::{
     ChannelId, ChunkUploadAck, ChunkedUploadInit, ChunkedUploadInitResponse, PublicKeyBytes,
     normalize_transfer_chunk_bytes,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -219,8 +217,7 @@ impl ServerStore {
 
             let upload_id = generate_media_id();
             let dek = StorageKey::generate();
-            let mut file_nonce_prefix = [0u8; 15];
-            OsRng.fill_bytes(&mut file_nonce_prefix);
+            let file_nonce_prefix: [u8; 15] = random_bytes();
             let part_path = inner
                 .uploads
                 .staging_dir

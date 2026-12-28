@@ -5,9 +5,8 @@ use std::time::{Duration, Instant};
 
 use mumina_chicken::RoamWorld;
 use mumina_chicken::wire::{CoopEvent, RoamAction, RoamSnapshot};
+use mumina_crypto::random_bytes;
 use mumina_protocol::{PublicKeyBytes, SessionId};
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use super::Hub;
 
@@ -89,7 +88,7 @@ impl Hub {
         let world = self
             .rooms
             .entry(channel)
-            .or_insert_with(|| RoamWorld::new(OsRng.next_u64()));
+            .or_insert_with(|| RoamWorld::new(u64::from_ne_bytes(random_bytes())));
         world.sync_chickens(&roster);
         if broadcast {
             // Someone may have just come in, so everyone gets the current state.

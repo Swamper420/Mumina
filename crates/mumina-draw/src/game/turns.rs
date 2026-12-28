@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use mumina_protocol::SessionId;
-use rand::Rng;
+use rand::RngExt;
 use rand::seq::SliceRandom;
 
 use super::{
@@ -141,7 +141,7 @@ impl DrawGame {
             let unused: Vec<usize> = (0..builtin.len())
                 .filter(|&i| !self.used_builtin[i])
                 .collect();
-            let i = unused[self.rng.gen_range(0..unused.len())];
+            let i = unused[self.rng.random_range(0..unused.len())];
             self.used_builtin[i] = true;
             let key = compact(builtin[i]);
             if !seen.contains(&key) {
@@ -301,7 +301,7 @@ impl DrawGame {
                 if choices.is_empty() {
                     self.begin_next_turn(now, &mut fx);
                 } else {
-                    let pick = choices[self.rng.gen_range(0..choices.len())].clone();
+                    let pick = choices[self.rng.random_range(0..choices.len())].clone();
                     self.start_drawing(drawer, pick, now, &mut fx);
                 }
             }

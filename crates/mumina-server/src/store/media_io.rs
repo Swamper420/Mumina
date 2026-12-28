@@ -4,10 +4,9 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::sync::Arc;
 
+use mumina_crypto::random_bytes;
 use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
 use mumina_protocol::{AttachmentMetaDto, ChannelId, PublicKeyBytes};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
@@ -145,8 +144,7 @@ impl ServerStore {
 
             let media_id = generate_media_id();
             let dek = StorageKey::generate();
-            let mut file_nonce_prefix = [0u8; 15];
-            OsRng.fill_bytes(&mut file_nonce_prefix);
+            let file_nonce_prefix: [u8; 15] = random_bytes();
 
             let tmp_path = inner.media_dir.join(format!("{media_id}.enc.tmp"));
             let final_path = inner.media_dir.join(format!("{media_id}.enc"));
@@ -469,9 +467,7 @@ pub(super) fn decode_attachment_meta(
 }
 
 pub(super) fn generate_media_id() -> String {
-    let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    hex::encode(bytes)
+    hex::encode(random_bytes::<16>())
 }
 
 #[must_use]

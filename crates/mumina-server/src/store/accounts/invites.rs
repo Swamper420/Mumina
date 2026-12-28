@@ -4,11 +4,10 @@
 
 use std::time::Duration;
 
+use mumina_crypto::random_bytes;
 use mumina_protocol::{
     AccountId, AuthErrorCode, InviteInfo, InviteKind, PublicKeyBytes, Role, is_valid_username,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
 
@@ -40,10 +39,8 @@ const OPEN: &str = "revoked_at_ms IS NULL AND (expires_at_ms IS NULL OR expires_
 const INVITE_COLUMNS: &str = "invite_id, kind, role, target_account, created_by, max_uses, uses,
      created_at_ms, expires_at_ms";
 
-fn random_hex(bytes: usize) -> String {
-    let mut raw = vec![0u8; bytes];
-    OsRng.fill_bytes(&mut raw);
-    hex::encode(raw)
+fn random_hex<const N: usize>() -> String {
+    hex::encode(random_bytes::<N>())
 }
 
 /// Digest of a typed or pasted token, `None` if it cannot be one.
@@ -118,10 +115,10 @@ pub(crate) fn create_invite(
             return refuse("You have too many open invites. Revoke some first.");
         }
     }
-    let token = random_hex(TOKEN_BYTES);
+    let token = random_hex::<TOKEN_BYTES>();
     let digest = token_digest(&token)
         .ok_or_else(|| ServerError::Store("could not create an invite token".into()))?;
-    let invite_id = random_hex(4);
+    let invite_id = random_hex::<4>();
     let expires_at_ms =
         expires_in.map(|d| now_ms.saturating_add(i64::try_from(d.as_millis()).unwrap_or(i64::MAX)));
     tx.execute(
@@ -258,8 +255,7 @@ pub(crate) fn redeem_invite(
             if account_by_username(&tx, username)?.is_some() {
                 return Err(AuthFailure::refused(AuthErrorCode::UsernameTaken));
             }
-            let mut id = [0u8; 32];
-            OsRng.fill_bytes(&mut id);
+            let id = random_bytes();
             let account = Account {
                 id,
                 username: username.to_string(),

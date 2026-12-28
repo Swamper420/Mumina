@@ -4,11 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 
-use crate::{CryptoError, write_secret_file};
+use crate::{CryptoError, random_bytes, write_secret_file};
 
 const AUTH_DOMAIN_SEPARATOR: &[u8] = b"mumina-auth-v1";
 
@@ -21,10 +19,8 @@ impl IdentityKeypair {
     /// Generate a fresh random Ed25519 keypair using OS CSPRNG.
     #[must_use]
     pub fn generate() -> Self {
-        let mut secret = [0u8; 32];
-        OsRng.fill_bytes(&mut secret);
         Self {
-            signing: SigningKey::from_bytes(&secret),
+            signing: SigningKey::from_bytes(&random_bytes()),
         }
     }
 

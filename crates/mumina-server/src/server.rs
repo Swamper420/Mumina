@@ -4,7 +4,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mumina_crypto::{cert_fingerprint_sha256, format_cert_fingerprint, verify_auth_challenge};
+use mumina_crypto::{
+    cert_fingerprint_sha256, format_cert_fingerprint, random_bytes, verify_auth_challenge,
+};
 use mumina_net::{
     bind_server_endpoint, build_server_config, quinn, read_cbor_frame, read_stream_kind,
     recv_voice_datagram, write_cbor_frame,
@@ -13,8 +15,6 @@ use mumina_protocol::{
     AuthErrorCode, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, ServerCapabilities, SessionId,
     StreamKind,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
 
@@ -318,8 +318,7 @@ async fn authenticate(
     ctrl_recv: &mut quinn::RecvStream,
     shared: &Shared,
 ) -> Result<Option<(PublicKeyBytes, Login)>, ServerError> {
-    let mut nonce = [0u8; 32];
-    OsRng.fill_bytes(&mut nonce);
+    let nonce = random_bytes();
     let hello = ControlMessage::ServerHello {
         protocol_version: PROTOCOL_VERSION,
         server_name: shared.config.server_name.clone(),

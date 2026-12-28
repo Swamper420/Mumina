@@ -7,11 +7,10 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
+use mumina_crypto::random_bytes;
 use mumina_protocol::{
     AccountId, PAIRING_ALPHABET, PAIRING_CODE_CHARS, PAIRING_TTL_SECS, normalize_pairing_code,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 
 /// Wrong codes after which every code that was live for them stops working.
@@ -87,9 +86,7 @@ impl Pairings {
 }
 
 fn random_code() -> String {
-    let mut raw = [0u8; 8];
-    OsRng.fill_bytes(&mut raw);
-    let mut bits = u64::from_le_bytes(raw);
+    let mut bits = u64::from_le_bytes(random_bytes());
     (0..PAIRING_CODE_CHARS)
         .map(|_| {
             // 32 letters, so five bits pick one without bias.

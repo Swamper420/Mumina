@@ -7,9 +7,8 @@ use mumina_chicken::battle::Combatant;
 use mumina_chicken::foes::{TRAINERS, foe_for};
 use mumina_chicken::rng::Rng;
 use mumina_chicken::wire::{BattleEvent, Encounter, Opponent};
+use mumina_crypto::random_bytes;
 use mumina_protocol::{PublicKeyBytes, SessionId};
-use rand::RngCore;
-use rand::rngs::OsRng;
 
 use super::battles::{Fight, Side};
 use super::{Hub, Reply, UNAVAILABLE};
@@ -83,7 +82,7 @@ impl Hub {
             level: foe.level,
             npc: Some(Npc {
                 skill: foe.skill,
-                rng: Rng::new(OsRng.next_u64()),
+                rng: Rng::new(u64::from_ne_bytes(random_bytes())),
             }),
             reward: None,
         };
