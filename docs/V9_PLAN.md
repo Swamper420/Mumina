@@ -18,15 +18,14 @@ This blueprint captures all finalized architectural decisions for Mumina's `v8.5
 |---|---|
 | 1. Build speed | Done |
 | 2. Arcade separation | Done (ADR 0018) |
-| 3. Protocol v9, accounts, invites, devices | Code and docs done (ADR 0016), two checks left (below) |
+| 3. Protocol v9, accounts, invites, devices | Code and docs done (ADR 0016), one check left (below) |
 | 4. Maintainability | Partly done, paused |
 | 5. Web / iOS PWA | Not started (ADR 0017 is reserved for it) |
 
-**Phase 3, verified:** the last full test run passed (core 768 passed, 8 skipped; UI 180 passed, 4 skipped), and so did the full desktop clippy and `cargo fmt --check`. Upgrading a server from the published v8.5.1 binaries, going back to v8.5.1 and upgrading again kept all messages. The upgraded identities were bots; human ones are covered by unit tests only.
+**Phase 3, verified:** the last full test run passed (core 768 passed, 8 skipped; UI 180 passed, 4 skipped), and so did the full desktop clippy, `cargo fmt --check` and the server tests without games. Upgrading a server from the published v8.5.1 binaries, going back to v8.5.1 and upgrading again kept all messages. The upgraded identities were bots; human ones are covered by unit tests only.
 
 **Phase 3, still to run:**
 - `apps/android/build-apk.sh --clippy --abi arm64-v8a` (interrupted, no result)
-- `cargo test -p mumina-server --no-default-features` (last run in Phase 2)
 
 **Not tested in v9 so far:** a Windows build, a full APK build, the Docker build, `cargo dev-ui` as a running app and `scripts/with-sccache.sh`.
 

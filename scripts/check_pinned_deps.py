@@ -175,6 +175,15 @@ def replace_shell_var(text: str, key: str, value: str) -> str:
     return new_text
 
 
+def is_month_end_autobuild(tag: str) -> bool:
+    """BtbN deletes daily builds after about two weeks and keeps the last one of each month."""
+    match = re.match(r"^autobuild-(\d{4})-(\d{2})-(\d{2})-", tag)
+    if not match:
+        return False
+    day = dt.date(*map(int, match.groups()))
+    return (day + dt.timedelta(days=1)).month != day.month
+
+
 def check_btbn_ffmpeg(
     release_text: str, cooldown_days: int, branch_override: str | None
 ) -> CheckResult:
@@ -183,7 +192,7 @@ def check_btbn_ffmpeg(
     branch_match = re.search(r"-lgpl-shared-(\d+\.\d+)\.tar\.xz$", current_linux)
     branch = branch_override or (branch_match.group(1) if branch_match else "9.1")
 
-    releases = fetch_json("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=30")
+    releases = fetch_json("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=60")
     now = now_utc()
     escaped = re.escape(branch)
     patterns = {
@@ -208,7 +217,7 @@ def check_btbn_ffmpeg(
         if rel.get("draft") or rel.get("prerelease"):
             continue
         tag = rel.get("tag_name", "")
-        if not tag.startswith("autobuild-"):
+        if not is_month_end_autobuild(tag):
             continue
         published = parse_iso8601(rel["published_at"])
         age_days = (now - published).total_seconds() / 86400.0
