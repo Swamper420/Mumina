@@ -31,4 +31,4 @@ tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native X11 clipboard reads (pure Rust; already in the tree through Slint/winit).
-x11rb = { version = "0.13", default-features = false }
+x11rb = { version = "0.14", default-features = false }
