@@ -1,11 +1,11 @@
 //! Applies what the database says about accounts to the connected sessions.
 
-use mumina_net::quinn;
 use mumina_protocol::{ControlMessage, PeerInfo, Role, SessionId};
 use tokio::sync::mpsc;
 
 use crate::state::ServerState;
 use crate::store::accounts::AccountSnapshot;
+use crate::transport::PeerConn;
 
 const DEVICE_REMOVED: &str = "This device was removed from its account.";
 const ACCOUNT_DISABLED: &str = "This account was disabled.";
@@ -20,7 +20,7 @@ pub(crate) struct AskedLists {
 
 pub(super) struct Kicked {
     pub(super) session_id: SessionId,
-    pub(super) conn: quinn::Connection,
+    pub(super) conn: PeerConn,
     pub(super) control_tx: mpsc::Sender<ControlMessage>,
     pub(super) reason: &'static str,
 }

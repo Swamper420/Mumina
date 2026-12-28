@@ -6,13 +6,13 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bytes::Bytes;
-use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaThumbnailResponse};
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::Mutex;
 
 use super::ServerStore;
 use crate::ServerError;
+use crate::transport::{PeerRecv, PeerSend};
 
 const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_CACHED: usize = 128;
@@ -31,11 +31,11 @@ pub(super) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 pub(crate) async fn handle_thumbnail_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     store: ServerStore,
 ) {
-    let request = tokio::time::timeout(REQUEST_TIMEOUT, read_cbor_frame(&mut recv)).await;
+    let request = tokio::time::timeout(REQUEST_TIMEOUT, recv.read_cbor_frame()).await;
     let Ok(Ok(Some(MediaDownloadRequest { media_id }))) = request else {
         return;
     };
@@ -52,16 +52,19 @@ pub(crate) async fn handle_thumbnail_stream(
     } else {
         MediaThumbnailResponse::Unavailable
     };
-    if write_cbor_frame(&mut send, &response).await.is_ok() {
+    if send.write_cbor_frame(&response).await.is_ok() {
         if let Some(jpeg) = jpeg {
             let _ = send.write_all(&jpeg).await;
         }
-        let _ = send.finish();
+        send.finish().await;
     }
 }
 
 impl ServerStore {
-    async fn video_thumbnail(&self, media_id: String) -> Result<Option<Bytes>, ServerError> {
+    pub(crate) async fn video_thumbnail(
+        &self,
+        media_id: String,
+    ) -> Result<Option<Bytes>, ServerError> {
         let mut cache = self.inner.thumbnails.lock().await;
         // Check the attachment still exists even when its JPEG is cached.
         let meta = self.attachment_meta(media_id.clone()).await?;

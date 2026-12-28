@@ -11,11 +11,15 @@ mod games;
 pub mod server;
 pub mod state;
 pub mod store;
+pub mod transport;
 pub mod video_relay;
 pub mod watch_party;
+#[cfg(feature = "web")]
+pub mod web;
 
 pub use config::{
-    GamesConfig, InitOutcome, ServerConfig, ServerError, init_data_dir, load_cert_and_key,
+    DEFAULT_WEB_PORT, GamesConfig, InitOutcome, ServerConfig, ServerError, WebConfig,
+    init_data_dir, load_cert_and_key,
 };
 #[cfg(feature = "games")]
 pub use mumina_games_server::GameStore;

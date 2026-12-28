@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#1b2b3e">
+  <title>Mumina</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="aero-bar">
+    <div class="aero-title">
+      <span id="conn-led" class="led"></span>
+      <span id="server-title">Mumina</span>
+    </div>
+    <div class="row">
+      <span id="transport-badge" class="badge">Offline</span>
+      <span id="denoiser-badge" class="badge hidden">NS: OS</span>
+    </div>
+  </header>
+
+  <!-- Auth / Onboarding View -->
+  <main id="auth-view" class="main-scroll">
+    <div id="ios-install-banner" class="banner hidden">
+      <strong>Add to Home Screen first:</strong> On iPhone, Safari and Home Screen PWAs keep separate storage.
+      Tap <strong>Share &rarr; Add to Home Screen</strong> before redeeming a single-use invite, or open
+      <a style="color:#ffe3a8" href="/setup">/setup</a> for CA trust instructions.
+    </div>
+    <div id="auth-error" class="banner error hidden"></div>
+
+    <div class="panel col">
+      <h2>Sign In to Server</h2>
+      <div class="dim" id="device-fp-line">Device key: initializing…</div>
+      <div class="row">
+        <button id="tab-enrolled" class="btn small primary">Reconnect</button>
+        <button id="tab-invite" class="btn small">Redeem Invite</button>
+        <button id="tab-pair" class="btn small">Pair Code</button>
+      </div>
+
+      <div id="form-enrolled" class="col">
+        <p class="dim" style="margin:0">Connect with this device's enrolled Ed25519 identity.</p>
+        <button id="btn-connect-enrolled" class="btn primary">Connect</button>
+      </div>
+
+      <div id="form-invite" class="col hidden">
+        <input id="in-invite-token" class="input" placeholder="Invite token">
+        <input id="in-username" class="input" placeholder="Username (e.g. terry)">
+        <input id="in-display-name" class="input" placeholder="Display name">
+        <input id="in-invite-device" class="input" placeholder="Device label (e.g. iPhone)" value="Web Browser">
+        <button id="btn-connect-invite" class="btn primary">Redeem Invite &amp; Join</button>
+      </div>
+
+      <div id="form-pair" class="col hidden">
+        <input id="in-pair-code" class="input" placeholder="XXXX-XXXX pairing code">
+        <input id="in-pair-device" class="input" placeholder="Device label (e.g. iPhone)" value="Web Browser">
+        <button id="btn-connect-pair" class="btn primary">Pair This Device</button>
+      </div>
+    </div>
+
+    <div class="panel col">
+      <h2>Device Identity Backup</h2>
+      <div class="row">
+        <button id="btn-export-key-auth" class="btn small">Export Key</button>
+        <button id="btn-import-key-auth" class="btn small">Import Key</button>
+        <a class="btn small" href="/setup">iOS / CA Setup</a>
+      </div>
+      <input id="file-import-key" type="file" accept=".json" class="hidden">
+    </div>
+  </main>
+
+  <!-- Authenticated App View -->
+  <main id="app-view" class="main-scroll hidden">
+    <div id="global-error" class="banner error hidden"></div>
+
+    <!-- Optional Live Screen Share / Watch Party Stage -->
+    <div id="video-stage" class="video-stage hidden">
+      <div class="aero-bar" style="padding:5px 8px">
+        <span id="video-stage-title" class="dim">Screen Share</span>
+        <button id="btn-close-video" class="btn small">Close</button>
+      </div>
+      <canvas id="screen-canvas" class="hidden"></canvas>
+      <video id="party-video" class="hidden" controls playsinline></video>
+    </div>
+
+    <!-- Page: Channels & Voice -->
+    <section id="page-channels">
+      <div id="channels-list"></div>
+      <div id="shares-panel" class="panel hidden">
+        <h2>Live Screen Shares &amp; Watch Parties</h2>
+        <div id="shares-list" class="col"></div>
+      </div>
+    </section>
+
+    <!-- Page: Chat -->
+    <section id="page-chat" class="chat-wrap hidden">
+      <div class="row" style="margin-bottom:6px">
+        <strong id="chat-channel-title" class="grow"># General</strong>
+        <input id="chat-search-in" class="input" style="max-width:150px;padding:4px 7px" placeholder="Search…">
+        <button id="btn-chat-pins" class="btn small">Pins</button>
+      </div>
+      <div id="chat-messages" class="chat-list"></div>
+      <div id="reply-bar" class="row hidden" style="padding:4px 0">
+        <span id="reply-preview" class="dim grow"></span>
+        <button id="btn-cancel-reply" class="btn small">×</button>
+      </div>
+      <div class="composer">
+        <button id="btn-upload-chat" class="btn small" title="Upload file">+</button>
+        <input id="file-upload-chat" type="file" class="hidden">
+        <input id="chat-input" class="input grow" placeholder="Message…">
+        <button id="btn-send-chat" class="btn primary">Send</button>
+      </div>
+    </section>
+
+    <!-- Page: Shared Files -->
+    <section id="page-files" class="hidden">
+      <div class="panel col">
+        <div class="row">
+          <h2 class="grow" style="margin:0">Shared Files</h2>
+          <button id="btn-refresh-files" class="btn small">Refresh</button>
+        </div>
+        <div id="files-list" class="col"></div>
+      </div>
+    </section>
+
+    <!-- Page: Music Bot Player -->
+    <section id="page-music" class="hidden">
+      <div class="panel col">
+        <h2>Music Bot</h2>
+        <div id="music-panels" class="col">
+          <div class="dim">No music bot panel active.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Page: Account, Devices & Invites -->
+    <section id="page-account" class="hidden">
+      <div class="panel col">
+        <h2>Account &amp; Profile</h2>
+        <div id="account-summary" class="dim"></div>
+        <div class="row">
+          <input id="in-new-display-name" class="input grow" placeholder="Display name">
+          <button id="btn-save-display-name" class="btn small primary">Save</button>
+        </div>
+      </div>
+
+      <div class="panel col">
+        <div class="row">
+          <h2 class="grow" style="margin:0">Enrolled Devices</h2>
+          <button id="btn-create-pairing" class="btn small primary">Link New Device</button>
+        </div>
+        <div id="pairing-output" class="banner hidden"></div>
+        <div id="devices-list" class="col"></div>
+      </div>
+
+      <div id="invites-panel" class="panel col hidden">
+        <div class="row">
+          <h2 class="grow" style="margin:0">Invites &amp; Members</h2>
+          <button id="btn-create-invite" class="btn small primary">New Member Invite</button>
+        </div>
+        <div id="invite-output" class="banner hidden"></div>
+        <div id="invites-list" class="col"></div>
+      </div>
+
+      <div class="panel col">
+        <h2>Voice &amp; Device Key</h2>
+        <div class="dim">Noise suppression: <strong>BypassDenoiser</strong> (iOS/browser hardware Voice Isolation &amp; AEC active). Note: locking iPhone screen pauses web mic until unlocked.</div>
+        <div class="row">
+          <label class="row"><input id="chk-ptt" type="checkbox"> Push-to-Talk</label>
+          <button id="btn-export-key" class="btn small">Export Key</button>
+          <button id="btn-disconnect" class="btn small danger">Disconnect</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Active Voice Controls Bar -->
+  <div id="voice-bar" class="voice-bar hidden">
+    <span id="voice-led" class="led"></span>
+    <span id="voice-channel-label" class="dim">Not in voice</span>
+    <button id="btn-ptt" class="btn ptt-btn hidden">Hold to Talk</button>
+    <button id="btn-mute" class="btn small">Mute</button>
+    <button id="btn-deafen" class="btn small">Deafen</button>
+    <button id="btn-leave-voice" class="btn small danger">Leave</button>
+  </div>
+
+  <!-- Bottom Dark Aero Dock (Zero Games) -->
+  <nav id="dock" class="dock hidden">
+    <button data-page="channels" class="active">Channels</button>
+    <button data-page="chat">Chat</button>
+    <button data-page="files">Files</button>
+    <button data-page="music">Music</button>
+    <button data-page="account">Account</button>
+  </nav>
+</div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

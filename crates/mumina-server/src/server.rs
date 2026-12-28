@@ -8,12 +8,11 @@ use mumina_crypto::{
     cert_fingerprint_sha256, format_cert_fingerprint, random_bytes, verify_auth_challenge,
 };
 use mumina_net::{
-    bind_server_endpoint, build_server_config, quinn, read_cbor_frame, read_stream_kind,
-    recv_voice_datagram, write_cbor_frame,
+    bind_server_endpoint, build_server_config, quinn, read_stream_kind, recv_voice_datagram,
 };
 use mumina_protocol::{
     AuthErrorCode, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, ServerCapabilities, SessionId,
-    StreamKind,
+    StreamKind, VoiceDatagram,
 };
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
@@ -27,6 +26,7 @@ use crate::state::ServerState;
 use crate::store::ServerStore;
 use crate::store::accounts::{AuthFailure, Login};
 use crate::store::thumbnails::handle_thumbnail_stream;
+use crate::transport::{PeerConn, PeerRecv, PeerSend};
 use crate::watch_party::{Batch, WatchPartyHub};
 
 /// Running QUIC SFU server handle.
@@ -46,15 +46,15 @@ pub struct MuminaServer {
 
 /// What every connection needs.
 #[derive(Clone)]
-struct Shared {
-    config: Arc<ServerConfig>,
-    cert_sha256: [u8; 32],
-    state: Arc<RwLock<ServerState>>,
-    store: ServerStore,
-    parties: Arc<WatchPartyHub>,
-    panels: BotPanelHub,
-    games: Arc<Games>,
-    accounts: Arc<Accounts>,
+pub(crate) struct Shared {
+    pub(crate) config: Arc<ServerConfig>,
+    pub(crate) cert_sha256: [u8; 32],
+    pub(crate) state: Arc<RwLock<ServerState>>,
+    pub(crate) store: ServerStore,
+    pub(crate) parties: Arc<WatchPartyHub>,
+    pub(crate) panels: BotPanelHub,
+    pub(crate) games: Arc<Games>,
+    pub(crate) accounts: Arc<Accounts>,
 }
 
 impl MuminaServer {
@@ -155,6 +155,22 @@ impl MuminaServer {
         let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
         let game_tickers = self.games.spawn_tickers();
         let account_ticker = tokio::spawn(self.accounts.follow_external_changes());
+
+        #[cfg(feature = "web")]
+        let web_task = if shared.config.web.enabled {
+            let gateway = crate::web::WebGateway::bind(shared.clone()).await?;
+            Some(tokio::spawn(gateway.run(shutdown_rx.clone())))
+        } else {
+            None
+        };
+        #[cfg(not(feature = "web"))]
+        if shared.config.web.enabled {
+            warn!(
+                "[web].enabled is true in config, but this mumina-server binary was built without \
+                 `--features web`"
+            );
+        }
+
         loop {
             if *shutdown_rx.borrow() {
                 break;
@@ -181,6 +197,10 @@ impl MuminaServer {
             }
         }
 
+        #[cfg(feature = "web")]
+        if let Some(task) = web_task {
+            let _ = task.await;
+        }
         party_ticker.abort();
         party_delivery.abort();
         account_ticker.abort();
@@ -196,19 +216,72 @@ impl MuminaServer {
 async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;
 
-    let (mut ctrl_send, mut ctrl_recv) =
+    let (ctrl_send, mut ctrl_recv_q) =
         conn.accept_bi().await.map_err(mumina_net::NetError::from)?;
-    let kind = read_stream_kind(&mut ctrl_recv).await?;
+    let kind = read_stream_kind(&mut ctrl_recv_q).await?;
     if kind != StreamKind::Control {
         return Err(ServerError::InvalidConfig(format!(
             "expected Control stream first, got {kind:?}"
         )));
     }
 
-    let Some((device, login)) =
-        authenticate(&conn, &mut ctrl_send, &mut ctrl_recv, &shared).await?
+    let peer_conn = PeerConn::Quic(conn.clone());
+    let mut ctrl_send = PeerSend::Quic(ctrl_send);
+    let mut ctrl_recv = PeerRecv::Quic(ctrl_recv_q);
+
+    let Some(active) =
+        authenticate_and_register(&peer_conn, &mut ctrl_send, &mut ctrl_recv, &shared).await?
     else {
         return Ok(());
+    };
+    let session_id = active.session_id;
+    let account_id = active.account_id;
+    let device = active.device;
+    let control_tx = active.control_tx;
+
+    let writer_task = tokio::spawn(write_control(ctrl_send, active.control_rx));
+    let stream_accept_task = tokio::spawn(accept_streams(conn.clone(), session_id, shared.clone()));
+    let uni_accept_task = tokio::spawn(accept_uni_streams(
+        conn.clone(),
+        session_id,
+        Arc::clone(&shared.state),
+    ));
+    let dgram_task = tokio::spawn(forward_voice(
+        conn.clone(),
+        session_id,
+        Arc::clone(&shared.state),
+    ));
+
+    run_control_loop(ctrl_recv, session_id, &shared, &control_tx).await;
+
+    stream_accept_task.abort();
+    uni_accept_task.abort();
+    dgram_task.abort();
+    writer_task.abort();
+
+    finish_session(session_id, account_id, device, &peer_conn, &shared).await;
+    Ok(())
+}
+
+/// Registered session handles returned by [`authenticate_and_register`].
+pub(crate) struct RegisteredPeer {
+    pub(crate) session_id: SessionId,
+    pub(crate) account_id: mumina_protocol::AccountId,
+    pub(crate) device: PublicKeyBytes,
+    pub(crate) control_tx: mpsc::Sender<ControlMessage>,
+    pub(crate) control_rx: mpsc::Receiver<ControlMessage>,
+}
+
+/// Authenticate a peer on its initial `Control` stream, register it in `ServerState`,
+/// send `AuthOk`, and announce `PeerJoined`. Returns `None` if authentication was refused.
+pub(crate) async fn authenticate_and_register(
+    conn: &PeerConn,
+    ctrl_send: &mut PeerSend,
+    ctrl_recv: &mut PeerRecv,
+    shared: &Shared,
+) -> Result<Option<RegisteredPeer>, ServerError> {
+    let Some((device, login)) = authenticate(conn, ctrl_send, ctrl_recv, shared).await? else {
+        return Ok(None);
     };
 
     let (control_tx, control_rx) = mpsc::channel::<ControlMessage>(64);
@@ -220,7 +293,8 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     };
     let Some((reg, active_watch_parties)) = registered else {
         let full = AuthFailure::refused(AuthErrorCode::ServerFull);
-        return reject_auth(&conn, &mut ctrl_send, full).await;
+        reject_auth(conn, ctrl_send, full).await?;
+        return Ok(None);
     };
     let session_id = reg.peer.session_id;
     let account_id = reg.peer.account_id;
@@ -228,7 +302,7 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
         session_id,
         username = %reg.peer.username,
         is_bot = reg.peer.is_bot,
-        remote = %conn.remote_address(),
+        remote = %conn.remote_addr_display(),
         "Peer authenticated"
     );
 
@@ -244,12 +318,13 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
         active_watch_parties,
         capabilities: ServerCapabilities {
             member_invites: shared.config.allow_member_invites,
+            web_url: shared.config.effective_web_url(),
             ..shared.games.offered()
         },
     };
-    if let Err(err) = write_cbor_frame(&mut ctrl_send, &auth_ok).await {
-        end_session(session_id, &shared).await;
-        return Err(err.into());
+    if let Err(err) = ctrl_send.write_cbor_frame(&auth_ok).await {
+        end_session(session_id, shared).await;
+        return Err(ServerError::Store(err));
     }
     // Only after the last early return: `disconnected` below must always follow.
     shared
@@ -270,19 +345,6 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     let joined = ControlMessage::PeerJoined(peer.unwrap_or(reg.peer));
     broadcast_control(&reg.existing_txs, joined).await;
 
-    let writer_task = tokio::spawn(write_control(ctrl_send, control_rx));
-    let stream_accept_task = tokio::spawn(accept_streams(conn.clone(), session_id, shared.clone()));
-    let uni_accept_task = tokio::spawn(accept_uni_streams(
-        conn.clone(),
-        session_id,
-        Arc::clone(&shared.state),
-    ));
-    let dgram_task = tokio::spawn(forward_voice(
-        conn.clone(),
-        session_id,
-        Arc::clone(&shared.state),
-    ));
-
     // The account may have changed since it was looked up, even have been disabled.
     let change = if login.enrolled_now {
         Change::Enrolled(account_id)
@@ -291,31 +353,48 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     };
     shared.accounts.refresh(change).await;
 
-    while let Ok(Some(msg)) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await {
-        if !control::handle_control_message(msg, session_id, &shared, &control_tx).await {
+    Ok(Some(RegisteredPeer {
+        session_id,
+        account_id,
+        device,
+        control_tx,
+        control_rx,
+    }))
+}
+
+pub(crate) async fn run_control_loop(
+    mut ctrl_recv: PeerRecv,
+    session_id: SessionId,
+    shared: &Shared,
+    control_tx: &mpsc::Sender<ControlMessage>,
+) {
+    while let Ok(Some(msg)) = ctrl_recv.read_cbor_frame::<ControlMessage>().await {
+        if !control::handle_control_message(msg, session_id, shared, control_tx).await {
             break;
         }
     }
+}
 
-    stream_accept_task.abort();
-    uni_accept_task.abort();
-    dgram_task.abort();
-    writer_task.abort();
-
-    end_session(session_id, &shared).await;
+pub(crate) async fn finish_session(
+    session_id: SessionId,
+    account_id: mumina_protocol::AccountId,
+    device: PublicKeyBytes,
+    conn: &PeerConn,
+    shared: &Shared,
+) {
+    end_session(session_id, shared).await;
     shared.games.disconnected(session_id, account_id).await;
-    conn.close(0u32.into(), b"session ended");
+    conn.close(b"session ended");
     info!(session_id, "Peer disconnected");
     shared.accounts.disconnected(account_id, device).await;
-    Ok(())
 }
 
 /// Challenge the client and find out which account its device belongs to. `None` when it was
 /// refused, and told so.
 async fn authenticate(
-    conn: &quinn::Connection,
-    ctrl_send: &mut quinn::SendStream,
-    ctrl_recv: &mut quinn::RecvStream,
+    conn: &PeerConn,
+    ctrl_send: &mut PeerSend,
+    ctrl_recv: &mut PeerRecv,
     shared: &Shared,
 ) -> Result<Option<(PublicKeyBytes, Login)>, ServerError> {
     let nonce = random_bytes();
@@ -325,9 +404,16 @@ async fn authenticate(
         nonce,
         max_upload_bytes: shared.config.max_upload_bytes,
     };
-    write_cbor_frame(ctrl_send, &hello).await?;
+    ctrl_send
+        .write_cbor_frame(&hello)
+        .await
+        .map_err(ServerError::Store)?;
 
-    let Some(auth_msg) = read_cbor_frame::<ControlMessage>(ctrl_recv).await? else {
+    let Some(auth_msg) = ctrl_recv
+        .read_cbor_frame::<ControlMessage>()
+        .await
+        .map_err(|e| ServerError::Store(e.to_string()))?
+    else {
         return Ok(None);
     };
     let other = |reason| AuthFailure::Refused {
@@ -348,7 +434,7 @@ async fn authenticate(
         reject_auth(conn, ctrl_send, failure).await?;
         return Ok(None);
     }
-    let address = conn.remote_address().ip();
+    let address = conn.remote_ip();
     match shared
         .accounts
         .authenticate(device_pubkey, credential, address)
@@ -362,13 +448,16 @@ async fn authenticate(
     }
 }
 
-async fn write_control(mut send: quinn::SendStream, mut messages: mpsc::Receiver<ControlMessage>) {
+pub(crate) async fn write_control(
+    mut send: PeerSend,
+    mut messages: mpsc::Receiver<ControlMessage>,
+) {
     while let Some(msg) = messages.recv().await {
-        if write_cbor_frame(&mut send, &msg).await.is_err() {
+        if send.write_cbor_frame(&msg).await.is_err() {
             break;
         }
     }
-    let _ = send.finish();
+    send.finish().await;
 }
 
 async fn accept_streams(conn: quinn::Connection, session_id: SessionId, shared: Shared) {
@@ -376,16 +465,23 @@ async fn accept_streams(conn: quinn::Connection, session_id: SessionId, shared: 
         let shared = shared.clone();
         tokio::spawn(async move {
             if let Ok(kind) = read_stream_kind(&mut recv).await {
-                serve_stream(kind, send, recv, session_id, shared).await;
+                serve_stream(
+                    kind,
+                    PeerSend::Quic(send),
+                    PeerRecv::Quic(recv),
+                    session_id,
+                    shared,
+                )
+                .await;
             }
         });
     }
 }
 
-async fn serve_stream(
+pub(crate) async fn serve_stream(
     kind: StreamKind,
-    send: quinn::SendStream,
-    recv: quinn::RecvStream,
+    send: PeerSend,
+    recv: PeerRecv,
     session_id: SessionId,
     shared: Shared,
 ) {
@@ -426,6 +522,11 @@ async fn serve_stream(
         | StreamKind::Racing
         | StreamKind::TrackLibrary
         | StreamKind::Coop => {
+            // Arcade streams are desktop QUIC only (web/iOS PWA has zero games).
+            let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) else {
+                debug!(session_id, ?kind, "ignoring game stream on non-QUIC peer");
+                return;
+            };
             let peer = StreamPeer {
                 session_id,
                 account_id,
@@ -483,15 +584,25 @@ async fn forward_voice(
     state: Arc<RwLock<ServerState>>,
 ) {
     while let Ok(dgram) = recv_voice_datagram(&conn).await {
-        let forward = {
-            let guard = state.read().await;
-            guard.collect_voice_forward_targets(session_id, dgram)
-        };
-        if let Some((encoded, targets)) = forward {
-            for target in targets {
-                if let Err(err) = target.send_datagram(encoded.clone()) {
-                    debug!(session_id, error = %err, "datagram forward skipped");
-                }
+        forward_voice_datagram(session_id, dgram, &state).await;
+    }
+}
+
+/// Audio-blind SFU forwarding of one decoded `VoiceDatagram` to all other non-deafened peers
+/// in the sender's channel (QUIC and Web peers alike).
+pub(crate) async fn forward_voice_datagram(
+    session_id: SessionId,
+    dgram: VoiceDatagram,
+    state: &Arc<RwLock<ServerState>>,
+) {
+    let forward = {
+        let guard = state.read().await;
+        guard.collect_voice_forward_targets(session_id, dgram)
+    };
+    if let Some((encoded, targets)) = forward {
+        for target in targets {
+            if let Err(err) = target.send_datagram(encoded.clone()) {
+                debug!(session_id, error = %err, "datagram forward skipped");
             }
         }
     }
@@ -522,24 +633,20 @@ async fn end_session(session_id: SessionId, shared: &Shared) {
 
 /// Tell a client why its session ends, and close the connection once that has had a moment to
 /// arrive.
-pub(crate) fn disconnect(
-    conn: quinn::Connection,
-    control_tx: &mpsc::Sender<ControlMessage>,
-    reason: &str,
-) {
+pub(crate) fn disconnect(conn: PeerConn, control_tx: &mpsc::Sender<ControlMessage>, reason: &str) {
     let _ = control_tx.try_send(ControlMessage::Kicked {
         reason: reason.to_string(),
     });
     let reason = reason.to_string();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(120)).await;
-        conn.close(0u32.into(), reason.as_bytes());
+        conn.close(reason.as_bytes());
     });
 }
 
 async fn reject_auth(
-    conn: &quinn::Connection,
-    ctrl_send: &mut quinn::SendStream,
+    conn: &PeerConn,
+    ctrl_send: &mut PeerSend,
     failure: AuthFailure,
 ) -> Result<(), ServerError> {
     let (code, reason) = match failure {
@@ -552,9 +659,12 @@ async fn reject_auth(
             )
         }
     };
-    write_cbor_frame(ctrl_send, &ControlMessage::AuthErr { reason, code }).await?;
-    let _ = ctrl_send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+    ctrl_send
+        .write_cbor_frame(&ControlMessage::AuthErr { reason, code })
+        .await
+        .map_err(ServerError::Store)?;
+    ctrl_send.finish().await;
+    conn.wait_closed(Duration::from_secs(2)).await;
     Ok(())
 }
 

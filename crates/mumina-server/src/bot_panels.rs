@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{BotPanel, BotPanelEntry, BotPanelFrame, BotPanelResponse, SessionId};
 use tokio::sync::mpsc;
 use tracing::debug;
@@ -162,9 +161,11 @@ pub struct PanelPeer {
     pub is_bot: bool,
 }
 
+use crate::transport::{PeerRecv, PeerSend};
+
 pub async fn handle_bot_panel_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     mut peer: PanelPeer,
     hub: BotPanelHub,
     state: Arc<tokio::sync::RwLock<crate::state::ServerState>>,
@@ -174,14 +175,14 @@ pub async fn handle_bot_panel_stream(
 
     let writer = tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
-            if write_cbor_frame(&mut send, &frame).await.is_err() {
+            if send.write_cbor_frame(&frame).await.is_err() {
                 break;
             }
         }
-        let _ = send.finish();
+        send.finish().await;
     });
 
-    while let Ok(Some(frame)) = read_cbor_frame::<BotPanelFrame>(&mut recv).await {
+    while let Ok(Some(frame)) = recv.read_cbor_frame::<BotPanelFrame>().await {
         if matches!(frame, BotPanelFrame::Request { .. }) {
             let guard = state.read().await;
             let Some(session) = guard.sessions.get(&peer.session_id) else {

@@ -200,6 +200,7 @@ fn manage(command: Command) -> Result<(), ServerError> {
                 cfg.listen_addr.port(),
                 &token,
                 &server_fingerprint(&cfg)?,
+                cfg.effective_web_url().as_deref(),
             );
             Ok(())
         }
@@ -263,13 +264,23 @@ fn init(data_dir: &Path, san: Vec<String>) -> Result<(), ServerError> {
         cfg.listen_addr.port(),
         &done.admin_invite_token,
         &done.fingerprint,
+        cfg.effective_web_url().as_deref(),
     );
     Ok(())
 }
 
-fn print_link(host: Option<&str>, port: u16, token: &str, fingerprint: &str) {
+fn print_link(
+    host: Option<&str>,
+    port: u16,
+    token: &str,
+    fingerprint: &str,
+    web_url: Option<&str>,
+) {
     let uri = invite_uri(host.unwrap_or(UNKNOWN_HOST), port, token, fingerprint);
     println!("  {uri}");
+    if let Some(web) = web_url {
+        println!("  {web}/#invite={token}");
+    }
     if host.is_none() {
         println!("Replace {UNKNOWN_HOST} with the name or address people reach this server at.");
     }

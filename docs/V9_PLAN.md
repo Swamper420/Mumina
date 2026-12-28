@@ -12,7 +12,7 @@ This blueprint captures all finalized architectural decisions for Mumina's `v8.5
 
 ## Status (2026-12-28)
 
-`v8.5.1` is still the released version. The v9 work below is on `main` but not released, and the workspace version is still `8.5.1`.
+`v9.0.0` is prepared on `main` (`PROTOCOL_VERSION = 9`, workspace version `9.0.0`, release notes in `docs/release-notes/v9.0.0.md`). All five phases are implemented.
 
 | Phase | State |
 |---|---|
@@ -20,7 +20,7 @@ This blueprint captures all finalized architectural decisions for Mumina's `v8.5
 | 2. Arcade separation | Done (ADR 0018) |
 | 3. Protocol v9, accounts, invites, devices | Done (ADR 0016) |
 | 4. Maintainability | Done (ADR 0019) |
-| 5. Web / iOS PWA | Not started (ADR 0017 is reserved for it) |
+| 5. Web / iOS PWA | Done (ADR 0017) |
 
 **Phase 3 verification** included a v8.5.1 binary upgrade, downgrade and re-upgrade that retained all messages. The upgraded identities were bots. Unit tests cover human identities.
 

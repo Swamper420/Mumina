@@ -16,10 +16,13 @@ pub mod engine;
 pub mod jitter;
 #[cfg(feature = "devices")]
 pub mod media_output;
+#[cfg(feature = "opus")]
 pub mod mixer;
 pub mod model_manifest;
 pub mod normalizer;
+#[cfg(feature = "opus")]
 pub mod opus_codec;
+#[cfg(feature = "opus")]
 pub mod pipeline;
 pub mod resampler;
 #[cfg(feature = "devices")]
@@ -47,16 +50,19 @@ pub use engine::{
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 #[cfg(feature = "devices")]
 pub use media_output::{MediaAudioOutput, MediaAudioShared};
+#[cfg(feature = "opus")]
 pub use mixer::{MAX_SENDER_GAIN, MixerTelemetry, VoiceMixer};
 pub use model_manifest::{
     ModelManifest, ModelManifestEntry, compute_file_sha256, default_model_manifest, find_model,
     verify_model_sha256,
 };
 pub use normalizer::{NormalizerConfig, VoiceNormalizer};
+#[cfg(feature = "opus")]
 pub use opus_codec::{
     OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration, OpusMusicConfig, StereoOpusDecoder,
     StereoOpusEncoder, opus_packet_channels,
 };
+#[cfg(feature = "opus")]
 pub use pipeline::{
     CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame, SelfTestReport,
     run_dsp_loopback_self_test,
@@ -460,6 +466,7 @@ mod tests {
         assert!((compute_peak_db(&loud) - (-12.04)).abs() < 0.2);
     }
 
+    #[cfg(feature = "opus")]
     #[test]
     fn opus_sine_wave_round_trip_preserves_energy() {
         let mut enc = OpusEncoder::new(OpusConfig::default()).expect("encoder");
@@ -524,6 +531,7 @@ mod tests {
         assert!(!jb.is_active());
     }
 
+    #[cfg(feature = "opus")]
     #[test]
     fn mixer_sums_multiple_senders_with_soft_limiter() {
         let mut enc1 = OpusEncoder::new(OpusConfig::default()).expect("enc1");
@@ -575,6 +583,7 @@ mod tests {
         assert_eq!(mixer.speaking_senders(), vec![10, 20]);
     }
 
+    #[cfg(feature = "opus")]
     #[test]
     fn capture_processor_emits_eos_on_speaking_to_silent() {
         let enc = OpusEncoder::new(OpusConfig::default()).expect("enc");

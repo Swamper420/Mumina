@@ -17,7 +17,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 - Federation, multi-tenant cloud hosting, or public server directories.
 - Account registration flows, email verification, OAuth/OIDC, or complex RBAC hierarchies.
 - Full Signal/MLS end-to-end encryption (ratchets, multi-device key sync, safety numbers). Transport TLS 1.3 + server-side encryption at rest ("slight encryption") is the intentional security boundary.
-- iOS or browser web clients.
+- Native App Store iOS builds or WebView-wrapped desktop clients (Electron/Tauri/React). A self-hosted browser/iOS PWA served by `mumina-server --features web` is permitted per [ADR 0017](docs/adr/0017-web-ios-pwa-client.md).
 - Full WebRTC stack.
 
 ---
@@ -62,8 +62,10 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-games-client/       # Optional: `GamesClient` on top of client-core (race driver and sound, chickens, Draw & Guess)
 │   ├── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
 │   ├── mumina-e2e-tests/          # Loopback tests of client-core against a real mumina-server (test targets only)
-│   └── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
+│   ├── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
+│   └── mumina-web-core/           # Pure-Rust WASM core (protocol codecs, Ed25519 identity, voice jitter/VAD/mixer) for the self-hosted Web/iOS PWA (ADR 0017)
 ├── apps/
+│   ├── web/                       # Zero-Node Dark Aero Web / iOS PWA assets (ES modules, CSS, AudioWorklet, Service Worker); built via `scripts/build-web.sh`
 │   ├── desktop/
 │   │   ├── src/                   # Thin Slint view layer: maps ClientController snapshots/events onto Slint globals, forwards intents
 │   │   │   └── android/           # Android glue for the same client: JNI to MuminaActivity, storage paths, picker, Back, voice service

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
-use mumina_net::quinn;
 use mumina_protocol::{
     AccountId, ChannelId, ChannelInfo, ChatFrame, ControlMessage, MAX_SCREEN_SOURCE_NAME_CHARS,
     PeerInfo, PublicKeyBytes, Role, ScreenShareInfo, SessionId, VideoCodec, VideoFlags, VideoFrame,
@@ -15,6 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::accounts::AskedLists;
 use crate::store::accounts::Login;
+use crate::transport::PeerConn;
 use crate::video_relay::{
     ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
 };
@@ -28,7 +28,7 @@ pub struct ActiveSession {
     /// The device key this connection proved.
     pub(crate) device: PublicKeyBytes,
     pub(crate) asked: AskedLists,
-    pub conn: quinn::Connection,
+    pub conn: PeerConn,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
 }
@@ -44,7 +44,7 @@ pub struct SessionRegistration {
 /// A newly created watcher -> presenter forwarding stream that the caller must spawn a
 /// writer task for (and ask the presenter for a keyframe via `gate`).
 pub struct WatchSubscription {
-    pub watcher_conn: quinn::Connection,
+    pub watcher_conn: PeerConn,
     pub frame_rx: mpsc::Receiver<Bytes>,
     pub gate: Arc<KeyframeGate>,
 }
@@ -193,7 +193,7 @@ impl ServerState {
         &mut self,
         login: &Login,
         device: PublicKeyBytes,
-        conn: quinn::Connection,
+        conn: PeerConn,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Option<SessionRegistration> {
         if self.is_full() {
@@ -566,7 +566,7 @@ impl ServerState {
         &self,
         sender_session_id: SessionId,
         mut datagram: VoiceDatagram,
-    ) -> Option<(Bytes, Vec<quinn::Connection>)> {
+    ) -> Option<(Bytes, Vec<PeerConn>)> {
         let sender = self.sessions.get(&sender_session_id)?;
         if sender.peer.server_muted {
             return None;
@@ -679,7 +679,7 @@ impl ServerState {
     pub fn kick_target(
         &self,
         target_session_id: SessionId,
-    ) -> Option<(quinn::Connection, mpsc::Sender<ControlMessage>)> {
+    ) -> Option<(PeerConn, mpsc::Sender<ControlMessage>)> {
         let session = self.sessions.get(&target_session_id)?;
         Some((session.conn.clone(), session.control_tx.clone()))
     }

@@ -63,6 +63,46 @@ pub struct ServerConfig {
     /// Which games the server offers.
     #[serde(default)]
     pub games: GamesConfig,
+    /// Self-hosted Web / iOS PWA gateway (`feature = "web"`).
+    #[serde(default)]
+    pub web: WebConfig,
+}
+
+/// Default HTTPS / WebTransport port for the self-hosted Web / iOS PWA gateway.
+pub const DEFAULT_WEB_PORT: u16 = 7443;
+
+/// The `[web]` section: self-hosted Web / iOS PWA gateway. Parsed even when built without the
+/// `web` feature so configs stay portable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebConfig {
+    /// Enable the self-hosted HTTPS/WebSocket/WebTransport web gateway.
+    pub enabled: bool,
+    /// Listen address for HTTPS/WebSocket (TCP) and WebTransport/HTTP3 (UDP).
+    pub listen_addr: SocketAddr,
+    /// Optional custom PEM or DER TLS certificate path (e.g. Let's Encrypt / Tailscale).
+    /// When omitted, an auto-generated local Root CA (`mumina-ca.crt`) + leaf cert is used.
+    pub tls_cert_path: Option<PathBuf>,
+    /// Optional custom PEM or DER TLS private key path.
+    pub tls_key_path: Option<PathBuf>,
+    /// Public base URL (e.g. `https://chat.example.org:7443`) for invite and pairing links.
+    /// When omitted and `public_host` is set, defaults to `https://<public_host>:<port>`.
+    pub public_url: Option<String>,
+    /// Serve plain HTTP (for deployments behind a TLS-terminating reverse proxy).
+    pub behind_reverse_proxy: bool,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            listen_addr: SocketAddr::from(([0, 0, 0, 0], DEFAULT_WEB_PORT)),
+            tls_cert_path: None,
+            tls_key_path: None,
+            public_url: None,
+            behind_reverse_proxy: false,
+        }
+    }
 }
 
 /// The `[games]` section: everything is offered unless switched off. A server built without the
@@ -118,6 +158,37 @@ impl ServerConfig {
             allow_member_invites: false,
             public_host: None,
             games: GamesConfig::default(),
+            web: WebConfig::default(),
+        }
+    }
+
+    /// Public base URL of the hosted web client when the `web` feature is built and `[web].enabled`
+    /// is true.
+    #[must_use]
+    pub fn effective_web_url(&self) -> Option<String> {
+        if !cfg!(feature = "web") || !self.web.enabled {
+            return None;
+        }
+        if let Some(url) = &self.web.public_url {
+            let trimmed = url.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        let host = self.public_host.as_deref()?.trim();
+        if host.is_empty() {
+            return None;
+        }
+        let port = self.web.listen_addr.port();
+        let host_fmt = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        if port == 443 {
+            Some(format!("https://{host_fmt}"))
+        } else {
+            Some(format!("https://{host_fmt}:{port}"))
         }
     }
 

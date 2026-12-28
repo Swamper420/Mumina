@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{
     ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest, ChunkedDownloadResponse,
     ChunkedUploadInit, ChunkedUploadInitResponse, PublicKeyBytes,
@@ -13,40 +12,37 @@ use tracing::warn;
 
 use crate::state::ServerState;
 use crate::store::{OpenedMediaBlob, ServerStore};
+use crate::transport::{PeerRecv, PeerSend, StreamReadError};
 
-pub(super) async fn handle_media_upload_chunked_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+pub(crate) async fn handle_media_upload_chunked_stream(
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     pubkey: PublicKeyBytes,
     state: Arc<RwLock<ServerState>>,
     store: ServerStore,
 ) {
-    let req = match read_cbor_frame::<ChunkedUploadInit>(&mut recv).await {
+    let req = match recv.read_cbor_frame::<ChunkedUploadInit>().await {
         Ok(Some(r)) => r,
         Ok(None) => return,
         Err(err) => {
-            let _ = write_cbor_frame(
-                &mut send,
-                &ChunkedUploadInitResponse::Err {
+            let _ = send
+                .write_cbor_frame(&ChunkedUploadInitResponse::Err {
                     reason: format!("invalid chunked upload init: {err}"),
-                },
-            )
-            .await;
-            let _ = send.finish();
+                })
+                .await;
+            send.finish().await;
             return;
         }
     };
 
     if !state.read().await.has_channel(req.channel_id) {
-        let _ = write_cbor_frame(
-            &mut send,
-            &ChunkedUploadInitResponse::Err {
+        let _ = send
+            .write_cbor_frame(&ChunkedUploadInitResponse::Err {
                 reason: format!("unknown channel_id {}", req.channel_id),
-            },
-        )
-        .await;
-        let _ = send.finish();
-        let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+            })
+            .await;
+        send.finish().await;
+        send.wait_stopped(Duration::from_secs(2)).await;
         return;
     }
 
@@ -57,7 +53,7 @@ pub(super) async fn handle_media_upload_chunked_stream(
         },
     };
 
-    if write_cbor_frame(&mut send, &init_resp).await.is_err() {
+    if send.write_cbor_frame(&init_resp).await.is_err() {
         if let ChunkedUploadInitResponse::Ready { upload_id, .. } = init_resp {
             store.release_chunked_upload(upload_id, false).await;
         }
@@ -71,8 +67,8 @@ pub(super) async fn handle_media_upload_chunked_stream(
             ..
         } => (upload_id, chunk_size),
         ChunkedUploadInitResponse::Deduplicated(_) | ChunkedUploadInitResponse::Err { .. } => {
-            let _ = send.finish();
-            let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+            send.finish().await;
+            send.wait_stopped(Duration::from_secs(2)).await;
             return;
         }
     };
@@ -81,32 +77,26 @@ pub(super) async fn handle_media_upload_chunked_stream(
     let mut discard_on_exit = false;
 
     loop {
-        let header = match read_cbor_frame::<ChunkUploadHeader>(&mut recv).await {
+        let header = match recv.read_cbor_frame::<ChunkUploadHeader>().await {
             Ok(Some(h)) => h,
-            Err(mumina_net::NetError::ReadExact(quinn::ReadExactError::ReadError(
-                quinn::ReadError::Reset(code),
-            ))) if code == mumina_protocol::UPLOAD_CANCELLED.into() => {
+            Err(StreamReadError::UploadCancelled) => {
                 discard_on_exit = true;
                 break;
             }
             Ok(None) | Err(_) => break,
         };
         if header.len == 0 || header.len > chunk_size {
-            let _ = write_cbor_frame(
-                &mut send,
-                &ChunkUploadAck::Err {
+            let _ = send
+                .write_cbor_frame(&ChunkUploadAck::Err {
                     reason: format!("invalid chunk length {} (max {chunk_size})", header.len),
-                },
-            )
-            .await;
+                })
+                .await;
             discard_on_exit = true;
             break;
         }
-        let payload = match read_exact_chunk(&mut recv, header.len as usize).await {
+        let payload = match recv.read_exact_chunk(header.len as usize).await {
             Ok(Some(buf)) => buf,
-            Err(quinn::ReadError::Reset(code))
-                if code == mumina_protocol::UPLOAD_CANCELLED.into() =>
-            {
+            Err(StreamReadError::UploadCancelled) => {
                 discard_on_exit = true;
                 break;
             }
@@ -135,7 +125,7 @@ pub(super) async fn handle_media_upload_chunked_stream(
         } else if matches!(ack, ChunkUploadAck::Err { .. }) {
             discard_on_exit = true;
         }
-        if write_cbor_frame(&mut send, &ack).await.is_err() || done {
+        if send.write_cbor_frame(&ack).await.is_err() || done {
             break;
         }
     }
@@ -145,18 +135,18 @@ pub(super) async fn handle_media_upload_chunked_stream(
             .release_chunked_upload(upload_id, discard_on_exit)
             .await;
     }
-    let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+    send.finish().await;
+    send.wait_stopped(Duration::from_secs(2)).await;
 }
 
-pub(super) async fn handle_media_download_chunked_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+pub(crate) async fn handle_media_download_chunked_stream(
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     store: ServerStore,
 ) {
     let mut cached: Option<(String, OpenedMediaBlob)> = None;
 
-    while let Ok(Some(req)) = read_cbor_frame::<ChunkedDownloadRequest>(&mut recv).await {
+    while let Ok(Some(req)) = recv.read_cbor_frame::<ChunkedDownloadRequest>().await {
         let blob_ref = match &cached {
             Some((id, blob)) if id == &req.media_id => Ok(blob),
             _ => match store.open_media_blob(req.media_id.clone()).await {
@@ -171,14 +161,12 @@ pub(super) async fn handle_media_download_chunked_stream(
         let blob = match blob_ref {
             Ok(b) => b,
             Err(err) => {
-                if write_cbor_frame(
-                    &mut send,
-                    &ChunkedDownloadResponse::Err {
+                if send
+                    .write_cbor_frame(&ChunkedDownloadResponse::Err {
                         reason: err.to_string(),
-                    },
-                )
-                .await
-                .is_err()
+                    })
+                    .await
+                    .is_err()
                 {
                     return;
                 }
@@ -190,14 +178,12 @@ pub(super) async fn handle_media_download_chunked_stream(
             match blob.stream_range(req.offset, req.max_len, req.chunk_size) {
                 Ok(v) => v,
                 Err(err) => {
-                    if write_cbor_frame(
-                        &mut send,
-                        &ChunkedDownloadResponse::Err {
+                    if send
+                        .write_cbor_frame(&ChunkedDownloadResponse::Err {
                             reason: err.to_string(),
-                        },
-                    )
-                    .await
-                    .is_err()
+                        })
+                        .await
+                        .is_err()
                     {
                         return;
                     }
@@ -205,18 +191,16 @@ pub(super) async fn handle_media_download_chunked_stream(
                 }
             };
 
-        if write_cbor_frame(
-            &mut send,
-            &ChunkedDownloadResponse::Ok {
+        if send
+            .write_cbor_frame(&ChunkedDownloadResponse::Ok {
                 meta: blob.meta.clone(),
                 content_sha256: blob.content_sha256,
                 offset: req.offset,
                 length,
                 chunk_size,
-            },
-        )
-        .await
-        .is_err()
+            })
+            .await
+            .is_err()
         {
             return;
         }
@@ -224,7 +208,7 @@ pub(super) async fn handle_media_download_chunked_stream(
         while let Some(chunk_res) = rx.recv().await {
             match chunk_res {
                 Ok((header, bytes)) => {
-                    if write_cbor_frame(&mut send, &header).await.is_err()
+                    if send.write_cbor_frame(&header).await.is_err()
                         || send.write_all(&bytes).await.is_err()
                     {
                         return;
@@ -232,28 +216,13 @@ pub(super) async fn handle_media_download_chunked_stream(
                 }
                 Err(err) => {
                     warn!(error = %err, "aborting chunked download stream due to decrypt/read error");
-                    let _ = send.reset(1u32.into());
+                    send.reset(1);
                     return;
                 }
             }
         }
     }
 
-    let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
-}
-
-async fn read_exact_chunk(
-    recv: &mut quinn::RecvStream,
-    target_len: usize,
-) -> Result<Option<Vec<u8>>, quinn::ReadError> {
-    let mut buf = vec![0u8; target_len];
-    let mut filled = 0;
-    while filled < target_len {
-        match recv.read(&mut buf[filled..]).await? {
-            Some(n) => filled += n,
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(buf))
+    send.finish().await;
+    send.wait_stopped(Duration::from_secs(2)).await;
 }

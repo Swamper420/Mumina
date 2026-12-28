@@ -14,7 +14,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
    - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`.
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
-   - WebView/web UI stacks (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`).
+   - WebView/web UI stacks for desktop/Android (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop & Android UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`). A self-hosted zero-Node browser/iOS PWA served by `mumina-server --features web` is permitted per `docs/adr/0017-web-ios-pwa-client.md`.
 3. **Keep `mumina-server` audio-blind.** The server is a pure SFU packet forwarder for voice datagrams. NEVER decode, mix, or run noise suppression on the server.
 4. **No fake implementations.** Never silently stub out cryptography, TOFU verification, or DPDFNet denoising as "working" when it is a no-op. If a feature is gated (e.g., `BypassDenoiser` when model weights are absent), surface that state explicitly in types and UI.
 
@@ -196,8 +196,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v8.5.1` (`PROTOCOL_VERSION = 8`).
-- **In progress:** v9.0 (`PROTOCOL_VERSION = 9` on `main`, workspace version still `8.5.1`). Phases 1–4 are implemented and Phase 5 has not started. Read the Status section of [docs/V9_PLAN.md](./docs/V9_PLAN.md) for what is verified and what comes next.
+- **Current release:** `v9.0.0` (`PROTOCOL_VERSION = 9`). All 5 phases of [docs/V9_PLAN.md](./docs/V9_PLAN.md) are implemented.
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

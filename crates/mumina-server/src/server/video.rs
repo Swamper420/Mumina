@@ -3,12 +3,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use mumina_net::{quinn, read_video_frame, write_stream_kind};
-use mumina_protocol::{ControlMessage, SessionId, StreamKind};
+use mumina_net::{quinn, read_video_frame};
+use mumina_protocol::{ControlMessage, SessionId};
 use tokio::sync::{RwLock, mpsc};
 use tracing::debug;
 
 use crate::state::{ServerState, WatchSubscription};
+use crate::transport::PeerConn;
 use crate::video_relay::{VIDEO_STREAM_RESTART_CODE, fan_out};
 
 use super::broadcast_control;
@@ -88,26 +89,15 @@ pub(super) fn spawn_watcher_stream(sub: WatchSubscription) {
     tokio::spawn(run_watcher_video_writer(sub.watcher_conn, sub.frame_rx));
 }
 
-async fn run_watcher_video_writer(
-    conn: quinn::Connection,
-    mut frame_rx: mpsc::Receiver<bytes::Bytes>,
-) {
-    let Ok(mut send) = conn.open_uni().await else {
+async fn run_watcher_video_writer(conn: PeerConn, mut frame_rx: mpsc::Receiver<bytes::Bytes>) {
+    let Some(mut sink) = conn.open_video_sink().await else {
         return;
     };
-    // Video must never starve voice/control/chat streams on a congested link.
-    let _ = send.set_priority(-1);
-    if write_stream_kind(&mut send, StreamKind::VideoTrack)
-        .await
-        .is_err()
-    {
-        return;
-    }
     while let Some(encoded_frame) = frame_rx.recv().await {
-        if send.write_all(&encoded_frame).await.is_err() {
+        if !sink.send_frame(encoded_frame).await {
             return;
         }
     }
     // Unsubscribed, resynced, or share ended: discard anything still buffered for this watcher.
-    let _ = send.reset(quinn::VarInt::from_u32(VIDEO_STREAM_RESTART_CODE));
+    sink.finish_reset();
 }

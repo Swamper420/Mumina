@@ -24,9 +24,9 @@ async fn broadcast_chat(targets: &[mpsc::Sender<ChatFrame>], msg: ChatFrame) {
     }
 }
 
-pub(super) async fn handle_chat_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+pub(crate) async fn handle_chat_stream(
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     session_id: SessionId,
     account: AccountId,
     state: Arc<RwLock<ServerState>>,
@@ -42,11 +42,11 @@ pub(super) async fn handle_chat_stream(
 
     let writer_task = tokio::spawn(async move {
         while let Some(frame) = chat_rx.recv().await {
-            if write_cbor_frame(&mut send, &frame).await.is_err() {
+            if send.write_cbor_frame(&frame).await.is_err() {
                 break;
             }
         }
-        let _ = send.finish();
+        send.finish().await;
     });
 
     match store.avatars().await {
@@ -102,7 +102,7 @@ pub(super) async fn handle_chat_stream(
     }
     let mut typing_channel: Option<ChannelId> = None;
     let mut typing_nickname = String::new();
-    while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut recv).await {
+    while let Ok(Some(frame)) = recv.read_cbor_frame::<ChatFrame>().await {
         // Looked up each time: the role can change, and a kicked session has no say.
         let is_admin = match state.read().await.sessions.get(&session_id) {
             Some(session) => session.peer.is_admin,

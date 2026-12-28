@@ -1,0 +1,18 @@
+{
+  "name": "Mumina",
+  "short_name": "Mumina",
+  "description": "Private self-hosted VoIP and persistent messaging",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111923",
+  "theme_color": "#1b2b3e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

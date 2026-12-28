@@ -53,3 +53,17 @@ racing = true
 draw = true
 # Pet chickens (nobody has one until they first open the page; none die while this is off)
 chickens = true
+
+# Optional self-hosted Web / iOS PWA gateway (requires `mumina-server --features web`, ADR 0017).
+[web]
+enabled = false
+# HTTPS/WebSocket (TCP) and HTTP/3 WebTransport (UDP) listen address
+listen_addr = "0.0.0.0:7443"
+# Optional PEM/DER TLS cert & key (Let's Encrypt / Tailscale). Leave omitted for auto-generated
+# local Root CA (`mumina-ca.crt.pem`) with 1-tap `/ca.mobileconfig` iOS profile.
+# tls_cert_path = "/etc/letsencrypt/live/chat.example.org/fullchain.pem"
+# tls_key_path = "/etc/letsencrypt/live/chat.example.org/privkey.pem"
+# Public base URL printed in invite & pairing links (defaults to https://<public_host>:<port>)
+# public_url = "https://chat.example.org:7443"
+# Set true only behind a TLS-terminating reverse proxy (disables direct HTTPS & WebTransport)
+behind_reverse_proxy = false

@@ -1,0 +1,267 @@
+// Browser/iOS voice pipeline: getUserMedia (hardware AEC/NS/AGC) + AudioWorklet + WASM
+// WebCaptureDsp & WebJitterMixer + WebCodecs Opus AudioEncoder/AudioDecoder + Screen WakeLock.
+
+export class VoiceEngine {
+  constructor(wasm, transport, onSpeakingChange) {
+    this.wasm = wasm;
+    this.transport = transport;
+    this.onSpeakingChange = onSpeakingChange;
+
+    this.ctx = null;
+    this.stream = null;
+    this.worklet = null;
+    this.dsp = new wasm.WebCaptureDsp(-42.0, -48.0, 220);
+    this.mixer = new wasm.WebJitterMixer();
+
+    this.channelId = null;
+    this.selfMuted = false;
+    this.selfDeafened = false;
+    this.usePtt = false;
+    this.pttActive = false;
+    this.generation = 1;
+    this.seq = 0;
+    this.timestamp = 0;
+    this.wakeLock = null;
+
+    this.opusEncoder = null;
+    this.opusDecoders = new Map(); // senderId -> { dec, queue }
+    this.playTimer = null;
+    this.pendingEncodedFlags = [];
+  }
+
+  denoiserStatus() {
+    return this.dsp.denoiser_status();
+  }
+
+  async start(channelId) {
+    this.channelId = channelId;
+    this.generation = (this.generation + 1) >>> 0;
+    this.seq = 0;
+    this.timestamp = 0;
+
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+      await this.ctx.audioWorklet.addModule('/js/worklet.js');
+    }
+    if (this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+
+    if (!this.stream) {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          sampleRate: 48000,
+          channelCount: 1,
+        },
+        video: false,
+      });
+    }
+
+    if (!this.worklet) {
+      const src = this.ctx.createMediaStreamSource(this.stream);
+      this.worklet = new AudioWorkletNode(this.ctx, 'mumina-audio-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      src.connect(this.worklet);
+      this.worklet.connect(this.ctx.destination);
+      this.worklet.port.onmessage = (ev) => this._onCaptureFrame(ev.data);
+    }
+
+    await this._initOpusEncoder();
+    this._startPlaybackLoop();
+    await this._acquireWakeLock();
+  }
+
+  async stop() {
+    this.channelId = null;
+    if (this.playTimer) {
+      clearInterval(this.playTimer);
+      this.playTimer = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.worklet) {
+      this.worklet.disconnect();
+      this.worklet = null;
+    }
+    if (this.opusEncoder) {
+      try { this.opusEncoder.close(); } catch {}
+      this.opusEncoder = null;
+    }
+    for (const entry of this.opusDecoders.values()) {
+      try { entry.dec.close(); } catch {}
+    }
+    this.opusDecoders.clear();
+    await this._releaseWakeLock();
+  }
+
+  setPeerGain(sessionId, gain) {
+    this.mixer.set_peer_gain(sessionId, gain);
+  }
+
+  setPeerMuted(sessionId, muted) {
+    this.mixer.set_peer_muted(sessionId, muted);
+  }
+
+  onIncomingDatagram(raw) {
+    if (this.selfDeafened || this.channelId === null) return;
+    try {
+      const hdr = JSON.parse(this.wasm.decode_voice_datagram_header(raw));
+      if (hdr.channel_id !== this.channelId) return;
+      const opus = raw.subarray(hdr.header_len, hdr.header_len + hdr.payload_len);
+      this.mixer.push_packet(
+        hdr.sender_id,
+        hdr.generation,
+        hdr.seq,
+        hdr.timestamp,
+        hdr.flags,
+        opus,
+      );
+    } catch {}
+  }
+
+  async _initOpusEncoder() {
+    if (typeof globalThis.AudioEncoder !== 'function') {
+      console.warn('WebCodecs AudioEncoder not available in this browser.');
+      return;
+    }
+    const cfg = {
+      codec: 'opus',
+      sampleRate: 48000,
+      numberOfChannels: 1,
+      bitrate: 64000,
+      opus: { frameDuration: 20000, application: 'voip' },
+    };
+    const sup = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
+    if (!sup.supported) return;
+    this.opusEncoder = new AudioEncoder({
+      output: (chunk) => {
+        if (this.channelId === null) return;
+        const opus = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(opus);
+        const flags = this.pendingEncodedFlags.shift() ?? 0;
+        const dgram = this.wasm.encode_voice_datagram(
+          this.channelId,
+          this.generation,
+          this.seq++,
+          this.timestamp,
+          flags,
+          opus,
+        );
+        this.timestamp = (this.timestamp + 960) >>> 0;
+        this.transport.sendVoiceDatagram(dgram);
+      },
+      error: (err) => console.warn('Opus AudioEncoder error:', err),
+    });
+    this.opusEncoder.configure(cfg);
+  }
+
+  _onCaptureFrame(pcm) {
+    if (this.channelId === null || this.selfMuted || this.selfDeafened) return;
+    const flagsMask = this.dsp.process_frame(pcm, this.pttActive, this.usePtt);
+    if (flagsMask === 0) return;
+
+    const wireFlags = (flagsMask & 2) ? 1 : 0; // VoiceFlags::END_OF_STREAM = 1
+    if (this.opusEncoder && this.opusEncoder.state === 'configured') {
+      this.pendingEncodedFlags.push(wireFlags);
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate: 48000,
+        numberOfFrames: pcm.length,
+        numberOfChannels: 1,
+        timestamp: Math.round(performance.now() * 1000),
+        data: pcm,
+      });
+      this.opusEncoder.encode(audioData);
+      audioData.close();
+    }
+  }
+
+  _startPlaybackLoop() {
+    if (this.playTimer) clearInterval(this.playTimer);
+    this.playTimer = setInterval(() => {
+      if (this.channelId === null || this.selfDeafened) return;
+      const popped = JSON.parse(this.mixer.pop_tick_json());
+      const speaking = Array.from(this.mixer.speaking_senders());
+      this.onSpeakingChange?.(speaking);
+
+      for (const item of popped) {
+        if (item.kind === 'packet' && item.opus_b64) {
+          this._decodePeerOpus(item.sender_id, base64ToBytes(item.opus_b64));
+        }
+      }
+
+      const readyIds = [];
+      const chunks = [];
+      for (const [sid, entry] of this.opusDecoders.entries()) {
+        if (entry.queue.length > 0) {
+          readyIds.push(sid);
+          chunks.push(entry.queue.shift());
+        }
+      }
+      if (readyIds.length > 0 && this.worklet) {
+        const flat = new Float32Array(readyIds.length * 960);
+        chunks.forEach((c, i) => flat.set(c.subarray(0, 960), i * 960));
+        const mixed = this.mixer.mix_decoded_frames(new Uint16Array(readyIds), flat, 960);
+        this.worklet.port.postMessage(mixed);
+      }
+    }, 20);
+  }
+
+  _decodePeerOpus(senderId, opusBytes) {
+    if (typeof globalThis.AudioDecoder !== 'function') return;
+    let entry = this.opusDecoders.get(senderId);
+    if (!entry) {
+      entry = { queue: [], dec: null };
+      entry.dec = new AudioDecoder({
+        output: (audioData) => {
+          const pcm = new Float32Array(audioData.numberOfFrames);
+          audioData.copyTo(pcm, { planeIndex: 0, format: 'f32-planar' });
+          audioData.close();
+          if (entry.queue.length < 6) entry.queue.push(pcm);
+        },
+        error: () => {},
+      });
+      entry.dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1 });
+      this.opusDecoders.set(senderId, entry);
+    }
+    if (entry.dec.state === 'configured') {
+      entry.dec.decode(
+        new EncodedAudioChunk({
+          type: 'key',
+          timestamp: Math.round(performance.now() * 1000),
+          data: opusBytes,
+        }),
+      );
+    }
+  }
+
+  async _acquireWakeLock() {
+    if ('wakeLock' in navigator) {
+      try {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+      } catch {}
+    }
+  }
+
+  async _releaseWakeLock() {
+    if (this.wakeLock) {
+      try { await this.wakeLock.release(); } catch {}
+      this.wakeLock = null;
+    }
+  }
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}

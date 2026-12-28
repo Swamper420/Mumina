@@ -87,7 +87,9 @@ jobs:
       - name: Run Clippy
         env:
           RUSTFLAGS: -C linker=clang -C link-arg=-fuse-ld=mold
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p mumina-server --features web --all-targets -- -D warnings
 
   verify-tests:
     name: Workspace Tests
@@ -126,7 +128,9 @@ jobs:
       - name: Run Rust workspace tests
         env:
           RUSTFLAGS: -C linker=clang -C link-arg=-fuse-ld=mold
-        run: cargo nextest run --workspace --no-fail-fast
+        run: |
+          cargo nextest run --workspace --no-fail-fast
+          cargo test -p mumina-server --features web --test web_gateway
 
   verify-windows:
     name: Windows Client Crates (DXGI capture, FFmpeg shim, Slint desktop)
@@ -186,12 +190,19 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},wasm32-unknown-unknown
+
+      - uses: taiki-e/install-action@wasm-bindgen-cli
+        with:
+          tool: wasm-bindgen-cli@0.2.130
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: server-${{ matrix.arch }}
           cache-workspace-crates: true
+
+      - name: Build embedded Web / iOS PWA bundle
+        run: ./scripts/build-web.sh
 
       - name: Build mumina-server release binary (${{ matrix.arch }})
         env:
@@ -199,7 +210,9 @@ jobs:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
           MUMINA_UPDATE_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY || vars.TAURI_SIGNING_PUBLIC_KEY }}
-        run: cargo build --release --target ${{ matrix.target }} -p mumina-server -p mumina-update
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p mumina-server --features web
+          cargo build --release --target ${{ matrix.target }} -p mumina-update
 
       - name: Bundle server tarball
         run: |

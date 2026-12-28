@@ -37,7 +37,8 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Desktop packaging output (AppImage / NSIS installer, see apps/desktop/packaging/)
+# Desktop & Web PWA build outputs
 /dist/
+apps/web/dist/
 *.AppImage
 __pycache__/

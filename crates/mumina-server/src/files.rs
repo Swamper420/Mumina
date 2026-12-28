@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use mumina_net::{quinn, read_cbor_frame, write_cbor_frame};
 use mumina_protocol::{AccountId, FilesFrame, SessionId};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{RwLock, mpsc};
@@ -11,10 +10,11 @@ use tracing::debug;
 
 use crate::state::ServerState;
 use crate::store::ServerStore;
+use crate::transport::{PeerRecv, PeerSend};
 
 pub async fn handle_files_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
+    mut send: PeerSend,
+    mut recv: PeerRecv,
     session_id: SessionId,
     account: AccountId,
     state: Arc<RwLock<ServerState>>,
@@ -39,14 +39,14 @@ pub async fn handle_files_stream(
                     Err(RecvError::Closed) => break,
                 },
             };
-            if write_cbor_frame(&mut send, &frame).await.is_err() {
+            if send.write_cbor_frame(&frame).await.is_err() {
                 break;
             }
         }
-        let _ = send.finish();
+        send.finish().await;
     });
 
-    while let Ok(Some(frame)) = read_cbor_frame::<FilesFrame>(&mut recv).await {
+    while let Ok(Some(frame)) = recv.read_cbor_frame::<FilesFrame>().await {
         // Looked up each time: the role can change, and a kicked session has no say.
         let is_admin = match state.read().await.sessions.get(&session_id) {
             Some(session) => session.peer.is_admin,
