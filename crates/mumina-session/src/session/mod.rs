@@ -118,6 +118,17 @@ impl ClientSession {
     }
 
     #[must_use]
+    pub fn remote_address(&self) -> std::net::SocketAddr {
+        self.conn.remote_address()
+    }
+
+    /// The connection ended, for whatever reason.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.conn.close_reason().is_some()
+    }
+
+    #[must_use]
     pub const fn server_cert_fingerprint(&self) -> [u8; 32] {
         self.server_cert_fingerprint
     }

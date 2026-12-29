@@ -2,12 +2,13 @@
 //! what keeps a running share within its budget.
 
 pub mod adapt;
+pub mod device;
 pub mod eligible;
 pub mod measure;
 pub mod pacer;
 pub mod quality;
-mod results;
-mod route;
+pub(crate) mod results;
+pub(crate) mod route;
 pub mod setup;
 pub mod upload_test;
 

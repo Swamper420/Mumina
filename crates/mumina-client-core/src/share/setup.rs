@@ -45,6 +45,8 @@ pub enum TestFailure {
     /// Voice suffered, so the test was stopped.
     VoiceImpaired,
     TimedOut,
+    /// A share of our own is running.
+    Sharing,
     /// The server measures differently.
     ServerMismatch,
 }
@@ -61,6 +63,7 @@ impl TestFailure {
             Self::Unstable => "The connection was too uneven to measure.",
             Self::VoiceImpaired => "The test was stopped because it disturbed voice.",
             Self::TimedOut => "The test took too long.",
+            Self::Sharing => "Stop sharing before you test the connection.",
             Self::ServerMismatch => "This server uses another version of the test.",
         }
     }

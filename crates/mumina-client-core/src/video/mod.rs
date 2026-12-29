@@ -7,6 +7,6 @@ mod share_audio_rx;
 mod share_audio_tx;
 pub mod sink;
 
-pub use sender::{AbrController, AbrDecision, ShareControl, SharePipeline};
+pub use sender::{ShareBudget, ShareControl, SharePipeline};
 pub use share_audio_rx::{ShareAudioRx, ShareAudioStats};
 pub use sink::{VideoPull, VideoPullMode, VideoSinkHub, VideoStreamTelemetry};

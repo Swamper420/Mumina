@@ -36,9 +36,12 @@ mod mic;
 mod model_install;
 mod screen_share;
 mod share_audio;
+mod share_desk;
+mod share_monitor;
 mod share_setup;
 mod sounds;
 mod watch_party;
+mod watch_share;
 
 mod audio_settings;
 mod chat;
@@ -60,11 +63,11 @@ pub use invite::{
 };
 pub use mic::MicTake;
 use screen_share::ActiveLocalShare;
-pub use screen_share::{EncoderProbe, VideoCodecStatus};
 pub use share_audio::{ShareAudioOptions, ShareAudioRequest};
 pub use sounds::{SOUND_MAX, SavedSounds, SoundRecording, SoundView, SoundsView};
 use watch_party::PartyPlayer;
 pub use watch_party::WatchPartyPlayerView;
+pub use watch_share::{EncoderProbe, VideoCodecStatus};
 
 use crate::video::VideoSinkHub;
 
@@ -492,7 +495,7 @@ impl ControllerState {
                 .screen
                 .local_share
                 .as_ref()
-                .and_then(ActiveLocalShare::encoder_info),
+                .map(ActiveLocalShare::encoder_info),
             local_share_status: self
                 .screen
                 .local_share
@@ -575,6 +578,7 @@ pub struct ClientController {
     signals: Arc<SessionSignals>,
     /// Address and certificate of the current server, for [`Self::share_uri`].
     server_link: Arc<std::sync::Mutex<Option<InviteUri>>>,
+    share_desk: Arc<share_desk::ShareDesk>,
 }
 
 fn lock_link(
@@ -630,6 +634,10 @@ impl ClientController {
             cue_router.set_pack(pack.clips);
         }
 
+        let share_desk = Arc::new(share_desk::ShareDesk::new(
+            events_tx.clone(),
+            engine.config_dir().join(crate::share::results::FILE_NAME),
+        ));
         let signals = Arc::new(SessionSignals::default());
         let server_link = Arc::new(std::sync::Mutex::new(None));
         let state = ControllerState {
@@ -716,6 +724,7 @@ impl ClientController {
             cue_router,
             signals,
             server_link,
+            share_desk,
         }
     }
 
