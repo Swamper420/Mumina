@@ -20,13 +20,15 @@ const STEP: Duration = Duration::from_millis(400);
 const HOLD: Duration = Duration::from_millis(2_600);
 /// A hold cut short by the time limit still counts from here on.
 const SHORTEST_HOLD: Duration = Duration::from_millis(2_000);
-/// Reports that say a rate on the way up does not get through, before that is believed.
-const DIRTY_REPORTS: u32 = 2;
+/// Reports in a row that say a rate on the way up does not get through, before that is believed.
+/// The transport itself needs a round trip or more to follow a doubled rate.
+const DIRTY_REPORTS: u32 = 3;
 /// The same for a held rate. A lost packet or a large picture leaves a queue that empties again,
 /// more slowly the closer the rate is to the limit.
 const LATE_REPORTS: u32 = 3;
-/// Added delay of a queue.
+/// Added delay of a queue, on top of what jitter causes on this link anyway.
 const QUEUE_US: u32 = 50_000;
+const MOST_JITTER_US: u32 = 25_000;
 /// Offered and arrived, in percent.
 const DELIVERED_PCT: u64 = 95;
 /// Below the arrival rate of an overloaded link, in percent.
@@ -85,6 +87,8 @@ pub struct Measurement {
     bps: u64,
     step_since: Duration,
     dirty: u32,
+    /// Delay at rates that got through easily.
+    usual_us: u32,
     last: Option<Arrived>,
     /// Arrival rate between the reports of this step.
     rates: Vec<u64>,
@@ -108,6 +112,7 @@ impl Measurement {
             bps: FIRST_BPS,
             step_since: Duration::ZERO,
             dirty: 0,
+            usual_us: MOST_JITTER_US,
             last: None,
             rates: Vec::new(),
             stalls: 0,
@@ -170,7 +175,7 @@ impl Measurement {
                     return;
                 }
                 // At the moment a link overloads, a single report is far off in either direction.
-                let arrived = arrived.unwrap_or_else(|| middle(&mut self.rates));
+                let arrived = arrived.unwrap_or_else(|| carried(&mut self.rates));
                 let next_bps = arrived.min(self.bps) * BACK_OFF_PCT / 100;
                 let bytes = next_bps / 8 * HOLD.as_millis() as u64 / 1_000;
                 if now + SHORTEST_HOLD > DEADLINE
@@ -194,7 +199,7 @@ impl Measurement {
             }
             Phase::Hold { seen, .. } => {
                 if now >= DEADLINE {
-                    let result = conclude(seen, self.bps, self.stalls);
+                    let result = conclude(seen, self.bps, self.stalls, QUEUE_US + self.usual_us);
                     self.finish(result.ok_or(TestFailure::TimedOut));
                 }
             }
@@ -215,7 +220,11 @@ impl Measurement {
             self.rates.push(lately.unwrap_or_else(from_start));
         }
         let bps = self.bps;
-        let queue = report.median_delay_us > QUEUE_US;
+        if matches!(self.phase, Phase::Climb) && self.step > 1 {
+            self.usual_us = self.usual_us.min(report.median_delay_us);
+        }
+        let queue_us = QUEUE_US + self.usual_us;
+        let queue = report.median_delay_us > queue_us;
         match &mut self.phase {
             Phase::Climb => {
                 if report.step_elapsed_us < STEP.as_micros() as u64 / 2 {
@@ -250,7 +259,7 @@ impl Measurement {
                     let arrived = seen.first().map_or(0, |first| between(first, &report));
                     self.back_off(Some(arrived.max(bps / 2)), now);
                 } else if report.step_elapsed_us >= HOLD.as_micros() as u64 * 95 / 100 {
-                    match conclude(seen, bps, self.stalls) {
+                    match conclude(seen, bps, self.stalls, queue_us) {
                         Some(result) => self.finish(Ok(result)),
                         None => {
                             let arrived = seen.first().map_or(0, |first| between(first, &report));
@@ -271,9 +280,12 @@ impl Measurement {
     }
 }
 
-fn middle(rates: &mut [u64]) -> u64 {
+/// What an overloaded link carries, from the intervals between reports. Early ones are low because
+/// the transport is still speeding up or recovering, so this is a little above the middle. The
+/// hold that follows decides.
+fn carried(rates: &mut [u64]) -> u64 {
     rates.sort_unstable();
-    rates.get(rates.len() / 2).copied().unwrap_or_default()
+    rates.get(rates.len() * 2 / 3).copied().unwrap_or_default()
 }
 
 fn rate(bytes: u64, over_us: u64) -> u64 {
@@ -288,12 +300,12 @@ fn between(first: &Arrived, last: &Arrived) -> u64 {
 }
 
 /// The rate that a hold proved, or `None` if it was too short or too uneven.
-fn conclude(seen: &[Arrived], offered: u64, stalls: u32) -> Option<u64> {
+fn conclude(seen: &[Arrived], offered: u64, stalls: u32, queue_us: u32) -> Option<u64> {
     let (first, last) = (seen.first()?, seen.last()?);
     if last.step_elapsed_us < SHORTEST_HOLD.as_micros() as u64 || stalls > 1 {
         return None;
     }
-    let late = seen.iter().filter(|r| r.median_delay_us > QUEUE_US).count();
+    let late = seen.iter().filter(|r| r.median_delay_us > queue_us).count();
     if late * 4 > seen.len() || between(first, last) * 100 < offered * DELIVERED_PCT {
         return None;
     }

@@ -205,19 +205,31 @@ fn a_hold_needs_every_kind_of_proof() {
         median_delay_us: if late { 80_000 } else { 1_000 },
     };
     let seen: Vec<_> = (0..=10).map(|i| report(i, false)).collect();
-    assert_eq!(conclude(&seen, 8_000_000, 0), Some(8_000_000));
+    assert_eq!(conclude(&seen, 8_000_000, 0, QUEUE_US), Some(8_000_000));
     assert_eq!(
-        conclude(&seen, 7_900_000, 0),
+        conclude(&seen, 7_900_000, 0, QUEUE_US),
         Some(7_900_000),
         "no guess above"
     );
-    assert_eq!(conclude(&seen, 9_000_000, 0), None, "too little arrived");
-    assert_eq!(conclude(&seen, 8_000_000, 2), None, "the sender stalled");
-    assert_eq!(conclude(&seen[..7], 8_000_000, 0), None, "too short");
+    assert_eq!(
+        conclude(&seen, 9_000_000, 0, QUEUE_US),
+        None,
+        "too little arrived"
+    );
+    assert_eq!(
+        conclude(&seen, 8_000_000, 2, QUEUE_US),
+        None,
+        "the sender stalled"
+    );
+    assert_eq!(
+        conclude(&seen[..7], 8_000_000, 0, QUEUE_US),
+        None,
+        "too short"
+    );
     let one: Vec<_> = (0..=10).map(|i| report(i, i == 4)).collect();
-    assert!(conclude(&one, 8_000_000, 0).is_some());
+    assert!(conclude(&one, 8_000_000, 0, QUEUE_US).is_some());
     let two: Vec<_> = (0..=10).map(|i| report(i, i % 3 == 2)).collect();
-    assert_eq!(conclude(&two, 8_000_000, 0), None);
+    assert_eq!(conclude(&two, 8_000_000, 0, QUEUE_US), None);
 }
 
 #[test]
