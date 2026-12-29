@@ -50,7 +50,7 @@ fn fields(pixels: &[u8], (w, h): (u32, u32)) -> Option<Vec<[u32; 3]>> {
     }
     let mut sums = vec![[0u64; 4]; FIELDS * FIELDS];
     for (y, row) in pixels.chunks_exact(w * 4).enumerate() {
-        for (x, pixel) in row.chunks_exact(4).enumerate() {
+        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
             let sum = &mut sums[y * FIELDS / h * FIELDS + x * FIELDS / w];
             for (sum, &v) in sum.iter_mut().zip(&pixel[..3]) {
                 *sum += u64::from(v);

@@ -148,13 +148,47 @@ fn the_main_window_fits() {
     share.set_share_audio(true);
     share.set_audio_apps(texts(&["All sound", "Firefox"]));
     share.set_audio_note("Your own voice is left out.".into());
-    share.set_sources(model((0..8).map(|_| ShareSource::default())));
+    share.set_sources(model((0..8).map(|i| ShareSource {
+        name: format!("Monitor {}", i + 1).into(),
+        detail: "1920 x 1080".into(),
+        kind: 0,
+        primary: i == 0,
+    })));
+    share.set_source_index(0);
+    share.set_source_state(ShareSourceState::Ready);
+    share.set_source_text(
+        "Ready: 3440 x 1440 at 144 Hz. Nothing is sent before you click Start Sharing.".into(),
+    );
+    share.set_test(ShareTest::Ready);
+    share.set_test_text("Upload speed: 24 Mbps".into());
+    share.set_test_detail("Tested 2 hours ago.".into());
+    share.set_test_button("Test Again".into());
+    share.set_quality_shown(true);
+    share.set_resolutions(texts(&["720p", "1080p", "1440p"]));
+    share.set_resolution_index(1);
+    share.set_frame_rates(texts(&["15 fps", "30 fps", "60 fps"]));
+    share.set_frame_rate_index(2);
+    share.set_output_size("Others get a picture of 1920 x 792 pixels.".into());
+    share.set_limit_text("Higher settings need a faster upload.".into());
+    share.set_details("Sends 8.0 Mbps with h264_vaapi.".into());
+    share.set_can_start(true);
     share.set_error("The portal closed before a screen was chosen.".into());
     let (started, raise) = flag();
     share.on_start(raise);
     screen.shot("share", 760, 500);
-    assert!(screen.reaches(&started, (560, 650), (440, 480)));
+    assert!(screen.reaches(&started, (540, 660), (440, 488)));
     screen.shot("share", 1000, 660);
+
+    // Also render the running-test state at the smallest desktop size.
+    share.set_error(SharedString::new());
+    share.set_quality_shown(false);
+    share.set_can_start(false);
+    share.set_test(ShareTest::Running);
+    share.set_test_progress(0.55);
+    share.set_test_text("Testing your connection: 14 Mbps so far".into());
+    share.set_test_detail("The test takes 5 to 7 seconds and uses up to 40 MB of data.".into());
+    share.set_test_button("Cancel Test".into());
+    screen.shot("share-testing", 760, 500);
     share.set_open(false);
 
     let party = ui.global::<PartyState>();

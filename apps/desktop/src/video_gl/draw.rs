@@ -44,6 +44,9 @@ struct Program {
     extent: Option<glow::UniformLocation>,
     /// Centre of the last pixel in the picture.
     last: Option<glow::UniformLocation>,
+    /// Centre of the last chroma texel in the picture (prevents NV12 padding rows/columns from
+    /// bleeding into the edge under linear filtering).
+    chroma_last: Option<glow::UniformLocation>,
     /// From the centre of a luma pixel to where its chroma is.
     siting: Option<glow::UniformLocation>,
 }
@@ -89,8 +92,9 @@ const NV12: &str = "
 uniform sampler2D first;
 uniform sampler2D second;
 uniform vec2 siting;
+uniform vec2 chroma_last;
 vec3 picture(vec2 at) {
-    return vec3(texture(first, at).r, texture(second, at + siting).rg);
+    return vec3(texture(first, at).r, texture(second, min(at + siting, chroma_last)).rg);
 }
 vec3 to_rgb(vec3 yuv) {
     float y = (yuv.x * 255.0 - 16.0) / 219.0;
@@ -184,6 +188,11 @@ impl Draw {
             gl.uniform_2_f32(program.extent.as_ref(), extent.0, extent.1);
             let last = (1.0 - 0.5 / width as f32, 1.0 - 0.5 / height as f32);
             gl.uniform_2_f32(program.last.as_ref(), last.0, last.1);
+            let chroma_last = (
+                (width.div_ceil(2) as f32 - 0.5) / whole.0.div_ceil(2).max(1) as f32,
+                (height.div_ceil(2) as f32 - 0.5) / whole.1.div_ceil(2).max(1) as f32,
+            );
+            gl.uniform_2_f32(program.chroma_last.as_ref(), chroma_last.0, chroma_last.1);
             gl.uniform_2_f32(program.siting.as_ref(), 0.5 * texel.0, 0.0);
             for (unit, texture) in (0..).zip(textures) {
                 if texture.is_some() {
@@ -266,6 +275,7 @@ impl Program {
                 taps: gl.get_uniform_location(program, "taps"),
                 extent: gl.get_uniform_location(program, "extent"),
                 last: gl.get_uniform_location(program, "last"),
+                chroma_last: gl.get_uniform_location(program, "chroma_last"),
                 siting: gl.get_uniform_location(program, "siting"),
             })
         }

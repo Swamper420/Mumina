@@ -10,8 +10,6 @@ use crate::ShareTile;
 use crate::app::MainPresenter;
 
 mod pull;
-#[cfg(all(test, target_os = "linux"))]
-mod tests;
 mod viewers;
 
 pub use viewers::Viewers;

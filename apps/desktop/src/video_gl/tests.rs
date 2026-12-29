@@ -232,12 +232,14 @@ fn a_whole_nv12_import_converts_like_the_shader() {
     let output = OutputTexture::new(&gl, (640, 360)).unwrap();
     importer.draw(&gl, &shaders, surface, &output).unwrap();
     importer.destroy(&gl);
-    let mut video = VideoGl::default();
-    video.live = Some(Live {
-        gl,
-        shaders,
-        importer: None,
-    });
+    let mut video = VideoGl {
+        live: Some(Live {
+            gl,
+            shaders,
+            importer: None,
+        }),
+        ..VideoGl::default()
+    };
     video.add(1, feed());
     video.viewers.get_mut(&1).unwrap().output = Some(output);
     assert_bars(&video, 1, (640, 360), 3);
@@ -335,7 +337,10 @@ fn a_wrong_picture_is_noticed() {
     let same = |bgra: &[u8]| compare::same_picture(gl, &output, bgra, (640, 360));
     same(&bgra).unwrap();
     // Red and blue swapped, and black.
-    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    bgra.as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(|p| p.swap(0, 2));
     assert!(same(&bgra).is_err());
     bgra.fill(0);
     assert!(same(&bgra).is_err());
@@ -482,7 +487,7 @@ fn a_hidden_window_does_not_hold_up_the_viewer_for_long() {
     assert!(started.elapsed().as_secs() < 5);
     feed.close();
     assert!(!feed.put_bytes(shown(2, (64, 64)), &bars(64, 64)));
-    assert!(matches!(feed.take(), None));
+    assert!(feed.take().is_none());
 }
 
 #[test]

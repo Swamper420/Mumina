@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mumina_client_core::{
-    ClientController, ClientSnapshot, Quality, Resolution, ScreenSource, ScreenSourceKind,
-    ShareAudioMode, ShareAudioOptions, ShareAudioRequest, ShareSetup, TestState,
+    ClientController, ClientSnapshot, Quality, ScreenSource, ScreenSourceKind, ShareAudioMode,
+    ShareAudioOptions, ShareAudioRequest, ShareSetup, TestState,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
-use crate::{ShareDialogState, ShareSource, ShareSourceState, ShareTest};
+use crate::{ShareDialogState, ShareSource, ShareTest};
 
 pub mod dialog;
 
