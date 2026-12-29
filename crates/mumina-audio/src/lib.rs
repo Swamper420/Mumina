@@ -57,7 +57,7 @@ pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorb
 #[cfg(feature = "devices")]
 pub use engine::{
     AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DeviceState, DeviceTurns,
-    LiveAudioParams, play_cue_oneshot,
+    LiveAudioParams, VoicePacketSink, play_cue_oneshot,
 };
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};
 #[cfg(feature = "devices")]
@@ -88,6 +88,8 @@ pub use share_audio::{
     ShareAudioSource, ShareAudioSupport, list_share_audio_apps, open_share_audio,
     share_audio_support,
 };
+#[cfg(feature = "devices")]
+pub use thread_priority::raise_voice_thread;
 
 /// Internal DSP sample rate used across DPDFNet, VAD, Opus, and the mixer.
 pub const INTERNAL_SAMPLE_RATE_HZ: u32 = 48_000;
@@ -469,7 +471,8 @@ mod tests {
             JitterPop::Packet(p) => assert_eq!(p.seq, 0),
             other => panic!("expected packet 0, got {other:?}"),
         }
-        assert_eq!(jb.pop(20.0), JitterPop::Plc);
+        // Packet 2 is already buffered, so packet 1 triggers Opus in-band FEC recovery.
+        assert_eq!(jb.pop(20.0), JitterPop::Fec(Bytes::from_static(&[3])));
         match jb.pop(20.0) {
             JitterPop::Packet(p) => assert_eq!(p.seq, 2),
             other => panic!("expected packet 2, got {other:?}"),

@@ -102,6 +102,7 @@ impl ServerState {
             applied.messages.push(ControlMessage::PeerUpdated(peer));
         }
         if !applied.messages.is_empty() || applied.has_admin.is_some() {
+            self.sync_voice_routes();
             applied.control_targets = self.all_control_txs();
         }
         applied

@@ -54,20 +54,14 @@ impl MixClock {
         true
     }
 
-    /// Wait for the next step or, where that costs no precision, a message.
+    /// Wait for the next step or an incoming command.
+    ///
+    /// On Windows, `TimerResolutionGuard` holds a 1 ms multimedia timer period while the audio
+    /// engine is live so `recv_timeout` wakes immediately on incoming voice packets without
+    /// sacrificing mix deadline precision.
     pub fn wait<T>(&self, rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
         let wait = self.time_left(Instant::now());
-        if cfg!(windows) {
-            use std::sync::mpsc::TryRecvError;
-            // `sleep` uses a high-resolution timer, `recv_timeout` can't.
-            std::thread::sleep(wait);
-            rx.try_recv().map_err(|err| match err {
-                TryRecvError::Empty => RecvTimeoutError::Timeout,
-                TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
-            })
-        } else {
-            rx.recv_timeout(wait)
-        }
+        rx.recv_timeout(wait)
     }
 
     fn time_left(&self, now: Instant) -> Duration {

@@ -62,8 +62,8 @@ fn settings_sanitize_clamps_all_advanced_fields() {
     assert_eq!(s.ptt_release_delay_ms, 1000);
     assert_eq!(s.opus_bitrate_kbps, 128);
     assert_eq!(s.opus_expected_packet_loss_pct, 50);
-    assert_eq!(s.jitter_min_ms, 120);
-    assert_eq!(s.jitter_max_ms, 120);
+    assert_eq!(s.jitter_min_ms, 160);
+    assert_eq!(s.jitter_max_ms, 160);
     assert_eq!(s.quic_keepalive_secs, 2);
     assert_eq!(s.max_datagram_bytes, 1450);
     assert_eq!(s.reconnect_max_backoff_secs, 120);

@@ -1,13 +1,68 @@
-//! Lets the threads that feed the sound device go before the rest of the app.
+//! Lets the threads that feed the sound device go before the rest of the app, and keeps
+//! Windows timers at 1 ms resolution while audio is live so `recv_timeout` wakes on time.
 //!
-//! On Linux this does nothing: programs may not raise their own priority there.
+//! On Linux thread priority raising does nothing: unprivileged processes cannot raise priority.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Urgency {
     /// The thread that the device calls back on.
     Callback,
-    /// Decodes and mixes what the callbacks play.
+    /// Decodes, encodes, transmits, or mixes real-time voice.
     Mixer,
+}
+
+/// Raise the calling OS thread for real-time voice TX/RX work (Windows and Android).
+pub fn raise_voice_thread() {
+    raise(Urgency::Mixer);
+}
+
+/// Keeps the OS timer resolution at 1 ms on Windows for the lifetime of an active audio engine,
+/// allowing `mpsc::Receiver::recv_timeout` to wake immediately on incoming voice packets and
+/// still hit 5 ms mix deadlines accurately. No-op on other platforms.
+pub(crate) struct TimerResolutionGuard {
+    #[cfg(windows)]
+    active: bool,
+}
+
+impl TimerResolutionGuard {
+    pub(crate) fn acquire() -> Self {
+        #[cfg(windows)]
+        {
+            // Justification: FFI to winmm timeBeginPeriod, which has no safe wrapper in std.
+            #[allow(unsafe_code)]
+            #[link(name = "winmm")]
+            unsafe extern "system" {
+                fn timeBeginPeriod(uPeriod: u32) -> u32;
+            }
+            // Justification: plain constant 1 ms period; matched by `timeEndPeriod(1)` on drop.
+            #[allow(unsafe_code)]
+            let res = unsafe { timeBeginPeriod(1) };
+            Self { active: res == 0 }
+        }
+        #[cfg(not(windows))]
+        {
+            Self {}
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TimerResolutionGuard {
+    fn drop(&mut self) {
+        if self.active {
+            // Justification: FFI to winmm timeEndPeriod paired with timeBeginPeriod(1).
+            #[allow(unsafe_code)]
+            #[link(name = "winmm")]
+            unsafe extern "system" {
+                fn timeEndPeriod(uPeriod: u32) -> u32;
+            }
+            // Justification: matches the single `timeBeginPeriod(1)` call in `acquire`.
+            #[allow(unsafe_code)]
+            unsafe {
+                timeEndPeriod(1);
+            }
+        }
+    }
 }
 
 /// Raise the current thread. If the system refuses, sound still works, just with less headroom.
@@ -56,5 +111,26 @@ pub(crate) fn raise(urgency: Urgency) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "linux")]
+pub(crate) fn raise(urgency: Urgency) {
+    // Justification: FFI to glibc `setpriority` (same pattern as Android above; zero extra deps).
+    // Succeeds on systems with `RLIMIT_NICE` (PipeWire/audio group/systemd) and safely no-ops
+    // when unprivileged.
+    #[allow(unsafe_code)]
+    unsafe extern "C" {
+        fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+    }
+    const PRIO_PROCESS: i32 = 0;
+    let nice = match urgency {
+        Urgency::Callback => -15,
+        Urgency::Mixer => -10,
+    };
+    // Justification: plain integers; `who = 0` targets only the calling Linux thread.
+    #[allow(unsafe_code)]
+    unsafe {
+        setpriority(PRIO_PROCESS, 0, nice);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 pub(crate) fn raise(_urgency: Urgency) {}

@@ -30,7 +30,7 @@ pub use mumina_protocol::{
 };
 pub use session::{
     AccountSnapshot, ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame,
-    SessionEvent, VideoTrackSender,
+    ReceivedVoiceDatagram, SessionEvent, VideoTrackSender,
 };
 use thiserror::Error;
 pub use watch_party::{

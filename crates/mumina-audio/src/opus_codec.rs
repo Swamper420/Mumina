@@ -116,6 +116,14 @@ impl OpusEncoder {
         self.frame_duration.ms()
     }
 
+    /// Adjust the encoder bitrate live without resetting codec state or restarting the stream.
+    pub fn set_bitrate_kbps(&mut self, bitrate_kbps: u16) -> Result<(), AudioError> {
+        let bitrate_bps = i32::from(bitrate_kbps.clamp(16, 128)) * 1000;
+        self.inner
+            .set_bitrate(Bitrate::Bits(bitrate_bps))
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
     /// Encode one 48 kHz mono `f32` PCM frame into `out`, returning written byte length.
     pub fn encode_frame(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize, AudioError> {
         let expected = self.frame_samples();
@@ -334,6 +342,14 @@ impl StereoOpusEncoder {
         self.frame_duration.ms()
     }
 
+    /// Adjust the stereo encoder bitrate live without resetting codec state.
+    pub fn set_bitrate_kbps(&mut self, bitrate_kbps: u16) -> Result<(), AudioError> {
+        let bitrate_bps = i32::from(bitrate_kbps.clamp(32, 256)) * 1000;
+        self.inner
+            .set_bitrate(Bitrate::Bits(bitrate_bps))
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
     /// Encoder delay in 48 kHz frames (the pre-skip of an Ogg Opus file).
     pub fn lookahead(&mut self) -> Result<u16, AudioError> {
         self.inner
@@ -413,6 +429,33 @@ impl StereoOpusDecoder {
                 &mut out_pcm[..MAX_OPUS_STEREO_PACKET_SAMPLES],
                 false,
             )
+            .map_err(|e| AudioError::Codec(e.to_string()))
+    }
+
+    /// Recover one missing frame (`samples_per_channel` stereo frames) using Opus in-band FEC
+    /// (LBRR) carried inside the *following* packet (`next_packet`).
+    ///
+    /// Writes `samples_per_channel * 2` interleaved floats into `out_pcm` and returns
+    /// `samples_per_channel`.
+    pub fn decode_fec_samples(
+        &mut self,
+        next_packet: &[u8],
+        out_pcm: &mut [f32],
+        samples_per_channel: usize,
+    ) -> Result<usize, AudioError> {
+        let needed = samples_per_channel.saturating_mul(2);
+        if next_packet.is_empty()
+            || samples_per_channel == 0
+            || !samples_per_channel.is_multiple_of(OPUS_MIN_FRAME_SAMPLES)
+            || out_pcm.len() < needed
+        {
+            return Err(AudioError::InvalidFrameLength {
+                got: samples_per_channel,
+                expected: self.frame_samples,
+            });
+        }
+        self.inner
+            .decode_float(next_packet, &mut out_pcm[..needed], true)
             .map_err(|e| AudioError::Codec(e.to_string()))
     }
 
@@ -562,5 +605,60 @@ mod tests {
             .expect("mono decode stereo");
         assert_eq!(got, n);
         assert!(out_mono[..got].iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn opus_inband_fec_recovers_missing_frame_signal() {
+        use std::f32::consts::TAU;
+
+        // Verify libopus embeds LBRR in-band FEC and recovers meaningful signal energy on
+        // speech-band 20 ms VoIP packets at both adapted 64 kbps and full 128 kbps.
+        for bitrate_kbps in [64_u16, 128_u16] {
+            let mut enc = OpusEncoder::new(OpusConfig {
+                frame_duration: OpusFrameDuration::Ms20,
+                bitrate_kbps,
+                vbr: true,
+                inband_fec: true,
+                expected_packet_loss_pct: 15,
+                dtx: false,
+            })
+            .expect("encoder");
+            let mut dec = StereoOpusDecoder::new(enc.frame_samples()).expect("decoder");
+            let n = enc.frame_samples();
+            let mut buf = vec![0u8; 1500];
+            let mut encoded = Vec::new();
+            for frame_idx in 0..12usize {
+                let pcm: Vec<f32> = (0..n)
+                    .map(|i| {
+                        let t = (frame_idx * n + i) as f32 / 48_000.0;
+                        0.35 * (TAU * 300.0 * t).sin() + 0.15 * (TAU * 900.0 * t).sin()
+                    })
+                    .collect();
+                let len = enc.encode_frame(&pcm, &mut buf).expect("encode");
+                encoded.push(buf[..len].to_vec());
+            }
+
+            let mut out = vec![0.0_f32; MAX_OPUS_STEREO_PACKET_SAMPLES];
+            // Decode frames 0..8 normally, skip frame 8, recover frame 8 via FEC from frame 9.
+            for pkt in &encoded[..8] {
+                dec.decode_packet(pkt, &mut out).expect("decode warmup");
+            }
+            let fec_frames = dec
+                .decode_fec_samples(&encoded[9], &mut out, n)
+                .expect("decode fec");
+            assert_eq!(fec_frames, n);
+            let fec_energy: f32 = out[..fec_frames * 2].iter().map(|s| s * s).sum();
+            assert!(
+                out[..fec_frames * 2].iter().all(|s| s.is_finite()),
+                "bitrate {bitrate_kbps}: non-finite FEC samples"
+            );
+            assert!(
+                fec_energy > 1.0,
+                "bitrate {bitrate_kbps}: expected audible FEC recovery, energy={fec_energy}"
+            );
+            // Frame 9 itself still decodes cleanly afterwards.
+            let next_frames = dec.decode_packet(&encoded[9], &mut out).expect("decode 9");
+            assert_eq!(next_frames, n);
+        }
     }
 }

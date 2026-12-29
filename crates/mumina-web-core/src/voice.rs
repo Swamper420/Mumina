@@ -10,7 +10,7 @@ use mumina_audio::{
     BypassDenoiser, DPDFNET_HOP_SAMPLES, Denoiser, JitterBuffer, JitterBufferConfig, JitterPacket,
     JitterPop, NormalizerConfig, VadGate, VoiceNormalizer,
 };
-use mumina_protocol::{SessionId, VoiceFlags};
+use mumina_protocol::{SessionId, VoiceFlags, decode_red_payload};
 use wasm_bindgen::prelude::*;
 
 /// Capture-side DSP for the Web PWA: explicit `BypassDenoiser` + hysteresis `VadGate`.
@@ -228,23 +228,40 @@ impl WebJitterMixer {
         flags: u8,
         opus: &[u8],
     ) {
+        let raw_flags = VoiceFlags::from_bits(flags);
+        let Ok((primary_payload, red_entries)) =
+            decode_red_payload(raw_flags, Bytes::copy_from_slice(opus))
+        else {
+            return;
+        };
         let track = self
             .peers
             .entry(sender_id)
             .or_insert_with(|| PeerTrack::new(self.config));
-        if let Some(samples) = opus_packet_samples(opus) {
+        if let Some(samples) = opus_packet_samples(&primary_payload) {
             track
                 .jitter
                 .set_frame_ms(u16::try_from(samples / 48).unwrap_or(u16::MAX));
         }
+        let packet_samples = usize::from(track.jitter.frame_ms()) * 48;
         let packet = JitterPacket {
             generation,
             seq,
             timestamp,
-            flags: VoiceFlags::from_bits(flags),
-            payload: Bytes::copy_from_slice(opus),
+            flags: raw_flags.without(VoiceFlags::HAS_RED),
+            payload: primary_payload,
         };
         track.jitter.push(packet, now_ms());
+        for entry in red_entries {
+            let offset = u32::from(entry.seq_offset);
+            track.jitter.push_redundant(JitterPacket {
+                generation,
+                seq: seq.wrapping_sub(offset),
+                timestamp: timestamp.wrapping_sub(offset.saturating_mul(packet_samples as u32)),
+                flags: entry.flags,
+                payload: entry.payload,
+            });
+        }
     }
 
     /// Pop one 20 ms tick from every active peer's jitter buffer as JSON array for Opus decoding.
@@ -268,7 +285,7 @@ impl WebJitterMixer {
             while track.ahead < TICK_SAMPLES {
                 let (kind, opus_b64) = match track.jitter.pop(now) {
                     JitterPop::Packet(pkt) => ("packet", BASE64.encode(&pkt.payload)),
-                    JitterPop::Plc => ("plc", String::new()),
+                    JitterPop::Fec(_) | JitterPop::Plc => ("plc", String::new()),
                     JitterPop::Silence => break,
                 };
                 track.ahead += usize::from(track.jitter.frame_ms()) * 48;

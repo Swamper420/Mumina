@@ -4,6 +4,7 @@
 use mumina_client_core::{
     AudioDeviceInfo, AudioDeviceInventory, ClientSettings, CodecPreference, DenoiserBackend,
     DeviceChoice, EncoderPreference, LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
+    VoiceRedundancyMode,
 };
 
 use crate::SettingsData;
@@ -213,6 +214,7 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         opus_fec: s.opus_inband_fec,
         opus_loss: f32::from(s.opus_expected_packet_loss_pct),
         opus_dtx: s.opus_dtx,
+        voice_redundancy: i32::from(s.voice_redundancy.as_u8()),
         jitter_min: f32::from(s.jitter_min_ms),
         jitter_max: f32::from(s.jitter_max_ms),
         keepalive: f32::from(s.quic_keepalive_secs),
@@ -316,6 +318,8 @@ pub fn from_data(
     s.opus_inband_fec = d.opus_fec;
     s.opus_expected_packet_loss_pct = clamp_u8(d.opus_loss);
     s.opus_dtx = d.opus_dtx;
+    s.voice_redundancy =
+        VoiceRedundancyMode::from_u8(u8::try_from(d.voice_redundancy).unwrap_or(0));
     s.jitter_min_ms = clamp_u16(d.jitter_min);
     s.jitter_max_ms = clamp_u16(d.jitter_max);
     s.quic_keepalive_secs = clamp_u16(d.keepalive);
@@ -419,6 +423,7 @@ pub fn apply_edits(
         opus_inband_fec,
         opus_expected_packet_loss_pct,
         opus_dtx,
+        voice_redundancy,
         jitter_min_ms,
         jitter_max_ms,
         quic_keepalive_secs,

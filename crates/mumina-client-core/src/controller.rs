@@ -4,11 +4,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 
 use directories::UserDirs;
 use mumina_audio::{
-    AudioDeviceInventory, AudioEngine, DeviceState, DeviceTurns, SoundCue, list_audio_devices,
+    AudioDeviceInventory, AudioEngine, DeviceState, DeviceTurns, JitterPacket, SoundCue,
+    VoicePacketSink, list_audio_devices,
 };
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{ChannelId, PeerInfo, SessionId};
@@ -81,12 +82,85 @@ struct ReconnectTarget {
     last_channel_id: Option<ChannelId>,
 }
 
+/// Lock-free incoming voice datagram route shared between `ControllerState` and `voice_rx_task`.
+/// Updated only when an `AudioEngine` starts, switches channels, or stops—never touched by chat,
+/// pings, settings, or snapshots.
+struct VoiceRxRoute {
+    channel_id: AtomicU16,
+    session_ptr: AtomicUsize,
+    sink: std::sync::RwLock<Option<VoicePacketSink>>,
+}
+
+impl VoiceRxRoute {
+    fn new() -> Self {
+        Self {
+            channel_id: AtomicU16::new(0),
+            session_ptr: AtomicUsize::new(0),
+            sink: std::sync::RwLock::new(None),
+        }
+    }
+
+    fn bind(
+        &self,
+        session: &Arc<ClientSession>,
+        channel_id: Option<ChannelId>,
+        sink: Option<VoicePacketSink>,
+    ) {
+        self.channel_id
+            .store(channel_id.unwrap_or(0), Ordering::Release);
+        self.session_ptr
+            .store(Arc::as_ptr(session) as usize, Ordering::Release);
+        *self
+            .sink
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = sink;
+    }
+
+    fn clear(&self) {
+        self.channel_id.store(0, Ordering::Release);
+        self.session_ptr.store(0, Ordering::Release);
+        *self
+            .sink
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    fn dispatch(&self, session_ptr: usize, received: crate::session::ReceivedVoiceDatagram) {
+        let dgram = received.datagram;
+        if dgram.channel_id == 0
+            || self.channel_id.load(Ordering::Acquire) != dgram.channel_id
+            || self.session_ptr.load(Ordering::Acquire) != session_ptr
+        {
+            return;
+        }
+        let guard = self
+            .sink
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(sink) = guard.as_ref() {
+            sink.push_remote_packet_at(
+                dgram.sender_id,
+                JitterPacket {
+                    generation: dgram.generation,
+                    seq: dgram.seq,
+                    timestamp: dgram.timestamp,
+                    flags: dgram.flags,
+                    payload: dgram.opus_payload,
+                },
+                received.arrived_at,
+            );
+        }
+    }
+}
+
 struct VoiceRuntime {
     audio: Option<AudioEngine>,
     device_turns: Arc<DeviceTurns>,
     hotkey: Box<dyn HotkeyBackend>,
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
+    rx_route: Arc<VoiceRxRoute>,
+    red_mode: Arc<AtomicU8>,
     self_muted: bool,
     self_deafened: bool,
     /// The microphone was missing and muted us, and the server hasn't been told.
@@ -245,6 +319,7 @@ impl ControllerState {
 
     fn stop_audio(&mut self) {
         self.voice.active_channel_atomic.store(0, Ordering::Release);
+        self.voice.rx_route.clear();
         if self.voice.current_channel_id.is_none() || self.reconnect_target.is_none() {
             self.voice.manual_ptt.store(false, Ordering::Release);
         }
@@ -558,6 +633,8 @@ impl ClientController {
                 hotkey,
                 manual_ptt: Arc::clone(&manual_ptt),
                 active_channel_atomic: Arc::new(AtomicU16::new(0)),
+                rx_route: Arc::new(VoiceRxRoute::new()),
+                red_mode: Arc::new(AtomicU8::new(settings.voice_redundancy.as_u8())),
                 self_muted: false,
                 self_deafened: false,
                 mute_untold: false,

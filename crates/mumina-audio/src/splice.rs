@@ -1,11 +1,14 @@
-//! Shortens decoded audio without a click, so the voice delay can shrink during speech.
+//! Shortens or lengthens decoded audio without a click, so the voice delay can both shrink
+//! and proactively grow during continuous speech and music.
 
-/// Frames over which the two sides of a cut are crossfaded (5 ms at 48 kHz).
-const FADE: usize = 240;
-/// Shortest cut worth making (2.5 ms).
+/// Frames over which the two sides of a splice are crossfaded (5 ms at 48 kHz).
+pub(crate) const FADE: usize = 240;
+/// Shortest cut or stretch worth making (2.5 ms).
 pub(crate) const MIN_CUT: usize = 120;
-/// Longest cut in audible sound (15 ms, one period of a 67 Hz voice).
-const MAX_VOICED_CUT: usize = 720;
+/// Longest cut or stretch in audible sound (15 ms, one period of a 67 Hz voice).
+pub(crate) const MAX_VOICED_CUT: usize = 720;
+/// Extra stereo-frame headroom to reserve in `SenderChannel::pending` for `stretch`.
+pub(crate) const MAX_STRETCH_PAD: usize = MAX_VOICED_CUT + FADE;
 /// How alike both sides of a cut must be, as a normalized correlation.
 const MIN_MATCH: f32 = 0.85;
 /// Mean square below which audio counts as silence (−50 dBFS).
@@ -46,6 +49,52 @@ pub(crate) fn cut(pcm: &mut [f32], max_cut: usize) -> usize {
         }
     }
     pcm.copy_within((lag + FADE) * 2..frames * 2, FADE * 2);
+    lag
+}
+
+/// Lengthen interleaved stereo `pcm` (whose first `valid_frames` stereo frames are valid) by up
+/// to `max_stretch` frames without a click, returning how many frames were inserted.
+///
+/// Silence is padded freely. In sound, one pitch-matched waveform period is duplicated with a
+/// 5 ms crossfade, and nothing is changed where the waveform does not repeat cleanly.
+pub(crate) fn stretch(pcm: &mut [f32], valid_frames: usize, max_stretch: usize) -> usize {
+    let capacity_frames = pcm.len() / 2;
+    let room = capacity_frames.saturating_sub(valid_frames);
+    let max_add = max_stretch.min(room);
+    if max_add < MIN_CUT || valid_frames < FADE + MIN_CUT {
+        return 0;
+    }
+    let avail = valid_frames - FADE;
+    let longest = max_add.min(avail);
+    if longest < MIN_CUT {
+        return 0;
+    }
+
+    if is_quiet(&pcm[..valid_frames.min(longest + FADE) * 2]) {
+        pcm.copy_within(0..valid_frames * 2, max_add * 2);
+        pcm[..max_add * 2].fill(0.0);
+        return max_add;
+    }
+
+    let Some(lag) = best_repetition(&pcm[..valid_frames * 2], longest.min(MAX_VOICED_CUT)) else {
+        return 0;
+    };
+
+    // Move `FADE..valid_frames` right by `lag`, leaving `0..lag` intact (continuous with prior
+    // audio), then crossfade `lag..lag+FADE` from original `lag..lag+FADE` back into original
+    // `0..FADE`. Original index `k` sits at `k` if `k < FADE`, else `k + lag`.
+    pcm.copy_within(FADE * 2..valid_frames * 2, (lag + FADE) * 2);
+    let mut fade_buf = [0.0_f32; FADE * 2];
+    for i in 0..FADE {
+        let w = (i as f32 + 0.5) / FADE as f32;
+        let orig_after_idx = if lag + i < FADE { lag + i } else { 2 * lag + i };
+        for ch in 0..2 {
+            let before = pcm[orig_after_idx * 2 + ch];
+            let after = pcm[i * 2 + ch];
+            fade_buf[i * 2 + ch] = before + (after - before) * w;
+        }
+    }
+    pcm[lag * 2..(lag + FADE) * 2].copy_from_slice(&fade_buf);
     lag
 }
 
@@ -126,6 +175,31 @@ mod tests {
         let mut pcm = noise.clone();
         assert_eq!(cut(&mut pcm, 960), 0);
         assert_eq!(pcm, noise);
+    }
+
+    #[test]
+    fn a_voiced_stretch_inserts_whole_periods_without_a_click() {
+        for hz in [80.0_f32, 120.0, 210.0, 440.0] {
+            let original = tone(hz, 0.5, 1920);
+            let smooth = biggest_step(&original);
+            let mut pcm = vec![0.0_f32; (1920 + MAX_STRETCH_PAD) * 2];
+            pcm[..original.len()].copy_from_slice(&original);
+            let added = stretch(&mut pcm, 1920, 960);
+            assert!(added >= MIN_CUT, "{hz} Hz: nothing stretched");
+            let periods = added as f32 * hz / 48_000.0;
+            assert!(
+                (periods - periods.round()).abs() < 0.05,
+                "{hz} Hz: {periods}"
+            );
+            let out = &pcm[..(1920 + added) * 2];
+            assert!(biggest_step(out) < smooth * 1.15, "{hz} Hz clicks");
+            assert_eq!(out[0], original[0], "the start stays continuous");
+            assert_eq!(
+                out[out.len() - 2],
+                original[original.len() - 2],
+                "the end stays intact"
+            );
+        }
     }
 
     #[test]

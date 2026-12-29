@@ -25,6 +25,7 @@ pub(crate) async fn download_bytes_chunked(
     max_bytes: u64,
 ) -> Result<DownloadedMedia, ClientError> {
     let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+    let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
     write_stream_kind(&mut send, StreamKind::MediaDownloadChunked).await?;
     write_cbor_frame(
         &mut send,
@@ -154,6 +155,7 @@ pub(crate) async fn download_to_path_chunked(
         }
 
         let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
         write_stream_kind(&mut send, StreamKind::MediaDownloadChunked).await?;
         write_cbor_frame(
             &mut send,

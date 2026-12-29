@@ -266,9 +266,9 @@ async fn bridge_relays_chat_voice_and_commands() {
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(d) = alice.recv_voice_datagram().await {
             assert_eq!(d.sender_id, bot_session);
-            let n = decoder
-                .decode_packet(&d.opus_payload, &mut pcm)
-                .expect("decode");
+            let (primary, _) =
+                mumina_protocol::decode_red_payload(d.flags, d.opus_payload).expect("red decode");
+            let n = decoder.decode_packet(&primary, &mut pcm).expect("decode");
             loudest = loudest.max(compute_rms_db(&pcm[..n]));
             frames += 1;
             if d.flags.contains(VoiceFlags::END_OF_STREAM) {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
 use mumina_protocol::SessionId;
 
@@ -140,6 +141,7 @@ pub(super) enum PlaybackCommand {
     PushPacket {
         sender_id: SessionId,
         packet: JitterPacket,
+        arrived_at: Instant,
     },
     RemoveSender(SessionId),
     SetSenderGain {
@@ -167,7 +169,8 @@ pub(super) struct SharedAudioState {
     pub(super) startup_error: std::sync::OnceLock<String>,
     pub(super) startup_changed: AtomicBool,
     pub(super) listen_only: AtomicBool,
-    pub(super) queue_drops: AtomicU32,
+    pub(super) queue_drops: Arc<AtomicU32>,
+    pub(super) capture_overruns: AtomicU32,
     pub(super) underruns: AtomicU32,
     pub(super) playback_depth_ms: AtomicU32,
     pub(super) muted: AtomicBool,
@@ -188,6 +191,8 @@ pub(super) struct SharedAudioState {
     pub(super) denoiser_atten_x10: AtomicU32,
     pub(super) denoiser_wet_mix_pct: AtomicU8,
     pub(super) denoiser_dirty: AtomicBool,
+    pub(super) effective_bitrate_kbps: AtomicU16,
+    pub(super) bitrate_dirty: AtomicBool,
     pub(super) echo_cancellation: AtomicBool,
     pub(super) input_state: DeviceStateCell,
     pub(super) output_state: DeviceStateCell,
@@ -213,7 +218,8 @@ impl SharedAudioState {
             startup_error: Default::default(),
             startup_changed: AtomicBool::new(false),
             listen_only: AtomicBool::new(false),
-            queue_drops: AtomicU32::new(0),
+            queue_drops: Arc::new(AtomicU32::new(0)),
+            capture_overruns: AtomicU32::new(0),
             underruns: AtomicU32::new(0),
             playback_depth_ms: AtomicU32::new(0),
             muted: AtomicBool::new(cfg.initially_muted),
@@ -236,6 +242,8 @@ impl SharedAudioState {
             ),
             denoiser_wet_mix_pct: AtomicU8::new(cfg.denoiser.wet_mix_pct.min(100)),
             denoiser_dirty: AtomicBool::new(false),
+            effective_bitrate_kbps: AtomicU16::new(cfg.opus_config.bitrate_kbps.clamp(16, 128)),
+            bitrate_dirty: AtomicBool::new(false),
             echo_cancellation: AtomicBool::new(cfg.echo_cancellation),
             input_state: DeviceStateCell::default(),
             output_state: DeviceStateCell::default(),
@@ -331,6 +339,36 @@ impl DeviceStateCell {
             0 => DeviceState::Chosen,
             1 => DeviceState::Fallback,
             _ => DeviceState::Missing,
+        }
+    }
+}
+
+/// Cloneable, lock-free handle to deliver remote voice packets directly to `AudioEngine`'s
+/// playback thread without holding any controller lock.
+#[derive(Clone)]
+pub struct VoicePacketSink {
+    pub(super) playback_tx: SyncSender<PlaybackCommand>,
+    pub(super) queue_drops: Arc<AtomicU32>,
+}
+
+impl VoicePacketSink {
+    /// Push a received voice datagram tagged with its socket-arrival `Instant`.
+    pub fn push_remote_packet_at(
+        &self,
+        sender_id: SessionId,
+        packet: JitterPacket,
+        arrived_at: Instant,
+    ) {
+        if self
+            .playback_tx
+            .try_send(PlaybackCommand::PushPacket {
+                sender_id,
+                packet,
+                arrived_at,
+            })
+            .is_err()
+        {
+            self.queue_drops.fetch_add(1, Ordering::Relaxed);
         }
     }
 }

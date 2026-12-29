@@ -71,6 +71,7 @@ impl SharedFiles {
     /// Open the Files stream on `conn` and request the first listing.
     pub async fn open(conn: &quinn::Connection) -> Result<Self, ClientError> {
         let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
         write_stream_kind(&mut send, StreamKind::Files).await?;
 
         let (tx, mut rx) = mpsc::channel::<FilesFrame>(32);

@@ -102,6 +102,7 @@ impl ClientSession {
                 .open_bi()
                 .await
                 .map_err(mumina_net::NetError::from)?;
+            let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
             write_stream_kind(&mut send, StreamKind::MediaThumbnail).await?;
             write_cbor_frame(
                 &mut send,

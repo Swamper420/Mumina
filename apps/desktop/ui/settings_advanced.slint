@@ -337,10 +337,20 @@ export component OpusTab inherits VerticalLayout {
         FieldRow {
             label: "Frame duration";
             SettingsComboBox {
-                model: ["10 ms (Default, lowest delay)", "20 ms (Fewer packets)", "40 ms (Slow links)"];
+                model: ["10 ms (Lowest delay)", "20 ms (Default, most robust)", "40 ms (Slow links)"];
                 current-index: SettingsState.draft.opus-frame;
                 selected(i) => {
                     SettingsState.draft.opus-frame = i;
+                }
+            }
+        }
+        FieldRow {
+            label: "Audio redundancy (RED)";
+            SettingsComboBox {
+                model: ["Auto (Recommended)", "Off", "Always 1x", "Always 2x"];
+                current-index: SettingsState.draft.voice-redundancy;
+                selected(i) => {
+                    SettingsState.draft.voice-redundancy = i;
                 }
             }
         }
@@ -398,8 +408,8 @@ export component OpusTab inherits VerticalLayout {
         NumberRow {
             label: "Minimum";
             value: SettingsState.draft.jitter-min;
-            minimum: 10;
-            maximum: 120;
+            minimum: 15;
+            maximum: 160;
             step: 5;
             unit: "ms";
             changed(v) => {

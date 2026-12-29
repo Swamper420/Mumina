@@ -30,7 +30,7 @@ pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToT
 pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
 
 /// Current on-disk settings schema version.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +44,59 @@ pub enum VoiceActivationMode {
 pub enum DenoiserBackend {
     DpdfNet,
     Bypass,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRedundancyMode {
+    /// 1x RED by default, automatically escalating to 2x RED when listeners report loss.
+    #[default]
+    Auto,
+    /// Disable packet-level RED redundancy (still uses Opus in-band FEC if enabled).
+    Off,
+    /// Always piggyback 1 previous Opus frame (`N-1`).
+    Single,
+    /// Always piggyback 2 previous Opus frames (`N-1`, `N-2`) when MTU permits.
+    Double,
+}
+
+impl VoiceRedundancyMode {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Auto => 0,
+            Self::Off => 1,
+            Self::Single => 2,
+            Self::Double => 3,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Off,
+            2 => Self::Single,
+            3 => Self::Double,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Resolve the active RED depth (`0..=2`) given the SFU's channel advice (`1` or `2`).
+    #[must_use]
+    pub const fn resolve_depth(self, advised_depth: u8) -> u8 {
+        match self {
+            Self::Auto => {
+                if advised_depth >= 2 {
+                    2
+                } else {
+                    1
+                }
+            }
+            Self::Off => 0,
+            Self::Single => 1,
+            Self::Double => 2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +296,7 @@ pub struct ClientSettings {
     pub opus_inband_fec: bool,
     pub opus_expected_packet_loss_pct: u8,
     pub opus_dtx: bool,
+    pub voice_redundancy: VoiceRedundancyMode,
     pub jitter_min_ms: u16,
     pub jitter_max_ms: u16,
 
@@ -337,14 +391,15 @@ impl Default for ClientSettings {
             vad_release_ms: 80,
             ptt_release_delay_ms: 120,
             linux_hotkey_mode: LinuxHotkeyMode::Auto,
-            opus_frame_duration: OpusFrameDurationMs::Ms10,
+            opus_frame_duration: OpusFrameDurationMs::Ms20,
             opus_bitrate_kbps: MAX_OPUS_BITRATE_KBPS,
             opus_vbr: true,
             opus_inband_fec: true,
             opus_expected_packet_loss_pct: 5,
             opus_dtx: true,
-            jitter_min_ms: 20,
-            jitter_max_ms: 160,
+            voice_redundancy: VoiceRedundancyMode::Auto,
+            jitter_min_ms: 40,
+            jitter_max_ms: 240,
             quic_keepalive_secs: mumina_net::DEFAULT_KEEPALIVE_SECS,
             max_datagram_bytes: 1200,
             reconnect_max_backoff_secs: 15,
@@ -484,7 +539,7 @@ impl ClientSettings {
 
         self.opus_bitrate_kbps = self.opus_bitrate_kbps.clamp(16, MAX_OPUS_BITRATE_KBPS);
         self.opus_expected_packet_loss_pct = self.opus_expected_packet_loss_pct.min(50);
-        self.jitter_min_ms = self.jitter_min_ms.clamp(10, 120);
+        self.jitter_min_ms = self.jitter_min_ms.clamp(15, 160);
         self.jitter_max_ms = self.jitter_max_ms.clamp(self.jitter_min_ms, 500);
 
         self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
@@ -591,11 +646,16 @@ impl ClientSettings {
         }
         let raw = fs::read_to_string(path)?;
         let mut settings: Self = toml::from_str(&raw)?;
-        // Every file holds every setting, so an old default looks like a choice. 20 ms was the
-        // default before version 5.
-        if settings.schema_version < 5 && settings.opus_frame_duration == OpusFrameDurationMs::Ms20
-        {
-            settings.opus_frame_duration = OpusFrameDurationMs::Ms10;
+        // Protocol v10 prioritizes robustness: migrate untouched v5/v6 10 ms + tight jitter
+        // defaults once to 20 ms frames and 35–240 ms adaptive jitter limits.
+        if settings.schema_version < 7 {
+            if settings.opus_frame_duration == OpusFrameDurationMs::Ms10 {
+                settings.opus_frame_duration = OpusFrameDurationMs::Ms20;
+            }
+            if settings.jitter_min_ms == 20 && settings.jitter_max_ms == 160 {
+                settings.jitter_min_ms = 40;
+                settings.jitter_max_ms = 240;
+            }
         }
         settings.schema_version = SETTINGS_SCHEMA_VERSION;
         settings.sanitize();
@@ -778,25 +838,36 @@ mod tests {
     }
 
     #[test]
-    fn the_old_default_frame_duration_moves_to_10_ms_once() {
+    fn old_v5_v6_tight_defaults_migrate_to_v7_robust_defaults_once() {
         let path = settings_path("frame-duration");
-        for (raw, expected) in [
+        for (raw, expected_frame, expected_min, expected_max) in [
             (
-                "schema_version = 4\nopus_frame_duration = \"ms20\"",
-                OpusFrameDurationMs::Ms10,
-            ),
-            (
-                "schema_version = 4\nopus_frame_duration = \"ms40\"",
-                OpusFrameDurationMs::Ms40,
-            ),
-            (
-                "schema_version = 5\nopus_frame_duration = \"ms20\"",
+                "schema_version = 6\nopus_frame_duration = \"ms10\"\njitter_min_ms = 20\njitter_max_ms = 160",
                 OpusFrameDurationMs::Ms20,
+                40,
+                240,
+            ),
+            (
+                "schema_version = 6\nopus_frame_duration = \"ms40\"\njitter_min_ms = 30\njitter_max_ms = 200",
+                OpusFrameDurationMs::Ms40,
+                30,
+                200,
+            ),
+            (
+                "schema_version = 7\nopus_frame_duration = \"ms10\"\njitter_min_ms = 20\njitter_max_ms = 160",
+                OpusFrameDurationMs::Ms10,
+                20,
+                160,
             ),
         ] {
             fs::write(&path, raw).unwrap();
             let settings = ClientSettings::load_or_default(&path).unwrap();
-            assert_eq!(settings.opus_frame_duration, expected, "{raw}");
+            assert_eq!(settings.opus_frame_duration, expected_frame, "{raw}");
+            assert_eq!(
+                (settings.jitter_min_ms, settings.jitter_max_ms),
+                (expected_min, expected_max),
+                "{raw}"
+            );
         }
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

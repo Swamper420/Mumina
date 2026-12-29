@@ -246,3 +246,186 @@ fn a_sender_switching_between_the_longest_and_shortest_packets_is_harmless() {
         assert!(out.iter().all(|s| s.is_finite()));
     }
 }
+
+#[test]
+fn intermittent_spikes_every_25_seconds_are_covered_without_late_drops() {
+    let mut rng = Rng(13);
+    // 50 ms hiccup once every 25 seconds (1250 x 20 ms frames) over 90 seconds.
+    let got = play(90, |seq| {
+        let spike = if seq > 0 && seq % 1250 == 500 {
+            50.0
+        } else {
+            0.0
+        };
+        Some(30.0 + rng.next() * 4.0 + spike)
+    });
+    assert_eq!((got.dropped, got.never_played), (0, 0), "{got:?}");
+    assert!(got.concealed <= 6, "spikes should stay covered: {got:?}");
+}
+
+#[test]
+fn out_of_order_swapped_packets_are_not_dropped_late() {
+    let duration = OpusFrameDuration::Ms20;
+    let packet_ms = f64::from(duration.ms());
+    let count = 30 * 50;
+    let packets = voice(duration, count);
+    let mut events: Vec<(f64, u32)> = Vec::with_capacity(count);
+    for seq in 0..count as u32 {
+        let mut at = f64::from(seq + 1) * packet_ms + 30.0;
+        // Every 25th packet arrives 25 ms late (swapped past its successor).
+        if seq > 5 && seq % 25 == 0 {
+            at += 25.0;
+        }
+        events.push((at, seq));
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut mixer = VoiceMixer::new(
+        MIX,
+        JitterBufferConfig {
+            min_delay_ms: 40,
+            max_delay_ms: 240,
+            frame_ms: 20,
+        },
+        false,
+    );
+    let mut out = vec![0.0_f32; MIX * 2];
+    let mut idx = 0;
+    let mut late_after_warmup = 0_u64;
+    for tick in 1..=(30 * 200 + 20) {
+        let now = tick as f64 * MIX_MS + 2.0;
+        while idx < events.len() && events[idx].0 <= now {
+            let (at, seq) = events[idx];
+            idx += 1;
+            mixer.simulated_ms = Some(at);
+            mixer
+                .push_packet(
+                    1,
+                    JitterPacket {
+                        generation: 0,
+                        seq,
+                        timestamp: seq * 960,
+                        flags: VoiceFlags::NONE,
+                        payload: packets[seq as usize].clone(),
+                    },
+                )
+                .expect("push");
+        }
+        mixer.simulated_ms = Some(now);
+        mixer.mix_frame_stereo(&mut out).expect("mix");
+        if tick == 400 {
+            late_after_warmup = mixer.telemetry().late_dropped;
+        }
+    }
+    let t = mixer.telemetry();
+    assert!(t.late_dropped <= 2, "too many initial late drops: {t:?}");
+    assert_eq!(
+        t.late_dropped, late_after_warmup,
+        "swapped packets must not keep dropping after adapting: {t:?}"
+    );
+    assert_eq!(t.overflow_dropped, 0, "{t:?}");
+}
+
+#[test]
+fn red_recovers_single_and_double_packet_loss_losslessly() {
+    use mumina_protocol::{EncodedVoiceFrame, RedBundler};
+
+    // Recovering seq from seq+1 requires >= 1 frame slack (min 45 ms); seq+2 requires >= 2 frames.
+    for (red_depth, burst_len, min_delay_ms) in [(1_u8, 1_u32, 45_u16), (2_u8, 2_u32, 65_u16)] {
+        let duration = OpusFrameDuration::Ms20;
+        let count = 20 * 50;
+        let raw_packets = voice(duration, count);
+        let mut bundler = RedBundler::new();
+        let bundled: Vec<EncodedVoiceFrame> = raw_packets
+            .into_iter()
+            .enumerate()
+            .map(|(i, payload)| {
+                let frame = EncodedVoiceFrame {
+                    flags: VoiceFlags::NONE,
+                    seq: i as u32,
+                    timestamp: (i * 960) as u32,
+                    opus_payload: payload,
+                };
+                bundler.bundle(frame, red_depth, 1180)
+            })
+            .collect();
+
+        let mut mixer = VoiceMixer::new(
+            MIX,
+            JitterBufferConfig {
+                min_delay_ms,
+                max_delay_ms: 240,
+                frame_ms: 20,
+            },
+            false,
+        );
+        let mut out = vec![0.0_f32; MIX * 2];
+        let mut dropped_on_wire = 0_u64;
+        for tick in 1..=(20 * 200) {
+            let now = tick as f64 * MIX_MS;
+            if tick % 4 == 0 {
+                let seq = (tick / 4 - 1) as u32;
+                let phase = seq % 50;
+                let is_lost = seq >= 10 && phase < burst_len;
+                if is_lost {
+                    dropped_on_wire += 1;
+                } else if let Some(frame) = bundled.get(seq as usize) {
+                    mixer.simulated_ms = Some(now);
+                    mixer
+                        .push_packet(
+                            1,
+                            JitterPacket {
+                                generation: 0,
+                                seq: frame.seq,
+                                timestamp: frame.timestamp,
+                                flags: frame.flags,
+                                payload: frame.opus_payload.clone(),
+                            },
+                        )
+                        .expect("push");
+                }
+            }
+            mixer.simulated_ms = Some(now);
+            mixer.mix_frame_stereo(&mut out).expect("mix");
+            assert!(out.iter().all(|s| s.is_finite()));
+        }
+        let t = mixer.telemetry();
+        assert!(dropped_on_wire >= 10);
+        assert_eq!(
+            t.red_recovered, dropped_on_wire,
+            "depth={red_depth}, burst={burst_len}: {t:?}"
+        );
+        assert_eq!(
+            t.plc_frames, 0,
+            "depth={red_depth}, burst={burst_len}: {t:?}"
+        );
+        assert_eq!(
+            t.late_dropped, 0,
+            "depth={red_depth}, burst={burst_len}: {t:?}"
+        );
+    }
+}
+
+#[test]
+fn clock_drift_both_directions_stays_bounded_and_click_free() {
+    for drift_ppm in [-150.0_f64, 150.0_f64] {
+        // Sender sends slightly slower (positive drift) or faster (negative drift) than receiver.
+        let got = play(60, |seq| {
+            let drift_ms = f64::from(seq) * FRAME_MS * (drift_ppm / 1_000_000.0);
+            Some(40.0 + drift_ms)
+        });
+        assert_eq!(
+            (got.dropped, got.never_played),
+            (0, 0),
+            "drift {drift_ppm} ppm: {got:?}"
+        );
+        assert!(
+            got.delay_ms < 120.0,
+            "drift {drift_ppm} ppm ran away: {got:?}"
+        );
+        assert!(
+            got.biggest_step < 0.09,
+            "drift {drift_ppm} ppm clicked: {got:?}"
+        );
+    }
+}

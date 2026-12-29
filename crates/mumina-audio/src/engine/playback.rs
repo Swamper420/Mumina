@@ -14,7 +14,7 @@ use crate::cues::{CueMixer, CueSound};
 use crate::devices::{DeviceChoice, DeviceMatch, Direction, select_device};
 use crate::mixer::VoiceMixer;
 use crate::resampler::StereoResampler;
-use crate::thread_priority::{Urgency, raise};
+use crate::thread_priority::{TimerResolutionGuard, Urgency, raise};
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
 use super::config::{AudioEngineConfig, DeviceState, PlaybackCommand, SharedAudioState};
@@ -25,8 +25,12 @@ use super::recovery::{DeviceWatch, Step, StreamHealth, open_device};
 
 fn handle_playback_cmd(mixer: &mut VoiceMixer, cues: &mut CueMixer, cmd: PlaybackCommand) {
     match cmd {
-        PlaybackCommand::PushPacket { sender_id, packet } => {
-            let _ = mixer.push_packet(sender_id, packet);
+        PlaybackCommand::PushPacket {
+            sender_id,
+            packet,
+            arrived_at,
+        } => {
+            let _ = mixer.push_packet_at(sender_id, packet, arrived_at);
         }
         PlaybackCommand::RemoveSender(sender_id) => {
             mixer.remove_sender(sender_id);
@@ -190,8 +194,9 @@ fn mix_step(
     cues: &mut CueMixer,
     shared: &SharedAudioState,
     mixed_48k: &mut [f32],
+    playout_now: Instant,
 ) -> bool {
-    if mixer.mix_frame_stereo(mixed_48k).is_err() {
+    if mixer.mix_frame_stereo_at(mixed_48k, playout_now).is_err() {
         return false;
     }
     let out_gain = f32::from(shared.output_volume_pct.load(Ordering::Relaxed)) / 100.0;
@@ -232,6 +237,7 @@ pub(super) fn run_playback_thread(
     let Some(_turn) = shared.wait_turn(&config.device_turns.output) else {
         return;
     };
+    let _timer_guard = TimerResolutionGuard::acquire();
     raise(Urgency::Mixer);
     let mut watch = DeviceWatch::new(Direction::Output, config.output_device.clone());
     let mut output: Option<Output> = None;
@@ -239,7 +245,9 @@ pub(super) fn run_playback_thread(
     mixer.set_normalizer(config.normalizer);
     let mut cues = CueMixer::new();
     let mut mixed_48k = vec![0.0_f32; MIX_FRAMES * 2];
-    let mut clock = MixClock::new(Duration::from_millis(MIX_MS as u64), Instant::now());
+    let step_dur = Duration::from_millis(MIX_MS as u64);
+    let mut clock = MixClock::new(step_dur, Instant::now());
+    let mut last_playout_now = Instant::now();
 
     while !shared.stop.load(Ordering::Acquire) {
         loop {
@@ -296,12 +304,23 @@ pub(super) fn run_playback_thread(
             Ordering::Relaxed,
         );
         let mut mixed = false;
+        let mut step_index: u32 = 0;
         while clock.due(now, queued, low, target) {
-            if !mix_step(&mut mixer, &mut cues, &shared, &mut mixed_48k) {
+            // Advance logical playout time monotonically across multi-step catch-up loops so
+            // catch-up steps do not pull future packets early at the same wall-clock instant.
+            let playout_now = if step_index == 0 {
+                now.max(last_playout_now)
+            } else {
+                last_playout_now + step_dur
+            };
+            last_playout_now = playout_now;
+            step_index += 1;
+            if !mix_step(&mut mixer, &mut cues, &shared, &mut mixed_48k, playout_now) {
                 break;
             }
             if let Some(output) = &mut output {
                 output.push(&mixed_48k);
+                output.buffer.note_clean_step();
             }
             queued = levels(&output).0;
             mixed = true;

@@ -117,6 +117,7 @@ pub(crate) async fn upload_file_chunked(
             .await?;
 
         let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
         write_stream_kind(&mut send, StreamKind::MediaUploadChunked).await?;
         write_cbor_frame(
             &mut send,
@@ -344,6 +345,7 @@ pub(crate) async fn upload_bytes_chunked(
     let options = mumina_protocol::UploadOptions { library, details };
 
     let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+    let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
     write_stream_kind(&mut send, StreamKind::MediaUploadChunked).await?;
     write_cbor_frame(
         &mut send,

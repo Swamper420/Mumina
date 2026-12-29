@@ -22,6 +22,7 @@ use crate::transport::PeerConn;
 use crate::video_relay::{
     ActiveScreenShare, ForwardTarget, KeyframeGate, VideoForward, WATCHER_QUEUE_FRAMES, WatcherSlot,
 };
+use crate::voice_router::{VoiceRouter, VoiceRoutingTable, VoiceSenderRoute};
 
 /// Longest encoder label accepted from a presenter (informational only).
 const MAX_ENCODER_NAME_CHARS: usize = 32;
@@ -33,12 +34,27 @@ pub struct ActiveSession {
     pub(crate) device: PublicKeyBytes,
     pub(crate) asked: AskedLists,
     pub conn: PeerConn,
+    /// Random session-scoped secret for binding a dedicated audio-only QUIC connection.
+    pub(crate) voice_token: [u8; 16],
+    /// Optional dedicated audio-only QUIC connection (falls back to `self.conn` when `None`).
+    pub(crate) voice_conn: Option<mumina_net::quinn::Connection>,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub chat_tx: Option<ChatTarget>,
 }
 
+impl ActiveSession {
+    fn voice_target(&self) -> PeerConn {
+        if let Some(voice_conn) = &self.voice_conn {
+            PeerConn::Quic(voice_conn.clone())
+        } else {
+            self.conn.clone()
+        }
+    }
+}
+
 pub struct SessionRegistration {
     pub peer: PeerInfo,
+    pub voice_token: [u8; 16],
     pub channels: Vec<ChannelInfo>,
     pub all_peers: Vec<PeerInfo>,
     pub active_screen_shares: Vec<ScreenShareInfo>,
@@ -97,6 +113,7 @@ pub struct ServerState {
     pub(crate) channels: Vec<ChannelInfo>,
     pub(crate) sessions: HashMap<SessionId, ActiveSession>,
     screen_shares: HashMap<SessionId, ActiveScreenShare>,
+    voice_router: Arc<VoiceRouter>,
     next_session_id: SessionId,
     max_users: u16,
     /// An enabled account is an admin (kept current by `ServerState::apply_accounts`).
@@ -110,10 +127,123 @@ impl ServerState {
             channels,
             sessions: HashMap::new(),
             screen_shares: HashMap::new(),
+            voice_router: Arc::new(VoiceRouter::new()),
             next_session_id: 1,
             max_users,
             has_admin,
         }
+    }
+
+    pub(crate) fn voice_router(&self) -> Arc<VoiceRouter> {
+        Arc::clone(&self.voice_router)
+    }
+
+    /// Rebuild the lock-free SFU routing snapshot after any mutation affecting channel
+    /// membership, mute/deafen status, or dedicated `VoiceBind` connections.
+    pub(crate) fn sync_voice_routes(&self) {
+        let mut by_channel: HashMap<ChannelId, Vec<(SessionId, PeerConn)>> = HashMap::new();
+        for (&sid, session) in &self.sessions {
+            if let Some(cid) = session.peer.channel_id
+                && !session.peer.self_deafened
+            {
+                by_channel
+                    .entry(cid)
+                    .or_default()
+                    .push((sid, session.voice_target()));
+            }
+        }
+        let mut senders = HashMap::new();
+        for (&sid, session) in &self.sessions {
+            if session.peer.server_muted {
+                continue;
+            }
+            let Some(cid) = session.peer.channel_id else {
+                continue;
+            };
+            let targets: Arc<[PeerConn]> = by_channel
+                .get(&cid)
+                .map(|peers| {
+                    peers
+                        .iter()
+                        .filter(|(peer_id, _)| *peer_id != sid)
+                        .map(|(_, conn)| conn.clone())
+                        .collect::<Vec<_>>()
+                        .into()
+                })
+                .unwrap_or_else(|| Arc::from([]));
+            senders.insert(
+                sid,
+                VoiceSenderRoute {
+                    channel_id: cid,
+                    targets,
+                },
+            );
+        }
+        self.voice_router.replace(VoiceRoutingTable { senders });
+    }
+
+    /// Rotate the session's `VoiceBind` token so the client can establish a fresh audio-only
+    /// QUIC connection after a network change.
+    pub(crate) fn rotate_voice_token(&mut self, session_id: SessionId) -> Option<[u8; 16]> {
+        let session = self.sessions.get_mut(&session_id)?;
+        let token = mumina_crypto::random_bytes::<16>();
+        session.voice_token = token;
+        Some(token)
+    }
+
+    /// Validate `(session_id, token)` in constant time and attach `conn` as the session's
+    /// dedicated audio-only QUIC transport. Replaces any prior dedicated connection.
+    pub(crate) fn bind_voice_connection(
+        &mut self,
+        session_id: SessionId,
+        token: [u8; 16],
+        conn: mumina_net::quinn::Connection,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(&session_id) else {
+            return false;
+        };
+        if !constant_time_eq_16(&session.voice_token, &token) {
+            return false;
+        }
+        // Single-use token: rotate immediately so a leaked or replayed token cannot hijack later.
+        session.voice_token = mumina_crypto::random_bytes::<16>();
+        let old = session.voice_conn.replace(conn);
+        self.sync_voice_routes();
+        if let Some(prev) = old {
+            prev.close(0u32.into(), b"voice connection replaced");
+        }
+        true
+    }
+
+    /// Detach `conn` when it closes (only if it is still the active dedicated voice connection).
+    pub(crate) fn unbind_voice_connection(
+        &mut self,
+        session_id: SessionId,
+        conn: &mumina_net::quinn::Connection,
+    ) {
+        if let Some(session) = self.sessions.get_mut(&session_id)
+            && session
+                .voice_conn
+                .as_ref()
+                .is_some_and(|active| active.stable_id() == conn.stable_id())
+        {
+            session.voice_conn = None;
+            self.sync_voice_routes();
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn session_channel_id(&self, session_id: SessionId) -> Option<ChannelId> {
+        self.sessions.get(&session_id)?.peer.channel_id
+    }
+
+    #[must_use]
+    pub(crate) fn channel_control_targets(&self, channel_id: ChannelId) -> Vec<ControlTarget> {
+        self.sessions
+            .values()
+            .filter(|s| s.peer.channel_id == Some(channel_id))
+            .map(ActiveSession::control_target)
+            .collect()
     }
 
     /// Admins manage channels. While a server has no admin, everyone may.
@@ -169,9 +299,11 @@ impl ServerState {
             if session.peer.channel_id == Some(channel_id) {
                 session.peer.channel_id = None;
                 session.peer.screen_sharing = false;
+                self.voice_router.remove_reporter(session.peer.session_id);
                 evicted.push(session.peer.clone());
             }
         }
+        self.sync_voice_routes();
         ChannelRemoval {
             evicted,
             stopped_shares,
@@ -229,6 +361,7 @@ impl ServerState {
             .map(ActiveSession::control_target)
             .collect();
 
+        let voice_token = mumina_crypto::random_bytes::<16>();
         self.sessions.insert(
             session_id,
             ActiveSession {
@@ -236,10 +369,13 @@ impl ServerState {
                 device,
                 asked: AskedLists::default(),
                 conn,
+                voice_token,
+                voice_conn: None,
                 control_tx,
                 chat_tx: None,
             },
         );
+        self.sync_voice_routes();
 
         let mut all_peers: Vec<_> = self.sessions.values().map(|s| s.peer.clone()).collect();
         all_peers.sort_by_key(|p| p.session_id);
@@ -253,6 +389,7 @@ impl ServerState {
 
         Some(SessionRegistration {
             peer,
+            voice_token,
             channels: self.channels.clone(),
             all_peers,
             active_screen_shares,
@@ -288,6 +425,10 @@ impl ServerState {
             session.peer.screen_sharing = false;
         }
         let peer = session.peer.clone();
+        if prev_channel != channel_id {
+            self.voice_router.remove_reporter(session_id);
+        }
+        self.sync_voice_routes();
         let control_targets = self.all_control_txs();
         Some(JoinChannelUpdate {
             peer,
@@ -307,6 +448,7 @@ impl ServerState {
         session.peer.self_muted = self_muted;
         session.peer.self_deafened = self_deafened;
         let updated = session.peer.clone();
+        self.sync_voice_routes();
         let targets = self.all_control_txs();
         Some((updated, targets))
     }
@@ -556,7 +698,12 @@ impl ServerState {
 
     /// Remove a disconnected session and clean up any owned or watched screen shares.
     pub fn remove_session(&mut self, session_id: SessionId) -> Option<SessionRemoval> {
-        self.sessions.remove(&session_id)?;
+        let removed = self.sessions.remove(&session_id)?;
+        if let Some(voice_conn) = removed.voice_conn {
+            voice_conn.close(0u32.into(), b"session ended");
+        }
+        self.voice_router.remove_reporter(session_id);
+        self.sync_voice_routes();
 
         let mut stopped_share = None;
         if let Some(share) = self.screen_shares.remove(&session_id) {
@@ -606,7 +753,7 @@ impl ServerState {
                     && other.peer.channel_id == Some(active_channel)
                     && !other.peer.self_deafened
                 {
-                    Some(other.conn.clone())
+                    Some(other.voice_target())
                 } else {
                     None
                 }
@@ -687,4 +834,12 @@ impl ServerState {
         let session = self.sessions.get(&target_session_id)?;
         Some((session.conn.clone(), session.control_tx.clone()))
     }
+}
+
+fn constant_time_eq_16(a: &[u8; 16], b: &[u8; 16]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..16 {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
 }

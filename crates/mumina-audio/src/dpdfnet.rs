@@ -380,21 +380,26 @@ impl DpdfNetDenoiser {
         ensure_ort_initialized()?;
 
         let threads = config.intra_threads.max(1);
-        let session = Session::builder()
+        let mut builder = Session::builder()
             .map_err(|e| AudioError::Denoiser(format!("create ORT session builder: {e}")))?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| AudioError::Denoiser(format!("set ORT opt level: {e}")))?
             .with_intra_threads(threads)
             .map_err(|e| AudioError::Denoiser(format!("set ORT intra threads: {e}")))?
             .with_inter_threads(1)
-            .map_err(|e| AudioError::Denoiser(format!("set ORT inter threads: {e}")))?
-            .commit_from_file(&config.model_path)
-            .map_err(|e| {
-                AudioError::Denoiser(format!(
-                    "load ONNX model {}: {e}",
-                    config.model_path.display()
-                ))
-            })?;
+            .map_err(|e| AudioError::Denoiser(format!("set ORT inter threads: {e}")))?;
+        if threads == 1 {
+            // Avoid ORT spin-wait loops stealing CPU slices from real-time audio threads.
+            builder = builder
+                .with_config_entry("session.intra_op.allow_spinning", "0")
+                .map_err(|e| AudioError::Denoiser(format!("set ORT spin config: {e}")))?;
+        }
+        let session = builder.commit_from_file(&config.model_path).map_err(|e| {
+            AudioError::Denoiser(format!(
+                "load ONNX model {}: {e}",
+                config.model_path.display()
+            ))
+        })?;
 
         let inputs = session.inputs();
         if inputs.len() != 2 {

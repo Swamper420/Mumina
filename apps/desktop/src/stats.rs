@@ -102,9 +102,27 @@ fn link_and_voice(t: &VoiceTelemetry) -> Vec<StatRow> {
         None => row("Round trip", "-", NORMAL),
     });
     rows.push(row(
-        "Jitter",
-        format!("{:.1} ms", t.jitter_ms),
-        tone_above(t.jitter_ms, 30.0, 80.0),
+        "Voice link",
+        if t.voice_transport_dedicated {
+            "Dedicated QUIC"
+        } else {
+            "Main QUIC (fallback)"
+        },
+        if t.voice_transport_dedicated {
+            GOOD
+        } else {
+            NORMAL
+        },
+    ));
+    let jitter_display = if t.jitter_target_ms > 0.0 {
+        format!("{:.0} / {:.0} ms", t.jitter_ms, t.jitter_target_ms)
+    } else {
+        format!("{:.1} ms", t.jitter_ms)
+    };
+    rows.push(row(
+        "Jitter / target",
+        jitter_display,
+        tone_above(t.jitter_ms.max(t.measured_jitter_ms), 60.0, 120.0),
     ));
     rows.push(row(
         "Packet loss",
@@ -165,10 +183,26 @@ fn link_and_voice(t: &VoiceTelemetry) -> Vec<StatRow> {
         NORMAL,
     ));
     rows.push(row(
+        "Recovered (RED / FEC)",
+        format!("{} / {}", t.red_recovered, t.fec_recovered),
+        if t.red_recovered + t.fec_recovered > 0 {
+            GOOD
+        } else {
+            NORMAL
+        },
+    ));
+    rows.push(row(
         "Concealed / late frames",
         format!("{} / {}", t.plc_frames, t.late_dropped),
-        NORMAL,
+        if t.late_dropped > 0 { WARN } else { NORMAL },
     ));
+    if t.capture_overruns > 0 {
+        rows.push(row(
+            "Capture overruns",
+            t.capture_overruns.to_string(),
+            WARN,
+        ));
+    }
     rows
 }
 

@@ -15,7 +15,9 @@ use mumina_audio::{
     EncodedVoiceFrame, OpusConfig, OpusDecoder, OpusEncoder, OpusFrameDuration, OpusMusicConfig,
     StereoOpusEncoder,
 };
-use mumina_protocol::{SessionId, VoiceDatagram, VoiceFlags};
+use mumina_protocol::{
+    RedBundler, SessionId, VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram, VoiceFlags, decode_red_payload,
+};
 use mumina_session::ClientSession;
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
@@ -115,16 +117,43 @@ fn run_listener(rx: &std_mpsc::Receiver<ListenerMsg>, events: &mpsc::Sender<BotE
                 }
             }
         };
-        if let Some(last) = speaker.last_seq {
+        let Ok((primary_payload, mut red_entries)) =
+            decode_red_payload(dgram.flags, dgram.opus_payload)
+        else {
+            continue;
+        };
+        let prev_seq = speaker.last_seq;
+        if let Some(last) = prev_seq {
             let diff = dgram.seq.wrapping_sub(last) as i32;
             if diff <= 0 {
                 continue; // duplicate or late packet: already played past it
             }
+            // Recover any missing frames carried by RED in chronological order before primary.
+            if diff > 1 && !red_entries.is_empty() {
+                red_entries.sort_by_key(|e| std::cmp::Reverse(e.seq_offset));
+                for entry in red_entries {
+                    let red_seq = dgram.seq.wrapping_sub(u32::from(entry.seq_offset));
+                    let from_last = red_seq.wrapping_sub(last) as i32;
+                    if from_last > 0
+                        && !entry.payload.is_empty()
+                        && let Ok(n) = speaker.decoder.decode_packet(&entry.payload, &mut pcm)
+                        && n > 0
+                    {
+                        let chunk = VoiceChunk {
+                            session_id: dgram.sender_id,
+                            channel_id: dgram.channel_id,
+                            seq: red_seq,
+                            samples: pcm[..n].to_vec(),
+                        };
+                        let _ = events.try_send(BotEvent::Voice(chunk));
+                    }
+                }
+            }
         }
         speaker.last_seq = Some(dgram.seq);
         let ended = dgram.flags.contains(VoiceFlags::END_OF_STREAM);
-        if !dgram.opus_payload.is_empty() {
-            match speaker.decoder.decode_packet(&dgram.opus_payload, &mut pcm) {
+        if !primary_payload.is_empty() {
+            match speaker.decoder.decode_packet(&primary_payload, &mut pcm) {
                 Ok(n) if n > 0 => {
                     let chunk = VoiceChunk {
                         session_id: dgram.sender_id,
@@ -266,6 +295,7 @@ impl VoiceSpeaker {
             fade_in_remaining: 0,
             seq: 0,
             timestamp: 0,
+            red: RedBundler::new(),
             decode_scratch: Vec::with_capacity(8192),
         };
         thread::Builder::new()
@@ -387,6 +417,7 @@ struct SpeakerWorker {
     fade_in_remaining: usize,
     seq: u32,
     timestamp: u32,
+    red: RedBundler,
     decode_scratch: Vec<f32>,
 }
 
@@ -698,16 +729,23 @@ impl SpeakerWorker {
         if channel_id == 0 {
             return; // not in a voice channel: speech goes nowhere (but time still passes)
         }
-        let frame = EncodedVoiceFrame {
-            flags: if end_of_stream {
-                VoiceFlags::END_OF_STREAM
-            } else {
-                VoiceFlags::NONE
+        let max_payload = usize::from(self.session.max_datagram_bytes())
+            .saturating_sub(VOICE_DATAGRAM_HEADER_LEN);
+        let depth = self.session.recommended_red_depth();
+        let frame = self.red.bundle(
+            EncodedVoiceFrame {
+                flags: if end_of_stream {
+                    VoiceFlags::END_OF_STREAM
+                } else {
+                    VoiceFlags::NONE
+                },
+                seq,
+                timestamp,
+                opus_payload: packet[..len].to_vec().into(),
             },
-            seq,
-            timestamp,
-            opus_payload: packet[..len].to_vec().into(),
-        };
+            depth,
+            max_payload,
+        );
         if let Err(err) = self.session.send_voice_frame(channel_id, frame) {
             debug!(error = %err, "voice datagram not sent");
         }

@@ -14,13 +14,17 @@ pub(super) const MIX_FRAMES: usize = INTERNAL_SAMPLE_RATE_HZ as usize * MIX_MS /
 const START_SLACK_MS: usize = 16;
 const SLACK_STEP_MS: usize = 5;
 const MAX_SLACK_MS: usize = 60;
+/// Sustained clean playback required before shrinking previously grown slack by one step (60 s).
+const CALM_STEPS_BEFORE_SHRINK: u32 = 60_000 / MIX_MS as u32;
 
 /// Fill levels in frames at the device's rate.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PlaybackBuffer {
     callback: usize,
     mix: usize,
+    floor_slack: usize,
     slack: usize,
+    calm_steps: u32,
     rate: usize,
 }
 
@@ -33,10 +37,13 @@ impl PlaybackBuffer {
     pub fn new(device_rate: u32, callback_frames: usize, buffer_ms: u16) -> Self {
         let rate = device_rate as usize;
         let slack_ms = usize::from(buffer_ms).clamp(START_SLACK_MS, MAX_SLACK_MS);
+        let slack = rate * slack_ms / 1000;
         Self {
             callback: callback_frames.max(512),
             mix: rate * MIX_MS / 1000,
-            slack: rate * slack_ms / 1000,
+            floor_slack: slack,
+            slack,
+            calm_steps: 0,
             rate,
         }
     }
@@ -59,10 +66,27 @@ impl PlaybackBuffer {
     /// The device ran out of audio. Returns the frames of silence to queue so the larger buffer
     /// takes effect at once.
     pub fn grow(&mut self) -> usize {
+        self.calm_steps = 0;
         let before = self.slack;
         self.slack =
             (before + self.rate * SLACK_STEP_MS / 1000).min(self.rate * MAX_SLACK_MS / 1000);
         self.slack - before
+    }
+
+    /// Record one clean mix step without underruns. After sustained calm playback, slowly decays
+    /// previously grown slack back toward `floor_slack` so a one-time CPU spike does not leave
+    /// permanent extra latency for the rest of the session.
+    pub fn note_clean_step(&mut self) {
+        if self.slack <= self.floor_slack {
+            self.calm_steps = 0;
+            return;
+        }
+        self.calm_steps = self.calm_steps.saturating_add(1);
+        if self.calm_steps >= CALM_STEPS_BEFORE_SHRINK {
+            self.calm_steps = 0;
+            let step = self.rate * SLACK_STEP_MS / 1000;
+            self.slack = self.slack.saturating_sub(step).max(self.floor_slack);
+        }
     }
 }
 
@@ -136,5 +160,27 @@ mod tests {
         }
         assert_eq!(buffer.low(), 48 * MAX_SLACK_MS);
         assert_eq!(buffer.grow(), 0);
+    }
+
+    #[test]
+    fn grown_slack_decays_slowly_after_sustained_calm_playback() {
+        let mut buffer = PlaybackBuffer::new(48_000, 512, 10);
+        let initial = buffer.target();
+        buffer.grow();
+        buffer.grow();
+        assert!(buffer.target() > initial);
+        // Almost a minute is not enough to shrink yet.
+        for _ in 0..CALM_STEPS_BEFORE_SHRINK - 1 {
+            buffer.note_clean_step();
+        }
+        let after_two_grows = buffer.target();
+        assert!(after_two_grows > initial);
+        // Reaching 60 s shrinks by one 5 ms step; another 60 s returns to initial floor.
+        buffer.note_clean_step();
+        assert!(buffer.target() < after_two_grows);
+        for _ in 0..CALM_STEPS_BEFORE_SHRINK {
+            buffer.note_clean_step();
+        }
+        assert_eq!(buffer.target(), initial);
     }
 }

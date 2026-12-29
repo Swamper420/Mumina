@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use mumina_audio::{JitterPacket, MixerTelemetry, SoundCue};
+use mumina_audio::{MixerTelemetry, SoundCue};
 use mumina_protocol::SocialEvent;
 use tokio::sync::{RwLock, broadcast};
 use tokio::task::JoinHandle;
@@ -13,8 +13,8 @@ use tracing::debug;
 use super::connect::run_reconnect_loop;
 use super::screen_share::ActiveLocalShare;
 use super::{
-    ClientController, ControllerEvent, ControllerState, SessionSignal, VoiceTelemetry,
-    join_address, peer_join_channel_cue,
+    ClientController, ControllerEvent, ControllerState, SessionSignal, VoiceRxRoute,
+    VoiceTelemetry, join_address, peer_join_channel_cue,
 };
 use crate::chat::{ChatMessageDeletedEvent, to_chat_message_view};
 use crate::diagnostics::{
@@ -69,6 +69,7 @@ impl ClientController {
         state: Arc<RwLock<ControllerState>>,
         events_tx: broadcast::Sender<ControllerEvent>,
         video_hub: Arc<VideoSinkHub>,
+        voice_rx_route: Arc<VoiceRxRoute>,
         session: Arc<ClientSession>,
     ) -> Vec<JoinHandle<()>> {
         video_hub.set_session(Some(Arc::clone(&session)));
@@ -388,6 +389,25 @@ impl ClientController {
                     SessionEvent::ChatError { message } => {
                         let _ = tx_ctrl.send(ControllerEvent::ChatError { message });
                     }
+                    SessionEvent::ChannelVoiceAdvice {
+                        recommended_red_depth,
+                        ..
+                    } => {
+                        let guard = state_ctrl.read().await;
+                        if let Some(audio) = &guard.voice.audio {
+                            let settings = guard.engine.settings();
+                            let depth = settings
+                                .voice_redundancy
+                                .resolve_depth(recommended_red_depth);
+                            audio.set_effective_bitrate_kbps(
+                                super::audio_settings::effective_voice_bitrate_kbps(
+                                    settings.opus_bitrate_kbps,
+                                    settings.opus_frame_duration,
+                                    depth,
+                                ),
+                            );
+                        }
+                    }
                     SessionEvent::Disconnected { reason } => {
                         debug!(reason = %reason, "session control stream ended");
                         let snap = {
@@ -445,30 +465,12 @@ impl ClientController {
             }
         });
 
-        // 3. Voice Datagram RX Pump
-        let state_rx = Arc::clone(&state);
+        // 3. Voice Datagram RX Pump (lock-free hot path: never acquires ControllerState's RwLock)
         let sess_rx = Arc::clone(&session);
+        let sess_ptr = Arc::as_ptr(&session) as usize;
         let voice_rx_task = tokio::spawn(async move {
-            while let Some(dgram) = sess_rx.recv_voice_datagram().await {
-                let guard = state_rx.read().await;
-                if guard.voice.current_channel_id == Some(dgram.channel_id)
-                    && guard
-                        .session
-                        .as_ref()
-                        .is_some_and(|s| Arc::ptr_eq(s, &sess_rx))
-                    && let Some(audio) = &guard.voice.audio
-                {
-                    audio.push_remote_packet(
-                        dgram.sender_id,
-                        JitterPacket {
-                            generation: dgram.generation,
-                            seq: dgram.seq,
-                            timestamp: dgram.timestamp,
-                            flags: dgram.flags,
-                            payload: dgram.opus_payload,
-                        },
-                    );
-                }
+            while let Some(received) = sess_rx.recv_voice_datagram_timed().await {
+                voice_rx_route.dispatch(sess_ptr, received);
             }
         });
 
@@ -494,6 +496,10 @@ impl ClientController {
             let mut warned_size = false;
             let mut warned_transport = false;
             let mut prev_bw_at = Instant::now();
+            let mut prev_quality_at = Instant::now();
+            let mut prev_late_dropped: u64 = 0;
+            let mut prev_packets_lost: u64 = 0;
+            let mut prev_packets_total: u64 = 0;
             let mut prev_tx_bytes: u64 = 0;
             let mut prev_rx_bytes: u64 = 0;
             let mut prev_vtx_bytes: u64 = 0;
@@ -679,25 +685,63 @@ impl ClientController {
                 if changed || tick_count.is_multiple_of(4) {
                     let active_talkers = u16::from(local_speaking)
                         + u16::try_from(speaking_senders.len()).unwrap_or(0);
-                    let (drops, playback_depth_ms, playback_underruns) = state_tick
-                        .read()
-                        .await
-                        .voice
-                        .audio
-                        .as_ref()
-                        .map_or((0, 0, 0), |a| {
-                            (
-                                a.queue_drops(),
-                                a.playback_depth_ms(),
-                                a.playback_underruns(),
-                            )
-                        });
+                    let (in_voice, drops, capture_overruns, playback_depth_ms, playback_underruns) = {
+                        let guard = state_tick.read().await;
+                        let in_voice = guard.voice.current_channel_id.is_some();
+                        let (d, co, pd, pu) =
+                            guard.voice.audio.as_ref().map_or((0, 0, 0, 0), |a| {
+                                (
+                                    a.queue_drops(),
+                                    a.capture_overruns(),
+                                    a.playback_depth_ms(),
+                                    a.playback_underruns(),
+                                )
+                            });
+                        (in_voice, d, co, pd, pu)
+                    };
+                    if in_voice {
+                        let q_dt = now.duration_since(prev_quality_at).as_secs_f32();
+                        if q_dt >= 2.0 {
+                            let cur_lost = mixer_telemetry
+                                .plc_frames
+                                .saturating_sub(mixer_telemetry.waited_frames)
+                                + mixer_telemetry.fec_recovered
+                                + mixer_telemetry.red_recovered
+                                + mixer_telemetry.late_dropped
+                                + mixer_telemetry.overflow_dropped;
+                            let cur_total = mixer_telemetry
+                                .packets_popped
+                                .saturating_sub(mixer_telemetry.red_recovered)
+                                + cur_lost;
+                            let d_lost = cur_lost.saturating_sub(prev_packets_lost);
+                            let d_total = cur_total.saturating_sub(prev_packets_total);
+                            let d_late = mixer_telemetry
+                                .late_dropped
+                                .saturating_sub(prev_late_dropped);
+                            let loss_x10 = if d_total > 0 {
+                                ((d_lost as f32 / d_total as f32) * 1000.0)
+                                    .round()
+                                    .clamp(0.0, 1000.0) as u16
+                            } else {
+                                0
+                            };
+                            let late_per_min =
+                                ((d_late as f32 / q_dt) * 60.0).round().clamp(0.0, 6000.0) as u16;
+                            sess_tick.send_voice_quality_report(loss_x10, late_per_min);
+                            prev_packets_lost = cur_lost;
+                            prev_packets_total = cur_total;
+                            prev_late_dropped = mixer_telemetry.late_dropped;
+                            prev_quality_at = now;
+                        }
+                    }
                     let telemetry = VoiceTelemetry {
                         oversized_voice: net_stats.oversized_voice,
                         failed_voice: net_stats.failed_voice,
                         voice_queue_drops: net_stats.dropped_voice + u64::from(drops),
+                        capture_overruns,
                         playback_depth_ms,
                         playback_underruns,
+                        voice_transport_dedicated: net_stats.voice_transport_dedicated,
                         local_speaking,
                         input_level_db,
                         input_peak_db,
@@ -707,10 +751,14 @@ impl ClientController {
                         speaking_session_ids: speaking_senders,
                         rtt_ms,
                         jitter_ms: mixer_telemetry.avg_jitter_buffer_ms,
+                        jitter_target_ms: mixer_telemetry.avg_jitter_target_ms,
+                        measured_jitter_ms: mixer_telemetry.measured_jitter_ms,
                         packet_loss_pct: mixer_telemetry.packet_loss_pct,
                         tx_kbps: cached_tx_kbps,
                         rx_kbps: cached_rx_kbps,
                         active_talkers,
+                        red_recovered: mixer_telemetry.red_recovered,
+                        fec_recovered: mixer_telemetry.fec_recovered,
                         plc_frames: mixer_telemetry.plc_frames,
                         late_dropped: mixer_telemetry.late_dropped,
                         video_tx_kbps: cached_video_tx_kbps,

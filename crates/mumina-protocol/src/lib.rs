@@ -54,14 +54,18 @@ pub use video::{
     ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader, VideoTile,
     decode_jpeg_tiles, encode_jpeg_tiles,
 };
-pub use voice::{EncodedVoiceFrame, VoiceDatagram, VoiceFlags};
+pub use voice::{
+    EncodedVoiceFrame, MAX_RED_ENTRIES, RedBundler, RedEntry, VOICE_BIND_ERR, VOICE_BIND_OK,
+    VOICE_BIND_PAYLOAD_LEN, VoiceDatagram, VoiceFlags, decode_red_payload, encode_red_payload,
+};
 pub use watch_party::{
     MAX_WATCH_PARTY_QUEUE, WatchPartyAction, WatchPartyQueueItem, WatchPartyQueueRequest,
     WatchPartyState, is_watch_party_mime,
 };
 
-/// Current Mumina wire protocol version (v9 replaces the server password with accounts).
-pub const PROTOCOL_VERSION: u8 = 9;
+/// Current Mumina wire protocol version (v10 adds dedicated audio-only QUIC connections,
+/// packet-level audio redundancy (RED), and channel voice-quality feedback).
+pub const PROTOCOL_VERSION: u8 = 10;
 
 pub const AVATAR_SIDE: u32 = 48;
 pub const AVATAR_BYTES: usize = AVATAR_SIDE as usize * AVATAR_SIDE as usize * 4;
@@ -162,6 +166,9 @@ pub enum StreamKind {
     VideoTrack = 0x10,
     /// Optional bidirectional Draw & Guess room (see `mumina_draw::wire`).
     DrawGame = 0x11,
+    /// Bidirectional voice-connection binding handshake (`session_id` + `voice_token` -> ack byte)
+    /// sent as the first stream on a dedicated audio-only QUIC connection.
+    VoiceBind = 0x12,
 }
 
 impl StreamKind {
@@ -189,6 +196,7 @@ impl TryFrom<u8> for StreamKind {
             0x0F => Ok(Self::Coop),
             0x10 => Ok(Self::VideoTrack),
             0x11 => Ok(Self::DrawGame),
+            0x12 => Ok(Self::VoiceBind),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
     }

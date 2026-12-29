@@ -1,12 +1,15 @@
-//! Per-sender adaptive jitter buffer with reordering, PLC triggers, and clean EOS drain.
+//! Per-sender adaptive jitter buffer with reordering, RED injection, Opus FEC hints, PLC
+//! triggers, and clean EOS drain.
 //!
-//! The delay follows the connection: [`arrival::ArrivalStats`] measures how late packets run and
-//! the buffer holds just enough audio to cover that, between the configured minimum and maximum.
-//!
-//! - **Growing** is immediate. When nothing has arrived in time the buffer conceals the gap but
-//!   keeps waiting for the same packet, so late speech is played late instead of being lost.
-//! - **Shrinking** is slow, and done by the mixer because it needs decoded audio: once the delay
-//!   has been too long for a while, [`JitterBuffer::shrink_due`] asks it to skip some.
+//! Tuned for robustness-first, hassle-free operation:
+//! - **Growing** is fast and proactive: late/waited packets immediately add a decaying safety
+//!   boost, and [`JitterBuffer::grow_due`] asks the mixer to time-stretch audio via WSOLA
+//!   *before* an underrun hits.
+//! - **Shrinking** is conservative: the buffer waits for sustained calm playout before asking
+//!   the mixer to smoothly cut spare delay via pitch-matched splicing.
+//! - **Loss & reordering recovery**: RED copies injected via [`JitterBuffer::push_redundant`]
+//!   fill gaps losslessly; remaining single-packet gaps yield [`JitterPop::Fec`] when the next
+//!   packet is already queued, falling back to [`JitterPop::Plc`] only when neither is available.
 
 mod arrival;
 
@@ -17,12 +20,18 @@ use mumina_protocol::VoiceFlags;
 
 use arrival::ArrivalStats;
 
-/// Delay used until a sender's connection has been measured, in milliseconds.
-const START_DELAY_MS: f64 = 40.0;
-/// Held on top of the measured lateness: covers the mixer thread's own scheduling.
-const MARGIN_MS: f64 = 5.0;
+/// Extra startup delay above one frame until a sender's connection has been measured, in ms.
+const START_EXTRA_MS: f64 = 20.0;
+/// Safety margin held on top of measured lateness (covers OS scheduling + mixer jitter).
+const MARGIN_MS: f64 = 10.0;
 /// The delay is compared with the target once per this much played audio.
 const REVIEW_MS: f64 = 500.0;
+/// Clean played audio required after a spike before shrinking delay back down.
+const CALM_BEFORE_SHRINK_MS: f64 = 6_000.0;
+/// Cap on the fast-attack safety boost added on repeated late/waited packets.
+const MAX_SPIKE_BOOST_MS: f64 = 60.0;
+/// How much safety boost decays per review once calm.
+const BOOST_DECAY_STEP_MS: f64 = 2.0;
 
 /// Jitter buffer limits in milliseconds. The delay in between adapts to the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +44,8 @@ pub struct JitterBufferConfig {
 impl Default for JitterBufferConfig {
     fn default() -> Self {
         Self {
-            min_delay_ms: 20,
-            max_delay_ms: 160,
+            min_delay_ms: 25,
+            max_delay_ms: 240,
             frame_ms: 20,
         }
     }
@@ -56,6 +65,8 @@ pub struct JitterPacket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JitterPop {
     Packet(JitterPacket),
+    /// Missing frame recovered using Opus in-band FEC (LBRR) carried by the following packet.
+    Fec(Bytes),
     Plc,
     Silence,
 }
@@ -67,6 +78,10 @@ pub struct JitterStats {
     pub packets_popped: u64,
     pub late_dropped: u64,
     pub overflow_dropped: u64,
+    /// Frames healed losslessly by a piggybacked RED copy.
+    pub red_recovered: u64,
+    /// Missing frames recovered using Opus in-band FEC from the following packet.
+    pub fec_recovered: u64,
     /// Every concealed frame, whether its packet was lost or only late.
     pub plc_frames: u64,
     /// The part of `plc_frames` that only waited for a late packet: nothing was lost.
@@ -89,18 +104,27 @@ enum Adjustment {
     Grow,
 }
 
+struct QueuedPacket {
+    packet: JitterPacket,
+    from_red: bool,
+}
+
 /// Per-sender sequence-ordered jitter buffer.
 ///
 /// Times are milliseconds on any steady clock, as long as every call uses the same one.
 pub struct JitterBuffer {
     config: JitterBufferConfig,
     state: PlayoutState,
-    packets: BTreeMap<u32, JitterPacket>,
+    packets: BTreeMap<u32, QueuedPacket>,
     next_seq: u32,
     eos_seen: bool,
     /// Frames concealed in a row while waiting for `next_seq` to arrive.
     waited: u32,
     arrival: ArrivalStats,
+    /// Fast-attack / slow-decay headroom added when late or waited packets occur.
+    spike_boost_ms: f64,
+    /// Clean speech played since the last late or waited event.
+    calm_ms: f64,
     /// Shortest delay since the last review. The shortest one matters because it is the one
     /// closest to running dry.
     lowest_delay_ms: f64,
@@ -120,6 +144,8 @@ impl JitterBuffer {
             eos_seen: false,
             waited: 0,
             arrival: ArrivalStats::new(),
+            spike_boost_ms: 0.0,
+            calm_ms: CALM_BEFORE_SHRINK_MS,
             lowest_delay_ms: f64::INFINITY,
             reviewed_ms: 0.0,
             adjustment: Adjustment::None,
@@ -153,6 +179,12 @@ impl JitterBuffer {
         self.config.frame_ms
     }
 
+    /// Measured recent arrival lateness (jitter) in milliseconds for telemetry.
+    #[must_use]
+    pub fn measured_jitter_ms(&self) -> f64 {
+        self.arrival.recent_jitter_ms()
+    }
+
     fn frame(&self) -> f64 {
         f64::from(self.config.frame_ms.max(1))
     }
@@ -173,17 +205,19 @@ impl JitterBuffer {
         }
     }
 
-    /// The delay aimed for: one packet plus the lateness this connection usually shows.
+    /// The delay aimed for: one packet plus measured lateness, safety margin, and any active
+    /// fast-attack spike boost, bounded within `[effective_min, max_delay_ms]`.
     #[must_use]
     pub fn target_delay_ms(&self) -> f64 {
-        let min = f64::from(self.config.min_delay_ms);
+        let min = f64::from(self.config.min_delay_ms).max(self.frame() + MARGIN_MS);
         let max = f64::from(self.config.max_delay_ms).max(min);
-        let target = if self.arrival.is_settled() {
+        let base = if self.arrival.is_settled() {
             self.frame() + self.arrival.usual_lateness_ms() + MARGIN_MS
         } else {
-            START_DELAY_MS.max(self.frame() + self.arrival.worst_lateness_ms())
+            let start = (self.frame() + START_EXTRA_MS).max(min);
+            start.max(self.frame() + self.arrival.worst_lateness_ms())
         };
-        target.clamp(min, max)
+        (base + self.spike_boost_ms).clamp(min, max)
     }
 
     /// Delay of `next_seq` if it is played now, counting the packet itself.
@@ -194,38 +228,15 @@ impl JitterBuffer {
             .map(|delay| delay + frame)
     }
 
-    /// Insert an incoming voice packet, reordering by `seq` and bounding max delay.
-    pub fn push(&mut self, packet: JitterPacket, now_ms: f64) {
-        self.stats.packets_pushed += 1;
-
-        if self.state == PlayoutState::Idle {
-            self.state = PlayoutState::Buffering;
-            self.next_seq = packet.seq;
-            self.eos_seen = false;
-            self.waited = 0;
-            self.arrival.start_talkspurt();
-            self.restart_review();
+    fn note_lateness_event(&mut self) {
+        self.calm_ms = 0.0;
+        self.spike_boost_ms = (self.spike_boost_ms + self.frame()).min(MAX_SPIKE_BOOST_MS);
+        if self.state == PlayoutState::Playing {
+            self.adjustment = Adjustment::Grow;
         }
-        self.arrival.record(
-            packet.seq,
-            now_ms,
-            self.frame(),
-            f64::from(self.config.max_delay_ms),
-        );
-        if packet.seq < self.next_seq {
-            if self.state == PlayoutState::Playing {
-                self.stats.late_dropped += 1;
-                return;
-            }
-            self.next_seq = packet.seq;
-        }
+    }
 
-        if packet.flags.contains(VoiceFlags::END_OF_STREAM) {
-            self.eos_seen = true;
-        }
-
-        self.packets.insert(packet.seq, packet);
-
+    fn trim_overflow(&mut self) {
         let max_frames = self.max_frames() as usize;
         while self.packets.len() > max_frames {
             if let Some((dropped_seq, _)) = self.packets.pop_first() {
@@ -242,7 +253,80 @@ impl JitterBuffer {
         }
     }
 
-    /// Pop the next frame for audio playback (`Packet`, `Plc`, or `Silence`).
+    /// Insert an incoming primary voice packet, reordering by `seq` and bounding max delay.
+    pub fn push(&mut self, packet: JitterPacket, now_ms: f64) {
+        self.stats.packets_pushed += 1;
+
+        if self.state == PlayoutState::Idle {
+            self.state = PlayoutState::Buffering;
+            self.next_seq = packet.seq;
+            self.eos_seen = false;
+            self.waited = 0;
+            self.arrival.start_talkspurt();
+            self.restart_review();
+        }
+        self.arrival.record(
+            packet.seq,
+            packet.timestamp,
+            now_ms,
+            self.frame(),
+            f64::from(self.config.max_delay_ms),
+        );
+        if packet.seq < self.next_seq {
+            if self.state == PlayoutState::Playing {
+                self.stats.late_dropped += 1;
+                self.note_lateness_event();
+                return;
+            }
+            self.next_seq = packet.seq;
+        }
+
+        if packet.flags.contains(VoiceFlags::END_OF_STREAM) {
+            self.eos_seen = true;
+        }
+
+        // If a RED copy already filled this slot, upgrade it to a primary arrival so RED recovery
+        // is only credited when the primary packet actually never made it in time.
+        self.packets.insert(
+            packet.seq,
+            QueuedPacket {
+                packet,
+                from_red: false,
+            },
+        );
+        self.trim_overflow();
+    }
+
+    /// Inject a redundant prior frame unpacked from a `VoiceFlags::HAS_RED` datagram.
+    ///
+    /// Never modifies arrival statistics or late-drop counters; fills only missing unplayed slots.
+    pub fn push_redundant(&mut self, packet: JitterPacket) {
+        if self.state == PlayoutState::Idle {
+            return;
+        }
+        if packet.seq < self.next_seq {
+            if self.state == PlayoutState::Playing {
+                return;
+            }
+            self.next_seq = packet.seq;
+        }
+        if self.packets.contains_key(&packet.seq) {
+            return;
+        }
+        if packet.flags.contains(VoiceFlags::END_OF_STREAM) {
+            self.eos_seen = true;
+        }
+        self.packets.insert(
+            packet.seq,
+            QueuedPacket {
+                packet,
+                from_red: true,
+            },
+        );
+        self.trim_overflow();
+    }
+
+    /// Pop the next frame for audio playback (`Packet`, `Fec`, `Plc`, or `Silence`).
     pub fn pop(&mut self, now_ms: f64) -> JitterPop {
         if self.state == PlayoutState::Idle {
             return JitterPop::Silence;
@@ -270,6 +354,9 @@ impl JitterBuffer {
                 return JitterPop::Silence;
             }
             // Lost or late? Only the next arrival can tell, so hold the position until then.
+            if self.waited == 0 {
+                self.note_lateness_event();
+            }
             self.waited += 1;
             self.stats.plc_frames += 1;
             self.stats.waited_frames += 1;
@@ -292,18 +379,33 @@ impl JitterBuffer {
             self.restart_review();
         }
 
-        if let Some(pkt) = self.packets.remove(&self.next_seq) {
+        if let Some(queued) = self.packets.remove(&self.next_seq) {
+            if queued.from_red {
+                self.stats.red_recovered += 1;
+            }
+            self.calm_ms += self.frame();
             self.review_delay(now_ms);
             self.next_seq = self.next_seq.wrapping_add(1);
             self.stats.packets_popped += 1;
-            if pkt.flags.contains(VoiceFlags::END_OF_STREAM) && self.packets.is_empty() {
+            if queued.packet.flags.contains(VoiceFlags::END_OF_STREAM) && self.packets.is_empty() {
                 self.state = PlayoutState::Idle;
                 self.eos_seen = false;
             }
-            return JitterPop::Packet(pkt);
+            return JitterPop::Packet(queued.packet);
         }
 
-        self.next_seq = self.next_seq.wrapping_add(1);
+        // Packet `next_seq` is lost: if `next_seq + 1` is already queued, try Opus in-band FEC
+        // (LBRR) before falling back to blind PLC.
+        let lookahead_seq = self.next_seq.wrapping_add(1);
+        self.next_seq = lookahead_seq;
+        if let Some(next_pkt) = self.packets.get(&lookahead_seq)
+            && !next_pkt.packet.payload.is_empty()
+            && !next_pkt.packet.flags.contains(VoiceFlags::DTX)
+        {
+            self.stats.fec_recovered += 1;
+            return JitterPop::Fec(next_pkt.packet.payload.clone());
+        }
+
         self.stats.plc_frames += 1;
         JitterPop::Plc
     }
@@ -323,14 +425,17 @@ impl JitterBuffer {
         if self.reviewed_ms < REVIEW_MS || !self.lowest_delay_ms.is_finite() {
             return;
         }
+        if self.calm_ms >= CALM_BEFORE_SHRINK_MS && self.spike_boost_ms > 0.0 {
+            self.spike_boost_ms = (self.spike_boost_ms - BOOST_DECAY_STEP_MS).max(0.0);
+        }
         let lowest = self.lowest_delay_ms;
         let target = self.target_delay_ms();
         self.restart_review();
-        // The gap between the two thresholds keeps small variations from being chased.
-        if lowest >= target + 2.0 * MARGIN_MS {
-            self.adjustment = Adjustment::Shrink(lowest - target);
-        } else if lowest < target - MARGIN_MS {
+        // Hysteresis keeps small variations from being chased; shrinking waits for sustained calm.
+        if lowest < target - MARGIN_MS * 0.5 {
             self.adjustment = Adjustment::Grow;
+        } else if self.calm_ms >= CALM_BEFORE_SHRINK_MS && lowest >= target + MARGIN_MS {
+            self.adjustment = Adjustment::Shrink(lowest - target);
         }
     }
 
@@ -349,8 +454,8 @@ impl JitterBuffer {
         }
     }
 
-    /// The delay is too short for this connection: play one packet's worth of filler at the next
-    /// quiet moment, before a late packet forces a gap into the speech.
+    /// The delay is too short for this connection: lengthen audio smoothly via WSOLA stretch
+    /// (or quiet filler) before a late packet forces a gap into speech or music.
     #[must_use]
     pub fn grow_due(&self) -> bool {
         self.adjustment == Adjustment::Grow && self.state == PlayoutState::Playing

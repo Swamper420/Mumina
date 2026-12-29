@@ -19,15 +19,15 @@ use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
-use mumina_protocol::{StreamKind, VoiceDatagram};
+use mumina_protocol::StreamKind;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, mpsc};
 use tracing::debug;
 
 use super::WebAppState;
 use crate::server::{
-    authenticate_and_register, finish_session, forward_voice_datagram, run_control_loop,
-    serve_stream, write_control,
+    authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
+    write_control,
 };
 use crate::transport::{PeerConn, PeerRecv, PeerSend, WebPeerConn};
 
@@ -167,10 +167,8 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
             match data[0] {
                 TAG_VOICE => {
                     let sid = *session_rx.borrow();
-                    if let Some(sid) = sid
-                        && let Ok(dgram) = VoiceDatagram::decode(data.slice(1..))
-                    {
-                        forward_voice_datagram(sid, dgram, &reader_shared.state).await;
+                    if let Some(sid) = sid {
+                        forward_voice_raw(sid, data.slice(1..), &reader_shared.voice_router);
                     }
                 }
                 TAG_STREAM_OPEN if data.len() >= 6 => {

@@ -8,11 +8,12 @@ use mumina_crypto::{
     cert_fingerprint_sha256, format_cert_fingerprint, random_bytes, verify_auth_challenge,
 };
 use mumina_net::{
-    bind_server_endpoint, build_server_config, quinn, read_stream_kind, recv_voice_datagram,
+    STREAM_PRIORITY_BULK, STREAM_PRIORITY_CONTROL, bind_server_endpoint, build_server_config,
+    quinn, read_stream_kind, read_voice_bind,
 };
 use mumina_protocol::{
     AuthErrorCode, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, SessionId, StreamKind,
-    VoiceDatagram,
+    VOICE_BIND_ERR, VOICE_BIND_OK,
 };
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
@@ -27,6 +28,7 @@ use crate::store::ServerStore;
 use crate::store::accounts::{AuthFailure, Login};
 use crate::store::thumbnails::handle_thumbnail_stream;
 use crate::transport::{PeerConn, PeerRecv, PeerSend};
+use crate::voice_router::VoiceRouter;
 use crate::watch_party::{Batch, WatchPartyHub};
 
 /// Running QUIC SFU server handle.
@@ -50,6 +52,7 @@ pub(crate) struct Shared {
     pub(crate) config: Arc<ServerConfig>,
     pub(crate) cert_sha256: [u8; 32],
     pub(crate) state: Arc<RwLock<ServerState>>,
+    pub(crate) voice_router: Arc<VoiceRouter>,
     pub(crate) store: ServerStore,
     pub(crate) parties: Arc<WatchPartyHub>,
     pub(crate) panels: BotPanelHub,
@@ -141,10 +144,12 @@ impl MuminaServer {
             "Mumina QUIC SFU server listening"
         );
 
+        let voice_router = self.state.read().await.voice_router();
         let shared = Shared {
             config: Arc::new(self.config),
             cert_sha256: self.cert_fingerprint_sha256,
             state: Arc::clone(&self.state),
+            voice_router,
             store: self.store,
             parties: Arc::clone(&self.parties),
             panels: self.panels,
@@ -216,18 +221,25 @@ impl MuminaServer {
 async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<(), ServerError> {
     let conn = incoming.await.map_err(mumina_net::NetError::from)?;
 
-    let (ctrl_send, mut ctrl_recv_q) =
+    let (first_send, mut first_recv) =
         conn.accept_bi().await.map_err(mumina_net::NetError::from)?;
-    let kind = read_stream_kind(&mut ctrl_recv_q).await?;
-    if kind != StreamKind::Control {
-        return Err(ServerError::InvalidConfig(format!(
-            "expected Control stream first, got {kind:?}"
-        )));
+    let kind = read_stream_kind(&mut first_recv).await?;
+    match kind {
+        StreamKind::Control => {}
+        StreamKind::VoiceBind => {
+            return handle_voice_bind_connection(conn, first_send, first_recv, shared).await;
+        }
+        other => {
+            return Err(ServerError::InvalidConfig(format!(
+                "expected Control or VoiceBind stream first, got {other:?}"
+            )));
+        }
     }
 
+    let _ = first_send.set_priority(STREAM_PRIORITY_CONTROL);
     let peer_conn = PeerConn::Quic(conn.clone());
-    let mut ctrl_send = PeerSend::Quic(ctrl_send);
-    let mut ctrl_recv = PeerRecv::Quic(ctrl_recv_q);
+    let mut ctrl_send = PeerSend::Quic(first_send);
+    let mut ctrl_recv = PeerRecv::Quic(first_recv);
 
     let Some(active) =
         authenticate_and_register(&peer_conn, &mut ctrl_send, &mut ctrl_recv, &shared).await?
@@ -253,7 +265,7 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     let dgram_task = tokio::spawn(forward_voice(
         conn.clone(),
         session_id,
-        Arc::clone(&shared.state),
+        Arc::clone(&shared.voice_router),
     ));
 
     run_control_loop(ctrl_recv, session_id, &shared, &control_tx).await;
@@ -264,6 +276,41 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     writer_task.abort();
 
     finish_session(session_id, account_id, device, &peer_conn, &shared).await;
+    Ok(())
+}
+
+/// Handle a dedicated audio-only QUIC connection (`StreamKind::VoiceBind`) on the same UDP port.
+async fn handle_voice_bind_connection(
+    conn: quinn::Connection,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    shared: Shared,
+) -> Result<(), ServerError> {
+    let (session_id, token) = read_voice_bind(&mut recv).await?;
+    let bound = shared
+        .state
+        .write()
+        .await
+        .bind_voice_connection(session_id, token, conn.clone());
+    let reply = if bound { VOICE_BIND_OK } else { VOICE_BIND_ERR };
+    let _ = send.write_all(&[reply]).await;
+    let _ = send.finish();
+    if !bound {
+        debug!(session_id, "rejected invalid VoiceBind token");
+        conn.close(0u32.into(), b"invalid voice bind token");
+        return Ok(());
+    }
+    debug!(
+        session_id,
+        remote = %conn.remote_address(),
+        "bound dedicated audio-only QUIC connection"
+    );
+    forward_voice(conn.clone(), session_id, Arc::clone(&shared.voice_router)).await;
+    shared
+        .state
+        .write()
+        .await
+        .unbind_voice_connection(session_id, &conn);
     Ok(())
 }
 
@@ -321,6 +368,7 @@ pub(crate) async fn authenticate_and_register(
         active_screen_shares: reg.active_screen_shares,
         active_watch_parties,
         capabilities: shared.accounts.capabilities(reg.has_admin),
+        voice_token: reg.voice_token,
     };
     if let Err(err) = ctrl_send.write_cbor_frame(&auth_ok).await {
         end_session(session_id, shared).await;
@@ -508,15 +556,19 @@ pub(crate) async fn serve_stream(
             handle_chat_stream(send, recv, session_id, account_id, state, store).await;
         }
         StreamKind::MediaThumbnail => {
+            send.set_priority(STREAM_PRIORITY_BULK);
             handle_thumbnail_stream(send, recv, store).await;
         }
         StreamKind::MediaUploadChunked => {
+            send.set_priority(STREAM_PRIORITY_BULK);
             handle_media_upload_chunked_stream(send, recv, account_id, state, store).await;
         }
         StreamKind::MediaDownloadChunked => {
+            send.set_priority(STREAM_PRIORITY_BULK);
             handle_media_download_chunked_stream(send, recv, store).await;
         }
         StreamKind::Files => {
+            send.set_priority(STREAM_PRIORITY_BULK);
             handle_files_stream(send, recv, session_id, account_id, state, store).await;
         }
         StreamKind::DrawGame
@@ -583,31 +635,22 @@ async fn accept_uni_streams(
 async fn forward_voice(
     conn: quinn::Connection,
     session_id: SessionId,
-    state: Arc<RwLock<ServerState>>,
+    voice_router: Arc<VoiceRouter>,
 ) {
-    while let Ok(dgram) = recv_voice_datagram(&conn).await {
-        forward_voice_datagram(session_id, dgram, &state).await;
+    while let Ok(raw) = conn.read_datagram().await {
+        voice_router.forward_raw(session_id, raw);
     }
 }
 
-/// Audio-blind SFU forwarding of one decoded `VoiceDatagram` to all other non-deafened peers
-/// in the sender's channel (QUIC and Web peers alike).
-pub(crate) async fn forward_voice_datagram(
+/// Audio-blind SFU forwarding of one raw wire `VoiceDatagram` to all other non-deafened peers
+/// in the sender's channel (QUIC and Web peers alike) via the lock-free `VoiceRouter`.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn forward_voice_raw(
     session_id: SessionId,
-    dgram: VoiceDatagram,
-    state: &Arc<RwLock<ServerState>>,
+    raw: bytes::Bytes,
+    voice_router: &VoiceRouter,
 ) {
-    let forward = {
-        let guard = state.read().await;
-        guard.collect_voice_forward_targets(session_id, dgram)
-    };
-    if let Some((encoded, targets)) = forward {
-        for target in targets {
-            if let Err(err) = target.send_datagram(encoded.clone()) {
-                debug!(session_id, error = %err, "datagram forward skipped");
-            }
-        }
-    }
+    voice_router.forward_raw(session_id, raw);
 }
 
 /// Take a session off the roster and tell everyone.

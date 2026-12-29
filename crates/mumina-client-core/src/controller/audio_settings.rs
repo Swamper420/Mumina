@@ -8,7 +8,7 @@ use mumina_audio::{
     AudioEngine, AudioEngineConfig, DenoiserEngineConfig, EncodedVoiceFrame, JitterBufferConfig,
     LiveAudioParams, OpusConfig, OpusFrameDuration, SoundCue,
 };
-use mumina_protocol::{AccountRequest, SessionId};
+use mumina_protocol::{AccountRequest, RedBundler, SessionId, VOICE_DATAGRAM_HEADER_LEN};
 use tokio::sync::{RwLock, broadcast};
 use tracing::warn;
 
@@ -22,6 +22,7 @@ use crate::models::ModelInstallStatus;
 use crate::session::ClientSession;
 use crate::settings::{
     ClientSettings, DenoiserBackend, MAX_PEER_VOLUME_PCT, OpusFrameDurationMs, VoiceActivationMode,
+    VoiceRedundancyMode,
 };
 
 impl ClientController {
@@ -242,6 +243,22 @@ impl ClientController {
                 Ordering::Relaxed,
             );
             self.cue_router.sync_settings(&saved);
+            guard
+                .voice
+                .red_mode
+                .store(saved.voice_redundancy.as_u8(), Ordering::Relaxed);
+            if let Some(audio) = &guard.voice.audio {
+                let advised = guard
+                    .session
+                    .as_ref()
+                    .map_or(1, |s| s.recommended_red_depth());
+                let depth = saved.voice_redundancy.resolve_depth(advised);
+                audio.set_effective_bitrate_kbps(effective_voice_bitrate_kbps(
+                    saved.opus_bitrate_kbps,
+                    saved.opus_frame_duration,
+                    depth,
+                ));
+            }
 
             let model_recheck = guard.model.model_auto_install_enabled
                 && model_install::model_settings_changed(&prev, &saved);
@@ -512,27 +529,44 @@ impl ClientController {
                 .as_ref()
                 .is_some_and(|audio| audio.switch_channel(encoded_tx));
         if switched {
+            let sink = guard
+                .voice
+                .audio
+                .as_ref()
+                .and_then(AudioEngine::voice_packet_sink);
+            guard
+                .voice
+                .rx_route
+                .bind(&session, guard.voice.current_channel_id, sink);
             Self::start_voice_sender(guard, session, encoded_rx);
         } else {
             Self::start_audio_locked(guard, session);
         }
     }
 
-    /// Give the frames of `encoded_rx` their own route and stream generation.
+    /// Give the frames of `encoded_rx` their own route, stream generation, and RED bundler.
     fn start_voice_sender(
         guard: &mut ControllerState,
         session: Arc<ClientSession>,
         encoded_rx: std::sync::mpsc::Receiver<EncodedVoiceFrame>,
     ) {
         let active_channel = guard.start_voice_route();
+        let red_mode = Arc::clone(&guard.voice.red_mode);
         let generation = session.restart_voice_stream();
+        let max_payload =
+            usize::from(session.max_datagram_bytes()).saturating_sub(VOICE_DATAGRAM_HEADER_LEN);
         let _ = std::thread::Builder::new()
             .name("mumina-voice-tx".to_string())
             .spawn(move || {
+                mumina_audio::raise_voice_thread();
+                let mut red = RedBundler::new();
                 while let Ok(frame) = encoded_rx.recv() {
                     let cid = active_channel.load(Ordering::Acquire);
                     if cid != 0 {
-                        let _ = session.send_voice_in_generation(cid, frame, generation);
+                        let mode = VoiceRedundancyMode::from_u8(red_mode.load(Ordering::Relaxed));
+                        let depth = mode.resolve_depth(session.recommended_red_depth());
+                        let bundled = red.bundle(frame, depth, max_payload);
+                        let _ = session.send_voice_in_generation(cid, bundled, generation);
                     }
                 }
             });
@@ -556,8 +590,22 @@ impl ClientController {
                     audio.set_sender_normalization(sid, false);
                 }
                 guard.cue_router.set_audio_handle(audio.cue_handle());
+                let settings = guard.engine.settings();
+                let depth = settings
+                    .voice_redundancy
+                    .resolve_depth(session.recommended_red_depth());
+                audio.set_effective_bitrate_kbps(effective_voice_bitrate_kbps(
+                    settings.opus_bitrate_kbps,
+                    settings.opus_frame_duration,
+                    depth,
+                ));
+                let sink = audio.voice_packet_sink();
                 guard.voice.audio = Some(audio);
                 guard.voice.audio_error = None;
+                guard
+                    .voice
+                    .rx_route
+                    .bind(&session, guard.voice.current_channel_id, sink);
 
                 Self::start_voice_sender(guard, session, encoded_rx);
             }
@@ -599,6 +647,23 @@ impl ClientController {
             .log_dir()
             .display()
             .to_string()
+    }
+}
+
+/// Compute the live Opus voice bitrate so RED-bundled datagrams stay comfortably under the
+/// 1200 B QUIC MTU even on loud VBR peaks while easing uplink load during channel packet loss.
+#[must_use]
+pub(super) fn effective_voice_bitrate_kbps(
+    configured_kbps: u16,
+    frame_duration: OpusFrameDurationMs,
+    red_depth: u8,
+) -> u16 {
+    if red_depth >= 2 {
+        configured_kbps.min(64)
+    } else if red_depth == 1 && frame_duration == OpusFrameDurationMs::Ms40 {
+        configured_kbps.min(80)
+    } else {
+        configured_kbps
     }
 }
 

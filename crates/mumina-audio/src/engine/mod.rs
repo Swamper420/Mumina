@@ -17,7 +17,7 @@ mod recovery;
 
 pub use config::{
     AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, DeviceState, DeviceTurns,
-    LiveAudioParams,
+    LiveAudioParams, VoicePacketSink,
 };
 pub(crate) use cpal_io::{
     PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
@@ -31,6 +31,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use mumina_protocol::SessionId;
 
@@ -105,13 +106,36 @@ impl AudioEngine {
     }
 
     pub fn push_remote_packet(&self, sender_id: SessionId, packet: JitterPacket) {
+        self.push_remote_packet_at(sender_id, packet, Instant::now());
+    }
+
+    pub fn push_remote_packet_at(
+        &self,
+        sender_id: SessionId,
+        packet: JitterPacket,
+        arrived_at: Instant,
+    ) {
         if let Some(tx) = &self.playback_tx
             && tx
-                .try_send(PlaybackCommand::PushPacket { sender_id, packet })
+                .try_send(PlaybackCommand::PushPacket {
+                    sender_id,
+                    packet,
+                    arrived_at,
+                })
                 .is_err()
         {
             self.shared.queue_drops.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Return a lock-free handle that can push incoming voice packets directly into this engine's
+    /// playback thread without locking any controller state.
+    #[must_use]
+    pub fn voice_packet_sink(&self) -> Option<VoicePacketSink> {
+        self.playback_tx.clone().map(|playback_tx| VoicePacketSink {
+            playback_tx,
+            queue_drops: Arc::clone(&self.shared.queue_drops),
+        })
     }
 
     pub fn remove_sender(&self, sender_id: SessionId) {
@@ -183,6 +207,20 @@ impl AudioEngine {
 
     pub fn set_deafened(&self, deafened: bool) {
         self.shared.deafened.store(deafened, Ordering::Relaxed);
+    }
+
+    /// Dynamically adjust the live Opus voice bitrate (e.g. stepping down to 64 kbps when
+    /// 2x RED is active so every redundant datagram stays well under MTU).
+    pub fn set_effective_bitrate_kbps(&self, bitrate_kbps: u16) {
+        let clamped = bitrate_kbps.clamp(16, 128);
+        if self
+            .shared
+            .effective_bitrate_kbps
+            .swap(clamped, Ordering::Relaxed)
+            != clamped
+        {
+            self.shared.bitrate_dirty.store(true, Ordering::Release);
+        }
     }
 
     pub fn set_ptt_pressed(&self, pressed: bool) {
@@ -342,6 +380,9 @@ impl AudioEngine {
 
     pub fn queue_drops(&self) -> u32 {
         self.shared.queue_drops.load(Ordering::Relaxed)
+    }
+    pub fn capture_overruns(&self) -> u32 {
+        self.shared.capture_overruns.load(Ordering::Relaxed)
     }
     pub fn playback_underruns(&self) -> u32 {
         self.shared.underruns.load(Ordering::Relaxed)

@@ -387,6 +387,7 @@ fn bot_and_watch_party_control_messages_round_trip() {
             active_screen_shares: Vec::new(),
             active_watch_parties: vec![party.clone()],
             capabilities: ServerCapabilities::default(),
+            voice_token: [0x5A; 16],
         },
         ControlMessage::PeerJoined(peer),
         ControlMessage::StartWatchParty {
@@ -482,6 +483,16 @@ fn screen_share_control_messages_round_trip() {
             channel_id: 2,
         },
         ControlMessage::RequestVideoKeyframe,
+        ControlMessage::RequestVoiceToken,
+        ControlMessage::VoiceToken { token: [0x3C; 16] },
+        ControlMessage::VoiceQualityReport {
+            loss_pct_x10: 25,
+            late_per_min: 4,
+        },
+        ControlMessage::ChannelVoiceAdvice {
+            max_loss_pct_x10: 25,
+            recommended_red_depth: 2,
+        },
     ];
     for msg in msgs {
         let encoded = encode_cbor_frame(&msg).expect("encode screen share msg");
@@ -489,4 +500,48 @@ fn screen_share_control_messages_round_trip() {
             decode_cbor_payload(&encoded[4..]).expect("decode screen share msg");
         assert_eq!(decoded, msg);
     }
+}
+
+#[test]
+fn voice_red_payload_and_in_place_sender_stamp_round_trip() {
+    assert_eq!(StreamKind::try_from(0x12).unwrap(), StreamKind::VoiceBind);
+
+    let primary = Bytes::from_static(b"primary-opus");
+    let red = [
+        RedEntry {
+            seq_offset: 1,
+            flags: VoiceFlags::NONE,
+            payload: Bytes::from_static(b"prev-1"),
+        },
+        RedEntry {
+            seq_offset: 2,
+            flags: VoiceFlags::DTX,
+            payload: Bytes::from_static(b"prev-2"),
+        },
+    ];
+    let packed = encode_red_payload(&primary, &red);
+    let dgram = VoiceDatagram {
+        version: PROTOCOL_VERSION,
+        flags: VoiceFlags::HAS_RED,
+        channel_id: 9,
+        sender_id: 0,
+        generation: 3,
+        seq: 42,
+        timestamp: 40_320,
+        opus_payload: packed,
+    };
+    let mut wire = dgram.encode().to_vec();
+    assert_eq!(VoiceDatagram::peek_channel(&wire).unwrap(), 9);
+    VoiceDatagram::stamp_sender_id(&mut wire, 77);
+
+    let decoded = VoiceDatagram::decode(Bytes::from(wire)).unwrap();
+    assert_eq!(decoded.sender_id, 77);
+    let (out_primary, out_red) = decode_red_payload(decoded.flags, decoded.opus_payload).unwrap();
+    assert_eq!(out_primary, primary);
+    assert_eq!(out_red, red);
+
+    // Non-RED payload passes through with empty redundancy list.
+    let (plain, no_red) = decode_red_payload(VoiceFlags::NONE, primary.clone()).unwrap();
+    assert_eq!(plain, primary);
+    assert!(no_red.is_empty());
 }

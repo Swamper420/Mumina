@@ -1,26 +1,29 @@
 //! QUIC connection setup, Ed25519 auth handshake, and background stream/datagram tasks.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use mumina_crypto::IdentityKeypair;
 use mumina_net::{
-    ClientTransportOptions, bind_client_endpoint_for, build_tofu_client_config_with_options,
-    peer_cert_fingerprint, read_cbor_frame, read_stream_kind, read_video_frame,
-    recv_voice_datagram, write_cbor_frame, write_stream_kind,
+    ClientTransportOptions, PinnedFingerprintPolicy, STREAM_PRIORITY_CONTROL,
+    bind_client_endpoint_for, build_tofu_client_config_with_options,
+    build_voice_client_config_with_options, peer_cert_fingerprint, read_cbor_frame,
+    read_stream_kind, read_video_frame, recv_voice_datagram, write_cbor_frame, write_stream_kind,
+    write_voice_bind,
 };
 use mumina_protocol::{
-    ChatFrame, ControlMessage, PROTOCOL_VERSION, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram,
+    ChatFrame, ControlMessage, PROTOCOL_VERSION, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    VOICE_BIND_OK, VOICE_DATAGRAM_HEADER_LEN,
 };
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 
 use super::ClientSession;
 use super::types::{
     AccountSnapshot, ChatHistoryPageRaw, ConnectParams, PendingEditHistoryMap, PendingHistoryMap,
-    PendingPosts, ReceivedVideoFrame, SessionEvent,
+    PendingPosts, ReceivedVideoFrame, ReceivedVoiceDatagram, SessionEvent,
 };
 use crate::watch_party::WatchPartyRegistry;
 use crate::{ClientError, SessionOptions};
@@ -53,6 +56,7 @@ impl ClientSession {
 
         let (mut ctrl_send, mut ctrl_recv) =
             conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        let _ = ctrl_send.set_priority(STREAM_PRIORITY_CONTROL);
         write_stream_kind(&mut ctrl_send, StreamKind::Control).await?;
 
         let Some(hello_msg) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await? else {
@@ -99,6 +103,7 @@ impl ClientSession {
             initial_peers,
             initial_shares,
             initial_parties,
+            initial_voice_token,
         ) = match auth_reply {
             ControlMessage::AuthOk {
                 session_id,
@@ -111,6 +116,7 @@ impl ClientSession {
                 active_screen_shares,
                 active_watch_parties,
                 capabilities,
+                voice_token,
             } => (
                 session_id,
                 AccountSnapshot {
@@ -125,6 +131,7 @@ impl ClientSession {
                 peers,
                 active_screen_shares,
                 active_watch_parties,
+                voice_token,
             ),
             ControlMessage::AuthErr { reason, code } => {
                 conn.close(0u32.into(), b"auth rejected");
@@ -161,7 +168,12 @@ impl ClientSession {
 
         let (control_tx, mut control_rx) = mpsc::channel::<ControlMessage>(64);
         let (event_tx, event_rx) = mpsc::channel::<SessionEvent>(128);
-        let (voice_tx, voice_rx) = mpsc::channel::<VoiceDatagram>(256);
+        let (voice_tx, voice_rx) = mpsc::channel::<ReceivedVoiceDatagram>(256);
+        let voice_conn: Arc<std::sync::RwLock<Option<mumina_net::quinn::Connection>>> =
+            Arc::new(std::sync::RwLock::new(None));
+        let voice_token_waiter: Arc<Mutex<Option<oneshot::Sender<[u8; 16]>>>> =
+            Arc::new(Mutex::new(None));
+        let recommended_red_depth = Arc::new(AtomicU8::new(1));
         // Generous: the consumer only routes frames to per-presenter sinks, and any drop here
         // breaks an H.264 chain (detected via seq gaps and repaired with a keyframe request).
         let (video_tx, video_rx) = mpsc::channel::<ReceivedVideoFrame>(256);
@@ -185,6 +197,8 @@ impl ClientSession {
         let reader_capabilities = Arc::clone(&capabilities);
         let reader_conn = conn.clone();
         let reader_events = event_tx.clone();
+        let reader_voice_token_waiter = Arc::clone(&voice_token_waiter);
+        let reader_red_depth = Arc::clone(&recommended_red_depth);
         let reader_task = tokio::spawn(async move {
             let reason = loop {
                 match read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await {
@@ -346,6 +360,22 @@ impl ClientSession {
                             .map(|sent| sent.elapsed())
                             .unwrap_or_default();
                         let _ = reader_events.send(SessionEvent::Pong { nonce, rtt }).await;
+                    }
+                    Ok(Some(ControlMessage::VoiceToken { token })) => {
+                        if let Some(tx) = reader_voice_token_waiter.lock().await.take() {
+                            let _ = tx.send(token);
+                        }
+                    }
+                    Ok(Some(ControlMessage::ChannelVoiceAdvice {
+                        max_loss_pct_x10,
+                        recommended_red_depth,
+                    })) => {
+                        let depth = recommended_red_depth.clamp(1, 2);
+                        reader_red_depth.store(depth, Ordering::Relaxed);
+                        let _ = reader_events.try_send(SessionEvent::ChannelVoiceAdvice {
+                            max_loss_pct_x10,
+                            recommended_red_depth: depth,
+                        });
                     }
                     Ok(Some(_)) => {}
                     Ok(None) => break "server closed control stream".to_string(),
@@ -512,17 +542,46 @@ impl ClientSession {
         let dropped_voice = Arc::new(AtomicU64::new(0));
         let dropped = Arc::clone(&dropped_voice);
         let rx_counter = Arc::clone(&rx_voice_bytes);
+        let main_voice_tx = voice_tx.clone();
         let dgram_task = tokio::spawn(async move {
             while let Ok(dgram) = recv_voice_datagram(&dgram_conn).await {
+                let arrived_at = Instant::now();
                 rx_counter.fetch_add(
                     (VOICE_DATAGRAM_HEADER_LEN + dgram.opus_payload.len()) as u64,
                     Ordering::Relaxed,
                 );
-                if voice_tx.try_send(dgram).is_err() {
+                if main_voice_tx
+                    .try_send(ReceivedVoiceDatagram {
+                        arrived_at,
+                        datagram: dgram,
+                    })
+                    .is_err()
+                {
                     dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
         });
+
+        let voice_transport_task =
+            tokio::spawn(supervise_voice_connection(VoiceSupervisorParams {
+                endpoint: endpoint.clone(),
+                main_conn: conn.clone(),
+                server_addr: params.server_addr,
+                server_name: params.server_name.clone(),
+                server_cert_fingerprint,
+                transport_options: ClientTransportOptions {
+                    keepalive_secs: options.transport.keepalive_secs,
+                    max_datagram_bytes,
+                },
+                session_id,
+                initial_token: initial_voice_token,
+                voice_conn: Arc::clone(&voice_conn),
+                control_tx: control_tx.clone(),
+                token_waiter: Arc::clone(&voice_token_waiter),
+                voice_tx,
+                rx_voice_bytes: Arc::clone(&rx_voice_bytes),
+                dropped_voice: Arc::clone(&dropped_voice),
+            }));
 
         let video_conn = conn.clone();
         let tx_video_bytes = Arc::new(AtomicU64::new(0));
@@ -568,6 +627,8 @@ impl ClientSession {
             media_probe: options.media_probe,
             endpoint,
             conn,
+            voice_conn,
+            recommended_red_depth,
             session_id,
             account,
             capabilities,
@@ -604,8 +665,173 @@ impl ClientSession {
                 chat_writer_task,
                 chat_reader_task,
                 dgram_task,
+                voice_transport_task,
                 video_accept_task,
             ],
         })
     }
+}
+
+struct VoiceSupervisorParams {
+    endpoint: mumina_net::quinn::Endpoint,
+    main_conn: mumina_net::quinn::Connection,
+    server_addr: SocketAddr,
+    server_name: String,
+    server_cert_fingerprint: [u8; 32],
+    transport_options: ClientTransportOptions,
+    session_id: SessionId,
+    initial_token: [u8; 16],
+    voice_conn: Arc<std::sync::RwLock<Option<mumina_net::quinn::Connection>>>,
+    control_tx: mpsc::Sender<ControlMessage>,
+    token_waiter: Arc<Mutex<Option<oneshot::Sender<[u8; 16]>>>>,
+    voice_tx: mpsc::Sender<ReceivedVoiceDatagram>,
+    rx_voice_bytes: Arc<AtomicU64>,
+    dropped_voice: Arc<AtomicU64>,
+}
+
+/// Maintains a dedicated audio-only QUIC connection on the same server UDP port (`VoiceBind`).
+/// If the audio-only connection ever fails or drops, voice falls back transparently to the main
+/// QUIC connection while this supervisor re-establishes it in the background.
+async fn supervise_voice_connection(params: VoiceSupervisorParams) {
+    let Ok(voice_cfg) = build_voice_client_config_with_options(
+        Arc::new(PinnedFingerprintPolicy {
+            expected_sha256: params.server_cert_fingerprint,
+        }),
+        params.transport_options,
+    ) else {
+        return;
+    };
+
+    let mut next_token = Some(params.initial_token);
+    let mut backoff = Duration::from_millis(250);
+
+    loop {
+        if params.main_conn.close_reason().is_some() {
+            break;
+        }
+        let token = match next_token.take() {
+            Some(tok) => tok,
+            None => match request_fresh_voice_token(&params.control_tx, &params.token_waiter).await
+            {
+                Some(tok) => tok,
+                None => break,
+            },
+        };
+
+        let bound_conn = tokio::time::timeout(
+            Duration::from_secs(4),
+            connect_and_bind_voice(
+                &params.endpoint,
+                voice_cfg.clone(),
+                params.server_addr,
+                &params.server_name,
+                params.session_id,
+                &token,
+            ),
+        )
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(vconn) = bound_conn {
+            backoff = Duration::from_millis(250);
+            *params
+                .voice_conn
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(vconn.clone());
+
+            while let Ok(dgram) = recv_voice_datagram(&vconn).await {
+                let arrived_at = Instant::now();
+                params.rx_voice_bytes.fetch_add(
+                    (VOICE_DATAGRAM_HEADER_LEN + dgram.opus_payload.len()) as u64,
+                    Ordering::Relaxed,
+                );
+                if params
+                    .voice_tx
+                    .try_send(ReceivedVoiceDatagram {
+                        arrived_at,
+                        datagram: dgram,
+                    })
+                    .is_err()
+                {
+                    params.dropped_voice.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+
+            // Clear dedicated handle so TX falls back immediately to the main QUIC connection.
+            let mut guard = params
+                .voice_conn
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard
+                .as_ref()
+                .is_some_and(|c| c.stable_id() == vconn.stable_id())
+            {
+                *guard = None;
+            }
+            drop(guard);
+        }
+
+        if params.main_conn.close_reason().is_some() {
+            break;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(backoff) => {}
+            _ = params.main_conn.closed() => break,
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(10));
+    }
+}
+
+async fn request_fresh_voice_token(
+    control_tx: &mpsc::Sender<ControlMessage>,
+    waiter: &Arc<Mutex<Option<oneshot::Sender<[u8; 16]>>>>,
+) -> Option<[u8; 16]> {
+    let (tx, rx) = oneshot::channel();
+    *waiter.lock().await = Some(tx);
+    if control_tx
+        .send(ControlMessage::RequestVoiceToken)
+        .await
+        .is_err()
+    {
+        *waiter.lock().await = None;
+        return None;
+    }
+    match tokio::time::timeout(Duration::from_secs(4), rx).await {
+        Ok(Ok(token)) => Some(token),
+        _ => {
+            *waiter.lock().await = None;
+            None
+        }
+    }
+}
+
+async fn connect_and_bind_voice(
+    endpoint: &mumina_net::quinn::Endpoint,
+    voice_cfg: mumina_net::quinn::ClientConfig,
+    server_addr: SocketAddr,
+    server_name: &str,
+    session_id: SessionId,
+    token: &[u8; 16],
+) -> Option<mumina_net::quinn::Connection> {
+    let vconn = endpoint
+        .connect_with(voice_cfg, server_addr, server_name)
+        .ok()?
+        .await
+        .ok()?;
+    let (mut send, mut recv) = vconn.open_bi().await.ok()?;
+    if write_voice_bind(&mut send, session_id, token)
+        .await
+        .is_err()
+    {
+        vconn.close(0u32.into(), b"voice bind write failed");
+        return None;
+    }
+    let _ = send.finish();
+    let mut ack = [0u8; 1];
+    if recv.read_exact(&mut ack).await.is_err() || ack[0] != VOICE_BIND_OK {
+        vconn.close(0u32.into(), b"voice bind rejected");
+        return None;
+    }
+    Some(vconn)
 }

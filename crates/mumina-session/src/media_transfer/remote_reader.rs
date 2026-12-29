@@ -58,6 +58,7 @@ impl RemoteMediaReader {
     ) -> Result<RemoteReaderInit, ClientError> {
         let rt = tokio::runtime::Handle::current();
         let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+        let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
         write_stream_kind(&mut send, StreamKind::MediaDownloadChunked).await?;
         write_cbor_frame(
             &mut send,
@@ -304,6 +305,7 @@ async fn open_chunked_download_stream(
     conn: &quinn::Connection,
 ) -> Result<(quinn::SendStream, quinn::RecvStream), ClientError> {
     let (mut send, recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
+    let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);
     write_stream_kind(&mut send, StreamKind::MediaDownloadChunked).await?;
     Ok((send, recv))
 }

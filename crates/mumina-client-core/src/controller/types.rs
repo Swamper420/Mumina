@@ -207,10 +207,18 @@ pub struct VoiceTelemetry {
     pub speaking_session_ids: Vec<SessionId>,
     pub rtt_ms: Option<u32>,
     pub jitter_ms: f32,
+    #[serde(default)]
+    pub jitter_target_ms: f32,
+    #[serde(default)]
+    pub measured_jitter_ms: f32,
     pub packet_loss_pct: f32,
     pub tx_kbps: f32,
     pub rx_kbps: f32,
     pub active_talkers: u16,
+    #[serde(default)]
+    pub red_recovered: u64,
+    #[serde(default)]
+    pub fec_recovered: u64,
     pub plc_frames: u64,
     pub late_dropped: u64,
     #[serde(default)]
@@ -220,9 +228,13 @@ pub struct VoiceTelemetry {
     #[serde(default)]
     pub voice_queue_drops: u64,
     #[serde(default)]
+    pub capture_overruns: u32,
+    #[serde(default)]
     pub playback_depth_ms: u32,
     #[serde(default)]
     pub playback_underruns: u32,
+    #[serde(default)]
+    pub voice_transport_dedicated: bool,
 
     #[serde(default)]
     pub video_tx_kbps: f32,
@@ -255,17 +267,23 @@ impl Default for VoiceTelemetry {
             speaking_session_ids: Vec::new(),
             rtt_ms: None,
             jitter_ms: 0.0,
+            jitter_target_ms: 0.0,
+            measured_jitter_ms: 0.0,
             packet_loss_pct: 0.0,
             tx_kbps: 0.0,
             rx_kbps: 0.0,
             active_talkers: 0,
+            red_recovered: 0,
+            fec_recovered: 0,
             plc_frames: 0,
             late_dropped: 0,
             oversized_voice: 0,
             failed_voice: 0,
             voice_queue_drops: 0,
+            capture_overruns: 0,
             playback_depth_ms: 0,
             playback_underruns: 0,
+            voice_transport_dedicated: false,
 
             video_tx_kbps: 0.0,
             video_rx_kbps: 0.0,

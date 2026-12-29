@@ -356,3 +356,345 @@ async fn in_channel(session: &ClientSession, channel: Option<u16>) {
     .await
     .expect("the server confirms the channel");
 }
+
+#[tokio::test]
+async fn dedicated_audio_connection_red_and_channel_quality_advice_work_e2e() {
+    use mumina_protocol::{RedBundler, VOICE_DATAGRAM_HEADER_LEN};
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("self-signed cert");
+    let expected_sha256 = cert.fingerprint_sha256;
+    let dir = temp_client_dir("v10-dedicated");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server_addr = server.local_addr().expect("local_addr");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(server.run(shutdown_rx));
+
+    let alice = ClientEngine::open_in_dir(&dir.join("alice"))
+        .expect("open alice")
+        .connect(ConnectParams {
+            server_addr,
+            server_name: "localhost".to_string(),
+            credential: invite_credential(&store, "Alice").await,
+            tofu_policy: Arc::new(PinnedFingerprintPolicy { expected_sha256 }),
+        })
+        .await
+        .expect("alice connect");
+    let bob = ClientEngine::open_in_dir(&dir.join("bob"))
+        .expect("open bob")
+        .connect(ConnectParams {
+            server_addr,
+            server_name: "localhost".to_string(),
+            credential: invite_credential(&store, "Bob").await,
+            tofu_policy: Arc::new(PinnedFingerprintPolicy { expected_sha256 }),
+        })
+        .await
+        .expect("bob connect");
+
+    // Both clients automatically establish their dedicated audio-only QUIC connections.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !alice.voice_transport_dedicated() || !bob.voice_transport_dedicated() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("dedicated audio-only QUIC connections should bind automatically");
+
+    alice.join_channel(Some(1)).await.expect("alice join");
+    bob.join_channel(Some(1)).await.expect("bob join");
+    in_channel(&alice, Some(1)).await;
+    in_channel(&bob, Some(1)).await;
+
+    // Bob reports elevated loss -> Alice receives ChannelVoiceAdvice recommending 2x RED.
+    bob.send_voice_quality_report(35, 10);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while alice.recommended_red_depth() < 2 {
+            let _ = alice.recv_event().await;
+        }
+    })
+    .await
+    .expect("alice should receive escalated 2x RED channel advice");
+
+    // Alice sends RED-bundled frames over the dedicated audio connection; Bob drops seq 2 on
+    // arrival and still recovers every frame losslessly via VoiceMixer.
+    let mut enc = OpusEncoder::new(OpusConfig::default()).expect("encoder");
+    let frame_samples = enc.frame_samples();
+    let mut red = RedBundler::new();
+    let max_payload = usize::from(alice.max_datagram_bytes()) - VOICE_DATAGRAM_HEADER_LEN;
+    let mut opus = vec![0u8; 512];
+    for seq in 0..8u32 {
+        let pcm = sine_frame(440.0, 0.35, seq as usize * frame_samples, frame_samples);
+        let len = enc.encode_frame(&pcm, &mut opus).expect("encode");
+        let frame = red.bundle(
+            EncodedVoiceFrame {
+                flags: if seq == 7 {
+                    VoiceFlags::END_OF_STREAM
+                } else {
+                    VoiceFlags::NONE
+                },
+                seq,
+                timestamp: seq * frame_samples as u32,
+                opus_payload: opus[..len].to_vec().into(),
+            },
+            alice.recommended_red_depth(),
+            max_payload,
+        );
+        alice.send_voice_frame(1, frame).expect("send RED frame");
+    }
+
+    let mut mixer = VoiceMixer::new(frame_samples, JitterBufferConfig::default(), true);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut got = 0usize;
+        while got < 8 {
+            let Some(received) = bob.recv_voice_datagram_timed().await else {
+                break;
+            };
+            got += 1;
+            let d = received.datagram;
+            if d.seq == 2 {
+                continue; // Simulate losing packet 2 on the wire.
+            }
+            mixer
+                .push_packet_at(
+                    d.sender_id,
+                    JitterPacket {
+                        generation: d.generation,
+                        seq: d.seq,
+                        timestamp: d.timestamp,
+                        flags: d.flags,
+                        payload: d.opus_payload,
+                    },
+                    received.arrived_at,
+                )
+                .expect("push packet");
+            if d.flags.contains(VoiceFlags::END_OF_STREAM) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("bob receives RED stream");
+
+    let mut out = vec![0.0_f32; frame_samples];
+    for _ in 0..10 {
+        mixer.mix_frame(&mut out).expect("mix");
+    }
+    let stats = mixer.telemetry();
+    assert_eq!(
+        stats.red_recovered, 1,
+        "expected seq 2 recovered via RED: {stats:?}"
+    );
+    assert_eq!(stats.plc_frames, 0, "expected zero PLC glitches: {stats:?}");
+    assert_eq!(stats.late_dropped, 0, "expected zero late drops: {stats:?}");
+
+    alice.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn dedicated_voice_failover_and_rebind_under_concurrent_traffic() {
+    use mumina_protocol::{RedBundler, VOICE_DATAGRAM_HEADER_LEN};
+
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("self-signed cert");
+    let expected_sha256 = cert.fingerprint_sha256;
+    let dir = temp_client_dir("v10-failover");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server_addr = server.local_addr().expect("local_addr");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(server.run(shutdown_rx));
+
+    let alice = ClientEngine::open_in_dir(&dir.join("alice"))
+        .expect("open alice")
+        .connect(ConnectParams {
+            server_addr,
+            server_name: "localhost".to_string(),
+            credential: invite_credential(&store, "Alice").await,
+            tofu_policy: Arc::new(PinnedFingerprintPolicy { expected_sha256 }),
+        })
+        .await
+        .expect("alice connect");
+    let bob = ClientEngine::open_in_dir(&dir.join("bob"))
+        .expect("open bob")
+        .connect(ConnectParams {
+            server_addr,
+            server_name: "localhost".to_string(),
+            credential: invite_credential(&store, "Bob").await,
+            tofu_policy: Arc::new(PinnedFingerprintPolicy { expected_sha256 }),
+        })
+        .await
+        .expect("bob connect");
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !alice.voice_transport_dedicated() || !bob.voice_transport_dedicated() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("initial dedicated audio connections should bind");
+
+    alice.join_channel(Some(1)).await.expect("alice join");
+    bob.join_channel(Some(1)).await.expect("bob join");
+    in_channel(&alice, Some(1)).await;
+    in_channel(&bob, Some(1)).await;
+
+    // Concurrent receiver task on Bob feeds every timed datagram straight into a VoiceMixer.
+    let mut enc = OpusEncoder::new(OpusConfig::default()).expect("encoder");
+    let frame_samples = enc.frame_samples();
+    let rx_task = tokio::spawn(async move {
+        let mut mixer = VoiceMixer::new(frame_samples, JitterBufferConfig::default(), true);
+        let mut received = 0usize;
+        let _ = tokio::time::timeout(Duration::from_secs(6), async {
+            while let Some(pkt) = bob.recv_voice_datagram_timed().await {
+                let d = pkt.datagram;
+                let eos = d.flags.contains(VoiceFlags::END_OF_STREAM);
+                mixer
+                    .push_packet_at(
+                        d.sender_id,
+                        JitterPacket {
+                            generation: d.generation,
+                            seq: d.seq,
+                            timestamp: d.timestamp,
+                            flags: d.flags,
+                            payload: d.opus_payload,
+                        },
+                        pkt.arrived_at,
+                    )
+                    .expect("push packet");
+                received += 1;
+                if eos {
+                    break;
+                }
+            }
+        })
+        .await;
+        let mut out = vec![0.0_f32; frame_samples];
+        let mut peak_rms = -100.0_f32;
+        for _ in 0..received.saturating_add(4) {
+            mixer.mix_frame(&mut out).expect("mix");
+            peak_rms = peak_rms.max(compute_rms_db(&out));
+        }
+        (bob, received, peak_rms, mixer.telemetry())
+    });
+
+    // Stream continuous 20 ms RED-bundled audio from Alice while:
+    //  1. Phase A (6 frames): over initial dedicated voice QUIC connection.
+    //  2. Force-drop Alice's dedicated voice connection (`reset_voice_transport`).
+    //  3. Phase B (fallback): continue streaming over main QUIC connection alongside concurrent
+    //     chat traffic until the supervisor automatically requests a fresh VoiceToken & rebinds.
+    //  4. Phase C (6 frames): over the newly rebound dedicated voice QUIC connection.
+    let mut red = RedBundler::new();
+    let max_payload = usize::from(alice.max_datagram_bytes()) - VOICE_DATAGRAM_HEADER_LEN;
+    let mut opus = vec![0u8; 512];
+    let mut seq = 0u32;
+    let mut fallback_sent = 0usize;
+    let mut rebound_sent = 0usize;
+    let mut failover_triggered = false;
+    let mut chat_sent = 0usize;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for dedicated voice transport to rebind (fallback_sent={fallback_sent}, rebound_sent={rebound_sent})"
+        );
+
+        if seq == 6 && !failover_triggered {
+            failover_triggered = true;
+            alice.reset_voice_transport();
+            assert!(
+                !alice.voice_transport_dedicated(),
+                "reset_voice_transport should immediately drop dedicated transport into fallback"
+            );
+        }
+
+        if failover_triggered {
+            if alice.voice_transport_dedicated() {
+                rebound_sent += 1;
+            } else {
+                fallback_sent += 1;
+                if fallback_sent % 3 == 1 {
+                    let body = format!("concurrent-chat-{chat_sent}-{}", "x".repeat(512));
+                    alice
+                        .send_chat_message(1, body, None)
+                        .await
+                        .expect("concurrent chat during fallback");
+                    chat_sent += 1;
+                }
+            }
+        }
+
+        let is_final = rebound_sent >= 6;
+        let pcm = sine_frame(440.0, 0.35, seq as usize * frame_samples, frame_samples);
+        let len = enc.encode_frame(&pcm, &mut opus).expect("encode");
+        let frame = red.bundle(
+            EncodedVoiceFrame {
+                flags: if is_final {
+                    VoiceFlags::END_OF_STREAM
+                } else {
+                    VoiceFlags::NONE
+                },
+                seq,
+                timestamp: seq * frame_samples as u32,
+                opus_payload: opus[..len].to_vec().into(),
+            },
+            1,
+            max_payload,
+        );
+        alice.send_voice_frame(1, frame).expect("send voice frame");
+        seq += 1;
+        if is_final {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert!(
+        fallback_sent >= 3,
+        "expected >= 3 frames sent over main-connection fallback before rebind, got {fallback_sent}"
+    );
+    assert!(
+        rebound_sent >= 6,
+        "expected >= 6 frames sent after automatic dedicated rebind, got {rebound_sent}"
+    );
+    assert!(chat_sent >= 1, "expected concurrent chat messages sent");
+
+    let (bob, received, peak_rms, stats) = rx_task.await.expect("bob rx task");
+    assert!(
+        received >= (seq as usize).saturating_sub(2),
+        "expected continuous reception across failover + rebind (sent {seq}, received {received})"
+    );
+    assert!(
+        peak_rms > -25.0,
+        "expected clear decoded voice RMS > -25 dBFS, got {peak_rms}"
+    );
+    assert_eq!(
+        stats.plc_frames, 0,
+        "expected zero PLC glitches across failover + rebind: {stats:?}"
+    );
+    assert_eq!(
+        stats.late_dropped, 0,
+        "expected zero late drops across failover + rebind: {stats:?}"
+    );
+
+    alice.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}

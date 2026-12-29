@@ -267,9 +267,9 @@ async fn bot_hears_speaks_chats_and_hosts_synced_watch_party() {
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(d) = alice.recv_voice_datagram().await {
             assert_eq!(d.sender_id, bot.session_id(), "server stamps the bot's id");
-            let n = decoder
-                .decode_packet(&d.opus_payload, &mut pcm)
-                .expect("decode");
+            let (primary, _) =
+                mumina_protocol::decode_red_payload(d.flags, d.opus_payload).expect("red decode");
+            let n = decoder.decode_packet(&primary, &mut pcm).expect("decode");
             loudest = loudest.max(compute_rms_db(&pcm[..n]));
             frames += 1;
             if d.flags.contains(VoiceFlags::END_OF_STREAM) {

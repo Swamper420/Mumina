@@ -87,7 +87,7 @@ pub use settings::{
     ClientSettings, DEFAULT_WATCH_PARTY_VOLUME_PCT, DenoiserBackend, LinuxHotkeyMode,
     MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT, MAX_SOUND_VOLUME_PCT,
     MAX_TRANSFER_SPEED_LIMIT_KIB_S, OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION,
-    ServerBookmark, SoundPref, VideoRenderMode, VoiceActivationMode,
+    ServerBookmark, SoundPref, VideoRenderMode, VoiceActivationMode, VoiceRedundancyMode,
 };
 pub use sound_pack::{
     InstalledPack, MAX_PACK_TEXT, SOUND_PACK_EXTENSION, SoundPack, clean_pack_text,

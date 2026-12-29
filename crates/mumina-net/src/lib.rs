@@ -17,9 +17,15 @@ pub use quinn;
 
 pub use framing::{
     bind_client_endpoint_for, bind_server_endpoint, peer_cert_fingerprint, read_cbor_frame,
-    read_stream_kind, read_video_frame, recv_voice_datagram, send_voice_datagram, write_cbor_frame,
-    write_stream_kind, write_video_frame,
+    read_stream_kind, read_video_frame, read_voice_bind, recv_voice_datagram, send_voice_datagram,
+    write_cbor_frame, write_stream_kind, write_video_frame, write_voice_bind,
 };
+
+/// QUIC stream priority tiers (higher values are scheduled first when a connection is congested).
+pub const STREAM_PRIORITY_CONTROL: i32 = 10;
+pub const STREAM_PRIORITY_CHAT: i32 = 0;
+pub const STREAM_PRIORITY_VIDEO: i32 = -1;
+pub const STREAM_PRIORITY_BULK: i32 = -10;
 
 /// Default single UDP port used for Mumina QUIC transport.
 pub const DEFAULT_PORT: u16 = 7474;
@@ -270,6 +276,23 @@ pub fn build_tofu_client_config_with_options(
     policy: Arc<dyn TofuPolicy>,
     options: ClientTransportOptions,
 ) -> Result<quinn::ClientConfig, NetError> {
+    build_client_config_with_transport(policy, client_transport_config(options))
+}
+
+/// Build a `quinn::ClientConfig` tuned specifically for a dedicated audio-only QUIC connection:
+/// BBR congestion control, tight datagram send buffer so stale voice is never queued into
+/// bufferbloat, and minimal stream flow-control windows (only carries the 18-byte `VoiceBind`).
+pub fn build_voice_client_config_with_options(
+    policy: Arc<dyn TofuPolicy>,
+    options: ClientTransportOptions,
+) -> Result<quinn::ClientConfig, NetError> {
+    build_client_config_with_transport(policy, voice_client_transport_config(options))
+}
+
+fn build_client_config_with_transport(
+    policy: Arc<dyn TofuPolicy>,
+    transport: quinn::TransportConfig,
+) -> Result<quinn::ClientConfig, NetError> {
     let provider = tls_crypto_provider();
     let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -282,7 +305,7 @@ pub fn build_tofu_client_config_with_options(
     let quic_tls =
         QuicClientConfig::try_from(tls_config).map_err(|e| NetError::QuicConfig(e.to_string()))?;
     let mut client_config = quinn::ClientConfig::new(Arc::new(quic_tls));
-    client_config.transport_config(Arc::new(client_transport_config(options)));
+    client_config.transport_config(Arc::new(transport));
     Ok(client_config)
 }
 
@@ -296,13 +319,15 @@ fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 fn server_transport_config() -> quinn::TransportConfig {
     let mut transport = quinn::TransportConfig::default();
+    transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
     transport.keep_alive_interval(Some(Duration::from_secs(SERVER_KEEPALIVE_SECS)));
     if let Ok(timeout) = Duration::from_secs(SERVER_MAX_IDLE_TIMEOUT_SECS).try_into() {
         transport.max_idle_timeout(Some(timeout));
     }
     transport.initial_mtu(1200);
     transport.datagram_receive_buffer_size(Some(64 * 1024));
-    transport.datagram_send_buffer_size(64 * 1024);
+    // Bounded so congested downlinks drop stale voice instead of delivering multi-second queues.
+    transport.datagram_send_buffer_size(16 * 1024);
     transport.stream_receive_window((4 * 1024 * 1024u32).into());
     transport.receive_window((16 * 1024 * 1024u32).into());
     transport.send_window(8 * 1024 * 1024);
@@ -315,6 +340,7 @@ fn client_transport_config(options: ClientTransportOptions) -> quinn::TransportC
         .saturating_mul(3)
         .max(SERVER_MAX_IDLE_TIMEOUT_SECS);
     let mut transport = quinn::TransportConfig::default();
+    transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
     transport.keep_alive_interval(Some(Duration::from_secs(keepalive)));
     if let Ok(timeout) = Duration::from_secs(idle_secs).try_into() {
         transport.max_idle_timeout(Some(timeout));
@@ -322,11 +348,32 @@ fn client_transport_config(options: ClientTransportOptions) -> quinn::TransportC
     // QUIC RFC 9000 requires initial_mtu >= 1200; app-layer cap handles smaller limits.
     transport.initial_mtu(options.max_datagram_bytes.clamp(1200, 1450));
     transport.datagram_receive_buffer_size(Some(64 * 1024));
-    transport.datagram_send_buffer_size(64 * 1024);
+    transport.datagram_send_buffer_size(8 * 1024);
     // Generous stream flow-control windows for smooth 720p/1080p screen-share VideoTrack streams.
     transport.stream_receive_window((4 * 1024 * 1024u32).into());
     transport.receive_window((16 * 1024 * 1024u32).into());
     transport.send_window(8 * 1024 * 1024);
+    transport
+}
+
+fn voice_client_transport_config(options: ClientTransportOptions) -> quinn::TransportConfig {
+    // Tighter liveness than the main connection so a silently blackholed NAT/Wi-Fi mapping fails
+    // over to the main QUIC connection within ~3 s instead of 6 s (QUIC negotiates min of peers).
+    const VOICE_KEEPALIVE_SECS: u64 = 1;
+    const VOICE_IDLE_TIMEOUT_SECS: u64 = 3;
+    let mut transport = quinn::TransportConfig::default();
+    transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
+    transport.keep_alive_interval(Some(Duration::from_secs(VOICE_KEEPALIVE_SECS)));
+    if let Ok(timeout) = Duration::from_secs(VOICE_IDLE_TIMEOUT_SECS).try_into() {
+        transport.max_idle_timeout(Some(timeout));
+    }
+    transport.initial_mtu(options.max_datagram_bytes.clamp(1200, 1450));
+    transport.datagram_receive_buffer_size(Some(64 * 1024));
+    transport.datagram_send_buffer_size(8 * 1024);
+    // Voice-only connection carries only the tiny `StreamKind::VoiceBind` handshake stream.
+    transport.stream_receive_window((64 * 1024u32).into());
+    transport.receive_window((128 * 1024u32).into());
+    transport.send_window(64 * 1024);
     transport
 }
 

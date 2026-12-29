@@ -194,6 +194,16 @@ pub enum PeerSend {
 }
 
 impl PeerSend {
+    pub fn set_priority(&self, priority: i32) {
+        match self {
+            Self::Quic(send) => {
+                let _ = send.set_priority(priority);
+            }
+            #[cfg(feature = "web")]
+            Self::Duplex(_) => {}
+        }
+    }
+
     pub fn into_quic(self) -> Option<quinn::SendStream> {
         match self {
             Self::Quic(s) => Some(s),

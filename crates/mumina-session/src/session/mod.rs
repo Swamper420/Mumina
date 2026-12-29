@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use mumina_net::{quinn, send_voice_datagram, write_stream_kind};
+use mumina_net::{STREAM_PRIORITY_VIDEO, quinn, send_voice_datagram, write_stream_kind};
 use mumina_protocol::EncodedVoiceFrame;
 use mumina_protocol::{
     AccountId, AccountRequest, ChannelId, ChannelInfo, ChatFrame, ControlMessage, PROTOCOL_VERSION,
@@ -24,8 +24,8 @@ mod media;
 mod types;
 
 pub use types::{
-    AccountSnapshot, ChatHistoryPageRaw, ConnectParams, ReceivedVideoFrame, SessionEvent,
-    SessionNetworkStats, VideoTrackSender,
+    AccountSnapshot, ChatHistoryPageRaw, ConnectParams, ReceivedVideoFrame, ReceivedVoiceDatagram,
+    SessionEvent, SessionNetworkStats, VideoTrackSender,
 };
 use types::{PendingEditHistoryMap, PendingHistoryMap, PendingPosts};
 
@@ -34,6 +34,8 @@ pub struct ClientSession {
     endpoint: quinn::Endpoint,
     pub(crate) media_probe: Option<crate::MediaProbe>,
     pub(crate) conn: quinn::Connection,
+    voice_conn: Arc<std::sync::RwLock<Option<quinn::Connection>>>,
+    recommended_red_depth: Arc<AtomicU8>,
     session_id: SessionId,
     account: Arc<std::sync::RwLock<AccountSnapshot>>,
     capabilities: Arc<std::sync::RwLock<ServerCapabilities>>,
@@ -62,7 +64,7 @@ pub struct ClientSession {
     tx_video_bytes: Arc<AtomicU64>,
     rx_video_bytes: Arc<AtomicU64>,
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
-    voice_rx: Mutex<mpsc::Receiver<VoiceDatagram>>,
+    voice_rx: Mutex<mpsc::Receiver<ReceivedVoiceDatagram>>,
     video_rx: Mutex<mpsc::Receiver<ReceivedVideoFrame>>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -325,7 +327,7 @@ impl ClientSession {
             .await
             .map_err(mumina_net::NetError::from)?;
         // Video must never starve voice/control/chat streams on a congested uplink.
-        let _ = send.set_priority(-1);
+        let _ = send.set_priority(STREAM_PRIORITY_VIDEO);
         write_stream_kind(&mut send, StreamKind::VideoTrack).await?;
         Ok(VideoTrackSender {
             send,
@@ -399,6 +401,46 @@ impl ClientSession {
             .map_err(|_| ClientError::ChannelClosed)
     }
 
+    /// Report recent receiver voice loss/late rate to the server SFU for channel-wide RED advice.
+    pub fn send_voice_quality_report(&self, loss_pct_x10: u16, late_per_min: u16) {
+        let _ = self
+            .control_tx
+            .try_send(ControlMessage::VoiceQualityReport {
+                loss_pct_x10,
+                late_per_min,
+            });
+    }
+
+    /// Latest SFU-recommended RED redundancy depth (`1` or `2`) for our current voice channel.
+    #[must_use]
+    pub fn recommended_red_depth(&self) -> u8 {
+        self.recommended_red_depth.load(Ordering::Relaxed)
+    }
+
+    /// Whether voice datagrams are currently routed over the dedicated audio-only QUIC connection.
+    #[must_use]
+    pub fn voice_transport_dedicated(&self) -> bool {
+        self.voice_conn
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Drop the active dedicated audio-only QUIC connection so voice immediately falls back to the
+    /// main QUIC connection while the supervisor rotates the token and re-binds a fresh one.
+    pub fn reset_voice_transport(&self) {
+        self.close_voice_conn(b"voice transport reset");
+    }
+
+    fn active_voice_conn(&self) -> quinn::Connection {
+        self.voice_conn
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| self.conn.clone())
+    }
+
     /// Wrap an `EncodedVoiceFrame` in a `VoiceDatagram` and transmit over QUIC unreliable datagrams.
     pub fn send_voice_frame(
         &self,
@@ -429,18 +471,17 @@ impl ClientSession {
         frame: EncodedVoiceFrame,
         generation: u32,
     ) -> Result<(), ClientError> {
+        let conn = self.active_voice_conn();
         let total_bytes = VOICE_DATAGRAM_HEADER_LEN + frame.opus_payload.len();
         if total_bytes > usize::from(self.max_datagram_bytes)
-            || self
-                .conn
+            || conn
                 .max_datagram_size()
                 .is_some_and(|max| total_bytes > max)
         {
             self.oversized_voice.fetch_add(1, Ordering::Relaxed);
             return Err(ClientError::InvalidInput(format!(
                 "voice datagram ({total_bytes} B) exceeds the datagram limit ({} B)",
-                self.conn
-                    .max_datagram_size()
+                conn.max_datagram_size()
                     .unwrap_or(usize::MAX)
                     .min(usize::from(self.max_datagram_bytes))
             )));
@@ -455,7 +496,7 @@ impl ClientSession {
             timestamp: frame.timestamp,
             opus_payload: frame.opus_payload,
         };
-        send_voice_datagram(&self.conn, &dgram).inspect_err(|_| {
+        send_voice_datagram(&conn, &dgram).inspect_err(|_| {
             // Frames still queued when the connection ends are no fault worth a warning.
             if self.conn.close_reason().is_none() {
                 self.failed_voice.fetch_add(1, Ordering::Relaxed);
@@ -469,8 +510,18 @@ impl ClientSession {
     #[must_use]
     pub fn network_stats(&self) -> SessionNetworkStats {
         let stats = self.conn.stats();
+        let voice_guard = self
+            .voice_conn
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let voice_transport_dedicated = voice_guard.is_some();
+        let rtt_ms = voice_guard
+            .as_ref()
+            .map_or_else(|| self.conn.rtt(), quinn::Connection::rtt)
+            .as_millis() as u32;
+        drop(voice_guard);
         SessionNetworkStats {
-            quic_rtt_ms: self.conn.rtt().as_millis() as u32,
+            quic_rtt_ms: rtt_ms,
             quic_lost_packets: stats.path.lost_packets,
             quic_sent_packets: stats.path.sent_packets,
             oversized_voice: self.oversized_voice.load(Ordering::Relaxed),
@@ -481,10 +532,15 @@ impl ClientSession {
             video_tx_bytes: self.tx_video_bytes.load(Ordering::Relaxed),
             video_rx_bytes: self.rx_video_bytes.load(Ordering::Relaxed),
             current_mtu: stats.path.current_mtu,
+            voice_transport_dedicated,
         }
     }
 
     pub async fn recv_voice_datagram(&self) -> Option<VoiceDatagram> {
+        self.voice_rx.lock().await.recv().await.map(|r| r.datagram)
+    }
+
+    pub async fn recv_voice_datagram_timed(&self) -> Option<ReceivedVoiceDatagram> {
         self.voice_rx.lock().await.recv().await
     }
 
@@ -496,12 +552,25 @@ impl ClientSession {
         self.event_rx.lock().await.recv().await
     }
 
+    fn close_voice_conn(&self, reason: &[u8]) {
+        if let Some(vconn) = self
+            .voice_conn
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            vconn.close(0u32.into(), reason);
+        }
+    }
+
     pub fn close(&self) {
+        self.close_voice_conn(b"client disconnect");
         self.conn.close(0u32.into(), b"client disconnect");
     }
 
     /// Send QUIC `CONNECTION_CLOSE` and wait briefly so the datagram flushes before process exit.
     pub async fn close_gracefully(&self, timeout: Duration) {
+        self.close_voice_conn(b"client disconnect");
         self.conn.close(0u32.into(), b"client disconnect");
         let _ = tokio::time::timeout(timeout, self.endpoint.wait_idle()).await;
     }
@@ -510,6 +579,7 @@ impl ClientSession {
         for task in self.tasks.drain(..) {
             task.abort();
         }
+        self.close_voice_conn(b"client disconnect");
         self.conn.close(0u32.into(), b"client disconnect");
         self.endpoint.wait_idle().await;
     }
@@ -520,6 +590,7 @@ impl Drop for ClientSession {
         for task in &self.tasks {
             task.abort();
         }
+        self.close_voice_conn(b"session dropped");
         self.conn.close(0u32.into(), b"session dropped");
     }
 }

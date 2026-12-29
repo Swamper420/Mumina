@@ -333,6 +333,41 @@ pub(super) async fn handle_control_message(
                 return false;
             }
         }
+        ControlMessage::RequestVoiceToken => {
+            if let Some(token) = state.write().await.rotate_voice_token(session_id)
+                && control_tx
+                    .send(ControlMessage::VoiceToken { token })
+                    .await
+                    .is_err()
+            {
+                return false;
+            }
+        }
+        ControlMessage::VoiceQualityReport {
+            loss_pct_x10,
+            late_per_min,
+        } => {
+            let channel_and_targets = {
+                let guard = state.read().await;
+                guard
+                    .session_channel_id(session_id)
+                    .map(|cid| (cid, guard.channel_control_targets(cid)))
+            };
+            if let Some((channel_id, targets)) = channel_and_targets
+                && let Some((max_loss_pct_x10, recommended_red_depth)) = shared
+                    .voice_router
+                    .record_quality_report(channel_id, session_id, loss_pct_x10, late_per_min)
+            {
+                broadcast_control(
+                    &targets,
+                    ControlMessage::ChannelVoiceAdvice {
+                        max_loss_pct_x10,
+                        recommended_red_depth,
+                    },
+                )
+                .await;
+            }
+        }
         other => {
             warn!(
                 session_id,

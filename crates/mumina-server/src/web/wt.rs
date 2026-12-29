@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
-use mumina_protocol::{StreamKind, VoiceDatagram};
+use mumina_protocol::StreamKind;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
@@ -20,8 +20,8 @@ use super::WebAppState;
 use super::ca::WebTlsMaterial;
 use crate::config::ServerError;
 use crate::server::{
-    authenticate_and_register, finish_session, forward_voice_datagram, run_control_loop,
-    serve_stream, write_control,
+    authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
+    write_control,
 };
 use crate::transport::{PeerConn, PeerRecv, PeerSend, WebPeerConn};
 
@@ -159,12 +159,10 @@ async fn handle_wt_incoming(
 
     // Inbound unreliable voice datagrams.
     let dgram_in_conn = conn.clone();
-    let voice_in_state = app.shared.state.clone();
+    let voice_router = app.shared.voice_router.clone();
     let voice_in_task = tokio::spawn(async move {
         while let Ok(dgram) = dgram_in_conn.receive_datagram().await {
-            if let Ok(decoded) = VoiceDatagram::decode(Bytes::copy_from_slice(&dgram)) {
-                forward_voice_datagram(session_id, decoded, &voice_in_state).await;
-            }
+            forward_voice_raw(session_id, Bytes::copy_from_slice(&dgram), &voice_router);
         }
     });
 

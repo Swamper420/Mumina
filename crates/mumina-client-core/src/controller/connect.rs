@@ -200,6 +200,7 @@ impl ClientController {
                 Arc::clone(&self.state),
                 self.events_tx.clone(),
                 Arc::clone(&self.video_hub),
+                Arc::clone(&guard.voice.rx_route),
                 Arc::clone(&session),
             );
             guard.play_cue(SoundCue::Connect);
@@ -546,6 +547,7 @@ pub(super) async fn run_reconnect_loop(
                         Arc::clone(&state),
                         events_tx.clone(),
                         Arc::clone(&video_hub),
+                        Arc::clone(&guard.voice.rx_route),
                         Arc::clone(&session),
                     );
                     guard.build_snapshot().await

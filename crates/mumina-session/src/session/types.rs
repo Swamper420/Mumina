@@ -117,6 +117,11 @@ pub enum SessionEvent {
     Account(AccountEvent),
     /// Server capabilities changed while connected (already applied to `ClientSession::capabilities`).
     CapabilitiesUpdated(ServerCapabilities),
+    /// Server SFU aggregated channel loss advice for adaptive RED redundancy depth.
+    ChannelVoiceAdvice {
+        max_loss_pct_x10: u16,
+        recommended_red_depth: u8,
+    },
     Disconnected {
         reason: String,
     },
@@ -150,6 +155,16 @@ pub struct SessionNetworkStats {
     pub video_tx_bytes: u64,
     pub video_rx_bytes: u64,
     pub current_mtu: u16,
+    /// `true` when voice datagrams flow over the dedicated audio-only QUIC connection;
+    /// `false` while using the main QUIC connection as a fallback.
+    pub voice_transport_dedicated: bool,
+}
+
+/// A voice datagram tagged with the monotonic `Instant` it was read from the QUIC socket.
+#[derive(Debug, Clone)]
+pub struct ReceivedVoiceDatagram {
+    pub arrived_at: Instant,
+    pub datagram: mumina_protocol::VoiceDatagram,
 }
 
 /// A video frame received from the server, tagged with the local id of the QUIC stream it

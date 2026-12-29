@@ -18,6 +18,7 @@ use crate::model_manifest::verify_model_sha256;
 use crate::opus_codec::OpusEncoder;
 use crate::pipeline::{CaptureFrameOutcome, CaptureProcessor, EncodedVoiceFrame};
 use crate::resampler::LinearCubicResampler;
+use crate::thread_priority::{Urgency, raise};
 use crate::{
     AudioError, BypassDenoiser, Denoiser, DenoiserStatus, INTERNAL_SAMPLE_RATE_HZ, VadGate,
 };
@@ -30,6 +31,9 @@ use super::recovery::{DeviceWatch, Step, StreamHealth, open_device};
 
 /// The longest that sound stays inside the device, the canceller, the denoiser and the encoder.
 const PIPELINE_MS: u32 = 60;
+/// If the capture ring backs up past this (e.g. a momentary OS/inference stall), drop stale
+/// oldest samples instead of transmitting a burst of guaranteed-late packets.
+const MAX_CAPTURE_BACKLOG_MS: usize = 80;
 
 /// First-order 48 kHz IIR high-pass filter (DC + rumble removal).
 struct OnePoleHpf {
@@ -250,6 +254,7 @@ pub(super) fn run_capture_thread(
     let Some(_turn) = shared.wait_turn(&config.device_turns.input) else {
         return;
     };
+    raise(Urgency::Mixer);
     let mut watch = DeviceWatch::new(Direction::Input, config.input_device.clone());
     let mut first_open = FirstOpen {
         pending: encoded_tx.is_some(),
@@ -310,6 +315,15 @@ pub(super) fn run_capture_thread(
             thread::sleep(Duration::from_millis(20));
             continue;
         };
+
+        let max_backlog_samples = input.rate as usize * MAX_CAPTURE_BACKLOG_MS / 1000;
+        let occupied = input.cons.occupied_len();
+        if occupied > max_backlog_samples {
+            let keep = input.rate as usize * voice.frame_ms as usize / 1000;
+            let drop_n = occupied.saturating_sub(keep);
+            input.cons.skip(drop_n);
+            shared.capture_overruns.fetch_add(1, Ordering::Relaxed);
+        }
 
         raw_buf.clear();
         while raw_buf.len() < 2048 {
@@ -384,6 +398,10 @@ impl VoiceSender {
             let wet = shared.denoiser_wet_mix_pct.load(Ordering::Relaxed);
             self.processor.set_denoiser_params(atten, wet);
         }
+        if shared.bitrate_dirty.swap(false, Ordering::AcqRel) {
+            let kbps = shared.effective_bitrate_kbps.load(Ordering::Relaxed);
+            self.processor.set_bitrate_kbps(kbps);
+        }
         let gain = f32::from(shared.input_gain_pct.load(Ordering::Relaxed)) / 100.0;
         self.processor.set_input_gain(gain);
         self.hpf.set_cutoff(shared.hpf_hz.load(Ordering::Relaxed));
@@ -445,6 +463,7 @@ impl VoiceSender {
                         flags: encoded.flags,
                         payload: encoded.opus_payload,
                     },
+                    arrived_at: Instant::now(),
                 });
             }
         } else if !held_back

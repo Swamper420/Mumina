@@ -86,6 +86,11 @@ impl CaptureProcessor {
         self.input_gain = gain.clamp(0.0, 4.0);
     }
 
+    /// Adjust the live Opus voice bitrate (in kbps) without resetting encoder state.
+    pub fn set_bitrate_kbps(&mut self, bitrate_kbps: u16) {
+        let _ = self.encoder.set_bitrate_kbps(bitrate_kbps);
+    }
+
     pub fn update_vad(&mut self, open_db: f32, close_db: f32, hold_ms: u32) {
         self.vad
             .reconfigure(open_db, close_db, hold_ms, self.encoder.frame_ms());

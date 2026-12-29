@@ -13,6 +13,7 @@ pub mod state;
 pub mod store;
 pub mod transport;
 pub mod video_relay;
+mod voice_router;
 pub mod watch_party;
 #[cfg(feature = "web")]
 pub mod web;

@@ -81,7 +81,9 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
         .await
         .expect("datagram timeout")
         .expect("datagram");
-    assert_eq!(opus_packet_channels(&dgram.opus_payload), Some(2));
+    let (primary, _) =
+        mumina_protocol::decode_red_payload(dgram.flags, dgram.opus_payload).expect("red decode");
+    assert_eq!(opus_packet_channels(&primary), Some(2));
 
     // 2. !now / !np displays current song and reuses the uploaded thumbnail media_id.
     human

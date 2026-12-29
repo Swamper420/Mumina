@@ -69,6 +69,10 @@ pub enum ControlMessage {
         active_watch_parties: Vec<WatchPartyState>,
         #[serde(default)]
         capabilities: ServerCapabilities,
+        /// Random session-scoped token for binding a dedicated audio-only QUIC connection
+        /// (`StreamKind::VoiceBind`) on the same UDP port. Never log this value.
+        #[serde(default)]
+        voice_token: [u8; 16],
     },
     AuthErr {
         reason: String,
@@ -218,5 +222,25 @@ pub enum ControlMessage {
     },
     Pong {
         nonce: u64,
+    },
+    /// Client -> server: request a fresh 128-bit token to re-bind a dropped audio-only QUIC
+    /// connection without disconnecting the main session.
+    RequestVoiceToken,
+    /// Server -> client: freshly rotated token for `StreamKind::VoiceBind`. Never log.
+    VoiceToken {
+        token: [u8; 16],
+    },
+    /// Client -> server: periodic (~2 s) receiver quality summary for the current voice channel.
+    VoiceQualityReport {
+        /// Recent packet loss percentage multiplied by 10 (e.g. `25` = 2.5%).
+        loss_pct_x10: u16,
+        /// Late-dropped frames per minute observed across channel speakers.
+        late_per_min: u16,
+    },
+    /// Server -> active channel speakers: aggregated numeric quality hint so senders can adapt
+    /// RED redundancy depth (0, 1, or 2) without the server ever decoding audio.
+    ChannelVoiceAdvice {
+        max_loss_pct_x10: u16,
+        recommended_red_depth: u8,
     },
 }

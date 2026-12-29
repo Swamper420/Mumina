@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use mumina_protocol::{SessionId, VoiceFlags};
+use mumina_protocol::{SessionId, VoiceFlags, decode_red_payload};
 use serde::{Deserialize, Serialize};
 
 use crate::jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop};
@@ -25,10 +25,15 @@ pub struct MixerTelemetry {
     pub active_senders: u16,
     pub packets_received: u64,
     pub packets_popped: u64,
+    pub red_recovered: u64,
+    pub fec_recovered: u64,
     pub plc_frames: u64,
+    pub waited_frames: u64,
     pub late_dropped: u64,
     pub overflow_dropped: u64,
     pub avg_jitter_buffer_ms: f32,
+    pub avg_jitter_target_ms: f32,
+    pub measured_jitter_ms: f32,
     pub packet_loss_pct: f32,
 }
 
@@ -111,6 +116,21 @@ impl SenderChannel {
                 self.speaking = !(is_dtx || (is_eos && !self.jitter.is_active()));
                 true
             }
+            JitterPop::Fec(next_payload) => {
+                let frames = self.packet_samples;
+                match self
+                    .decoder
+                    .decode_fec_samples(&next_payload, &mut self.decode_buf, frames)
+                {
+                    Ok(n) if n > 0 => {
+                        self.append_decoded(n.min(frames));
+                        self.quiet = splice::is_quiet(&self.decode_buf[..n.min(frames) * 2]);
+                    }
+                    _ => self.append_concealment(),
+                }
+                self.speaking = true;
+                true
+            }
             JitterPop::Plc => {
                 self.append_concealment();
                 self.speaking = true;
@@ -125,7 +145,7 @@ impl SenderChannel {
     fn fill(&mut self, frame_samples: usize, now_ms: f64) {
         if self.quiet && self.pending_frames < frame_samples && self.jitter.grow_due() {
             self.jitter.adjusted();
-            self.append_concealment();
+            self.append_silence(self.packet_samples);
         }
         // Pull packets until one local mix tick is covered: a 10 ms sender needs two pops
         // per 20 ms tick, a 40 ms sender one pop every other tick.
@@ -138,6 +158,22 @@ impl SenderChannel {
                 } else {
                     self.speaking = false;
                 }
+                return;
+            }
+        }
+
+        // Proactively lengthen decoded audio via WSOLA stretch during continuous speech/music
+        // whenever the jitter buffer asks to grow—absorbing jitter or clock drift before underrun.
+        if self.jitter.grow_due() {
+            let added = splice::stretch(
+                &mut self.pending,
+                self.pending_frames,
+                self.packet_samples.min(splice::MAX_VOICED_CUT),
+            );
+            if added > 0 {
+                self.pending_frames += added;
+                self.surplus_frames = 0;
+                self.jitter.adjusted();
                 return;
             }
         }
@@ -234,22 +270,36 @@ impl VoiceMixer {
         }
     }
 
-    /// The jitter buffers' clock.
-    fn now_ms(&self) -> f64 {
+    /// Convert `at` into milliseconds on the jitter buffers' monotonic clock.
+    fn time_ms(&self, at: Instant) -> f64 {
         #[cfg(test)]
         if let Some(ms) = self.simulated_ms {
             return ms;
         }
-        self.started.elapsed().as_secs_f64() * 1000.0
+        if at >= self.started {
+            at.duration_since(self.started).as_secs_f64() * 1000.0
+        } else {
+            -(self.started.duration_since(at).as_secs_f64() * 1000.0)
+        }
     }
 
-    /// Push a received voice packet into `sender_id`'s jitter buffer.
+    /// Push a received voice packet into `sender_id`'s jitter buffer using the current time.
     pub fn push_packet(
         &mut self,
         sender_id: SessionId,
         packet: JitterPacket,
     ) -> Result<(), AudioError> {
-        let now_ms = self.now_ms();
+        self.push_packet_at(sender_id, packet, Instant::now())
+    }
+
+    /// Push a received voice packet stamped with its socket-arrival `Instant`.
+    pub fn push_packet_at(
+        &mut self,
+        sender_id: SessionId,
+        packet: JitterPacket,
+        arrived_at: Instant,
+    ) -> Result<(), AudioError> {
+        let now_ms = self.time_ms(arrived_at);
         let override_cfg = self
             .sender_overrides
             .get(&sender_id)
@@ -270,7 +320,13 @@ impl VoiceMixer {
                     normalizer: VoiceNormalizer::new(),
                     packet_samples: START_PACKET_SAMPLES,
                     decode_buf: vec![0.0; MAX_OPUS_STEREO_PACKET_SAMPLES],
-                    pending: vec![0.0; (self.frame_samples + MAX_OPUS_PACKET_SAMPLES) * 2],
+                    pending: vec![
+                        0.0;
+                        (self.frame_samples
+                            + MAX_OPUS_PACKET_SAMPLES
+                            + splice::MAX_STRETCH_PAD)
+                            * 2
+                    ],
                     pending_frames: 0,
                     surplus_frames: 0,
                     quiet: false,
@@ -289,13 +345,42 @@ impl VoiceMixer {
             ch.normalizer = VoiceNormalizer::new();
             ch.generation = packet.generation;
         }
-        if let Some(samples) = opus_packet_samples(&packet.payload) {
+        let Ok((primary_payload, red_entries)) = decode_red_payload(packet.flags, packet.payload)
+        else {
+            return Ok(());
+        };
+        let primary_flags = packet.flags.without(VoiceFlags::HAS_RED);
+        if let Some(samples) = opus_packet_samples(&primary_payload) {
             ch.packet_samples = samples;
             let frame_ms = u16::try_from(samples * 1000 / INTERNAL_SAMPLE_RATE_HZ as usize)
                 .unwrap_or(u16::MAX);
             ch.jitter.set_frame_ms(frame_ms);
         }
-        ch.jitter.push(packet, now_ms);
+        let primary_seq = packet.seq;
+        let primary_ts = packet.timestamp;
+        let primary_gen = packet.generation;
+        ch.jitter.push(
+            JitterPacket {
+                generation: primary_gen,
+                seq: primary_seq,
+                timestamp: primary_ts,
+                flags: primary_flags,
+                payload: primary_payload,
+            },
+            now_ms,
+        );
+        for entry in red_entries {
+            let offset = u32::from(entry.seq_offset);
+            let red_seq = primary_seq.wrapping_sub(offset);
+            let red_ts = primary_ts.wrapping_sub(offset.saturating_mul(ch.packet_samples as u32));
+            ch.jitter.push_redundant(JitterPacket {
+                generation: primary_gen,
+                seq: red_seq,
+                timestamp: red_ts,
+                flags: entry.flags,
+                payload: entry.payload,
+            });
+        }
         Ok(())
     }
 
@@ -373,25 +458,38 @@ impl VoiceMixer {
         }
 
         let mut total_buffered_ms = 0.0_f32;
-        let mut waited_frames = 0_u64;
+        let mut total_target_ms = 0.0_f32;
+        let mut max_measured_jitter_ms = 0.0_f32;
         for ch in self.senders.values() {
             let st = ch.jitter.stats();
             out.packets_received = out.packets_received.saturating_add(st.packets_pushed);
             out.packets_popped = out.packets_popped.saturating_add(st.packets_popped);
+            out.red_recovered = out.red_recovered.saturating_add(st.red_recovered);
+            out.fec_recovered = out.fec_recovered.saturating_add(st.fec_recovered);
             out.plc_frames = out.plc_frames.saturating_add(st.plc_frames);
-            waited_frames += st.waited_frames;
+            out.waited_frames = out.waited_frames.saturating_add(st.waited_frames);
             out.late_dropped = out.late_dropped.saturating_add(st.late_dropped);
             out.overflow_dropped = out.overflow_dropped.saturating_add(st.overflow_dropped);
             total_buffered_ms +=
                 ch.jitter.buffered_packets() as f32 * f32::from(ch.jitter.frame_ms().max(1));
+            total_target_ms += ch.jitter.target_delay_ms() as f32;
+            max_measured_jitter_ms =
+                max_measured_jitter_ms.max(ch.jitter.measured_jitter_ms() as f32);
         }
 
-        out.avg_jitter_buffer_ms = total_buffered_ms / self.senders.len() as f32;
+        let n = self.senders.len() as f32;
+        out.avg_jitter_buffer_ms = total_buffered_ms / n;
+        out.avg_jitter_target_ms = total_target_ms / n;
+        out.measured_jitter_ms = max_measured_jitter_ms;
 
-        // A gap spent waiting for a late packet lost nothing: that packet was still played.
-        let lost =
-            out.plc_frames.saturating_sub(waited_frames) + out.late_dropped + out.overflow_dropped;
-        let denom = out.packets_popped + lost;
+        // Network packet loss includes frames concealed via PLC, recovered via Opus FEC or RED,
+        // or dropped late/overflow—excluding frames that only waited for a late packet that played.
+        let lost = out.plc_frames.saturating_sub(out.waited_frames)
+            + out.fec_recovered
+            + out.red_recovered
+            + out.late_dropped
+            + out.overflow_dropped;
+        let denom = out.packets_popped.saturating_sub(out.red_recovered) + lost;
         if denom > 0 {
             out.packet_loss_pct = (lost as f32 / denom as f32) * 100.0;
         }
@@ -401,6 +499,15 @@ impl VoiceMixer {
     /// Decode and mix one interleaved 48 kHz stereo frame (`frame_samples * 2` floats) across all
     /// active senders into `out_stereo`. Returns the number of stereo frames mixed (`frame_samples`).
     pub fn mix_frame_stereo(&mut self, out_stereo: &mut [f32]) -> Result<usize, AudioError> {
+        self.mix_frame_stereo_at(out_stereo, Instant::now())
+    }
+
+    /// Decode and mix one interleaved 48 kHz stereo frame at an explicit monotonic `playout_now`.
+    pub fn mix_frame_stereo_at(
+        &mut self,
+        out_stereo: &mut [f32],
+        playout_now: Instant,
+    ) -> Result<usize, AudioError> {
         let expected_floats = self.frame_samples * 2;
         if out_stereo.len() < expected_floats {
             return Err(AudioError::InvalidFrameLength {
@@ -412,7 +519,7 @@ impl VoiceMixer {
         let mix = &mut out_stereo[..expected_floats];
         mix.fill(0.0);
 
-        let now_ms = self.now_ms();
+        let now_ms = self.time_ms(playout_now);
         let frame_samples = self.frame_samples;
         let frame_secs = frame_samples as f32 / INTERNAL_SAMPLE_RATE_HZ as f32;
         let normalizer = self.normalizer;
@@ -569,7 +676,8 @@ mod tests {
 
         let post = mixer.telemetry();
         assert_eq!(post.packets_popped, 2);
-        assert_eq!(post.plc_frames, 1);
+        assert_eq!(post.fec_recovered, 1);
+        assert_eq!(post.plc_frames, 0);
         assert!((post.packet_loss_pct - (100.0 / 3.0)).abs() < 0.1);
     }
 

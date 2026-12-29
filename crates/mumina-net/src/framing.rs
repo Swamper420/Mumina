@@ -5,8 +5,9 @@ use std::net::SocketAddr;
 use bytes::Bytes;
 use mumina_crypto::cert_fingerprint_sha256;
 use mumina_protocol::{
-    MAX_FRAME_BYTES, ProtocolError, StreamKind, VIDEO_FRAME_HEADER_LEN, VideoFrame,
-    VideoFrameHeader, VoiceDatagram, decode_cbor_payload, encode_cbor_frame,
+    MAX_FRAME_BYTES, ProtocolError, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
+    VOICE_BIND_PAYLOAD_LEN, VideoFrame, VideoFrameHeader, VoiceDatagram, decode_cbor_payload,
+    encode_cbor_frame,
 };
 use rustls::pki_types::CertificateDer;
 use serde::{Serialize, de::DeserializeOwned};
@@ -72,6 +73,32 @@ pub async fn read_cbor_frame<T: DeserializeOwned>(
     recv.read_exact(&mut payload).await?;
     let value = decode_cbor_payload(&payload)?;
     Ok(Some(value))
+}
+
+/// Write a `StreamKind::VoiceBind` binding request (`session_id` + 16-byte token).
+pub async fn write_voice_bind(
+    send: &mut quinn::SendStream,
+    session_id: SessionId,
+    token: &[u8; 16],
+) -> Result<(), NetError> {
+    let mut buf = [0u8; 1 + VOICE_BIND_PAYLOAD_LEN];
+    buf[0] = StreamKind::VoiceBind.as_u8();
+    buf[1..3].copy_from_slice(&session_id.to_be_bytes());
+    buf[3..19].copy_from_slice(token);
+    send.write_all(&buf).await?;
+    Ok(())
+}
+
+/// Read the body of a `StreamKind::VoiceBind` stream (after `StreamKind` has already been read).
+pub async fn read_voice_bind(
+    recv: &mut quinn::RecvStream,
+) -> Result<(SessionId, [u8; 16]), NetError> {
+    let mut buf = [0u8; VOICE_BIND_PAYLOAD_LEN];
+    recv.read_exact(&mut buf).await?;
+    let session_id = u16::from_be_bytes([buf[0], buf[1]]);
+    let mut token = [0u8; 16];
+    token.copy_from_slice(&buf[2..18]);
+    Ok((session_id, token))
 }
 
 /// Encode and send a `VoiceDatagram` over QUIC unreliable datagrams.

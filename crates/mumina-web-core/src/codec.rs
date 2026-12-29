@@ -3,9 +3,9 @@
 use bytes::Bytes;
 use mumina_protocol::{
     BotPanelFrame, ChatFrame, ChunkUploadAck, ChunkUploadHeader, ChunkedUploadInit,
-    ChunkedUploadInitResponse, ControlMessage, FilesFrame, PROTOCOL_VERSION,
-    VIDEO_FRAME_HEADER_LEN, VideoFrameHeader, VoiceDatagram, VoiceFlags, decode_cbor_payload,
-    encode_cbor_frame,
+    ChunkedUploadInitResponse, ControlMessage, EncodedVoiceFrame, FilesFrame, PROTOCOL_VERSION,
+    RedBundler, VIDEO_FRAME_HEADER_LEN, VOICE_DATAGRAM_HEADER_LEN, VideoFrameHeader, VoiceDatagram,
+    VoiceFlags, decode_cbor_payload, encode_cbor_frame,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
@@ -83,6 +83,82 @@ pub fn encode_upload_chunk_header_json(json: &str) -> Result<Vec<u8>, String> {
 #[wasm_bindgen]
 pub fn decode_upload_chunk_ack(cbor_payload: &[u8]) -> Result<String, String> {
     decode_cbor_to_json::<ChunkUploadAck>(cbor_payload)
+}
+
+/// Stateful sender-side RED voice datagram encoder for the Web / iOS PWA.
+///
+/// Piggybacks `red_depth` prior Opus frames (default `1`) onto each outgoing `VoiceDatagram`
+/// using the protocol v10 `VoiceFlags::HAS_RED` framing so browser/mobile speakers recover
+/// cleanly from single-packet drops without waiting for retransmission.
+#[wasm_bindgen]
+pub struct WebVoiceRedEncoder {
+    bundler: RedBundler,
+    red_depth: u8,
+    max_payload_bytes: usize,
+}
+
+#[wasm_bindgen]
+impl WebVoiceRedEncoder {
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Configure redundancy depth (`0` = off, `1` = 1x RED, `2` = 2x RED).
+    pub fn set_red_depth(&mut self, depth: u8) {
+        self.red_depth = depth.min(2);
+    }
+
+    /// Clear prior frame history (call on channel switch or capture restart).
+    pub fn reset(&mut self) {
+        self.bundler.reset();
+    }
+
+    /// Bundle prior frame(s) and serialize one `VoiceDatagram` (header + RED/Opus payload).
+    #[must_use]
+    pub fn encode_datagram(
+        &mut self,
+        channel_id: u16,
+        generation: u32,
+        seq: u32,
+        timestamp: u32,
+        flags: u8,
+        opus_payload: &[u8],
+    ) -> Vec<u8> {
+        let bundled = self.bundler.bundle(
+            EncodedVoiceFrame {
+                flags: VoiceFlags::from_bits(flags),
+                seq,
+                timestamp,
+                opus_payload: Bytes::copy_from_slice(opus_payload),
+            },
+            self.red_depth,
+            self.max_payload_bytes,
+        );
+        VoiceDatagram {
+            version: PROTOCOL_VERSION,
+            flags: bundled.flags,
+            channel_id,
+            sender_id: 0,
+            generation,
+            seq: bundled.seq,
+            timestamp: bundled.timestamp,
+            opus_payload: bundled.opus_payload,
+        }
+        .encode()
+        .to_vec()
+    }
+}
+
+impl Default for WebVoiceRedEncoder {
+    fn default() -> Self {
+        Self {
+            bundler: RedBundler::new(),
+            red_depth: 1,
+            max_payload_bytes: 1200 - VOICE_DATAGRAM_HEADER_LEN,
+        }
+    }
 }
 
 /// Encode one unreliable `VoiceDatagram` (18-byte binary header + Opus payload).
@@ -203,5 +279,30 @@ mod tests {
         assert!(hdr_json.contains("\"channel_id\":3"));
         assert!(hdr_json.contains("\"seq\":99"));
         assert!(hdr_json.contains("\"payload_len\":5"));
+    }
+
+    #[test]
+    fn web_red_encoder_bundles_previous_frame_and_resets_cleanly() {
+        let mut enc = WebVoiceRedEncoder::new();
+        let d0_raw = enc.encode_datagram(1, 1, 0, 0, 0, b"frame0");
+        let d0 = VoiceDatagram::decode(Bytes::from(d0_raw)).expect("decode d0");
+        assert!(!d0.flags.contains(VoiceFlags::HAS_RED));
+        assert_eq!(d0.opus_payload.as_ref(), b"frame0");
+
+        let d1_raw = enc.encode_datagram(1, 1, 1, 960, 0, b"frame1");
+        let d1 = VoiceDatagram::decode(Bytes::from(d1_raw)).expect("decode d1");
+        assert!(d1.flags.contains(VoiceFlags::HAS_RED));
+        let (primary, red) =
+            mumina_protocol::decode_red_payload(d1.flags, d1.opus_payload).expect("decode RED");
+        assert_eq!(primary.as_ref(), b"frame1");
+        assert_eq!(red.len(), 1);
+        assert_eq!(red[0].seq_offset, 1);
+        assert_eq!(red[0].payload.as_ref(), b"frame0");
+
+        enc.reset();
+        let d2_raw = enc.encode_datagram(2, 2, 0, 0, 0, b"fresh");
+        let d2 = VoiceDatagram::decode(Bytes::from(d2_raw)).expect("decode d2");
+        assert!(!d2.flags.contains(VoiceFlags::HAS_RED));
+        assert_eq!(d2.opus_payload.as_ref(), b"fresh");
     }
 }

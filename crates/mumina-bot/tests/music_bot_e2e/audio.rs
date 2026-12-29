@@ -27,8 +27,11 @@ async fn stereo_bot_voice_preserves_left_right_separation_end_to_end() {
                 .await
                 .expect("voice datagram from bot");
             assert_eq!(dgram.sender_id, bot.session_id());
+            let (primary, _) =
+                mumina_protocol::decode_red_payload(dgram.flags, dgram.opus_payload.clone())
+                    .expect("red decode");
             assert_eq!(
-                opus_packet_channels(&dgram.opus_payload),
+                opus_packet_channels(&primary),
                 Some(2),
                 "music bot must transmit true 2-channel stereo Opus packets"
             );

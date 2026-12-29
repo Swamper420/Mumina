@@ -51,6 +51,9 @@ export class VoiceEngine {
     this.worklet = null;
     this.dsp = new wasm.WebCaptureDsp(-42.0, -48.0, 220);
     this.mixer = new wasm.WebJitterMixer();
+    this.redEncoder = typeof wasm.WebVoiceRedEncoder === 'function'
+      ? new wasm.WebVoiceRedEncoder()
+      : null;
 
     this.channelId = null;
     this.selfMuted = !!prefs.selfMuted;
@@ -157,6 +160,7 @@ export class VoiceEngine {
     this.timestamp = 0;
     this.pttActive = false;
     this.channelId = channelId;
+    this.redEncoder?.reset();
     this.syncCapture();
     this.worklet?.port.postMessage({ flush: true });
     this.resetPlayback();
@@ -251,14 +255,24 @@ export class VoiceEngine {
         const opus = new Uint8Array(chunk.byteLength);
         chunk.copyTo(opus);
         const flags = frame.flags;
-        const dgram = this.wasm.encode_voice_datagram(
-          this.channelId,
-          this.generation,
-          this.seq++,
-          this.timestamp,
-          flags,
-          opus,
-        );
+        const seq = this.seq++;
+        const dgram = this.redEncoder
+          ? this.redEncoder.encode_datagram(
+              this.channelId,
+              this.generation,
+              seq,
+              this.timestamp,
+              flags,
+              opus,
+            )
+          : this.wasm.encode_voice_datagram(
+              this.channelId,
+              this.generation,
+              seq,
+              this.timestamp,
+              flags,
+              opus,
+            );
         this.timestamp = (this.timestamp + 960) >>> 0;
         this.transport.sendVoiceDatagram(dgram);
       },
