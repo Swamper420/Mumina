@@ -82,7 +82,17 @@
     <div id="video-stage" class="video-stage hidden">
       <div class="aero-bar" style="padding:5px 8px">
         <span id="video-stage-title" class="dim">Screen Share</span>
-        <button id="btn-close-video" class="btn small">Close</button>
+        <span class="row">
+          <button id="btn-share-sound" class="btn small hidden">Mute</button>
+          <button id="btn-close-video" class="btn small">Close</button>
+        </span>
+      </div>
+      <div id="share-status" class="share-status hidden" role="status">
+        <p id="share-status-text"></p>
+        <div id="share-status-actions" class="row">
+          <button id="btn-share-retry" class="btn small primary">Try again</button>
+          <button id="btn-share-stop" class="btn small">Stop watching</button>
+        </div>
       </div>
       <canvas id="screen-canvas" class="hidden"></canvas>
       <video id="party-video" class="hidden" controls playsinline></video>
