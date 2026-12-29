@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_millis(300);
 pub struct Newest(Mutex<Option<(Shown, Rgba)>>);
 
 impl Newest {
-    fn put(&self, shown: Shown, picture: Rgba) {
+    pub(crate) fn put(&self, shown: Shown, picture: Rgba) {
         let old = self.lock().replace((shown, picture));
         drop(old);
     }

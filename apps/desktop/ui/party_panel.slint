@@ -33,6 +33,10 @@ export component PartyPanel inherits DialogFrame {
     }
     body := VerticalLayout {
         if PartyState.has-video: VideoSurface {
+                sized(w,h) => {
+                    PartyState.video-width = w;
+                    PartyState.video-height = h;
+                }
             height: clamp(root.limit-height - root.title-height - controls.preferred-height, 90px, root.picture-height);
             has-frame: PartyState.has-frame;
             frame: PartyState.frame;

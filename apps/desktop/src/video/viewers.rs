@@ -14,7 +14,14 @@ use tokio::sync::Notify;
 use super::pull::{Newest, Puller};
 use crate::ShareTile;
 use crate::ui_util::sync_model;
-use crate::video_gl::{Feed, VideoGl};
+use crate::video_gl::{Feed, FeedKey, Support, VideoGl};
+
+type DisplayFrame = Rc<dyn Fn(Image)>;
+struct MediaViewer {
+    display: DisplayFrame,
+    newest: Arc<Newest>,
+    on_gpu: bool,
+}
 
 struct Viewer {
     feed: Arc<Feed>,
@@ -33,6 +40,7 @@ pub struct Viewers {
     hub: Arc<VideoSinkHub>,
     rt: tokio::runtime::Handle,
     gl: RefCell<VideoGl>,
+    media: RefCell<HashMap<u32, MediaViewer>>,
     viewers: RefCell<HashMap<u16, Viewer>>,
     tiles: Rc<VecModel<ShareTile>>,
     /// A viewer's thread has something new.
@@ -47,11 +55,43 @@ impl Viewers {
             hub,
             rt,
             gl: RefCell::default(),
+            media: RefCell::default(),
             viewers: RefCell::default(),
             tiles: Rc::default(),
             news: Arc::default(),
             notified: Cell::new(false),
         })
+    }
+
+    pub fn add_media(
+        &self,
+        id: u32,
+        display: DisplayFrame,
+    ) -> (Arc<Feed>, Arc<Support>, Arc<Newest>) {
+        let news = self.news.clone();
+        let feed = Arc::new(Feed::new(move || news.notify_one()));
+        let newest = Arc::<Newest>::default();
+        self.media.borrow_mut().insert(
+            id,
+            MediaViewer {
+                display,
+                newest: newest.clone(),
+                on_gpu: false,
+            },
+        );
+        let mut gl = self.gl.borrow_mut();
+        gl.add(FeedKey::Media(id), feed.clone());
+        (feed, gl.support(), newest)
+    }
+
+    pub fn remove_media(&self, id: u32) {
+        self.media.borrow_mut().remove(&id);
+        self.gl.borrow_mut().remove(FeedKey::Media(id));
+        self.news.notify_one();
+    }
+
+    pub fn route(&self) -> crate::video_gl::Route {
+        self.gl.borrow().support().best()
     }
 
     /// The rows for `Store.shares`.
@@ -99,6 +139,12 @@ impl Viewers {
                 fresh.push((id, Some(frame)));
             }
         }
+        for viewer in self.media.borrow_mut().values_mut() {
+            if let Some((_, pixels)) = viewer.newest.take() {
+                viewer.on_gpu = false;
+                (viewer.display)(Image::from_rgba8(pixels));
+            }
+        }
         self.show(fresh);
         if !self.notified.get() {
             self.report();
@@ -129,7 +175,20 @@ impl Viewers {
         {
             let mut viewers = self.viewers.borrow_mut();
             for picture in drawn {
-                let Some(viewer) = viewers.get_mut(&picture.id) else {
+                let id = match picture.id {
+                    FeedKey::Share(id) => id,
+                    FeedKey::Media(id) => {
+                        if let Some(viewer) = self.media.borrow_mut().get_mut(&id)
+                            && (picture.texture.is_some() || !viewer.on_gpu)
+                            && let Some(texture) = self.gl.borrow().texture(picture.id)
+                        {
+                            (viewer.display)(texture.image());
+                            viewer.on_gpu = true;
+                        }
+                        continue;
+                    }
+                };
+                let Some(viewer) = viewers.get_mut(&id) else {
                     continue;
                 };
                 viewer.shown = picture.shown.counter;
@@ -137,7 +196,7 @@ impl Viewers {
                     let frame = texture.image();
                     viewer.frame = Some(frame.clone());
                     viewer.on_gpu = true;
-                    fresh.push((picture.id, Some(frame)));
+                    fresh.push((id, Some(frame)));
                 }
             }
         }
@@ -155,6 +214,11 @@ impl Viewers {
 
     /// The textures are gone with their context.
     fn forget_textures(&self) {
+        for viewer in self.media.borrow_mut().values_mut() {
+            if std::mem::take(&mut viewer.on_gpu) {
+                (viewer.display)(Image::default());
+            }
+        }
         let mut gone = Vec::new();
         for (&id, viewer) in self.viewers.borrow_mut().iter_mut() {
             if std::mem::take(&mut viewer.on_gpu) {
@@ -197,7 +261,7 @@ impl Viewers {
             viewers.keys().copied().filter(|v| !watched(v)).collect()
         };
         for sid in gone {
-            self.gl.borrow_mut().remove(sid);
+            self.gl.borrow_mut().remove(FeedKey::Share(sid));
             self.viewers.borrow_mut().remove(&sid);
         }
         let mut viewers = self.viewers.borrow_mut();
@@ -222,7 +286,7 @@ impl Viewers {
         let feed = Arc::new(Feed::new(move || news.notify_one()));
         let newest = Arc::<Newest>::default();
         let mut gl = self.gl.borrow_mut();
-        gl.add(presenter, Arc::clone(&feed));
+        gl.add(FeedKey::Share(presenter), Arc::clone(&feed));
         let thread = Puller {
             hub: Arc::clone(&self.hub),
             rt: self.rt.clone(),
@@ -273,7 +337,7 @@ impl Viewers {
     pub fn stop_all(&self) {
         let ended: Vec<(u16, Viewer)> = self.viewers.borrow_mut().drain().collect();
         for (id, _) in &ended {
-            self.gl.borrow_mut().remove(*id);
+            self.gl.borrow_mut().remove(FeedKey::Share(*id));
         }
         for (_, mut viewer) in ended {
             if let Some(thread) = viewer.thread.take() {

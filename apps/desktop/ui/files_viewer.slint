@@ -46,8 +46,8 @@ export component FilesVideoPlayer inherits ModalBackdrop {
         y: max(8px, (root.height - self.height) / 2);
         title: FilesState.player-title;
         icon: @image-url("icons/video-file.svg");
-        width: min(parent.width - 28px, 1040px);
-        height: min(parent.height - 32px, 680px);
+        width: parent.width - 28px;
+        height: parent.height - 32px;
         close => {
             FilesState.player-close();
         }
@@ -55,6 +55,10 @@ export component FilesVideoPlayer inherits ModalBackdrop {
             padding: 8px;
             spacing: 6px;
             VideoSurface {
+                sized(w,h) => {
+                    FilesState.video-width = w;
+                    FilesState.video-height = h;
+                }
                 vertical-stretch: 1;
                 border-width: 1px;
                 border-color: Theme.border-dark;

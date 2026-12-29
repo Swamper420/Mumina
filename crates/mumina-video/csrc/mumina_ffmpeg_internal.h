@@ -20,6 +20,8 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/pixdesc.h>
+#include <libavutil/mem.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_drm.h>
 #include <libavutil/opt.h>
@@ -39,6 +41,12 @@ extern "C" {
 #endif
 
 #define MFF_AVUTIL(X)                                                                    \
+    X(av_malloc)                                                                         \
+    X(av_free)                                                                           \
+    X(av_rescale_q)                                                                      \
+    X(av_channel_layout_default)                                                         \
+    X(av_channel_layout_uninit)                                                          \
+    X(av_pix_fmt_desc_get)                                                               \
     X(avutil_version)                                                                    \
     X(av_frame_alloc)                                                                    \
     X(av_frame_free)                                                                     \
@@ -66,6 +74,8 @@ extern "C" {
     X(av_hwframe_ctx_create_derived)
 
 #define MFF_AVCODEC(X)                                                                   \
+    X(avcodec_parameters_to_context)                                                     \
+    X(avcodec_get_name)                                                                  \
     X(avcodec_version)                                                                   \
     X(avcodec_find_encoder_by_name)                                                      \
     X(avcodec_find_decoder)                                                              \
@@ -210,3 +220,7 @@ int d3d11_encoder_attach(MffEncoder *e, const char *name, void *device, char *er
 int d3d11_encoder_upload(MffEncoder *e, const AVFrame *nv12, int force_idr, char *err, int errlen);
 void d3d11_encoder_free(MffD3d11 *g);
 #endif
+
+void attach_decoder_device(MffDecoder *d, const AVCodec *codec);
+extern "C" int mff_decoder_convert(MffDecoder *, uint8_t *, int, int, int, int, char *, int);
+extern "C" const char *mff_decoder_hw_name(MffDecoder *);

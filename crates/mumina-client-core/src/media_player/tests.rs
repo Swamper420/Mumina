@@ -123,7 +123,10 @@ fn rejects_unplayable_data_and_unknown_players() {
     assert!(hub.open(garbage, &video_only(true)).is_err());
     assert_eq!(hub.open_count(), 0);
     assert!(hub.status(999).is_err());
-    assert_eq!(hub.pull(999, 0, Duration::ZERO), MediaFramePull::Gone);
+    assert!(matches!(
+        hub.pull(999, 0, Duration::ZERO),
+        MediaFramePull::Gone
+    ));
 }
 
 #[test]
@@ -144,7 +147,10 @@ fn caps_open_players_and_closes_on_request() {
     let last = *ids.last().expect("ids");
     hub.close(last);
     assert!(hub.status(last).is_err());
-    assert_eq!(hub.pull(last, 0, Duration::ZERO), MediaFramePull::Gone);
+    assert!(matches!(
+        hub.pull(last, 0, Duration::ZERO),
+        MediaFramePull::Gone
+    ));
 }
 
 /// Real H.264 + AAC clip through the audio-master clock (muted), when both the `ffmpeg` CLI

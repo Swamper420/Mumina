@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 // Android encodes with MediaCodec. The FFmpeg in the APK only decodes.
 #[cfg(mumina_ffmpeg)]
 #[cfg_attr(target_os = "android", allow(dead_code))]
-mod ffmpeg;
+pub(crate) mod ffmpeg;
 #[cfg(mumina_ffmpeg)]
 use ffmpeg as imp;
 

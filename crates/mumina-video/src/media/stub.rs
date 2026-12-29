@@ -16,6 +16,12 @@ pub struct MediaDecoder {
 }
 
 impl MediaDecoder {
+    pub fn set_target(&mut self, _target: crate::DecodeTarget) {
+        unreachable!("no FFmpeg decoder")
+    }
+    pub fn hardware_name(&self) -> Option<String> {
+        None
+    }
     pub fn open(
         _data: Vec<u8>,
         _config: &MediaDecoderConfig,

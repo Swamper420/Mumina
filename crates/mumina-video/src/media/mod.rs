@@ -4,7 +4,7 @@
 //! Linux, Media Foundation on Windows), which is frequently missing or incomplete. This module
 //! demuxes and decodes attachments with the FFmpeg libraries Mumina already bundles, from a memory
 //! buffer, so decrypted plaintext never touches the disk:
-//! - video pictures come out as I420 (BT.709 limited range) or RGBA, aspect-fit and even-sized;
+//! - video pictures come out as GPU surfaces, NV12, I420 or RGBA, aspect-fit and even-sized;
 //! - audio comes out as interleaved `f32` stereo at the caller's output sample rate.
 //!
 //! `MediaDecoder` is a plain pull decoder with no threads; pacing, A/V sync and audio output
@@ -50,6 +50,8 @@ pub fn media_playback_status() -> Result<(), String> {
 /// Options for opening one media file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaDecoderConfig {
+    pub prefer_hardware: bool,
+    pub allow_gpu: bool,
     /// Pictures are aspect-fit (never upscaled) into this box.
     pub max_width: u16,
     pub max_height: u16,
@@ -61,6 +63,8 @@ pub struct MediaDecoderConfig {
 impl Default for MediaDecoderConfig {
     fn default() -> Self {
         Self {
+            prefer_hardware: false,
+            allow_gpu: false,
             max_width: 1280,
             max_height: 720,
             format: DecodedPixelFormat::I420,
@@ -80,18 +84,21 @@ pub struct MediaInfo {
     pub height: u16,
     pub source_width: u32,
     pub source_height: u32,
+    pub hardware_decoder: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
 }
 
 /// One decoded unit. Borrowed data stays valid until the next `MediaDecoder` call.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum MediaItem<'a> {
     Video {
         /// Presentation time relative to the start of the media.
         pts_ms: i64,
         width: u16,
         height: u16,
+        format: DecodedPixelFormat,
+        surface: Option<crate::GpuSurface>,
         data: &'a [u8],
     },
     /// Interleaved stereo `f32` samples at the configured output rate.
@@ -112,6 +119,8 @@ pub fn probe_details(
         return Default::default();
     }
     let cfg = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 320,
         max_height: 180,
         format: DecodedPixelFormat::I420,

@@ -8,7 +8,7 @@ use crate::hw::{DecodeTarget, DecodedPicture, DecodedPixelFormat, ensure_loaded,
 use crate::{GpuSurface, VideoError};
 
 #[repr(C)]
-pub(super) struct RawDecoder {
+pub(crate) struct RawDecoder {
     _private: [u8; 0],
 }
 
@@ -59,8 +59,7 @@ const SPARE_BUFFERS: usize = 4;
 pub struct H264Decoder {
     raw: *mut RawDecoder,
     spare: Vec<Vec<u8>>,
-    #[cfg(target_os = "windows")]
-    exporter: super::d3d11::Exporter,
+    exporter: SurfaceExporter,
 }
 
 // SAFETY: exclusively owned handle used only through `&mut self` on one thread at a time.
@@ -91,8 +90,7 @@ impl H264Decoder {
         Ok(Self {
             raw,
             spare: Vec::new(),
-            #[cfg(target_os = "windows")]
-            exporter: super::d3d11::Exporter::default(),
+            exporter: SurfaceExporter::default(),
         })
     }
 
@@ -193,27 +191,10 @@ impl H264Decoder {
             height,
             format: DecodedPixelFormat::Nv12,
             data: Vec::new(),
-            surface: Some(self.surface(width, height)?),
+            // SAFETY: this decoder owns the current picture and exporter.
+            surface: Some(unsafe { self.exporter.surface(self.raw, width, height) }?),
             timestamp_us: None,
         })
-    }
-
-    #[cfg(target_os = "windows")]
-    fn surface(&mut self, width: u16, height: u16) -> Option<GpuSurface> {
-        // SAFETY: live handle, always the same one.
-        unsafe { self.exporter.export(self.raw, width, height) }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn surface(&self, _width: u16, _height: u16) -> Option<GpuSurface> {
-        let mut err = ErrBuf::new();
-        let buffer = super::dmabuf::describe(|out| {
-            // SAFETY: live handle, a description to fill in and an error buffer.
-            unsafe { mff_decoder_export(self.raw, out, err.ptr(), ERR_LEN as c_int) }
-        })
-        .inspect_err(|_| tracing::debug!(error = err.message(), "keeping to CPU pictures"))
-        .ok()??;
-        Some(GpuSurface::DmaBuf(std::sync::Arc::new(buffer)))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -295,5 +276,51 @@ impl Drop for H264Decoder {
             unsafe { mff_decoder_close(self.raw) };
             self.raw = ptr::null_mut();
         }
+    }
+}
+
+/// One per decoder. The Windows converter caches its device across pictures.
+#[derive(Default)]
+pub(crate) struct SurfaceExporter {
+    #[cfg(target_os = "windows")]
+    exporter: super::d3d11::Exporter,
+}
+impl SurfaceExporter {
+    #[cfg(target_os = "windows")]
+    pub(crate) unsafe fn surface(
+        &mut self,
+        raw: *mut RawDecoder,
+        width: u16,
+        height: u16,
+    ) -> Option<GpuSurface> {
+        // SAFETY: live handle, always the same one.
+        unsafe { self.exporter.export(raw, width, height) }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) unsafe fn surface(
+        &self,
+        raw: *mut RawDecoder,
+        _width: u16,
+        _height: u16,
+    ) -> Option<GpuSurface> {
+        let mut err = ErrBuf::new();
+        let buffer = super::dmabuf::describe(|out| {
+            // SAFETY: live handle, a description to fill in and an error buffer.
+            unsafe { mff_decoder_export(raw, out, err.ptr(), ERR_LEN as c_int) }
+        })
+        .inspect_err(|_| tracing::debug!(error = err.message(), "keeping to CPU pictures"))
+        .ok()??;
+        Some(GpuSurface::DmaBuf(std::sync::Arc::new(buffer)))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    pub(crate) unsafe fn surface(
+        &self,
+        _raw: *mut RawDecoder,
+        _width: u16,
+        _height: u16,
+    ) -> Option<GpuSurface> {
+        None
     }
 }

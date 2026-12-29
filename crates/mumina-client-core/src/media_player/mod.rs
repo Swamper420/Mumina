@@ -30,6 +30,7 @@ pub const MAX_MEDIA_PLAYERS: usize = 4;
 /// How to open one player.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaPlayerOptions {
+    pub prefer_hardware: bool,
     pub max_width: u16,
     pub max_height: u16,
     pub format: DecodedPixelFormat,
@@ -44,6 +45,7 @@ pub struct MediaPlayerOptions {
 impl Default for MediaPlayerOptions {
     fn default() -> Self {
         Self {
+            prefer_hardware: true,
             max_width: 1280,
             max_height: 720,
             format: DecodedPixelFormat::I420,
@@ -65,6 +67,7 @@ pub struct MediaPlayerInfo {
     pub has_audio: bool,
     pub width: u16,
     pub height: u16,
+    pub hardware_decoder: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     /// Output device the audio track plays on.
@@ -76,18 +79,19 @@ pub struct MediaPlayerInfo {
 pub use mumina_session::watch_party::{MediaPlayerCommand, MediaPlayerStatus};
 
 /// One converted picture handed to the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct MediaFrame {
     pub counter: u64,
     pub pts_ms: u64,
     pub width: u16,
     pub height: u16,
     pub format: DecodedPixelFormat,
+    pub surface: Option<mumina_video::GpuSurface>,
     pub data: Vec<u8>,
 }
 
 /// Result of `MediaPlayerHub::pull`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum MediaFramePull {
     Frame(MediaFrame),
     /// Nothing due before the timeout.
@@ -156,6 +160,8 @@ impl MediaPlayerHub {
             max_width: options.max_width.clamp(16, 7680),
             max_height: options.max_height.clamp(16, 4320),
             format: options.format,
+            prefer_hardware: options.prefer_hardware,
+            allow_gpu: false,
             // Set by the session to the output device's rate once it is open.
             audio_rate: None,
         };
@@ -219,6 +225,12 @@ impl MediaPlayerHub {
         }
     }
 
+    pub fn set_target(&self, player_id: u32, target: mumina_video::DecodeTarget) {
+        if let Some(player) = self.get(player_id) {
+            player.set_target(target);
+        }
+    }
+
     pub fn close(&self, player_id: u32) {
         if let Ok(mut players) = self.players.lock()
             && let Some(entry) = players.remove(&player_id)
@@ -257,6 +269,56 @@ fn unknown(player_id: u32) -> ClientError {
 
 fn poisoned() -> ClientError {
     ClientError::MediaError("media player registry poisoned".into())
+}
+
+impl MediaFrame {
+    /// Repaint the last picture after a GPU import or renderer fails, including
+    /// while paused when the decoder won't supply another picture.
+    pub fn rgba(&self) -> Result<std::borrow::Cow<'_, [u8]>, mumina_video::VideoError> {
+        use std::borrow::Cow;
+        if let Some(surface) = &self.surface {
+            let mut pixels = Vec::new();
+            surface.read_bgra(&mut pixels)?;
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            return Ok(Cow::Owned(pixels));
+        }
+        let (w, h) = (usize::from(self.width), usize::from(self.height));
+        if self.data.len() != self.format.buffer_len(self.width, self.height)
+            || w % 2 != 0
+            || h % 2 != 0
+            || w == 0
+            || h == 0
+        {
+            return Err(mumina_video::VideoError::InvalidFrame(
+                "invalid media frame".into(),
+            ));
+        }
+        if self.format == DecodedPixelFormat::Rgba {
+            return Ok(Cow::Borrowed(&self.data));
+        }
+        let (y, c) = self.data.split_at(w * h);
+        let mut pixels = Vec::with_capacity(w * h * 4);
+        let channel = |v: i32| u8::try_from(((v + 128) >> 8).clamp(0, 255)).unwrap_or_default();
+        for (i, &sample) in y.iter().enumerate() {
+            let j = (i / w / 2) * (w / 2) + (i % w / 2);
+            let (u, v) = if self.format == DecodedPixelFormat::Nv12 {
+                (c[2 * j], c[2 * j + 1])
+            } else {
+                (c[j], c[w * h / 4 + j])
+            };
+            let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
+            let l = 298 * (i32::from(sample) - 16);
+            pixels.extend_from_slice(&[
+                channel(l + 459 * v),
+                channel(l - 55 * u - 136 * v),
+                channel(l + 541 * u),
+                255,
+            ]);
+        }
+        Ok(Cow::Owned(pixels))
+    }
 }
 
 #[cfg(test)]

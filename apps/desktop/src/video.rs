@@ -12,6 +12,7 @@ use crate::app::MainPresenter;
 mod pull;
 mod viewers;
 
+pub(crate) use pull::Newest;
 pub use viewers::Viewers;
 
 #[derive(Default)]

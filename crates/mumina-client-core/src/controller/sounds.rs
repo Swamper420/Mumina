@@ -374,6 +374,8 @@ fn import(path: &Path) -> Result<SoundClip, ClientError> {
 /// The first seconds of any audio or video file FFmpeg reads.
 fn decode_media(bytes: Vec<u8>) -> Result<Vec<f32>, String> {
     let config = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 16,
         max_height: 16,
         format: DecodedPixelFormat::I420,

@@ -4,9 +4,7 @@
 
 use std::rc::Rc;
 
-use mumina_client_core::{
-    DecodedPixelFormat, MediaPlayerCommand, MediaPlayerStatus, SharedFileView,
-};
+use mumina_client_core::{MediaPlayerCommand, MediaPlayerStatus, SharedFileView};
 use slint::SharedString;
 
 use super::{FilesUi, view};
@@ -15,8 +13,6 @@ use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text}
 use crate::pixels::{self, FULL_IMAGE_H, FULL_IMAGE_W};
 use crate::ui_util::format_bytes;
 
-const PLAYER_W: u16 = 1280;
-const PLAYER_H: u16 = 720;
 const MAX_VIEWER_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Default)]
@@ -202,14 +198,18 @@ pub fn open_media(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileV
     let ctrl = app.ctrl();
     let media_id = file.media_id.clone();
     let volume = fs.get_player_volume();
+    let target = crate::media_pump::target(
+        ui.viewers(app).route(),
+        (fs.get_video_width(), fs.get_video_height()),
+    );
     let me = Rc::clone(ui);
     app.spawn(
         async move {
             ctrl.open_media_player(
                 &media_id,
-                PLAYER_W,
-                PLAYER_H,
-                DecodedPixelFormat::Rgba,
+                target.max_width,
+                target.max_height,
+                target.format,
                 true,
             )
             .await
@@ -377,16 +377,25 @@ fn control(app: &FilesPresenter, ui: &FilesUi, id: u32, cmd: MediaPlayerCommand)
 }
 
 fn start_pump(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, player_id: u32) -> MediaPump {
+    let weak_size = Rc::downgrade(ui);
     let weak_f = Rc::downgrade(ui);
     let weak_s = Rc::downgrade(ui);
     MediaPump::start(
         app,
         player_id,
+        ui.viewers(app),
+        move || {
+            let Some(ui) = weak_size.upgrade() else {
+                return (0, 0);
+            };
+            let fs = ui.state();
+            (fs.get_video_width(), fs.get_video_height())
+        },
         move |img| {
             if let Some(ui) = weak_f.upgrade() {
                 let fs = ui.state();
+                fs.set_player_has_frame(img.size().width > 0);
                 fs.set_player_frame(img);
-                fs.set_player_has_frame(true);
             }
         },
         move |status| {

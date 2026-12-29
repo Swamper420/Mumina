@@ -16,7 +16,8 @@ static enum AVPixelFormat pick_hw_format(AVCodecContext *ctx, const enum AVPixel
     }
     // Software fallback: first non-hwaccel format offered by the decoder.
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; ++p) {
-        if (*p == AV_PIX_FMT_YUV420P || *p == AV_PIX_FMT_YUVJ420P || *p == AV_PIX_FMT_NV12) {
+        const auto *desc = p_av_pix_fmt_desc_get(*p);
+        if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL)) {
             return *p;
         }
     }
@@ -79,6 +80,22 @@ static bool try_attach_hw(MffDecoder *d, const AVCodec *codec, AVHWDeviceType ty
     }
 }
 
+void attach_decoder_device(MffDecoder *d, const AVCodec *codec) {
+    d->ctx->opaque = d;
+#ifdef _WIN32
+    const AVHWDeviceType order[] = {AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_DXVA2,
+                                    AV_HWDEVICE_TYPE_CUDA};
+#else
+    const AVHWDeviceType order[] = {AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_CUDA};
+#endif
+    for (AVHWDeviceType t : order) {
+        if (try_attach_hw(d, codec, t)) {
+            d->ctx->get_format = pick_hw_format;
+            break;
+        }
+    }
+}
+
 // `hw_mode`: 0 = software only, 1 = try platform hardware decoders first.
 extern "C" MffDecoder *mff_decoder_open(int hw_mode, char *err, int errlen) {
     if (!mff_loaded()) {
@@ -106,18 +123,7 @@ extern "C" MffDecoder *mff_decoder_open(int hw_mode, char *err, int errlen) {
     d->ctx->extra_hw_frames = MFF_HELD_SURFACES;
 
     if (hw_mode != 0) {
-#ifdef _WIN32
-        const AVHWDeviceType order[] = {AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_DXVA2,
-                                        AV_HWDEVICE_TYPE_CUDA};
-#else
-        const AVHWDeviceType order[] = {AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_CUDA};
-#endif
-        for (AVHWDeviceType t : order) {
-            if (try_attach_hw(d, codec, t)) {
-                d->ctx->get_format = pick_hw_format;
-                break;
-            }
-        }
+        attach_decoder_device(d, codec);
     }
 
     int ret = p_avcodec_open2(d->ctx, codec, nullptr);

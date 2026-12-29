@@ -58,6 +58,15 @@ impl UiContext {
         }
     }
 
+    pub fn main_viewers(&self) -> Rc<crate::video::Viewers> {
+        self.main
+            .upgrade()
+            .expect("main presenter alive")
+            .model
+            .viewers
+            .clone()
+    }
+
     pub fn ctrl(&self) -> Arc<ClientController> {
         Arc::clone(&self.ctrl)
     }

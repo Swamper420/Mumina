@@ -67,6 +67,13 @@ export component MediaTransportBar inherits HorizontalLayout {
 
 /// Black video viewport with optional loading indicator and click-to-toggle handler.
 export component VideoSurface inherits Rectangle {
+    callback sized(int, int);
+    function report-size() {
+        root.sized(root.width / 1phx, root.height / 1phx);
+    }
+    init => { root.report-size(); }
+    changed width => { root.report-size(); }
+    changed height => { root.report-size(); }
     in property <bool> has-frame;
     in property <image> frame;
     in property <bool> loading;

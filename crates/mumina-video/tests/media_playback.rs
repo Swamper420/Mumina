@@ -81,6 +81,7 @@ fn plays_raw_video_frames_in_order_with_timestamps() {
                 width,
                 height,
                 data,
+                ..
             } => {
                 assert_eq!((width, height), (64, 48));
                 assert_eq!(data.len(), DecodedPixelFormat::I420.buffer_len(64, 48));
@@ -112,6 +113,8 @@ fn scales_pictures_into_requested_box() {
         return;
     }
     let cfg = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 32,
         max_height: 32,
         format: DecodedPixelFormat::Rgba,
@@ -202,6 +205,79 @@ fn plays_real_h264_aac_mp4_when_ffmpeg_cli_exists() {
     let bytes = std::fs::read(&path).expect("read clip");
     let _ = std::fs::remove_dir_all(&dir);
 
+    let mut hardware = MediaDecoder::open(
+        bytes.clone(),
+        &MediaDecoderConfig {
+            prefer_hardware: true,
+            format: DecodedPixelFormat::Nv12,
+            audio_rate: None,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let mut software = MediaDecoder::open(
+        bytes.clone(),
+        &MediaDecoderConfig {
+            prefer_hardware: false,
+            format: DecodedPixelFormat::Nv12,
+            audio_rate: None,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let MediaItem::Video {
+        data: reference, ..
+    } = software.next_item().unwrap()
+    else {
+        panic!()
+    };
+    let MediaItem::Video { data: pixels, .. } = hardware.next_item().unwrap() else {
+        panic!()
+    };
+    assert_eq!(pixels.len(), reference.len());
+    let difference: usize = pixels
+        .iter()
+        .zip(reference)
+        .map(|(a, b)| usize::from(a.abs_diff(*b)))
+        .sum();
+    assert!(difference <= pixels.len() * 2);
+    eprintln!("active decoder: {:?}", hardware.hardware_name());
+    for i in 0..24 {
+        let gpu = i % 3 == 0;
+        let format = if i % 3 == 1 {
+            DecodedPixelFormat::Rgba
+        } else {
+            DecodedPixelFormat::Nv12
+        };
+        hardware.set_target(mumina_video::DecodeTarget {
+            format,
+            allow_gpu: gpu,
+            max_width: 160,
+            max_height: 120,
+        });
+        hardware.seek(0).unwrap();
+        let MediaItem::Video {
+            width,
+            height,
+            format: actual,
+            surface,
+            data,
+            ..
+        } = hardware.next_item().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(actual, format);
+        if surface.is_some() {
+            assert!(gpu && data.is_empty());
+            assert_eq!((width, height), (320, 240));
+        } else {
+            assert_eq!((width, height), (160, 120));
+            assert_eq!(data.len(), format.buffer_len(width, height));
+        }
+    }
     let (mut dec, info) = MediaDecoder::open(bytes, &MediaDecoderConfig::default()).expect("open");
     assert!(info.has_video && info.has_audio);
     assert_eq!(info.video_codec.as_deref(), Some("h264"));
@@ -217,4 +293,57 @@ fn plays_real_h264_aac_mp4_when_ffmpeg_cli_exists() {
     }
     assert_eq!(video, 25);
     assert!(audio_frames > 40_000, "audio frames {audio_frames}");
+}
+
+#[test]
+fn ten_bit_software_fallback_and_resize_without_seeking() {
+    if !playback_available() {
+        return;
+    }
+    let mut clip = b"YUV4MPEG2 W64 H48 F10:1 Ip A1:1 C420p10\n".to_vec();
+    for _ in 0..3 {
+        clip.extend_from_slice(b"FRAME\n");
+        clip.extend_from_slice(&512u16.to_le_bytes().repeat(64 * 48 * 3 / 2));
+    }
+    let (mut decoder, _) = MediaDecoder::open(
+        clip,
+        &MediaDecoderConfig {
+            prefer_hardware: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (i, format) in [
+        DecodedPixelFormat::Nv12,
+        DecodedPixelFormat::Rgba,
+        DecodedPixelFormat::I420,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = if i == 1 { 32 } else { 64 };
+        decoder.set_target(mumina_video::DecodeTarget {
+            format,
+            max_width: w,
+            max_height: 48,
+            allow_gpu: true,
+        });
+        let MediaItem::Video {
+            pts_ms,
+            width,
+            height,
+            format: actual,
+            data,
+            surface,
+            ..
+        } = decoder.next_item().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(actual, format);
+        assert!(surface.is_none());
+        assert_eq!(pts_ms, i64::try_from(i).unwrap() * 100);
+        assert_eq!(width, w);
+        assert_eq!(data.len(), format.buffer_len(width, height));
+    }
 }

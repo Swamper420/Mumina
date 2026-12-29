@@ -144,7 +144,7 @@ fn decoded(w: u16, h: u16, frames: u64, mut show: impl FnMut(GpuSurface)) {
 }
 
 fn assert_quarters(video: &VideoGl, size: (u32, u32)) {
-    let output = video.viewers[&1].output.unwrap();
+    let output = video.viewers[&FeedKey::Share(1)].output.unwrap();
     let gl = &video.live.as_ref().unwrap().gl;
     let (w, h) = output.size();
     assert_eq!((w, h), size);
@@ -197,7 +197,7 @@ fn hardware_buffers_are_drawn_and_reused_and_outlive_the_context() {
     video.setup(&load);
     assert_eq!(video.support().best(), Route::Surface);
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     feed.set_tile((321, 400));
     let (mut count, mut last) = (0, None);
     // Far more pictures than there are buffers.

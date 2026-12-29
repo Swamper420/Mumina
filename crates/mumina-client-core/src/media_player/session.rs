@@ -9,7 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mumina_audio::{DeviceChoice, MediaAudioOutput, MediaAudioShared, StereoResampler};
-use mumina_video::{DecodedPixelFormat, MediaDecoder, MediaDecoderConfig, MediaItem};
+use mumina_video::{
+    DecodeTarget, DecodedPixelFormat, GpuSurface, MediaDecoder, MediaDecoderConfig, MediaItem,
+};
 
 use super::{
     MediaFrame, MediaFramePull, MediaPlayerCommand, MediaPlayerInfo, MediaPlayerOptions,
@@ -152,6 +154,8 @@ impl PlaybackClock {
 }
 
 struct QueuedFrame {
+    format: DecodedPixelFormat,
+    surface: Option<GpuSurface>,
     pts_ms: i64,
     width: u16,
     height: u16,
@@ -178,7 +182,7 @@ pub(super) struct PlayerState {
 
 pub(super) struct PlayerShared {
     player_id: u32,
-    format: DecodedPixelFormat,
+    pending_target: Mutex<Option<DecodeTarget>>,
     cancel: Option<Arc<AtomicBool>>,
     state: Mutex<PlayerState>,
     // Independent of the decoder lock, which may be busy seeking a remote file.
@@ -202,7 +206,17 @@ impl PlayerShared {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
         }
-        self.lock().closed = true;
+        let mut state = self.lock();
+        state.closed = true;
+        state.frames.clear();
+        self.cond.notify_all();
+    }
+
+    pub(super) fn set_target(&self, target: DecodeTarget) {
+        *self
+            .pending_target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(target);
         self.cond.notify_all();
     }
 
@@ -219,6 +233,7 @@ impl PlayerShared {
         st.last_touch = Instant::now();
         // Latest seek/volume wins; keep play/pause order.
         if matches!(command, MediaPlayerCommand::Seek { .. }) {
+            st.frames.clear();
             st.commands
                 .retain(|c| !matches!(c, MediaPlayerCommand::Seek { .. }));
         }
@@ -289,7 +304,8 @@ impl PlayerShared {
                     pts_ms: u64::try_from(f.pts_ms.max(0)).unwrap_or(0),
                     width: f.width,
                     height: f.height,
-                    format: self.format,
+                    surface: f.surface,
+                    format: f.format,
                     data: f.data,
                 });
             }
@@ -355,7 +371,7 @@ where
 {
     let shared = Arc::new(PlayerShared {
         player_id,
-        format: config.format,
+        pending_target: Mutex::default(),
         cancel,
         pending_output: Mutex::default(),
         state: Mutex::new(PlayerState {
@@ -471,6 +487,7 @@ fn run<F>(
         has_audio: media.has_audio,
         width: media.width,
         height: media.height,
+        hardware_decoder: media.hardware_decoder,
         video_codec: media.video_codec,
         audio_codec: media.audio_codec,
         audio_device,
@@ -500,11 +517,21 @@ fn run<F>(
 }
 
 fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
+    let mut requested = None;
+    let mut applied = None;
     loop {
         let mut st = shared.lock();
         if st.closed || st.last_touch.elapsed() > ABANDON_AFTER {
             st.closed = true;
             return;
+        }
+        if let Some(target) = shared
+            .pending_target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            requested = Some(target);
         }
         let output = shared
             .pending_output
@@ -558,13 +585,14 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
         }
         let audio_blocked = dec.audio.as_ref().is_some_and(|s| !s.pending.is_empty());
         let queued_bytes: usize = st.frames.iter().map(|f| f.data.len()).sum();
+        let surfaces_full = st.frames.iter().filter(|f| f.surface.is_some()).count() >= 4;
         let hard_full = st.frames.len() >= HARD_MAX_FRAMES || queued_bytes >= HARD_MAX_BYTES;
         let audio_low =
             dec.audio.is_some() && !dec.audio_gave_up && st.clock.audio_queued_ms() < AUDIO_LOW_MS;
         let video_full = if audio_low {
             hard_full
         } else {
-            st.frames.len() >= MAX_QUEUED_FRAMES
+            surfaces_full || hard_full || st.frames.len() >= MAX_QUEUED_FRAMES
         };
         // Audio is missing or ended while pictures wait: let the wall clock take over.
         if audio_low && hard_full && (st.clock.audio_active || st.clock.preroll) {
@@ -589,6 +617,15 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
         }
         drop(st);
 
+        // Interleaved files may need more read-ahead to find audio. Download
+        // those extra pictures instead of pinning the decoder's entire pool.
+        if let Some(mut target) = requested {
+            target.allow_gpu &= !surfaces_full;
+            if applied != Some(target) {
+                dec.decoder.set_target(target);
+                applied = Some(target);
+            }
+        }
         let produced = decode_one(shared, dec);
         if produced {
             shared.cond.notify_all();
@@ -684,6 +721,8 @@ fn decode_one(shared: &PlayerShared, dec: &mut Decoding) -> bool {
             pts_ms,
             width,
             height,
+            format,
+            surface,
             data,
         }) => {
             if dec
@@ -697,6 +736,8 @@ fn decode_one(shared: &PlayerShared, dec: &mut Decoding) -> bool {
                 pts_ms,
                 width,
                 height,
+                surface,
+                format,
                 data: data.to_vec(),
             });
             let playing = st.playing;

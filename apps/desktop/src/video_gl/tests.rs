@@ -77,7 +77,10 @@ fn show_bytes(video: &mut VideoGl, feed: &Arc<Feed>, at: Shown, pixels: &[u8]) -
 
 /// RGBA rows, top first.
 fn read(video: &VideoGl, id: u16) -> (u32, u32, Vec<u8>) {
-    let output = video.viewers[&id].output.unwrap();
+    let output = video
+        .texture(FeedKey::Share(id))
+        .or_else(|| video.texture(FeedKey::Media(id.into())))
+        .unwrap();
     let gl = &video.live.as_ref().unwrap().gl;
     let (w, h) = output.size();
     let mut out = vec![0; (w * h * 4) as usize];
@@ -122,11 +125,14 @@ fn bytes_arrive_with_the_right_colours_at_the_size_of_the_tile() {
     let _context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(7, Arc::clone(&feed));
+    video.add(FeedKey::Share(7), Arc::clone(&feed));
     let pixels = bars(640, 360);
 
     let drawn = show_bytes(&mut video, &feed, shown(1, (640, 360)), &pixels);
-    assert_eq!((drawn[0].id, drawn[0].shown.counter), (7, 1));
+    assert_eq!(
+        (drawn[0].id, drawn[0].shown.counter),
+        (FeedKey::Share(7), 1)
+    );
     assert_eq!(drawn[0].texture.unwrap().size(), (640, 360));
     assert_bars(&video, 7, (640, 360), 2);
     // Nothing new, nothing to do.
@@ -156,7 +162,7 @@ fn rows_are_not_upside_down_and_small_tiles_average_all_pixels() {
     let _context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     // White above, below one black and one white pixel in turn.
     let (w, h) = (512, 256);
     let mut pixels = vec![235; w * h / 2];
@@ -186,7 +192,7 @@ fn dma_bufs_look_like_bytes_and_are_given_back() {
         return;
     }
     let feed = feed();
-    video.add(3, Arc::clone(&feed));
+    video.add(FeedKey::Media(3), Arc::clone(&feed));
     let gl = &video.live.as_ref().unwrap().gl;
     let Some(surface) = context.dma_buf(gl, &bars(640, 360), (640, 360)) else {
         eprintln!("skipped: this driver exports no DMA-BUF");
@@ -200,6 +206,7 @@ fn dma_bufs_look_like_bytes_and_are_given_back() {
     feed.put_surface(shown(1, (640, 360)), surface);
     let drawn = video.render();
     assert_eq!(drawn[0].shown.counter, 1);
+    assert_eq!(drawn[0].id, FeedKey::Media(3));
     assert_bars(&video, 3, (320, 180), 2);
     // Nobody touched the context since, and the buffer is still free again.
     let started = Instant::now();
@@ -240,8 +247,8 @@ fn a_whole_nv12_import_converts_like_the_shader() {
         }),
         ..VideoGl::default()
     };
-    video.add(1, feed());
-    video.viewers.get_mut(&1).unwrap().output = Some(output);
+    video.add(FeedKey::Share(1), feed());
+    video.viewers.get_mut(&FeedKey::Share(1)).unwrap().output = Some(output);
     assert_bars(&video, 1, (640, 360), 3);
 }
 
@@ -249,7 +256,7 @@ fn a_whole_nv12_import_converts_like_the_shader() {
 fn unused_rows_and_columns_of_a_texture_are_not_drawn() {
     let _context = offscreen!();
     let mut video = video();
-    video.add(1, feed());
+    video.add(FeedKey::Share(1), feed());
     let live = video.live.as_ref().unwrap();
     let gl = &live.gl;
     // The bars, with green padding to the right and below.
@@ -285,7 +292,7 @@ fn unused_rows_and_columns_of_a_texture_are_not_drawn() {
         texture_size: (640, 272),
     };
     live.shaders.draw(gl, sampled, &output).unwrap();
-    video.viewers.get_mut(&1).unwrap().output = Some(output);
+    video.viewers.get_mut(&FeedKey::Share(1)).unwrap().output = Some(output);
     assert_bars(&video, 1, (160, 90), 1);
     let (w, _, pixels) = read(&video, 1);
     assert_eq!(pixels[(w as usize - 1) * 4..][..3], COLOURS[7].0);
@@ -296,7 +303,7 @@ fn a_decoder_can_leave_rows_that_only_fill_up_blocks() {
     let context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     // The bars, and 18 green rows below.
     let plain = bars(480, 270);
     let (luma, chroma) = plain.split_at(480 * 270);
@@ -323,10 +330,10 @@ fn a_wrong_picture_is_noticed() {
     let _context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     feed.set_tile((200, 200));
     show_bytes(&mut video, &feed, shown(1, (640, 360)), &bars(640, 360));
-    let output = video.viewers[&1].output.unwrap();
+    let output = video.viewers[&FeedKey::Share(1)].output.unwrap();
     let gl = &video.live.as_ref().unwrap().gl;
     let mut bgra: Vec<u8> = (0..640 * 360)
         .flat_map(|i| {
@@ -354,8 +361,8 @@ fn a_surface_that_cannot_be_drawn_switches_its_viewer_to_bytes() {
         return;
     }
     let (bad, good) = (feed(), feed());
-    video.add(1, Arc::clone(&bad));
-    video.add(2, Arc::clone(&good));
+    video.add(FeedKey::Share(1), Arc::clone(&bad));
+    video.add(FeedKey::Share(2), Arc::clone(&good));
     let broken = GpuSurface::DmaBuf(Arc::new(mumina_video::gpu::DmaBuf {
         width: 64,
         height: 64,
@@ -381,7 +388,7 @@ fn slint_finds_its_state_as_it_left_it() {
     let context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     let pixels = bars(64, 64);
     let surface = context.dma_buf(&video.live.as_ref().unwrap().gl, &pixels, (64, 64));
     // SAFETY: valid settings on the current context.
@@ -427,7 +434,7 @@ fn only_the_newest_picture_is_drawn() {
     let _context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Share(1), Arc::clone(&feed));
     let pixels = bars(64, 64);
     show_bytes(&mut video, &feed, shown(1, (64, 64)), &pixels);
     // No drawing in between, so the writer has to get by with its buffers.
@@ -444,7 +451,7 @@ fn losing_the_context_while_pictures_arrive_starts_over() {
     let mut context = offscreen!();
     let mut video = video();
     let feed = feed();
-    video.add(1, Arc::clone(&feed));
+    video.add(FeedKey::Media(1), Arc::clone(&feed));
     let pixels = bars(1920, 1080);
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -470,7 +477,7 @@ fn losing_the_context_while_pictures_arrive_starts_over() {
             assert_bars(&video, 1, (1920, 1080), 2);
         }
         stop.store(true, Ordering::Relaxed);
-        video.remove(1);
+        video.remove(FeedKey::Media(1));
     });
     video.render();
     assert!(video.viewers.is_empty() && video.removed.is_empty());
@@ -523,7 +530,7 @@ fn cost() {
         let pixels = bars(w.into(), h.into());
         for tile in [(u32::from(w), u32::from(h)), (640, 360)] {
             let feed = feed();
-            video.add(1, Arc::clone(&feed));
+            video.add(FeedKey::Share(1), Arc::clone(&feed));
             feed.set_tile(tile);
             show_bytes(&mut video, &feed, shown(1, (w, h)), &pixels);
             let gl = |v: &VideoGl| unsafe { v.live.as_ref().unwrap().gl.finish() };

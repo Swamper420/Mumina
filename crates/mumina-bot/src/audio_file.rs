@@ -146,6 +146,8 @@ pub fn probe_duration_ms(bytes: Vec<u8>) -> Option<u64> {
             .map(|w| w.total_frames as u64 * 1000 / u64::from(w.rate.max(1)));
     }
     let config = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 16,
         max_height: 16,
         format: DecodedPixelFormat::I420,
@@ -158,6 +160,8 @@ pub fn probe_duration_ms(bytes: Vec<u8>) -> Option<u64> {
 
 fn decode_with_ffmpeg_mono(bytes: Vec<u8>) -> Result<Vec<f32>, BotError> {
     let config = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 16,
         max_height: 16,
         format: DecodedPixelFormat::I420,
@@ -196,6 +200,8 @@ fn decode_with_ffmpeg_mono(bytes: Vec<u8>) -> Result<Vec<f32>, BotError> {
 
 fn decode_with_ffmpeg_stereo(bytes: Vec<u8>) -> Result<Vec<f32>, BotError> {
     let config = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: 16,
         max_height: 16,
         format: DecodedPixelFormat::I420,
@@ -282,6 +288,8 @@ impl AudioTrackStream {
         }
 
         let config = MediaDecoderConfig {
+            prefer_hardware: false,
+            allow_gpu: false,
             max_width: 16,
             max_height: 16,
             format: DecodedPixelFormat::I420,

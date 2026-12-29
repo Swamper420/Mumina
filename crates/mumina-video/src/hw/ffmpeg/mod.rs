@@ -6,7 +6,7 @@
 
 #[cfg(target_os = "windows")]
 mod d3d11;
-mod decoder;
+pub(crate) mod decoder;
 #[cfg(target_os = "linux")]
 pub(super) mod dmabuf;
 mod encoder;

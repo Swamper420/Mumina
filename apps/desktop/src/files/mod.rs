@@ -32,6 +32,7 @@ const THUMB_H: u32 = 208;
 
 pub struct FilesUi {
     host: Host<FilesWindow>,
+    viewers: Rc<crate::video::Viewers>,
     app: std::rc::Weak<FilesPresenter>,
     local: RefCell<Local>,
     rows: Rc<VecModel<FileRow>>,
@@ -85,6 +86,7 @@ pub fn open(app: &Rc<FilesPresenter>) {
     }
     let ui = Rc::new(FilesUi {
         host: Host::new(&app.ui),
+        viewers: crate::video::Viewers::new(app.ctrl.video_hub(), app.rt.clone()),
         app: Rc::downgrade(app),
         local: RefCell::new(Local {
             columns: 1,
@@ -169,9 +171,20 @@ fn detach(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
         crate::sound::wire(app, &own.global::<crate::UiSound>());
         wire(app, ui, &own.global::<FilesState>());
         wire_window(app, ui, own);
+        ui.viewers.attach(own.window());
+        let weak = own.as_weak();
+        ui.viewers.listen(move || {
+            if let Some(own) = weak.upgrade() {
+                own.window().request_redraw();
+            }
+        });
     }
+    // A borrowed GL texture is valid only in the old window.
+    ui.state().set_player_frame(slint::Image::default());
+    ui.state().set_player_has_frame(false);
     pages::copy_files_state(&ui.host.main_state(), &own.global::<FilesState>());
     ui.host.set_detached(true);
+    ui.move_player(app);
     pages::hide(app, crate::PageId::Files);
     pages::focus(own);
 }
@@ -181,9 +194,13 @@ fn attach(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     let Some(own) = ui.host.window() else {
         return;
     };
+    // A borrowed GL texture is valid only in the old window.
+    ui.state().set_player_frame(slint::Image::default());
+    ui.state().set_player_has_frame(false);
     pages::copy_files_state(&own.global::<FilesState>(), &ui.host.main_state());
-    let _ = own.hide();
     ui.host.set_detached(false);
+    ui.move_player(app);
+    let _ = own.hide();
     pages::show(app, crate::PageId::Files);
 }
 
@@ -218,6 +235,20 @@ pub fn close(app: &FilesPresenter) {
 }
 
 impl FilesUi {
+    fn viewers(&self, app: &FilesPresenter) -> Rc<crate::video::Viewers> {
+        if self.host.window().is_some() {
+            self.viewers.clone()
+        } else {
+            app.main_viewers()
+        }
+    }
+
+    fn move_player(&self, app: &FilesPresenter) {
+        if let Some(pump) = self.local.borrow_mut().viewer.pump.as_mut() {
+            pump.move_to(self.viewers(app));
+        }
+    }
+
     fn state(&self) -> FilesState<'_> {
         self.host.state::<FilesState>()
     }

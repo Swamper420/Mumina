@@ -40,6 +40,10 @@ export component PlayerDialog inherits ModalBackdrop {
             padding: 8px;
             spacing: 6px;
             if MediaState.player-has-video: VideoSurface {
+                sized(w,h) => {
+                    MediaState.video-width = w;
+                    MediaState.video-height = h;
+                }
                 vertical-stretch: 1;
                 has-frame: MediaState.player-has-frame;
                 frame: MediaState.player-frame;

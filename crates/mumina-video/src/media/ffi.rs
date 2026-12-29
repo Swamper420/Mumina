@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::ptr;
 
 use super::{MAX_MEDIA_PLAYBACK_BYTES, MediaDecoderConfig, MediaInfo, MediaItem};
-use crate::{DecodedPixelFormat, VideoError};
+use crate::hw::ffmpeg::decoder::{RawDecoder, SurfaceExporter};
+use crate::{DecodeTarget, DecodedPixelFormat, VideoError};
 
 #[repr(C)]
 struct RawPlayer {
@@ -57,6 +58,7 @@ unsafe extern "C" {
         max_h: c_int,
         out_fmt: c_int,
         audio_rate: c_int,
+        hardware: c_int,
         info: *mut MediaInfoRaw,
         err: *mut c_char,
         errlen: c_int,
@@ -72,6 +74,7 @@ unsafe extern "C" {
         max_h: c_int,
         out_fmt: c_int,
         audio_rate: c_int,
+        hardware: c_int,
         info: *mut MediaInfoRaw,
         err: *mut c_char,
         errlen: c_int,
@@ -83,6 +86,15 @@ unsafe extern "C" {
         errlen: c_int,
     ) -> c_int;
     fn mfm_seek(p: *mut RawPlayer, ms: i64) -> c_int;
+    fn mfm_set_target(p: *mut RawPlayer, w: c_int, h: c_int, format: c_int, gpu: c_int);
+    fn mfm_video(p: *mut RawPlayer) -> *mut RawDecoder;
+    fn mff_decoder_hw_name(d: *mut RawDecoder) -> *const c_char;
+    fn mfm_pixels(
+        p: *mut RawPlayer,
+        item: *mut MediaItemRaw,
+        err: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     fn mfm_close(p: *mut RawPlayer);
 }
 
@@ -194,6 +206,8 @@ unsafe extern "C" fn rust_io_close(opaque: *mut c_void) {
 /// Pull decoder for one media file (backed by an in-memory buffer or a `Read + Seek` source).
 pub struct MediaDecoder {
     raw: *mut RawPlayer,
+    exporter: SurfaceExporter,
+    format: DecodedPixelFormat,
     // Read by the native AVIOContext through a raw pointer when opened from memory;
     // boxed so the heap address never moves. Dropped after `raw` (see `Drop`).
     _data: Option<Box<[u8]>>,
@@ -203,7 +217,66 @@ pub struct MediaDecoder {
 // decoder contexts may move between threads as long as they are not used concurrently.
 unsafe impl Send for MediaDecoder {}
 
+fn code(format: DecodedPixelFormat) -> c_int {
+    match format {
+        DecodedPixelFormat::I420 => 0,
+        DecodedPixelFormat::Rgba => 1,
+        DecodedPixelFormat::Nv12 => 2,
+    }
+}
 impl MediaDecoder {
+    pub fn set_target(&mut self, target: DecodeTarget) {
+        self.format = target.format;
+        // SAFETY: live player, with dimensions bounded for the shim's signed buffer lengths.
+        unsafe {
+            mfm_set_target(
+                self.raw,
+                target.max_width.clamp(2, 8192).into(),
+                target.max_height.clamp(2, 8192).into(),
+                code(target.format),
+                target.allow_gpu.into(),
+            )
+        }
+    }
+    pub fn hardware_name(&self) -> Option<String> {
+        // SAFETY: the decoder is part of this player. Null (audio only) yields an empty name.
+        let name = unsafe { CStr::from_ptr(mff_decoder_hw_name(mfm_video(self.raw))) };
+        (!name.is_empty()).then(|| name.to_string_lossy().into_owned())
+    }
+    fn finish(
+        raw: *mut RawPlayer,
+        data: Option<Box<[u8]>>,
+        config: &MediaDecoderConfig,
+        info: &MediaInfoRaw,
+    ) -> (Self, MediaInfo) {
+        let mut decoder = Self {
+            raw,
+            _data: data,
+            format: config.format,
+            exporter: SurfaceExporter::default(),
+        };
+        decoder.set_target(DecodeTarget {
+            format: config.format,
+            max_width: config.max_width.max(16),
+            max_height: config.max_height.max(16),
+            allow_gpu: config.allow_gpu,
+        });
+        let to_u16 = |v: i32| u16::try_from(v.max(0)).unwrap_or(u16::MAX);
+        let media = MediaInfo {
+            duration_ms: u64::try_from(info.duration_ms).ok(),
+            has_video: info.has_video != 0,
+            has_audio: info.has_audio != 0,
+            width: to_u16(info.width),
+            height: to_u16(info.height),
+            source_width: u32::try_from(info.src_width).unwrap_or(0),
+            source_height: u32::try_from(info.src_height).unwrap_or(0),
+            hardware_decoder: decoder.hardware_name(),
+            video_codec: c_name(&info.video_codec),
+            audio_codec: c_name(&info.audio_codec),
+        };
+        (decoder, media)
+    }
+
     /// Probe `data` and open decoders for its best video and audio tracks.
     pub fn open(
         data: Vec<u8>,
@@ -227,10 +300,7 @@ impl MediaDecoder {
             video_codec: [0; 32],
             audio_codec: [0; 32],
         };
-        let fmt: c_int = match config.format {
-            DecodedPixelFormat::I420 | DecodedPixelFormat::Nv12 => 0,
-            DecodedPixelFormat::Rgba => 1,
-        };
+        let fmt = code(config.format);
         let audio_rate = config
             .audio_rate
             .map_or(0, |r| r.clamp(8_000, 384_000) as c_int);
@@ -240,10 +310,11 @@ impl MediaDecoder {
             mfm_open(
                 data.as_ptr(),
                 data.len() as i64,
-                c_int::from(config.max_width.max(16)),
-                c_int::from(config.max_height.max(16)),
+                c_int::from(config.max_width.clamp(16, 8192)),
+                c_int::from(config.max_height.clamp(16, 8192)),
                 fmt,
                 audio_rate,
+                config.prefer_hardware.into(),
                 &mut info,
                 err.as_mut_ptr(),
                 ERR_LEN as c_int,
@@ -252,27 +323,8 @@ impl MediaDecoder {
         if raw.is_null() {
             return Err(VideoError::DecodeFailed(err_message(&err)));
         }
-        let to_u16 = |v: i32| u16::try_from(v.max(0)).unwrap_or(u16::MAX);
-        let media = MediaInfo {
-            duration_ms: u64::try_from(info.duration_ms).ok(),
-            has_video: info.has_video != 0,
-            has_audio: info.has_audio != 0,
-            width: to_u16(info.width),
-            height: to_u16(info.height),
-            source_width: u32::try_from(info.src_width).unwrap_or(0),
-            source_height: u32::try_from(info.src_height).unwrap_or(0),
-            video_codec: c_name(&info.video_codec),
-            audio_codec: c_name(&info.audio_codec),
-        };
-        Ok((
-            Self {
-                raw,
-                _data: Some(data),
-            },
-            media,
-        ))
+        Ok(Self::finish(raw, Some(data), config, &info))
     }
-
     /// Probe a seekable `Read + Seek + Send` source of known `size` (such as a local file or a
     /// chunked network reader) without loading the whole file into memory.
     pub fn open_reader<R: Read + Seek + Send + 'static>(
@@ -298,10 +350,7 @@ impl MediaDecoder {
             video_codec: [0; 32],
             audio_codec: [0; 32],
         };
-        let fmt: c_int = match config.format {
-            DecodedPixelFormat::I420 | DecodedPixelFormat::Nv12 => 0,
-            DecodedPixelFormat::Rgba => 1,
-        };
+        let fmt = code(config.format);
         let audio_rate = config
             .audio_rate
             .map_or(0, |r| r.clamp(8_000, 384_000) as c_int);
@@ -319,10 +368,11 @@ impl MediaDecoder {
                 rust_io_read,
                 rust_io_seek,
                 rust_io_close,
-                c_int::from(config.max_width.max(16)),
-                c_int::from(config.max_height.max(16)),
+                c_int::from(config.max_width.clamp(16, 8192)),
+                c_int::from(config.max_height.clamp(16, 8192)),
                 fmt,
                 audio_rate,
+                config.prefer_hardware.into(),
                 &mut info,
                 err.as_mut_ptr(),
                 ERR_LEN as c_int,
@@ -331,21 +381,8 @@ impl MediaDecoder {
         if raw.is_null() {
             return Err(VideoError::DecodeFailed(err_message(&err)));
         }
-        let to_u16 = |v: i32| u16::try_from(v.max(0)).unwrap_or(u16::MAX);
-        let media = MediaInfo {
-            duration_ms: u64::try_from(info.duration_ms).ok(),
-            has_video: info.has_video != 0,
-            has_audio: info.has_audio != 0,
-            width: to_u16(info.width),
-            height: to_u16(info.height),
-            source_width: u32::try_from(info.src_width).unwrap_or(0),
-            source_height: u32::try_from(info.src_height).unwrap_or(0),
-            video_codec: c_name(&info.video_codec),
-            audio_codec: c_name(&info.audio_codec),
-        };
-        Ok((Self { raw, _data: None }, media))
+        Ok(Self::finish(raw, None, config, &info))
     }
-
     /// Decode until the next picture or audio chunk is ready.
     pub fn next_item(&mut self) -> Result<MediaItem<'_>, VideoError> {
         let mut item = MediaItemRaw {
@@ -359,7 +396,27 @@ impl MediaDecoder {
         };
         let mut err = [0 as c_char; ERR_LEN];
         // SAFETY: live handle and valid out-pointers.
-        let rc = unsafe { mfm_next(self.raw, &mut item, err.as_mut_ptr(), ERR_LEN as c_int) };
+        let mut rc = unsafe { mfm_next(self.raw, &mut item, err.as_mut_ptr(), ERR_LEN as c_int) };
+        if rc == 3
+            && let (Ok(width), Ok(height)) = (u16::try_from(item.width), u16::try_from(item.height))
+        {
+            // SAFETY: code 3 identifies a live hardware picture, valid until the next call.
+            let surface = unsafe { self.exporter.surface(mfm_video(self.raw), width, height) };
+            if surface.is_some() {
+                return Ok(MediaItem::Video {
+                    pts_ms: item.pts_ms,
+                    width,
+                    height,
+                    format: DecodedPixelFormat::Nv12,
+                    data: &[],
+                    surface,
+                });
+            }
+        }
+        if matches!(rc, 1 | 3) {
+            // SAFETY: same current picture, exclusively borrowed until conversion completes.
+            rc = unsafe { mfm_pixels(self.raw, &mut item, err.as_mut_ptr(), ERR_LEN as c_int) };
+        }
         match rc {
             0 => Ok(MediaItem::End),
             1 if !item.video.is_null() && item.video_len > 0 => {
@@ -371,6 +428,8 @@ impl MediaDecoder {
                     pts_ms: item.pts_ms,
                     width: u16::try_from(item.width).unwrap_or(0),
                     height: u16::try_from(item.height).unwrap_or(0),
+                    format: self.format,
+                    surface: None,
                     data,
                 })
             }

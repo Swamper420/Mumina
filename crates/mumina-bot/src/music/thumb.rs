@@ -185,6 +185,8 @@ pub fn normalize_thumbnail_512(src_path: &Path, dst_jpg: &Path) -> Result<bool, 
 #[must_use]
 pub fn decode_and_scale_to_jpeg(image_bytes: &[u8], max_px: u16) -> Option<Vec<u8>> {
     let cfg = MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: max_px.max(16),
         max_height: max_px.max(16),
         format: DecodedPixelFormat::Rgba,
@@ -258,6 +260,8 @@ mod tests {
 
         // Probe the resulting JPEG dimensions through MediaDecoder to verify <= 512x256.
         let cfg = MediaDecoderConfig {
+            prefer_hardware: false,
+            allow_gpu: false,
             max_width: 2048,
             max_height: 2048,
             format: DecodedPixelFormat::Rgba,

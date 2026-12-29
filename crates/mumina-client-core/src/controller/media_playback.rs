@@ -56,6 +56,7 @@ impl ClientController {
             max_width,
             max_height,
             format,
+            prefer_hardware: settings.video_hardware_decode,
             audio: true,
             output_device: settings.output_device.clone(),
             audio_buffer_ms: settings.audio_buffer_ms,

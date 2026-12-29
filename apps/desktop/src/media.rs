@@ -5,8 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mumina_client_core::{
-    AttachmentMetaDto, ClientSnapshot, DecodedPixelFormat, MediaPlayerCommand, MediaPlayerStatus,
-    WatchPartyAction,
+    AttachmentMetaDto, ClientSnapshot, MediaPlayerCommand, MediaPlayerStatus, WatchPartyAction,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -14,8 +13,6 @@ use crate::app::MainPresenter;
 use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
 use crate::{MediaState, PartyQueueRow, PartyState};
 
-const PLAYER_W: u16 = 1280;
-const PLAYER_H: u16 = 720;
 /// Wait this long after the volume slider stops before writing `settings.toml`.
 const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -246,14 +243,29 @@ fn control(app: &MainPresenter, id: u32, cmd: MediaPlayerCommand) {
 fn start_pump(
     app: &Rc<MainPresenter>,
     player_id: u32,
+    party: bool,
     on_frame: fn(&MainPresenter, slint::Image),
     on_status: fn(&MainPresenter, &MediaPlayerStatus),
 ) -> MediaPump {
+    let weak_size = Rc::downgrade(app);
     let weak_f = Rc::downgrade(app);
     let weak_s = Rc::downgrade(app);
     MediaPump::start(
         app,
         player_id,
+        app.main_viewers(),
+        move || {
+            let Some(app) = weak_size.upgrade() else {
+                return (0, 0);
+            };
+            if party {
+                let p = app.ui.global::<PartyState>();
+                (p.get_video_width(), p.get_video_height())
+            } else {
+                let m = app.ui.global::<MediaState>();
+                (m.get_video_width(), m.get_video_height())
+            }
+        },
         move |img| {
             if let Some(app) = weak_f.upgrade() {
                 on_frame(&app, img);
@@ -289,13 +301,17 @@ pub fn open_player(app: &Rc<MainPresenter>, att: &AttachmentMetaDto) {
     let ctrl = app.ctrl();
     let media_id = att.media_id.clone();
     let volume = m.get_player_volume();
+    let target = crate::media_pump::target(
+        app.model.viewers.route(),
+        (m.get_video_width(), m.get_video_height()),
+    );
     app.spawn(
         async move {
             ctrl.open_media_player(
                 &media_id,
-                PLAYER_W,
-                PLAYER_H,
-                DecodedPixelFormat::Rgba,
+                target.max_width,
+                target.max_height,
+                target.format,
                 true,
             )
             .await
@@ -322,7 +338,7 @@ pub fn open_player(app: &Rc<MainPresenter>, att: &AttachmentMetaDto) {
                             volume: volume / 100.0,
                         },
                     );
-                    let pump = start_pump(app, info.player_id, player_frame, player_status);
+                    let pump = start_pump(app, info.player_id, false, player_frame, player_status);
                     app.model.st.borrow_mut().media.player = Some(pump);
                 }
                 Err(e) => m.set_player_error(format!("Cannot play this file: {e}").into()),
@@ -333,8 +349,8 @@ pub fn open_player(app: &Rc<MainPresenter>, att: &AttachmentMetaDto) {
 
 fn player_frame(app: &MainPresenter, image: slint::Image) {
     let m = app.ui.global::<MediaState>();
+    m.set_player_has_frame(image.size().width > 0);
     m.set_player_frame(image);
-    m.set_player_has_frame(true);
 }
 
 fn player_status(app: &MainPresenter, s: &MediaPlayerStatus) {
@@ -386,10 +402,14 @@ fn join_party(app: &Rc<MainPresenter>) {
     app.model.st.borrow_mut().media.party_joining = true;
     let p = app.ui.global::<PartyState>();
     p.set_error(SharedString::new());
+    let target = crate::media_pump::target(
+        app.model.viewers.route(),
+        (p.get_video_width(), p.get_video_height()),
+    );
     let ctrl = app.ctrl();
     app.spawn(
         async move {
-            ctrl.join_watch_party(PLAYER_W, PLAYER_H, DecodedPixelFormat::Rgba)
+            ctrl.join_watch_party(target.max_width, target.max_height, target.format)
                 .await
         },
         |app, res| {
@@ -412,7 +432,7 @@ fn join_party(app: &Rc<MainPresenter>) {
                         }
                         old.stop();
                     }
-                    let pump = start_pump(app, info.player_id, party_frame, party_status);
+                    let pump = start_pump(app, info.player_id, true, party_frame, party_status);
                     app.model.st.borrow_mut().media.party = Some(pump);
                     p.set_joined(true);
                 }
@@ -442,8 +462,8 @@ fn leave_party(app: &Rc<MainPresenter>) {
 
 fn party_frame(app: &MainPresenter, image: slint::Image) {
     let p = app.ui.global::<PartyState>();
+    p.set_has_frame(image.size().width > 0);
     p.set_frame(image);
-    p.set_has_frame(true);
 }
 
 fn party_status(app: &MainPresenter, s: &MediaPlayerStatus) {

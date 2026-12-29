@@ -157,9 +157,15 @@ struct Live {
     importer: Option<Box<dyn Importer>>,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum FeedKey {
+    Share(u16),
+    Media(u32),
+}
+
 /// A viewer's picture changed in [`VideoGl::render`].
 pub struct Drawn {
-    pub id: u16,
+    pub id: FeedKey,
     pub shown: Shown,
     /// Set when the viewer has another texture than before.
     pub texture: Option<OutputTexture>,
@@ -170,7 +176,7 @@ pub struct Drawn {
 pub struct VideoGl {
     support: Arc<Support>,
     live: Option<Live>,
-    viewers: HashMap<u16, Viewer>,
+    viewers: HashMap<FeedKey, Viewer>,
     /// Viewers whose OpenGL objects are deleted at the next chance.
     removed: Vec<Viewer>,
 }
@@ -182,7 +188,7 @@ impl VideoGl {
     }
 
     /// Start to show `feed` as viewer `id`.
-    pub fn add(&mut self, id: u16, feed: Arc<Feed>) {
+    pub fn add(&mut self, id: FeedKey, feed: Arc<Feed>) {
         self.remove(id);
         self.viewers.insert(
             id,
@@ -194,7 +200,11 @@ impl VideoGl {
         );
     }
 
-    pub fn remove(&mut self, id: u16) {
+    pub fn texture(&self, id: FeedKey) -> Option<OutputTexture> {
+        self.viewers.get(&id)?.output
+    }
+
+    pub fn remove(&mut self, id: FeedKey) {
         if let Some(viewer) = self.viewers.remove(&id) {
             viewer.feed.close();
             self.removed.push(viewer);

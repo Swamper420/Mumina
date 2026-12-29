@@ -303,6 +303,8 @@ pub fn inspect_local_file(
         && let Ok(file) = std::fs::File::open(path)
     {
         let probe_cfg = MediaDecoderConfig {
+            prefer_hardware: false,
+            allow_gpu: false,
             max_width: 320,
             max_height: 180,
             format: DecodedPixelFormat::I420,
@@ -399,6 +401,8 @@ pub fn decode_local_video_preview_rgba(
 
 fn rgba_config(max_w: u16, max_h: u16) -> MediaDecoderConfig {
     MediaDecoderConfig {
+        prefer_hardware: false,
+        allow_gpu: false,
         max_width: max_w.max(16),
         max_height: max_h.max(16),
         format: DecodedPixelFormat::Rgba,
