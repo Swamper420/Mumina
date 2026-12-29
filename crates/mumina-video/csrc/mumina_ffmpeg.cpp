@@ -305,3 +305,69 @@ bool qsv_runtime_safe() {
     return vaapi_render_node() != nullptr && shared_libs_present(libs, 2);
 }
 #endif
+
+// ---------------------------------------------------------------------------------------
+// CPU scaling
+// ---------------------------------------------------------------------------------------
+
+static void borrowed_pixels(void *, uint8_t *) {}
+
+int wrap_pixels(AVFrame *f, const uint8_t *data, size_t size) {
+    f->buf[0] = p_av_buffer_create(const_cast<uint8_t *>(data), size, borrowed_pixels, nullptr, 0);
+    return f->buf[0] ? 0 : AVERROR(ENOMEM);
+}
+
+void scaler_free(MffScaler *s) {
+    if (s->sws) {
+        p_sws_freeContext(s->sws);
+        s->sws = nullptr;
+    }
+}
+
+static bool is_rgb(int format) {
+    return format == AV_PIX_FMT_RGB24 || format == AV_PIX_FMT_RGBA || format == AV_PIX_FMT_BGRA;
+}
+
+int scaler_run(MffScaler *s, AVFrame *dst, const AVFrame *src, char *err, int errlen) {
+    const int src_full = is_rgb(src->format) || src->color_range == AVCOL_RANGE_JPEG ||
+                         src->format == AV_PIX_FMT_YUVJ420P;
+    const int bt601 =
+        src->colorspace == AVCOL_SPC_BT470BG || src->colorspace == AVCOL_SPC_SMPTE170M;
+    const int key[8] = {src->width,  src->height, src->format, dst->width,
+                        dst->height, dst->format, src_full,    bt601};
+    if (!s->sws || std::memcmp(key, s->key, sizeof(key)) != 0) {
+        scaler_free(s);
+        s->sws = p_sws_alloc_context();
+        if (!s->sws) {
+            copy_err(err, errlen, "sws_alloc_context failed");
+            return AVERROR(ENOMEM);
+        }
+        const bool same = src->width == dst->width && src->height == dst->height;
+        s->sws->src_w = src->width;
+        s->sws->src_h = src->height;
+        s->sws->src_format = src->format;
+        s->sws->dst_w = dst->width;
+        s->sws->dst_h = dst->height;
+        s->sws->dst_format = dst->format;
+        s->sws->flags = same                 ? SWS_POINT
+                        : is_rgb(src->format) ? SWS_FAST_BILINEAR
+                                              : SWS_BILINEAR;
+        s->sws->threads = 4;
+        int ret = p_sws_init_context(s->sws, nullptr, nullptr);
+        if (ret < 0) {
+            av_err(err, errlen, "sws_init_context failed", ret);
+            scaler_free(s);
+            return ret;
+        }
+        const int *coeffs = p_sws_getCoefficients(bt601 ? SWS_CS_ITU601 : SWS_CS_ITU709);
+        p_sws_setColorspaceDetails(s->sws, coeffs, src_full, coeffs, is_rgb(dst->format), 0,
+                                   1 << 16, 1 << 16);
+        std::memcpy(s->key, key, sizeof(key));
+    }
+    int ret = p_sws_scale_frame(s->sws, dst, src);
+    if (ret < 0) {
+        av_err(err, errlen, "sws_scale_frame failed", ret);
+        return ret;
+    }
+    return 0;
+}
