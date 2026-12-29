@@ -8,6 +8,7 @@ use jni::objects::{JObject, JObjectArray, JString, JValue};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::{Env, JavaVM, NativeMethod, jni_sig, jni_str, native_method};
+use mumina_client_core::mediacodec;
 
 type JniResult<T> = jni::errors::Result<T>;
 
@@ -135,7 +136,7 @@ pub fn resources_dir() -> Option<PathBuf> {
 
 /// The natives `MuminaActivity` calls back into. The macro checks each signature against the
 /// function below that implements it, and logs an error or panic instead of passing it to Java.
-const NATIVES: [NativeMethod<'static>; 4] = [
+const NATIVES: [NativeMethod<'static>; 5] = [
     native_method! {
         fn native_files_picked(paths: JString[]),
         error_policy = LogErrorAndDefault,
@@ -152,13 +153,17 @@ const NATIVES: [NativeMethod<'static>; 4] = [
         fn native_focus_changed(focused: jboolean),
         error_policy = LogErrorAndDefault,
     },
+    native_method! {
+        fn native_visible(visible: jboolean),
+        error_policy = LogErrorAndDefault,
+    },
 ];
 
 /// Register [`NATIVES`] with the activity's class.
 pub fn register_natives() -> JniResult<()> {
     with_activity(|env, activity| {
         let class = env.get_object_class(activity)?;
-        // SAFETY: `native_method!` type-checked the function pointers, and all four are
+        // SAFETY: `native_method!` type-checked the function pointers, and all five are
         // instance methods in `MuminaActivity.java`, matching their `JObject` receiver.
         #[allow(unsafe_code)]
         unsafe {
@@ -196,6 +201,17 @@ fn native_focus_changed<'local>(
     focused: bool,
 ) -> JniResult<()> {
     let _ = slint::invoke_from_event_loop(move || super::on_focus_changed(focused));
+    Ok(())
+}
+
+/// `MuminaActivity.nativeVisible(boolean)` (Java main thread): the app came to the front or left.
+/// Decoders are a shared resource, so they are given back while nobody can see the picture.
+fn native_visible<'local>(
+    _env: &mut Env<'local>,
+    _this: JObject<'local>,
+    visible: bool,
+) -> JniResult<()> {
+    mediacodec::set_suspended(!visible);
     Ok(())
 }
 

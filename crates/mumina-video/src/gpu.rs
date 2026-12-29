@@ -5,8 +5,11 @@
 
 #[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::sync::Arc;
+
+#[cfg(target_os = "android")]
+pub use crate::hw::mediacodec::HardwareFrame;
 
 /// A picture in GPU memory. Cheap to clone.
 #[derive(Debug, Clone)]
@@ -14,6 +17,8 @@ use std::sync::Arc;
 pub enum GpuSurface {
     #[cfg(target_os = "linux")]
     DmaBuf(Arc<DmaBuf>),
+    #[cfg(target_os = "android")]
+    HardwareBuffer(Arc<HardwareFrame>),
 }
 
 /// One plane of a [`DmaBuf`].

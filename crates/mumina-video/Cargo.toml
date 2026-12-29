@@ -20,6 +20,12 @@ dbus = "0.9"
 libc = "0.2"
 x11-dl = "2.21"
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+# The versions Slint's Android backend brings in anyway.
+ndk = { version = "0.9", default-features = false, features = ["api-level-26", "media", "nativewindow"] }
+ndk-sys = { version = "0.6", features = ["media", "nativewindow"] }
+
 [build-dependencies]
 cc = "1"
 pkg-config = "0.3"

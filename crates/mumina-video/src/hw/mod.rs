@@ -9,17 +9,27 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+// Android encodes with MediaCodec. The FFmpeg in the APK only decodes.
 #[cfg(mumina_ffmpeg)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod ffmpeg;
 #[cfg(mumina_ffmpeg)]
 use ffmpeg as imp;
 
 #[cfg(not(mumina_ffmpeg))]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod stub;
 #[cfg(not(mumina_ffmpeg))]
 use stub as imp;
 
+/// Android's own codecs. The parts that don't call Android are tested everywhere.
+#[cfg(any(test, target_os = "android"))]
+pub mod mediacodec;
+
+#[cfg(not(target_os = "android"))]
 pub use imp::{H264Decoder, H264Encoder};
+#[cfg(target_os = "android")]
+pub use mediacodec::{H264Decoder, H264Encoder};
 
 use crate::VideoError;
 
@@ -67,6 +77,15 @@ pub struct CodecRuntimeStatus {
 
 #[must_use]
 pub fn codec_runtime_status() -> CodecRuntimeStatus {
+    // Codecs come with the system there, FFmpeg or not.
+    #[cfg(target_os = "android")]
+    return CodecRuntimeStatus {
+        compiled: true,
+        loaded: true,
+        ffmpeg_version: ensure_loaded().ok().map(str::to_string),
+        error: None,
+    };
+    #[cfg(not(target_os = "android"))]
     match ensure_loaded() {
         Ok(version) => CodecRuntimeStatus {
             compiled: true,
@@ -96,14 +115,18 @@ pub enum EncoderPreference {
     SoftwareOnly,
 }
 
-/// FFmpeg encoder names in priority order for this platform.
+/// Encoder names in priority order for this platform: FFmpeg's, or MediaCodec's on Android.
 #[must_use]
 pub fn hardware_encoder_candidates() -> &'static [&'static str] {
     #[cfg(target_os = "windows")]
     {
         &["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf:hw"]
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        mediacodec::encoder_names(true)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         &["h264_nvenc", "h264_vaapi", "h264_qsv"]
     }
@@ -115,7 +138,11 @@ pub fn software_encoder_candidates() -> &'static [&'static str] {
     {
         &["libx264", "libopenh264", "h264_mf:sw"]
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        mediacodec::encoder_names(false)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         &["libx264", "libopenh264"]
     }
@@ -231,6 +258,7 @@ pub fn open_best_encoder(
     cfg: &H264EncoderConfig,
 ) -> Result<(H264Encoder, SkippedEncoders), (VideoError, SkippedEncoders)> {
     let mut skipped = Vec::new();
+    #[cfg(not(target_os = "android"))]
     if let Err(err) = ensure_loaded() {
         return Err((err, skipped));
     }
