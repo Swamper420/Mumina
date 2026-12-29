@@ -17,6 +17,10 @@ pub enum Sampled {
         texture_size: (u32, u32),
     },
     /// A `TEXTURE_2D` that already holds RGB. Its alpha is ignored.
+    #[cfg_attr(
+        not(any(target_os = "linux", windows)),
+        allow(dead_code) // Used by Linux DMA-BUF and Windows D3D11 importers.
+    )]
     Rgb {
         texture: glow::Texture,
         /// The picture, in the first rows and columns of the texture.
@@ -137,6 +141,10 @@ impl Draw {
     }
 
     /// Whether [`Sampled::External`] can be drawn.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code) // Checked by the Linux DMA-BUF importer before falling back to external.
+    )]
     #[must_use]
     pub fn has_external(&self) -> bool {
         self.external.is_some()

@@ -67,9 +67,16 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
 fi
 export ANDROID_NDK_HOME ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
 BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-PLATFORM="$ANDROID_HOME/platforms/android-35"
-ANDROID_JAR="$PLATFORM/android.jar"
-[ -f "$ANDROID_JAR" ] || { echo "missing $ANDROID_JAR (sdkmanager 'platforms;android-35')" >&2; exit 1; }
+if [ -f "$ANDROID_HOME/platforms/android-35/android.jar" ]; then
+    PLATFORM="$ANDROID_HOME/platforms/android-35"
+else
+    PLATFORM="$(ls -d "$ANDROID_HOME"/platforms/android-* 2>/dev/null | sort -V | tail -1 || true)"
+fi
+ANDROID_JAR="${PLATFORM:+$PLATFORM/android.jar}"
+if [ "$CLIPPY" != 1 ]; then
+    [ -n "$ANDROID_JAR" ] && [ -f "$ANDROID_JAR" ] \
+        || { echo "missing android.jar under $ANDROID_HOME/platforms (sdkmanager 'platforms;android-35')" >&2; exit 1; }
+fi
 TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 MIN_API=26
 
