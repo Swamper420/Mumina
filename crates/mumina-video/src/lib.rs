@@ -5,6 +5,7 @@
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;
+pub mod encode_trial;
 pub mod gpu;
 pub mod h264;
 pub mod hw;
@@ -14,6 +15,7 @@ pub mod media;
 pub mod phone_camera;
 mod scale;
 pub mod screen_encoder;
+pub mod sps;
 
 use std::time::Instant;
 
@@ -23,10 +25,12 @@ use thiserror::Error;
 pub use capture::{
     ScreenCapturer, SyntheticScreenCapturer, list_screen_sources, open_screen_capturer,
 };
+pub use encode_trial::{EncodeTrial, encode_trial};
 pub use gpu::GpuSurface;
 pub use hw::{
     CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderPreference,
-    H264Decoder, H264Encoder, H264EncoderConfig, codec_runtime_status, set_ffmpeg_search_dirs,
+    H264Decoder, H264Encoder, H264EncoderConfig, LiveBitrate, codec_runtime_status,
+    set_ffmpeg_search_dirs,
 };
 pub use jpeg::JpegEncoder;
 pub use media::{MediaDecoder, MediaDecoderConfig, MediaInfo, MediaItem, media_playback_status};

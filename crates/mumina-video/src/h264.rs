@@ -10,6 +10,7 @@ pub const NAL_SEI: u8 = 6;
 pub const NAL_SPS: u8 = 7;
 pub const NAL_PPS: u8 = 8;
 pub const NAL_AUD: u8 = 9;
+pub const NAL_FILLER: u8 = 12;
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
@@ -81,15 +82,10 @@ impl ParameterSetCache {
         Self::default()
     }
 
-    /// Prime the cache from out-of-band extradata (e.g. global headers).
-    pub fn observe(&mut self, au: &[u8]) {
-        for unit in split_nal_units(au) {
-            match nal_type(unit) {
-                NAL_SPS => self.sps = Some(unit.to_vec()),
-                NAL_PPS => self.pps = Some(unit.to_vec()),
-                _ => {}
-            }
-        }
+    /// What the current SPS says.
+    #[must_use]
+    pub fn sps_info(&self) -> Option<crate::sps::SpsInfo> {
+        crate::sps::SpsInfo::parse(self.sps.as_ref()?)
     }
 
     #[must_use]
@@ -98,8 +94,9 @@ impl ParameterSetCache {
     }
 
     /// Normalise an encoder output access unit:
-    /// - drops access-unit delimiters (pure overhead on our framed transport),
-    /// - records SPS/PPS,
+    /// - drops access-unit delimiters (pure overhead on our framed transport) and filler, with
+    ///   which constant-rate encoders pad a still picture up to the full rate,
+    /// - records SPS/PPS, completing the SPS (see [`crate::sps::complete`]),
     /// - prepends cached SPS/PPS to IDR access units that lack them.
     ///
     /// Returns `(normalised_au, is_idr)`.
@@ -113,7 +110,7 @@ impl ParameterSetCache {
             match nal_type(unit) {
                 NAL_SPS => {
                     has_sps = true;
-                    self.sps = Some(unit.to_vec());
+                    self.sps = Some(crate::sps::complete(unit).unwrap_or_else(|| unit.to_vec()));
                 }
                 NAL_PPS => {
                     has_pps = true;
@@ -136,9 +133,11 @@ impl ParameterSetCache {
             }
         }
         for unit in units {
-            if nal_type(unit) == NAL_AUD {
-                continue;
-            }
+            let unit = match nal_type(unit) {
+                NAL_AUD | NAL_FILLER => continue,
+                NAL_SPS => self.sps.as_deref().unwrap_or(unit),
+                _ => unit,
+            };
             out.extend_from_slice(&START_CODE);
             out.extend_from_slice(unit);
         }
@@ -192,7 +191,8 @@ mod tests {
         assert!(idr1);
         assert_eq!(split_nal_units(&first), vec![SPS, PPS, IDR]);
 
-        let (delta, idr2) = cache.normalise_access_unit(&annexb(&[AUD, SLICE]));
+        let filler: &[u8] = &[0x0C, 0xFF, 0xFF, 0x80];
+        let (delta, idr2) = cache.normalise_access_unit(&annexb(&[AUD, filler, SLICE]));
         assert!(!idr2);
         assert_eq!(split_nal_units(&delta), vec![SLICE]);
 

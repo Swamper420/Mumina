@@ -21,6 +21,15 @@ pub enum GpuSurface {
     HardwareBuffer(Arc<HardwareFrame>),
 }
 
+impl GpuSurface {
+    /// Copy the picture to CPU memory as tightly packed BGRA, for encoders that can't take it.
+    pub fn read_bgra(&self, _out: &mut Vec<u8>) -> Result<(), crate::VideoError> {
+        Err(crate::VideoError::CaptureFailed(
+            "this picture can't be copied out of the GPU".into(),
+        ))
+    }
+}
+
 /// One plane of a [`DmaBuf`].
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
