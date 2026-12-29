@@ -74,7 +74,7 @@ pub use mumina_protocol::{
     SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
 #[cfg(target_os = "android")]
-pub use mumina_video::phone_camera;
+pub use mumina_video::{hw::mediacodec, phone_camera};
 pub use mumina_video::{
     CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderInfo,
     EncoderPreference, GpuSurface, ScreenCapturer, ScreenSource, ScreenSourceKind,

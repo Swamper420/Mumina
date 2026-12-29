@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;
@@ -13,6 +13,9 @@ use std::sync::Mutex;
 use crate::VideoError;
 #[cfg(target_os = "linux")]
 use crate::capture::cursor::CursorImage;
+
+#[cfg(target_os = "android")]
+pub use crate::hw::mediacodec::HardwareFrame;
 
 /// A picture in GPU memory. Cheap to clone.
 #[derive(Debug, Clone)]
@@ -23,6 +26,8 @@ pub enum GpuSurface {
     /// A BGRA texture. Captured pictures and decoded ones look the same.
     #[cfg(target_os = "windows")]
     D3d11(Arc<crate::d3d11::D3d11Texture>),
+    #[cfg(target_os = "android")]
+    HardwareBuffer(Arc<HardwareFrame>),
 }
 
 impl GpuSurface {

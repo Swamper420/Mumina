@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use mumina_client_core::GpuSurface;
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(any(windows, test))]
 mod compare;
 mod context;
@@ -32,6 +34,8 @@ mod feed;
 mod output;
 mod upload;
 
+#[cfg(all(test, target_os = "android"))]
+mod android_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod offscreen;
 #[cfg(all(test, target_os = "linux"))]
@@ -79,7 +83,12 @@ fn importer(_gl: &Gl, load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String>
     d3d11::D3d11Importer::new(load).map(|i| Box::new(i) as Box<dyn Importer>)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "android")]
+fn importer(gl: &Gl, _load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String> {
+    android::HardwareBufferImporter::new(gl).map(|i| Box::new(i) as Box<dyn Importer>)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 fn importer(_gl: &Gl, _load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String> {
     Err("this platform has no importer".into())
 }

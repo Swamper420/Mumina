@@ -7,6 +7,7 @@
 //! natives registered in [`init`].
 
 mod camera;
+mod codecs;
 mod jvm;
 mod motion;
 
@@ -63,6 +64,7 @@ pub fn init(app: &AndroidApp) {
 
     jvm::set_activity(app.vm_as_ptr(), app.activity_as_ptr());
     mumina_client_core::phone_camera::install(&camera::Bridge);
+    mumina_client_core::mediacodec::install(&codecs::Bridge);
     if let Err(e) = jvm::register_natives() {
         eprintln!("mumina: cannot register the activity callbacks: {e}");
     }

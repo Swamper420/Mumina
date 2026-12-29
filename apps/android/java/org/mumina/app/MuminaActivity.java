@@ -46,6 +46,25 @@ public class MuminaActivity extends NativeActivity {
         preview.foreground(true);
     }
 
+    // Visible or not decides about decoding, not focus: dialogs and split screen only pause.
+    @Override protected void onStart() {
+        super.onStart();
+        reportVisible(true);
+    }
+
+    @Override protected void onStop() {
+        reportVisible(false);
+        super.onStop();
+    }
+
+    private void reportVisible(boolean visible) {
+        try {
+            nativeVisible(visible);
+        } catch (UnsatisfiedLinkError ignored) {
+            // Natives not registered yet: the app starts visible.
+        }
+    }
+
     @Override protected void onPause() {
         preview.foreground(false);
         super.onPause();
@@ -68,6 +87,11 @@ public class MuminaActivity extends NativeActivity {
     }
     public void stopCamera() { preview.stop(); }
 
+    /** The phone's H.264 codecs with their limits for one size, see {@link AvcCodecs}. */
+    public String avcCodecs(boolean encoders, int width, int height) {
+        return AvcCodecs.list(encoders, width, height);
+    }
+
     private static final int REQUEST_PICK = 4101;
     private static final int REQUEST_PERMISSIONS = 4102;
     private static final String MESSAGES_CHANNEL = "messages";
@@ -83,6 +107,8 @@ public class MuminaActivity extends NativeActivity {
     native void nativeIntent(String kind, String value);
 
     native void nativeBack();
+
+    native void nativeVisible(boolean visible);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
