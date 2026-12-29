@@ -7,7 +7,10 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
-use mumina_net::{quinn, read_cbor_frame, read_stream_kind, write_cbor_frame, write_stream_kind};
+use mumina_net::{
+    STREAM_PRIORITY_SHARE_AUDIO, STREAM_PRIORITY_VIDEO, quinn, read_cbor_frame, read_stream_kind,
+    write_cbor_frame, write_stream_kind,
+};
 #[cfg(feature = "web")]
 use mumina_protocol::{MAX_FRAME_BYTES, decode_cbor_payload};
 use mumina_protocol::{ProtocolError, StreamKind, UPLOAD_CANCELLED, encode_cbor_frame};
@@ -42,6 +45,14 @@ async fn write_paced<W: AsyncWrite + Unpin>(
     tokio::time::timeout(total, write).await?
 }
 
+/// Whole frames of a `VideoTrack` or `ShareAudio` stream for a web client. The channel is short, so
+/// that a slow client backs up into the queues of the relay, where stale frames are dropped.
+#[cfg(feature = "web")]
+pub struct WebMedia {
+    pub kind: StreamKind,
+    pub frames: mpsc::Receiver<Bytes>,
+}
+
 /// Handle for a web-gateway peer (WebSocket or WebTransport).
 #[cfg(feature = "web")]
 #[derive(Clone)]
@@ -50,8 +61,8 @@ pub struct WebPeerConn {
     remote_display: String,
     /// Outbound voice datagram queue (bounded to ~80 ms; drops stale frames on backpressure).
     voice_tx: mpsc::Sender<Bytes>,
-    /// Requests a new server->watcher video frame channel on the web connection.
-    video_open_tx: mpsc::Sender<mpsc::Receiver<Bytes>>,
+    /// Hands the gateway a new server->watcher stream of screen-share frames.
+    media_open_tx: mpsc::Sender<WebMedia>,
     /// Signals connection close with a human-readable reason.
     close_tx: mpsc::Sender<String>,
 }
@@ -63,14 +74,14 @@ impl WebPeerConn {
         remote_ip: IpAddr,
         remote_display: String,
         voice_tx: mpsc::Sender<Bytes>,
-        video_open_tx: mpsc::Sender<mpsc::Receiver<Bytes>>,
+        media_open_tx: mpsc::Sender<WebMedia>,
         close_tx: mpsc::Sender<String>,
     ) -> Self {
         Self {
             remote_ip,
             remote_display,
             voice_tx,
-            video_open_tx,
+            media_open_tx,
             close_tx,
         }
     }
@@ -138,35 +149,42 @@ impl PeerConn {
         }
     }
 
-    /// Open a server->watcher video frame sink for a screen-share subscription.
-    pub async fn open_video_sink(&self) -> Option<VideoSink> {
+    /// Open a server->watcher stream for the pictures or the sound of a screen share.
+    pub async fn open_media_sink(&self, kind: StreamKind) -> Option<MediaSink> {
         match self {
             Self::Quic(conn) => {
                 let mut send = conn.open_uni().await.ok()?;
-                let _ = send.set_priority(-1);
-                write_stream_kind(&mut send, StreamKind::VideoTrack)
-                    .await
-                    .ok()?;
-                Some(VideoSink::Quic(send))
+                let _ = send.set_priority(media_priority(kind));
+                write_stream_kind(&mut send, kind).await.ok()?;
+                Some(MediaSink::Quic(send))
             }
             #[cfg(feature = "web")]
             Self::Web(web) => {
-                let (tx, rx) = mpsc::channel(4);
-                web.video_open_tx.send(rx).await.ok()?;
-                Some(VideoSink::Web(tx))
+                let (tx, frames) = mpsc::channel(1);
+                let media = WebMedia { kind, frames };
+                web.media_open_tx.send(media).await.ok()?;
+                Some(MediaSink::Web(tx))
             }
         }
     }
 }
 
-/// Server -> watcher video frame writer.
-pub enum VideoSink {
+/// Sound goes ahead of pictures.
+pub(crate) const fn media_priority(kind: StreamKind) -> i32 {
+    match kind {
+        StreamKind::ShareAudio => STREAM_PRIORITY_SHARE_AUDIO,
+        _ => STREAM_PRIORITY_VIDEO,
+    }
+}
+
+/// Server -> watcher writer of screen-share frames.
+pub enum MediaSink {
     Quic(quinn::SendStream),
     #[cfg(feature = "web")]
     Web(mpsc::Sender<Bytes>),
 }
 
-impl VideoSink {
+impl MediaSink {
     pub async fn send_frame(&mut self, encoded: Bytes) -> bool {
         match self {
             Self::Quic(send) => send.write_all(&encoded).await.is_ok(),
@@ -175,11 +193,13 @@ impl VideoSink {
         }
     }
 
-    pub fn finish_reset(&mut self) {
+    /// End the stream and throw away what has not arrived yet.
+    pub fn abandon(self) {
         match self {
-            Self::Quic(send) => {
+            Self::Quic(mut send) => {
                 let _ = send.reset(quinn::VarInt::from_u32(VIDEO_STREAM_RESTART_CODE));
             }
+            // The gateway sees the end of the channel.
             #[cfg(feature = "web")]
             Self::Web(_) => {}
         }

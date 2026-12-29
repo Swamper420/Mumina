@@ -1,14 +1,16 @@
 //! Per-session `ControlMessage` dispatch.
 
+use std::sync::Arc;
+
 use mumina_protocol::{ControlMessage, SessionId};
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
 use tracing::{debug, warn};
 
 use crate::games::Games;
-use crate::state::{JoinChannelUpdate, ScreenShareRequest};
+use crate::state::{JoinChannelUpdate, ScreenShareRequest, ServerState, ShareStart};
 
 use super::broadcast_control;
-use super::video::spawn_watcher_stream;
+use super::video::{announce_stop, spawn_watcher_streams, supervise};
 
 /// Tell everyone that a peer changed channels.
 pub(super) async fn announce_move(update: JoinChannelUpdate, games: &Games) {
@@ -25,20 +27,31 @@ pub(super) async fn announce_move(update: JoinChannelUpdate, games: &Games) {
     games.moved(session_id, channel_id).await;
 }
 
+/// Tell everyone about a share that began or changed. Changes are announced as a start too: the
+/// presenter counts the answers.
+async fn announce_share(start: ShareStart, state: &Arc<RwLock<ServerState>>) {
+    let ShareStart {
+        info,
+        begun,
+        targets,
+    } = start;
+    if let Some(begun) = begun {
+        if let Some(channel_id) = begun.replaced {
+            announce_stop(info.session_id, channel_id, None, &targets).await;
+        }
+        broadcast_control(&targets, ControlMessage::PeerUpdated(begun.peer)).await;
+        tokio::spawn(supervise(begun.relay, Arc::clone(state)));
+    }
+    broadcast_control(&targets, ControlMessage::ScreenShareStarted(info)).await;
+}
+
 /// End the screen share of `session_id` and tell everyone. `false` when there is none.
 pub(super) async fn stop_screen_share(session_id: SessionId, shared: &super::Shared) -> bool {
     let stopped = shared.state.write().await.stop_screen_share(session_id);
     let Some((channel_id, peer, targets)) = stopped else {
         return false;
     };
-    if let Some(peer) = peer {
-        broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
-    }
-    let stopped = ControlMessage::ScreenShareStopped {
-        session_id,
-        channel_id,
-    };
-    broadcast_control(&targets, stopped).await;
+    announce_stop(session_id, channel_id, peer, &targets).await;
     true
 }
 
@@ -249,10 +262,7 @@ pub(super) async fn handle_control_message(
                 )
             };
             match res {
-                Ok((info, updated_peer, targets)) => {
-                    broadcast_control(&targets, ControlMessage::PeerUpdated(updated_peer)).await;
-                    broadcast_control(&targets, ControlMessage::ScreenShareStarted(info)).await;
-                }
+                Ok(start) => announce_share(start, state).await,
                 Err(message) => {
                     let _ = control_tx
                         .send(ControlMessage::ControlError { message })
@@ -274,7 +284,7 @@ pub(super) async fn handle_control_message(
             match res {
                 Ok(change) => {
                     if let Some(sub) = change.subscription {
-                        spawn_watcher_stream(sub);
+                        spawn_watcher_streams(sub);
                     }
                     for info in change.updated_shares {
                         broadcast_control(
@@ -294,19 +304,16 @@ pub(super) async fn handle_control_message(
         ControlMessage::RequestScreenShareKeyframe {
             presenter_session_id,
         } => {
-            let gate = state
-                .read()
-                .await
-                .keyframe_gate_for_watcher(session_id, presenter_session_id);
-            if let Some(gate) = gate {
-                gate.request();
+            let relay = state.read().await.share_relay(presenter_session_id);
+            if let Some(relay) = relay {
+                relay.keyframe_wanted_by(session_id);
             }
         }
         ControlMessage::ResyncScreenShare {
             presenter_session_id,
         } => {
             let sub = state
-                .write()
+                .read()
                 .await
                 .resync_watcher(session_id, presenter_session_id);
             if let Some(sub) = sub {
@@ -314,7 +321,7 @@ pub(super) async fn handle_control_message(
                     session_id,
                     presenter_session_id, "watcher video stream resynced"
                 );
-                spawn_watcher_stream(sub);
+                spawn_watcher_streams(sub);
             }
         }
         ControlMessage::StartWatchParty { .. }

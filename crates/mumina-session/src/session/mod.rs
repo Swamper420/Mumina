@@ -24,6 +24,7 @@ use crate::watch_party::{LiveWatchParty, WatchPartyRegistry, WatchPartyView};
 mod chat;
 mod connect;
 mod media;
+mod probe;
 mod types;
 
 pub use types::{
@@ -114,6 +115,17 @@ impl ClientSession {
     #[must_use]
     pub fn server_name(&self) -> &str {
         &self.server_name
+    }
+
+    #[must_use]
+    pub fn remote_address(&self) -> std::net::SocketAddr {
+        self.conn.remote_address()
+    }
+
+    /// The connection ended, for whatever reason.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.conn.close_reason().is_some()
     }
 
     #[must_use]

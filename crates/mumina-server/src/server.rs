@@ -58,6 +58,7 @@ pub(crate) struct Shared {
     pub(crate) panels: BotPanelHub,
     pub(crate) games: Arc<Games>,
     pub(crate) accounts: Arc<Accounts>,
+    pub(crate) probes: Arc<ProbeSlots>,
 }
 
 impl MuminaServer {
@@ -67,6 +68,7 @@ impl MuminaServer {
         cert_der: Vec<u8>,
         key_pkcs8_der: Vec<u8>,
     ) -> Result<Self, ServerError> {
+        config.validate()?;
         let cert_fingerprint_sha256 = cert_fingerprint_sha256(&cert_der);
         let cert_fingerprint_display = format_cert_fingerprint(&cert_fingerprint_sha256);
         let quic_server_cfg = build_server_config(cert_der, key_pkcs8_der)?;
@@ -91,11 +93,9 @@ impl MuminaServer {
                  `mumina-server account set-role <username> admin`"
             );
         }
-        let state = Arc::new(RwLock::new(ServerState::new(
-            config.max_users,
-            has_admin,
-            initial_channels,
-        )));
+        let mut state = ServerState::new(config.max_users, has_admin, initial_channels);
+        state.max_share_kbps = config.max_screen_share_bitrate_kbps;
+        let state = Arc::new(RwLock::new(state));
         let (parties, party_changes) = WatchPartyHub::new();
         let accounts = Arc::new(Accounts::new(
             &config,
@@ -155,6 +155,7 @@ impl MuminaServer {
             panels: self.panels,
             games: Arc::clone(&self.games),
             accounts: Arc::clone(&self.accounts),
+            probes: Arc::default(),
         };
         let party_delivery = tokio::spawn(crate::watch_party::deliver(self.party_changes));
         let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
@@ -540,6 +541,7 @@ pub(crate) async fn serve_stream(
         store,
         panels,
         games,
+        probes,
         ..
     } = shared;
     // As it is now: the name and role may have changed since the session began.
@@ -590,6 +592,12 @@ pub(crate) async fn serve_stream(
             };
             serve_game_stream(&games, kind, send, recv, peer).await;
         }
+        StreamKind::VideoProbe => {
+            // Only native clients present, so only they test their upload.
+            if let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) {
+                probe::handle_probe_stream(send, recv, account_id, probes).await;
+            }
+        }
         StreamKind::BotPanel => {
             let peer = PanelPeer {
                 session_id,
@@ -619,14 +627,18 @@ async fn accept_uni_streams(
             let Ok(kind) = read_stream_kind(&mut recv).await else {
                 return;
             };
-            if kind == StreamKind::VideoTrack {
-                handle_video_track_stream(recv, session_id, state).await;
-            } else {
-                debug!(
+            match kind {
+                StreamKind::VideoTrack => {
+                    handle_share_stream(recv, false, session_id, state).await;
+                }
+                StreamKind::ShareAudio => {
+                    handle_share_stream(recv, true, session_id, state).await;
+                }
+                _ => debug!(
                     session_id,
                     ?kind,
                     "ignoring unsupported client unidirectional stream kind"
-                );
+                ),
             }
         });
     }
@@ -728,7 +740,9 @@ use chat::handle_chat_stream;
 mod control;
 mod media_streams;
 mod moderation;
+mod probe;
 mod search;
 mod video;
 use media_streams::{handle_media_download_chunked_stream, handle_media_upload_chunked_stream};
-use video::handle_video_track_stream;
+use probe::ProbeSlots;
+use video::handle_share_stream;

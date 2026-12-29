@@ -171,15 +171,21 @@ pub enum ControlMessage {
     ResyncScreenShare {
         presenter_session_id: SessionId,
     },
-    /// Server -> presenter: how the uplink of share `generation` did over the last `sample_ms`.
-    /// `queue_delay_ms` is the server-observed one-way delay growth of the VideoTrack stream
-    /// relative to its best recent delay (no clock sync required). Trouble of a single watcher
-    /// is never part of this.
+    /// Server -> presenter, every 250 ms in which anything of share `generation` arrived. So
+    /// whatever is sent is covered by a report within 250 ms of its arrival, also the last frame
+    /// before a still picture. Without new data there are no reports.
+    /// Trouble of a watcher is never part of this.
     VideoUplinkReport {
         generation: u32,
+        /// How much later than at best pictures arrive now, as the median of the sample but of no
+        /// fewer than the last three. The best is the smallest delay of the last 15 to 30 seconds,
+        /// so no common clock is needed. Sound stands in while no picture is sent.
         queue_delay_ms: u32,
-        /// Share bytes (pictures and sound, headers included) that arrived in the sample.
+        /// All bytes of this share that arrived since it began: pictures and sound with their
+        /// frame headers, over all streams, counted as they come in and not once a frame is
+        /// complete. The gain over the report before arrived in this sample.
         delivered_bytes: u64,
+        /// Length of the sample by the server's clock. Idle time has no reports and is in none.
         sample_ms: u32,
     },
     ScreenShareStarted(ScreenShareInfo),

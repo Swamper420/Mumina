@@ -25,6 +25,12 @@ max_upload_bytes = 5368709120
 # Total deduplicated encrypted media quota on disk (100 GiB default)
 max_media_storage_bytes = 107374182400
 
+# The most one screen share may send, in kbit/s (633 to 1000000), sound included. Clients then offer
+# only the picture sizes and frame rates that fit, and a share that keeps sending far more is
+# stopped. Every viewer costs the server's connection as much again: 5 viewers of a 20000 kbit/s
+# share need 100 Mbit/s upload. Leave it out for no limit.
+# max_screen_share_bitrate_kbps = 20000
+
 # Let members, not only admins, invite new members
 allow_member_invites = false
 

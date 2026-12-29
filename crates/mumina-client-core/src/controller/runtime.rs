@@ -263,10 +263,15 @@ impl ClientController {
                             local.request_keyframe();
                         }
                     }
-                    SessionEvent::VideoUplinkReport { queue_delay_ms, .. } => {
+                    SessionEvent::VideoUplinkReport {
+                        generation,
+                        queue_delay_ms,
+                        delivered_bytes,
+                        ..
+                    } => {
                         let guard = state_ctrl.read().await;
                         if let Some(local) = &guard.screen.local_share {
-                            local.on_uplink_report(queue_delay_ms);
+                            local.on_uplink_report(generation, queue_delay_ms, delivered_bytes);
                         }
                     }
                     SessionEvent::ChannelCreated(_)
