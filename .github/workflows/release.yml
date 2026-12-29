@@ -59,7 +59,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libopus-dev cmake pkg-config clang mold
+            libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config clang mold
+          echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -90,6 +91,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo clippy -p mumina-server --features web --all-targets -- -D warnings
+          cargo check-core
 
   verify-tests:
     name: Workspace Tests
@@ -102,7 +104,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libopus-dev cmake pkg-config ffmpeg clang mold
+            libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config ffmpeg clang mold
+          echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -124,6 +127,18 @@ jobs:
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
           echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
           echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
+      - name: Verify bundled Linux FFmpeg H.264 encode and decode support
+        run: |
+          ENC=$(LD_LIBRARY_PATH="$RUNNER_TEMP/ffmpeg/lib" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" -hide_banner -encoders)
+          DEC=$(LD_LIBRARY_PATH="$RUNNER_TEMP/ffmpeg/lib" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" -hide_banner -decoders)
+          for codec in libopenh264 h264_vaapi h264_nvenc h264_qsv; do
+            echo "$ENC" | grep -Eq "[[:space:]]${codec}[[:space:]]" || { echo "missing H.264 encoder: $codec" >&2; exit 1; }
+          done
+          echo "$DEC" | grep -Eq "[[:space:]]h264[[:space:]]" || { echo "missing H.264 decoder" >&2; exit 1; }
+
+      - name: Run web client JS tests
+        run: node --test apps/web/tests/*.mjs
 
       - name: Run Rust workspace tests
         env:
@@ -158,6 +173,15 @@ jobs:
           echo "MUMINA_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
           echo "MUMINA_FFMPEG_LIB_DIR=$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_ENV"
           echo "MUMINA_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
+      - name: Verify bundled Windows FFmpeg H.264 encode and decode support
+        run: |
+          ENC=$("$RUNNER_TEMP/ffmpeg/bin/ffmpeg.exe" -hide_banner -encoders)
+          DEC=$("$RUNNER_TEMP/ffmpeg/bin/ffmpeg.exe" -hide_banner -decoders)
+          for codec in libopenh264 h264_nvenc h264_amf h264_qsv h264_mf; do
+            echo "$ENC" | grep -Eq "[[:space:]]${codec}[[:space:]]" || { echo "missing H.264 encoder: $codec" >&2; exit 1; }
+          done
+          echo "$DEC" | grep -Eq "[[:space:]]h264[[:space:]]" || { echo "missing H.264 decoder" >&2; exit 1; }
 
       - name: Clippy (Windows client crates)
         run: cargo clippy -p mumina-video -p mumina-audio -p mumina-client-core -p mumina-desktop --all-targets -- -D warnings
@@ -336,7 +360,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libopus-dev cmake pkg-config patchelf clang mold
+            libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config patchelf clang mold
+          echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -384,6 +409,12 @@ jobs:
             for b in avcodec avutil swscale swresample avformat; do
               cp "$RUNNER_TEMP"/ffmpeg/bin/$b-*.dll "$STAGE/ffmpeg/"
             done
+            ENC=$("$RUNNER_TEMP/ffmpeg/bin/ffmpeg.exe" -hide_banner -encoders)
+            DEC=$("$RUNNER_TEMP/ffmpeg/bin/ffmpeg.exe" -hide_banner -decoders)
+            for codec in libopenh264 h264_nvenc h264_amf h264_qsv h264_mf; do
+              echo "$ENC" | grep -Eq "[[:space:]]${codec}[[:space:]]" || { echo "missing H.264 encoder: $codec" >&2; exit 1; }
+            done
+            echo "$DEC" | grep -Eq "[[:space:]]h264[[:space:]]" || { echo "missing H.264 decoder" >&2; exit 1; }
           else
             curl -sSfL -o ffmpeg.tar.xz \
               "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_LINUX_ASSET}"
@@ -397,6 +428,12 @@ jobs:
             for f in "$STAGE"/ffmpeg/lib*.so.*; do
               patchelf --set-rpath '$ORIGIN' "$f"
             done
+            ENC=$(LD_LIBRARY_PATH="$RUNNER_TEMP/ffmpeg/lib" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" -hide_banner -encoders)
+            DEC=$(LD_LIBRARY_PATH="$RUNNER_TEMP/ffmpeg/lib" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" -hide_banner -decoders)
+            for codec in libopenh264 h264_vaapi h264_nvenc h264_qsv; do
+              echo "$ENC" | grep -Eq "[[:space:]]${codec}[[:space:]]" || { echo "missing H.264 encoder: $codec" >&2; exit 1; }
+            done
+            echo "$DEC" | grep -Eq "[[:space:]]h264[[:space:]]" || { echo "missing H.264 decoder" >&2; exit 1; }
           fi
           cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" "$STAGE/ffmpeg/FFMPEG-LICENSE.txt"
           ls -la "$STAGE/ffmpeg"
