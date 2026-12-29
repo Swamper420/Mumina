@@ -58,6 +58,7 @@ pub(crate) struct Shared {
     pub(crate) panels: BotPanelHub,
     pub(crate) games: Arc<Games>,
     pub(crate) accounts: Arc<Accounts>,
+    pub(crate) probes: Arc<ProbeSlots>,
 }
 
 impl MuminaServer {
@@ -155,6 +156,7 @@ impl MuminaServer {
             panels: self.panels,
             games: Arc::clone(&self.games),
             accounts: Arc::clone(&self.accounts),
+            probes: Arc::default(),
         };
         let party_delivery = tokio::spawn(crate::watch_party::deliver(self.party_changes));
         let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
@@ -540,6 +542,7 @@ pub(crate) async fn serve_stream(
         store,
         panels,
         games,
+        probes,
         ..
     } = shared;
     // As it is now: the name and role may have changed since the session began.
@@ -589,6 +592,12 @@ pub(crate) async fn serve_stream(
                 is_bot: peer.is_bot,
             };
             serve_game_stream(&games, kind, send, recv, peer).await;
+        }
+        StreamKind::VideoProbe => {
+            // Only native clients present, so only they test their upload.
+            if let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) {
+                probe::handle_probe_stream(send, recv, account_id, probes).await;
+            }
         }
         StreamKind::BotPanel => {
             let peer = PanelPeer {
@@ -728,7 +737,9 @@ use chat::handle_chat_stream;
 mod control;
 mod media_streams;
 mod moderation;
+mod probe;
 mod search;
 mod video;
 use media_streams::{handle_media_download_chunked_stream, handle_media_upload_chunked_stream};
+use probe::ProbeSlots;
 use video::handle_video_track_stream;
