@@ -15,15 +15,18 @@ pub enum Sampled {
         size: (u32, u32),
     },
     /// A `TEXTURE_2D` that already holds RGB. Its alpha is ignored.
-    #[allow(dead_code)] // Windows
     Rgb {
         texture: glow::Texture,
+        /// The picture, in the first rows and columns of the texture.
         size: (u32, u32),
+        /// The whole texture.
+        texture_size: (u32, u32),
     },
     /// A `TEXTURE_EXTERNAL_OES` that the driver converts to RGB itself.
     External {
         texture: glow::Texture,
         size: (u32, u32),
+        texture_size: (u32, u32),
     },
 }
 
@@ -35,6 +38,10 @@ struct Program {
     pixel: Option<glow::UniformLocation>,
     /// Samples per output pixel in each direction.
     taps: Option<glow::UniformLocation>,
+    /// Part of the texture that the picture covers.
+    extent: Option<glow::UniformLocation>,
+    /// Centre of the last pixel in the picture.
+    last: Option<glow::UniformLocation>,
     /// From the centre of a luma pixel to where its chroma is.
     siting: Option<glow::UniformLocation>,
 }
@@ -61,12 +68,15 @@ const FRAGMENT: &str = "
 in vec2 uv;
 out vec4 color;
 uniform vec2 pixel;
+uniform vec2 extent;
+uniform vec2 last;
 uniform int taps;
 void main() {
     vec3 sum = vec3(0.0);
     for (int y = 0; y < taps; y++) {
         for (int x = 0; x < taps; x++) {
-            sum += picture(uv + pixel * ((vec2(float(x), float(y)) + 0.5) / float(taps) - 0.5));
+            vec2 at = uv + pixel * ((vec2(float(x), float(y)) + 0.5) / float(taps) - 0.5);
+            sum += picture(min(at, last) * extent);
         }
     }
     color = vec4(clamp(to_rgb(sum / float(taps * taps)), 0.0, 1.0), 1.0);
@@ -129,28 +139,44 @@ impl Draw {
     /// Draw `from` over all of `to`.
     pub fn draw(&self, gl: &Gl, from: Sampled, to: &OutputTexture) -> Result<(), String> {
         let flat = glow::TEXTURE_2D;
-        let (program, target, textures, (width, height)) = match from {
+        let (program, target, textures, size, whole) = match from {
             Sampled::Nv12 { luma, chroma, size } => {
-                (&self.nv12, flat, [Some(luma), Some(chroma)], size)
+                (&self.nv12, flat, [Some(luma), Some(chroma)], size, size)
             }
-            Sampled::Rgb { texture, size } => (&self.rgb, flat, [Some(texture), None], size),
-            Sampled::External { texture, size } => {
+            Sampled::Rgb {
+                texture,
+                size,
+                texture_size,
+            } => (&self.rgb, flat, [Some(texture), None], size, texture_size),
+            Sampled::External {
+                texture,
+                size,
+                texture_size,
+            } => {
                 let program = self.external.as_ref();
                 let program = program.ok_or("OpenGL cannot read external pictures")?;
-                (program, TEXTURE_EXTERNAL_OES, [Some(texture), None], size)
+                let textures = [Some(texture), None];
+                (program, TEXTURE_EXTERNAL_OES, textures, size, texture_size)
             }
         };
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        let per_pixel = |(w, h): (u32, u32)| (1.0 / w.max(1) as f32, 1.0 / h.max(1) as f32);
+        let texel = per_pixel(whole);
         let (out_w, out_h) = to.size();
         to.bind(gl);
         // SAFETY: the textures and the target belong to this context. The caller restores the
         // state.
         unsafe {
             gl.use_program(Some(program.program));
-            let pixel = (1.0 / out_w as f32, 1.0 / out_h as f32);
+            let pixel = per_pixel((out_w, out_h));
             gl.uniform_2_f32(program.pixel.as_ref(), pixel.0, pixel.1);
             let taps = taps(width, out_w).max(taps(height, out_h));
             gl.uniform_1_i32(program.taps.as_ref(), taps);
-            gl.uniform_2_f32(program.siting.as_ref(), 0.5 / width.max(1) as f32, 0.0);
+            let extent = (width as f32 * texel.0, height as f32 * texel.1);
+            gl.uniform_2_f32(program.extent.as_ref(), extent.0, extent.1);
+            let last = (1.0 - 0.5 / width as f32, 1.0 - 0.5 / height as f32);
+            gl.uniform_2_f32(program.last.as_ref(), last.0, last.1);
+            gl.uniform_2_f32(program.siting.as_ref(), 0.5 * texel.0, 0.0);
             for (unit, texture) in (0..).zip(textures) {
                 if texture.is_some() {
                     gl.active_texture(glow::TEXTURE0 + unit);
@@ -230,6 +256,8 @@ impl Program {
                 program,
                 pixel: gl.get_uniform_location(program, "pixel"),
                 taps: gl.get_uniform_location(program, "taps"),
+                extent: gl.get_uniform_location(program, "extent"),
+                last: gl.get_uniform_location(program, "last"),
                 siting: gl.get_uniform_location(program, "siting"),
             })
         }

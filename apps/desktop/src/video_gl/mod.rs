@@ -20,7 +20,11 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use mumina_client_core::GpuSurface;
 
+#[cfg(any(windows, test))]
+mod compare;
 mod context;
+#[cfg(windows)]
+mod d3d11;
 #[cfg(target_os = "linux")]
 mod dmabuf;
 mod draw;
@@ -57,6 +61,9 @@ pub trait Importer {
         to: &OutputTexture,
     ) -> Result<(), String>;
 
+    /// A viewer ended, so caches may hold more than is needed.
+    fn viewer_gone(&mut self, _gl: &Gl) {}
+
     /// The context goes away. Nothing may touch it afterwards.
     fn destroy(&mut self, gl: &Gl);
 }
@@ -67,7 +74,12 @@ fn importer(gl: &Gl, _load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String>
     dmabuf::DmaBufImporter::new(gl).map(|i| Box::new(i) as Box<dyn Importer>)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn importer(_gl: &Gl, load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String> {
+    d3d11::D3d11Importer::new(load).map(|i| Box::new(i) as Box<dyn Importer>)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn importer(_gl: &Gl, _load: ProcLoader<'_>) -> Result<Box<dyn Importer>, String> {
     Err("this platform has no importer".into())
 }
@@ -247,6 +259,9 @@ impl VideoGl {
         let kept = context::SavedState::take(&live.gl);
         for mut viewer in self.removed.drain(..) {
             viewer.free(&live.gl);
+            if let Some(importer) = &mut live.importer {
+                importer.viewer_gone(&live.gl);
+            }
         }
         let mut drawn = Vec::new();
         for (&id, viewer) in &mut self.viewers {

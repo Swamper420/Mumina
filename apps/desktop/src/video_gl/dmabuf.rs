@@ -289,7 +289,14 @@ impl DmaBufImporter {
         }
         let texture = self.texture(gl, TEXTURE_EXTERNAL_OES, layer)?;
         self.whole = true;
-        Ok((Sampled::External { texture, size }, [Some(texture), None]))
+        Ok((
+            Sampled::External {
+                texture,
+                size,
+                texture_size: size,
+            },
+            [Some(texture), None],
+        ))
     }
 
     fn planes(&self, gl: &Gl, whole: &Layer<'_>) -> Result<(glow::Texture, glow::Texture), String> {
@@ -371,7 +378,14 @@ impl Importer for DmaBufImporter {
             self.nv12(gl, shaders, &layer)?
         } else if RGB.contains(&buffer.fourcc) {
             let texture = self.texture(gl, glow::TEXTURE_2D, &layer)?;
-            (Sampled::Rgb { texture, size }, [Some(texture), None])
+            (
+                Sampled::Rgb {
+                    texture,
+                    size,
+                    texture_size: size,
+                },
+                [Some(texture), None],
+            )
         } else {
             return Err(format!("an unknown pixel format: {buffer:?}"));
         };
