@@ -94,7 +94,6 @@ pub fn set_fullscreen(app: &MainPresenter, on: bool) {
     crate::window::set_fullscreen(&app.ui, on);
 }
 
-
 /// What our own share does, and why it ended.
 pub fn on_snapshot(app: &MainPresenter, snap: &ClientSnapshot) {
     let store = app.store();
@@ -215,7 +214,9 @@ where
 
 fn select_quality(app: &Rc<MainPresenter>, quality: Option<Quality>) {
     if let Some(quality) = quality {
-        setup_call(app, async move |ctrl| ctrl.select_share_quality(quality).await);
+        setup_call(app, async move |ctrl| {
+            ctrl.select_share_quality(quality).await
+        });
     }
 }
 
@@ -387,7 +388,9 @@ fn wants_sound(app: &MainPresenter) -> bool {
 fn sync_sound(app: &Rc<MainPresenter>) {
     let sound = wants_sound(app);
     if !app.ui.global::<ShareDialogState>().get_camera_only() {
-        setup_call(app, async move |ctrl| ctrl.set_share_setup_sound(sound).await);
+        setup_call(app, async move |ctrl| {
+            ctrl.set_share_setup_sound(sound).await
+        });
     }
 }
 

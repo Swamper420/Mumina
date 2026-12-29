@@ -227,7 +227,9 @@ fn limit_text(limit: Option<QualityLimit>, nothing_left: bool) -> &'static str {
         (Some(QualityLimit::ServerCap), true) => {
             "The limit of this server is too low to share a screen."
         }
-        (Some(QualityLimit::ServerCap), false) => "This server limits the quality of screen shares.",
+        (Some(QualityLimit::ServerCap), false) => {
+            "This server limits the quality of screen shares."
+        }
         (Some(QualityLimit::Device), true) => {
             "This computer is too slow to share its screen, even at the lowest quality."
         }
@@ -336,7 +338,13 @@ pub mod tests {
 
     #[test]
     fn only_rates_of_the_chosen_resolution_are_offered() {
-        let mut setup = ready(&[(P1440, 60), (P1440, 30), (P1080, 120), (P1080, 60), (P720, 15)]);
+        let mut setup = ready(&[
+            (P1440, 60),
+            (P1440, 30),
+            (P1080, 120),
+            (P1080, 60),
+            (P720, 15),
+        ]);
         let view = View::of(&setup, MONITOR);
         assert_eq!(view.resolutions, [P720, P1080, P1440]);
         assert_eq!(view.resolution, Some(2));
@@ -404,7 +412,10 @@ pub mod tests {
             message: "No encoder.".into(),
         };
         let view = View::of(&setup, MONITOR);
-        assert_eq!((view.source_text.as_str(), view.source_button), ("No encoder.", "Try Again"));
+        assert_eq!(
+            (view.source_text.as_str(), view.source_button),
+            ("No encoder.", "Try Again")
+        );
     }
 
     #[test]

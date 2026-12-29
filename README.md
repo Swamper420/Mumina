@@ -55,7 +55,7 @@ On Debian or Ubuntu, install these first:
 
 ```sh
 sudo apt-get install build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
-    libfontconfig1-dev libfreetype-dev libxkbcommon-dev libopus-dev ffmpeg
+    libfontconfig1-dev libfreetype-dev libxkbcommon-dev libopus-dev libpipewire-0.3-dev ffmpeg
 ```
 
 For H.264 screen sharing and video playback, also install the FFmpeg headers (`libavcodec-dev libavutil-dev libswscale-dev libavformat-dev libswresample-dev`). Without them, screens cannot be shared or watched. Linux webcams also use GStreamer (`gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good`).

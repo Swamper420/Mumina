@@ -248,9 +248,11 @@ The client looks for bundled resources (`libonnxruntime.so.1` / `onnxruntime.dll
 runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one is installed.
 
 - **Linux (`.AppImage`, the only Linux client package):**
-  Requires ALSA, Opus, D-Bus, fontconfig and xkbcommon build prerequisites (`libasound2-dev`,
-  `libopus-dev`, `libdbus-1-dev`, `libfontconfig1-dev`, `libfreetype-dev`, `libxkbcommon-dev`,
-  `cmake`). Package with `patchelf` and [`appimagetool`](https://github.com/AppImage/appimagetool):
+  Requires ALSA, Opus, D-Bus, PipeWire headers (loaded at runtime via `libpipewire-0.3.so.0`),
+  fontconfig and xkbcommon build prerequisites (`libasound2-dev`, `libopus-dev`, `libdbus-1-dev`,
+  `libpipewire-0.3-dev`, `libfontconfig1-dev`, `libfreetype-dev`, `libxkbcommon-dev`, `cmake`).
+  Set `MUMINA_REQUIRE_PIPEWIRE=1` for release builds so missing PipeWire headers fail loudly.
+  Package with `patchelf` and [`appimagetool`](https://github.com/AppImage/appimagetool):
   ```bash
   APPIMAGE_RUNTIME=/path/to/runtime-x86_64 \
     apps/desktop/packaging/linux/build-appimage.sh \
@@ -283,7 +285,7 @@ plus `cmake` for the bundled static Opus.
 
 ```bash
 # Optional extras, each in a folder per ABI:
-apps/android/build-ffmpeg.sh arm64-v8a ffmpeg-android   # LGPL FFmpeg 9.1: H.264 shares, playback
+apps/android/build-ffmpeg.sh arm64-v8a ffmpeg-android   # LGPL FFmpeg 9.1: playback & SW H.264 fallback
 export MUMINA_ANDROID_FFMPEG=$PWD/ffmpeg-android
 export MUMINA_ANDROID_LIBS=/path/to/libs          # <abi>/libonnxruntime.so (onnxruntime-android AAR)
 export MUMINA_ANDROID_ASSETS=/path/to/assets      # models/dpdfnet_baseline.onnx
@@ -326,8 +328,11 @@ linked**, and the build needs only its headers:
   `avcodec`/`avutil`/`swscale`/`swresample` into the installer's `ffmpeg/` resource directory.
 - **Runtime override:** `MUMINA_FFMPEG_LIB_DIR=/path/to/libs` makes the client load a different
   FFmpeg build. It must have the same major version as the headers it was built against.
-  **Settings → Screen Share → Probe H.264 Encoders** (Advanced Mode) shows which encoders work on a
-  machine.
+  **Settings → Screen Share** and **Diagnostics** show the loaded codec runtime status.
+- **Direct GPU paths:** Linux uses PipeWire DMA-BUFs into VA-API/GL and EGL DMA-BUF display;
+  Windows uses DXGI D3D11 textures with GPU cursor compositing and `WGL_NV_DX_interop2` display;
+  Android uses NDK `MediaCodec` hardware decoding (`HardwareBuffer` → GLES) and `MediaCodec`
+  camera encoding, falling back to bundled FFmpeg software decoding when needed.
 - **Multi-GPU Linux:** `MUMINA_VAAPI_DEVICE=/dev/dri/renderD129` selects the VA-API render node.
   VA-API is used only when `libva2`, `libva-drm2` and `libdrm2` are installed; without them the
   client uses NVENC/NVDEC or the CPU.
