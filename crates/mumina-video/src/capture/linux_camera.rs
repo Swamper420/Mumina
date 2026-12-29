@@ -54,6 +54,27 @@ pub(super) fn open(
     Camera::start(cmd, source, config.fps)
 }
 
+/// Raw RGB on the standard output, at most `fps` pictures a second.
+fn configure_output(cmd: &mut Command, out_w: u16, out_h: u16, fps: u8) {
+    let caps = format!("video/x-raw,format=RGB,width={out_w},height={out_h}");
+    cmd.args([
+        "!",
+        "videoconvert",
+        "!",
+        "videoscale",
+        "add-borders=true",
+        "!",
+        "videorate",
+        "drop-only=true",
+        &format!("max-rate={fps}"),
+        "!",
+        &caps,
+        "!",
+        "fdsink",
+        "fd=1",
+    ]);
+}
+
 struct Camera {
     source: ScreenSource,
     child: Child,
@@ -68,7 +89,7 @@ impl Camera {
         source: ScreenSource,
         fps: u8,
     ) -> Result<Box<dyn ScreenCapturer>, VideoError> {
-        linux::configure_portal_output(&mut cmd, 1280, 720, fps.clamp(1, 30));
+        configure_output(&mut cmd, 1280, 720, fps.clamp(1, 30));
         linux::scrub_appimage_env(&mut cmd);
         let mut child = cmd
             .stdin(Stdio::null())
@@ -164,5 +185,30 @@ fn pipeline_delivers_rgb_and_stops() {
     for _ in 0..2 {
         let frame = camera.next_frame(Duration::from_secs(1)).unwrap().unwrap();
         assert_eq!(frame.data.len(), frame.stride * 720);
+    }
+}
+
+#[test]
+#[ignore = "requires gst-launch-1.0 and videotestsrc"]
+fn rate_limit_preserves_sparse_frames_and_caps_fast_sources() {
+    for (rate, count, expected) in [(1, 61, 61), (60, 120, 120), (120, 240, 120)] {
+        let mut cmd = Command::new("gst-launch-1.0");
+        cmd.args([
+            "-q",
+            "videotestsrc",
+            "pattern=black",
+            &format!("num-buffers={count}"),
+            "!",
+            &format!("video/x-raw,width=66,height=32,framerate={rate}/1"),
+        ]);
+        configure_output(&mut cmd, 66, 32, 60);
+        let output = cmd.output().expect("launch pipeline");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // 66 RGB pixels occupy 198 bytes plus two bytes of row padding.
+        assert_eq!(output.stdout.len(), expected * 200 * 32, "input fps {rate}");
     }
 }

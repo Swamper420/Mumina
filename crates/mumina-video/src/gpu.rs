@@ -40,7 +40,7 @@ impl GpuSurface {
 
 /// Do something with the converter that the whole process shares for occasional work.
 #[cfg(target_os = "linux")]
-fn with_converter<T>(
+pub(crate) fn with_converter<T>(
     work: impl FnOnce(&mut crate::gl::Converter) -> Result<T, VideoError>,
 ) -> Result<T, VideoError> {
     static SHARED: Mutex<Option<crate::gl::Converter>> = Mutex::new(None);

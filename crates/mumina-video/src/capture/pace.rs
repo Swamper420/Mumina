@@ -39,6 +39,22 @@ impl FramePacer {
         true
     }
 
+    /// For sources that send pictures by themselves: sleep until one may be taken, which is up to
+    /// half a period early because they don't keep to this grid. Call [`Self::took`] with every
+    /// picture. `false` if it is not time yet after `timeout`.
+    pub fn wait_for_push(&self, timeout: Duration) -> bool {
+        let left = self
+            .remaining(Instant::now())
+            .saturating_sub(self.period / 2);
+        std::thread::sleep(left.min(timeout));
+        left <= timeout
+    }
+
+    /// A picture was taken after [`Self::wait_for_push`].
+    pub fn took(&mut self) {
+        self.advance(Instant::now());
+    }
+
     fn remaining(&self, now: Instant) -> Duration {
         self.next
             .map_or(Duration::ZERO, |next| next.saturating_duration_since(now))

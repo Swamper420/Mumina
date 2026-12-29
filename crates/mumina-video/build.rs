@@ -5,6 +5,10 @@
 //!    the bundled LGPL FFmpeg build).
 //! 2. `pkg-config` for `libavcodec`, `libavutil`, `libswscale` (development machines).
 //!
+//! `csrc/mumina_pipewire.c` (screen capture on Wayland) needs the headers of `libpipewire-0.3`,
+//! found with `pkg-config`. `MUMINA_REQUIRE_PIPEWIRE=1` makes them mandatory. That library is
+//! opened at runtime too.
+//!
 //! FFmpeg is never linked: the shim `dlopen`s the libraries at runtime. When no headers are found
 //! the crate still builds and reports the H.264 codec as unavailable, unless
 //! `MUMINA_REQUIRE_FFMPEG=1` is set, in which case the build fails loudly.
@@ -26,7 +30,9 @@ const FFMPEG_SOURCES: [&str; 6] = [
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(mumina_ffmpeg)");
     println!("cargo::rustc-check-cfg=cfg(mumina_dxgi)");
+    println!("cargo::rustc-check-cfg=cfg(mumina_pipewire)");
     build_dxgi_capture();
+    build_pipewire_capture();
 
     println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg_internal.h");
     for file in FFMPEG_SOURCES {
@@ -81,6 +87,39 @@ fn main() {
         println!("cargo:rustc-link-lib=dl");
     }
     println!("cargo:rustc-cfg=mumina_ffmpeg");
+}
+
+fn build_pipewire_capture() {
+    println!("cargo:rerun-if-changed=csrc/mumina_pipewire.c");
+    println!("cargo:rerun-if-env-changed=MUMINA_REQUIRE_PIPEWIRE");
+    if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        return;
+    }
+    let probed = pkg_config::Config::new()
+        .cargo_metadata(false)
+        .env_metadata(false)
+        .probe("libpipewire-0.3");
+    let headers = match probed {
+        Ok(library) => library.include_paths,
+        Err(err) => {
+            assert!(
+                !env::var("MUMINA_REQUIRE_PIPEWIRE").is_ok_and(|v| v == "1"),
+                "MUMINA_REQUIRE_PIPEWIRE=1 but the PipeWire headers were not found: {err}"
+            );
+            println!(
+                "cargo:warning=PipeWire development headers not found; this build cannot share Wayland screens"
+            );
+            return;
+        }
+    };
+    cc::Build::new()
+        .file("csrc/mumina_pipewire.c")
+        .includes(headers)
+        .flag("-std=gnu11")
+        .warnings(false)
+        .compile("mumina_pipewire");
+    println!("cargo:rustc-link-lib=dl");
+    println!("cargo:rustc-cfg=mumina_pipewire");
 }
 
 /// DXGI Desktop Duplication capture (Windows SDK headers only; no third-party dependency).

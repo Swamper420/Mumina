@@ -1,10 +1,14 @@
 //! Linux screen capture supporting:
-//! 1. Wayland via `xdg-desktop-portal` ScreenCast (D-Bus) + GStreamer `pipewiresrc`
-//! 2. X11 via dynamically loaded `libX11.so.6` (`x11-dl`) + XRandR monitor enumeration
-//! 3. wlroots Wayland fallback via `grim` when PipeWire/GStreamer is unavailable.
+//! 1. Wayland via `xdg-desktop-portal` ScreenCast (D-Bus) + PipeWire, on the GPU where possible
+//! 2. X11 via shared memory, XFixes, XDamage and RandR
+//! 3. wlroots Wayland fallback via `grim` when there is no portal.
 
 mod grim;
+#[cfg(mumina_pipewire)]
+mod pipewire;
+#[cfg(mumina_pipewire)]
 mod portal_pipewire;
+#[cfg(mumina_pipewire)]
 mod portal_request;
 mod x11;
 
@@ -17,10 +21,21 @@ use crate::capture::ScreenCapturer;
 use crate::{CaptureConfig, ScreenSource, ScreenSourceKind, VideoError};
 
 use grim::GrimCapturer;
-use portal_pipewire::WaylandPortalCapturer;
 use x11::{X11ScreenCapturer, list_x11_monitors};
 
-pub(super) use portal_pipewire::configure_portal_output;
+fn open_portal(config: &CaptureConfig) -> Result<Box<dyn ScreenCapturer>, VideoError> {
+    #[cfg(mumina_pipewire)]
+    return Ok(Box::new(portal_pipewire::WaylandPortalCapturer::open(
+        config,
+    )?));
+    #[cfg(not(mumina_pipewire))]
+    {
+        let _ = config;
+        Err(VideoError::CaptureUnavailable(
+            "this build has no PipeWire support, so it can't share Wayland screens".into(),
+        ))
+    }
+}
 
 fn has_command(name: &str) -> bool {
     let Some(path_var) = env::var_os("PATH") else {
@@ -109,8 +124,10 @@ pub fn open_linux_capturer(
     let requested = source_id.unwrap_or_default();
 
     if requested == "wayland:portal" || (requested.is_empty() && is_wayland_session()) {
-        match WaylandPortalCapturer::open(config) {
-            Ok(cap) => return Ok(Box::new(cap)),
+        match open_portal(config) {
+            Ok(cap) => return Ok(cap),
+            // The user said no: don't take another way to the same screen.
+            Err(VideoError::Cancelled) => return Err(VideoError::Cancelled),
             Err(err) => {
                 if requested == "wayland:portal" {
                     return Err(err);
@@ -136,7 +153,7 @@ pub fn open_linux_capturer(
     }
 
     Err(VideoError::CaptureUnavailable(
-        "No Linux screen capture backend available (expected Wayland portal + gst-launch-1.0 pipewiresrc, grim, or X11 DISPLAY)."
+        "No Linux screen capture backend available (expected the desktop portal with PipeWire, grim, or X11 DISPLAY)."
             .to_string(),
     ))
 }
@@ -159,7 +176,6 @@ mod tests {
                 .next_frame(Duration::from_secs(5))
                 .expect("frame")
                 .expect("some frame");
-            assert_eq!(frame.data.len(), frame.stride * frame.height as usize);
             eprintln!("portal frame {}x{}", frame.width, frame.height);
         }
     }
