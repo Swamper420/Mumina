@@ -8,11 +8,13 @@
 // with OpenGL.
 #include "mumina_ffmpeg_internal.h"
 
+// Before FFmpeg's header, which includes <d3d11.h> itself: its C++ operators can't be declared
+// inside `extern "C"`.
+#include "mumina_d3d11_convert.h"
+
 extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 }
-
-#include "mumina_d3d11_convert.h"
 
 // Textures the encoder can work on at the same time. It returns each picture before the next goes
 // in, so two or three are in use.
