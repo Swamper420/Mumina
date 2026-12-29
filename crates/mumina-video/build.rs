@@ -1,4 +1,4 @@
-//! Compiles the runtime-loaded FFmpeg shim (`csrc/mumina_ffmpeg.cpp`) when FFmpeg headers exist.
+//! Compiles the runtime-loaded FFmpeg shim (`csrc/mumina_ffmpeg*.cpp`) when FFmpeg headers exist.
 //!
 //! Header discovery order:
 //! 1. `MUMINA_FFMPEG_DIR` (expects `<dir>/include/libavcodec/avcodec.h`; used by release CI for
@@ -12,13 +12,24 @@
 use std::env;
 use std::path::PathBuf;
 
+/// The FFmpeg shim. `mumina_media.cpp` (chat videos) compiles to an "unavailable" stub when the
+/// libavformat/libswresample headers are absent.
+const FFMPEG_SOURCES: [&str; 4] = [
+    "csrc/mumina_ffmpeg.cpp",
+    "csrc/mumina_ffmpeg_encoder.cpp",
+    "csrc/mumina_ffmpeg_decoder.cpp",
+    "csrc/mumina_media.cpp",
+];
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(mumina_ffmpeg)");
     println!("cargo::rustc-check-cfg=cfg(mumina_dxgi)");
     build_dxgi_capture();
 
-    println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg.cpp");
-    println!("cargo:rerun-if-changed=csrc/mumina_media.cpp");
+    println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg_internal.h");
+    for file in FFMPEG_SOURCES {
+        println!("cargo:rerun-if-changed={file}");
+    }
     println!("cargo:rerun-if-env-changed=MUMINA_FFMPEG_DIR");
     println!("cargo:rerun-if-env-changed=MUMINA_REQUIRE_FFMPEG");
     println!("cargo:rerun-if-env-changed=MUMINA_DISABLE_FFMPEG");
@@ -50,10 +61,7 @@ fn main() {
     let mut build = cc::Build::new();
     build
         .cpp(true)
-        .file("csrc/mumina_ffmpeg.cpp")
-        // Media-file playback (chat videos); compiles to an "unavailable" stub when the
-        // libavformat/libswresample headers are absent.
-        .file("csrc/mumina_media.cpp")
+        .files(FFMPEG_SOURCES)
         .define("__STDC_CONSTANT_MACROS", None)
         .warnings(false);
     for dir in &include_dirs {
