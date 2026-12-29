@@ -52,6 +52,9 @@ pub struct VideoStreamTelemetry {
     /// Screen-share sound packets received / decoded so far (0 = presenter sends no sound).
     pub audio_packets: u64,
     pub audio_decoded: u64,
+    /// How much later than the pictures the sound is heard. Unknown while the screen is still.
+    #[serde(default)]
+    pub audio_skew_ms: Option<i32>,
     /// Why the stream does not play well on this device.
     #[serde(default)]
     pub problem: Option<crate::share::ViewerProblem>,

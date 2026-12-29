@@ -6,6 +6,8 @@
 
 pub mod capture;
 pub mod encode_trial;
+#[cfg(target_os = "linux")]
+mod gl;
 pub mod gpu;
 pub mod h264;
 pub mod hw;

@@ -91,7 +91,8 @@ impl VideoSinkHub {
     /// Route a sound packet of a watched presenter to its player.
     pub fn push_remote_audio(&self, packet: VideoFrame) {
         if self.get(packet.sender_id).is_some_and(|sink| !sink.local) {
-            self.audio.push(packet.sender_id, packet.payload);
+            self.audio
+                .push(packet.sender_id, packet.timestamp_us, packet.payload);
         }
     }
 
@@ -102,6 +103,10 @@ impl VideoSinkHub {
             if counter > st.last_presented {
                 st.last_presented = counter;
                 st.presented += 1;
+                let latest = st.latest.as_ref().filter(|shown| shown.counter == counter);
+                if let Some(shown) = latest {
+                    self.audio.on_picture(presenter, shown.timestamp_us);
+                }
             }
         }
     }
@@ -162,6 +167,7 @@ impl VideoSinkHub {
                     t.audio_packets = stats.packets.load(Ordering::Relaxed);
                     t.audio_decoded = stats.decoded.load(Ordering::Relaxed);
                     t.audio_playing = stats.playing.load(Ordering::Relaxed);
+                    t.audio_skew_ms = stats.clock.skew_ms();
                 }
                 t
             })

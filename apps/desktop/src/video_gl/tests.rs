@@ -244,6 +244,77 @@ fn a_whole_nv12_import_converts_like_the_shader() {
 }
 
 #[test]
+fn unused_rows_and_columns_of_a_texture_are_not_drawn() {
+    let _context = offscreen!();
+    let mut video = video();
+    video.add(1, feed());
+    let live = video.live.as_ref().unwrap();
+    let gl = &live.gl;
+    // The bars, with green padding to the right and below.
+    let texels: Vec<u8> = (0..272 * 640)
+        .flat_map(|i| match (i % 640, i / 640) {
+            (x, y) if x < 480 && y < 270 => COLOURS[x * 8 / 480].0,
+            _ => [0, 255, 0],
+        })
+        .collect();
+    // SAFETY: valid calls, and `texels` holds the whole texture.
+    let texture = unsafe {
+        let texture = gl.create_texture().unwrap();
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGB8 as i32,
+            640,
+            272,
+            0,
+            glow::RGB,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(&texels)),
+        );
+        texture
+    };
+    output::smooth(gl, glow::TEXTURE_2D);
+    let output = OutputTexture::new(gl, (160, 90)).unwrap();
+    let sampled = Sampled::Rgb {
+        texture,
+        size: (480, 270),
+        texture_size: (640, 272),
+    };
+    live.shaders.draw(gl, sampled, &output).unwrap();
+    video.viewers.get_mut(&1).unwrap().output = Some(output);
+    assert_bars(&video, 1, (160, 90), 1);
+    let (w, _, pixels) = read(&video, 1);
+    assert_eq!(pixels[(w as usize - 1) * 4..][..3], COLOURS[7].0);
+}
+
+#[test]
+fn a_wrong_picture_is_noticed() {
+    let _context = offscreen!();
+    let mut video = video();
+    let feed = feed();
+    video.add(1, Arc::clone(&feed));
+    feed.set_tile((200, 200));
+    show_bytes(&mut video, &feed, shown(1, (640, 360)), &bars(640, 360));
+    let output = video.viewers[&1].output.unwrap();
+    let gl = &video.live.as_ref().unwrap().gl;
+    let mut bgra: Vec<u8> = (0..640 * 360)
+        .flat_map(|i| {
+            let [r, g, b] = COLOURS[i % 640 * 8 / 640].0;
+            [b, g, r, 0]
+        })
+        .collect();
+    let same = |bgra: &[u8]| compare::same_picture(gl, &output, bgra, (640, 360));
+    same(&bgra).unwrap();
+    // Red and blue swapped, and black.
+    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    assert!(same(&bgra).is_err());
+    bgra.fill(0);
+    assert!(same(&bgra).is_err());
+}
+
+#[test]
 fn a_surface_that_cannot_be_drawn_switches_its_viewer_to_bytes() {
     let _context = offscreen!();
     let mut video = video();
