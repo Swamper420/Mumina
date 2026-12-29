@@ -33,9 +33,20 @@ fn each_encoder(cfg: &ScreenEncoderConfig, mut run: impl FnMut(&str, ScreenEncod
             forced_encoder: Some(name.clone()),
             ..cfg.clone()
         };
+        eprintln!(
+            "probing {name} at {}x{}@{} ({} kbit/s)",
+            cfg.max_width, cfg.max_height, cfg.fps, cfg.bitrate_kbps
+        );
         match ScreenEncoder::open(&cfg, cfg.max_width.into(), cfg.max_height.into()) {
-            Ok(enc) if enc.info().encoder_name == name => run(&name, enc),
-            _ => eprintln!("{name}: unavailable"),
+            Ok(enc) if enc.info().encoder_name == name => {
+                eprintln!("testing {name}");
+                run(&name, enc);
+            }
+            Ok(enc) => eprintln!(
+                "{name}: unavailable, fell back to {}",
+                enc.info().encoder_name
+            ),
+            Err(err) => eprintln!("{name}: unavailable ({err})"),
         }
     }
 }

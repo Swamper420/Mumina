@@ -187,7 +187,10 @@ jobs:
         run: cargo clippy -p mumina-video -p mumina-audio -p mumina-client-core -p mumina-desktop --all-targets -- -D warnings
 
       - name: Test video crate (H.264 shim round trips via FFmpeg DLLs)
-        run: cargo test -p mumina-video -- --nocapture
+        # Concurrent encoder probes stalled on the Windows runner. Keep each
+        # test's codec sessions separate and show the active test if it hangs.
+        timeout-minutes: 5
+        run: cargo test -p mumina-video -- --nocapture --test-threads=1
 
   package-server-linux:
     name: Package Linux Server (${{ matrix.arch }})
