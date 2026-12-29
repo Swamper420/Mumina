@@ -29,6 +29,10 @@ pub enum Sampled {
         texture_size: (u32, u32),
     },
     /// A `TEXTURE_EXTERNAL_OES` that the driver converts to RGB itself.
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "android")),
+        allow(dead_code) // Used by the Linux DMA-BUF and Android importers.
+    )]
     External {
         texture: glow::Texture,
         size: (u32, u32),

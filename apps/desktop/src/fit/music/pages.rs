@@ -346,13 +346,17 @@ fn a_grid_of_many_albums_gets_every_cover() {
         cards.iter().map(|c| c.has_a).collect::<Vec<_>>()
     };
     assert!(*done(&stage).last().unwrap(), "the last ones show theirs");
-    for _ in 0..30 {
-        stage.wheel(460., 300., 400.);
+    let missing = |stage: &Stage| done(stage).iter().filter(|has| !**has).count();
+    // Less than a screen at a time, however slow the machine is: what is skipped is not loaded.
+    for _ in 0..75 {
+        if missing(&stage) == 0 {
+            break;
+        }
+        stage.wheel(460., 300., 160.);
         stage.draw();
         stage.player.answer();
     }
-    let missing = done(&stage).iter().filter(|has| !**has).count();
-    assert_eq!(missing, 0);
+    assert_eq!(missing(&stage), 0);
 }
 
 #[test]

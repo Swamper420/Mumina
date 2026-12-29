@@ -206,7 +206,7 @@ fn picture(n: usize) -> slint::Image {
         let ridge = 0.62 + 0.12 * ((x * 7.0 + part(4) * 6.0).sin());
         let c = if y > ridge {
             hill
-        } else if (x - 0.2 - part(5) * 0.6).hypot(y - 0.3) < 0.1 {
+        } else if ((x - 0.2 - part(5) * 0.6) * w as f32 / h as f32).hypot(y - 0.3) < 0.1 {
             sun
         } else {
             sky

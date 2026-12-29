@@ -269,8 +269,11 @@ fn folders_open_and_lead_back() {
         ["Bob's drafts", "Empty", "Trip 2026", "Posted in chat"]
     );
     let trip = stage.find("Trip 2026");
-    stage.click(trip);
-    stage.click(trip);
+    // Without drawing in between, which could take longer than a double click may.
+    for down in [true, false, true, false] {
+        stage.button(trip, PointerEventButton::Left, down);
+    }
+    stage.look();
     assert_eq!(state.get_place(), "f1");
     // Folders are in the order people count.
     assert_eq!(stage.names()[..3], ["Day 1", "Day 2", "Day 10"]);

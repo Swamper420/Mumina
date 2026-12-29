@@ -1,7 +1,9 @@
 //! The pictures in the README, drawn from the real UI with made-up people. Refresh them with
 //! `cargo test -p mumina-desktop --lib readme_pictures -- --ignored`.
 use super::*;
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use crate::files::testing::{Browser, library};
+use crate::music::testing::Player;
+use slint::{Image, Model as _, Rgba8Pixel, SharedPixelBuffer};
 
 /// A plain round avatar, light at the top.
 fn avatar(rgb: [u8; 3]) -> Image {
@@ -166,17 +168,14 @@ fn stage(ui: &AppWindow) {
     music.set_time_text("1:52 / 4:03".into());
 }
 
-fn picture(name: &str, touch: bool, width: u32, height: u32) {
-    let screen = Screen::new();
-    let ui = AppWindow::new().unwrap();
-    ui.global::<Theme>().set_touch(touch);
-    ui.show().unwrap();
-    // Twice the pixels, for sharp text.
+/// Twice the pixels, for sharp text.
+fn sharpen(screen: &Screen) {
     screen
         .0
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
-    stage(&ui);
-    ui.global::<Store>().set_arcade(!touch);
+}
+
+fn save(screen: &Screen, name: &str, width: u32, height: u32) {
     let bytes = screen.shot(name, 2 * width, 2 * height);
     let path = format!(
         "{}/../../docs/images/{name}.png",
@@ -189,6 +188,49 @@ fn picture(name: &str, touch: bool, width: u32, height: u32) {
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
     image::save_buffer(path, &rgb, 2 * width, 2 * height, image::ColorType::Rgb8).unwrap();
+}
+
+fn picture(name: &str, touch: bool, width: u32, height: u32) {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.global::<Theme>().set_touch(touch);
+    ui.show().unwrap();
+    sharpen(&screen);
+    stage(&ui);
+    ui.global::<Store>().set_arcade(!touch);
+    save(&screen, name, width, height);
+}
+
+#[test]
+#[ignore = "overwrites the pictures in docs/images"]
+fn readme_pictures_files() {
+    let screen = Screen::new();
+    let browser = Browser::new(library());
+    let own = browser.window();
+    own.show().unwrap();
+    sharpen(&screen);
+    let state = own.global::<FilesState>();
+    state.invoke_go("f1".into());
+    let photo = state.get_items().iter().find(|t| t.kind == 1).unwrap();
+    state.invoke_choose(photo.id, false, false);
+    save(&screen, "files", 1060, 660);
+}
+
+#[test]
+#[ignore = "overwrites the pictures in docs/images"]
+fn readme_pictures_music() {
+    let screen = Screen::new();
+    let mut player = Player::new(40, 6).with_lists();
+    let own = player.open_window();
+    own.show().unwrap();
+    sharpen(&screen);
+    own.global::<MusicState>().invoke_go(MusicTab::Playlists);
+    // Covers are asked for once they are on screen.
+    for _ in 0..3 {
+        screen.shot("music", 2120, 1320);
+        player.answer();
+    }
+    save(&screen, "music", 1060, 660);
 }
 
 #[test]

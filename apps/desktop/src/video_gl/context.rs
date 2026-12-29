@@ -152,7 +152,7 @@ impl SavedState {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn restored(self, gl: &Gl) -> Self {
         self.put_back(gl);
         self
