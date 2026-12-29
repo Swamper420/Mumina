@@ -31,10 +31,11 @@ const TestColour TEST_COLOURS[] = {
 bool near_to(int a, int b) { return std::abs(a - b) <= 6; }
 
 HRESULT create_texture(ID3D11Device *device, DXGI_FORMAT format, bool staging, const void *pixels,
-                       UINT pitch, Com<ID3D11Texture2D> &out) {
+                       UINT pitch, Com<ID3D11Texture2D> &out, UINT width = TEST_SIZE,
+                       UINT height = TEST_SIZE) {
     D3D11_TEXTURE2D_DESC td{};
-    td.Width = TEST_SIZE;
-    td.Height = TEST_SIZE;
+    td.Width = width;
+    td.Height = height;
     td.MipLevels = 1;
     td.ArraySize = 1;
     td.Format = format;
@@ -257,3 +258,38 @@ HRESULT VideoConverter::open(ID3D11Device *device, Kind kind, UINT in_width, UIN
     }
     return hr;
 }
+
+extern "C" {
+
+// For tests: scales a BGRA texture into an NV12 one of `out_width` x `out_height` and turns that
+// into the BGRA texture `target` of the same size, like encoder and viewer do.
+// Returns 1 on success, 0 if this device has no usable video processor, -1 on error.
+int md3_there_and_back(ID3D11Device *device, ID3D11Texture2D *source, ID3D11Texture2D *target,
+                       char *err, int errlen) {
+    D3D11_TEXTURE2D_DESC from{}, to{};
+    source->GetDesc(&from);
+    target->GetDesc(&to);
+    VideoConverter there, back;
+    if (FAILED(there.open(device, VideoConverter::Kind::BGRA_TO_NV12, from.Width, from.Height,
+                          to.Width, to.Height, err, errlen)) ||
+        FAILED(back.open(device, VideoConverter::Kind::NV12_TO_BGRA, to.Width, to.Height, to.Width,
+                         to.Height, err, errlen))) {
+        return 0;
+    }
+    Com<ID3D11Texture2D> nv12;
+    HRESULT hr = create_texture(device, DXGI_FORMAT_NV12, false, nullptr, 0, nv12, to.Width,
+                                to.Height);
+    if (SUCCEEDED(hr)) {
+        hr = there.run(source, 0, nv12.get(), 0);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = back.run(nv12.get(), 0, target, 0);
+    }
+    if (FAILED(hr)) {
+        md3_error(err, errlen, "conversion failed", hr);
+        return -1;
+    }
+    return 1;
+}
+
+} // extern "C"

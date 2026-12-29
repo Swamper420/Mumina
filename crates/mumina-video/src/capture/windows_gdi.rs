@@ -349,6 +349,30 @@ impl GdiScreenCapturer {
         true
     }
 
+    /// What is on the canvas, unless it looks like the last frame.
+    fn take_if_new(&mut self, storage: &mut Vec<u8>) -> Option<CapturedFrame> {
+        let captured_at = Instant::now();
+        let canvas = self.canvas.as_ref()?;
+        let pixels = canvas.pixels();
+        if self.last == pixels {
+            return None;
+        }
+        self.last.clear();
+        self.last.extend_from_slice(pixels);
+        storage.clear();
+        storage.extend_from_slice(pixels);
+        Some(CapturedFrame {
+            captured_at,
+            ..CapturedFrame::cpu(
+                canvas.width,
+                canvas.height,
+                canvas.width as usize * 4,
+                PixelFormat::Bgra,
+                std::mem::take(storage),
+            )
+        })
+    }
+
     /// Follow the display to a new resolution or position.
     fn follow_display(&mut self, now: Instant) -> Result<(), VideoError> {
         if self.canvas.is_some() && now.duration_since(self.checked_at) < GEOMETRY_CHECK {
@@ -418,29 +442,11 @@ impl ScreenCapturer for GdiScreenCapturer {
             return Ok(None);
         }
         self.failing = None;
-        let captured_at = Instant::now();
-        let Some(canvas) = &self.canvas else {
-            return Ok(None);
-        };
-        let pixels = canvas.pixels();
-        if self.last == pixels {
-            return Ok(None);
+        let frame = self.take_if_new(storage);
+        if frame.is_some() {
+            self.cost.add(start.elapsed());
         }
-        self.last.clear();
-        self.last.extend_from_slice(pixels);
-        storage.clear();
-        storage.extend_from_slice(pixels);
-        self.cost.add(start.elapsed());
-        Ok(Some(CapturedFrame {
-            captured_at,
-            ..CapturedFrame::cpu(
-                self.monitor.width,
-                self.monitor.height,
-                self.monitor.width as usize * 4,
-                PixelFormat::Bgra,
-                std::mem::take(storage),
-            )
-        }))
+        Ok(frame)
     }
 
     fn max_fps(&self) -> Option<u8> {
@@ -471,14 +477,9 @@ mod tests {
 
     fn canvas(width: u32, height: u32) -> Canvas {
         let canvas = Canvas::new(width, height).expect("canvas");
-        // SAFETY: live device context. Batching makes sure that `pixels` has to flush.
-        unsafe {
-            GdiSetBatchLimit(20);
-            assert_ne!(
-                PatBlt(canvas.dc, 0, 0, width as i32, height as i32, WHITENESS),
-                0
-            );
-        }
+        // SAFETY: a plain setting. Batching makes sure that `pixels` has to flush.
+        unsafe { GdiSetBatchLimit(20) };
+        fill(&canvas, 0, 0, width as i32, height as i32, WHITENESS);
         canvas
     }
 
@@ -528,29 +529,70 @@ mod tests {
         unsafe { DestroyCursor(cursor) };
     }
 
+    fn fill(canvas: &Canvas, x: i32, y: i32, width: i32, height: i32, rop: u32) {
+        // SAFETY: live device context.
+        assert_ne!(unsafe { PatBlt(canvas.dc, x, y, width, height, rop) }, 0);
+    }
+
     #[test]
-    fn an_unchanged_screen_gives_no_second_frame() {
+    fn only_a_changed_picture_makes_a_frame() {
+        const BLACKNESS: u32 = 0x0000_0042;
+        let monitor = WinMonitor {
+            id: "test".into(),
+            name: "Test".into(),
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 48,
+            is_primary: true,
+            refresh_hz: None,
+            device: Vec::new(),
+        };
+        let mut capturer = GdiScreenCapturer::open(monitor, 60).expect("canvas");
+        capturer.last.clear();
+        let mut storage = Vec::new();
+        fill(
+            capturer.canvas.as_ref().expect("canvas"),
+            0,
+            0,
+            64,
+            48,
+            WHITENESS,
+        );
+        let first = capturer.take_if_new(&mut storage).expect("first frame");
+        assert_eq!((first.width, first.height, first.stride), (64, 48, 256));
+        assert!(first.data.chunks(4).all(|px| px[..3] == [255; 3]));
+        assert!(capturer.take_if_new(&mut storage).is_none(), "same picture");
+        fill(
+            capturer.canvas.as_ref().expect("canvas"),
+            63,
+            47,
+            1,
+            1,
+            BLACKNESS,
+        );
+        let second = capturer.take_if_new(&mut storage).expect("one new pixel");
+        assert_eq!(
+            second.data[..second.data.len() - 4],
+            first.data[..first.data.len() - 4]
+        );
+        assert_eq!(second.data[second.data.len() - 4..][..3], [0; 3]);
+    }
+
+    #[test]
+    fn the_real_screen_can_be_copied() {
         let Some(monitor) = super::super::windows::primary_monitor() else {
             eprintln!("skipped: no display");
             return;
         };
-        let Ok(mut capturer) = GdiScreenCapturer::open(monitor, 120) else {
+        let size = (monitor.width, monitor.height);
+        let mut capturer = GdiScreenCapturer::open(monitor, 120).expect("canvas");
+        let Ok(Some(frame)) = capturer.next_frame(Duration::from_secs(1)) else {
             eprintln!("skipped: the screen cannot be captured here");
             return;
         };
-        // Nothing may happen to the picture between the two, so freeze the comparison instead
-        // of the screen: hand it its own last frame.
-        let Ok(Some(first)) = capturer.next_frame(Duration::from_secs(1)) else {
-            eprintln!("skipped: the screen cannot be captured here");
-            return;
-        };
-        assert_eq!(first.data, capturer.last);
-        assert_eq!(first.data.len(), first.stride * first.height as usize);
-        capturer.last = capturer
-            .canvas
-            .as_ref()
-            .map(|c| c.pixels().to_vec())
-            .expect("canvas");
+        assert_eq!((frame.width, frame.height), size);
+        assert_eq!(frame.data.len(), frame.stride * frame.height as usize);
         assert!(capturer.max_fps().is_some());
     }
 }

@@ -3,8 +3,7 @@
 // Windows hands over each changed desktop image as a GPU texture, and reports the mouse pointer
 // next to it. This file copies the image into a texture of its own (the "clean" desktop, without
 // pointer) and passes on what happened. Whether that makes a new frame, when to try again after a
-// failure and what the pointer looks like is decided in `src/capture/windows_state.rs` and
-// `windows_pointer.rs`.
+// failure and what the pointer looks like is decided in `src/capture/win_logic/`.
 //
 // Used by `src/capture/windows_dxgi.rs`, from one thread at a time.
 #include "mumina_d3d11_pointer.h"

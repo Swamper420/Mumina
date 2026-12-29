@@ -30,7 +30,7 @@ HRESULT md3_create_device(IDXGIAdapter *adapter, Com<ID3D11Device> &device,
                                    D3D11_SDK_VERSION, device.put(), nullptr, context.put());
             if (SUCCEEDED(hr)) {
                 Com<ID3D10Multithread> threads;
-                hr = context.as(threads);
+                hr = device.as(threads);
                 if (FAILED(hr)) {
                     // Without this the encoder thread could corrupt the capture thread's calls.
                     context.reset();

@@ -34,6 +34,14 @@ unsafe extern "C" {
     ) -> c_int;
     #[cfg(test)]
     fn md3_open_software(err: *mut c_char, errlen: c_int) -> *mut c_void;
+    #[cfg(test)]
+    fn md3_there_and_back(
+        device: *mut c_void,
+        source: *mut c_void,
+        target: *mut c_void,
+        err: *mut c_char,
+        errlen: c_int,
+    ) -> c_int;
 }
 
 const ERR_LEN: usize = 320;
@@ -151,6 +159,7 @@ impl D3d11Texture {
         self.device.as_ptr()
     }
 
+    #[cfg(mumina_ffmpeg)]
     pub(crate) const fn device(&self) -> &ComRef {
         &self.device
     }
@@ -305,6 +314,50 @@ mod tests {
         let mut out = vec![1; 3];
         picture.read_bgra(&mut out).expect("readback");
         assert_eq!(out, pixels);
+    }
+
+    /// Half the size, so scaling is covered too. Needs a driver with a video processor.
+    #[test]
+    fn the_video_processor_keeps_colours_and_places() {
+        const COLOURS: [[u8; 3]; 4] = [[40, 60, 220], [70, 200, 40], [230, 80, 60], [128; 3]];
+        let quarter = |x: u32, y: u32, w: u32, h: u32| {
+            COLOURS[usize::from(x >= w / 2) + 2 * usize::from(y >= h / 2)]
+        };
+        let device = testing::device();
+        let (w, h) = (256, 192);
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let [b, g, r] = quarter(i % w, i / w, w, h);
+                [b, g, r, 255]
+            })
+            .collect();
+        let source = testing::picture(&device, w, h, &pixels);
+        let (w, h) = (w / 2, h / 2);
+        let target = testing::picture(&device, w, h, &vec![0; (w * h * 4) as usize]);
+        let mut err = ErrText::new();
+        // SAFETY: live objects of one device.
+        let rc = unsafe {
+            md3_there_and_back(
+                device.as_ptr(),
+                source.raw_texture(),
+                target.raw_texture(),
+                err.ptr(),
+                ErrText::LEN,
+            )
+        };
+        if rc == 0 {
+            eprintln!("skipped: {}", err.text());
+            return;
+        }
+        assert_eq!(rc, 1, "{}", err.text());
+        let mut out = Vec::new();
+        target.read_bgra(&mut out).expect("readback");
+        for (x, y) in [(20, 20), (w - 20, 20), (20, h - 20), (w - 20, h - 20)] {
+            let at = ((y * w + x) * 4) as usize;
+            for (got, want) in out[at..at + 3].iter().zip(quarter(x, y, w, h)) {
+                assert!(got.abs_diff(want) <= 6, "({x}, {y}): {got} for {want}");
+            }
+        }
     }
 
     #[test]

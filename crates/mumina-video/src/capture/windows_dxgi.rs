@@ -560,5 +560,8 @@ impl ScreenCapturer for DxgiScreenCapturer {
 const DEVICE_REMOVED: u32 = 0x887A_0005;
 
 #[cfg(test)]
+#[path = "windows_dxgi_fake.rs"]
+mod fake;
+#[cfg(test)]
 #[path = "windows_dxgi_tests.rs"]
 mod tests;

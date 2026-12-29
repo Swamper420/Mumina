@@ -72,8 +72,9 @@ template <typename T> class Com {
 class ContextLock {
   public:
     explicit ContextLock(ID3D11DeviceContext *context) {
-        if (SUCCEEDED(context->QueryInterface(__uuidof(ID3D10Multithread),
-                                              reinterpret_cast<void **>(lock_.put())))) {
+        Com<ID3D11Device> device;
+        context->GetDevice(device.put());
+        if (SUCCEEDED(device.as(lock_))) {
             lock_->Enter();
         }
     }
