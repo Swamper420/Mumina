@@ -12,6 +12,7 @@ pub(super) struct GrimCapturer {
     last_capture: Option<Instant>,
     last_w: u32,
     last_h: u32,
+    include_cursor: bool,
 }
 
 impl GrimCapturer {
@@ -27,6 +28,7 @@ impl GrimCapturer {
             last_capture: None,
             last_w: 0,
             last_h: 0,
+            include_cursor: true,
         })
     }
 }
@@ -57,12 +59,11 @@ impl ScreenCapturer for GrimCapturer {
             }
         }
 
-        let output = Command::new("grim")
-            .args(["-t", "ppm", "-"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map_err(|e| VideoError::CaptureFailed(format!("grim failed: {e}")))?;
+        let mut output = run_grim(self.include_cursor)?;
+        if !output.status.success() && self.include_cursor {
+            self.include_cursor = false;
+            output = run_grim(false)?;
+        }
         if !output.status.success() {
             return Err(VideoError::CaptureFailed(format!(
                 "grim exited with status {}",
@@ -82,6 +83,18 @@ impl ScreenCapturer for GrimCapturer {
             rgb,
         )))
     }
+}
+
+fn run_grim(include_cursor: bool) -> Result<std::process::Output, VideoError> {
+    let mut cmd = Command::new("grim");
+    if include_cursor {
+        cmd.arg("-c");
+    }
+    cmd.args(["-t", "ppm", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| VideoError::CaptureFailed(format!("grim failed: {e}")))
 }
 
 fn parse_ppm_p6(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), VideoError> {

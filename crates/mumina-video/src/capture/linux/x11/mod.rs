@@ -162,6 +162,7 @@ pub(super) struct X11ScreenCapturer {
     segment: Option<Segment>,
     /// The damage object, where the server can tell what changed.
     damage: Option<u32>,
+    has_xfixes: bool,
     pacer: FramePacer,
     changed: bool,
     pointer: Option<Pointer>,
@@ -182,13 +183,17 @@ impl X11ScreenCapturer {
         }
         .ok_or_else(|| VideoError::SourceNotFound(source_id.unwrap_or_default().to_string()))?;
         let layout = Layout::of_root(&conn, screen)?;
-        if let Err(err) = conn
+        let has_xfixes = match conn
             .xfixes_query_version(4, 0)
             .map_err(X11Error::from)
             .and_then(|c| Ok(c.reply()?))
         {
-            warn!(error = %err, "no XFixes: the pointer will not be visible");
-        }
+            Ok(_) => true,
+            Err(err) => {
+                warn!(error = %err, "no XFixes: the pointer will not be visible");
+                false
+            }
+        };
         let damage = watch(&conn, conn.setup().roots[screen].root)
             .inspect_err(|err| debug!(error = %err, "no XDamage: sending every picture"))
             .ok();
@@ -199,6 +204,7 @@ impl X11ScreenCapturer {
             layout,
             segment: None,
             damage,
+            has_xfixes,
             pacer: FramePacer::new(fps),
             changed: true,
             pointer: None,
@@ -213,6 +219,9 @@ impl X11ScreenCapturer {
     }
 
     fn allocate(&mut self) {
+        if let Some(old) = self.segment.take() {
+            let _ = self.conn.shm_detach(old.id);
+        }
         let len = self.layout.stride(self.region.width) * self.region.height as usize;
         self.segment = Segment::new(&self.conn, len);
         if self.segment.is_none() {
@@ -234,6 +243,9 @@ impl X11ScreenCapturer {
         }
         self.changed |= self.damage.is_none();
 
+        if !self.has_xfixes {
+            return Ok(());
+        }
         let shown = self.conn.xfixes_get_cursor_image()?.reply()?;
         if self.cursor.as_ref().map(|(serial, _)| *serial) != Some(shown.cursor_serial) {
             let image = CursorImage::from_argb_words(
