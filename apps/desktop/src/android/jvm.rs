@@ -136,7 +136,19 @@ pub fn resources_dir() -> Option<PathBuf> {
 
 /// The natives `MuminaActivity` calls back into. The macro checks each signature against the
 /// function below that implements it, and logs an error or panic instead of passing it to Java.
-const NATIVES: [NativeMethod<'static>; 5] = [
+const NATIVES: [NativeMethod<'static>; 8] = [
+    native_method! {
+        fn native_screen_result(id:jint, size:jint, hz:jint, error:JString),
+        error_policy = LogErrorAndDefault,
+    },
+    native_method! {
+        fn native_screen_stopped(id:jint),
+        error_policy = LogErrorAndDefault,
+    },
+    native_method! {
+        fn native_screen_size(w:jint,h:jint) -> jint,
+        error_policy = LogErrorAndDefault,
+    },
     native_method! {
         fn native_files_picked(paths: JString[]),
         error_policy = LogErrorAndDefault,
@@ -163,7 +175,7 @@ const NATIVES: [NativeMethod<'static>; 5] = [
 pub fn register_natives() -> JniResult<()> {
     with_activity(|env, activity| {
         let class = env.get_object_class(activity)?;
-        // SAFETY: `native_method!` type-checked the function pointers, and all five are
+        // SAFETY: `native_method!` type-checked the function pointers, and all are
         // instance methods in `MuminaActivity.java`, matching their `JObject` receiver.
         #[allow(unsafe_code)]
         unsafe {
@@ -232,4 +244,35 @@ fn native_intent<'local>(
     let (kind, value) = (kind.try_to_string(env)?, value.try_to_string(env)?);
     let _ = slint::invoke_from_event_loop(move || super::on_intent(&kind, value));
     Ok(())
+}
+
+fn native_screen_result<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    id: i32,
+    size: i32,
+    hz: i32,
+    error: JString<'local>,
+) -> JniResult<()> {
+    super::screen::result(id, size, hz, error.try_to_string(env)?);
+    Ok(())
+}
+
+fn native_screen_stopped<'local>(
+    _env: &mut Env<'local>,
+    _this: JObject<'local>,
+    id: i32,
+) -> JniResult<()> {
+    super::screen::stopped(id);
+    Ok(())
+}
+
+fn native_screen_size<'local>(
+    _env: &mut Env<'local>,
+    _this: JObject<'local>,
+    w: i32,
+    h: i32,
+) -> JniResult<i32> {
+    let (w, h) = mumina_client_core::android_screen::size(w.max(1) as u32, h.max(1) as u32);
+    Ok(((w << 16) | h) as i32)
 }

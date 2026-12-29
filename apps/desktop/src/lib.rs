@@ -171,8 +171,6 @@ fn run_client() {
     {
         ui.global::<Theme>().set_touch(true);
     }
-    ui.global::<ShareDialogState>()
-        .set_camera_only(cfg!(target_os = "android"));
     let app = app::MainPresenter::new(
         ui.clone_strong(),
         runtime.handle().clone(),

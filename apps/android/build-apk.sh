@@ -159,6 +159,7 @@ for ABI in "${ABIS[@]}"; do
         (cd "$ROOT" && MUMINA_FFMPEG_DIR="$FFMPEG_ABI_DIR" MUMINA_REQUIRE_FFMPEG=1 \
             cargo "${CARGO_CMD[@]}")
     else
+        echo "Android video: MediaCodec only. File playback and FFmpeg software fallback are disabled."
         (cd "$ROOT" && MUMINA_DISABLE_FFMPEG=1 cargo "${CARGO_CMD[@]}")
     fi
     [ "$CLIPPY" = 1 ] && continue

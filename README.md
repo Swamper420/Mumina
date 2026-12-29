@@ -18,10 +18,10 @@
 ## Features
 
 - **Voice:** Opus over QUIC, noise cancellation (DPDFNet) and echo cancellation that run on your own device, push-to-talk or voice activation, and a volume slider for each person.
-- **Screen and camera sharing:** H.264 on the graphics card where there is one, with sound.
+- **Screen and camera sharing:** Share a screen or camera with hardware H.264 where available. Android can share the phone screen and, on Android 10+, sound from apps that allow capture.
 - **Chat that stays:** replies, pins, mentions, reactions, custom emoji and search. History is stored on the server.
 - **Files:** send any file in chat and find it later under Files. Interrupted transfers resume.
-- **Watch parties and music:** play a video in sync for the whole channel, or let the music bot take requests.
+- **Watch parties and music:** play a video in sync for the whole channel with GPU playback on supported desktops, or let the music bot take requests.
 - **Bots:** write your own in Rust, or in any language that can read and write JSON lines.
 
 There are also a few [games](docs/GAMES.md).

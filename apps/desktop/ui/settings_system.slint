@@ -85,10 +85,9 @@ export component NetworkTab inherits VerticalLayout {
 
 export component ShareTab inherits VerticalLayout {
     spacing: 8px;
-    // Android has no screen capture backend yet; show Watching settings only on touch.
-    if !Theme.touch: GroupBox {
+    GroupBox {
         title: "Capture & Encoding";
-        FieldRow {
+        if !Theme.touch: FieldRow {
             label: "Encoder";
             SettingsComboBox {
                 model: ["Auto (GPU first, CPU fallback)", "GPU only", "CPU only"];
@@ -98,7 +97,7 @@ export component ShareTab inherits VerticalLayout {
                 }
             }
         }
-        if SettingsState.draft.advanced-mode: FieldRow {
+        if !Theme.touch && SettingsState.draft.advanced-mode: FieldRow {
             label: "Force FFmpeg encoder";
             tip: "Exact FFmpeg encoder name (e.g. h264_nvenc); empty = automatic";
             SettingsLineEdit {
@@ -121,7 +120,7 @@ export component ShareTab inherits VerticalLayout {
     GroupBox {
         title: "Watching";
         SettingsCheckBox {
-            text: "Hardware video decoding (VA-API / D3D11VA / CUDA via FFmpeg)";
+            text: Theme.touch ? "Hardware video decoding (MediaCodec)" : "Hardware video decoding (VA-API / D3D11VA / CUDA via FFmpeg)";
             checked: SettingsState.draft.hw-decode;
             toggled(v) => {
                 SettingsState.draft.hw-decode = v;

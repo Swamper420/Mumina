@@ -64,7 +64,7 @@ component SourceCard inherits Rectangle {
         }
     }
     ta := TipArea {
-        tip: root.source.kind == 1 ? "Your desktop asks which screen or window to share" : "";
+        tip: root.source.kind == 1 && !Theme.touch ? "Your desktop asks which screen or window to share" : "";
         mouse-cursor: pointer;
         clicked => {
             root.picked();
@@ -247,7 +247,7 @@ export component ShareDialog inherits ModalBackdrop {
         DialogFrame {
             x: (root.width - self.width) / 2;
             y: max(8px, (root.height - self.height) / 2);
-            title: ShareDialogState.camera-only ? "Share Camera" : "Share Screen or Camera";
+            title: "Share Screen or Camera";
             icon: ShareDialogState.camera ? @image-url("icons/camera.svg") : @image-url("icons/screen.svg");
             width: min(root.width - 24px, 580px);
             height: min(root.height - 16px, self.preferred-height);
@@ -255,8 +255,8 @@ export component ShareDialog inherits ModalBackdrop {
                 root.close();
             }
             VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
+                padding: Theme.touch ? 8px : 12px;
+                spacing: Theme.touch ? 6px : 10px;
 
                 // --- What to share ---
                 HorizontalLayout {
@@ -291,13 +291,13 @@ export component ShareDialog inherits ModalBackdrop {
                 if ShareDialogState.sources.length > 0: Rectangle {
                     height: list.height;
                     list := ScrollArea {
-                        property <int> cols: max(1, min(Theme.touch ? 1 : 3, ShareDialogState.sources.length));
+                        property <int> cols: max(1, min(Theme.touch && root.width < 600px ? 1 : 3, ShareDialogState.sources.length));
                         property <int> rows: ceil(ShareDialogState.sources.length / self.cols);
                         property <length> gap: 6px;
                         property <length> card-h: 54px;
                         property <length> grid-h: self.rows * (self.card-h + self.gap) - self.gap;
                         property <length> card-w: (self.visible-width - (self.cols - 1) * self.gap) / self.cols;
-                        height: min(self.grid-h, root.height < 600px ? 114px : 174px);
+                        height: min(self.grid-h, Theme.touch && root.height < 600px ? 54px : root.height < 600px ? 114px : 174px);
                         content-height: self.grid-h;
                         function show(i: int) {
                             let top = floor(i / self.cols) * (self.card-h + self.gap);
@@ -357,7 +357,7 @@ export component ShareDialog inherits ModalBackdrop {
                         // Keeps the frame of a focused control clear of the edge.
                         padding: 2px;
                         if ShareDialogState.camera: Muted {
-                            text: ShareDialogState.camera-only ? "Your camera will be live in this channel until you stop or leave the app. Your microphone controls stay the same." : "Your camera will be live in this channel. Use your usual microphone controls for voice.";
+                            text: Theme.touch ? "Your camera will be live in this channel until you stop or leave the app. Your microphone controls stay the same." : "Your camera will be live in this channel. Use your usual microphone controls for voice.";
                         }
                         if !ShareDialogState.camera: Connection { }
                         if !ShareDialogState.camera && ShareDialogState.quality-shown: Separator { }

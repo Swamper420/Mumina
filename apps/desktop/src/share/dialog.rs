@@ -53,12 +53,20 @@ impl View {
             SourceState::None => (ShareSourceState::None, String::new(), ""),
             SourceState::NeedsPicking => (
                 ShareSourceState::Picking,
-                format!("Your desktop asks which screen or window to share. {STAYS_HERE}"),
+                if cfg!(target_os = "android") {
+                    format!("Allow screen capture in Android. {STAYS_HERE}")
+                } else {
+                    format!("Your desktop asks which screen or window to share. {STAYS_HERE}")
+                },
                 "Choose…",
             ),
             SourceState::Checking if portal => (
                 ShareSourceState::Checking,
-                "Choose a screen or window in the dialog of your desktop…".into(),
+                if cfg!(target_os = "android") {
+                    "Waiting for Android screen capture…".into()
+                } else {
+                    "Choose a screen or window in the dialog of your desktop…".into()
+                },
                 "",
             ),
             SourceState::Checking => (

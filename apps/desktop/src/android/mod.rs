@@ -10,6 +10,7 @@ mod camera;
 mod codecs;
 mod jvm;
 mod motion;
+mod screen;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,8 @@ pub fn init(app: &AndroidApp) {
     jvm::set_activity(app.vm_as_ptr(), app.activity_as_ptr());
     mumina_client_core::phone_camera::install(&camera::Bridge);
     mumina_client_core::mediacodec::install(&codecs::Bridge);
+    mumina_client_core::android_screen::install(&screen::Bridge);
+    mumina_client_core::android_audio::install(&screen::Bridge);
     if let Err(e) = jvm::register_natives() {
         eprintln!("mumina: cannot register the activity callbacks: {e}");
     }

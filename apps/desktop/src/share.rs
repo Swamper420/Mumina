@@ -20,7 +20,7 @@ pub mod dialog;
 #[derive(Default)]
 pub struct ShareUi {
     sources: Vec<ScreenSource>,
-    /// Ids behind the "Sound from" combo (index 0 = no app selected).
+    /// Ids behind the "Sound from" combo (index 0 = all except Mumina).
     apps: Vec<Option<String>>,
     setup: ShareSetup,
     /// Counts openings of the dialog.
@@ -240,10 +240,6 @@ fn open_dialog(app: &Rc<MainPresenter>, retest: bool) {
     sd.set_source_index(-1);
     on_setup(app, ShareSetup::default());
     sd.set_open(true);
-    if sd.get_camera_only() {
-        load_sources(app);
-        return;
-    }
     let ctrl = app.ctrl();
     app.spawn(
         async move {
@@ -276,6 +272,7 @@ fn closed(app: &Rc<MainPresenter>) {
 fn source_row(s: &ScreenSource) -> ShareSource {
     let detail = match s.kind {
         ScreenSourceKind::Camera => "Camera".into(),
+        ScreenSourceKind::Portal if s.id == "android:screen" => "Android screen picker".into(),
         ScreenSourceKind::Portal => "Your desktop asks which one".to_string(),
         _ if s.width > 0 && s.height > 0 => format!("{} x {}", s.width, s.height),
         _ => String::new(),
@@ -298,10 +295,16 @@ fn select_source(app: &Rc<MainPresenter>, i: i32) {
     sd.set_source_index(i);
     sd.set_error(SharedString::new());
     let Some(source) = chosen(app) else { return };
-    if !sd.get_camera_only() {
-        setup_call(app, async move |ctrl| {
-            ctrl.set_share_source(Some(source.id)).await;
-        });
+    setup_call(app, async move |ctrl| {
+        ctrl.set_share_source(Some(source.id)).await;
+    });
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn projection_stopped(app: &Rc<MainPresenter>) {
+    let sd = app.ui.global::<ShareDialogState>();
+    if sd.get_open() && source_kind(app) == Some(ScreenSourceKind::Portal) {
+        select_source(app, sd.get_source_index());
     }
 }
 
@@ -371,7 +374,14 @@ fn show_audio(app: &MainPresenter, audio: ShareAudioOptions, saved_app: &str) {
     sd.set_audio_apps(ModelRc::new(VecModel::from(labels)));
     sd.set_audio_app_index(dialog::index(selected.or(Some(0))));
     sd.set_audio_supported(audio.support.available);
-    sd.set_audio_note(audio.support.reason.unwrap_or_default().into());
+    let reason = audio.support.reason.unwrap_or_else(|| {
+        if cfg!(target_os = "android") {
+            "Mumina is excluded. Some apps block sound capture.".into()
+        } else {
+            String::new()
+        }
+    });
+    sd.set_audio_note(reason.into());
     app.model.st.borrow_mut().media.share.apps = ids;
 }
 
@@ -390,11 +400,9 @@ fn wants_sound(app: &MainPresenter) -> bool {
 /// Sound takes a part of the upload.
 fn sync_sound(app: &Rc<MainPresenter>) {
     let sound = wants_sound(app);
-    if !app.ui.global::<ShareDialogState>().get_camera_only() {
-        setup_call(app, async move |ctrl| {
-            ctrl.set_share_setup_sound(sound).await
-        });
-    }
+    setup_call(app, async move |ctrl| {
+        ctrl.set_share_setup_sound(sound).await
+    });
 }
 
 fn start(app: &Rc<MainPresenter>) {

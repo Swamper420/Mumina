@@ -305,6 +305,13 @@ On the phone, Mumina asks for the microphone and notification permissions. While
 shows an ongoing notification: that foreground service keeps voice working with the screen off.
 Swiping Mumina away from the recent apps disconnects it.
 
+Choose **Phone Screen** and approve Android’s capture request. A separate notification
+lets you stop capture. No picture or sound is sent until you tap **Start Sharing**.
+Android 10 or later can also share device sound with microphone permission. Mumina
+excludes its own audio. Apps that disallow playback capture will be silent.
+The screen uses an RGBA ImageReader and hardware MediaCodec H.264 encoding.
+Cameras can start directly without the connection test.
+
 ### 7.1 H.264 Screen Sharing (FFmpeg)
 
 **Bandwidth.** Before the first share, the client measures the upload to the server for a few seconds
@@ -332,7 +339,10 @@ linked**, and the build needs only its headers:
 - **Direct GPU paths:** Linux uses PipeWire DMA-BUFs into VA-API/GL and EGL DMA-BUF display;
   Windows uses DXGI D3D11 textures with GPU cursor compositing and `WGL_NV_DX_interop2` display;
   Android uses NDK `MediaCodec` hardware decoding (`HardwareBuffer` → GLES) and `MediaCodec`
-  camera encoding, falling back to bundled FFmpeg software decoding when needed.
+  screen and camera encoding, falling back to bundled FFmpeg software decoding when needed.
+- Chat videos, watch parties and Files use the desktop hardware decoding preference.
+  Compatible VA-API and D3D11 frames can stay on the GPU. Other frames use a shader
+  upload or software rendering. Android file playback needs the optional FFmpeg bundle.
 - **Multi-GPU Linux:** `MUMINA_VAAPI_DEVICE=/dev/dri/renderD129` selects the VA-API render node.
   VA-API is used only when `libva2`, `libva-drm2` and `libdrm2` are installed; without them the
   client uses NVENC/NVDEC or the CPU.

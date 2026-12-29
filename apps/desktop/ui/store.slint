@@ -505,8 +505,7 @@ export global ShareDialogState {
     in property <string> source-text;
     // "" = nothing to press.
     in property <string> source-button;
-    in property <bool> camera-only;
-    in property <bool> camera: camera-only || (source-index >= 0 && source-index < sources.length && sources[source-index].kind == 3);
+    in property <bool> camera: (source-index >= 0 && source-index < sources.length && sources[source-index].kind == 3);
 
     // --- Connection ---
     in property <ShareTest> test;

@@ -3,6 +3,7 @@
 //!
 //! - **Windows**: WASAPI process loopback of the whole system *excluding* Mumina's process tree
 //!   (Windows 10 2004+, `csrc/mumina_loopback.cpp`).
+//! - **Android 10+**: eligible app playback excluding Mumina via MediaProjection.
 //! - **Linux**: native PipeWire links for one application or all foreign playback streams.
 //!
 //! Capture runs on a dedicated OS thread owned by the caller (never a `cpal` callback); Opus
@@ -15,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::AudioError;
 
+#[cfg(any(test, target_os = "android"))]
+pub mod android;
 #[cfg(mumina_pipewire)]
 mod linux;
 #[cfg(all(target_os = "windows", mumina_loopback))]
@@ -38,7 +41,7 @@ pub const SHARE_AUDIO_MAX_DECODE_LEN: usize = 5760 * SHARE_AUDIO_CHANNELS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShareAudioMode {
-    /// Everything the system plays except Mumina itself (Windows).
+    /// Everything the system plays except Mumina itself (Windows and Android).
     SystemExceptSelf,
     /// Native PipeWire supports all foreign output or a single application.
     SystemOrApplication,
@@ -97,7 +100,15 @@ pub fn share_audio_support() -> ShareAudioSupport {
             reason: None,
         }
     }
-    #[cfg(not(any(mumina_pipewire, all(target_os = "windows", mumina_loopback))))]
+    #[cfg(target_os = "android")]
+    {
+        android::support()
+    }
+    #[cfg(not(any(
+        mumina_pipewire,
+        target_os = "android",
+        all(target_os = "windows", mumina_loopback)
+    )))]
     {
         ShareAudioSupport {
             mode: ShareAudioMode::SystemExceptSelf,
@@ -139,6 +150,8 @@ pub fn open_share_audio(
     source: &ShareAudioSource,
 ) -> Result<Box<dyn ShareAudioCapture>, AudioError> {
     match source {
+        #[cfg(target_os = "android")]
+        ShareAudioSource::SystemExceptSelf => android::open(),
         ShareAudioSource::Synthetic => Ok(Box::new(SyntheticShareAudio::new())),
         #[cfg(mumina_pipewire)]
         ShareAudioSource::Application { id } if !id.trim().is_empty() => {

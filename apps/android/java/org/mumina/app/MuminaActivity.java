@@ -109,6 +109,52 @@ public class MuminaActivity extends NativeActivity {
     native void nativeBack();
 
     native void nativeVisible(boolean visible);
+    native void nativeScreenResult(int id, int size, int hz, String error);
+    native void nativeScreenStopped(int id);
+    native int nativeScreenSize(int width, int height);
+
+    public int screenApi() { return android.os.Build.VERSION.SDK_INT; }
+
+    public void requestScreenCapture(int id) {
+        runOnUiThread(() -> ScreenCapture.request(this, id));
+    }
+
+    public void stopScreenCapture(int id) {
+        runOnUiThread(() -> {
+            ScreenCapture capture = ScreenCapture.current(id);
+            if (capture != null) capture.stop();
+        });
+    }
+
+    public int screenFrame(int id, java.nio.ByteBuffer dst, int timeout) throws InterruptedException {
+        ScreenCapture capture = ScreenCapture.current(id);
+        return capture == null ? -1 : capture.frame(dst, timeout);
+    }
+
+    public String startScreenSound(int id) {
+        ScreenCapture capture = ScreenCapture.current(id);
+        return capture == null ? "Choose your phone screen first." : capture.startSound();
+    }
+
+    public int screenSound(int id, java.nio.ByteBuffer dst) {
+        ScreenCapture capture = ScreenCapture.current(id);
+        return capture == null ? -1 : capture.sound(dst);
+    }
+
+    public void stopScreenSound(int id) {
+        ScreenCapture capture = ScreenCapture.current(id);
+        if (capture != null) capture.stopSound();
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        ScreenCapture.rotated(this);
+    }
+
+    @Override protected void onDestroy() {
+        ScreenCapture.destroy(this);
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -403,6 +449,10 @@ public class MuminaActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ScreenCapture.REQUEST_PROJECTION) {
+            ScreenCapture.result(this, resultCode, data);
+            return;
+        }
         if (requestCode != REQUEST_PICK) {
             return;
         }

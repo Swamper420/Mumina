@@ -251,3 +251,85 @@ fn a_watch_party_fits_a_phone() {
     party.set_has_video(true);
     screen.shot("phone-party", 390, 800);
 }
+
+#[test]
+fn phone_share_dialog_fits() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.global::<Theme>().set_touch(true);
+    ui.show().unwrap();
+    let share = ui.global::<ShareDialogState>();
+    let (pick, raise) = flag();
+    share.on_source_pressed(raise);
+    let (test, raise) = flag();
+    share.on_test_pressed(raise);
+    let (start, raise) = flag();
+    share.on_start(raise);
+    let (sound, raise) = flag();
+    share.on_set_sound(move |_| raise());
+    share.set_sources(model(
+        ["Phone Screen", "Front camera", "Back camera"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| ShareSource {
+                name: name.into(),
+                detail: if i == 0 {
+                    "Android screen picker"
+                } else {
+                    "Camera"
+                }
+                .into(),
+                primary: i == 0,
+                kind: if i == 0 { 1 } else { 3 },
+            }),
+    ));
+    share.set_source_index(0);
+    share.set_audio_supported(true);
+    share.set_audio_note("Mumina is excluded. Some apps block sound capture.".into());
+    for (w, h) in [(390, 800), (800, 390)] {
+        share.set_open(true);
+        share.set_can_start(false);
+        share.set_quality_shown(false);
+        share.set_source_state(ShareSourceState::Picking);
+        share.set_source_button("Choose…".into());
+        share.set_source_text(
+            "Allow screen capture in Android. Nothing is sent before you tap Start Sharing.".into(),
+        );
+        share.set_test(ShareTest::Needed);
+        share.set_test_text("Test your upload speed.".into());
+        share.set_test_button("Test Connection".into());
+        screen.shot("phone-share-pick", w, h);
+        let right = if w == 390 { (280, 360) } else { (555, 674) };
+        let body_y = if w == 390 { (360, 560) } else { (105, 310) };
+        assert!(screen.reaches(&pick, right, body_y), "Choose at {w}");
+        assert!(screen.reaches(&test, right, body_y), "Test at {w}");
+        assert!(share.get_open(), "dialog stayed open during pick at {w}");
+        share.set_source_state(ShareSourceState::Ready);
+        share.set_source_text(
+            "Ready: 864 x 1920 at 120 Hz. Nothing is sent before you tap Start Sharing.".into(),
+        );
+        share.set_source_button("Choose Again…".into());
+        share.set_test(ShareTest::Ready);
+        share.set_test_text("Upload speed: 24 Mbps".into());
+        share.set_test_button("Test Again".into());
+        share.set_quality_shown(true);
+        share.set_resolutions(texts(&["720p", "1080p"]));
+        share.set_resolution_index(1);
+        share.set_frame_rates(texts(&["15 fps", "30 fps", "60 fps"]));
+        share.set_frame_rate_index(1);
+        share.set_output_size("Others get a picture of 864 x 1920 pixels.".into());
+        share.set_can_start(true);
+        screen.shot("phone-share", w, h);
+        let start_y = if w == 390 { (700, 745) } else { (325, 372) };
+        assert!(screen.reaches(&start, right, start_y), "Start at {w}");
+        assert!(share.get_open(), "dialog stayed open after start at {w}");
+        let left = if w == 390 { (42, 132) } else { (140, 238) };
+        screen.scroll_down(left.0 as f32 + 40., if w == 390 { 510. } else { 275. });
+        screen.shot("phone-share-sound", w, h);
+        let sound_y = if w == 390 { (630, 690) } else { (160, 320) };
+        assert!(screen.reaches(&sound, left, sound_y), "Sound at {w}");
+        assert!(share.get_open(), "dialog stayed open after sound at {w}");
+        share.set_open(false);
+        screen.settle();
+    }
+}

@@ -6,6 +6,8 @@ use crate::{
     CaptureConfig, CapturedFrame, PixelFormat, ScreenSource, ScreenSourceKind, VideoError,
 };
 
+#[cfg(any(test, target_os = "android"))]
+pub mod android_screen;
 pub mod cursor;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -69,7 +71,7 @@ pub fn list_screen_sources() -> Vec<ScreenSource> {
     }
     #[cfg(target_os = "android")]
     {
-        crate::phone_camera::list()
+        android_screen::sources(crate::phone_camera::list())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
@@ -106,11 +108,18 @@ pub fn open_screen_capturer(
     {
         windows::open_windows_capturer(source_id, config)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        match source_id {
+            None | Some(android_screen::ID) => android_screen::open(),
+            Some(id) => Err(VideoError::SourceNotFound(id.into())),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         let _ = (source_id, config);
         Err(VideoError::CaptureUnavailable(
-            "native screen capture is only supported on Linux and Windows".to_string(),
+            "native screen capture unavailable on this platform".to_string(),
         ))
     }
 }

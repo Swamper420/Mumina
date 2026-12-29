@@ -68,6 +68,8 @@ pub use media_transfer::{
 };
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_audio::ShareAudioMode;
+#[cfg(target_os = "android")]
+pub use mumina_audio::share_audio::android as android_audio;
 pub use mumina_protocol::{
     AccountEvent, AccountId, AccountInfo, AccountRequest, AttachmentMetaDto, AuthCredential,
     AuthErrorCode, DeviceInfo, InviteInfo, InviteKind, Role, ScreenShareInfo, ServerCapabilities,
@@ -79,7 +81,7 @@ pub use mumina_video::{
     SyntheticScreenCapturer, media_playback_status, set_ffmpeg_search_dirs,
 };
 #[cfg(target_os = "android")]
-pub use mumina_video::{hw::mediacodec, phone_camera};
+pub use mumina_video::{VideoError, capture::android_screen, hw::mediacodec, phone_camera};
 pub use session::{
     AccountSnapshot, ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame,
     SessionEvent, VideoTrackSender,

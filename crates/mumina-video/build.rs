@@ -74,7 +74,11 @@ fn main() {
             !require,
             "MUMINA_REQUIRE_FFMPEG and MUMINA_DISABLE_FFMPEG are mutually exclusive"
         );
-        println!("cargo:warning=FFmpeg hardware codec disabled via MUMINA_DISABLE_FFMPEG=1");
+        // The APK builder reports its selected codec configuration. Android
+        // has a standalone MediaCodec backend even without bundled FFmpeg.
+        if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+            println!("cargo:warning=FFmpeg hardware codec disabled via MUMINA_DISABLE_FFMPEG=1");
+        }
         return;
     }
 
