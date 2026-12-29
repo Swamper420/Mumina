@@ -88,6 +88,19 @@ impl Server {
         self.sign_in_for(device, credential, self.fingerprint).await
     }
 
+    /// A connection that has not said anything yet.
+    pub async fn dial(&self) -> (quinn::Endpoint, quinn::Connection) {
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let policy = Arc::new(PinnedFingerprintPolicy {
+            expected_sha256: self.fingerprint,
+        });
+        let config = build_tofu_client_config(policy).expect("client config");
+        let endpoint = bind_client_endpoint_for(addr, config).expect("endpoint");
+        let connecting = endpoint.connect(addr, "localhost").expect("connect");
+        let conn = connecting.await.expect("connection");
+        (endpoint, conn)
+    }
+
     /// Sign the challenge for the certificate `signed_for`, which should be this server's.
     pub async fn sign_in_for(
         &self,
@@ -95,17 +108,7 @@ impl Server {
         credential: AuthCredential,
         signed_for: [u8; 32],
     ) -> Result<Client, AuthErrorCode> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-        let policy = Arc::new(PinnedFingerprintPolicy {
-            expected_sha256: self.fingerprint,
-        });
-        let config = build_tofu_client_config(policy).expect("client config");
-        let endpoint = bind_client_endpoint_for(addr, config).expect("endpoint");
-        let conn = endpoint
-            .connect(addr, "localhost")
-            .expect("connect")
-            .await
-            .expect("connection");
+        let (endpoint, conn) = self.dial().await;
         let (mut send, mut recv) = conn.open_bi().await.expect("control stream");
         write_stream_kind(&mut send, StreamKind::Control)
             .await

@@ -1,6 +1,7 @@
 //! QUIC transport helpers, self-signed certificate generation, framing, and TOFU certificate pinning.
 
 pub mod framing;
+pub mod probe;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,9 +18,12 @@ pub use quinn;
 
 pub use framing::{
     bind_client_endpoint_for, bind_server_endpoint, peer_cert_fingerprint, read_cbor_frame,
-    read_stream_kind, read_video_frame, read_voice_bind, recv_voice_datagram, send_voice_datagram,
-    write_cbor_frame, write_stream_kind, write_video_frame, write_voice_bind,
+    read_cbor_frame_within, read_stream_kind, read_video_frame, read_voice_bind,
+    recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
+    write_video_frame, write_voice_bind,
 };
+
+pub use probe::{PROBE_ABORT_CODE, ProbeRecordReader, ProbeReplyReader, ProbeWriter, open_probe};
 
 /// QUIC stream priority tiers (higher values are scheduled first when a connection is congested).
 pub const STREAM_PRIORITY_CONTROL: i32 = 10;

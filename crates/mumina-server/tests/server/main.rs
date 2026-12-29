@@ -5,5 +5,6 @@ mod chat;
 mod games;
 mod moderation;
 mod support;
+mod upload_test;
 #[cfg(feature = "web")]
 mod web;

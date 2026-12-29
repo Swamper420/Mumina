@@ -55,6 +55,15 @@ pub async fn write_cbor_frame<T: Serialize>(
 pub async fn read_cbor_frame<T: DeserializeOwned>(
     recv: &mut quinn::RecvStream,
 ) -> Result<Option<T>, NetError> {
+    read_cbor_frame_within(recv, MAX_FRAME_BYTES).await
+}
+
+/// [`read_cbor_frame`] for a message that is never longer than `max_len`. A larger claim is
+/// refused before anything is allocated for it.
+pub async fn read_cbor_frame_within<T: DeserializeOwned>(
+    recv: &mut quinn::RecvStream,
+    max_len: usize,
+) -> Result<Option<T>, NetError> {
     let mut len_buf = [0u8; 4];
     match recv.read_exact(&mut len_buf).await {
         Ok(()) => {}
@@ -63,7 +72,7 @@ pub async fn read_cbor_frame<T: DeserializeOwned>(
     }
 
     let len = u32::from_be_bytes(len_buf) as usize;
-    if len > MAX_FRAME_BYTES {
+    if len > max_len.min(MAX_FRAME_BYTES) {
         return Err(NetError::Protocol(ProtocolError::FrameTooLarge {
             size: len,
         }));
