@@ -11,7 +11,6 @@ use std::ffi::{CString, c_void};
 use std::ptr;
 use std::sync::Arc;
 
-#[expect(unused_imports, reason = "for the PipeWire capture")]
 pub(crate) use egl::MODIFIER_INVALID;
 use egl::{GlContext, unavailable};
 
@@ -104,13 +103,11 @@ impl Converter {
     }
 
     /// Layouts in which this GPU can read `fourcc` pictures.
-    #[expect(dead_code, reason = "for the PipeWire capture")]
     pub fn modifiers(&self, fourcc: u32) -> Vec<u64> {
         self.context.modifiers(fourcc)
     }
 
     /// Whether this GPU can read `buffer`.
-    #[expect(dead_code, reason = "for the PipeWire capture")]
     pub fn can_read(&self, buffer: &DmaBuf) -> bool {
         self.context.import(buffer).is_some()
     }

@@ -23,8 +23,16 @@ pub(super) struct PortalResponseData {
     pub(super) stream: Option<Result<PortalStream, VideoError>>,
 }
 
-/// PipeWire node id plus the stream's reported size, if any.
-pub(super) type PortalStream = (u32, Option<(u32, u32)>);
+/// What the user picked. Position and size are in the desktop's own coordinates, which differ from
+/// pixels on scaled monitors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PortalStream {
+    /// PipeWire node.
+    pub(super) node: u32,
+    /// Only monitors have one.
+    pub(super) position: Option<(i32, i32)>,
+    pub(super) size: Option<(i32, i32)>,
+}
 
 pub(super) fn portal_call_and_wait<A: dbus::arg::AppendAll>(
     conn: &DbusConnection,
@@ -122,27 +130,29 @@ fn extract_portal_stream(results: &PropMap) -> Result<PortalStream, VideoError> 
             VideoError::CaptureFailed("missing PipeWire node_id in portal stream".into())
         })?;
 
-    let mut size: Option<(u32, u32)> = None;
-    if let Some(props) = fields.next()
-        && let Some(mut prop_iter) = props.as_iter()
-    {
-        while let (Some(k), Some(v)) = (prop_iter.next(), prop_iter.next()) {
-            if k.as_str() == Some("size")
-                && let Some(mut dims) = v.as_iter()
-            {
-                let inner = dims.next().and_then(|d| d.as_iter());
-                if let Some(mut pair) = inner {
-                    let w = pair.next().and_then(|x| x.as_i64()).unwrap_or(0);
-                    let h = pair.next().and_then(|x| x.as_i64()).unwrap_or(0);
-                    if w > 0 && h > 0 {
-                        size = Some((w as u32, h as u32));
-                    }
-                }
+    let mut stream = PortalStream {
+        node: node_id,
+        position: None,
+        size: None,
+    };
+    if let Some(mut props) = fields.next().and_then(|p| p.as_iter()) {
+        while let (Some(key), Some(value)) = (props.next(), props.next()) {
+            match key.as_str() {
+                Some("position") => stream.position = pair(value),
+                Some("size") => stream.size = pair(value),
+                _ => {}
             }
         }
     }
+    Ok(stream)
+}
 
-    Ok((node_id, size))
+/// An `(ii)` inside a variant.
+fn pair(value: &dyn RefArg) -> Option<(i32, i32)> {
+    let mut inner = value.as_iter()?;
+    let mut numbers = inner.next()?.as_iter()?;
+    let mut next = || numbers.next()?.as_i64()?.try_into().ok();
+    Some((next()?, next()?))
 }
 
 #[cfg(test)]
@@ -182,18 +192,27 @@ mod tests {
     fn portal_stream_parses_node_id_and_size() {
         let mut props: PropMap = HashMap::new();
         props.insert("size".to_string(), Variant(Box::new((2560i32, 1440i32))));
+        props.insert("position".to_string(), Variant(Box::new((-1920i32, 0i32))));
         props.insert("source_type".to_string(), Variant(Box::new(1u32)));
         let results = start_response_roundtrip(vec![(73u32, props)]);
 
-        let (node_id, size) = extract_portal_stream(&results).expect("parse");
-        assert_eq!(node_id, 73);
-        assert_eq!(size, Some((2560, 1440)));
+        let expected = PortalStream {
+            node: 73,
+            position: Some((-1920, 0)),
+            size: Some((2560, 1440)),
+        };
+        assert_eq!(extract_portal_stream(&results).expect("parse"), expected);
     }
 
     #[test]
     fn portal_stream_without_size_still_yields_node() {
         let results = start_response_roundtrip(vec![(5u32, HashMap::new())]);
-        assert_eq!(extract_portal_stream(&results).expect("parse"), (5, None));
+        let expected = PortalStream {
+            node: 5,
+            position: None,
+            size: None,
+        };
+        assert_eq!(extract_portal_stream(&results).expect("parse"), expected);
     }
 
     #[test]

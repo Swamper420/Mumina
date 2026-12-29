@@ -4035,7 +4035,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.27",
  "tracing",
- "x11-dl",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
