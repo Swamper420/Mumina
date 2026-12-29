@@ -2,8 +2,8 @@
 //!
 //! Plays 48 kHz stereo Opus (`Application::Audio`, `Signal::Music`) into a Mumina voice channel,
 //! saves every downloaded song locally so repeat requests play straight from disk, pre-fetches the
-//! next queued song for gapless transitions, and reconnects automatically on network drops while
-//! keeping its playlist and volume intact.
+//! next queued song for gapless transitions, reconnects automatically on network drops, and keeps
+//! its queue and volume across restarts.
 //!
 //! ```text
 //! MUMINA_BOT_INVITE='mumina://host?invite=...#sha256:...' mumina-music-bot \
@@ -20,6 +20,7 @@ use mumina_bot::music::{
     AsyncMusicCache, MusicBotCore, MusicEngineConfig, YtDlpConfig, YtDlpResolver,
 };
 use mumina_bot::{Bot, BotConfig, BotError, BotEvent, ChannelId, invite_or_env};
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 
 #[derive(Debug, Parser)]
@@ -72,9 +73,9 @@ struct Cli {
     /// Optional Netscape cookies.txt passed to yt-dlp (--cookies).
     #[arg(long)]
     cookies: Option<PathBuf>,
-    /// Maximum items imported by a single !playlist command.
-    #[arg(long, default_value_t = 100)]
-    max_playlist_items: usize,
+    /// Read at most this many songs from one playlist link (all of them by default).
+    #[arg(long)]
+    max_playlist_items: Option<usize>,
     /// Disable attaching 512px yt-dlp thumbnails to Playing / !now chat messages.
     #[arg(long)]
     no_thumbnails: bool,
@@ -154,7 +155,11 @@ async fn main() -> ExitCode {
             MusicEngineConfig {
                 prefix: cli.prefix.clone(),
                 default_volume_pct: cli.volume.min(100),
-                max_playlist_items: cli.max_playlist_items.max(1),
+                max_playlist_items: cli
+                    .max_playlist_items
+                    .map_or(mumina_bot::music::MAX_SONGS, |n| {
+                        n.clamp(1, mumina_bot::music::MAX_SONGS)
+                    }),
                 prefetch_next: true,
                 thumbnails: !cli.no_thumbnails,
                 normalize_loudness: !cli.no_normalize,
@@ -167,10 +172,11 @@ async fn main() -> ExitCode {
         .await,
     );
 
+    let mut shutdown = shutdown_signal();
     let mut backoff = Duration::from_secs(1);
     let mut first_run = true;
     loop {
-        match run_session(&cli, &core, first_run).await {
+        match run_session(&cli, &core, first_run, &mut shutdown).await {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) if err.is_fatal() => {
                 error!("{err}");
@@ -184,7 +190,7 @@ async fn main() -> ExitCode {
                 warn!(error = %err, retry_in = ?backoff, "music bot connection lost");
                 tokio::select! {
                     () = tokio::time::sleep(backoff) => {}
-                    _ = tokio::signal::ctrl_c() => return ExitCode::SUCCESS,
+                    _ = shutdown.wait_for(|stop| *stop) => return ExitCode::SUCCESS,
                 }
                 backoff = (backoff * 2).min(Duration::from_secs(15));
             }
@@ -193,7 +199,36 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_session(cli: &Cli, core: &Arc<MusicBotCore>, first_run: bool) -> Result<(), BotError> {
+/// Turns true on Ctrl+C, or when systemd stops the service.
+fn shutdown_signal() -> watch::Receiver<bool> {
+    let (stop, stopped) = watch::channel(false);
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::terminate()) {
+                Ok(mut terminate) => tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                },
+                Err(_) => {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+        let _ = stop.send(true);
+    });
+    stopped
+}
+
+async fn run_session(
+    cli: &Cli,
+    core: &Arc<MusicBotCore>,
+    first_run: bool,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Result<(), BotError> {
     let mut config = BotConfig::new_music(&cli.server, &cli.nickname, cli.data_dir.clone());
     config.invite_uri = invite_or_env(cli.invite.as_deref());
     config.fingerprint.clone_from(&cli.fingerprint);
@@ -218,8 +253,11 @@ async fn run_session(cli: &Cli, core: &Arc<MusicBotCore>, first_run: bool) -> Re
 
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
+            _ = shutdown.wait_for(|stop| *stop) => {
                 info!("shutting down music bot");
+                if let Err(err) = core.save_queue().await {
+                    warn!(error = %err, "could not store the queue");
+                }
                 drop(engine);
                 if let Ok(bot) = Arc::try_unwrap(bot) {
                     bot.disconnect().await;

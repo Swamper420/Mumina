@@ -1,11 +1,17 @@
-//! Now Playing and Queue rendering + thumbnail hydration for `MusicWin`.
+//! The current song and the queue, from the bot's panel.
 
 use super::*;
 
+/// Queues up to this long are read to the end right away.
+const READ_WHOLE: usize = 1000;
+
 impl MusicWin {
-    pub(super) fn render_now_playing(&self, app: &Rc<MusicPresenter>, music: &MusicPanel) {
+    pub(super) fn render_now_playing(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        music: &MusicPanel,
+    ) {
         let ms = self.state();
-        let bot = self.bot().unwrap_or_default();
         ms.set_status(rows::status_code(music.status));
         ms.set_repeat(match music.repeat {
             MusicRepeat::Off => 0,
@@ -13,6 +19,7 @@ impl MusicWin {
             MusicRepeat::One => 2,
         });
         ms.set_bot_notice(music.notice.clone().unwrap_or_default().into());
+        ms.set_bot_warning(music.warning.clone().unwrap_or_default().into());
         let (cache, cache_tip) = rows::cache_text(
             music.library_count,
             music.library_bytes,
@@ -20,14 +27,13 @@ impl MusicWin {
         );
         ms.set_cache_text(cache.into());
         ms.set_cache_tip(cache_tip.into());
-        if self.local.borrow().seen_volume != Some(music.volume_pct) {
-            self.local.borrow_mut().seen_volume = Some(music.volume_pct);
-            ms.set_volume(f32::from(music.volume_pct));
-        }
-        let current = music
-            .current
-            .as_ref()
-            .filter(|_| music.status != MusicStatus::Stopped);
+        ms.set_undo_text(music.undo.clone().unwrap_or_default().into());
+        ms.set_library_count(i32::try_from(music.library_count).unwrap_or(i32::MAX));
+        ms.set_queue_total(i32::try_from(music.queue_total).unwrap_or(i32::MAX));
+        self.show_volume(app, music.volume_pct);
+        self.show_library_artist(app);
+        // A stopped player keeps its place: Play starts with this song.
+        let current = music.current.as_ref();
         ms.set_has_current(current.is_some());
         ms.set_current_cached(current.is_some_and(|t| t.cached));
         let Some(track) = current else {
@@ -58,155 +64,161 @@ impl MusicWin {
         } else {
             SharedString::new()
         });
-        let art = track
-            .has_thumbnail
-            .then(|| thumb(app, bot, &track.key, ART_PX))
-            .flatten();
-        ms.set_has_art(art.is_some());
-        ms.set_art(art.unwrap_or_default());
+        // The next song's cover follows on its own; the last one's must not stay.
+        let other = self.local.borrow().art_of.as_ref() != Some(&track.key);
+        if other {
+            self.local.borrow_mut().art_of = Some(track.key.clone());
+            ms.set_has_art(false);
+            ms.set_art(slint::Image::default());
+        }
+        self.fill_covers(app);
     }
 
-    pub(super) fn render_queue(self: &Rc<Self>, app: &Rc<MusicPresenter>, panel: &MusicPanel) {
-        let Some(bot) = self.bot() else { return };
-        let mut music = panel.clone();
-        let revision = panel.queue_revision;
-        let mut l = self.local.borrow_mut();
-        if l.queue_revision != revision {
-            l.queue_revision = revision;
-            l.queue_loading = false;
-            if l.queue_ids == panel.queue_ids {
-                l.tracks.clear();
-            }
-            let live: std::collections::HashSet<_> = panel.queue_ids.iter().copied().collect();
-            l.tracks.retain(|id, _| live.contains(id));
-            l.queue_ids.clone_from(&panel.queue_ids);
-        }
-        l.tracks.extend(
-            panel
-                .queue_ids
-                .iter()
-                .copied()
-                .zip(panel.queue.iter().cloned()),
-        );
-        music.queue = panel
-            .queue_ids
-            .iter()
-            .map_while(|id| l.tracks.get(id).cloned())
-            .collect();
-        let offset = music.queue.len() as u32;
-        let fetch = music.queue.len() < panel.queue_ids.len() && !l.queue_loading;
-        if fetch {
-            l.queue_loading = true;
-        }
-        drop(l);
-        if fetch {
-            let w = Rc::downgrade(self);
-            super::super::send(
-                app,
-                bot,
-                MusicRequest::QueuePage {
-                    revision,
-                    offset,
-                    limit: mumina_protocol::MAX_PANEL_PAGE,
-                },
-                move |app, res| {
-                    let Some(ui) = w.upgrade() else { return };
-                    let mut l = ui.local.borrow_mut();
-                    if l.bot != Some(bot) || l.queue_revision != revision {
-                        return;
-                    }
-                    l.queue_loading = false;
-                    if let Ok(BotPanelResponse::Music(MusicResponse::QueuePage {
-                        revision: r,
-                        offset: o,
-                        tracks,
-                    })) = res
-                        && r == revision
-                        && o == offset
-                        && !tracks.is_empty()
-                    {
-                        let ids = l.queue_ids[offset as usize..].to_vec();
-                        l.tracks.extend(ids.into_iter().zip(tracks));
-                        drop(l);
-                        render(app);
-                    } else {
-                        drop(l);
-                        ui.show_error("Could not load queue page. Refreshing on the next update.");
-                    }
-                },
-            );
-        }
-        let music = &music;
-        let ms = self.state();
-        let rows = self.prepare(app, LIST_QUEUE, rows::queue_rows(music));
-        sync(&self.queue, rows);
-        ms.set_queue_current(
-            music
-                .current_index
-                .and_then(|i| i32::try_from(i).ok())
-                .unwrap_or(-1),
-        );
-        let more = music.queue_total as usize - music.queue.len().min(music.queue_total as usize);
-        let mut summary = match music.queue_total {
-            0 => "The queue is empty.".to_string(),
-            1 => "1 song in the queue".to_string(),
-            n => format!("{n} songs in the queue"),
-        };
-        if more > 0 {
-            summary.push_str(&format!(" (loading {more})"));
-        }
-        let left = music.remaining_ms.unwrap_or_default();
-        if left > 0 {
-            summary.push_str(&format!(" · {} left", rows::clock(left)));
-        }
-        ms.set_summary(summary.into());
-    }
-
-    /// Re-read history and library when the bot played or cached something new.
-    pub(super) fn refresh_stale_lists(
-        self: &Rc<Self>,
-        app: &Rc<MusicPresenter>,
-        music: &MusicPanel,
-    ) {
-        let current = music.current.as_ref().map(|t| t.key.clone());
-        let (history, library) = {
+    pub(super) fn render_queue(self: &Rc<Self>, app: &Rc<MusicPresenter>, music: &MusicPanel) {
+        let changed = {
             let mut l = self.local.borrow_mut();
-            let history = l.seen_current != current;
-            let library = l.seen_library != music.library_count;
-            l.seen_current = current;
-            l.seen_library = music.library_count;
-            if history {
-                l.loaded[0] = false;
-            }
-            if library {
-                l.loaded[1] = false;
-            }
-            (history, library)
+            l.queue.apply(music);
+            l.queue.take_changed()
         };
-        let tab = self.state().get_tab();
-        if (history && tab == TAB_HISTORY) || (library && tab == TAB_LIBRARY) {
-            self.load_tab(app);
-        } else if tab != TAB_QUEUE {
-            self.load_tab_if_needed(app);
+        self.check_drag();
+        if changed {
+            self.show_queue(app);
+            if self.state().get_search_open() {
+                self.find_queued(app);
+            }
+        } else {
+            self.show_queue_current();
         }
+        let ms = self.state();
+        ms.set_summary(rows::queue_summary(music.queue_total, music.remaining_ms).into());
+        ms.set_position_in_queue(
+            match music.current_index.filter(|_| music.queue_total > 0) {
+                Some(i) if music.status == MusicStatus::Stopped => {
+                    format!("Stopped · {} of {}", i + 1, music.queue_total)
+                }
+                Some(i) => format!("Song {} of {}", i + 1, music.queue_total),
+                None => String::new(),
+            }
+            .into(),
+        );
+        self.load_queue_page(app);
     }
 
-    /// Fill each row's cover from the cache, asking for the ones it lacks.
-    pub(super) fn with_thumbs(
-        &self,
-        app: &Rc<MusicPresenter>,
-        mut rows: Vec<MusicRow>,
-    ) -> Vec<MusicRow> {
-        let bot = self.bot().unwrap_or_default();
-        for row in &mut rows {
-            if row.art {
-                let id = super::super::thumb_id(bot, ROW_PX, &row.key);
-                if let Some(image) = app.model.local.borrow().thumbs.get(&id) {
-                    row.thumb = image;
-                    row.has_thumb = true;
+    /// Draw the queue through its filter.
+    pub(super) fn show_queue(&self, app: &Rc<MusicPresenter>) {
+        let query = self.state().get_queue_query().to_string();
+        let rows: Vec<MusicRow> = {
+            let mut l = self.local.borrow_mut();
+            let rows = l.queue.matching(&query).map(|i| l.queue.row(i)).collect();
+            l.queue_query = query;
+            rows
+        };
+        self.show_rows(app, LIST_QUEUE, rows);
+        self.show_queue_current();
+    }
+
+    /// The same songs, maybe another one of them playing.
+    fn show_queue_current(&self) {
+        let (at, filtered) = {
+            let l = self.local.borrow();
+            (l.queue.current_index(), !l.queue_query.trim().is_empty())
+        };
+        let ms = self.state();
+        let number = at.map_or(0, |i| i32::try_from(i + 1).unwrap_or(0));
+        let mark = |at: usize, current: bool| {
+            if let Some(mut row) = self.queue.row_data(at)
+                && row.current != current
+            {
+                row.current = current;
+                self.queue.set_row_data(at, row);
+            }
+        };
+        let row = if filtered {
+            self.queue.iter().position(|r| r.number == number)
+        } else {
+            at
+        };
+        let before = usize::try_from(ms.get_queue_current()).ok();
+        if let Some(before) = before.filter(|_| before != row) {
+            mark(before, false);
+        }
+        if let Some(row) = row {
+            mark(row, true);
+        }
+        ms.set_queue_current(row.map_or(-1, |i| i32::try_from(i).unwrap_or(-1)));
+    }
+
+    /// Read what the queue on screen lacks; all of it while something searches it.
+    pub(super) fn load_queue_page(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
+        let Some(bot) = self.bot() else {
+            return;
+        };
+        let ms = self.state();
+        let searched = ms.get_search_open() || !ms.get_queue_query().trim().is_empty();
+        let request = {
+            let mut l = self.local.borrow_mut();
+            let (first, last) = l.on_screen[LIST_QUEUE as usize];
+            let whole = searched || l.queue.len() <= READ_WHOLE;
+            // Filtered rows are all there; their places say nothing about the queue.
+            let (first, last) = if l.queue_query.trim().is_empty() {
+                (first, last)
+            } else {
+                (0, 0)
+            };
+            l.queue.next_page(first, last, whole)
+        };
+        let Some(MusicRequest::QueuePage { revision, .. }) = request else {
+            return;
+        };
+        let w = Rc::downgrade(self);
+        super::super::send(app, bot, request.expect("a page"), move |app, res| {
+            let Some(ui) = w.upgrade().filter(|ui| ui.bot() == Some(bot)) else {
+                return;
+            };
+            let Ok(BotPanelResponse::Music(MusicResponse::QueuePage {
+                revision,
+                offset,
+                tracks,
+            })) = res
+            else {
+                // The next change of the queue asks again.
+                ui.local.borrow_mut().queue.page_failed(revision);
+                return;
+            };
+            let new = ui
+                .local
+                .borrow_mut()
+                .queue
+                .insert_page(revision, offset, tracks);
+            if new.is_empty() {
+                return;
+            }
+            ui.show_queue_page(app, new);
+            ui.load_queue_page(app);
+        });
+    }
+
+    fn show_queue_page(self: &Rc<Self>, app: &Rc<MusicPresenter>, new: std::ops::Range<usize>) {
+        if self.state().get_search_open() {
+            self.find_queued(app);
+        }
+        if !self.local.borrow().queue_query.trim().is_empty() {
+            self.show_queue(app);
+            return;
+        }
+        let mut rows: Vec<MusicRow> = {
+            let l = self.local.borrow();
+            new.clone().map(|i| l.queue.row(i)).collect()
+        };
+        self.mark(LIST_QUEUE, &mut rows);
+        for (i, mut row) in new.zip(rows) {
+            if let Some(old) = self.queue.row_data(i) {
+                lists::keep_cover(&mut row, &old);
+                if row != old {
+                    self.queue.set_row_data(i, row);
                 }
             }
         }
-        rows
+        self.fill_covers(app);
     }
 }

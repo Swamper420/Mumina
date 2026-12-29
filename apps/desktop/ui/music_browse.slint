@@ -1,0 +1,183 @@
+// Browsing what the bot keeps: handmade playlists, artists with their albums, saved songs, play
+// history.
+
+import { Theme } from "theme.slint";
+import { AeroComboBox, SegmentedButtons } from "widgets.slint";
+import { MusicState } from "music_state.slint";
+import { EmptyText, FilterBox, HeaderButton, PaneHeader, SelectionBar } from "music_row.slint";
+import { SongList } from "music_songlist.slint";
+import { CoverGrid } from "music_grid.slint";
+import { ArtistHero } from "music_detail.slint";
+
+component HeaderCombo inherits VerticalLayout {
+    in property <[string]> model;
+    in-out property <int> current-index;
+    in property <length> combo-width: 128px;
+    callback selected();
+    alignment: center;
+    horizontal-stretch: 0;
+    AeroComboBox {
+        width: root.combo-width;
+        model: root.model;
+        current-index <=> root.current-index;
+        tip: "Sort order";
+        selected => { root.selected(); }
+    }
+}
+
+export component PlaylistsPane inherits VerticalLayout {
+    property <bool> tight: root.width < 600px;
+    PaneHeader {
+        title: Theme.touch ? "" : "Playlists";
+        facts: Theme.touch ? "" : MusicState.playlist-count == 1 ? "1 playlist" : MusicState.playlist-count + " playlists";
+        FilterBox {
+            horizontal-stretch: Theme.touch ? 1 : 0;
+            placeholder: "Filter playlists";
+            text <=> MusicState.playlist-query;
+            edited => { MusicState.cards-changed(); }
+        }
+        HeaderCombo {
+            combo-width: root.tight ? 100px : 128px;
+            model: ["By name", "Last changed"];
+            current-index <=> MusicState.playlist-sort;
+            selected => { MusicState.cards-changed(); }
+        }
+        if !Theme.touch: HeaderButton {
+            text: root.tight ? "" : "Save queue";
+            icon: @image-url("icons/queue-add.svg");
+            enabled: MusicState.queue-total > 0;
+            tip: "Save the whole queue as a playlist";
+            clicked => { MusicState.ask-new-playlist(true); }
+        }
+        HeaderButton {
+            text: Theme.touch ? "" : "New";
+            icon: @image-url("icons/plus.svg");
+            primary: true;
+            tip: "Create an empty playlist";
+            clicked => { MusicState.ask-new-playlist(false); }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if MusicState.playlist-cards.length == 0: EmptyText {
+            icon: MusicState.playlist-query != "" ? @image-url("icons/search.svg") : @image-url("icons/list.svg");
+            text: MusicState.playlist-query != "" ? "No playlist matches" : MusicState.list-loading ? "Loading playlists…" : "No playlists yet";
+            hint: MusicState.playlist-query != "" || MusicState.list-loading ? "" : "Create one, save the queue, or use “Add to playlist” on any song. Imported albums are under Artists & albums.";
+        }
+        CoverGrid {
+            grid: 0;
+            cards: MusicState.playlist-cards;
+            query: MusicState.playlist-query + MusicState.playlist-sort;
+            saved <=> MusicState.playlists-scroll;
+        }
+    }
+}
+
+export component ArtistsPane inherits VerticalLayout {
+    in property <length> space;
+    property <bool> tight: root.width < 600px;
+    if MusicState.artist-name != "": ArtistHero { short: root.space < 400px && (!Theme.touch || root.width > 480px); }
+    if MusicState.artist-name == "": PaneHeader {
+        title: Theme.touch ? "" : root.tight ? "" : "Artists & albums";
+        facts: Theme.touch || root.tight ? "" : (MusicState.artist-count == 1 ? "1 artist" : MusicState.artist-count + " artists") + "  ·  " + (MusicState.album-count == 1 ? "1 album" : MusicState.album-count + " albums");
+        VerticalLayout {
+            alignment: center;
+            SegmentedButtons {
+                options: ["Artists", "Albums"];
+                current-index <=> MusicState.artist-mode;
+                selected => { MusicState.cards-changed(); }
+            }
+        }
+        FilterBox {
+            horizontal-stretch: Theme.touch ? 1 : 0;
+            placeholder: MusicState.artist-mode == 0 ? "Filter artists" : "Filter albums";
+            text <=> MusicState.artist-filter;
+            edited => { MusicState.cards-changed(); }
+        }
+        HeaderButton {
+            text: Theme.touch ? "" : "Import artist…";
+            icon: @image-url("icons/plus.svg");
+            primary: true;
+            tip: "Find an artist on YouTube and save their albums";
+            clicked => { MusicState.artist-open-dialog(""); }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if (MusicState.artist-mode == 0 && MusicState.artist-name == "" ? MusicState.artist-cards.length : MusicState.album-cards.length) == 0: EmptyText {
+            icon: MusicState.artist-filter != "" ? @image-url("icons/search.svg") : @image-url("icons/album.svg");
+            text: MusicState.artist-filter != "" ? "Nothing matches" : MusicState.list-loading ? "Loading albums…" : "No albums yet";
+            hint: MusicState.artist-filter != "" || MusicState.list-loading ? "" : "Import an artist to get their albums with covers. A playlist can be moved here from its menu.";
+        }
+        if MusicState.artist-name == "" && MusicState.artist-mode == 0: CoverGrid {
+            grid: 1;
+            cards: MusicState.artist-cards;
+            query: MusicState.artist-filter;
+            saved <=> MusicState.artists-scroll;
+        }
+        if MusicState.artist-name != "" || MusicState.artist-mode == 1: CoverGrid {
+            grid: 2;
+            cards: MusicState.album-cards;
+            query: MusicState.artist-filter;
+            saved <=> MusicState.albums-scroll;
+        }
+    }
+}
+
+export component SongsPane inherits VerticalLayout {
+    property <bool> tight: root.width < 600px;
+    PaneHeader {
+        title: Theme.touch ? "" : "Songs";
+        facts: Theme.touch || root.tight ? "" : MusicState.library-summary;
+        FilterBox {
+            horizontal-stretch: Theme.touch ? 1 : 0;
+            placeholder: "Filter saved songs";
+            text <=> MusicState.library-query;
+            edited => { MusicState.library-changed(); }
+        }
+        HeaderCombo {
+            model: MusicState.sort-options;
+            current-index <=> MusicState.library-sort;
+            selected => { MusicState.library-changed(); }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if MusicState.library.length == 0: EmptyText {
+            icon: MusicState.library-query != "" ? @image-url("icons/search.svg") : @image-url("icons/music.svg");
+            text: MusicState.list-loading ? "Loading saved songs…" : MusicState.library-query != "" ? "No matching songs" : "No saved songs yet";
+            hint: MusicState.list-loading || MusicState.library-query != "" ? "" : "The bot saves every song the first time it plays.";
+        }
+        SongList {
+            rows: MusicState.library;
+            list: 2;
+            query: MusicState.library-query + MusicState.library-sort;
+        }
+    }
+    if MusicState.selected-count > (Theme.touch ? 0 : 1): SelectionBar { list: 2; }
+}
+
+export component HistoryPane inherits VerticalLayout {
+    PaneHeader {
+        title: Theme.touch ? "" : "History";
+        facts: "Newest first";
+        HeaderButton {
+            icon: @image-url("icons/refresh.svg");
+            tip: "Reload";
+            clicked => { MusicState.refresh(); }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if MusicState.history.length == 0: EmptyText {
+            icon: @image-url("icons/history.svg");
+            text: MusicState.list-loading ? "Loading history…" : "Nothing has played yet";
+            hint: MusicState.list-loading ? "" : "Songs the bot plays show up here.";
+        }
+        SongList {
+            rows: MusicState.history;
+            list: 1;
+        }
+    }
+    if MusicState.selected-count > (Theme.touch ? 0 : 1): SelectionBar { list: 1; }
+}

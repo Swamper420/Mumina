@@ -157,6 +157,11 @@ binary on `PATH`). Both `mumina-bot` and `mumina-music-bot` ship together in
 `mumina-bot-linux-x86_64.tar.gz` / `mumina-bot-linux-aarch64.tar.gz` along with the bundled FFmpeg
 libraries.
 
+Keep `yt-dlp` up to date, because YouTube changes break old versions and Mumina does not update it.
+The bot checks the version every hour. When it is more than 90 days old or does not run, the player
+shows a warning. Distribution packages are often older than that; the standalone binary updates with
+`yt-dlp -U`. A failed download is retried twice before the song is skipped.
+
 To build from source:
 
 ```bash
@@ -187,7 +192,7 @@ export MUMINA_BOT_INVITE='mumina://chat.example.org:7474?invite=...#sha256:...'
 | `--bitrate` | Stereo Opus bitrate in kbps (`32–256`, default `192`). |
 | `--yt-dlp` | Path to the `yt-dlp` binary (default `yt-dlp`). |
 | `--cookies` | Optional Netscape `cookies.txt` passed to `yt-dlp --cookies`. |
-| `--max-playlist-items` | Max tracks added by one `!playlist` command (default `100`). |
+| `--max-playlist-items` | Read at most this many songs from one playlist link. By default all of them are added (the queue and each playlist hold up to 10,000 songs). |
 | `--no-thumbnails` | Disable attaching 512px `yt-dlp` thumbnails to Playing / `!now` chat messages. |
 | `--no-normalize` | Disable automatic loudness normalization (default: on, leveled toward −14 dBFS with peak protection). |
 | `--no-autostop` | Keep playing even after every human leaves the voice channel (default: stops automatically). |
@@ -195,8 +200,9 @@ export MUMINA_BOT_INVITE='mumina://chat.example.org:7474?invite=...#sha256:...'
 | `--greeting` | Optional message posted after joining. |
 | `--no-chat-announce` | Do not post a "Playing …" chat message for each song (the desktop player shows it anyway). |
 
-Use `deploy/mumina-music-bot.service` to run it under systemd. The playlist, saved volume, and
-repeat mode are preserved across transient reconnects.
+Use `deploy/mumina-music-bot.service` to run it under systemd. The queue, volume and repeat mode
+are kept in `cache.db` and survive reconnects, restarts and updates. A restarted bot waits on the
+song it was at; `!play` starts that song again from the beginning.
 
 ### Music chat commands
 
@@ -210,7 +216,7 @@ repeat mode are preserved across transient reconnects.
 | `!stop` | Stop playback (keeps the playlist intact). |
 | `!skip` | Jump to the next song in the playlist. |
 | `!prev` | Jump to the previous song. |
-| `!volume [0-100]` | Show or change the playback volume (takes effect immediately, persisted across restarts). |
+| `!volume [0-100]` | Show or change the playback volume (glides to the new level within about a second, persisted across restarts). |
 | `!now` / `!np` | Show the current song, progress bar, position, volume, and cache status. |
 | `!queue [page]` / `!q [page]` | Display items in the playlist. |
 | `!seek <1:30 \| +15 \| -10>` | Seek inside the current song. |
@@ -237,28 +243,30 @@ same YouTube video — even through different URL forms (`youtu.be/...`, `youtub
 - **Empty-channel auto-stop:** when the last human listener leaves the bot's voice channel,
   playback stops automatically while keeping the playlist intact for `!play`.
 
-### Music player window (desktop)
+### Music player (desktop and Android)
 
-The desktop shows the music bot in a **now-playing bar** above the voice controls in the sidebar.
-The bar has the cover, title, progress and previous / play-pause / next buttons. It follows the
-music bot in your voice channel, else the one in the chat channel you read, else any music bot.
+The app shows the music bot in a **now-playing bar**. It follows the music bot in your voice
+channel, else the one in the chat channel you read, else any music bot. Click the bar to open the
+**Music** page. On the desktop, *Detach* moves it to its own window.
 
-Click the bar to open the **Music** window:
-
-- **Now playing:** large cover, a link to the song, seek bar, transport, shuffle, repeat and
-  the bot's volume.
-- **Add box:** paste a link or type a search, then *Add*, *Play next* or *Play now*. Press
-  `Ctrl+L` to focus it.
-- **Queue:** play, reorder or remove songs, shuffle, clear, or save the queue as a playlist.
+- **Player:** cover, seek bar, previous / play-pause / next, shuffle, repeat and the bot's volume,
+  always at the bottom. On a phone, tap the small player to open the full one.
+- **Search box:** type to search your artists, albums, playlists, songs and the queue at once.
+  YouTube is only searched when you press its button or `Ctrl+Enter`. Paste a link to add it.
+- **Queue:** opens at the current song. After scrolling away, *Jump to now playing* (`Ctrl+J`)
+  brings you back. Drag songs to reorder them; near the top or bottom edge the list scrolls by
+  itself. *Undo* brings back songs you removed or cleared.
+- **Playlists:** the ones people made by hand.
+- **Artists & albums:** imported albums and discographies, grouped by artist. *Import artist* adds an
+  artist's albums from YouTube, and *New releases* on an artist's page lists what is missing here.
+  Use a playlist's "…" menu if it ended up in the wrong place.
+- **Songs:** everything saved on the bot's disk.
 - **History:** every song the bot played, newest first, with who queued it.
-- **Library:** the bot's saved songs, searchable and sortable by recently played, most played,
-  title or recently added. They play straight from the bot's disk.
-- **Playlists:** create, rename and delete playlists, add any song from the other lists, and
-  queue or play a whole list.
 
-Hover a song for its actions. Double-click a song to play it now, and right-click a song to
-copy its link. Everyone on the server can control the bot, just as with chat commands. The
-history and playlists live in the bot's `cache.db`.
+Right-click a song (or tap its row on a phone) for everything you can do with it. Hold Ctrl or Shift
+while clicking to pick several songs; on a phone, hold one. If songs you add are already coming up, or already in the
+playlist, the app asks whether to skip them. Everyone on the server can control the bot, just as with
+chat commands. The queue, history and playlists live in the bot's `cache.db`.
 
 ---
 

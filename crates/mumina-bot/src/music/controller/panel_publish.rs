@@ -17,6 +17,7 @@ use crate::music::cache::{CacheStats, CachedTrack};
 use crate::music::commands::RepeatMode;
 use crate::music::library::SavedSong;
 use crate::music::playlist::{PlaybackStatus, TrackEntry};
+use crate::music::thumb::has_remote_cover;
 
 /// How often the publisher looks for changes it was not told about.
 const PUBLISH_TICK: Duration = Duration::from_millis(500);
@@ -123,6 +124,7 @@ pub(super) fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicP
         && prev.library_bytes == panel.library_bytes
         && prev.library_limit_bytes == panel.library_limit_bytes
         && prev.notice == panel.notice
+        && prev.warning == panel.warning
         && prev.queue == panel.queue;
     if !same {
         return true;
@@ -133,6 +135,7 @@ pub(super) fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicP
 }
 
 pub(super) async fn build_panel(core: &MusicBotCore, bot: &Bot, stats: CacheStats) -> MusicPanel {
+    let warning = core.tool_warning().await;
     let st = core.state.lock().await;
     let position_ms = match st.status {
         PlaybackStatus::Playing | PlaybackStatus::Paused => {
@@ -170,11 +173,16 @@ pub(super) async fn build_panel(core: &MusicBotCore, bot: &Bot, stats: CacheStat
         library_count: u32::try_from(stats.track_count).unwrap_or(u32::MAX),
         library_bytes: stats.total_bytes,
         library_limit_bytes: stats.limit_bytes,
+        undo: match st.playlist.undo_len() {
+            0 => None,
+            n => Some(format!("{n} song{}", plural(n))),
+        },
         notice: st
             .notice
             .as_ref()
             .filter(|(_, at)| at.elapsed() < NOTICE_TTL)
             .map(|(text, _)| clip_panel_text(text)),
+        warning,
         command_prefix: core.config.prefix.clone(),
     }
 }
@@ -228,7 +236,8 @@ pub(super) fn track_view(entry: &TrackEntry) -> MusicTrack {
         requested_by: clip_chars(&entry.requested_by, 64),
         // Avoid a filesystem check per queued song on every tick.
         cached: entry.local_path.is_some(),
-        has_thumbnail: entry.thumb_path.is_some(),
+        has_thumbnail: entry.thumb_path.is_some()
+            || entry.canonical_key.as_deref().is_some_and(has_remote_cover),
     }
 }
 
@@ -241,7 +250,7 @@ pub(super) fn cached_track_view(track: &CachedTrack) -> MusicTrack {
         url: web_link(&track.source_url),
         requested_by: String::new(),
         cached: true,
-        has_thumbnail: track.thumb_path.is_some(),
+        has_thumbnail: track.thumb_path.is_some() || has_remote_cover(&track.canonical_key),
     }
 }
 
@@ -263,7 +272,7 @@ pub(super) fn saved_track_view(
             url: web_link(&song.source_url),
             requested_by: clip_chars(requested_by, 64),
             cached: false,
-            has_thumbnail: false,
+            has_thumbnail: song.canonical_key.as_deref().is_some_and(has_remote_cover),
         },
     }
 }
@@ -321,6 +330,7 @@ pub(super) const fn is_quick(request: &MusicRequest) -> bool {
             | MusicRequest::RemoveQueued { .. }
             | MusicRequest::MoveQueued { .. }
             | MusicRequest::ClearQueue { .. }
+            | MusicRequest::UndoQueue
     )
 }
 

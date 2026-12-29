@@ -1,15 +1,13 @@
 //! Picked rows of one Music window list: click picks one, Ctrl+click toggles, Shift+click picks
 //! a range from the last plain or Ctrl click (pure, unit-tested).
 
-/// A row as the selection knows it: its id in the list, and the song key that guards against
-/// ids that now point at another song (queue indices shift when the queue changes).
-pub type RowRef = (i32, String);
+use std::collections::HashSet;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Selection {
-    /// List the rows belong to (`-1` when nothing is picked).
+    /// List the rows belong to (only meaningful while something is picked).
     list: i32,
-    picked: Vec<RowRef>,
+    picked: HashSet<i32>,
     anchor: Option<i32>,
 }
 
@@ -26,7 +24,7 @@ impl Selection {
 
     #[must_use]
     pub fn contains(&self, list: i32, id: i32) -> bool {
-        self.list == list && self.picked.iter().any(|(p, _)| *p == id)
+        self.list == list && self.picked.contains(&id)
     }
 
     pub fn clear(&mut self) {
@@ -35,71 +33,58 @@ impl Selection {
     }
 
     /// Apply a click on row `id` of `list`; `rows` is the list as shown, in order.
-    pub fn click(&mut self, list: i32, id: i32, ctrl: bool, shift: bool, rows: &[RowRef]) {
+    pub fn click(&mut self, list: i32, id: i32, ctrl: bool, shift: bool, rows: &[i32]) {
         if self.list != list {
             self.clear();
             self.list = list;
         }
-        let Some(key) = rows.iter().find(|(r, _)| *r == id).map(|(_, k)| k.clone()) else {
+        let place = |id: i32| rows.iter().position(|r| *r == id);
+        let Some(at) = place(id) else {
             return;
         };
-        let anchor_at = self
-            .anchor
-            .and_then(|a| rows.iter().position(|(r, _)| *r == a));
-        let at = rows.iter().position(|(r, _)| *r == id);
-        if let (true, Some(from), Some(to)) = (shift, anchor_at, at) {
-            let range = &rows[from.min(to)..=from.max(to)];
+        if let (true, Some(from)) = (shift, self.anchor.and_then(place)) {
             if !ctrl {
                 self.picked.clear();
             }
-            for row in range {
-                if !self.picked.contains(row) {
-                    self.picked.push(row.clone());
-                }
-            }
+            self.picked.extend(&rows[from.min(at)..=from.max(at)]);
             return;
         }
         if ctrl {
-            if let Some(i) = self.picked.iter().position(|(p, _)| *p == id) {
-                self.picked.remove(i);
-            } else {
-                self.picked.push((id, key));
+            if !self.picked.remove(&id) {
+                self.picked.insert(id);
             }
         } else {
-            self.picked = vec![(id, key)];
+            self.picked = HashSet::from([id]);
         }
         self.anchor = Some(id);
     }
 
-    pub fn select_all(&mut self, list: i32, rows: &[RowRef]) {
+    pub fn select_all(&mut self, list: i32, rows: &[i32]) {
         self.list = list;
-        self.picked = rows.to_vec();
-        self.anchor = rows.first().map(|(id, _)| *id);
+        self.picked = rows.iter().copied().collect();
+        self.anchor = rows.first().copied();
     }
 
-    /// Drop picks of `list` whose row is gone or now holds another song.
-    pub fn retain_shown(&mut self, list: i32, rows: &[RowRef]) {
-        if self.list != list {
+    /// Drop picks of `list` whose row is gone.
+    pub fn retain_shown(&mut self, list: i32, rows: impl Iterator<Item = i32>) {
+        if self.list != list || self.picked.is_empty() {
             return;
         }
-        self.picked.retain(|p| rows.contains(p));
-        if self
-            .anchor
-            .is_some_and(|a| !self.picked.iter().any(|(p, _)| *p == a))
-        {
+        self.picked = rows.filter(|id| self.picked.contains(id)).collect();
+        if self.anchor.is_some_and(|a| !self.picked.contains(&a)) {
             self.anchor = None;
         }
     }
 
     /// The picked ids of `list` in the order `rows` shows them.
     #[must_use]
-    pub fn ordered(&self, list: i32, rows: &[RowRef]) -> Vec<i32> {
+    pub fn ordered(&self, list: i32, rows: &[i32]) -> Vec<i32> {
         if self.list != list {
             return Vec::new();
         }
         rows.iter()
-            .filter(|r| self.picked.contains(r))
-            .map(|(id, _)| *id)
+            .copied()
+            .filter(|id| self.picked.contains(id))
             .collect()
     }
 }
@@ -108,8 +93,8 @@ impl Selection {
 mod tests {
     use super::*;
 
-    fn rows(n: i32) -> Vec<RowRef> {
-        (0..n).map(|i| (i * 10, format!("k{i}"))).collect()
+    fn rows(n: i32) -> Vec<i32> {
+        (0..n).map(|i| i * 10).collect()
     }
 
     #[test]
@@ -136,7 +121,6 @@ mod tests {
         s.click(0, 10, false, true, &r);
         assert_eq!(s.ordered(0, &r), [10, 20, 30, 40]);
         // Ctrl+Shift adds a range to what is picked.
-        s.click(0, 0, true, false, &r);
         s.click(0, 50, false, false, &r);
         s.click(0, 0, true, false, &r);
         s.click(0, 20, true, true, &r);
@@ -144,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn another_list_starts_over_and_stale_rows_drop_out() {
+    fn another_list_starts_over_and_rows_that_are_gone_drop_out() {
         let r = rows(3);
         let mut s = Selection::default();
         s.select_all(0, &r);
@@ -153,10 +137,7 @@ mod tests {
         assert_eq!(s.list(), Some(2));
         assert_eq!(s.ordered(0, &r), Vec::<i32>::new());
         assert_eq!(s.ordered(2, &r), [10]);
-        // Row 10 now holds another song (a queue index that shifted).
-        let shifted = vec![(0, "k0".to_string()), (10, "k2".to_string())];
-        s.retain_shown(2, &shifted);
-        assert_eq!(s.len(), 0);
-        assert_eq!(s.list(), None);
+        s.retain_shown(2, [0, 20].into_iter());
+        assert_eq!((s.len(), s.list()), (0, None));
     }
 }

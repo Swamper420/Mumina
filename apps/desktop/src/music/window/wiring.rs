@@ -19,7 +19,7 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
             .ok()
             .and_then(|i| ui.local.borrow().bots.get(i).copied());
         if bot.is_some() {
-            ui.set_bot(&app, bot);
+            ui.set_bot(bot);
             render(&app);
             super::super::update_timer(&app);
         }
@@ -32,23 +32,22 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         ui.state()
             .set_position_text(rows::clock(v.max(0.0) as u64).into());
     });
-    on!(on_set_volume, |ui, app, pct| {
-        let pct = u8::try_from(pct.clamp(0, 100)).unwrap_or(100);
-        ui.act(&app, MusicRequest::SetVolume { pct }, |_, _| {});
-    });
+    on!(on_set_volume, |ui, app, pct, released| ui
+        .set_volume(&app, pct, released));
     on!(on_add, |ui, app, placement| ui.add(&app, placement));
-    on!(on_add_edited, |ui, app| {
-        let _ = &app;
-        ui.add_edited();
-    });
+    on!(on_add_edited, |ui, app| ui.add_edited(&app));
     on!(on_close_search, |ui, app| {
         let _ = &app;
         ui.close_search();
     });
+    on!(on_search_youtube, |ui, app| ui.search_youtube(&app));
+    on!(on_show_group, |ui, app, group| ui.show_group(&app, group));
+    on!(on_show_found_queue, |ui, app| ui.show_found_queue(&app));
     on!(on_tab_changed, |ui, app| {
-        ui.close_search();
+        ui.state().set_drag_active(false);
         ui.clear_selection();
-        ui.load_tab_if_needed(&app);
+        ui.show_grids(&app);
+        ui.load_tab(&app);
     });
     on!(on_row_click, |ui, app, list, id, ctrl, shift| {
         let _ = &app;
@@ -71,25 +70,42 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
     });
     on!(on_row_action, |ui, app, list, id, action| ui
         .row_action(&app, list, id, action));
-    on!(on_move_queued, |ui, app, from, to| ui
-        .move_queued(&app, from, to));
+    on!(on_drag_begin, |ui, app, list, id| {
+        let _ = &app;
+        ui.drag_begin(list, id);
+    });
+    on!(on_drag_drop, |ui, app, list, before| ui
+        .drag_drop(&app, list, before));
+    on!(on_viewport, |ui, app, list, first, last| ui
+        .viewport(&app, list, first, last));
+    on!(on_card_viewport, |ui, app, grid, first, last| {
+        let at = |v: i32| usize::try_from(v).unwrap_or(0);
+        if let Some(slot) = ui.local.borrow_mut().cards_on_screen.get_mut(at(grid)) {
+            *slot = (at(first), at(last));
+        }
+        ui.fill_covers(&app);
+    });
+    on!(on_queue_query_changed, |ui, app| {
+        ui.show_queue(&app);
+        ui.load_queue_page(&app);
+    });
+    on!(on_open_song_menu, |ui, app, list, id, x, y| {
+        let _ = &app;
+        ui.open_song_menu(list, id, x, y);
+    });
+    on!(on_open_card_menu, |ui, app, card, x, y| {
+        let _ = &app;
+        ui.open_card_menu(card, x, y);
+    });
+    on!(on_current_to_playlist, |ui, app| ui
+        .current_to_playlist(&app));
     on!(on_open_link, |ui, app, url| {
         let _ = &ui;
         app.open_link(&url);
     });
     on!(on_copy_link, |ui, app, url| {
         app.ui.invoke_copy_to_clipboard(url);
-        ui.show_status("Link copied.");
-    });
-    on!(on_want_thumb, |ui, app, key| {
-        if let Some(bot) = ui.bot() {
-            let _ = thumb(&app, bot, &key, ROW_PX);
-        }
-    });
-    on!(on_load_more, |ui, app| match ui.state().get_tab() {
-        TAB_HISTORY => ui.load_history(&app, true),
-        TAB_LIBRARY => ui.load_library(&app, true),
-        _ => {}
+        ui.show_status("Link copied.", false);
     });
     on!(on_library_changed, |ui, app| {
         let w = Rc::downgrade(&ui);
@@ -101,26 +117,28 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
                 }
             });
     });
-    on!(on_select_playlist, |ui, app, id| ui
-        .select_playlist(&app, i64::from(id)));
-    on!(on_playlist_query_changed, |ui, app| {
+    on!(on_open_playlist, |ui, app, id| ui.open_playlist(&app, id));
+    on!(on_open_artist, |ui, app, name| ui.open_artist(&app, &name));
+    on!(on_cards_changed, |ui, app| ui.show_grids(&app));
+    on!(on_playlist_item_query_changed, |ui, app| ui
+        .show_items(&app));
+    on!(on_playlist_action, |ui, app, id, action| ui
+        .playlist_action(&app, id, action));
+    on!(on_artist_action, |ui, app, name, how| ui
+        .artist_action(&app, &name, how));
+    on!(on_ask_new_playlist, |ui, app, from_queue| {
         let _ = &app;
-        ui.apply_playlist_filter();
+        ui.ask_new_playlist(from_queue);
     });
-    on!(on_playlist_item_query_changed, |ui, app| {
-        ui.apply_playlist_items_filter(&app);
-    });
-    on!(on_playlist_action, |ui, app, action| ui
-        .playlist_action(&app, action));
-    on!(on_playlist_quick_action, |ui, app, id, action| ui
-        .playlist_quick_action(&app, id, action));
+    on!(on_resolve_duplicates, |ui, app, all| ui
+        .resolve_duplicates(&app, all));
     on!(on_prompt_accept, |ui, app| ui.prompt_accept(&app));
     on!(on_confirm_accept, |ui, app| ui.confirm_accept(&app));
     on!(on_pick_playlist, |ui, app, id| ui.pick_playlist(&app, id));
-    on!(on_artist_open_dialog, |ui, app| {
-        let _ = &app;
-        ui.artist_open_dialog();
-    });
+    on!(on_artist_open_dialog, |ui, app, name| ui
+        .artist_open_dialog(&app, &name));
+    on!(on_artist_new_releases, |ui, app, name| ui
+        .artist_new_releases(&app, &name));
     on!(on_artist_close, |ui, app| ui.artist_close(&app));
     on!(on_artist_search, |ui, app| ui.artist_search(&app));
     on!(on_artist_pick_channel, |ui, app, index| ui
@@ -129,6 +147,8 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         let _ = &app;
         ui.artist_back();
     });
+    on!(on_artist_toggle_short, |ui, app| ui
+        .artist_toggle_short(&app));
     on!(on_artist_toggle_release, |ui, app, index| {
         let _ = &app;
         ui.artist_toggle_release(index);
@@ -146,8 +166,10 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
     on!(on_refresh, |ui, app| {
         {
             let mut l = ui.local.borrow_mut();
-            l.loaded = [false; 3];
+            l.history.loaded = false;
+            l.library.loaded = false;
         }
+        app.model.local.borrow_mut().thumbs.retry();
         super::super::reload(&app);
         ui.load_tab(&app);
     });

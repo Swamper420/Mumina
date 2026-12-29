@@ -23,8 +23,9 @@ use crate::ClientError;
 
 /// Default wait for a bot's answer (bots answer quick requests at once).
 pub const PANEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// Wait for requests that may download or search first (adding a link, a search ...).
-pub const PANEL_SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// Wait for requests that may search first or read a playlist link with thousands of songs.
+/// A little longer than the bot itself waits, so its own error arrives.
+pub const PANEL_SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// State of the panel stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

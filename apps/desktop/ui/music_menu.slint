@@ -1,0 +1,480 @@
+// What floats over the player: context menus (a bottom sheet on phones), the playlist picker and
+// the small dialogs.
+
+import { Theme } from "theme.slint";
+import { AeroButton, ConfirmDialog, ContextMenuLayerBase, DialogFrame, Icon, ModalBackdrop, Muted, PromptDialog, ScrollView, UiSound } from "widgets.slint";
+import { MusicState, MusicMenu, MusicPrompt } from "music_state.slint";
+import { CardArt, CoverArt } from "music_art.slint";
+
+component Item inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: Theme.touch ? 48px : 25px;
+    border-radius: Theme.radius-xs;
+    background: !root.enabled ? transparent
+        : ta.has-hover ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
+    HorizontalLayout {
+        padding-left: Theme.touch ? 16px : 8px;
+        padding-right: 8px;
+        spacing: Theme.touch ? 14px : 9px;
+        Icon {
+            source: root.icon;
+            size: Theme.touch ? 17px : 12px;
+            tone: !root.enabled ? Theme.text-muted.with-alpha(0.5) : root.danger ? Theme.text-danger : Theme.text-secondary;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                UiSound.play(root.danger ? 3 : 1);
+                MusicState.menu = MusicMenu.none;
+                root.clicked();
+            }
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        if root.enabled {
+            MusicState.menu = MusicMenu.none;
+            root.clicked();
+        }
+    }
+}
+
+component Line inherits Rectangle {
+    height: 7px;
+    Rectangle {
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+}
+
+component SongItems inherits VerticalLayout {
+    property <int> list: MusicState.menu-list;
+    property <int> id: MusicState.menu-row.id;
+    property <bool> many: MusicState.menu-count > 1;
+    spacing: 1px;
+    Item {
+        text: "Play now";
+        icon: @image-url("icons/play.svg");
+        clicked => { MusicState.row-action(root.list, root.id, 0); }
+    }
+    if !(root.list == 0 && MusicState.menu-row.current && !root.many): Item {
+        text: "Play next";
+        icon: @image-url("icons/play-next.svg");
+        clicked => { MusicState.row-action(root.list, root.id, 2); }
+    }
+    Item {
+        text: root.list == 0 ? "Move to the end" : "Add to queue";
+        icon: @image-url("icons/queue-add.svg");
+        clicked => { MusicState.row-action(root.list, root.id, 1); }
+    }
+    Line { }
+    Item {
+        text: "Add to playlist…";
+        icon: @image-url("icons/list.svg");
+        clicked => { MusicState.row-action(root.list, root.id, 6); }
+    }
+    Item {
+        text: root.many ? "Download saved songs" : MusicState.menu-row.cached ? "Download" : "Download (not saved yet)";
+        icon: @image-url("icons/download.svg");
+        enabled: root.many || MusicState.menu-row.cached;
+        clicked => { MusicState.row-action(root.list, root.id, 7); }
+    }
+    if !root.many && MusicState.menu-artist != "": Item {
+        text: "Go to " + MusicState.menu-artist;
+        icon: @image-url("icons/album.svg");
+        clicked => {
+            MusicState.visit-artist(MusicState.menu-artist);
+        }
+    }
+    if !root.many && MusicState.menu-row.url != "": Item {
+        text: "Open in browser";
+        icon: @image-url("icons/popout.svg");
+        clicked => { MusicState.open-link(MusicState.menu-row.url); }
+    }
+    if !root.many && MusicState.menu-row.url != "": Item {
+        text: "Copy link";
+        icon: @image-url("icons/link.svg");
+        clicked => { MusicState.copy-link(MusicState.menu-row.url); }
+    }
+    if root.list == 0 || root.list == 3: Line { }
+    if root.list == 0 || root.list == 3: Item {
+        text: root.list == 0 ? "Remove from queue" : "Remove from this list";
+        icon: @image-url("icons/trash.svg");
+        danger: true;
+        clicked => { MusicState.row-action(root.list, root.id, 3); }
+    }
+}
+
+component PlayItems inherits VerticalLayout {
+    // 0 queue, 1 play now, 2 play next, 3 shuffle.
+    callback play(int);
+    spacing: 1px;
+    Item { text: "Play"; icon: @image-url("icons/play.svg"); clicked => { root.play(1); } }
+    Item { text: "Shuffle"; icon: @image-url("icons/shuffle.svg"); clicked => { root.play(3); } }
+    Item { text: "Play next"; icon: @image-url("icons/play-next.svg"); clicked => { root.play(2); } }
+    Item { text: "Add to queue"; icon: @image-url("icons/queue-add.svg"); clicked => { root.play(0); } }
+}
+
+component CardItems inherits VerticalLayout {
+    spacing: 1px;
+    PlayItems {
+        play(how) => {
+            if MusicState.menu == MusicMenu.artist || MusicState.menu-card.kind == 3 {
+                MusicState.artist-action(MusicState.menu-card.title, how);
+            } else {
+                MusicState.playlist-action(MusicState.menu-card.id, how);
+            }
+        }
+    }
+    Line { }
+    if MusicState.menu-card.kind == 3: Item {
+        text: "Check for new releases";
+        icon: @image-url("icons/refresh.svg");
+        clicked => { MusicState.artist-new-releases(MusicState.menu-card.title); }
+    }
+    if MusicState.menu-card.kind == 3: Item {
+        text: "Import more albums…";
+        icon: @image-url("icons/plus.svg");
+        clicked => { MusicState.artist-open-dialog(MusicState.menu-card.title); }
+    }
+    if MusicState.menu-card.kind != 3: Item {
+        text: "Rename…";
+        icon: @image-url("icons/edit.svg");
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 4); }
+    }
+    if MusicState.menu-card.kind != 3: Item {
+        text: MusicState.menu-card.kind == 0 ? "Move to albums…" : "Move to playlists";
+        icon: MusicState.menu-card.kind == 0 ? @image-url("icons/album.svg") : @image-url("icons/list.svg");
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 5); }
+    }
+    if MusicState.menu-card.kind != 3: Line { }
+    if MusicState.menu-card.kind != 3: Item {
+        text: "Delete…";
+        icon: @image-url("icons/trash.svg");
+        danger: true;
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 6); }
+    }
+}
+
+component ClearItems inherits VerticalLayout {
+    spacing: 1px;
+    Item { text: "Clear played songs"; icon: @image-url("icons/history.svg"); enabled: MusicState.queue-current != 0; clicked => { MusicState.transport(7); } }
+    Item { text: "Clear upcoming songs"; icon: @image-url("icons/skip-next.svg"); clicked => { MusicState.transport(8); } }
+    Line { }
+    Item { text: "Clear everything and stop"; icon: @image-url("icons/trash.svg"); danger: true; clicked => { MusicState.transport(6); } }
+    if Theme.touch: Item { text: "Save queue as playlist…"; icon: @image-url("icons/list.svg"); clicked => { MusicState.ask-new-playlist(true); } }
+}
+
+component PlayingItems inherits VerticalLayout {
+    spacing: 1px;
+    Item { text: "Show in queue"; icon: @image-url("icons/arrow-down.svg"); clicked => { MusicState.show-current(); } }
+    if MusicState.current-library-artist != "": Item {
+        text: "Go to " + MusicState.current-library-artist;
+        icon: @image-url("icons/album.svg");
+        clicked => {
+            MusicState.visit-artist(MusicState.current-library-artist);
+        }
+    }
+    Item { text: "Add to playlist…"; icon: @image-url("icons/list.svg"); clicked => { MusicState.current-to-playlist(); } }
+    Item {
+        text: MusicState.current-cached ? "Download" : "Download (not saved yet)";
+        icon: @image-url("icons/download.svg");
+        enabled: MusicState.current-cached;
+        clicked => { MusicState.download-current(); }
+    }
+    if MusicState.url != "": Item { text: "Open in browser"; icon: @image-url("icons/popout.svg"); clicked => { MusicState.open-link(MusicState.url); } }
+    if MusicState.url != "": Item { text: "Copy link"; icon: @image-url("icons/link.svg"); clicked => { MusicState.copy-link(MusicState.url); } }
+    Line { }
+    Item { text: "Stop"; icon: @image-url("icons/stop.svg"); enabled: MusicState.status != 0; clicked => { MusicState.transport(1); } }
+}
+
+component MenuItems inherits VerticalLayout {
+    if MusicState.menu == MusicMenu.song: SongItems { }
+    if MusicState.menu == MusicMenu.playlist || MusicState.menu == MusicMenu.artist: CardItems { }
+    if MusicState.menu == MusicMenu.clear: ClearItems { }
+    if MusicState.menu == MusicMenu.playing: PlayingItems { }
+}
+
+component MenuTitle inherits HorizontalLayout {
+    property <bool> song: MusicState.menu == MusicMenu.song;
+    property <bool> card: MusicState.menu == MusicMenu.playlist || MusicState.menu == MusicMenu.artist;
+    height: Theme.touch ? 62px : 40px;
+    padding-left: Theme.touch ? 14px : 6px;
+    padding-right: 8px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    spacing: Theme.touch ? 12px : 9px;
+    if root.song || MusicState.menu == MusicMenu.playing: VerticalLayout {
+        alignment: center;
+        CoverArt {
+            width: Theme.touch ? 48px : 30px;
+            height: self.width;
+            source: root.song ? MusicState.menu-row.thumb : MusicState.art;
+            has-art: root.song ? MusicState.menu-row.has-thumb : MusicState.has-art;
+        }
+    }
+    if root.card: VerticalLayout {
+        alignment: center;
+        CardArt {
+            width: Theme.touch ? 48px : 30px;
+            height: self.width;
+            glossy: false;
+            card: MusicState.menu-card;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.song ? (MusicState.menu-count > 1 ? MusicState.menu-count + " songs" : MusicState.menu-row.title)
+                : root.card ? MusicState.menu-card.title
+                : MusicState.menu == MusicMenu.playing ? MusicState.title : "Clear the queue";
+            color: Theme.text-bright;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.song ? (MusicState.menu-count > 1 ? "picked in this list" : MusicState.menu-row.artist)
+                : root.card ? MusicState.menu-card.detail
+                : MusicState.menu == MusicMenu.playing ? MusicState.artist : "Undo brings the songs back";
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+}
+
+component BottomSheet inherits ModalBackdrop {
+    dismiss => { MusicState.menu = MusicMenu.none; }
+    Rectangle {
+        width: min(parent.width, 460px);
+        x: (parent.width - self.width) / 2;
+        height: min(parent.height - 40px, content.preferred-height + 1px);
+        y: parent.height - self.height;
+        background: Theme.popup-bg;
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.popup-shadow;
+        TouchArea { scroll-event(e) => { accept } }
+        ScrollView {
+            content := VerticalLayout {
+                padding: 6px;
+                padding-bottom: 10px;
+                alignment: start;
+                MenuTitle { }
+                Line { }
+                MenuItems { }
+            }
+        }
+    }
+}
+
+export component PlaylistPicker inherits ModalBackdrop {
+    dismiss => { MusicState.picker-open = false; }
+    DialogFrame {
+        title: "Add to playlist";
+        icon: @image-url("icons/list.svg");
+        width: min(parent.width - 16px, 380px);
+        height: min(parent.height - 40px, 420px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => { MusicState.picker-open = false; }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Muted {
+                text: MusicState.picker-song;
+                overflow: elide;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.input;
+                border-width: 1px;
+                border-color: Theme.border-inset;
+                if MusicState.rail-playlists.length == 0: Muted {
+                    text: "No playlists yet: create one below.";
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ScrollView {
+                    VerticalLayout {
+                        padding: 3px;
+                        alignment: start;
+                        for p in MusicState.rail-playlists: Rectangle {
+                            height: Theme.touch ? 52px : 38px;
+                            border-radius: Theme.radius-xs;
+                            background: pick-ta.has-hover ? Theme.row-hover-accent : transparent;
+                            pick-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiSound.play(1);
+                                    MusicState.pick-playlist(p.id);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 5px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    CardArt {
+                                        width: Theme.touch ? 42px : 30px;
+                                        height: self.width;
+                                        glossy: false;
+                                        card: p;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text {
+                                        text: p.title;
+                                        color: Theme.text;
+                                        font-size: Theme.font-size;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: p.detail;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-size-small;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    text: "New playlist…";
+                    icon: @image-url("icons/plus.svg");
+                    tip: "Create a playlist with these songs in it";
+                    clicked => { MusicState.pick-playlist(-1); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                AeroButton {
+                    text: "Cancel";
+                    clicked => { MusicState.picker-open = false; }
+                }
+            }
+        }
+    }
+}
+
+/// Nothing was added yet: some of the songs are there already.
+component DuplicatesDialog inherits ModalBackdrop {
+    dismiss => { MusicState.duplicates-open = false; }
+    DialogFrame {
+        title: "Already there";
+        icon: @image-url("icons/list.svg");
+        width: min(parent.width - 24px, 420px);
+        height: min(parent.height - 24px, content.preferred-height + 32px);
+        x: (parent.width - self.width) / 2;
+        y: max(8px, (parent.height - self.height) / 2);
+        close => { MusicState.duplicates-open = false; }
+        content := VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+            Text {
+                text: MusicState.duplicates-text;
+                color: Theme.text-bright;
+                font-size: Theme.font-size-title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if MusicState.duplicates-titles != "": Text {
+                text: MusicState.duplicates-titles;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size;
+                // One line for each title.
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                if !MusicState.duplicates-all: AeroButton {
+                    text: "Cancel";
+                    sound: 7;
+                    clicked => { MusicState.duplicates-open = false; }
+                }
+                AeroButton {
+                    text: MusicState.duplicates-all ? "Add again" : "Add all";
+                    tip: "Add the songs that are there already once more";
+                    clicked => { MusicState.resolve-duplicates(true); }
+                }
+                if MusicState.duplicates-all: AeroButton {
+                    text: "Don't add";
+                    primary: true;
+                    sound: 7;
+                    tip: "Leave it as it is (Enter)";
+                    clicked => { MusicState.duplicates-open = false; }
+                }
+                if !MusicState.duplicates-all: AeroButton {
+                    text: "Skip duplicates";
+                    primary: true;
+                    tip: "Add only the songs that are not there yet (Enter)";
+                    clicked => { MusicState.resolve-duplicates(false); }
+                }
+            }
+        }
+    }
+}
+
+/// Everything above the panes; the open pieces fill this layer.
+export component MusicOverlays inherits Rectangle {
+    if MusicState.menu != MusicMenu.none && Theme.touch: BottomSheet { }
+    if MusicState.menu != MusicMenu.none && !Theme.touch: ContextMenuLayerBase {
+        anchor-x: MusicState.menu-x - root.absolute-position.x;
+        anchor-y: MusicState.menu-y - root.absolute-position.y;
+        menu-width: 230px;
+        dismiss => { MusicState.menu = MusicMenu.none; }
+        MenuTitle { }
+        Line { }
+        MenuItems { }
+    }
+    if MusicState.picker-open: PlaylistPicker { }
+    if MusicState.duplicates-open: DuplicatesDialog { }
+    if MusicState.prompt != MusicPrompt.none: PromptDialog {
+        title: MusicState.prompt == MusicPrompt.rename ? "Rename"
+            : MusicState.prompt == MusicPrompt.save-queue ? "Save queue as a playlist"
+            : MusicState.prompt == MusicPrompt.album-artist ? "Move to albums" : "New playlist";
+        icon: MusicState.prompt == MusicPrompt.album-artist ? @image-url("icons/album.svg") : @image-url("icons/list.svg");
+        placeholder: MusicState.prompt == MusicPrompt.album-artist ? "Artist it belongs to" : "Name";
+        submit-text: MusicState.prompt == MusicPrompt.rename ? "Rename"
+            : MusicState.prompt == MusicPrompt.save-queue ? "Save"
+            : MusicState.prompt == MusicPrompt.album-artist ? "Move" : "Create";
+        value <=> MusicState.prompt-text;
+        submit => { MusicState.prompt-accept(); }
+        cancel => { MusicState.prompt = MusicPrompt.none; }
+    }
+    if MusicState.confirm-open: ConfirmDialog {
+        title: "Delete";
+        icon: @image-url("icons/trash.svg");
+        body: MusicState.confirm-text;
+        confirm-text: "Delete";
+        confirm => { MusicState.confirm-accept(); }
+        cancel => { MusicState.confirm-open = false; }
+    }
+}

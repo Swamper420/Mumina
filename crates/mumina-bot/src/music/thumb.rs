@@ -20,8 +20,13 @@ const THUMB_JPEG_QUALITY: u8 = 84;
 const MAX_PASSTHROUGH_BYTES: usize = 512 * 1024;
 /// Maximum remote preview image size fetched for search results / artist releases.
 const MAX_PREVIEW_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum preview thumbnail URLs / JPEGs kept in memory on the bot.
-const MAX_PREVIEW_ENTRIES: usize = 256;
+/// Maximum preview thumbnail URLs kept in memory on the bot.
+const MAX_PREVIEW_URLS: usize = 1024;
+/// Maximum bytes of fetched preview JPEGs kept in memory on the bot (a whole discography of list
+/// covers is a few MiB).
+const MAX_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
+/// Covers up to this size are cut from YouTube's 320x180 picture, larger ones from 1280x720.
+const SMALL_COVER_PX: u16 = 180;
 /// Timeout for fetching a remote preview thumbnail.
 const PREVIEW_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -31,14 +36,50 @@ const PREVIEW_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct PreviewThumbCache {
     urls: HashMap<String, String>,
     url_order: VecDeque<String>,
-    jpegs: HashMap<String, Vec<u8>>,
-    jpeg_order: VecDeque<String>,
+    /// Fetched covers by key and size.
+    jpegs: HashMap<(String, u16), Vec<u8>>,
+    jpeg_order: VecDeque<(String, u16)>,
+    jpeg_bytes: usize,
+}
+
+/// The video id of a `youtube:<id>` song key.
+fn youtube_id(key: &str) -> Option<&str> {
+    key.strip_prefix("youtube:").filter(|id| {
+        id.len() == 11
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// Whether a song that is not saved yet still has a cover we can fetch.
+#[must_use]
+pub(crate) fn has_remote_cover(key: &str) -> bool {
+    youtube_id(key).is_some()
+}
+
+/// Where to fetch the cover of `key`, best first (empty for songs that are not on YouTube).
+#[must_use]
+pub(crate) fn remote_cover_urls(key: &str, px: u16) -> Vec<String> {
+    let Some(id) = youtube_id(key) else {
+        return Vec::new();
+    };
+    // Older videos lack the large picture.
+    let names: &[&str] = if px <= SMALL_COVER_PX {
+        &["mqdefault"]
+    } else {
+        &["hq720", "mqdefault"]
+    };
+    names
+        .iter()
+        .map(|name| format!("https://i.ytimg.com/vi/{id}/{name}.jpg"))
+        .collect()
 }
 
 impl PreviewThumbCache {
     pub(crate) fn register_url(&mut self, key: String, url: String) {
         if !self.urls.contains_key(&key) {
-            if self.url_order.len() >= MAX_PREVIEW_ENTRIES
+            if self.url_order.len() >= MAX_PREVIEW_URLS
                 && let Some(old) = self.url_order.pop_front()
             {
                 self.urls.remove(&old);
@@ -52,24 +93,28 @@ impl PreviewThumbCache {
         self.urls.get(key).cloned()
     }
 
-    pub(crate) fn get_jpeg(&self, key: &str) -> Option<Vec<u8>> {
-        self.jpegs.get(key).cloned()
+    pub(crate) fn get_jpeg(&self, key: &str, px: u16) -> Option<Vec<u8>> {
+        self.jpegs.get(&(key.to_string(), px)).cloned()
     }
 
-    pub(crate) fn insert_jpeg(&mut self, key: String, jpeg: Vec<u8>) {
-        if !self.jpegs.contains_key(&key) {
-            if self.jpeg_order.len() >= MAX_PREVIEW_ENTRIES
-                && let Some(old) = self.jpeg_order.pop_front()
-            {
-                self.jpegs.remove(&old);
-            }
-            self.jpeg_order.push_back(key.clone());
+    pub(crate) fn insert_jpeg(&mut self, key: String, px: u16, jpeg: Vec<u8>) {
+        let id = (key, px);
+        self.jpeg_bytes += jpeg.len();
+        if let Some(old) = self.jpegs.insert(id.clone(), jpeg) {
+            self.jpeg_bytes -= old.len();
+        } else {
+            self.jpeg_order.push_back(id);
         }
-        self.jpegs.insert(key, jpeg);
+        while self.jpeg_bytes > MAX_PREVIEW_BYTES {
+            let Some(old) = self.jpeg_order.pop_front() else {
+                break;
+            };
+            self.jpeg_bytes -= self.jpegs.remove(&old).map_or(0, |j| j.len());
+        }
     }
 }
 
-/// Download a remote thumbnail image and normalize it to a baseline JPEG (`<= max_px`).
+/// Download a remote thumbnail image and cut a square cover of at most `max_px` from it.
 pub(crate) async fn fetch_preview_thumbnail(
     http: &reqwest::Client,
     raw_url: &str,
@@ -102,7 +147,7 @@ pub(crate) async fn fetch_preview_thumbnail(
     }
     let max_px = max_px.clamp(32, MAX_THUMBNAIL_PX);
     tokio::task::spawn_blocking(move || {
-        if let Some(jpeg) = decode_and_scale_to_jpeg(&raw, max_px) {
+        if let Some(jpeg) = square_cover_jpeg(&raw, max_px) {
             return Some(jpeg);
         }
         // Fallback when FFmpeg is unavailable: accept already-valid JPEG images.
@@ -184,6 +229,50 @@ pub fn normalize_thumbnail_512(src_path: &Path, dst_jpg: &Path) -> Result<bool, 
 /// baseline JPEG bytes.
 #[must_use]
 pub fn decode_and_scale_to_jpeg(image_bytes: &[u8], max_px: u16) -> Option<Vec<u8>> {
+    let (rgb, w, h) = decode_rgb(image_bytes, max_px)?;
+    encode_jpeg(&rgb, w, h)
+}
+
+/// Cut the middle square out of `image_bytes` and scale it to at most `max_px`. Players show
+/// square covers, and YouTube puts album art in the middle of a 16:9 picture.
+#[must_use]
+pub fn square_cover_jpeg(image_bytes: &[u8], max_px: u16) -> Option<Vec<u8>> {
+    // Decode so that the short side of a 16:9 picture still has `max_px`.
+    let (rgb, w, h) = decode_rgb(image_bytes, max_px.saturating_mul(16).div_ceil(9))?;
+    let side = w.min(h);
+    let (left, top) = ((w - side) / 2, (h - side) / 2);
+    let out = side.min(usize::from(max_px));
+    let mut square = Vec::with_capacity(out * out * 3);
+    // Average the source pixels each output pixel covers.
+    let span = |i: usize| (i * side / out, ((i + 1) * side).div_ceil(out));
+    for y in 0..out {
+        let (y0, y1) = span(y);
+        for x in 0..out {
+            let (x0, x1) = span(x);
+            let mut sum = [0usize; 3];
+            for sy in y0..y1 {
+                let row = (top + sy) * w + left;
+                for px in rgb[(row + x0) * 3..(row + x1) * 3].as_chunks::<3>().0 {
+                    for (total, value) in sum.iter_mut().zip(px) {
+                        *total += usize::from(*value);
+                    }
+                }
+            }
+            let count = (y1 - y0) * (x1 - x0);
+            square.extend(sum.map(|total| (total / count) as u8));
+        }
+    }
+    encode_jpeg(&square, out, out)
+}
+
+fn encode_jpeg(rgb: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    JpegEncoder::new(THUMB_JPEG_QUALITY).encode_rgb(rgb, w, h, &mut out);
+    (!out.is_empty()).then_some(out)
+}
+
+/// Decode an image to RGB24, aspect-fit to `max_px × max_px`; returns pixels, width and height.
+fn decode_rgb(image_bytes: &[u8], max_px: u16) -> Option<(Vec<u8>, usize, usize)> {
     let cfg = MediaDecoderConfig {
         prefer_hardware: false,
         allow_gpu: false,
@@ -219,10 +308,7 @@ pub fn decode_and_scale_to_jpeg(image_bytes: &[u8], max_px: u16) -> Option<Vec<u
                     rgb.push(((u16::from(px[1]) * a + BG * inv) / 255) as u8);
                     rgb.push(((u16::from(px[2]) * a + BG * inv) / 255) as u8);
                 }
-                let encoder = JpegEncoder::new(THUMB_JPEG_QUALITY);
-                let mut out = Vec::new();
-                encoder.encode_rgb(&rgb, w, h, &mut out);
-                return (!out.is_empty()).then_some(out);
+                return Some((rgb, w, h));
             }
             MediaItem::Audio { .. } => {}
             MediaItem::End => return None,
@@ -270,5 +356,109 @@ mod tests {
         let (_, info) = MediaDecoder::open(resized, &cfg).expect("probe resized jpeg");
         assert_eq!(info.source_width, 512);
         assert_eq!(info.source_height, 256);
+    }
+
+    #[test]
+    fn covers_are_the_middle_square() {
+        if mumina_video::media_playback_status().is_err() {
+            return;
+        }
+        // A 16:9 picture: a red square in the middle, blue at the sides.
+        let (w, h) = (1280usize, 720usize);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for i in 0..w * h {
+            let inside = (280..1000).contains(&(i % w));
+            rgb.extend(if inside { [220, 20, 20] } else { [20, 20, 220] });
+        }
+        let source = encode_jpeg(&rgb, w, h).expect("encode");
+        for px in [96u16, 256, 512] {
+            let cover = square_cover_jpeg(&source, px).expect("cover");
+            let (pixels, cw, ch) = decode_rgb(&cover, 2048).expect("decode");
+            assert_eq!((cw, ch), (usize::from(px), usize::from(px)));
+            for (x, y) in [(2, 2), (cw / 2, ch / 2), (cw - 3, ch - 3)] {
+                let at = (y * cw + x) * 3;
+                assert!(
+                    pixels[at] > 180 && pixels[at + 2] < 70,
+                    "{px}px at {x},{y}: {:?}",
+                    &pixels[at..at + 3]
+                );
+            }
+        }
+        // Small pictures are not blown up.
+        let small = encode_jpeg(&vec![128; 60 * 40 * 3], 60, 40).expect("encode");
+        let (_, cw, ch) =
+            decode_rgb(&square_cover_jpeg(&small, 256).expect("cover"), 2048).expect("decode");
+        assert_eq!((cw, ch), (40, 40));
+    }
+
+    #[test]
+    fn only_real_youtube_songs_have_remote_covers() {
+        assert_eq!(
+            remote_cover_urls("youtube:dQw4w9WgXcQ", 96),
+            ["https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"]
+        );
+        assert!(remote_cover_urls("youtube:dQw4w9WgXcQ", 512)[0].ends_with("/hq720.jpg"));
+        assert!(has_remote_cover("youtube:a-b_c123456"));
+        for key in [
+            "soundcloud:12345678901",
+            "youtube:short",
+            "youtube:../../../ab",
+            "youtube:",
+            "url:dQw4w9WgXcQ",
+        ] {
+            assert!(!has_remote_cover(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn preview_covers_are_kept_per_size_within_a_byte_budget() {
+        let mut cache = PreviewThumbCache::default();
+        cache.insert_jpeg("a".into(), 96, vec![1; 10]);
+        cache.insert_jpeg("a".into(), 512, vec![2; 20]);
+        assert_eq!(cache.get_jpeg("a", 96), Some(vec![1; 10]));
+        assert_eq!(cache.get_jpeg("a", 512), Some(vec![2; 20]));
+        assert_eq!(cache.get_jpeg("a", 256), None);
+        cache.insert_jpeg("a".into(), 96, vec![3; 5]);
+        assert_eq!(cache.jpeg_bytes, 25);
+        for n in 0..3 {
+            cache.insert_jpeg(format!("big{n}"), 512, vec![0; MAX_PREVIEW_BYTES / 2]);
+        }
+        assert!(cache.jpeg_bytes <= MAX_PREVIEW_BYTES);
+        assert_eq!(cache.get_jpeg("a", 96), None, "oldest out first");
+        assert!(cache.get_jpeg("big2", 512).is_some());
+    }
+
+    /// Needs network access: `cargo test -p mumina-bot --lib live_covers -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs network access"]
+    async fn live_covers_are_square_pictures() {
+        use crate::music::youtube_topic::fetch_release_tab;
+        mumina_session::install_tls_crypto_provider();
+        let http = reqwest::Client::new();
+        let mut covers = Vec::new();
+        for px in [96, 512] {
+            for url in remote_cover_urls("youtube:dQw4w9WgXcQ", px) {
+                covers.push((url, px));
+            }
+        }
+        let channel = "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg";
+        let found = fetch_release_tab(&http, channel, 5)
+            .await
+            .expect("releases");
+        for release in found.releases {
+            covers.push((release.thumbnail_url.expect("cover"), 96));
+        }
+        for (n, (url, px)) in covers.into_iter().enumerate() {
+            let jpeg = fetch_preview_thumbnail(&http, &url, px)
+                .await
+                .unwrap_or_else(|| panic!("no picture from {url}"));
+            let (_, w, h) = decode_rgb(&jpeg, 1024).expect("decode");
+            println!("{w}x{h}, {} bytes: {url}", jpeg.len());
+            assert_eq!(w, h);
+            assert!(w <= usize::from(px));
+            if let Ok(dir) = std::env::var("MUMINA_COVER_DIR") {
+                std::fs::write(Path::new(&dir).join(format!("{n}.jpg")), &jpeg).expect("write");
+            }
+        }
     }
 }

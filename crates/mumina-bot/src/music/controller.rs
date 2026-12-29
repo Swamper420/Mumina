@@ -15,13 +15,16 @@ use crate::music::thumb::PreviewThumbCache;
 use crate::music::ytdlp::MediaResolver;
 use crate::{Bot, BotEvent, ChannelId};
 
+mod additions;
 mod commands;
 mod panel;
 mod panel_publish;
 mod panel_queries;
 mod playback;
 use playback::{entry_from_cached, is_slow};
+mod queue_store;
 mod song_file;
+mod tool_check;
 
 /// Runtime options for [`MusicBotEngine`].
 #[derive(Debug, Clone)]
@@ -45,7 +48,7 @@ impl Default for MusicEngineConfig {
         Self {
             prefix: "!".to_string(),
             default_volume_pct: 50,
-            max_playlist_items: 100,
+            max_playlist_items: crate::music::MAX_SONGS,
             prefetch_next: true,
             thumbnails: true,
             normalize_loudness: true,
@@ -83,11 +86,17 @@ pub struct MusicBotCore {
     downloader: TrackDownloader,
     state: Mutex<PlaybackState>,
     preview_thumbs: Mutex<PreviewThumbCache>,
+    /// The queue as last written to the database.
+    stored_queue: Mutex<queue_store::Mark>,
+    /// Whether `yt-dlp` is fit for use.
+    tool: Mutex<tool_check::ToolState>,
+    /// Additions waiting for an answer about duplicates.
+    held: Mutex<additions::HeldAdditions>,
     http: reqwest::Client,
 }
 
 impl MusicBotCore {
-    /// Create a music bot core and restore persisted volume & repeat mode from `cache`.
+    /// Create a music bot core and restore the volume, repeat mode and queue from `cache`.
     pub async fn new(
         config: MusicEngineConfig,
         cache: AsyncMusicCache,
@@ -112,6 +121,8 @@ impl MusicBotCore {
 
         let mut playlist = Playlist::new();
         playlist.set_repeat(saved_repeat);
+        queue_store::restore(&cache, &mut playlist).await;
+        let stored_queue = Mutex::new(queue_store::Mark::of(&playlist));
         let downloader = TrackDownloader::new(cache.clone(), Arc::clone(&resolver));
         mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::builder()
@@ -134,6 +145,9 @@ impl MusicBotCore {
                 notice: None,
             }),
             preview_thumbs: Mutex::new(PreviewThumbCache::default()),
+            stored_queue,
+            tool: Mutex::default(),
+            held: Mutex::default(),
             http,
         }
     }
@@ -163,6 +177,8 @@ impl MusicBotCore {
             Arc::clone(self),
             Arc::downgrade(&bot),
         ));
+        queue_store::spawn_saver(Arc::clone(self), Arc::downgrade(&panel));
+        tool_check::spawn_watch(Arc::clone(self), Arc::downgrade(&panel));
         MusicBotEngine {
             core: Arc::clone(self),
             bot,

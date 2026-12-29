@@ -65,12 +65,13 @@ pub fn panel_request_timeout(request: &BotPanelRequest) -> Duration {
     };
     match request {
         BotPanelRequest::Music(
-            MusicRequest::Enqueue { source, .. } | MusicRequest::AddToPlaylist { source, .. },
-        ) if slow_source(source) => PANEL_SLOW_REQUEST_TIMEOUT,
+            MusicRequest::Enqueue { sources, .. } | MusicRequest::AddToPlaylist { sources, .. },
+        ) if sources.len() > 1 || sources.iter().any(slow_source) => PANEL_SLOW_REQUEST_TIMEOUT,
         BotPanelRequest::Music(
             MusicRequest::Search { .. }
             | MusicRequest::SearchChannels { .. }
             | MusicRequest::ChannelReleases { .. }
+            | MusicRequest::NewReleases { .. }
             | MusicRequest::CreatePlaylistFromLink { .. },
         ) => PANEL_SLOW_REQUEST_TIMEOUT,
         BotPanelRequest::Music(_) => PANEL_REQUEST_TIMEOUT,
@@ -265,14 +266,18 @@ mod tests {
     #[test]
     fn link_and_search_requests_wait_longer() {
         let slow = BotPanelRequest::Music(MusicRequest::Enqueue {
-            source: MusicSource::Search {
+            sources: vec![MusicSource::Search {
                 query: "lofi".into(),
-            },
+            }],
             placement: MusicPlacement::End,
+            shuffle: false,
+            ask_duplicates: false,
         });
         let quick = BotPanelRequest::Music(MusicRequest::Enqueue {
-            source: MusicSource::Library { track_id: 1 },
+            sources: vec![MusicSource::Library { track_id: 1 }],
             placement: MusicPlacement::Now,
+            shuffle: false,
+            ask_duplicates: false,
         });
         assert_eq!(panel_request_timeout(&slow), PANEL_SLOW_REQUEST_TIMEOUT);
         assert_eq!(
@@ -300,6 +305,8 @@ mod tests {
                 MusicRequest::CreatePlaylistFromLink {
                     name: "Discovery".into(),
                     url: "https://www.youtube.com/playlist?list=PL1".into(),
+                    kind: mumina_protocol::MusicPlaylistKind::Album,
+                    artist: Some("Daft Punk".into()),
                 }
             )),
             PANEL_SLOW_REQUEST_TIMEOUT

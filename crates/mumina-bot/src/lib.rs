@@ -23,6 +23,7 @@ pub mod commands;
 mod config;
 pub mod music;
 mod voice;
+mod volume;
 
 use mumina_session::{AuthErrorCode, ClientError};
 use thiserror::Error;
@@ -34,7 +35,7 @@ pub use mumina_protocol::{
     ChatMessageDto, PeerInfo, SessionId, WatchPartyAction, WatchPartyState,
 };
 pub use mumina_session::{IncomingPanelRequest, WatchPartyView};
-pub use voice::volume_pct_to_gain;
+pub use volume::volume_pct_to_gain;
 
 /// Sample rate of all PCM the bot hears and speaks.
 pub const BOT_SAMPLE_RATE_HZ: u32 = mumina_audio::INTERNAL_SAMPLE_RATE_HZ;

@@ -1,0 +1,224 @@
+// Side bar of the desktop player: its sections, and every handmade playlist one click away.
+
+import { Theme } from "theme.slint";
+import { FlatIconButton, Icon, ScrollView, TipArea, UiSound } from "widgets.slint";
+import { MusicCard, MusicState, MusicTab } from "music_state.slint";
+import { CardArt } from "music_art.slint";
+
+component RailItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> count;
+    in property <MusicTab> tab;
+    in property <string> tip;
+    property <bool> active: MusicState.tab == root.tab && !MusicState.search-open
+        && !(root.tab == MusicTab.playlists && MusicState.playlist-id >= 0);
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.active ? Theme.row-selected-border.with-alpha(0.7) : transparent;
+    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            MusicState.go(root.tab);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 9px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tone: root.active ? Theme.text-accent : Theme.text-secondary;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.active ? Theme.text-bright : Theme.text;
+            font-size: Theme.font-size;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.count;
+            color: root.active ? Theme.text-accent : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { MusicState.go(root.tab); }
+}
+
+component RailPlaylist inherits Rectangle {
+    in property <MusicCard> card;
+    property <bool> active: MusicState.playlist-id == root.card.id && !MusicState.search-open;
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    ta := TipArea {
+        tip: root.card.title.character-count > 16 ? root.card.title : "";
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            MusicState.go(MusicTab.playlists);
+            MusicState.open-playlist(root.card.id);
+        }
+        double-clicked => { MusicState.playlist-action(root.card.id, 1); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                MusicState.open-card-menu(root.card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            CardArt {
+                width: 22px;
+                height: 22px;
+                border-radius: Theme.radius-xs;
+                glossy: false;
+                card: root.card;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.card.title;
+            color: root.active ? Theme.text-bright : Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component RailCaption inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-caption;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    vertical-alignment: center;
+}
+
+export component MusicRail inherits Rectangle {
+    background: Theme.glass-sidebar;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border-dark;
+    }
+    VerticalLayout {
+        padding-right: 1px;
+        VerticalLayout {
+            padding: 6px;
+            padding-bottom: 2px;
+            spacing: 1px;
+            vertical-stretch: 0;
+            RailItem {
+                icon: @image-url("icons/queue-add.svg");
+                text: "Queue";
+                count: MusicState.queue-total > 0 ? MusicState.queue-total : "";
+                tab: MusicTab.queue;
+                tip: "What plays now and next";
+            }
+            RailCaption {
+                height: 22px;
+                text: "  LIBRARY";
+            }
+            RailItem {
+                icon: @image-url("icons/list.svg");
+                text: "Playlists";
+                count: MusicState.playlist-count > 0 ? MusicState.playlist-count : "";
+                tab: MusicTab.playlists;
+                tip: "Playlists made by hand";
+            }
+            RailItem {
+                icon: @image-url("icons/album.svg");
+                text: "Artists & albums";
+                count: MusicState.artist-count > 0 ? MusicState.artist-count : "";
+                tab: MusicTab.artists;
+                tip: "Imported artists and their albums";
+            }
+            RailItem {
+                icon: @image-url("icons/music.svg");
+                text: "Songs";
+                count: MusicState.library-count > 0 ? MusicState.library-count : "";
+                tab: MusicTab.songs;
+                tip: "Every song saved on the bot";
+            }
+            RailItem {
+                icon: @image-url("icons/history.svg");
+                text: "History";
+                tab: MusicTab.history;
+                tip: "What the bot has played";
+            }
+        }
+        HorizontalLayout {
+            height: 26px;
+            padding-left: 13px;
+            padding-right: 7px;
+            RailCaption {
+                horizontal-stretch: 1;
+                text: "YOUR PLAYLISTS";
+            }
+            VerticalLayout {
+                alignment: center;
+                FlatIconButton {
+                    width: 24px;
+                    height: 22px;
+                    icon-size: 11px;
+                    icon: @image-url("icons/plus.svg");
+                    tip: "New playlist";
+                    clicked => { MusicState.ask-new-playlist(false); }
+                }
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-bottom: 6px;
+                alignment: start;
+                if MusicState.rail-playlists.length == 0: Text {
+                    height: 26px;
+                    text: MusicState.list-loading ? "  Loading…" : "  None yet";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+                for card in MusicState.rail-playlists: RailPlaylist {
+                    card: card;
+                }
+            }
+        }
+        if MusicState.cache-text != "": Rectangle {
+            height: 24px;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: #ffffff0d;
+            }
+            Text {
+                x: 13px;
+                width: parent.width - 20px;
+                text: MusicState.cache-text;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-caption;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TipArea { tip: MusicState.cache-tip; }
+        }
+    }
+}

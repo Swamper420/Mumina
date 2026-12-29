@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use mumina_protocol::{
-    BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MusicPlacement, MusicRequest, MusicResponse,
-    MusicSource,
+    BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MusicClear, MusicPlaylistKind, MusicRequest,
+    MusicResponse, MusicSource,
 };
 use mumina_session::IncomingPanelRequest;
 use tracing::debug;
@@ -12,15 +12,13 @@ use tracing::debug;
 use super::{MusicBotEngine, Origin, entry_from_cached};
 use crate::BotError;
 use crate::commands::SeekTarget;
+use crate::music::MAX_SONGS;
 use crate::music::commands::MusicCommand;
-use crate::music::playlist::{PlaybackStatus, TrackEntry};
-
-/// Songs the queue may hold.
-const MAX_QUEUE: usize = 2_000;
+use crate::music::playlist::{ClearScope, PlaybackStatus, TrackEntry};
 
 pub(super) use super::panel_publish::{PanelPublisher, failed};
 use super::panel_publish::{
-    done, entry_from_saved, index, is_playlist_link, is_quick, repeat_mode, track_view,
+    done, entry_from_saved, index, is_playlist_link, is_quick, plural, repeat_mode, track_view,
 };
 
 impl MusicBotEngine {
@@ -104,28 +102,24 @@ impl MusicBotEngine {
                 entry_ids,
                 revision,
             } => self.remove_entries(entry_ids, revision).await,
-            MusicRequest::ClearQueue { revision } => {
-                let mut st = self.core.state.lock().await;
-                if st.playlist.revision() != revision {
-                    return failed("Queue changed");
-                }
-                st.active_gen = st.active_gen.wrapping_add(1);
-                st.status = PlaybackStatus::Stopped;
-                st.playlist.clear();
-                st.consecutive_errors = 0;
-                self.bot.stop_speaking();
-                done("Cleared queue")
-            }
+            MusicRequest::ClearQueue { scope, revision } => self.clear_queue(scope, revision).await,
+            MusicRequest::UndoQueue => self.undo_queue().await,
             MusicRequest::MoveQueued {
-                entry_id,
-                to,
+                entry_ids,
+                before,
                 revision,
-            } => self.move_queued(entry_id, index(to), revision).await,
-            MusicRequest::Enqueue { source, placement } => {
-                match self.resolve_source(source, nick).await {
-                    Ok(entries) => self.enqueue_entries(entries, placement).await,
-                    Err(err) => failed(err),
-                }
+            } => self.move_queued(entry_ids, index(before), revision).await,
+            MusicRequest::Enqueue {
+                sources,
+                placement,
+                shuffle,
+                ask_duplicates,
+            } => {
+                self.enqueue(sources, placement, shuffle, ask_duplicates, nick)
+                    .await
+            }
+            MusicRequest::ResolveDuplicates { ticket, choice } => {
+                self.resolve_duplicates(ticket, choice, nick).await
             }
             MusicRequest::History { offset, limit } => self.history(offset, limit).await,
             MusicRequest::Library {
@@ -135,13 +129,41 @@ impl MusicBotEngine {
                 limit,
             } => self.library(query, sort, offset, limit).await,
             MusicRequest::Playlists => self.playlists().await,
-            MusicRequest::PlaylistItems { playlist_id } => self.playlist_items(playlist_id).await,
-            MusicRequest::CreatePlaylist { name, from_queue } => {
-                self.create_playlist(name, from_queue, nick).await
+            MusicRequest::PlaylistItems {
+                playlist_id,
+                offset,
+                limit,
+            } => self.playlist_items(playlist_id, offset, limit).await,
+            MusicRequest::CreatePlaylist {
+                name,
+                from_queue,
+                kind,
+                artist,
+            } => {
+                self.create_playlist(name, from_queue, (kind, artist), nick)
+                    .await
             }
             MusicRequest::RenamePlaylist { playlist_id, name } => {
                 match self.core.cache.rename_playlist(playlist_id, name).await {
                     Ok(()) => done("Renamed the playlist."),
+                    Err(err) => failed(err),
+                }
+            }
+            MusicRequest::SetPlaylistKind {
+                playlist_id,
+                kind,
+                artist,
+            } => {
+                match self
+                    .core
+                    .cache
+                    .set_playlist_kind(playlist_id, kind, artist)
+                    .await
+                {
+                    Ok(name) if kind == MusicPlaylistKind::Playlist => {
+                        done(format!("Moved \"{name}\" to playlists."))
+                    }
+                    Ok(name) => done(format!("Moved \"{name}\" to albums.")),
                     Err(err) => failed(err),
                 }
             }
@@ -153,18 +175,35 @@ impl MusicBotEngine {
             }
             MusicRequest::AddToPlaylist {
                 playlist_id,
-                source,
-            } => self.add_to_playlist(playlist_id, source, nick).await,
+                sources,
+                ask_duplicates,
+            } => {
+                self.add_to_playlist(playlist_id, sources, ask_duplicates, nick)
+                    .await
+            }
             MusicRequest::RemoveFromPlaylist {
                 playlist_id,
-                item_id,
+                item_ids,
             } => match self
                 .core
                 .cache
-                .remove_playlist_item(playlist_id, item_id)
+                .remove_playlist_items(playlist_id, item_ids)
                 .await
             {
-                Ok(title) => done(format!("Removed \"{title}\".")),
+                Ok(n) => done(format!("Removed {n} song{}.", plural(n))),
+                Err(err) => failed(err),
+            },
+            MusicRequest::MovePlaylistItems {
+                playlist_id,
+                item_ids,
+                before,
+            } => match self
+                .core
+                .cache
+                .move_playlist_items(playlist_id, item_ids, before)
+                .await
+            {
+                Ok(n) => done(format!("Moved {n} song{}.", plural(n))),
                 Err(err) => failed(err),
             },
             MusicRequest::Thumbnail { key, max_px } => self.thumbnail(key, max_px).await,
@@ -180,8 +219,15 @@ impl MusicBotEngine {
             MusicRequest::ChannelReleases { channel_url } => {
                 self.channel_releases(channel_url).await
             }
-            MusicRequest::CreatePlaylistFromLink { name, url } => {
-                self.create_playlist_from_link(name, url, nick).await
+            MusicRequest::NewReleases { artist } => self.new_releases(artist).await,
+            MusicRequest::CreatePlaylistFromLink {
+                name,
+                url,
+                kind,
+                artist,
+            } => {
+                self.create_playlist_from_link(name, url, (kind, artist), nick)
+                    .await
             }
         }
     }
@@ -200,25 +246,14 @@ impl MusicBotEngine {
 
     async fn remove_entries(&self, ids: Vec<u64>, revision: u64) -> BotPanelResponse {
         let mut st = self.core.state.lock().await;
-        if st.playlist.revision() != revision || ids.is_empty() || ids.len() > MAX_QUEUE {
+        if st.playlist.revision() != revision || ids.is_empty() || ids.len() > MAX_SONGS {
             return failed("Queue changed or invalid selection");
         }
-        let Some(mut positions) = ids
-            .iter()
-            .map(|id| st.playlist.locate(*id))
-            .collect::<Option<Vec<_>>>()
-        else {
+        let Some(removed_current) = st.playlist.remove_block(&ids) else {
             return failed("Song no longer queued");
         };
-        positions.sort_unstable();
-        positions.dedup();
-        let mut removed_current = false;
-        for idx in positions.into_iter().rev() {
-            removed_current |= st
-                .playlist
-                .remove_one_based(idx + 1)
-                .is_some_and(|(_, current)| current);
-        }
+        let count = st.playlist.undo_len();
+        let removed = done(format!("Removed {count} song{}.", plural(count)));
         if removed_current {
             st.active_gen = st.active_gen.wrapping_add(1);
             self.bot.stop_speaking();
@@ -233,28 +268,64 @@ impl MusicBotEngine {
             } else {
                 st.status = PlaybackStatus::Stopped;
             }
+        } else {
+            drop(st);
+            self.maybe_prefetch_next().await;
         }
-        done("Removed selected songs")
+        removed
     }
-    async fn move_queued(&self, entry_id: u64, to: usize, revision: u64) -> BotPanelResponse {
-        let moved = {
+
+    async fn clear_queue(&self, scope: MusicClear, revision: u64) -> BotPanelResponse {
+        let count = {
             let mut st = self.core.state.lock().await;
             if st.playlist.revision() != revision {
                 return failed("Queue changed");
             }
-            let Some(from) = st.playlist.locate(entry_id) else {
-                return failed("Song no longer queued");
-            };
-            let title = st.playlist.get(from).map(|t| t.title.clone());
-            st.playlist.move_item(from, to).then_some(title).flatten()
-        };
-        match moved {
-            Some(title) => {
-                self.maybe_prefetch_next().await;
-                done(format!("Moved \"{title}\"."))
+            if scope == MusicClear::All {
+                st.active_gen = st.active_gen.wrapping_add(1);
+                st.status = PlaybackStatus::Stopped;
+                st.consecutive_errors = 0;
+                self.bot.stop_speaking();
             }
-            None => failed("that song is no longer in the queue"),
+            st.playlist.clear_scope(match scope {
+                MusicClear::All => ClearScope::All,
+                MusicClear::Played => ClearScope::Played,
+                MusicClear::Upcoming => ClearScope::Upcoming,
+            })
+        };
+        if count == 0 {
+            return failed("there was nothing to clear");
         }
+        done(format!("Removed {count} song{}.", plural(count)))
+    }
+
+    async fn undo_queue(&self) -> BotPanelResponse {
+        let count = {
+            let mut st = self.core.state.lock().await;
+            if st.playlist.len() + st.playlist.undo_len() > MAX_SONGS {
+                return failed(format!("the queue is full ({MAX_SONGS} songs)"));
+            }
+            st.playlist.undo_removal()
+        };
+        if count == 0 {
+            return failed("there is nothing to undo");
+        }
+        self.maybe_prefetch_next().await;
+        done(format!("Brought back {count} song{}.", plural(count)))
+    }
+
+    async fn move_queued(&self, ids: Vec<u64>, before: usize, revision: u64) -> BotPanelResponse {
+        {
+            let mut st = self.core.state.lock().await;
+            if st.playlist.revision() != revision {
+                return failed("Queue changed");
+            }
+            if !st.playlist.move_block(&ids, before) {
+                return failed("Song no longer queued");
+            }
+        }
+        self.maybe_prefetch_next().await;
+        done(format!("Moved {} song{}.", ids.len(), plural(ids.len())))
     }
 
     /// The songs a source points at, ready to queue (`nick` becomes their requester).
@@ -340,57 +411,6 @@ impl MusicBotEngine {
                 vec![entry_from_saved(item.song, item.cached.as_ref(), nick)]
             }
         })
-    }
-
-    /// Put `entries` in the queue at `placement`, starting playback when idle or asked to.
-    async fn enqueue_entries(
-        &self,
-        entries: Vec<TrackEntry>,
-        placement: MusicPlacement,
-    ) -> BotPanelResponse {
-        let count = entries.len();
-        let Some(first_title) = entries.first().map(|e| e.title.clone()) else {
-            return failed("there was nothing to add");
-        };
-        let placed = {
-            let mut st = self.core.state.lock().await;
-            let len = st.playlist.len();
-            if len + count > MAX_QUEUE {
-                None
-            } else {
-                let at = match placement {
-                    MusicPlacement::End => len,
-                    MusicPlacement::Next | MusicPlacement::Now => st
-                        .playlist
-                        .current_index()
-                        .map_or(len, |c| (c + 1).min(len)),
-                };
-                let start =
-                    placement == MusicPlacement::Now || st.status == PlaybackStatus::Stopped;
-                st.playlist
-                    .insert_at(at, entries)
-                    .map(|first| (first, start, st.reply_channel))
-            }
-        };
-        let Some((first, start, announce)) = placed else {
-            return failed(format!("the queue is full ({MAX_QUEUE} songs)"));
-        };
-        let what = if count == 1 {
-            format!("\"{first_title}\"")
-        } else {
-            format!("{count} songs")
-        };
-        if start {
-            self.start_index(first, announce, true).await;
-            done(format!("Playing {what}."))
-        } else {
-            self.maybe_prefetch_next().await;
-            let where_ = match placement {
-                MusicPlacement::End => "to the queue",
-                MusicPlacement::Next | MusicPlacement::Now => "to play next",
-            };
-            done(format!("Added {what} {where_}."))
-        }
     }
 }
 

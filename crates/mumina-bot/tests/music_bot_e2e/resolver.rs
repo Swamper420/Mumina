@@ -77,6 +77,10 @@ impl MockResolver {
 }
 
 impl MediaResolver for MockResolver {
+    fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async { Ok(Some("2020.01.01".into())) })
+    }
+
     fn resolve_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ResolvedTrack, String>> {
         Box::pin(async move {
             self.resolve_calls.fetch_add(1, Ordering::SeqCst);

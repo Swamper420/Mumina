@@ -8,6 +8,9 @@ use rand::seq::SliceRandom;
 use crate::commands::format_timestamp;
 use crate::music::commands::RepeatMode;
 
+mod edit;
+pub use edit::ClearScope;
+
 /// One song in the playlist.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackEntry {
@@ -61,6 +64,7 @@ pub struct Playlist {
     items: Vec<TrackEntry>,
     current: Option<usize>,
     repeat: RepeatMode,
+    removed: edit::Removed,
 }
 
 impl Playlist {
@@ -168,33 +172,6 @@ impl Playlist {
             self.current = Some(cur + n);
         }
         Some(at)
-    }
-
-    /// Move the track at 0-based `from` to 0-based `to` (clamped), keeping the cursor on the same
-    /// track. Returns false when `from` is out of range.
-    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.items.len() {
-            return false;
-        }
-        let to = to.min(self.items.len() - 1);
-        if from == to {
-            return true;
-        }
-        self.revision += 1;
-        let item = self.items.remove(from);
-        self.items.insert(to, item);
-        if let Some(cur) = self.current {
-            self.current = Some(if cur == from {
-                to
-            } else if from < cur && cur <= to {
-                cur - 1
-            } else if to <= cur && cur < from {
-                cur + 1
-            } else {
-                cur
-            });
-        }
-        true
     }
 
     /// Select a 1-based playlist position. Returns the 0-based index if in range.
@@ -331,22 +308,8 @@ impl Playlist {
         if num == 0 || num > self.items.len() {
             return None;
         }
-        let idx = num - 1;
-        self.revision += 1;
-        let removed = self.items.remove(idx);
-        let was_current = match self.current {
-            Some(cur) if cur == idx => {
-                if self.items.is_empty() || idx >= self.items.len() {
-                    self.current = None;
-                }
-                true
-            }
-            Some(cur) if idx < cur => {
-                self.current = Some(cur - 1);
-                false
-            }
-            _ => false,
-        };
+        let removed = self.items[num - 1].clone();
+        let was_current = self.take_out(&[num - 1]);
         Some((removed, was_current))
     }
 
@@ -363,12 +326,6 @@ impl Playlist {
         let mut rng = rand::rng();
         slice.shuffle(&mut rng);
         slice.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.revision += 1;
-        self.items.clear();
-        self.current = None;
     }
 
     /// Format `!queue [page]` output cleanly within Mumina's chat message size limit.
@@ -516,7 +473,7 @@ pub fn format_progress_bar(elapsed_ms: u64, duration_ms: Option<u64>) -> String 
 mod tests {
     use super::*;
 
-    fn sample(title: &str) -> TrackEntry {
+    pub(super) fn sample(title: &str) -> TrackEntry {
         TrackEntry {
             entry_id: 0,
             canonical_key: Some(format!("youtube:{title}")),
@@ -538,7 +495,7 @@ mod tests {
         p.extend(vec![sample("Repeat"); 2000]);
         let last = p.get(1999).unwrap().entry_id;
         let before = p.revision();
-        assert!(p.move_item(1999, 0));
+        assert!(p.move_block(&[last], 0));
         assert!(p.revision() > before);
         assert_eq!(p.locate(last), Some(0));
         p.remove_one_based(1);
@@ -571,12 +528,12 @@ mod tests {
         assert_eq!(pl.previous(), Some(2));
     }
 
-    fn titles(pl: &Playlist) -> Vec<&str> {
+    pub(super) fn titles(pl: &Playlist) -> Vec<&str> {
         pl.items().iter().map(|t| t.title.as_str()).collect()
     }
 
     #[test]
-    fn insert_and_move_keep_the_cursor_on_the_same_track() {
+    fn inserting_keeps_the_cursor_on_the_same_track() {
         let mut pl = Playlist::new();
         for t in ["A", "B", "C", "D"] {
             pl.push(sample(t));
@@ -593,17 +550,6 @@ mod tests {
         assert_eq!(pl.current_track().expect("cur").title, "B");
         assert_eq!(pl.insert_at(99, vec![sample("End")]), Some(7));
         assert_eq!(pl.insert_at(0, Vec::new()), None);
-
-        // Moving the current track, and moving others across it.
-        assert!(pl.move_item(2, 0));
-        assert_eq!(pl.current_index(), Some(0));
-        assert_eq!(pl.current_track().expect("cur").title, "B");
-        assert!(pl.move_item(3, 0));
-        assert_eq!(pl.current_track().expect("cur").title, "B");
-        assert!(pl.move_item(0, 100));
-        assert_eq!(titles(&pl).last().copied(), Some("X"));
-        assert_eq!(pl.current_track().expect("cur").title, "B");
-        assert!(!pl.move_item(42, 0));
     }
 
     #[test]

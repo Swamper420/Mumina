@@ -1,8 +1,9 @@
 //! Chat and panel command handlers for `MusicBotEngine`.
 
 use crate::commands::format_timestamp;
+use crate::music::MAX_SONGS;
 use crate::music::commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode};
-use crate::music::playlist::PlaybackStatus;
+use crate::music::playlist::{ClearScope, PlaybackStatus};
 
 const QUEUE_PAGE_SIZE: usize = 15;
 
@@ -311,7 +312,7 @@ impl MusicBotEngine {
             let mut st = self.core.state.lock().await;
             st.active_gen = st.active_gen.wrapping_add(1);
             st.status = PlaybackStatus::Stopped;
-            st.playlist.clear();
+            st.playlist.clear_scope(ClearScope::All);
             st.consecutive_errors = 0;
         }
         self.bot.stop_speaking();
@@ -450,6 +451,12 @@ impl MusicBotEngine {
         let count = resolved.entries.len();
         let (first_idx, auto_start) = {
             let mut st = self.core.state.lock().await;
+            if st.playlist.len() + count > MAX_SONGS {
+                drop(st);
+                self.respond(to, format!("The queue is full ({MAX_SONGS} songs)."))
+                    .await;
+                return;
+            }
             let first = st.playlist.extend(resolved.entries);
             let idle = st.status == PlaybackStatus::Stopped;
             if idle && let Some(idx) = first {

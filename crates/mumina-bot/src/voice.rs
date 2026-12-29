@@ -26,6 +26,7 @@ use crate::BotError;
 use crate::audio_file::AudioTrackStream;
 use crate::bot::{BotEvent, VoiceChunk};
 use crate::config::BotAudioMode;
+use crate::volume::VolumeGlide;
 
 /// 20 ms at 48 kHz: the bot always speaks/plays in 20 ms Opus frames (per channel).
 pub(crate) const SPEAK_FRAME_SAMPLES: usize = 960;
@@ -35,21 +36,8 @@ const MAX_SPEAK_LAG: Duration = Duration::from_millis(200);
 
 /// Streaming lookahead target in audio frames (~200 ms at 48 kHz).
 const STREAM_LOOKAHEAD_FRAMES: usize = SPEAK_FRAME_SAMPLES * 10;
-/// Fade / volume ramp duration in frames (10 ms at 48 kHz = 480 frames).
+/// Fade-in / fade-out duration in frames (10 ms at 48 kHz = 480 frames).
 const RAMP_FRAMES: usize = 480;
-
-/// Convert a 0–100 user volume percentage into a perceptual linear amplitude gain (`0.0..=1.0`).
-#[must_use]
-pub fn volume_pct_to_gain(pct: u8) -> f32 {
-    let clamped = pct.min(100);
-    if clamped == 0 {
-        0.0
-    } else if clamped == 100 {
-        1.0
-    } else {
-        (f32::from(clamped) / 100.0).powf(1.5)
-    }
-}
 
 pub(crate) enum ListenerMsg {
     Packet(VoiceDatagram),
@@ -292,6 +280,7 @@ impl VoiceSpeaker {
             stream_played_frames: 0,
             track_gain: 1.0,
             current_gain: 1.0,
+            volume: VolumeGlide::full(),
             fade_in_remaining: 0,
             seq: 0,
             timestamp: 0,
@@ -413,7 +402,9 @@ struct SpeakerWorker {
     stream_played_frames: u64,
     /// Per-track loudness normalization multiplier (`10^(gain_db / 20)`).
     track_gain: f32,
+    /// Gain of the last sample sent: volume times `track_gain`.
     current_gain: f32,
+    volume: VolumeGlide,
     fade_in_remaining: usize,
     seq: u32,
     timestamp: u32,
@@ -464,16 +455,13 @@ impl SpeakerWorker {
             let take_frames = available_frames.min(SPEAK_FRAME_SAMPLES);
             let take_floats = take_frames * self.channels;
 
-            let target_gain =
-                volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire)) * self.track_gain;
-            let gain_step = (target_gain - self.current_gain) / RAMP_FRAMES as f32;
+            self.volume.step(self.volume_pct.load(Ordering::Acquire));
+            let target_gain = self.volume.gain() * self.track_gain;
+            let start_gain = self.current_gain;
 
             for i in 0..take_frames {
-                if (target_gain - self.current_gain).abs() <= gain_step.abs() {
-                    self.current_gain = target_gain;
-                } else {
-                    self.current_gain += gain_step;
-                }
+                let along = (i + 1) as f32 / take_frames as f32;
+                self.current_gain = start_gain + (target_gain - start_gain) * along;
                 let fade = if self.fade_in_remaining > 0 {
                     let done = RAMP_FRAMES - self.fade_in_remaining;
                     self.fade_in_remaining -= 1;
@@ -612,16 +600,24 @@ impl SpeakerWorker {
         self.send_frame(frame, packet, true);
     }
 
+    /// Take the set volume at once when nothing is playing that could be heard jumping.
+    fn snap_volume_if_silent(&mut self) {
+        if self.queue.is_empty() && self.stream.is_none() {
+            self.volume.snap(self.volume_pct.load(Ordering::Acquire));
+            self.current_gain = self.volume.gain() * self.track_gain;
+        }
+    }
+
     fn apply(&mut self, cmd: SpeakCmd, frame: &mut [f32], packet: &mut [u8]) {
         match cmd {
             SpeakCmd::PcmMono(samples) => {
                 self.track_gain = 1.0;
-                self.current_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
+                self.snap_volume_if_silent();
                 self.push_mono(samples);
             }
             SpeakCmd::PcmStereo(samples) => {
                 self.track_gain = 1.0;
-                self.current_gain = volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire));
+                self.snap_volume_if_silent();
                 self.push_stereo(samples);
             }
             SpeakCmd::PlayTrack {
@@ -644,8 +640,8 @@ impl SpeakerWorker {
                 } else {
                     1.0
                 };
-                self.current_gain =
-                    volume_pct_to_gain(self.volume_pct.load(Ordering::Acquire)) * self.track_gain;
+                self.snap_volume_if_silent();
+                self.current_gain = self.volume.gain() * self.track_gain;
 
                 match AudioTrackStream::open(&path) {
                     Ok(stream) => {

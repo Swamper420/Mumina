@@ -86,6 +86,9 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
         p.status == MusicStatus::Stopped
     })
     .await;
+    let warned = wait_panel(&panels, bot_id, "an old yt-dlp", |p| p.warning.is_some()).await;
+    let warning = warned.warning.expect("warning");
+    assert!(warning.starts_with("yt-dlp is "), "{warning}");
     assert!(idle.queue.is_empty());
     assert_eq!(idle.volume_pct, 50);
     assert_eq!(idle.command_prefix, "!");
@@ -96,10 +99,12 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::Enqueue {
-                source: MusicSource::Link {
+                sources: vec![MusicSource::Link {
                     url: "https://youtu.be/aaaaaaaaaaa".into(),
-                },
+                }],
                 placement: MusicPlacement::End,
+                shuffle: false,
+                ask_duplicates: true,
             },
         )
         .await,
@@ -124,10 +129,12 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::Enqueue {
-                source: MusicSource::Search {
+                sources: vec![MusicSource::Search {
                     query: "chill synthwave".into(),
-                },
+                }],
                 placement: MusicPlacement::Next,
+                shuffle: false,
+                ask_duplicates: true,
             },
         )
         .await,
@@ -172,9 +179,9 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::MoveQueued {
-                entry_id: before.queue_ids[1],
+                entry_ids: vec![before.queue_ids[1]],
                 revision: before.queue_revision,
-                to: 0,
+                before: 0,
             },
         )
         .await,
@@ -242,6 +249,8 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             MusicRequest::CreatePlaylist {
                 name: "Favourites".into(),
                 from_queue: true,
+                kind: MusicPlaylistKind::Playlist,
+                artist: None,
             },
         )
         .await,
@@ -261,6 +270,8 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             BotPanelRequest::Music(MusicRequest::CreatePlaylist {
                 name: "favourites".into(),
                 from_queue: false,
+                kind: MusicPlaylistKind::Playlist,
+                artist: None,
             }),
             Duration::from_secs(10),
         )
@@ -313,11 +324,119 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             MusicRequest::CreatePlaylistFromLink {
                 name: "Mock Artist - Roadtrip Mix".into(),
                 url: releases[0].url.clone(),
+                kind: MusicPlaylistKind::Album,
+                artist: Some(ch_name.clone()),
             },
         )
         .await,
     );
     assert_eq!(imported, "Saved 3 songs as \"Mock Artist - Roadtrip Mix\".");
+
+    // Albums stay apart from handmade playlists, and have covers before anything was played.
+    let lists = match ask(&panels, bot_id, MusicRequest::Playlists).await {
+        BotPanelResponse::Music(MusicResponse::Playlists(lists)) => lists,
+        other => panic!("expected playlists, got {other:?}"),
+    };
+    let album = &lists[1];
+    assert_eq!(album.kind, MusicPlaylistKind::Album);
+    assert_eq!(album.artist.as_deref(), Some("Mock Artist"));
+    assert_eq!(album.title(), "Roadtrip Mix");
+    assert_eq!(lists[0].kind, MusicPlaylistKind::Playlist);
+    assert!(!lists[0].cover_keys.is_empty() && !album.cover_keys.is_empty());
+
+    // The album is there now, so a check finds nothing; without it, it is new again.
+    let missing = async || match ask(
+        &panels,
+        bot_id,
+        MusicRequest::NewReleases {
+            artist: "mock artist".into(),
+        },
+    )
+    .await
+    {
+        BotPanelResponse::Music(MusicResponse::ChannelReleases { releases, .. }) => releases,
+        other => panic!("expected releases, got {other:?}"),
+    };
+    assert!(missing().await.is_empty());
+    let album_id = album.id;
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::RenamePlaylist {
+                playlist_id: album_id,
+                name: "Renamed".into(),
+            },
+        )
+        .await,
+    );
+    assert!(missing().await.is_empty(), "known by its link");
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::SetPlaylistKind {
+                playlist_id: album_id,
+                kind: MusicPlaylistKind::Playlist,
+                artist: None,
+            },
+        )
+        .await,
+    );
+    assert_eq!(missing().await.len(), 1);
+
+    // Adding what is already coming up asks first, and nothing is added until answered.
+    let again = |shuffle| MusicRequest::Enqueue {
+        sources: vec![MusicSource::Playlist {
+            playlist_id: album_id,
+        }],
+        placement: MusicPlacement::End,
+        shuffle,
+        ask_duplicates: true,
+    };
+    let held = async || match ask(&panels, bot_id, again(true)).await {
+        BotPanelResponse::Music(MusicResponse::Duplicates {
+            ticket,
+            duplicates,
+            total,
+            titles,
+        }) => {
+            assert_eq!((duplicates, total), (1, 3));
+            assert_eq!(titles, ["Alpha Track"]);
+            ticket
+        }
+        other => panic!("expected a question, got {other:?}"),
+    };
+    let ticket = held().await;
+    let answer = |ticket, choice| MusicRequest::ResolveDuplicates { ticket, choice };
+    assert_eq!(
+        done_text(ask(&panels, bot_id, answer(ticket, MusicDuplicates::Skip)).await),
+        "Added 2 songs to the queue."
+    );
+    let grown = wait_panel(&panels, bot_id, "only the new songs", |p| {
+        p.queue_total == 4
+    })
+    .await;
+    let stale = panels
+        .request(
+            bot_id,
+            BotPanelRequest::Music(answer(ticket, MusicDuplicates::AddAll)),
+            Duration::from_secs(5),
+        )
+        .await;
+    assert!(stale.is_err(), "a question is answered once");
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::RemoveQueued {
+                entry_ids: grown.queue_ids[2..].to_vec(),
+                revision: grown.queue_revision,
+            },
+        )
+        .await,
+    );
+    let moved = wait_panel(&panels, bot_id, "two songs again", |p| p.queue_total == 2).await;
 
     // History and library list what played and what is saved.
     match ask(
@@ -397,7 +516,26 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::ClearQueue {
+                scope: MusicClear::All,
                 revision: moved.queue_revision,
+            },
+        )
+        .await,
+    );
+    let empty = wait_panel(&panels, bot_id, "an empty queue", |p| p.queue_total == 0).await;
+    assert_eq!(empty.undo.as_deref(), Some("2 songs"));
+    let reply = done_text(ask(&panels, bot_id, MusicRequest::UndoQueue).await);
+    assert_eq!(reply, "Brought back 2 songs.");
+    let back = wait_panel(&panels, bot_id, "the queue back", |p| p.queue_total == 2).await;
+    assert_eq!(titles(&back), ["Synthwave Chill", "Alpha Track"]);
+    assert_eq!((back.current_index, back.undo), (Some(1), None));
+    done_text(
+        ask(
+            &panels,
+            bot_id,
+            MusicRequest::ClearQueue {
+                scope: MusicClear::All,
+                revision: back.queue_revision,
             },
         )
         .await,
@@ -411,10 +549,12 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::Enqueue {
-                source: MusicSource::Playlist {
+                sources: vec![MusicSource::Playlist {
                     playlist_id: lists[0].id,
-                },
+                }],
                 placement: MusicPlacement::End,
+                shuffle: false,
+                ask_duplicates: true,
             },
         )
         .await,
@@ -425,10 +565,12 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
             &panels,
             bot_id,
             MusicRequest::Enqueue {
-                source: MusicSource::Library {
+                sources: vec![MusicSource::Library {
                     track_id: library_id,
-                },
+                }],
                 placement: MusicPlacement::Now,
+                shuffle: false,
+                ask_duplicates: true,
             },
         )
         .await,
@@ -486,4 +628,95 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     server.stop().await;
     let _ = std::fs::remove_dir_all(&bot_dir);
     let _ = std::fs::remove_dir_all(&human_dir);
+}
+
+#[tokio::test]
+async fn the_queue_survives_a_bot_restart() {
+    let server = TestServer::start("restart-srv").await;
+    let (human, human_dir) = connect_human(&server, "restart-human", "Listener").await;
+    let bot_dir = temp_dir("restart-bot");
+    let resolver = Arc::new(MockResolver::new());
+    let start = async |invite: Option<String>| {
+        let cache = AsyncMusicCache::open(&bot_dir.join("music-cache"), None).expect("open cache");
+        let config = MusicEngineConfig {
+            prefetch_next: false,
+            announce_tracks: false,
+            ..MusicEngineConfig::default()
+        };
+        let core = Arc::new(MusicBotCore::new(config, cache, Arc::clone(&resolver) as _).await);
+        let server_link = format!(
+            "mumina://127.0.0.1:{}#{}",
+            server.port,
+            mumina_crypto::format_cert_fingerprint(&server.fingerprint)
+        );
+        let mut cfg = BotConfig::new_music(&server_link, "RestartBot", bot_dir.clone());
+        cfg.invite_uri = invite;
+        let bot = Arc::new(Bot::connect(cfg).await.expect("bot connect"));
+        bot.join_channel(Some(1)).await.expect("bot join");
+        let engine = core.attach(Arc::clone(&bot), 1).await;
+        let pump_bot = Arc::clone(&bot);
+        let pump = tokio::spawn(async move {
+            while let Some(ev) = pump_bot.next_event().await {
+                engine.handle_event(ev).await;
+            }
+        });
+        (bot, core, pump)
+    };
+    let panels = human.open_bot_panels().await.expect("open panels");
+
+    let (bot, core, pump) = start(Some(server.bot_invite().await)).await;
+    let id = bot.session_id();
+    wait_panel(&panels, id, "an idle player", |p| p.queue.is_empty()).await;
+    let enqueue = MusicRequest::Enqueue {
+        sources: vec![MusicSource::Link {
+            url: "https://www.youtube.com/playlist?list=PLroadtrip".into(),
+        }],
+        placement: MusicPlacement::End,
+        shuffle: false,
+        ask_duplicates: false,
+    };
+    done_text(ask(&panels, id, enqueue).await);
+    done_text(ask(&panels, id, MusicRequest::Next).await);
+    let before = wait_panel(&panels, id, "the second song", |p| {
+        p.current_index == Some(1) && p.status == MusicStatus::Playing
+    })
+    .await;
+    assert_eq!(before.queue_total, 3);
+    // Killed without a goodbye: only what the background task stored is left.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    pump.abort();
+    let _ = pump.await;
+    drop((bot, core));
+
+    let (bot, core, pump) = start(None).await;
+    let id = bot.session_id();
+    let after = wait_panel(&panels, id, "the restored queue", |p| p.queue_total == 3).await;
+    assert_eq!(after.status, MusicStatus::Stopped, "waits for someone");
+    assert_eq!(after.current_index, Some(1));
+    assert_eq!(titles(&after), titles(&before));
+    assert_eq!(after.queue[0].requested_by, "Listener");
+    done_text(ask(&panels, id, MusicRequest::Resume).await);
+    let playing = wait_panel(&panels, id, "the same song playing", |p| {
+        p.status == MusicStatus::Playing && p.current_index == Some(1)
+    })
+    .await;
+
+    // A cleared queue stays cleared, also when stored on the way out.
+    let clear = MusicRequest::ClearQueue {
+        scope: MusicClear::All,
+        revision: playing.queue_revision,
+    };
+    done_text(ask(&panels, id, clear).await);
+    core.save_queue().await.expect("save");
+    pump.abort();
+    let _ = pump.await;
+    drop((bot, core));
+    let cache = AsyncMusicCache::open(&bot_dir.join("music-cache"), None).expect("open cache");
+    assert!(cache.load_queue().await.expect("load").songs.is_empty());
+
+    drop(panels);
+    drop(human);
+    server.stop().await;
+    let _ = std::fs::remove_dir_all(human_dir);
+    let _ = std::fs::remove_dir_all(bot_dir);
 }

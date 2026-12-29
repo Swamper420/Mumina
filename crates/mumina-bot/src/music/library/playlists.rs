@@ -1,12 +1,14 @@
 //! Saved playlists and their songs.
 
-use mumina_protocol::MAX_PLAYLIST_NAME;
-use rusqlite::{OptionalExtension, params};
+use std::collections::HashSet;
 
-use super::{
-    MAX_PLAYLIST_ITEMS, MAX_PLAYLISTS, PlaylistItemRow, PlaylistRow, SavedSong, now_ms, to_u32,
-};
+use mumina_protocol::{MAX_PLAYLIST_NAME, MusicPlaylistKind};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::playlist_kinds::{clean_artist, kind_code, kind_from_code};
+use super::{MAX_PLAYLISTS, PlaylistItemRow, PlaylistRow, SavedSong, now_ms, to_u32};
 use crate::BotError;
+use crate::music::MAX_SONGS;
 use crate::music::cache::{MusicCache, sqlite_err};
 
 /// Trim a playlist name and check it.
@@ -46,13 +48,13 @@ impl MusicCache {
             .conn
             .prepare(&format!(
                 "SELECT p.id, p.name, p.created_by, p.updated_at_unix_ms,
-                        COUNT(i.id), COALESCE(SUM(i.duration_ms), 0)
+                        COUNT(i.id), COALESCE(SUM(i.duration_ms), 0), p.kind, p.artist
                  FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
                  WHERE {filter}
                  GROUP BY p.id ORDER BY p.name COLLATE NOCASE"
             ))
             .map_err(sqlite_err)?;
-        let rows = stmt
+        let mut rows: Vec<PlaylistRow> = stmt
             .query_map(args, |r| {
                 Ok(PlaylistRow {
                     id: r.get(0)?,
@@ -61,11 +63,17 @@ impl MusicCache {
                     updated_at_unix_ms: r.get(3)?,
                     track_count: to_u32(r.get(4)?),
                     total_duration_ms: u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0),
+                    kind: kind_from_code(r.get(6)?),
+                    artist: r.get(7)?,
+                    cover_keys: Vec::new(),
                 })
             })
             .map_err(sqlite_err)?
             .filter_map(Result::ok)
             .collect();
+        for row in &mut rows {
+            row.cover_keys = self.playlist_covers(row.id, row.kind)?;
+        }
         Ok(rows)
     }
 
@@ -115,6 +123,24 @@ impl MusicCache {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// File a playlist under `kind`; returns its name.
+    pub fn set_playlist_kind(
+        &self,
+        id: i64,
+        kind: MusicPlaylistKind,
+        artist: Option<&str>,
+    ) -> Result<String, BotError> {
+        let row = self.require_playlist(id)?;
+        let artist = clean_artist(kind, artist)?;
+        self.conn
+            .execute(
+                "UPDATE playlists SET kind = ?1, artist = ?2 WHERE id = ?3",
+                params![kind_code(kind), artist, id],
+            )
+            .map_err(sqlite_err)?;
+        Ok(row.name)
+    }
+
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<(), BotError> {
         let name = clean_playlist_name(name)?;
         self.require_playlist(id)?;
@@ -153,6 +179,45 @@ impl MusicCache {
              FROM playlist_items WHERE playlist_id = ?1 ORDER BY position, id",
             params![id],
         )
+    }
+
+    /// One page of a playlist's songs, and how many it has in all.
+    pub fn playlist_page(
+        &self,
+        id: i64,
+        offset: u32,
+        limit: u16,
+    ) -> Result<(Vec<PlaylistItemRow>, u32), BotError> {
+        let total: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM playlist_items WHERE playlist_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(sqlite_err)?;
+        let items = self.query_items(
+            "SELECT id, canonical_key, source_url, title, uploader, duration_ms
+             FROM playlist_items WHERE playlist_id = ?1 ORDER BY position, id
+             LIMIT ?2 OFFSET ?3",
+            params![id, limit, offset],
+        )?;
+        Ok((items, to_u32(total)))
+    }
+
+    /// Identities of a playlist's songs (canonical key, else the link).
+    pub fn playlist_keys(&self, id: i64) -> Result<HashSet<String>, BotError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT COALESCE(canonical_key, source_url) FROM playlist_items
+                 WHERE playlist_id = ?1",
+            )
+            .map_err(sqlite_err)?;
+        stmt.query_map(params![id], |r| r.get(0))
+            .map_err(sqlite_err)?
+            .collect::<Result<_, _>>()
+            .map_err(sqlite_err)
     }
 
     pub fn playlist_item(
@@ -208,9 +273,9 @@ impl MusicCache {
     ) -> Result<usize, BotError> {
         let row = self.require_playlist(id)?;
         let have = row.track_count as usize;
-        if have + songs.len() > MAX_PLAYLIST_ITEMS {
+        if have + songs.len() > MAX_SONGS {
             return Err(BotError::Rejected(format!(
-                "\"{}\" would exceed {MAX_PLAYLIST_ITEMS} songs",
+                "\"{}\" would exceed {MAX_SONGS} songs",
                 row.name
             )));
         }
@@ -242,34 +307,102 @@ impl MusicCache {
             )
             .map_err(sqlite_err)?;
         }
-        tx.execute(
-            "UPDATE playlists SET updated_at_unix_ms = ?1 WHERE id = ?2",
-            params![now_ms(), id],
-        )
-        .map_err(sqlite_err)?;
+        touch(&tx, id)?;
         tx.commit().map_err(sqlite_err)?;
         Ok(songs.len())
     }
 
-    /// Remove one song from a playlist; returns its title.
-    pub fn remove_playlist_item(&self, playlist_id: i64, item_id: i64) -> Result<String, BotError> {
-        let item = self
-            .playlist_item(playlist_id, item_id)?
-            .ok_or_else(|| BotError::Rejected("that song is no longer in the playlist".into()))?;
-        self.conn
-            .execute(
-                "DELETE FROM playlist_items WHERE playlist_id = ?1 AND id = ?2",
-                params![playlist_id, item_id],
-            )
-            .map_err(sqlite_err)?;
-        self.conn
-            .execute(
-                "UPDATE playlists SET updated_at_unix_ms = ?1 WHERE id = ?2",
-                params![now_ms(), playlist_id],
-            )
-            .map_err(sqlite_err)?;
-        Ok(item.song.title)
+    /// Remove songs from a playlist; returns how many were still in it.
+    pub fn remove_playlist_items(
+        &self,
+        playlist_id: i64,
+        item_ids: &[i64],
+    ) -> Result<usize, BotError> {
+        self.require_playlist(playlist_id)?;
+        let tx = self.conn.unchecked_transaction().map_err(sqlite_err)?;
+        let mut removed = 0;
+        for id in item_ids {
+            removed += tx
+                .execute(
+                    "DELETE FROM playlist_items WHERE playlist_id = ?1 AND id = ?2",
+                    params![playlist_id, id],
+                )
+                .map_err(sqlite_err)?;
+        }
+        if removed == 0 {
+            return Err(BotError::Rejected(
+                "that song is no longer in the playlist".into(),
+            ));
+        }
+        touch(&tx, playlist_id)?;
+        tx.commit().map_err(sqlite_err)?;
+        Ok(removed)
     }
+
+    /// Move songs, kept in playlist order, in front of item `before` (`None`: to the end);
+    /// returns how many moved.
+    pub fn move_playlist_items(
+        &self,
+        playlist_id: i64,
+        item_ids: &[i64],
+        before: Option<i64>,
+    ) -> Result<usize, BotError> {
+        self.require_playlist(playlist_id)?;
+        let tx = self.conn.unchecked_transaction().map_err(sqlite_err)?;
+        let order: Vec<i64> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position, id",
+                )
+                .map_err(sqlite_err)?;
+            stmt.query_map(params![playlist_id], |r| r.get(0))
+                .map_err(sqlite_err)?
+                .collect::<Result<_, _>>()
+                .map_err(sqlite_err)?
+        };
+        let picked: HashSet<i64> = item_ids.iter().copied().collect();
+        let at = match before {
+            Some(id) => order.iter().position(|o| *o == id),
+            None => Some(order.len()),
+        };
+        let gone = || BotError::Rejected("the playlist has changed; try again".into());
+        let at = at.ok_or_else(gone)?;
+        let stay = |ids: &[i64]| -> Vec<i64> {
+            ids.iter()
+                .copied()
+                .filter(|i| !picked.contains(i))
+                .collect()
+        };
+        let block: Vec<i64> = order
+            .iter()
+            .copied()
+            .filter(|i| picked.contains(i))
+            .collect();
+        if block.is_empty() || block.len() != picked.len() {
+            return Err(gone());
+        }
+        let moved = [stay(&order[..at]), block, stay(&order[at..])].concat();
+        for (position, id) in moved.iter().enumerate() {
+            tx.execute(
+                "UPDATE playlist_items SET position = ?1 WHERE id = ?2",
+                params![i64::try_from(position).unwrap_or(i64::MAX), id],
+            )
+            .map_err(sqlite_err)?;
+        }
+        touch(&tx, playlist_id)?;
+        tx.commit().map_err(sqlite_err)?;
+        Ok(picked.len())
+    }
+}
+
+/// Mark a playlist as changed now.
+fn touch(conn: &Connection, id: i64) -> Result<(), BotError> {
+    conn.execute(
+        "UPDATE playlists SET updated_at_unix_ms = ?1 WHERE id = ?2",
+        params![now_ms(), id],
+    )
+    .map_err(sqlite_err)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -307,9 +440,12 @@ mod tests {
         let titles: Vec<&str> = items.iter().map(|i| i.song.title.as_str()).collect();
         assert_eq!(titles, ["Song 1", "Song 2", "Song 3"]);
         assert_eq!(
-            cache.remove_playlist_item(id, items[1].id).expect("remove"),
-            "Song 2"
+            cache
+                .remove_playlist_items(id, &[items[1].id])
+                .expect("remove"),
+            1
         );
+        assert!(cache.remove_playlist_items(id, &[items[1].id]).is_err());
         assert_eq!(cache.playlist_items(id).expect("items").len(), 2);
 
         let other = cache.create_playlist("Chill", "Bob").expect("create 2");
@@ -322,5 +458,68 @@ mod tests {
         assert!(cache.playlist(id).expect("lookup").is_none());
         assert!(cache.playlist_items(id).expect("items").is_empty());
         assert_eq!(cache.list_playlists().expect("list")[0].name, "Chill Beats");
+    }
+
+    #[test]
+    fn playlist_songs_move_as_a_block() {
+        let (_dir, cache) = open("playlist-order");
+        let id = cache.create_playlist("Mix", "Alice").expect("create");
+        let songs: Vec<_> = (1..=5).map(song).collect();
+        cache.add_playlist_items(id, &songs, "Alice").expect("add");
+        let order = || -> Vec<(i64, String)> {
+            let items = cache.playlist_items(id).expect("items");
+            items.into_iter().map(|i| (i.id, i.song.title)).collect()
+        };
+        let titles = || -> Vec<String> {
+            let numbers = order().into_iter();
+            numbers.map(|(_, t)| t.replace("Song ", "")).collect()
+        };
+        let ids: Vec<i64> = order().into_iter().map(|(i, _)| i).collect();
+        let mv = |picked: &[i64], before| cache.move_playlist_items(id, picked, before);
+
+        assert_eq!(mv(&[ids[3], ids[0]], Some(ids[2])).expect("move"), 2);
+        assert_eq!(titles(), ["2", "1", "4", "3", "5"]);
+        assert_eq!(mv(&[ids[1]], None).expect("to the end"), 1);
+        assert_eq!(titles(), ["1", "4", "3", "5", "2"]);
+        // In front of one of the moved songs: they gather there.
+        assert_eq!(mv(&[ids[0], ids[2]], Some(ids[2])).expect("gather"), 2);
+        assert_eq!(titles(), ["4", "1", "3", "5", "2"]);
+        assert!(mv(&[ids[0]], Some(9_999)).is_err());
+        assert!(mv(&[9_999], None).is_err());
+        assert!(mv(&[], None).is_err());
+        assert_eq!(titles(), ["4", "1", "3", "5", "2"]);
+        // New songs still land at the end.
+        cache
+            .add_playlist_items(id, &[song(6)], "Bob")
+            .expect("add");
+        assert_eq!(titles().last().map(String::as_str), Some("6"));
+    }
+
+    #[test]
+    fn long_playlists_are_read_in_pages() {
+        let (_dir, cache) = open("playlist-pages");
+        let id = cache
+            .create_playlist("Everything", "Alice")
+            .expect("create");
+        let songs: Vec<_> = (0..1_250).map(song).collect();
+        cache
+            .add_playlist_items(id, &songs, "Alice")
+            .expect("past the old limit");
+        let mut titles = Vec::new();
+        loop {
+            let offset = u32::try_from(titles.len()).expect("offset");
+            let (page, total) = cache.playlist_page(id, offset, 200).expect("page");
+            assert_eq!(total, 1_250);
+            if page.is_empty() {
+                break;
+            }
+            titles.extend(page.into_iter().map(|i| i.song.title));
+        }
+        let all: Vec<_> = songs.iter().map(|s| s.title.clone()).collect();
+        assert_eq!(titles, all);
+        let keys = cache.playlist_keys(id).expect("keys");
+        assert!(keys.len() == 1_250 && keys.contains("youtube:song7"));
+        let too_many = vec![song(1); MAX_SONGS];
+        assert!(cache.add_playlist_items(id, &too_many, "Alice").is_err());
     }
 }

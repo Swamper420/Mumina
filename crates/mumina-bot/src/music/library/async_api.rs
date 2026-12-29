@@ -1,8 +1,13 @@
 //! The library methods of [`MusicCache`] on `spawn_blocking`.
 
-use mumina_protocol::MusicLibrarySort;
+use std::collections::HashSet;
 
-use super::{HistoryRow, LibraryPage, PlaylistItemRow, PlaylistRow, SavedSong};
+use mumina_protocol::{MusicLibrarySort, MusicPlaylistKind};
+
+use super::{
+    HistoryRow, LibraryPage, PlaylistItemRow, PlaylistRow, QueuedSong, SavedReleases, SavedSong,
+    StoredQueue,
+};
 use crate::BotError;
 use crate::music::cache::MusicCache;
 use crate::music::downloader::AsyncMusicCache;
@@ -15,6 +20,22 @@ impl AsyncMusicCache {
     ) -> Result<(), BotError> {
         self.run(move |c| c.record_history(&song, &requested_by))
             .await
+    }
+
+    pub async fn save_queue(
+        &self,
+        songs: Vec<QueuedSong>,
+        current: Option<usize>,
+    ) -> Result<(), BotError> {
+        self.run(move |c| c.save_queue(&songs, current)).await
+    }
+
+    pub async fn save_queue_position(&self, current: Option<usize>) -> Result<(), BotError> {
+        self.run(move |c| c.save_queue_position(current)).await
+    }
+
+    pub async fn load_queue(&self) -> Result<StoredQueue, BotError> {
+        self.run(MusicCache::load_queue).await
     }
 
     pub async fn history_page(
@@ -57,12 +78,51 @@ impl AsyncMusicCache {
         self.run(move |c| c.rename_playlist(id, &name)).await
     }
 
+    pub async fn set_playlist_kind(
+        &self,
+        id: i64,
+        kind: MusicPlaylistKind,
+        artist: Option<String>,
+    ) -> Result<String, BotError> {
+        self.run(move |c| c.set_playlist_kind(id, kind, artist.as_deref()))
+            .await
+    }
+
     pub async fn delete_playlist(&self, id: i64) -> Result<String, BotError> {
         self.run(move |c| c.delete_playlist(id)).await
     }
 
     pub async fn playlist_items(&self, id: i64) -> Result<Vec<PlaylistItemRow>, BotError> {
         self.run(move |c| c.playlist_items(id)).await
+    }
+
+    pub async fn playlist_page(
+        &self,
+        id: i64,
+        offset: u32,
+        limit: u16,
+    ) -> Result<(Vec<PlaylistItemRow>, u32), BotError> {
+        self.run(move |c| c.playlist_page(id, offset, limit)).await
+    }
+
+    pub async fn playlist_keys(&self, id: i64) -> Result<HashSet<String>, BotError> {
+        self.run(move |c| c.playlist_keys(id)).await
+    }
+
+    pub async fn add_playlist_source(&self, id: i64, url: String) -> Result<(), BotError> {
+        self.run(move |c| c.add_playlist_source(id, &url)).await
+    }
+
+    pub async fn set_artist_channel(&self, artist: String, url: String) -> Result<(), BotError> {
+        self.run(move |c| c.set_artist_channel(&artist, &url)).await
+    }
+
+    pub async fn artist_channel(&self, artist: String) -> Result<Option<String>, BotError> {
+        self.run(move |c| c.artist_channel(&artist)).await
+    }
+
+    pub async fn saved_releases(&self, artist: String) -> Result<SavedReleases, BotError> {
+        self.run(move |c| c.saved_releases(&artist)).await
     }
 
     pub async fn playlist_item(
@@ -91,12 +151,22 @@ impl AsyncMusicCache {
             .await
     }
 
-    pub async fn remove_playlist_item(
+    pub async fn remove_playlist_items(
         &self,
         playlist_id: i64,
-        item_id: i64,
-    ) -> Result<String, BotError> {
-        self.run(move |c| c.remove_playlist_item(playlist_id, item_id))
+        item_ids: Vec<i64>,
+    ) -> Result<usize, BotError> {
+        self.run(move |c| c.remove_playlist_items(playlist_id, &item_ids))
+            .await
+    }
+
+    pub async fn move_playlist_items(
+        &self,
+        playlist_id: i64,
+        item_ids: Vec<i64>,
+        before: Option<i64>,
+    ) -> Result<usize, BotError> {
+        self.run(move |c| c.move_playlist_items(playlist_id, &item_ids, before))
             .await
     }
 }

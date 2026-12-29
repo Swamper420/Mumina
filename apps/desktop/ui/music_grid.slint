@@ -1,0 +1,169 @@
+// Grid of cover cards (playlists, artists, albums). Only the cards on screen exist.
+
+import { Theme } from "theme.slint";
+import { ScrollArea, TipArea, UiSound } from "widgets.slint";
+import { MusicCard, MusicState } from "music_state.slint";
+import { CardArt } from "music_art.slint";
+
+component Card inherits Rectangle {
+    in property <MusicCard> data;
+    property <bool> hot: ta.has-hover && !Theme.touch;
+    border-radius: Theme.radius-lg;
+    background: ta.pressed ? Theme.row-selected : root.hot ? Theme.row-hover-accent : transparent;
+    border-width: 1px;
+    border-color: root.hot ? Theme.row-hover-border : transparent;
+
+    function open() {
+        if MusicState.search-open {
+            MusicState.visit(root.data);
+        } else if root.data.kind == 3 {
+            MusicState.open-artist(root.data.title);
+        } else {
+            MusicState.open-playlist(root.data.id);
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.data.title;
+    accessible-action-default => { root.open(); }
+
+    ta := TipArea {
+        // Only when the title may be cut off.
+        tip: root.data.title.character-count > 18 ? root.data.title : "";
+        mouse-cursor: pointer;
+        clicked => {
+            if !self.long-pressed {
+                UiSound.play(6);
+                root.open();
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                MusicState.open-card-menu(root.data, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            alignment: start;
+            Rectangle {
+                height: root.width - 12px;
+                drop-shadow-blur: 8px;
+                drop-shadow-offset-y: 3px;
+                drop-shadow-color: #000000a0;
+                border-radius: Theme.radius-md;
+                background: #0d0f12;
+                CardArt {
+                    card: root.data;
+                }
+                if root.hot: Rectangle {
+                    x: parent.width - self.width - 8px;
+                    y: parent.height - self.height - 8px;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    border-width: 1px;
+                    border-color: Theme.border-accent;
+                    background: play.has-hover ? Theme.btn-hover : Theme.btn-primary;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-color: #000000c0;
+                    Image {
+                        x: (parent.width - self.width) / 2 + 1px;
+                        width: 13px;
+                        height: 13px;
+                        source: @image-url("icons/play.svg");
+                        colorize: Theme.text-bright;
+                    }
+                    play := TipArea {
+                        tip: "Play now";
+                        mouse-cursor: pointer;
+                        clicked => {
+                            UiSound.play(2);
+                            if root.data.kind == 3 {
+                                MusicState.artist-action(root.data.title, 1);
+                            } else {
+                                MusicState.playlist-action(root.data.id, 1);
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 4px; }
+            Text {
+                text: root.data.title;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component CoverGrid inherits Rectangle {
+    in property <[MusicCard]> cards;
+    // As in `MusicState.card-viewport`.
+    // What the cards are filtered by: other matches are shown from the first one on.
+    in property <string> query;
+    changed query => { area.content-y = 0px; }
+    in property <int> grid;
+    // Where the grid was scrolled to when it was last left.
+    in-out property <length> saved;
+
+    property <int> count: root.cards.length;
+    property <length> pad: Theme.touch ? 8px : 10px;
+    property <length> gap: 4px;
+    property <length> usable: max(1px, area.visible-width - 2 * root.pad);
+    property <int> cols: max(2, floor((root.usable + root.gap) / (Theme.touch ? 176px : 156px)));
+    property <length> card-width: (root.usable - (root.cols - 1) * root.gap) / root.cols;
+    property <length> card-height: root.card-width + (Theme.touch ? 44px : 38px);
+    property <length> row-step: root.card-height + root.gap;
+    property <length> total: ceil(root.count / root.cols) * root.row-step + 2 * root.pad;
+    property <int> first: clamp(floor((-area.content-y - root.pad) / root.row-step), 0, max(0, ceil(root.count / root.cols) - 1)) * root.cols;
+    property <int> shown: min(root.count - root.first, (ceil(area.visible-height / root.row-step) + 1) * root.cols);
+
+    function report() {
+        if root.count > 0 && area.visible-height > 0px {
+            MusicState.card-viewport(root.grid, root.first, root.first + root.shown);
+        }
+    }
+    changed first => { root.report(); }
+    changed shown => { root.report(); }
+
+    property <bool> placed;
+    property <length> view-height: area.visible-height;
+    property <length> place-y: area.content-y;
+    function place() {
+        if !root.placed && root.count > 0 && area.visible-height > 0px {
+            root.placed = true;
+            area.content-y = -clamp(-root.saved, 0px, max(0px, root.total - area.visible-height));
+        }
+    }
+    changed view-height => { root.place(); }
+    changed count => { root.place(); }
+    changed place-y => { if root.placed { root.saved = root.place-y; } }
+    init => {
+        root.place();
+        root.report();
+    }
+
+    clip: true;
+    area := ScrollArea {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(1px, root.total);
+        for n in max(0, root.shown): Card {
+            property <int> index: root.first + n;
+            x: root.pad + Math.mod(self.index, root.cols) * (root.card-width + root.gap);
+            y: root.pad + floor(self.index / root.cols) * root.row-step;
+            width: root.card-width;
+            height: root.card-height;
+            data: root.cards[self.index];
+        }
+    }
+}

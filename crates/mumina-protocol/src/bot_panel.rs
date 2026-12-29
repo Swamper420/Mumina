@@ -29,7 +29,11 @@ pub const MAX_SEARCH_RESULTS: u8 = 10;
 /// Most YouTube artist channels a bot returns in one `MusicResponse::Channels`.
 pub const MAX_CHANNEL_RESULTS: u8 = 10;
 /// Most releases a bot returns from one artist channel in `MusicResponse::ChannelReleases`.
-pub const MAX_ARTIST_RELEASES: usize = 100;
+pub const MAX_ARTIST_RELEASES: usize = 500;
+/// Most songs whose covers stand for a playlist (`MusicPlaylistSummary::cover_keys`).
+pub const MAX_PLAYLIST_COVERS: usize = 4;
+/// Most sources or item ids in one request.
+pub const MAX_MUSIC_BATCH: usize = 10_000;
 
 /// What a bot shows. Clients ignore panel kinds they do not know how to draw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,8 +185,12 @@ pub struct MusicPanel {
     pub library_bytes: u64,
     /// Size limit of the bot's local cache, when it has one.
     pub library_limit_bytes: Option<u64>,
+    /// What `MusicRequest::UndoQueue` would bring back ("3 songs"), if anything.
+    pub undo: Option<String>,
     /// Latest notable event the bot wants people to see (a failed track ...).
     pub notice: Option<String>,
+    /// Something its owner should fix (an outdated `yt-dlp` ...), shown for as long as it is so.
+    pub warning: Option<String>,
     /// Chat command prefix (`!`), for help texts.
     pub command_prefix: String,
 }
@@ -236,6 +244,39 @@ pub enum MusicSource {
     PlaylistItem { playlist_id: i64, item_id: i64 },
 }
 
+/// What to do with songs that are already there (`MusicRequest::ResolveDuplicates`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MusicDuplicates {
+    /// Add only the songs that are not there yet.
+    #[default]
+    Skip,
+    AddAll,
+}
+
+/// Which queued songs `MusicRequest::ClearQueue` drops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MusicClear {
+    /// Everything; playback stops.
+    #[default]
+    All,
+    /// The songs before the current one.
+    Played,
+    /// The songs after the current one.
+    Upcoming,
+}
+
+/// What a saved playlist holds, so clients can keep albums apart from handmade lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+pub enum MusicPlaylistKind {
+    /// Put together by someone.
+    #[default]
+    Playlist,
+    /// One release of `MusicPlaylistSummary::artist`.
+    Album,
+    /// Several releases of `MusicPlaylistSummary::artist` in one list.
+    Discography,
+}
+
 /// Order of a library listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MusicLibrarySort {
@@ -279,17 +320,33 @@ pub enum MusicRequest {
         entry_ids: Vec<u64>,
         revision: u64,
     },
+    /// Move songs, kept in queue order, in front of the song at 0-based `before` (the queue
+    /// length moves them to the end). `before` counts positions as they are at `revision`.
     MoveQueued {
-        entry_id: u64,
-        to: u32,
+        entry_ids: Vec<u64>,
+        before: u32,
         revision: u64,
     },
     ClearQueue {
+        scope: MusicClear,
         revision: u64,
     },
+    /// Bring back the songs the last `RemoveQueued` or `ClearQueue` took out
+    /// (`MusicPanel::undo`).
+    UndoQueue,
+    /// Queue everything in `sources`, in order or (`shuffle`) mixed.
     Enqueue {
-        source: MusicSource,
+        sources: Vec<MusicSource>,
         placement: MusicPlacement,
+        shuffle: bool,
+        /// Add nothing yet and answer `MusicResponse::Duplicates` when some of the songs are
+        /// already playing or coming up. Ignored for `MusicPlacement::Now`.
+        ask_duplicates: bool,
+    },
+    /// Finish the addition a `MusicResponse::Duplicates` held back. Not sending this drops it.
+    ResolveDuplicates {
+        ticket: u64,
+        choice: MusicDuplicates,
     },
 
     /// Recently played songs, newest first.
@@ -305,13 +362,18 @@ pub enum MusicRequest {
         limit: u16,
     },
     Playlists,
+    /// A page of a playlist's songs in order.
     PlaylistItems {
         playlist_id: i64,
+        offset: u32,
+        limit: u16,
     },
     /// Create a saved playlist, optionally filled with the current queue.
     CreatePlaylist {
         name: String,
         from_queue: bool,
+        kind: MusicPlaylistKind,
+        artist: Option<String>,
     },
     RenamePlaylist {
         playlist_id: i64,
@@ -320,13 +382,27 @@ pub enum MusicRequest {
     DeletePlaylist {
         playlist_id: i64,
     },
+    /// File a playlist under another kind (`artist` is required for albums and discographies).
+    SetPlaylistKind {
+        playlist_id: i64,
+        kind: MusicPlaylistKind,
+        artist: Option<String>,
+    },
     AddToPlaylist {
         playlist_id: i64,
-        source: MusicSource,
+        sources: Vec<MusicSource>,
+        /// As in `Enqueue`, for songs the playlist already has.
+        ask_duplicates: bool,
     },
     RemoveFromPlaylist {
         playlist_id: i64,
-        item_id: i64,
+        item_ids: Vec<i64>,
+    },
+    /// Move songs, kept in playlist order, in front of item `before` (`None`: to the end).
+    MovePlaylistItems {
+        playlist_id: i64,
+        item_ids: Vec<i64>,
+        before: Option<i64>,
     },
 
     /// Cover art of `key` as a JPEG at most `max_px` on its longer side.
@@ -356,10 +432,17 @@ pub enum MusicRequest {
     ChannelReleases {
         channel_url: String,
     },
+    /// Releases on `artist`'s YouTube channel that no saved album or discography of theirs came
+    /// from. Answered with `MusicResponse::ChannelReleases`.
+    NewReleases {
+        artist: String,
+    },
     /// Create a new saved playlist named `name` and populate it from a playlist `url`.
     CreatePlaylistFromLink {
         name: String,
         url: String,
+        kind: MusicPlaylistKind,
+        artist: Option<String>,
     },
 }
 
@@ -390,6 +473,34 @@ pub struct MusicPlaylistSummary {
     pub track_count: u32,
     pub total_duration_ms: u64,
     pub updated_at_unix_ms: i64,
+    pub kind: MusicPlaylistKind,
+    /// Whose album or discography it is (`None` for handmade playlists).
+    pub artist: Option<String>,
+    /// Keys of the first songs with different cover art (`MusicRequest::Thumbnail`), at most
+    /// `MAX_PLAYLIST_COVERS`.
+    pub cover_keys: Vec<String>,
+}
+
+impl MusicPlaylistSummary {
+    /// The name without a leading "Artist - " (imported albums are named that way because
+    /// playlist names are unique per bot).
+    #[must_use]
+    pub fn title(&self) -> &str {
+        let Some(artist) = self.artist.as_deref().map(str::trim) else {
+            return &self.name;
+        };
+        self.name
+            .get(..artist.len())
+            .filter(|head| !artist.is_empty() && head.to_lowercase() == artist.to_lowercase())
+            .and_then(|_| {
+                self.name[artist.len()..]
+                    .trim_start()
+                    .strip_prefix(['-', '–', '—'])
+            })
+            .map(str::trim)
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(&self.name)
+    }
 }
 
 /// One song of a saved playlist.
@@ -440,7 +551,19 @@ pub enum MusicResponse {
     Playlists(Vec<MusicPlaylistSummary>),
     PlaylistItems {
         playlist_id: i64,
+        offset: u32,
+        /// Songs in the whole playlist.
+        total: u32,
         items: Vec<MusicPlaylistItem>,
+    },
+    /// Nothing was added: `duplicates` of the `total` songs are already there. The bot holds them
+    /// for a few minutes for `MusicRequest::ResolveDuplicates`.
+    Duplicates {
+        ticket: u64,
+        duplicates: u32,
+        total: u32,
+        /// Titles of the first few duplicates.
+        titles: Vec<String>,
     },
     Thumbnail {
         key: String,
@@ -507,6 +630,39 @@ mod tests {
         }
     }
 
+    fn summary(name: &str, artist: Option<&str>) -> MusicPlaylistSummary {
+        MusicPlaylistSummary {
+            id: 1,
+            name: name.into(),
+            created_by: "Alice".into(),
+            track_count: 14,
+            total_duration_ms: 3_600_000,
+            updated_at_unix_ms: 1,
+            kind: if artist.is_some() {
+                MusicPlaylistKind::Album
+            } else {
+                MusicPlaylistKind::Playlist
+            },
+            artist: artist.map(Into::into),
+            cover_keys: vec!["youtube:x".into()],
+        }
+    }
+
+    #[test]
+    fn album_titles_drop_the_artist_prefix() {
+        let title = |name, artist| summary(name, artist).title().to_string();
+        assert_eq!(
+            title("Daft Punk - Discovery", Some("daft punk")),
+            "Discovery"
+        );
+        assert_eq!(title("Björk – Post", Some("Björk")), "Post");
+        assert_eq!(title("Daft Punk", Some("Daft Punk")), "Daft Punk");
+        assert_eq!(title("Daft Punk -", Some("Daft Punk")), "Daft Punk -");
+        assert_eq!(title("Weezer Live", Some("Weezer")), "Weezer Live");
+        assert_eq!(title("é", Some("abc")), "é");
+        assert_eq!(title("Road - Trip", None), "Road - Trip");
+    }
+
     fn round_trip(frame: &BotPanelFrame) {
         let encoded = encode_cbor_frame(frame).expect("encode");
         let decoded: BotPanelFrame = decode_cbor_payload(&encoded[4..]).expect("decode");
@@ -530,7 +686,9 @@ mod tests {
             library_count: 12,
             library_bytes: 48 << 20,
             library_limit_bytes: Some(1 << 30),
+            undo: Some("3 songs".into()),
             notice: Some("Skipped a track".into()),
+            warning: Some("Update something".into()),
             command_prefix: "!".into(),
         });
         let frames = [
@@ -540,11 +698,57 @@ mod tests {
                 bot_session_id: 3,
                 request_id: 9,
                 request: BotPanelRequest::Music(MusicRequest::Enqueue {
-                    source: MusicSource::Link {
+                    sources: vec![MusicSource::Link {
                         url: "https://youtu.be/x".into(),
-                    },
+                    }],
                     placement: MusicPlacement::Next,
+                    shuffle: true,
+                    ask_duplicates: true,
                 }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 3,
+                request_id: 9,
+                response: BotPanelResponse::Music(MusicResponse::Duplicates {
+                    ticket: 1,
+                    duplicates: 12,
+                    total: 14,
+                    titles: vec!["One More Time".into()],
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 3,
+                request_id: 9,
+                request: BotPanelRequest::Music(MusicRequest::ResolveDuplicates {
+                    ticket: 1,
+                    choice: MusicDuplicates::Skip,
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 3,
+                request_id: 9,
+                request: BotPanelRequest::Music(MusicRequest::MoveQueued {
+                    entry_ids: vec![4, 5],
+                    before: 0,
+                    revision: 7,
+                }),
+            },
+            BotPanelFrame::Request {
+                bot_session_id: 3,
+                request_id: 9,
+                request: BotPanelRequest::Music(MusicRequest::MovePlaylistItems {
+                    playlist_id: 1,
+                    item_ids: vec![4, 5],
+                    before: None,
+                }),
+            },
+            BotPanelFrame::Reply {
+                bot_session_id: 3,
+                request_id: 9,
+                response: BotPanelResponse::Music(MusicResponse::Playlists(vec![summary(
+                    "Daft Punk - Discovery",
+                    Some("Daft Punk"),
+                )])),
             },
             BotPanelFrame::Incoming {
                 from_session_id: 4,
@@ -664,6 +868,8 @@ mod tests {
                 request: BotPanelRequest::Music(MusicRequest::CreatePlaylistFromLink {
                     name: "Daft Punk - Discovery".into(),
                     url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
+                    kind: MusicPlaylistKind::Album,
+                    artist: Some("Daft Punk".into()),
                 }),
             },
             BotPanelFrame::Error {
@@ -703,10 +909,38 @@ mod tests {
                 queue,
                 queue_total: u32::MAX,
                 notice: Some("x".repeat(MAX_PANEL_TEXT)),
+                warning: Some("x".repeat(MAX_PANEL_TEXT)),
                 ..MusicPanel::default()
             }),
         });
         assert!(encode_cbor_frame(&frame).is_ok());
+    }
+
+    #[test]
+    fn the_longest_queue_and_a_full_playlist_page_fit_in_one_frame() {
+        let songs = MAX_MUSIC_BATCH as u64;
+        let panel = BotPanelFrame::Publish(BotPanel::Music(MusicPanel {
+            queue: (0..MAX_PANEL_QUEUE).map(track).collect(),
+            queue_ids: (0..songs).map(|n| u64::from(u32::MAX) + n).collect(),
+            ..MusicPanel::default()
+        }));
+        assert!(encode_cbor_frame(&panel).is_ok());
+        let page = BotPanelFrame::Reply {
+            bot_session_id: 1,
+            request_id: 1,
+            response: BotPanelResponse::Music(MusicResponse::PlaylistItems {
+                playlist_id: 1,
+                offset: 0,
+                total: MAX_MUSIC_BATCH as u32,
+                items: (0..usize::from(MAX_PANEL_PAGE))
+                    .map(|n| MusicPlaylistItem {
+                        id: n as i64,
+                        track: track(n),
+                    })
+                    .collect(),
+            }),
+        };
+        assert!(encode_cbor_frame(&page).is_ok());
     }
 
     #[test]

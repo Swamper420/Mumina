@@ -18,15 +18,23 @@ use crate::app::MusicPresenter;
 use crate::thumbs::Thumbs;
 use crate::{MusicBar, pixels};
 
+mod cards;
 mod download;
+mod find;
+mod queue;
 mod rows;
 mod selection;
+#[cfg(test)]
+pub(crate) mod testing;
+mod volume;
 mod window;
 
 /// Cover art size for the big now-playing picture.
 const ART_PX: u16 = 512;
-/// Cover art size for list rows and the sidebar bar.
-const ROW_PX: u16 = 96;
+/// Cover art size for a card in a grid.
+const CARD_PX: u16 = 256;
+/// Cover art size for list rows, mosaics and the sidebar bar.
+const ROW_PX: u16 = 128;
 /// Progress refresh while something plays.
 const TICK: Duration = Duration::from_millis(500);
 
@@ -37,6 +45,9 @@ pub struct MusicUi {
     timer: slint::Timer,
     win: RefCell<Option<Rc<window::MusicWin>>>,
     downloads: RefCell<download::Downloads>,
+    /// Tests answer for the bot.
+    #[cfg(test)]
+    pub(crate) bot: testing::FakeBot,
 }
 
 #[derive(Default)]
@@ -137,6 +148,11 @@ pub(crate) fn send(
     request: MusicRequest,
     done: impl FnOnce(&Rc<MusicPresenter>, Result<BotPanelResponse, String>) + 'static,
 ) {
+    #[cfg(test)]
+    if app.model.bot.takes(bot, &request) {
+        app.model.bot.asked(request, Box::new(done));
+        return;
+    }
     let ctrl = app.ctrl();
     app.spawn(
         async move {
@@ -347,31 +363,33 @@ fn pump_thumbs(app: &Rc<MusicPresenter>) {
             app.model.local.borrow_mut().thumbs.done(&id, None);
             continue;
         };
-        let ctrl = app.ctrl();
         let key = key.to_string();
-        app.spawn(
-            async move {
-                let request = BotPanelRequest::Music(MusicRequest::Thumbnail { key, max_px: px });
-                let jpeg = match ctrl.bot_panel_request(bot, request).await {
-                    Ok(BotPanelResponse::Music(MusicResponse::Thumbnail { jpeg, .. })) => jpeg,
-                    Ok(_) => return Err("unexpected answer".to_string()),
-                    Err(e) => return Err(e.to_string()),
-                };
-                let px = u32::from(px);
-                tokio::task::spawn_blocking(move || pixels::decode_image(&jpeg, px, px))
+        let arrived = move |app: &Rc<MusicPresenter>, res: Result<_, String>| {
+            let image = res.ok().map(slint::Image::from_rgba8);
+            app.model.local.borrow_mut().thumbs.done(&id, image);
+            render_bar(app);
+            window::on_thumb(app);
+            pump_thumbs(app);
+        };
+        let request = MusicRequest::Thumbnail { key, max_px: px };
+        send(app, bot, request, move |app, res| {
+            let jpeg = match res {
+                Ok(BotPanelResponse::Music(MusicResponse::Thumbnail { jpeg, .. })) => jpeg,
+                Ok(_) => return arrived(app, Err("unexpected answer".to_string())),
+                Err(e) => return arrived(app, Err(e)),
+            };
+            let px = u32::from(px);
+            let decode = move || pixels::decode_image(&jpeg, px, px);
+            #[cfg(test)]
+            if app.model.bot.is_on() {
+                return arrived(app, decode());
+            }
+            let decoded = async move {
+                tokio::task::spawn_blocking(decode)
                     .await
                     .map_err(|e| e.to_string())?
-            },
-            move |app, res| {
-                let image = res.ok().map(slint::Image::from_rgba8);
-                let got = image.is_some();
-                app.model.local.borrow_mut().thumbs.done(&id, image);
-                if got {
-                    render_bar(app);
-                    window::on_thumb(app, &id);
-                }
-                pump_thumbs(app);
-            },
-        );
+            };
+            app.spawn(decoded, arrived);
+        });
     }
 }

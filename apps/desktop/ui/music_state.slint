@@ -1,34 +1,68 @@
 // View model of the music player: the now-playing bar in the main window's sidebar (`MusicBar`)
-// and the Music window (`MusicState`), both filled from `src/music/`.
+// and the player itself (`MusicState`), both filled from `src/music/`.
+
+import { Theme } from "theme.slint";
+
+/// The player's sections. Playlists and artists open into a detail page (`MusicState.playlist-id`).
+export enum MusicTab { queue, playlists, artists, songs, history }
+
+/// The open context menu (a bottom sheet on touch screens).
+export enum MusicMenu { none, song, playlist, artist, clear, playing }
+
+/// Asked for in the name prompt.
+export enum MusicPrompt { none, new-playlist, save-queue, rename, album-artist }
 
 /// One song in a queue, history, library or playlist list.
 export struct MusicRow {
-    // Queue index, history id, library id or playlist item id (depends on the list).
+    // Queue entry, history id, library id or playlist item id (depends on the list).
     id: int,
     // Cover art key.
     key: string,
     title: string,
     artist: string,
-    // Second line ("Queued by Alice", "Played 5 min ago by Bob", "12 plays · 4.1 MiB").
+    // "queued by Alice", "5 min ago", "12 plays".
     sub: string,
     duration: string,
     url: string,
+    // Place in the whole list, from 1 (a filtered list keeps the real places).
+    number: int,
     thumb: image,
     has-thumb: bool,
     // The bot has cover art for it.
     art: bool,
     cached: bool,
-    // The current song (queue only).
+    // The song playing now.
     current: bool,
     // Picked with click / Ctrl+click / Shift+click.
     selected: bool,
+    // Queued, but its details have not arrived yet.
+    loading: bool,
 }
 
-/// A saved playlist.
-export struct MusicPlaylistRow {
+/// A playlist, album or artist in a cover grid.
+export struct MusicCard {
+    // Playlist id (-1 for artists, which go by `title`).
     id: int,
-    name: string,
+    title: string,
     detail: string,
+    // 0 playlist, 1 album, 2 discography, 3 artist.
+    kind: int,
+    // Covers drawn: 0 (a coloured tile with `initial`), 1, or 4 as a mosaic.
+    covers: int,
+    initial: string,
+    tone: color,
+    key-a: string,
+    key-b: string,
+    key-c: string,
+    key-d: string,
+    a: image,
+    b: image,
+    c: image,
+    d: image,
+    has-a: bool,
+    has-b: bool,
+    has-c: bool,
+    has-d: bool,
 }
 
 /// One YouTube artist channel in the "Import artist" dialog.
@@ -81,7 +115,6 @@ export global MusicState {
     in-out property <int> bot-index;
     in property <bool> has-bot;
     in property <string> empty-text;
-    in property <string> bot-channel;
 
     // Now playing.
     in property <bool> has-current;
@@ -102,65 +135,147 @@ export global MusicState {
     // 0 off, 1 all, 2 one.
     in property <int> repeat;
     in property <string> bot-notice;
+    // Something the bot's owner should fix, and the warning somebody closed here.
+    in property <string> bot-warning;
+    in-out property <string> closed-warning;
     in property <bool> current-cached;
+    // The current song's artist, when we have albums of theirs.
+    in property <string> current-library-artist;
+    // Phones: the full-screen now-playing page.
+    in-out property <bool> now-open;
 
-    // Lists. Tabs: 0 queue, 1 history, 2 library, 3 playlists.
-    in-out property <int> tab;
-    in property <[string]> tab-labels;
+    // Where we are.
+    in-out property <MusicTab> tab;
+    // Open playlist or album (-1: none), and open artist ("": none).
+    in-out property <int> playlist-id: -1;
+    in-out property <string> artist-name;
+    // Artists & albums shows 0 artists, 1 every album.
+    in-out property <int> artist-mode;
+    in property <int> playlist-count;
+    in property <int> artist-count;
+    in property <int> album-count;
+    in property <int> library-count;
+    in property <bool> list-loading;
+
+    // Queue.
     in property <[MusicRow]> queue;
+    in property <int> queue-total;
+    // Row of the current song in `queue` (-1: not shown).
     in property <int> queue-current: -1;
+    in-out property <string> queue-query;
+    in property <string> summary;
+    in property <string> position-in-queue;
+    // What Undo brings back ("3 songs"), if anything.
+    in property <string> undo-text;
+    // Raised to bring the current song into view.
+    in-out property <int> jump-request;
+    // Raised to put the cursor in the shown filter box.
+    in-out property <int> focus-filter;
+
+    // Other song lists.
     in property <[MusicRow]> history;
-    in property <bool> history-more;
     in property <[MusicRow]> library;
-    in property <bool> library-more;
     in-out property <string> library-query;
     in property <[string]> sort-options;
     in-out property <int> library-sort;
-    in property <[MusicPlaylistRow]> playlists;
-    in property <[MusicPlaylistRow]> filtered-playlists;
+    in property <string> library-summary;
+    in property <string> cache-text;
+    in property <string> cache-tip;
+
+    // Cover grids and the page a card opens.
+    in property <[MusicCard]> playlist-cards;
+    in property <[MusicCard]> artist-cards;
+    in property <[MusicCard]> album-cards;
+    // Every handmade playlist, for the side bar and the "Add to playlist" picker.
+    in property <[MusicCard]> rail-playlists;
     in-out property <string> playlist-query;
-    in-out property <string> playlist-item-query;
-    in property <int> playlist-total-items;
-    in-out property <int> playlist-id: -1;
+    in-out property <string> artist-filter;
+    // 0 name, 1 recently changed.
+    in-out property <int> playlist-sort;
+    in-out property <length> playlists-scroll;
+    in-out property <length> artists-scroll;
+    in-out property <length> albums-scroll;
+    in property <MusicCard> artist-card;
+    in property <MusicCard> detail-card;
+    in property <string> detail-facts;
+    in property <string> detail-artist;
     in property <[MusicRow]> playlist-items;
-    in property <string> playlist-title;
-    in property <string> playlist-detail;
-    in property <bool> list-loading;
-    // Rows picked in the shown list (the selection never spans tabs).
+    in property <int> playlist-current: -1;
+    in property <int> playlist-total-items;
+    // Songs read so far; the rest is on its way.
+    in property <int> playlist-loaded-items;
+    in-out property <string> playlist-item-query;
+
+    // Rows picked in the shown list (the selection never spans lists).
     in property <int> selected-count;
 
-    // Add box, YouTube search results and status.
+    // Dragging songs to another place in their list.
+    in-out property <bool> drag-active;
+    in-out property <int> drag-list: -1;
+    in-out property <MusicRow> drag-row;
+    in-out property <int> drag-count;
+
+    // Top box: links are added, words search everything the bot has.
     in-out property <string> add-text;
     in property <bool> add-is-link;
     in-out property <bool> search-open;
+    // 0 the best of every kind, 1 every artist found, 2 albums, 3 playlists, 4 songs, 5 YouTube.
+    in-out property <int> search-group;
+    in property <[MusicCard]> found-artists;
+    in property <[MusicCard]> found-albums;
+    in property <[MusicCard]> found-playlists;
+    in property <[MusicRow]> found-songs;
+    in property <int> found-songs-total;
+    in property <[MusicRow]> found-queue;
+    in property <int> found-queue-total;
+    in property <bool> found-loading;
+    in-out property <length> found-scroll;
+    // Pages opened from the results go back to them, and to the section shown before.
+    in-out property <bool> search-return;
+    in-out property <MusicTab> search-from;
+    // YouTube, searched only when asked to.
     in property <bool> search-loading;
     in property <string> search-query;
     in property <[MusicRow]> search-results;
     in property <bool> busy;
     in-out property <string> error;
-    // Short-lived result of the last action, shown in the status bar.
+    // Short-lived result of the last action, and whether Undo takes it back.
     in property <string> status-text;
-    // Queue footer, library footer and status bar cache figures.
-    in property <string> summary;
-    in property <string> library-summary;
-    in property <string> cache-text;
-    in property <string> cache-tip;
+    in property <bool> status-undo;
     // Song downloads to the Downloads folder.
     in property <bool> downloading;
     in property <float> download-progress;
     in property <string> download-text;
 
-    // Dialogs. Prompt kinds: 0 closed, 1 new playlist, 2 save queue as playlist, 3 rename.
-    in-out property <int> prompt-kind;
+    // Context menu, at a place in the window.
+    in-out property <MusicMenu> menu;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in property <int> menu-list;
+    in property <MusicRow> menu-row;
+    // Songs the menu acts on.
+    in property <int> menu-count: 1;
+    in property <string> menu-artist;
+    in property <MusicCard> menu-card;
+
+    // Dialogs.
+    in-out property <MusicPrompt> prompt;
     in-out property <string> prompt-text;
     in-out property <bool> confirm-open;
     in property <string> confirm-text;
-    // "Add to playlist" picker for one song.
     in-out property <bool> picker-open;
     in property <string> picker-song;
+    // Songs that are already there: what to do with them.
+    in-out property <bool> duplicates-open;
+    in property <string> duplicates-text;
+    in property <string> duplicates-titles;
+    // Every song is one.
+    in property <bool> duplicates-all;
     // "Import artist" dialog. Step: 0 search/pick channel, 1 pick releases.
     in-out property <bool> artist-open;
     in property <int> artist-step;
+    // Only what is missing of an artist we have.
+    in property <bool> artist-new;
     in-out property <string> artist-query;
     in property <bool> artist-loading;
     in property <bool> artist-searched;
@@ -168,7 +283,9 @@ export global MusicState {
     in property <[MusicChannelRow]> artist-channels;
     in property <string> artist-channel-name;
     in property <[MusicReleaseRow]> artist-releases;
-    in property <int> artist-hidden-count;
+    // Singles and EPs among them, listed only when asked for.
+    in property <int> artist-short-count;
+    in-out property <bool> artist-show-short;
     in-out property <string> artist-release-query;
     in property <int> artist-selected-count;
     in-out property <bool> artist-combine;
@@ -185,46 +302,65 @@ export global MusicState {
     callback start-resize(int);
 
     callback select-bot(int);
-    // 0 play/pause, 1 stop, 2 next, 3 previous, 4 shuffle, 5 cycle repeat, 6 clear queue.
+    // 0 play/pause, 1 stop, 2 next, 3 previous, 4 shuffle, 5 cycle repeat, 6 clear the queue,
+    // 7 clear played songs, 8 clear upcoming songs, 9 undo.
     callback transport(int);
     callback seek(float);
     callback seek-preview(float);
-    callback set-volume(int);
-    // Placement: 0 end of queue, 1 next, 2 now (links enqueue; keywords search YouTube).
+    // Volume, and whether the slider was let go of.
+    callback set-volume(int, bool);
+    // Queue the link in the box. Placement: 0 end of queue, 1 next, 2 now.
     callback add(int);
     callback add-edited();
     callback close-search();
+    callback search-youtube();
+    callback show-group(int);
+    // "In the queue" results: show them all in the queue.
+    callback show-found-queue();
     callback tab-changed();
-    // Row actions: 0 play now, 1 add to queue, 2 play next, 3 remove, 4 move up, 5 move down,
-    // 6 add to playlist, 7 download. On a row that is part of a multi-selection they apply to
-    // every selected row (except moves).
+    // Lists: 0 queue, 1 history, 2 songs, 3 playlist items, 4 YouTube results, 5 found songs.
+    // Row actions: 0 play now, 1 to the end of the queue, 2 play next, 3 remove, 6 add to
+    // playlist, 7 download. On a picked row they apply to every picked row.
     callback row-action(int, int, int);
-    // Drag-to-reorder a queued song from 0-based `from` to `to`.
-    callback move-queued(int, int);
     // Row picked: list, id, Ctrl held, Shift held.
     callback row-click(int, int, bool, bool);
     // Same actions as `row-action`, for the whole selection.
     callback selection-action(int);
     callback select-all();
     callback clear-selection();
+    // A song (list, row id) is picked up, then dropped in front of the row at an index.
+    callback drag-begin(int, int);
+    callback drag-drop(int, int);
+    // Rows [first, last) of a list, or cards of a grid (0 playlists, 1 artists, 2 albums,
+    // 3 search results, 4 releases to import), are on screen.
+    callback viewport(int, int, int);
+    callback card-viewport(int, int, int);
+    callback queue-query-changed();
+    // Song menu (list, row id, window x and y) and card menu.
+    callback open-song-menu(int, int, length, length);
+    callback open-card-menu(MusicCard, length, length);
     callback download-current();
+    callback current-to-playlist();
     callback cancel-download();
     callback open-link(string);
     callback copy-link(string);
-    callback want-thumb(string);
-    callback load-more();
     callback library-changed();
-    callback select-playlist(int);
-    callback playlist-query-changed();
+    callback open-playlist(int);
+    callback open-artist(string);
+    // Actions: 0 queue, 1 play now, 2 play next, 3 shuffle, 4 rename, 5 file as an album or a
+    // playlist, 6 delete.
+    callback playlist-action(int, int);
+    callback artist-action(string, int);
+    callback cards-changed();
     callback playlist-item-query-changed();
-    // 0 add all to queue, 1 play all now, 2 rename, 3 delete, 4 new playlist, 5 save queue, 6 play all next.
-    callback playlist-action(int);
-    // Quick action on a sidebar playlist row: (playlist_id, action: 0 queue end, 1 play now, 6 play next).
-    callback playlist-quick-action(int, int);
+    callback ask-new-playlist(bool);
     callback prompt-accept();
     callback confirm-accept();
     callback pick-playlist(int);
-    callback artist-open-dialog();
+    // True adds the duplicates too.
+    callback resolve-duplicates(bool);
+    callback artist-open-dialog(string);
+    callback artist-new-releases(string);
     callback artist-close();
     callback artist-search();
     callback artist-pick-channel(int);
@@ -232,6 +368,7 @@ export global MusicState {
     callback artist-toggle-release(int);
     callback artist-select-all(bool);
     callback artist-release-filter-changed();
+    callback artist-toggle-short();
     callback artist-import();
     callback artist-cancel-import();
     callback refresh();
@@ -240,14 +377,107 @@ export global MusicState {
     callback detach();
     callback attach();
 
-    // Esc / mouse back: close the top-most dialog or the selection; false when nothing was open.
+    function enter(to: MusicTab) {
+        self.tab = to;
+        self.playlist-id = -1;
+        self.artist-name = "";
+        self.now-open = false;
+        self.menu = MusicMenu.none;
+        self.tab-changed();
+    }
+
+    /// Open a section at its top level.
+    public function go(to: MusicTab) {
+        self.search-return = false;
+        self.close-search();
+        self.enter(to);
+    }
+
+    /// Open an artist, playlist or album from anywhere; Back returns to search results.
+    public function visit(card: MusicCard) {
+        if card.kind == 3 {
+            self.visit-artist(card.title);
+        } else {
+            self.leave-results(card.kind == 0 ? MusicTab.playlists : MusicTab.artists);
+            self.open-playlist(card.id);
+        }
+    }
+    public function visit-artist(name: string) {
+        self.leave-results(MusicTab.artists);
+        self.open-artist(name);
+    }
+    function leave-results(to: MusicTab) {
+        if self.search-open {
+            self.search-from = self.tab;
+            self.search-return = true;
+        }
+        self.search-open = false;
+        self.enter(to);
+    }
+    function return-to-results() {
+        self.search-return = false;
+        self.enter(self.search-from);
+        self.search-open = true;
+    }
+
+    /// Show the current song in the queue, from anywhere.
+    public function show-current() {
+        self.queue-query = "";
+        self.queue-query-changed();
+        if self.tab != MusicTab.queue || self.search-open {
+            self.go(MusicTab.queue);
+        }
+        self.now-open = false;
+        self.jump-request += 1;
+    }
+
+    /// From an album to its artist, from there to the grid or the search results; false at the
+    /// top level.
+    public function step-back() -> bool {
+        if self.playlist-id >= 0 {
+            if self.search-return && self.artist-name == "" {
+                self.return-to-results();
+            } else {
+                self.playlist-id = -1;
+                self.clear-selection();
+            }
+            return true;
+        }
+        if self.artist-name != "" {
+            if self.search-return {
+                self.return-to-results();
+            } else {
+                self.open-artist("");
+            }
+            return true;
+        }
+        false
+    }
+
+    public function has-dialog() -> bool {
+        self.prompt != MusicPrompt.none || self.confirm-open || self.picker-open || self.duplicates-open || self.artist-open || self.menu != MusicMenu.none
+    }
+
+    // Esc / mouse back / Android Back: undo the last step; false when nothing was open.
     public function escape() -> bool {
-        if self.prompt-kind != 0 {
-            self.prompt-kind = 0;
+        if self.drag-active {
+            self.drag-active = false;
+            return true;
+        }
+        if self.menu != MusicMenu.none {
+            self.menu = MusicMenu.none;
+            return true;
+        }
+        if self.prompt != MusicPrompt.none {
+            self.prompt = MusicPrompt.none;
             return true;
         }
         if self.confirm-open {
             self.confirm-open = false;
+            return true;
+        }
+        if self.duplicates-open {
+            self.duplicates-open = false;
             return true;
         }
         if self.picker-open {
@@ -258,14 +488,27 @@ export global MusicState {
             self.artist-close();
             return true;
         }
-        if self.selected-count > 0 {
+        if self.now-open {
+            self.now-open = false;
+            return true;
+        }
+        if self.selected-count > 1 || (Theme.touch && self.selected-count > 0) {
             self.clear-selection();
             return true;
         }
         if self.search-open {
-            self.close-search();
+            if self.search-group != 0 {
+                self.show-group(0);
+            } else {
+                self.close-search();
+            }
             return true;
         }
-        false
+        if self.tab == MusicTab.queue && self.queue-query != "" {
+            self.queue-query = "";
+            self.queue-query-changed();
+            return true;
+        }
+        self.step-back()
     }
 }

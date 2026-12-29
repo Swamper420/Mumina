@@ -4,47 +4,7 @@
 import { Theme } from "theme.slint";
 import { FlatIconButton, Gloss, ProgressBar, TipArea, UiSound } from "widgets.slint";
 import { MusicBar } from "music_state.slint";
-
-/// Cover art, or a subtle dark vinyl/music emblem when there is none.
-export component CoverArt inherits Rectangle {
-    in property <image> source;
-    in property <bool> has-art;
-    in property <bool> glossy: false;
-    border-radius: Theme.radius-sm;
-    border-width: 1px;
-    border-color: Theme.border-subtle;
-    background: @radial-gradient(circle, #1e232a 0%, #0d0f12 100%);
-    clip: true;
-    if root.has-art: Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.source;
-        image-fit: cover;
-        image-rendering: smooth;
-    }
-    if !root.has-art: Rectangle {
-        width: min(parent.width, parent.height) * 0.56;
-        height: self.width;
-        border-radius: self.width / 2;
-        border-width: 1px;
-        border-color: #ffffff14;
-        background: #ffffff06;
-        Image {
-            width: parent.width * 0.52;
-            height: self.width;
-            source: @image-url("icons/music.svg");
-            colorize: #ffffff44;
-        }
-    }
-    // Subtle Win7 Aero jewel-case glass sheen on top half.
-    if root.glossy: Rectangle {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height * 0.44;
-        background: @linear-gradient(180deg, #ffffff18 0%, #ffffff05 100%);
-    }
-}
+import { CoverArt } from "music_art.slint";
 
 export component NowPlayingBar inherits Rectangle {
     property <bool> active: MusicBar.status == 2 || MusicBar.status == 3;

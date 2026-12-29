@@ -30,9 +30,10 @@ pub use account::{
 };
 pub use bot_panel::{
     BotPanel, BotPanelEntry, BotPanelFrame, BotPanelRequest, BotPanelResponse, MAX_ARTIST_RELEASES,
-    MAX_CHANNEL_RESULTS, MAX_PANEL_PAGE, MAX_PANEL_QUEUE, MAX_PANEL_TEXT, MAX_PLAYLIST_NAME,
-    MAX_SEARCH_RESULTS, MAX_SONG_CHUNK, MusicChannel, MusicHistoryEntry, MusicLibraryEntry,
-    MusicLibrarySort, MusicPanel, MusicPlacement, MusicPlaylistItem, MusicPlaylistSummary,
+    MAX_CHANNEL_RESULTS, MAX_MUSIC_BATCH, MAX_PANEL_PAGE, MAX_PANEL_QUEUE, MAX_PANEL_TEXT,
+    MAX_PLAYLIST_COVERS, MAX_PLAYLIST_NAME, MAX_SEARCH_RESULTS, MAX_SONG_CHUNK, MusicChannel,
+    MusicClear, MusicDuplicates, MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort,
+    MusicPanel, MusicPlacement, MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary,
     MusicRelease, MusicRepeat, MusicRequest, MusicResponse, MusicSource, MusicStatus, MusicTrack,
     clip_chars, clip_panel_text,
 };

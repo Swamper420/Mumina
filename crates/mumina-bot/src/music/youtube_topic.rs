@@ -1,6 +1,9 @@
-//! Album discovery for auto-generated YouTube "Artist - Topic" channels.
+//! Album discovery on YouTube artist channels, read from the channel pages themselves.
 //!
-//! Topic channels have no `/releases` or `/playlists` tab, and their home page lists albums in an
+//! Ordinary artist channels list their albums on a `/releases` tab. `yt-dlp` reads that tab too,
+//! but without covers or song counts, so it is only the fallback.
+//!
+//! Auto-generated "Artist - Topic" channels have no `/releases` or `/playlists` tab, and their home page lists albums in an
 //! "Albums & Singles" shelf built from `lockupViewModel` items that `yt-dlp --flat-playlist`
 //! does not extract (it returns zero entries). This module reads the page's `ytInitialData`
 //! directly, takes the album lockups from its shelves, and follows the shelf's "see all"
@@ -14,6 +17,7 @@ use serde_json::{Value, json};
 use crate::music::ytdlp::pick_thumbnail_url;
 use crate::music::ytdlp_channels::{
     ResolvedChannelReleases, ResolvedRelease, clean_channel_name, youtube_channel_featured_url,
+    youtube_channel_releases_url,
 };
 
 const YOUTUBE_ORIGIN: &str = "https://www.youtube.com";
@@ -23,15 +27,16 @@ const CONSENT_COOKIE: &str = "SOCS=CAI";
 /// Used when the page does not expose `INNERTUBE_CLIENT_VERSION`.
 const FALLBACK_CLIENT_VERSION: &str = "2.20261216.00.00";
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_CONTINUATION_PAGES: usize = 5;
+/// A `/releases` page holds 30 releases.
+const MAX_CONTINUATION_PAGES: usize = 20;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// Every album, EP, and single playlist that YouTube generates for an artist has this prefix.
 const ALBUM_PLAYLIST_PREFIX: &str = "OLAK5uy_";
 
-/// Albums found on a channel's home page, plus the continuation tokens of the shelves that hold
-/// them (each token opens the shelf's full "see all" list).
+/// Albums found on a channel page, plus the continuation tokens that list the rest (of a home page
+/// shelf: its full "see all" list).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct HomePageAlbums {
+pub struct PageAlbums {
     pub channel_name: Option<String>,
     pub releases: Vec<ResolvedRelease>,
     pub continuations: Vec<String>,
@@ -43,7 +48,27 @@ pub async fn fetch_topic_releases(
     channel_url: &str,
     max_releases: usize,
 ) -> Result<ResolvedChannelReleases, String> {
-    let page_url = www_youtube_url(&youtube_channel_featured_url(channel_url)?);
+    let page = youtube_channel_featured_url(channel_url)?;
+    fetch_releases(http, &page, parse_home_page_albums, max_releases).await
+}
+
+/// Fetch the albums, EPs and singles on an artist channel's `/releases` tab.
+pub async fn fetch_release_tab(
+    http: &reqwest::Client,
+    channel_url: &str,
+    max_releases: usize,
+) -> Result<ResolvedChannelReleases, String> {
+    let page = youtube_channel_releases_url(channel_url)?;
+    fetch_releases(http, &page, parse_release_tab, max_releases).await
+}
+
+async fn fetch_releases(
+    http: &reqwest::Client,
+    page_url: &str,
+    parse: fn(&Value) -> PageAlbums,
+    max_releases: usize,
+) -> Result<ResolvedChannelReleases, String> {
+    let page_url = www_youtube_url(page_url);
     let html = fetch_text(
         http.get(format!("{page_url}?hl=en&gl=US"))
             .header("Accept-Language", "en-US,en;q=0.9"),
@@ -51,20 +76,20 @@ pub async fn fetch_topic_releases(
     .await
     .map_err(|e| format!("channel page: {e}"))?;
     let data = extract_initial_data(&html).ok_or("channel page has no ytInitialData")?;
-    let home = parse_home_page_albums(&data);
+    let first = parse(&data);
     let client_version = extract_ytcfg_string(&html, "INNERTUBE_CLIENT_VERSION")
         .unwrap_or_else(|| FALLBACK_CLIENT_VERSION.to_string());
 
-    let mut seen: HashSet<String> = home.releases.iter().map(|r| r.url.clone()).collect();
-    let mut releases = home.releases;
-    let mut tokens = home.continuations;
+    let mut seen: HashSet<String> = first.releases.iter().map(|r| r.url.clone()).collect();
+    let mut releases = first.releases;
+    let mut tokens = first.continuations;
     let mut pages = 0;
     while let Some(token) = tokens.pop() {
         if pages >= MAX_CONTINUATION_PAGES || releases.len() >= max_releases {
             break;
         }
         pages += 1;
-        // A failed "see all" request still leaves the shelf's first items, so it is not fatal.
+        // A failed request for more still leaves the first items, so it is not fatal.
         let Ok(resp) = fetch_browse_continuation(http, &token, &client_version).await else {
             break;
         };
@@ -77,7 +102,7 @@ pub async fn fetch_topic_releases(
         tokens.extend(next);
     }
     releases.truncate(max_releases);
-    let channel_name = home
+    let channel_name = first
         .channel_name
         .map(|n| clean_channel_name(&n))
         .unwrap_or_else(|| "Artist".to_string());
@@ -193,19 +218,14 @@ fn extract_ytcfg_string(html: &str, key: &str) -> Option<String> {
 /// Collect the album lockups from every shelf on a channel home page, and the "see all"
 /// continuation token of each shelf that holds albums.
 #[must_use]
-pub fn parse_home_page_albums(data: &Value) -> HomePageAlbums {
-    let channel_name = data
-        .pointer("/metadata/channelMetadataRenderer/title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
+pub fn parse_home_page_albums(data: &Value) -> PageAlbums {
+    let channel_name = text_at(data, "/metadata/channelMetadataRenderer/title");
     let mut shelves = Vec::new();
     collect_named(data, "shelfRenderer", &mut shelves);
 
-    let mut out = HomePageAlbums {
+    let mut out = PageAlbums {
         channel_name,
-        ..HomePageAlbums::default()
+        ..PageAlbums::default()
     };
     let mut seen = HashSet::new();
     for shelf in shelves {
@@ -236,6 +256,33 @@ pub fn parse_home_page_albums(data: &Value) -> HomePageAlbums {
         }
     }
     out
+}
+
+/// Collect the releases in the grid of a `/releases` tab and the token for its next page. Channels
+/// without that tab answer with another page, which has no album grid.
+#[must_use]
+pub fn parse_release_tab(data: &Value) -> PageAlbums {
+    let mut out = PageAlbums {
+        channel_name: text_at(data, "/metadata/channelMetadataRenderer/title"),
+        ..PageAlbums::default()
+    };
+    // Only the grid: the page header has continuations of its own.
+    let mut grids = Vec::new();
+    collect_named(data, "richGridRenderer", &mut grids);
+    for grid in grids {
+        let before = out.releases.len();
+        collect_albums(grid, &mut out.releases);
+        if out.releases.len() > before {
+            collect_continuation_tokens(grid, &mut out.continuations);
+        }
+    }
+    out
+}
+
+/// Whether a link is an album, EP or single YouTube made for an artist, not somebody's playlist.
+#[must_use]
+pub fn is_album_link(url: &str) -> bool {
+    url.contains(&format!("list={ALBUM_PLAYLIST_PREFIX}"))
 }
 
 /// Parse an innertube `browse` continuation response: the albums it lists and the token for
@@ -405,178 +452,4 @@ fn leading_number(text: &str) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn album_lockup(id: &str, title: &str, badge: &str) -> Value {
-        json!({
-            "contentId": id,
-            "contentType": "LOCKUP_CONTENT_TYPE_ALBUM",
-            "contentImage": {"collectionThumbnailViewModel": {"primaryThumbnail": {
-                "thumbnailViewModel": {
-                    "image": {"sources": [
-                        {"url": format!("https://i9.ytimg.com/s_p/{id}/mqdefault.jpg"), "width": 180, "height": 180},
-                        {"url": format!("https://i9.ytimg.com/s_p/{id}/sddefault.jpg"), "width": 640, "height": 640}
-                    ]},
-                    "overlays": [{"thumbnailOverlayBadgeViewModel": {"thumbnailBadges": [
-                        {"thumbnailBadgeViewModel": {"text": badge}}
-                    ]}}]
-                }
-            }}},
-            "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}}
-        })
-    }
-
-    fn home_page() -> Value {
-        let panel = json!({"showEngagementPanelEndpoint": {"engagementPanel": {
-            "engagementPanelSectionListRenderer": {"content": {"sectionListRenderer": {
-                "contents": [{"itemSectionRenderer": {"contents": [{
-                    "continuationItemRenderer": {"continuationEndpoint": {
-                        "continuationCommand": {"token": "TOKEN_ALBUMS"}
-                    }}
-                }]}}]
-            }}}
-        }}});
-        let albums_shelf = json!({"shelfRenderer": {
-            "title": {"runs": [{"text": "Albums & Singles", "navigationEndpoint": panel}]},
-            "content": {"horizontalListRenderer": {"items": [
-                {"lockupViewModel": album_lockup("OLAK5uy_inferno", "Inferno", "18 songs")},
-                {"lockupViewModel": album_lockup("OLAK5uy_geogaddi", "Geogaddi", "23 songs")},
-                {"lockupViewModel": album_lockup("OLAK5uy_inferno", "Inferno", "18 songs")}
-            ]}}
-        }});
-        let video = json!({
-            "contentId": "dQw4w9WgXcQ",
-            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-            "metadata": {"lockupMetadataViewModel": {"title": {"content": "A video"}}}
-        });
-        let videos_shelf = json!({"shelfRenderer": {
-            "title": {"runs": [{"text": "Videos"}]},
-            "endpoint": {"showEngagementPanelEndpoint": {
-                "continuationCommand": {"token": "TOKEN_VIDEOS"}
-            }},
-            "content": {"horizontalListRenderer": {"items": [
-                {"lockupViewModel": video},
-                {"lockupViewModel": album_lockup("PLuserplaylist", "Fan playlist", "40 videos")}
-            ]}}
-        }});
-        let sections = json!({"sectionListRenderer": {"contents": [
-            {"itemSectionRenderer": {"contents": [albums_shelf]}},
-            {"itemSectionRenderer": {"contents": [videos_shelf]}}
-        ]}});
-        json!({
-            "metadata": {"channelMetadataRenderer": {"title": "Boards of Canada - Topic"}},
-            "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [
-                {"tabRenderer": {"selected": true, "content": sections}}
-            ]}}
-        })
-    }
-
-    #[test]
-    fn extracts_initial_data_from_both_script_forms() {
-        let var_form = r#"<script>var ytInitialData = {"a":{"b":"};</script>"}};</script>"#;
-        assert_eq!(
-            extract_initial_data(var_form).unwrap()["a"]["b"],
-            "};</script>"
-        );
-        let window_form = r#"window["ytInitialData"] = {"x": 1};"#;
-        assert_eq!(extract_initial_data(window_form).unwrap()["x"], 1);
-        assert!(extract_initial_data("ytInitialData is mentioned but never set").is_none());
-
-        let html = r#"ytcfg.set({"INNERTUBE_CLIENT_VERSION":"2.20261216.00.00","X":"y"});"#;
-        assert_eq!(
-            extract_ytcfg_string(html, "INNERTUBE_CLIENT_VERSION").as_deref(),
-            Some("2.20261216.00.00")
-        );
-        assert!(
-            extract_ytcfg_string(
-                r#""INNERTUBE_CLIENT_VERSION":"a b""#,
-                "INNERTUBE_CLIENT_VERSION"
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn parses_topic_home_page_album_shelf_and_skips_other_items() {
-        let home = parse_home_page_albums(&home_page());
-        assert_eq!(
-            home.channel_name.as_deref(),
-            Some("Boards of Canada - Topic")
-        );
-        let titles: Vec<_> = home.releases.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles, ["Inferno", "Geogaddi"]);
-        assert_eq!(
-            home.releases[0].url,
-            "https://www.youtube.com/playlist?list=OLAK5uy_inferno"
-        );
-        assert_eq!(home.releases[0].track_count, Some(18));
-        assert_eq!(
-            home.releases[1].thumbnail_url.as_deref(),
-            Some("https://i9.ytimg.com/s_p/OLAK5uy_geogaddi/mqdefault.jpg")
-        );
-        // Only the shelf that holds albums contributes its "see all" continuation.
-        assert_eq!(home.continuations, ["TOKEN_ALBUMS"]);
-    }
-
-    #[test]
-    fn parses_browse_continuation_grid_with_square_covers() {
-        let resp = json!({
-            "onResponseReceivedEndpoints": [{"appendContinuationItemsAction": {"continuationItems": [
-                {"gridRenderer": {"items": [
-                    {"gridPlaylistRenderer": {
-                        "playlistId": "OLAK5uy_harvest",
-                        "title": {"runs": [{"text": "Tomorrow's Harvest"}]},
-                        "videoCountText": {"runs": [{"text": "17"}, {"text": " videos"}]},
-                        "thumbnail": {"thumbnails": [
-                            {"url": "https://i.ytimg.com/vi/x/hqdefault.jpg", "width": 480, "height": 270}
-                        ]},
-                        "thumbnailRenderer": {"playlistCustomThumbnailRenderer": {"thumbnail": {"thumbnails": [
-                            {"url": "https://i9.ytimg.com/s_p/OLAK5uy_harvest/mqdefault.jpg", "width": 180, "height": 180}
-                        ]}}}
-                    }},
-                    {"gridPlaylistRenderer": {
-                        "playlistId": "OLAK5uy_single",
-                        "title": {"simpleText": "XYZ (Peel Session)"},
-                        "videoCountShortText": {"simpleText": "1"}
-                    }},
-                    {"gridPlaylistRenderer": {
-                        "playlistId": "PLnotanalbum",
-                        "title": {"simpleText": "Someone's mix"}
-                    }}
-                ]}},
-                {"continuationItemRenderer": {"continuationEndpoint": {
-                    "continuationCommand": {"token": "TOKEN_PAGE_2"}
-                }}}
-            ]}}]
-        });
-        let (albums, next) = parse_browse_continuation(&resp);
-        assert_eq!(albums.len(), 2);
-        assert_eq!(albums[0].title, "Tomorrow's Harvest");
-        assert_eq!(albums[0].track_count, Some(17));
-        assert_eq!(
-            albums[0].thumbnail_url.as_deref(),
-            Some("https://i9.ytimg.com/s_p/OLAK5uy_harvest/mqdefault.jpg")
-        );
-        assert_eq!(albums[1].title, "XYZ (Peel Session)");
-        assert_eq!(albums[1].track_count, Some(1));
-        assert_eq!(albums[1].thumbnail_url, None);
-        assert_eq!(next, ["TOKEN_PAGE_2"]);
-    }
-
-    #[test]
-    fn rewrites_channel_hosts_and_rejects_odd_playlist_ids() {
-        assert_eq!(
-            www_youtube_url("https://music.youtube.com/channel/UCabc/featured"),
-            "https://www.youtube.com/channel/UCabc/featured"
-        );
-        assert_eq!(
-            www_youtube_url("http://m.youtube.com/@artist/featured"),
-            "https://www.youtube.com/@artist/featured"
-        );
-        assert_eq!(album_url("OLAK5uy_a&b"), None);
-        assert_eq!(album_url("PL123"), None);
-        assert_eq!(leading_number("1,024 videos"), Some(1024));
-        assert_eq!(leading_number("songs"), None);
-    }
-}
+mod tests;

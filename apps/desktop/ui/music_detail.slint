@@ -1,0 +1,266 @@
+// What a cover opens into: a playlist or album with its songs, and the header of an artist.
+
+import { Theme } from "theme.slint";
+import { AeroButton, FlatIconButton, Gloss } from "widgets.slint";
+import { MusicCard, MusicState } from "music_state.slint";
+import { EmptyText, FilterBox, SelectionBar } from "music_row.slint";
+import { SongList } from "music_songlist.slint";
+import { CardArt } from "music_art.slint";
+
+component HeroButtons inherits HorizontalLayout {
+    // Only the main ones keep their name.
+    in property <bool> icons-only;
+    in property <bool> stretched;
+    in property <bool> artist;
+    in property <bool> playable;
+    // 0 queue, 1 play now, 2 play next, 3 shuffle.
+    callback play(int);
+    callback new-releases();
+    callback more(length, length);
+    alignment: root.stretched ? stretch : start;
+    spacing: 6px;
+    AeroButton {
+        horizontal-stretch: 1;
+        text: "Play";
+        icon: @image-url("icons/play.svg");
+        primary: true;
+        enabled: root.playable;
+        tip: "Play it all now";
+        clicked => { root.play(1); }
+    }
+    AeroButton {
+        horizontal-stretch: 0;
+        text: root.icons-only ? "" : "Shuffle";
+        icon: @image-url("icons/shuffle.svg");
+        enabled: root.playable;
+        tip: "Play it all now, mixed";
+        clicked => { root.play(3); }
+    }
+    // An upright phone has no room for it next to "New releases"; it is in the menu too.
+    if !(root.stretched && root.artist): AeroButton {
+        horizontal-stretch: 0;
+        text: root.icons-only ? "" : "Play next";
+        icon: @image-url("icons/play-next.svg");
+        enabled: root.playable;
+        tip: "Put every song right after the current one";
+        clicked => { root.play(2); }
+    }
+    AeroButton {
+        horizontal-stretch: 0;
+        text: root.icons-only ? "" : "Queue";
+        icon: @image-url("icons/queue-add.svg");
+        enabled: root.playable;
+        tip: "Add every song to the end of the queue";
+        clicked => { root.play(0); }
+    }
+    if root.artist: AeroButton {
+        horizontal-stretch: 0;
+        text: "New releases";
+        icon: @image-url("icons/refresh.svg");
+        tip: "Check YouTube for releases by this artist that are not here yet";
+        clicked => { root.new-releases(); }
+    }
+    AeroButton {
+        horizontal-stretch: 0;
+        icon: @image-url("icons/more.svg");
+        tip: "More";
+        clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+    }
+}
+
+/// Large cover, name, facts and the ways to play it.
+component Hero inherits Rectangle {
+    in property <MusicCard> card;
+    in property <string> kind;
+    in property <string> title;
+    in property <string> facts;
+    in property <string> link;
+    in property <bool> playable: true;
+    in property <bool> artist;
+    // 0 queue, 1 play now, 2 play next, 3 shuffle.
+    callback play(int);
+    callback more(length, length);
+    callback follow-link();
+    in property <bool> short;
+    // A phone held upright: the buttons get a row of their own.
+    property <bool> stacked: Theme.touch && !root.short;
+    property <length> cover: root.short ? 84px : root.stacked ? 100px : 128px;
+
+    height: root.cover + (root.short ? 16px : root.stacked ? 74px : 24px);
+    background: @linear-gradient(180deg, #1c2a3ab0 0%, #0c0f13b0 100%);
+    Gloss {
+        radius: 0px;
+        tone: Theme.inner-highlight;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border-dark;
+    }
+    HorizontalLayout {
+        y: 0;
+        height: root.cover + (root.short ? 16px : 24px);
+        padding: root.short ? 8px : 12px;
+        padding-left: 4px;
+        spacing: root.short ? 10px : 14px;
+        VerticalLayout {
+            alignment: start;
+            horizontal-stretch: 0;
+            FlatIconButton {
+                width: Theme.touch ? 44px : 30px;
+                height: Theme.touch ? 44px : 30px;
+                icon-size: Theme.touch ? 17px : 15px;
+                icon: @image-url("icons/arrow-left.svg");
+                tip: "Back (Esc)";
+                sound: 7;
+                clicked => { MusicState.step-back(); }
+            }
+        }
+        Rectangle {
+            width: root.cover;
+            height: root.cover;
+            border-radius: Theme.radius-md;
+            background: #0d0f12;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #000000c0;
+            CardArt {
+                card: root.card;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: space-between;
+            VerticalLayout {
+                spacing: root.short ? 1px : 3px;
+                if !root.short: Text {
+                    text: root.kind;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-caption;
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                }
+                Text {
+                    text: root.title;
+                    color: Theme.text-bright;
+                    font-size: root.short ? 16px : Theme.touch ? 19px : 22px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 0px;
+                    if root.link != "": Text {
+                        text: root.link;
+                        color: link-ta.has-hover ? Theme.text-bright : Theme.text-accent;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        link-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.follow-link(); }
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: (root.link != "" && root.facts != "" ? "  ·  " : "") + root.facts;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+            if !root.stacked: HeroButtons {
+                icons-only: root.width < (root.artist ? 680px : 560px);
+                artist: root.artist;
+                playable: root.playable;
+                play(how) => { root.play(how); }
+                new-releases => { MusicState.artist-new-releases(root.title); }
+                more(x, y) => { root.more(x, y); }
+            }
+        }
+    }
+    if root.stacked: HeroButtons {
+        x: 12px;
+        y: root.cover + 22px;
+        width: root.width - 24px;
+        height: 44px;
+        icons-only: true;
+        stretched: true;
+        artist: root.artist;
+        playable: root.playable;
+        play(how) => { root.play(how); }
+        new-releases => { MusicState.artist-new-releases(root.title); }
+        more(x, y) => { root.more(x, y); }
+    }
+}
+
+export component ArtistHero inherits Hero {
+    artist: true;
+    card: MusicState.artist-card;
+    kind: "ARTIST";
+    title: MusicState.artist-name;
+    facts: MusicState.artist-card.detail;
+    play(how) => { MusicState.artist-action(MusicState.artist-name, how); }
+    more(x, y) => { MusicState.open-card-menu(MusicState.artist-card, x, y); }
+}
+
+export component DetailPane inherits VerticalLayout {
+    in property <length> space;
+    property <bool> short: root.space < 400px && (!Theme.touch || root.width > 480px);
+    Hero {
+        short: root.short;
+        card: MusicState.detail-card;
+        kind: MusicState.detail-card.kind == 1 ? "ALBUM" : MusicState.detail-card.kind == 2 ? "DISCOGRAPHY" : "PLAYLIST";
+        title: MusicState.detail-card.title;
+        link: MusicState.detail-artist;
+        facts: MusicState.detail-facts;
+        playable: MusicState.playlist-total-items > 0;
+        play(how) => { MusicState.playlist-action(MusicState.playlist-id, how); }
+        more(x, y) => { MusicState.open-card-menu(MusicState.detail-card, x, y); }
+        follow-link => {
+            MusicState.visit-artist(MusicState.detail-artist);
+        }
+    }
+    // A phone held sideways has no height for it while songs are picked.
+    if MusicState.playlist-total-items > 12 && !(Theme.touch && root.short && MusicState.selected-count > 0): Rectangle {
+        height: Theme.touch ? 44px : 32px;
+        background: #ffffff06;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 8px;
+            FilterBox {
+                placeholder: "Find in this list";
+                text <=> MusicState.playlist-item-query;
+                edited => { MusicState.playlist-item-query-changed(); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: MusicState.playlist-loaded-items < MusicState.playlist-total-items ? "Loading songs: " + MusicState.playlist-loaded-items + " of " + MusicState.playlist-total-items
+                    : MusicState.playlist-item-query != "" ? MusicState.playlist-items.length + " of " + MusicState.playlist-total-items
+                    : Theme.touch ? "" : "Drag songs to change their order";
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if MusicState.playlist-items.length == 0: EmptyText {
+            icon: MusicState.playlist-item-query != "" ? @image-url("icons/search.svg") : @image-url("icons/music.svg");
+            text: MusicState.playlist-item-query != "" ? "No song here matches" : MusicState.list-loading ? "Loading songs…" : "No songs in here yet";
+            hint: MusicState.playlist-item-query != "" || MusicState.list-loading ? "" : "Use “Add to playlist” on any song.";
+        }
+        SongList {
+            rows: MusicState.playlist-items;
+            list: 3;
+            query: MusicState.playlist-item-query;
+            numbered: true;
+            current: MusicState.playlist-current;
+            reorderable: MusicState.playlist-item-query == "" && MusicState.playlist-loaded-items >= MusicState.playlist-total-items;
+        }
+    }
+    if MusicState.selected-count > (Theme.touch ? 0 : 1): SelectionBar { list: 3; }
+}

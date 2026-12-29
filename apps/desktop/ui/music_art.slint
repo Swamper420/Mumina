@@ -1,0 +1,101 @@
+// Cover art of songs, albums, playlists and artists.
+
+import { Theme } from "theme.slint";
+import { MusicCard } from "music_state.slint";
+
+/// Cover art, or a subtle dark vinyl/music emblem when there is none.
+export component CoverArt inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-art;
+    in property <bool> glossy: false;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: @radial-gradient(circle, #1e232a 0%, #0d0f12 100%);
+    clip: true;
+    if root.has-art: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+    if !root.has-art: Rectangle {
+        width: min(parent.width, parent.height) * 0.56;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff14;
+        background: #ffffff06;
+        Image {
+            width: parent.width * 0.52;
+            height: self.width;
+            source: @image-url("icons/music.svg");
+            colorize: #ffffff44;
+        }
+    }
+    // Subtle Win7 Aero jewel-case glass sheen on top half.
+    if root.glossy: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height * 0.44;
+        background: @linear-gradient(180deg, #ffffff18 0%, #ffffff05 100%);
+    }
+}
+
+component Quarter inherits Image {
+    image-fit: cover;
+    image-rendering: smooth;
+}
+
+/// A card's picture: one cover, a mosaic of four, or a coloured tile with its first letter.
+export component CardArt inherits Rectangle {
+    in property <MusicCard> card;
+    in property <bool> glossy: true;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-black;
+    background: #0d0f12;
+    clip: true;
+    if root.card.covers == 1: CoverArt {
+        width: parent.width;
+        height: parent.height;
+        border-radius: parent.border-radius;
+        border-width: 0px;
+        source: root.card.a;
+        has-art: root.card.has-a;
+    }
+    if root.card.covers == 0: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: @linear-gradient(155deg, root.card.tone 0%, root.card.tone.darker(180%) 100%);
+        Text {
+            text: root.card.initial;
+            color: #ffffffb0;
+            font-size: max(10px, parent.height * 0.42);
+            font-weight: 700;
+        }
+    }
+    if root.card.covers == 4: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        if root.card.has-a: Quarter { width: parent.width / 2; height: parent.height / 2; x: 0; y: 0; source: root.card.a; }
+        if root.card.has-b: Quarter { width: parent.width / 2; height: parent.height / 2; x: parent.width / 2; y: 0; source: root.card.b; }
+        if root.card.has-c: Quarter { width: parent.width / 2; height: parent.height / 2; x: 0; y: parent.height / 2; source: root.card.c; }
+        if root.card.has-d: Quarter { width: parent.width / 2; height: parent.height / 2; x: parent.width / 2; y: parent.height / 2; source: root.card.d; }
+        Rectangle { x: parent.width / 2; width: 1px; background: #00000090; }
+        Rectangle { y: parent.height / 2; height: 1px; background: #00000090; }
+    }
+    // Jewel-case edge and sheen.
+    if root.glossy: Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: max(0px, root.border-radius - 1px);
+        border-width: 1px;
+        border-color: #ffffff1c;
+    }
+}

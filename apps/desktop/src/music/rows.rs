@@ -6,7 +6,7 @@ use mumina_protocol::{
     MusicPlaylistSummary, MusicStatus, MusicTrack,
 };
 
-use crate::{MusicPlaylistRow, MusicRow};
+use crate::MusicRow;
 
 /// `m:ss`, or `h:mm:ss` past an hour.
 #[must_use]
@@ -46,7 +46,7 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
-/// Status bar cache figures and their tooltip: "Cache: 128 songs · 1.2 GiB of 5.0 GiB".
+/// Cache figures for the foot of the rail and their tooltip: "1.2 of 5.0 GiB saved".
 #[must_use]
 pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String) {
     let count = if songs == 1 {
@@ -57,7 +57,7 @@ pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String
     // A cache may contain only empty entries.
     if bytes == 0 && songs > 0 {
         return (
-            format!("Cache: {count}"),
+            format!("{count} saved"),
             format!("The bot has {count} saved."),
         );
     }
@@ -65,11 +65,15 @@ pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String
         Some(limit) => {
             let pct = (bytes as f64 / limit as f64 * 100.0).round().min(999.0);
             (
-                format!(
-                    "Cache: {count} · {} of {}",
-                    self::bytes(bytes),
-                    self::bytes(limit)
-                ),
+                // The unit once is enough when both have the same one.
+                {
+                    let (used, limit) = (self::bytes(bytes), self::bytes(limit));
+                    let used = match (used.split_once(' '), limit.split_once(' ')) {
+                        (Some((n, a)), Some((_, b))) if a == b => n,
+                        _ => &used,
+                    };
+                    format!("{used} of {limit} saved")
+                },
                 format!(
                     "The bot has {count} saved, using {} of its {} cache ({pct}% full).\nThe songs played least recently are removed when it is full.",
                     self::bytes(bytes),
@@ -78,7 +82,7 @@ pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String
             )
         }
         None => (
-            format!("Cache: {count} · {}", self::bytes(bytes)),
+            format!("{} saved", self::bytes(bytes)),
             format!(
                 "The bot has {count} saved, using {}. Its cache has no size limit.",
                 self::bytes(bytes)
@@ -87,19 +91,11 @@ pub fn cache_text(songs: u32, bytes: u64, limit: Option<u64>) -> (String, String
     }
 }
 
-/// Library tab footer: "Showing 100 of 128 saved songs · 1.2 GiB".
+/// "128 songs saved · 1.2 GiB".
 #[must_use]
-pub fn library_summary(shown: usize, total: u32, bytes: u64, searching: bool) -> String {
-    let what = if searching {
-        "matching songs"
-    } else {
-        "saved songs"
-    };
-    let count = if shown as u64 >= u64::from(total) {
-        format!("{total} {what}")
-    } else {
-        format!("Showing {shown} of {total} {what}")
-    };
+pub fn library_summary(total: u32, bytes: u64, searching: bool) -> String {
+    let what = if searching { "found" } else { "saved" };
+    let count = format!("{} {what}", songs(total));
     if bytes > 0 {
         format!("{count} · {}", self::bytes(bytes))
     } else {
@@ -114,7 +110,8 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn to_int(id: i64) -> i32 {
+#[must_use]
+pub fn to_int(id: i64) -> i32 {
     i32::try_from(id).unwrap_or(i32::MAX)
 }
 
@@ -129,12 +126,9 @@ pub fn song_row(id: i32, track: &MusicTrack, sub: String) -> MusicRow {
         sub: sub.into(),
         duration: duration(track.duration_ms).into(),
         url: track.url.clone().unwrap_or_default().into(),
-        thumb: slint::Image::default(),
-        has_thumb: false,
         art: track.has_thumbnail,
         cached: track.cached,
-        current: false,
-        selected: false,
+        ..MusicRow::default()
     }
 }
 
@@ -154,24 +148,18 @@ pub fn search_rows(tracks: &[MusicTrack]) -> Vec<MusicRow> {
         .collect()
 }
 
+/// `query` (lower case) is in the title, artist or link.
 #[must_use]
-pub fn queue_rows(panel: &MusicPanel) -> Vec<MusicRow> {
-    let current = panel.current_index.and_then(|i| usize::try_from(i).ok());
-    panel
-        .queue
-        .iter()
-        .enumerate()
-        .map(|(i, track)| {
-            let sub = if track.requested_by.is_empty() {
-                String::new()
-            } else {
-                format!("queued by {}", track.requested_by)
-            };
-            let mut row = song_row(i32::try_from(i).unwrap_or(i32::MAX), track, sub);
-            row.current = current == Some(i);
-            row
-        })
-        .collect()
+pub fn matches(track: &MusicTrack, query: &str) -> bool {
+    track.title.to_lowercase().contains(query)
+        || track
+            .artist
+            .as_deref()
+            .is_some_and(|a| a.to_lowercase().contains(query))
+        || track
+            .url
+            .as_deref()
+            .is_some_and(|u| u.to_lowercase().contains(query))
 }
 
 #[must_use]
@@ -213,38 +201,77 @@ pub fn library_rows(entries: &[MusicLibraryEntry]) -> Vec<MusicRow> {
         .collect()
 }
 
+/// Rows of the songs from `from` on that match `query`, numbered by their place in the whole
+/// list.
 #[must_use]
-pub fn playlist_item_rows(items: &[MusicPlaylistItem]) -> Vec<MusicRow> {
+pub fn playlist_item_rows(items: &[MusicPlaylistItem], from: usize, query: &str) -> Vec<MusicRow> {
+    let query = query.trim().to_lowercase();
     items
         .iter()
-        .map(|i| song_row(to_int(i.id), &i.track, String::new()))
+        .enumerate()
+        .skip(from)
+        .filter(|(_, item)| query.is_empty() || matches(&item.track, &query))
+        .map(|(i, item)| {
+            let mut row = song_row(to_int(item.id), &item.track, String::new());
+            row.number = i32::try_from(i + 1).unwrap_or(i32::MAX);
+            row
+        })
         .collect()
 }
 
+/// "1 song", "12 songs".
 #[must_use]
-pub fn playlist_detail(p: &MusicPlaylistSummary) -> String {
-    let songs = if p.track_count == 1 {
+pub fn songs(n: u32) -> String {
+    if n == 1 {
         "1 song".to_string()
     } else {
-        format!("{} songs", p.track_count)
-    };
+        format!("{n} songs")
+    }
+}
+
+/// Long times as people say them: "48 min", "3 h 5 min".
+#[must_use]
+pub fn length(ms: u64) -> String {
+    let min = ms.div_ceil(60_000);
+    match (min / 60, min % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// "12 songs · 48 min".
+#[must_use]
+pub fn playlist_detail(p: &MusicPlaylistSummary) -> String {
+    let songs = songs(p.track_count);
     if p.total_duration_ms > 0 {
-        format!("{songs} · {}", clock(p.total_duration_ms))
+        format!("{songs} · {}", length(p.total_duration_ms))
     } else {
         songs
     }
 }
 
+/// The line under an open playlist's name.
 #[must_use]
-pub fn playlist_rows(lists: &[MusicPlaylistSummary]) -> Vec<MusicPlaylistRow> {
-    lists
-        .iter()
-        .map(|p| MusicPlaylistRow {
-            id: to_int(p.id),
-            name: p.name.clone().into(),
-            detail: playlist_detail(p).into(),
-        })
-        .collect()
+pub fn playlist_facts(p: &MusicPlaylistSummary, now: i64) -> String {
+    let mut facts = playlist_detail(p);
+    if !p.created_by.is_empty() {
+        facts.push_str(&format!(" · by {}", p.created_by));
+    }
+    if p.updated_at_unix_ms > 0 {
+        facts.push_str(&format!(" · changed {}", ago(p.updated_at_unix_ms, now)));
+    }
+    facts
+}
+
+/// "24 songs · 1 h 20 min left".
+#[must_use]
+pub fn queue_summary(total: u32, remaining_ms: Option<u64>) -> String {
+    match (total, remaining_ms.filter(|ms| *ms > 0)) {
+        (0, _) => String::new(),
+        (n, Some(left)) => format!("{} · {} left", songs(n), length(left)),
+        (n, None) => songs(n),
+    }
 }
 
 /// 0 stopped, 1 loading, 2 playing, 3 paused (as `MusicBar.status` / `MusicState.status`).
@@ -331,15 +358,15 @@ mod tests {
     fn cache_figures_read_naturally() {
         let gib = 1024 * 1024 * 1024;
         let (text, tip) = cache_text(128, gib, Some(4 * gib));
-        assert_eq!(text, "Cache: 128 songs · 1.0 GiB of 4.0 GiB");
+        assert_eq!(text, "1.0 of 4.0 GiB saved");
         assert!(tip.contains("25% full"), "{tip}");
-        assert_eq!(cache_text(1, 0, None).0, "Cache: 1 song");
-        assert_eq!(cache_text(0, 0, None).0, "Cache: 0 songs · 0.0 MiB");
+        assert_eq!(cache_text(1, 0, None).0, "1 song saved");
+        assert_eq!(cache_text(0, 0, None).0, "0.0 MiB saved");
         assert_eq!(
-            library_summary(100, 128, gib, false),
-            "Showing 100 of 128 saved songs · 1.0 GiB"
+            library_summary(128, gib, false),
+            "128 songs saved · 1.0 GiB"
         );
-        assert_eq!(library_summary(3, 3, 0, true), "3 matching songs");
+        assert_eq!(library_summary(3, 0, true), "3 songs found");
     }
 
     #[test]
@@ -362,27 +389,29 @@ mod tests {
     }
 
     #[test]
-    fn queue_rows_mark_the_current_song() {
-        let panel = MusicPanel {
-            current_index: Some(1),
-            queue: vec![
-                MusicTrack {
-                    title: "A".into(),
-                    requested_by: "Alice".into(),
-                    ..MusicTrack::default()
-                },
-                MusicTrack {
-                    title: "B".into(),
-                    duration_ms: Some(61_000),
-                    ..MusicTrack::default()
-                },
-            ],
-            ..MusicPanel::default()
+    fn list_facts_read_naturally() {
+        assert_eq!(queue_summary(0, None), "");
+        assert_eq!(queue_summary(1, None), "1 song");
+        assert_eq!(
+            queue_summary(24, Some(4_790_000)),
+            "24 songs · 1 h 20 min left"
+        );
+        assert_eq!(length(7_200_000), "2 h");
+        assert_eq!(length(30_000), "1 min");
+    }
+
+    #[test]
+    fn filtered_playlist_songs_keep_their_numbers() {
+        let item = |id, title: &str| MusicPlaylistItem {
+            id,
+            track: MusicTrack {
+                title: title.into(),
+                ..MusicTrack::default()
+            },
         };
-        let rows = queue_rows(&panel);
-        assert!(!rows[0].current && rows[1].current);
-        assert_eq!(rows[0].sub, "queued by Alice");
-        assert_eq!(rows[1].duration, "1:01");
-        assert_eq!(rows[1].id, 1);
+        let items = [item(7, "One"), item(9, "Two"), item(11, "Three")];
+        let rows = playlist_item_rows(&items, 0, " T");
+        let got: Vec<_> = rows.iter().map(|r| (r.id, r.number)).collect();
+        assert_eq!(got, [(9, 2), (11, 3)]);
     }
 }

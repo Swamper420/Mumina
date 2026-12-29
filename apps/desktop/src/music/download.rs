@@ -1,6 +1,6 @@
 //! Saving music bots' songs to the Downloads folder, one after another. The queue lives in
 //! `MusicUi` so it keeps going when the Music window is closed; progress shows in the window's
-//! status bar.
+//! strip above the deck.
 
 use std::collections::VecDeque;
 use std::rc::Rc;

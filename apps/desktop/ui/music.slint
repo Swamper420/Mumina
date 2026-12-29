@@ -1,18 +1,24 @@
-// Music window (a second native window): a music bot's player — now playing with cover art and
-// transport controls, the queue, play history, the bot's saved songs and saved playlists.
+// The music player: what a music bot plays, its queue, and everything it keeps. `MusicView` puts
+// the panes together for a page of the main window, its own window (`MusicWindow`) and phones.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, AeroLineEdit, Banner, ConfirmDialog, DialogFrame, Gloss, Icon, LinkButton, ModalBackdrop, Muted, PageHeader, ProgressBar, PromptDialog, ScrollView, SegmentedButtons, StatusBar, TipArea, WindowFrame } from "widgets.slint";
-import { MusicState, MusicRow, MusicPlaylistRow, MusicChannelRow, MusicReleaseRow, MusicBar } from "music_state.slint";
-import { CoverArt, NowPlayingBar } from "music_bar.slint";
-import { QueuePane, HistoryPane, LibraryPane, PlaylistsPane, SearchPane } from "music_lists.slint";
-import { NowPlayingPane } from "music_now_playing.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, Banner, FlatIconButton, Icon, Muted, PageHeader, ProgressBar, WindowFrame } from "widgets.slint";
+import { MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music_state.slint";
+import { NowPlayingBar } from "music_bar.slint";
+import { QueuePane } from "music_queue.slint";
+import { ArtistsPane, HistoryPane, PlaylistsPane, SongsPane } from "music_browse.slint";
+import { SearchPane } from "music_search.slint";
+import { DetailPane } from "music_detail.slint";
+import { MusicRail } from "music_rail.slint";
+import { PlayerDeck } from "music_deck.slint";
+import { MiniPlayer, NowPlayingPage, TouchTabs } from "music_touch.slint";
+import { MusicOverlays } from "music_menu.slint";
 import { ArtistImportDialog } from "music_artist.slint";
 
-export { MusicState, MusicRow, MusicPlaylistRow, MusicChannelRow, MusicReleaseRow, MusicBar, NowPlayingBar }
+export { MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, NowPlayingBar }
 
 component AddBar inherits Rectangle {
-    height: Theme.touch ? 48px : 40px;
+    horizontal-stretch: 1;
     background: Theme.toolbar;
     Rectangle {
         y: 0;
@@ -51,7 +57,7 @@ component AddBar inherits Rectangle {
             alignment: center;
             add := AeroLineEdit {
                 height: Theme.touch ? Theme.control-height : 24px;
-                placeholder: "Paste a link or search YouTube…";
+                placeholder: Theme.touch ? "Search, or paste a link…" : "Search your music, or paste a link…";
                 text <=> MusicState.add-text;
                 enabled: MusicState.has-bot;
                 edited => {
@@ -60,18 +66,20 @@ component AddBar inherits Rectangle {
                 accepted => {
                     MusicState.add(0);
                 }
-            }
-        }
-        if !MusicState.add-is-link: VerticalLayout {
-            alignment: center;
-            AeroButton {
-                text: "Search";
-                icon: @image-url("icons/search.svg");
-                primary: true;
-                enabled: MusicState.has-bot && MusicState.add-text != "" && !MusicState.search-loading;
-                tip: "Search YouTube and pick from the top results (Enter)";
-                clicked => {
-                    MusicState.add(0);
+                if MusicState.add-text != "": FlatIconButton {
+                    x: parent.width - self.width - 1px;
+                    y: 1px;
+                    width: Theme.touch ? 36px : 22px;
+                    height: parent.height - 2px;
+                    icon: @image-url("icons/close.svg");
+                    icon-size: Theme.touch ? 12px : 9px;
+                    tip: "Clear";
+                    clicked => { MusicState.close-search(); }
+                }
+                if MusicState.busy && MusicState.add-text == "": Muted {
+                    x: parent.width - self.width - 8px;
+                    text: "Working…";
+                    vertical-alignment: center;
                 }
             }
         }
@@ -119,109 +127,81 @@ component AddBar inherits Rectangle {
     }
 }
 
-component PlaylistPicker inherits ModalBackdrop {
-    dismiss => {
-        MusicState.picker-open = false;
+/// What the last action did, with Undo when that takes it back, and running downloads.
+component NoticeStrip inherits Rectangle {
+    height: Theme.touch ? 44px : 28px;
+    background: #14283cf0;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.row-hover-border;
     }
-    DialogFrame {
-        title: "Add to playlist";
-        icon: @image-url("icons/list.svg");
-        width: min(parent.width - 16px, 360px);
-        height: min(parent.height - 40px, 360px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        close => {
-            MusicState.picker-open = false;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+        if MusicState.downloading: VerticalLayout {
+            alignment: center;
+            ProgressBar {
+                width: 90px;
+                height: 6px;
+                progress: MusicState.download-progress;
+                fill: Theme.border-accent;
+                track: Theme.input;
+            }
         }
-        VerticalLayout {
-            padding: 10px;
-            spacing: 8px;
-            Muted {
-                text: MusicState.picker-song;
-                overflow: elide;
+        Text {
+            horizontal-stretch: 1;
+            text: MusicState.status-text != "" ? MusicState.status-text : MusicState.download-text;
+            color: Theme.text-primary-bright;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if MusicState.status-undo && MusicState.status-text != "" && MusicState.undo-text != "": VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                text: "Undo";
+                icon: @image-url("icons/undo.svg");
+                tip: "Bring back " + MusicState.undo-text + " (Ctrl+Z)";
+                clicked => { MusicState.transport(9); }
             }
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.input;
-                border-width: 1px;
-                border-color: Theme.border-inset;
-                if MusicState.playlists.length == 0: Muted {
-                    text: "No playlists yet: create one below.";
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                ScrollView {
-                    VerticalLayout {
-                        padding: 3px;
-                        alignment: start;
-                        for p in MusicState.playlists: Rectangle {
-                            height: Theme.touch ? 38px : 28px;
-                            border-radius: Theme.radius-xs;
-                            background: pick-ta.has-hover ? Theme.row-hover-accent : transparent;
-                            pick-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    MusicState.pick-playlist(p.id);
-                                }
-                            }
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 8px;
-                                Text {
-                                    text: p.name;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: p.detail;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-size-small;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                AeroButton {
-                    text: "New playlist…";
-                    icon: @image-url("icons/plus.svg");
-                    tip: "Create a playlist with this song in it";
-                    clicked => {
-                        MusicState.pick-playlist(-1);
-                    }
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                }
-                AeroButton {
-                    text: "Cancel";
-                    clicked => {
-                        MusicState.picker-open = false;
-                    }
-                }
+        }
+        if MusicState.downloading: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                text: "Cancel";
+                tip: "Stop downloading songs";
+                clicked => { MusicState.cancel-download(); }
             }
         }
     }
+}
+
+component Panes inherits Rectangle {
+    property <bool> detail: MusicState.playlist-id >= 0 && (MusicState.tab == MusicTab.playlists || MusicState.tab == MusicTab.artists);
+    background: Theme.glass-chat;
+    if MusicState.search-open: SearchPane { x: 0; width: parent.width; height: parent.height; }
+    if !MusicState.search-open && MusicState.tab == MusicTab.queue: QueuePane { x: 0; width: parent.width; height: parent.height; }
+    if !MusicState.search-open && root.detail: DetailPane { x: 0; width: parent.width; height: parent.height; space: root.height; }
+    if !MusicState.search-open && MusicState.tab == MusicTab.playlists && !root.detail: PlaylistsPane { x: 0; width: parent.width; height: parent.height; }
+    if !MusicState.search-open && MusicState.tab == MusicTab.artists && !root.detail: ArtistsPane { x: 0; width: parent.width; height: parent.height; space: root.height; }
+    if !MusicState.search-open && MusicState.tab == MusicTab.songs: SongsPane { x: 0; width: parent.width; height: parent.height; }
+    if !MusicState.search-open && MusicState.tab == MusicTab.history: HistoryPane { x: 0; width: parent.width; height: parent.height; }
 }
 
 /// The music player: a page of the main window (`embedded`, with Back and Detach) or the
 /// content of `MusicWindow`.
 export component MusicView inherits Rectangle {
     in property <bool> embedded;
-    // Phone layout: one pane at a time.
-    property <bool> narrow: Theme.touch && root.width < 720px;
-    property <bool> now-open: true;
+    // Phones held sideways: section tabs and the add box share a row.
+    property <bool> flat: Theme.touch && root.height < 480px;
+    property <bool> noticed: MusicState.status-text != "" || (MusicState.downloading && !root.flat);
 
     keys := FocusScope {
-        init => {
-            self.focus();
-        }
+        init => { self.focus(); }
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
                 if MusicState.escape() {
@@ -232,23 +212,60 @@ export component MusicView inherits Rectangle {
                     return accept;
                 }
             }
-            if e.modifiers.control && (e.text == "l" || e.text == "L") {
+            if MusicState.duplicates-open && e.text == Key.Return {
+                if MusicState.duplicates-all {
+                    MusicState.duplicates-open = false;
+                } else {
+                    MusicState.resolve-duplicates(false);
+                }
+                return accept;
+            }
+            if !e.modifiers.control || MusicState.has-dialog() {
+                return reject;
+            }
+            if e.text == Key.Return && MusicState.add-text != "" && !MusicState.add-is-link {
+                MusicState.search-youtube();
+                return accept;
+            }
+            // The bot's volume, in small steps.
+            if (e.text == Key.UpArrow || e.text == Key.DownArrow) && MusicState.has-bot {
+                MusicState.volume = clamp(MusicState.volume + (e.text == Key.UpArrow ? 2 : -2), 0, 100);
+                MusicState.set-volume(round(MusicState.volume), true);
+                return accept;
+            }
+            if e.text == "l" || e.text == "L" {
                 addbar.focus-add();
+                return accept;
+            }
+            if e.text == "f" || e.text == "F" {
+                MusicState.focus-filter += 1;
+                return accept;
+            }
+            if (e.text == "j" || e.text == "J") && MusicState.has-current {
+                MusicState.show-current();
                 return accept;
             }
             reject
         }
+        // Reached only when no text box took the key.
         key-pressed(e) => {
-            if MusicState.prompt-kind != 0 || MusicState.confirm-open || MusicState.picker-open || MusicState.artist-open {
+            if MusicState.has-dialog() || !MusicState.has-bot {
                 return reject;
             }
-            if e.text == " " && MusicState.has-bot {
+            if e.text == " " {
                 MusicState.transport(0);
                 return accept;
             }
-            // Reaches here only when no text box took it.
-            if e.modifiers.control && (e.text == "a" || e.text == "A") && MusicState.has-bot {
+            if e.modifiers.control && (e.text == "a" || e.text == "A") {
                 MusicState.select-all();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "z" || e.text == "Z") && MusicState.undo-text != "" {
+                MusicState.transport(9);
+                return accept;
+            }
+            if e.text == Key.Delete && MusicState.selected-count > 0 && !MusicState.drag-active {
+                MusicState.selection-action(3);
                 return accept;
             }
             reject
@@ -259,24 +276,32 @@ export component MusicView inherits Rectangle {
             y: 0;
             width: parent.width;
             height: parent.height;
-            if root.embedded: PageHeader {
+            if root.embedded && !root.flat: PageHeader {
                 icon: @image-url("icons/music.svg");
                 title: "Music";
                 subtitle: MusicState.subtitle;
-                back => {
-                    MusicState.back();
+                back => { MusicState.back(); }
+                detach => { MusicState.detach(); }
+            }
+            HorizontalLayout {
+                vertical-stretch: 0;
+                if root.flat && MusicState.has-bot: TouchTabs {
+                    width: 270px;
+                    short: true;
                 }
-                detach => {
-                    MusicState.detach();
+                addbar := AddBar {
+                    height: root.flat ? 52px : Theme.touch ? 48px : 38px;
                 }
             }
-            addbar := AddBar { }
+            if Theme.touch && !root.flat && MusicState.has-bot: TouchTabs { }
             if MusicState.error != "": Banner {
                 text: MusicState.error;
                 tone: Theme.text-danger;
-                close => {
-                    MusicState.error = "";
-                }
+                close => { MusicState.error = ""; }
+            }
+            if MusicState.has-bot && MusicState.bot-warning != "" && MusicState.bot-warning != MusicState.closed-warning: Banner {
+                text: MusicState.bot-warning;
+                close => { MusicState.closed-warning = MusicState.bot-warning; }
             }
             if !MusicState.has-bot: Rectangle {
                 vertical-stretch: 1;
@@ -292,141 +317,17 @@ export component MusicView inherits Rectangle {
             }
             if MusicState.has-bot: HorizontalLayout {
                 vertical-stretch: 1;
-                if !root.narrow: NowPlayingPane {
-                    width: 296px;
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    Rectangle {
-                        height: Theme.touch ? 44px : 36px;
-                        background: Theme.toolbar;
-                        Gloss {
-                            radius: 0px;
-                            tone: Theme.inner-highlight;
-                        }
-                        Rectangle {
-                            y: parent.height - 1px;
-                            height: 1px;
-                            background: Theme.border-dark;
-                        }
-                        HorizontalLayout {
-                            padding-left: root.narrow ? 6px : 10px;
-                            padding-right: root.narrow ? 6px : 10px;
-                            spacing: root.narrow ? 6px : 8px;
-                            // Phones: "now playing" is a page of its own instead of a side pane.
-                            if root.narrow: VerticalLayout {
-                                alignment: center;
-                                AeroButton {
-                                    icon: @image-url("icons/music.svg");
-                                    active: root.now-open;
-                                    tip: "Now playing";
-                                    clicked => {
-                                        root.now-open = true;
-                                    }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                SegmentedButtons {
-                                    options: MusicState.tab-labels;
-                                    current-index <=> MusicState.tab;
-                                    show-current: !(root.narrow && root.now-open);
-                                    selected => {
-                                        root.now-open = false;
-                                        MusicState.tab-changed();
-                                    }
-                                }
-                            }
-                            if !root.narrow: Rectangle {
-                                horizontal-stretch: 1;
-                            }
-                        }
-                    }
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: Theme.glass-chat;
-                        if root.narrow && root.now-open && !MusicState.search-open: NowPlayingPane { }
-                        if MusicState.search-open: SearchPane { }
-                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 0: QueuePane { }
-                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 1: HistoryPane { }
-                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 2: LibraryPane { }
-                        if !MusicState.search-open && !(root.narrow && root.now-open) && MusicState.tab == 3: PlaylistsPane { }
-                    }
-                }
+                if !Theme.touch: MusicRail { width: 172px; }
+                Panes { horizontal-stretch: 1; }
             }
-            StatusBar {
-                if MusicState.downloading: VerticalLayout {
-                    alignment: center;
-                    ProgressBar {
-                        width: 90px;
-                        height: 6px;
-                        progress: MusicState.download-progress;
-                        fill: Theme.border-accent;
-                        track: Theme.input;
-                    }
-                }
-                Text {
-                    text: MusicState.downloading ? MusicState.download-text : MusicState.status-text != "" ? MusicState.status-text : MusicState.busy ? "Working…" : MusicState.bot-channel;
-                    color: MusicState.downloading || MusicState.status-text != "" || MusicState.busy ? Theme.text-accent : Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                if MusicState.downloading: LinkButton {
-                    text: "Cancel";
-                    tip: "Stop downloading songs";
-                    clicked => {
-                        MusicState.cancel-download();
-                    }
-                }
-                if MusicState.cache-text != "": Text {
-                    text: MusicState.cache-text;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    TipArea {
-                        tip: MusicState.cache-tip;
-                    }
-                }
-                if !Theme.touch: Text {
-                    text: "Space play/pause · Ctrl+L add";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 0;
-                    min-width: 0px;
-                }
-            }
+            // On a phone held sideways it takes the mini player's place for its few seconds.
+            if MusicState.has-bot && root.noticed: NoticeStrip { }
+            if MusicState.has-bot && !Theme.touch: PlayerDeck { }
+            if MusicState.has-bot && Theme.touch && !(root.flat && root.noticed): MiniPlayer { flat: root.flat; }
         }
 
-        if MusicState.prompt-kind != 0: PromptDialog {
-            title: MusicState.prompt-kind == 3 ? "Rename playlist" : MusicState.prompt-kind == 2 ? "Save queue as playlist" : "New playlist";
-            icon: @image-url("icons/list.svg");
-            placeholder: "Playlist name";
-            submit-text: MusicState.prompt-kind == 3 ? "Rename" : MusicState.prompt-kind == 2 ? "Save" : "Create";
-            value <=> MusicState.prompt-text;
-            submit => {
-                MusicState.prompt-accept();
-            }
-            cancel => {
-                MusicState.prompt-kind = 0;
-            }
-        }
-        if MusicState.confirm-open: ConfirmDialog {
-            title: "Delete playlist";
-            icon: @image-url("icons/trash.svg");
-            body: MusicState.confirm-text;
-            confirm-text: "Delete";
-            confirm => {
-                MusicState.confirm-accept();
-            }
-            cancel => {
-                MusicState.confirm-open = false;
-            }
-        }
-        if MusicState.picker-open: PlaylistPicker { }
+        if Theme.touch && MusicState.now-open && MusicState.has-bot: NowPlayingPage { }
+        MusicOverlays { }
         if MusicState.artist-open: ArtistImportDialog { }
     }
 }

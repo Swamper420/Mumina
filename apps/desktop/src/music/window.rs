@@ -1,5 +1,5 @@
-//! The music player (a page of the main window, or its own window once detached): now playing,
-//! queue, history, the bot's cached library and saved playlists.
+//! The music player (a page of the main window, or its own window once detached): the queue, and
+//! the playlists, artists, saved songs and history the bot keeps.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,51 +7,67 @@ use std::time::{Duration, Instant};
 
 use mumina_client_core::BotPanelsStatus;
 use mumina_protocol::{
-    BotPanelResponse, MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort, MusicPanel,
-    MusicPlacement, MusicPlaylistItem, MusicPlaylistSummary, MusicRepeat, MusicRequest,
-    MusicResponse, MusicSource, MusicStatus, MusicTrack,
+    BotPanelResponse, MAX_PANEL_PAGE, MusicClear, MusicDuplicates, MusicLibrarySort, MusicPanel,
+    MusicPlacement, MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary, MusicRepeat,
+    MusicRequest, MusicResponse, MusicSource, MusicStatus, MusicTrack,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::download;
+use super::cards::{self, Artist};
+use super::queue::QueueTracks;
 use super::selection::Selection;
-use super::{ART_PX, ROW_PX, rows, thumb};
-
-mod actions;
-mod artist;
-mod controls;
-mod loaders;
-mod render;
-mod wiring;
+use super::volume::VolumeSender;
+use super::{ART_PX, CARD_PX, ROW_PX, download, rows, thumb};
 use crate::app::MusicPresenter;
 use crate::pages::{self, Host};
 use crate::{
-    MusicChannelRow, MusicPlaylistRow, MusicReleaseRow, MusicRow, MusicState, MusicWindow,
+    MusicCard, MusicChannelRow, MusicMenu, MusicPrompt, MusicReleaseRow, MusicRow, MusicState,
+    MusicTab, MusicWindow,
 };
 
-/// Songs per history or library page.
+mod actions;
+mod artist;
+mod collections;
+mod controls;
+mod covers;
+mod import;
+mod lists;
+mod loaders;
+mod menus;
+mod prompts;
+mod render;
+mod reorder;
+mod requests;
+mod search;
+mod wiring;
+
+/// Songs per history, library or search page.
 const PAGE: u16 = 100;
 /// Ignore panel positions this long after a seek so the slider does not jump back.
 const SEEK_HOLD: Duration = Duration::from_millis(1500);
-/// Wait this long after the last keystroke before searching the library.
+/// Wait this long after the last keystroke before asking the bot.
 const SEARCH_DELAY: Duration = Duration::from_millis(250);
-/// How long an action's result stays in the status bar.
+/// How long an action's result stays on screen, and longer when it can be undone.
 const STATUS_TTL: Duration = Duration::from_secs(6);
+const UNDO_TTL: Duration = Duration::from_secs(12);
 
-/// How many YouTube matches to show when searching from the add bar.
-const YOUTUBE_SEARCH_LIMIT: u8 = 5;
-
-const TAB_QUEUE: i32 = 0;
-const TAB_HISTORY: i32 = 1;
-const TAB_LIBRARY: i32 = 2;
-const TAB_PLAYLISTS: i32 = 3;
+const UNEXPECTED: &str = "The bot gave an unexpected answer.";
 
 // Lists as `SongRow.list` names them.
 const LIST_QUEUE: i32 = 0;
 const LIST_HISTORY: i32 = 1;
 const LIST_LIBRARY: i32 = 2;
 const LIST_ITEMS: i32 = 3;
-const LIST_SEARCH: i32 = 4;
+const LIST_YOUTUBE: i32 = 4;
+const LIST_FOUND: i32 = 5;
+const LISTS: [i32; 6] = [
+    LIST_QUEUE,
+    LIST_HISTORY,
+    LIST_LIBRARY,
+    LIST_ITEMS,
+    LIST_YOUTUBE,
+    LIST_FOUND,
+];
 
 const SORTS: [(&str, MusicLibrarySort); 4] = [
     ("Recently played", MusicLibrarySort::Recent),
@@ -67,46 +83,71 @@ pub struct MusicWin {
     history: Rc<VecModel<MusicRow>>,
     library: Rc<VecModel<MusicRow>>,
     items: Rc<VecModel<MusicRow>>,
-    search_results: Rc<VecModel<MusicRow>>,
-    playlists: Rc<VecModel<MusicPlaylistRow>>,
-    filtered_playlists: Rc<VecModel<MusicPlaylistRow>>,
+    youtube: Rc<VecModel<MusicRow>>,
+    found_songs: Rc<VecModel<MusicRow>>,
+    /// The first queued songs that match the search.
+    found_queue: Rc<VecModel<MusicRow>>,
+    playlist_cards: Rc<VecModel<MusicCard>>,
+    artist_cards: Rc<VecModel<MusicCard>>,
+    album_cards: Rc<VecModel<MusicCard>>,
+    /// Every handmade playlist, small.
+    rail: Rc<VecModel<MusicCard>>,
+    /// Artists, albums and playlists that match the search.
+    found_cards: [Rc<VecModel<MusicCard>>; 3],
     artist_channels: Rc<VecModel<MusicChannelRow>>,
     artist_releases: Rc<VecModel<MusicReleaseRow>>,
     search_timer: slint::Timer,
     status_timer: slint::Timer,
+    volume_timer: slint::Timer,
+    volume_settle: slint::Timer,
 }
+
+/// What runs after a request, knowing whether it was carried out.
+type After = Box<dyn FnOnce(&Rc<MusicWin>, &Rc<MusicPresenter>, bool)>;
 
 #[derive(Default)]
 struct WinLocal {
-    queue_ids: Vec<u64>,
-    queue_revision: u64,
-    queue_loading: bool,
-    tracks: std::collections::HashMap<u64, mumina_protocol::MusicTrack>,
+    queue: QueueTracks,
+    /// The filter the queue's rows were last made for.
+    queue_query: String,
     /// The bot shown, and the bots in the picker's order.
     bot: Option<u16>,
     bots: Vec<u16>,
-    history: Vec<MusicHistoryEntry>,
-    history_total: u32,
-    library: Vec<MusicLibraryEntry>,
-    library_total: u32,
-    library_bytes: u64,
+    history: lists::Paged,
+    library: lists::Paged,
+    found: lists::Paged,
     playlists: Vec<MusicPlaylistSummary>,
+    artists: Vec<Artist>,
     items: Vec<MusicPlaylistItem>,
-    search_results: Vec<MusicTrack>,
-    artist: artist::ArtistImportState,
-    /// Lists read for the shown bot (history, library, playlists).
-    loaded: [bool; 3],
+    /// What `items` was read for: playlist, songs, last change.
+    items_of: Option<(i64, u32, i64)>,
+    youtube: Vec<MusicTrack>,
+    import: artist::ArtistImportState,
+    playlists_asked: bool,
     /// Bumped per list so answers for an older request are dropped.
-    generation: [u64; 6],
+    generation: [u64; 7],
     /// What the lists were last refreshed for: current song and library size.
     seen_current: Option<String>,
     seen_library: u32,
-    seen_volume: Option<u8>,
+    /// The song whose cover is shown large.
+    art_of: Option<String>,
+    volume: VolumeSender,
     seek_hold: Option<Instant>,
+    /// Rows of each list, and cards of each grid, on screen (first, one past the last).
+    on_screen: [(usize, usize); 6],
+    cards_on_screen: [(usize, usize); 5],
+    /// Row ids being dragged.
+    dragged: Vec<i32>,
     /// Songs the "Add to playlist" picker is for.
     picker_sources: Vec<MusicSource>,
     /// A new playlist created from the picker gets these songs.
     add_after_create: Vec<MusicSource>,
+    /// Open (or fill) the playlist with this name once the playlists are read.
+    created: Option<String>,
+    /// The playlist a prompt or the delete question is about.
+    asked_about: i64,
+    /// An addition the bot holds until we say what to do with its duplicates.
+    held: Option<(u64, After)>,
     /// Picked rows of the shown list.
     selection: Selection,
     busy: u32,
@@ -116,54 +157,25 @@ const GEN_HISTORY: usize = 0;
 const GEN_LIBRARY: usize = 1;
 const GEN_PLAYLISTS: usize = 2;
 const GEN_ITEMS: usize = 3;
-const GEN_SEARCH: usize = 4;
+const GEN_YOUTUBE: usize = 4;
 const GEN_ARTIST: usize = 5;
+const GEN_FOUND: usize = 6;
 
 /// Show the music player (a page of the main window unless it was detached), on `bot` if given.
 pub fn open_for(app: &Rc<MusicPresenter>, bot: Option<u16>) {
     let existing = app.model.win.borrow().clone();
-    let ui = if let Some(ui) = existing {
-        ui
-    } else {
-        let ui = Rc::new(MusicWin {
-            host: Host::new(&app.ui),
-            local: RefCell::new(WinLocal::default()),
-            queue: Rc::new(VecModel::default()),
-            history: Rc::new(VecModel::default()),
-            library: Rc::new(VecModel::default()),
-            items: Rc::new(VecModel::default()),
-            search_results: Rc::new(VecModel::default()),
-            playlists: Rc::new(VecModel::default()),
-            filtered_playlists: Rc::new(VecModel::default()),
-            artist_channels: Rc::new(VecModel::default()),
-            artist_releases: Rc::new(VecModel::default()),
-            search_timer: slint::Timer::default(),
-            status_timer: slint::Timer::default(),
-        });
-        {
-            let ms = ui.state();
-            ms.set_queue(ModelRc::from(Rc::clone(&ui.queue)));
-            ms.set_history(ModelRc::from(Rc::clone(&ui.history)));
-            ms.set_library(ModelRc::from(Rc::clone(&ui.library)));
-            ms.set_playlist_items(ModelRc::from(Rc::clone(&ui.items)));
-            ms.set_search_results(ModelRc::from(Rc::clone(&ui.search_results)));
-            ms.set_playlists(ModelRc::from(Rc::clone(&ui.playlists)));
-            ms.set_filtered_playlists(ModelRc::from(Rc::clone(&ui.filtered_playlists)));
-            ms.set_artist_channels(ModelRc::from(Rc::clone(&ui.artist_channels)));
-            ms.set_artist_releases(ModelRc::from(Rc::clone(&ui.artist_releases)));
-            let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
-            ms.set_sort_options(ModelRc::new(VecModel::from(sorts)));
-        }
+    let ui = existing.unwrap_or_else(|| {
+        let ui = MusicWin::new(app);
         wiring::wire(app, &ui, &ui.host.main_state());
         *app.model.win.borrow_mut() = Some(Rc::clone(&ui));
         ui
-    };
+    });
     match ui.host.window() {
         Some(own) => pages::focus(own),
         None => pages::show(app, crate::PageId::Music),
     }
     if let Some(bot) = bot {
-        ui.set_bot(app, Some(bot));
+        ui.set_bot(Some(bot));
     }
     super::reload(app);
     super::render(app);
@@ -173,8 +185,14 @@ pub fn open_for(app: &Rc<MusicPresenter>, bot: Option<u16>) {
 pub fn close(app: &MusicPresenter) {
     let ui = app.model.win.borrow_mut().take();
     if let Some(ui) = ui {
-        ui.search_timer.stop();
-        ui.status_timer.stop();
+        for timer in [
+            &ui.search_timer,
+            &ui.status_timer,
+            &ui.volume_timer,
+            &ui.volume_settle,
+        ] {
+            timer.stop();
+        }
         if let Some(own) = ui.host.window() {
             let _ = own.hide();
         }
@@ -206,6 +224,25 @@ fn detach(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>) {
     pages::focus(own);
 }
 
+/// The player in its own window, for tests that draw that window.
+#[cfg(test)]
+pub fn detach_for_test(app: &Rc<MusicPresenter>) -> MusicWindow {
+    let ui = win(app).expect("the player is open");
+    detach(app, &ui);
+    ui.host
+        .window()
+        .expect("a window of its own")
+        .clone_strong()
+}
+
+/// Rows of `list` on screen (first, one past the last).
+#[cfg(test)]
+pub fn on_screen(app: &MusicPresenter, list: usize) -> std::ops::Range<usize> {
+    let ui = win(app).expect("the player is open");
+    let (first, last) = ui.local.borrow().on_screen[list];
+    first..last
+}
+
 /// Put the detached player back into the main window.
 fn attach(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>) {
     let Some(own) = ui.host.window() else {
@@ -221,7 +258,7 @@ fn win(app: &MusicPresenter) -> Option<Rc<MusicWin>> {
     app.model.win.borrow().clone()
 }
 
-/// Song download progress for the status bar (`None` when nothing downloads).
+/// Song download progress (`None` when nothing downloads).
 pub fn show_download(app: &MusicPresenter, view: Option<(f32, String)>) {
     let Some(ui) = win(app) else {
         return;
@@ -233,10 +270,10 @@ pub fn show_download(app: &MusicPresenter, view: Option<(f32, String)>) {
     ms.set_download_text(text.into());
 }
 
-/// A short-lived result in the status bar.
+/// A short-lived result above the player.
 pub fn show_status(app: &MusicPresenter, message: &str) {
     if let Some(ui) = win(app) {
-        ui.show_status(message);
+        ui.show_status(message, false);
     }
 }
 
@@ -307,7 +344,7 @@ pub fn render(app: &Rc<MusicPresenter>) {
         .or(bar_bot.filter(|b| bots.iter().any(|(id, _, _)| id == b)))
         .or_else(|| bots.first().map(|(id, _, _)| *id));
     if bot != chosen {
-        ui.set_bot(app, bot);
+        ui.set_bot(bot);
     }
     ui.local.borrow_mut().bots = bots.iter().map(|(id, _, _)| *id).collect();
     let names: Vec<SharedString> = bots.iter().map(|(_, n, _)| n.as_str().into()).collect();
@@ -329,18 +366,17 @@ pub fn render(app: &Rc<MusicPresenter>) {
     let Some((nickname, channel, music)) = shown else {
         ms.set_has_bot(false);
         ms.set_has_current(false);
+        ms.set_now_open(false);
         ms.set_subtitle("".into());
         ms.set_empty_text(empty_text(app, status.as_ref()).into());
         ms.set_cache_text("".into());
         ui.queue.set_vec(Vec::new());
-        ms.set_tab_labels(tab_labels(None));
         return;
     };
     ms.set_has_bot(true);
     let channel_name = channel
         .and_then(|id| channel_name(app, id))
         .unwrap_or_default();
-    ms.set_bot_channel(channel_name.clone().into());
     ms.set_subtitle(
         if channel_name.is_empty() {
             nickname
@@ -351,7 +387,6 @@ pub fn render(app: &Rc<MusicPresenter>) {
     );
     ui.render_now_playing(app, &music);
     ui.render_queue(app, &music);
-    ms.set_tab_labels(tab_labels(Some(&music)));
     ui.refresh_stale_lists(app, &music);
     tick(app);
 }
@@ -378,85 +413,11 @@ fn channel_name(app: &MusicPresenter, id: u16) -> Option<String> {
         .map(|c| c.name.clone())
 }
 
-fn tab_labels(music: Option<&MusicPanel>) -> ModelRc<SharedString> {
-    let labels: Vec<SharedString> = match music {
-        Some(m) if m.queue_total > 0 => vec![
-            format!("Queue ({})", m.queue_total).into(),
-            "History".into(),
-            format!("Library ({})", m.library_count).into(),
-            "Playlists".into(),
-        ],
-        Some(m) => vec![
-            "Queue".into(),
-            "History".into(),
-            format!("Library ({})", m.library_count).into(),
-            "Playlists".into(),
-        ],
-        None => vec![
-            "Queue".into(),
-            "History".into(),
-            "Library".into(),
-            "Playlists".into(),
-        ],
-    };
-    ModelRc::new(VecModel::from(labels))
-}
-
-/// A thumbnail arrived: put it on every row and picture that shows it.
-pub fn on_thumb(app: &Rc<MusicPresenter>, id: &str) {
-    let Some(ui) = win(app) else {
-        return;
-    };
-    let Some((bot, px, key)) = super::parse_thumb_id(id) else {
-        return;
-    };
-    if ui.local.borrow().bot != Some(bot) {
-        return;
-    }
-    let Some(image) = app.model.local.borrow().thumbs.get(id) else {
-        return;
-    };
-    if px == ART_PX {
-        let current = {
-            let local = app.model.local.borrow();
-            local
-                .panel(bot)
-                .and_then(rows::music)
-                .and_then(|m| m.current.as_ref().map(|t| t.key.clone()))
-        };
-        if current.as_deref() == Some(key) {
-            ui.state().set_art(image);
-            ui.state().set_has_art(true);
-        }
-        return;
-    }
-    for model in [
-        &ui.queue,
-        &ui.history,
-        &ui.library,
-        &ui.items,
-        &ui.search_results,
-    ] {
-        for i in 0..model.row_count() {
-            if let Some(mut row) = model.row_data(i)
-                && row.key == key
-                && !row.has_thumb
-            {
-                row.thumb = image.clone();
-                row.has_thumb = true;
-                model.set_row_data(i, row);
-            }
-        }
-    }
-    for i in 0..ui.artist_releases.row_count() {
-        if let Some(mut row) = ui.artist_releases.row_data(i)
-            && row.url == key
-            && !row.has_thumb
-        {
-            row.thumb = image.clone();
-            row.has_thumb = true;
-            ui.artist_releases.set_row_data(i, row);
-        }
+/// A thumbnail request is through: fill in the covers on screen, asking again for those whose
+/// request was dropped while others went first.
+pub fn on_thumb(app: &Rc<MusicPresenter>) {
+    if let Some(ui) = win(app) {
+        ui.fill_covers(app);
     }
 }
 
@@ -469,119 +430,115 @@ impl MusicWin {
         self.local.borrow().bot
     }
 
+    fn new(app: &MusicPresenter) -> Rc<Self> {
+        let ui = Rc::new(Self {
+            host: Host::new(&app.ui),
+            local: RefCell::default(),
+            queue: Rc::default(),
+            history: Rc::default(),
+            library: Rc::default(),
+            items: Rc::default(),
+            youtube: Rc::default(),
+            found_songs: Rc::default(),
+            found_queue: Rc::default(),
+            playlist_cards: Rc::default(),
+            artist_cards: Rc::default(),
+            album_cards: Rc::default(),
+            rail: Rc::default(),
+            found_cards: Default::default(),
+            artist_channels: Rc::default(),
+            artist_releases: Rc::default(),
+            search_timer: slint::Timer::default(),
+            status_timer: slint::Timer::default(),
+            volume_timer: slint::Timer::default(),
+            volume_settle: slint::Timer::default(),
+        });
+        let ms = ui.state();
+        ms.set_queue(ModelRc::from(Rc::clone(&ui.queue)));
+        ms.set_history(ModelRc::from(Rc::clone(&ui.history)));
+        ms.set_library(ModelRc::from(Rc::clone(&ui.library)));
+        ms.set_playlist_items(ModelRc::from(Rc::clone(&ui.items)));
+        ms.set_search_results(ModelRc::from(Rc::clone(&ui.youtube)));
+        ms.set_found_songs(ModelRc::from(Rc::clone(&ui.found_songs)));
+        ms.set_found_queue(ModelRc::from(Rc::clone(&ui.found_queue)));
+        ms.set_playlist_cards(ModelRc::from(Rc::clone(&ui.playlist_cards)));
+        ms.set_artist_cards(ModelRc::from(Rc::clone(&ui.artist_cards)));
+        ms.set_album_cards(ModelRc::from(Rc::clone(&ui.album_cards)));
+        ms.set_rail_playlists(ModelRc::from(Rc::clone(&ui.rail)));
+        let [artists, albums, playlists] = &ui.found_cards;
+        ms.set_found_artists(ModelRc::from(Rc::clone(artists)));
+        ms.set_found_albums(ModelRc::from(Rc::clone(albums)));
+        ms.set_found_playlists(ModelRc::from(Rc::clone(playlists)));
+        ms.set_artist_channels(ModelRc::from(Rc::clone(&ui.artist_channels)));
+        ms.set_artist_releases(ModelRc::from(Rc::clone(&ui.artist_releases)));
+        let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
+        ms.set_sort_options(ModelRc::new(VecModel::from(sorts)));
+        ui
+    }
+
     /// Show another bot: its lists are read again.
-    fn set_bot(&self, app: &Rc<MusicPresenter>, bot: Option<u16>) {
+    fn set_bot(&self, bot: Option<u16>) {
         {
             let mut l = self.local.borrow_mut();
             if l.bot == bot {
                 return;
             }
-            let busy = l.busy;
             *l = WinLocal {
                 bot,
-                busy,
+                busy: l.busy,
                 generation: l.generation.map(|g| g + 1),
+                on_screen: l.on_screen,
+                cards_on_screen: l.cards_on_screen,
                 ..WinLocal::default()
             };
         }
-        let ms = self.state();
-        self.history.set_vec(Vec::new());
-        self.library.set_vec(Vec::new());
-        self.items.set_vec(Vec::new());
-        self.search_results.set_vec(Vec::new());
-        self.playlists.set_vec(Vec::new());
-        self.filtered_playlists.set_vec(Vec::new());
+        for list in LISTS {
+            self.model(list).set_vec(Vec::new());
+        }
+        self.found_queue.set_vec(Vec::new());
+        for model in [
+            &self.playlist_cards,
+            &self.artist_cards,
+            &self.album_cards,
+            &self.rail,
+        ]
+        .into_iter()
+        .chain(&self.found_cards)
+        {
+            model.set_vec(Vec::new());
+        }
         self.artist_channels.set_vec(Vec::new());
         self.artist_releases.set_vec(Vec::new());
+        self.volume_timer.stop();
+        let ms = self.state();
+        ms.set_add_text("".into());
         ms.set_search_open(false);
+        ms.set_search_return(false);
+        ms.set_search_group(0);
         ms.set_search_loading(false);
-        ms.set_search_query("".into());
+        ms.set_found_loading(false);
         ms.set_artist_open(false);
         ms.set_artist_loading(false);
         ms.set_artist_importing(false);
         ms.set_playlist_id(-1);
-        ms.set_playlist_title("".into());
-        ms.set_playlist_detail("".into());
+        ms.set_artist_name("".into());
         ms.set_playlist_query("".into());
+        ms.set_artist_filter("".into());
         ms.set_playlist_item_query("".into());
+        ms.set_queue_query("".into());
         ms.set_playlist_total_items(0);
-        ms.set_history_more(false);
-        ms.set_library_more(false);
+        ms.set_playlist_count(0);
+        ms.set_artist_count(0);
+        ms.set_album_count(0);
+        ms.set_selected_count(0);
+        ms.set_drag_active(false);
+        ms.set_menu(MusicMenu::None);
         ms.set_picker_open(false);
-        ms.set_prompt_kind(0);
+        ms.set_duplicates_open(false);
+        ms.set_prompt(MusicPrompt::None);
         ms.set_confirm_open(false);
         ms.set_has_art(false);
         ms.set_art(slint::Image::default());
-        let _ = app;
-    }
-
-    fn show_error(&self, message: &str) {
-        self.state().set_error(message.into());
-    }
-
-    /// An action's result: shown in the status bar for a few seconds, never as a banner.
-    fn show_status(&self, message: &str) {
-        let ms = self.state();
-        ms.set_error("".into());
-        ms.set_status_text(message.into());
-        // Clear it in whichever window shows the player by then.
-        let main = self.host.main_weak();
-        let own = self.host.own().map(ComponentHandle::as_weak);
-        self.status_timer
-            .start(slint::TimerMode::SingleShot, STATUS_TTL, move || {
-                if let Some(main) = main.upgrade() {
-                    main.global::<MusicState>().set_status_text("".into());
-                }
-                if let Some(own) = own.as_ref().and_then(slint::Weak::upgrade) {
-                    own.global::<MusicState>().set_status_text("".into());
-                }
-            });
-    }
-
-    fn set_busy(&self, delta: i32) {
-        let busy = {
-            let mut l = self.local.borrow_mut();
-            l.busy = l.busy.saturating_add_signed(delta);
-            l.busy
-        };
-        self.state().set_busy(busy > 0);
-    }
-
-    /// Send a user action; show its answer and then run `after`.
-    fn act(
-        self: &Rc<Self>,
-        app: &Rc<MusicPresenter>,
-        request: MusicRequest,
-        after: impl FnOnce(&Rc<Self>, &Rc<MusicPresenter>) + 'static,
-    ) {
-        let Some(bot) = self.bot() else {
-            return;
-        };
-        self.set_busy(1);
-        let w = Rc::downgrade(self);
-        super::send(app, bot, request, move |app, res| {
-            let Some(ui) = w.upgrade() else {
-                return;
-            };
-            ui.set_busy(-1);
-            match res {
-                Ok(BotPanelResponse::Done { message }) => {
-                    if let Some(m) = message {
-                        ui.show_status(&m);
-                    }
-                    after(&ui, app);
-                }
-                Ok(BotPanelResponse::Failed { message }) => ui.show_error(&message),
-                Ok(_) => after(&ui, app),
-                Err(e) => ui.show_error(&e),
-            }
-        });
-    }
-
-    fn panel(&self, app: &MusicPresenter) -> Option<MusicPanel> {
-        let bot = self.bot()?;
-        let local = app.model.local.borrow();
-        local.panel(bot).and_then(rows::music).cloned()
     }
 }
 
@@ -609,7 +566,6 @@ fn placement_of(placement: i32) -> MusicPlacement {
     }
 }
 
-/// Connect the callbacks of one window's copy of `MusicState`.
 #[cfg(test)]
 mod tests {
     use super::*;

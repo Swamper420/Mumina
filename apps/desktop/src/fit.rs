@@ -13,6 +13,7 @@ mod chat;
 #[cfg(feature = "games")]
 mod games;
 mod moderation;
+mod music;
 mod readme;
 
 struct Headless(Rc<MinimalSoftwareWindow>);

@@ -10,12 +10,13 @@ use std::pin::Pin;
 use std::process::Stdio;
 use std::time::Duration;
 
+use mumina_protocol::{MAX_ARTIST_RELEASES, clip_chars};
 use serde_json::Value;
 use tokio::process::Command;
 
 use crate::music::cache::make_canonical_key;
 use crate::music::thumb::find_downloaded_thumbnail;
-use crate::music::youtube_topic::fetch_topic_releases;
+use crate::music::youtube_topic::{fetch_release_tab, fetch_topic_releases};
 use crate::music::ytdlp_channels::{
     ResolvedChannel, ResolvedChannelReleases, parse_channel_releases_json,
     parse_channel_search_json, youtube_channel_playlists_url, youtube_channel_releases_url,
@@ -51,6 +52,11 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Abstraction over `yt-dlp` so integration tests can substitute a deterministic local resolver.
 pub trait MediaResolver: Send + Sync {
+    /// Version of the tool behind this resolver, when it has one; an error when it does not run.
+    fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn resolve_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ResolvedTrack, String>>;
 
     fn search_youtube<'a>(
@@ -135,12 +141,17 @@ pub fn validate_media_url(raw: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// How often `yt-dlp` tries a failed download, or a piece of one, again.
+const RETRIES: u8 = 2;
+
 /// Configuration for the real `yt-dlp` subprocess resolver.
 #[derive(Debug, Clone)]
 pub struct YtDlpConfig {
     pub binary: PathBuf,
     pub cookies_file: Option<PathBuf>,
     pub probe_timeout: Duration,
+    /// Reading a playlist link (YouTube hands out about 100 songs per request).
+    pub playlist_timeout: Duration,
     pub download_timeout: Duration,
 }
 
@@ -150,6 +161,7 @@ impl Default for YtDlpConfig {
             binary: PathBuf::from("yt-dlp"),
             cookies_file: None,
             probe_timeout: Duration::from_secs(45),
+            playlist_timeout: Duration::from_secs(300),
             download_timeout: Duration::from_secs(300),
         }
     }
@@ -182,8 +194,12 @@ impl YtDlpResolver {
     fn base_args(&self) -> Vec<String> {
         let mut args = vec![
             "--no-warnings".to_string(),
-            "--no-call-home".to_string(),
             "--no-progress".to_string(),
+            // A song that fails is skipped soon instead of holding up the queue (default: 10).
+            "--retries".to_string(),
+            RETRIES.to_string(),
+            "--fragment-retries".to_string(),
+            RETRIES.to_string(),
         ];
         if let Some(cookies) = &self.config.cookies_file {
             args.push("--cookies".to_string());
@@ -223,6 +239,7 @@ impl YtDlpResolver {
 
 /// Where [`YtDlpResolver::resolve_channel_releases`] looks for a channel's albums.
 enum ReleaseSource {
+    ReleasesPage,
     YtDlpTab(String),
     TopicHomePage,
 }
@@ -249,6 +266,10 @@ impl YtDlpResolver {
 }
 
 impl MediaResolver for YtDlpResolver {
+    fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async { self.check_version().await.map(Some) })
+    }
+
     fn resolve_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ResolvedTrack, String>> {
         Box::pin(async move {
             let clean = validate_media_url(url)?;
@@ -346,19 +367,24 @@ impl MediaResolver for YtDlpResolver {
         max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
         Box::pin(async move {
-            let count = max_releases.clamp(1, 100);
+            let count = max_releases.clamp(1, MAX_ARTIST_RELEASES);
             let mut empty_ok: Option<ResolvedChannelReleases> = None;
             let mut last_err: Option<String> = None;
-            // Artist channels list albums on `/releases`. "Artist - Topic" channels have neither
+            // Artist channels list albums on `/releases`; the page itself has the covers, which
+            // `yt-dlp` leaves out. "Artist - Topic" channels have neither
             // `/releases` nor `/playlists`; their albums sit in a home page shelf that `yt-dlp`
             // returns as empty, so that step reads the page directly. `/playlists` comes last
             // because on ordinary channels it holds curated playlists rather than releases.
             for step in [
+                ReleaseSource::ReleasesPage,
                 ReleaseSource::YtDlpTab(youtube_channel_releases_url(channel_url)?),
                 ReleaseSource::TopicHomePage,
                 ReleaseSource::YtDlpTab(youtube_channel_playlists_url(channel_url)?),
             ] {
                 let result = match step {
+                    ReleaseSource::ReleasesPage => {
+                        fetch_release_tab(&self.http, channel_url, count).await
+                    }
                     ReleaseSource::YtDlpTab(tab_url) => {
                         self.ytdlp_channel_tab(tab_url, count).await
                     }
@@ -406,7 +432,7 @@ impl MediaResolver for YtDlpResolver {
                 "--".to_string(),
                 clean.clone(),
             ]);
-            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
+            let stdout = self.run_ytdlp(&args, self.config.playlist_timeout).await?;
             parse_playlist_json(&stdout, &clean)
         })
     }
@@ -493,8 +519,8 @@ fn summarize_stderr(stderr: &str) -> String {
         .find(|l| l.starts_with("ERROR:") || !l.is_empty())
         .unwrap_or("unknown error");
     let cleaned = picked.strip_prefix("ERROR:").map_or(picked, str::trim);
-    if cleaned.len() > 220 {
-        format!("{}...", &cleaned[..220])
+    if cleaned.chars().count() > 220 {
+        format!("{}...", clip_chars(cleaned, 220))
     } else {
         cleaned.to_string()
     }
@@ -687,6 +713,14 @@ fn str_field(val: &Value, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_errors_are_cut_between_characters() {
+        let short = summarize_stderr("WARNING: x\nERROR: Video unavailable\n");
+        assert_eq!(short, "Video unavailable");
+        let long = summarize_stderr(&format!("ERROR: a{}", "ä".repeat(400)));
+        assert_eq!(long.chars().count(), 223);
+    }
 
     #[test]
     fn validates_media_urls_safely() {

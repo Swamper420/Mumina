@@ -1,0 +1,168 @@
+// The queue: what played, what plays now and what comes next, with the current song large at the
+// side when there is room.
+
+import { Theme } from "theme.slint";
+import { ScrollView, TipArea, UiSound } from "widgets.slint";
+import { MusicState, MusicMenu } from "music_state.slint";
+import { EmptyText, FilterBox, HeaderButton, PaneHeader, SelectionBar } from "music_row.slint";
+import { SongList } from "music_songlist.slint";
+import { CoverArt } from "music_art.slint";
+
+component NowPlayingSide inherits Rectangle {
+    background: Theme.glass-sidebar;
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.border-dark;
+    }
+    ScrollView {
+        x: 1px;
+        width: parent.width - 1px;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+            alignment: start;
+            Rectangle {
+                height: min(root.width - 29px, max(120px, root.height - 130px));
+                Rectangle {
+                    width: parent.height;
+                    height: parent.height;
+                    border-radius: 6px;
+                    background: #08090b;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #000000cc;
+                    CoverArt {
+                        border-radius: 6px;
+                        border-color: Theme.border-dark;
+                        source: MusicState.art;
+                        has-art: MusicState.has-art;
+                        glossy: true;
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: MusicState.has-current ? MusicState.title : "Nothing is playing";
+                    color: MusicState.has-current ? Theme.text-bright : Theme.text-secondary;
+                    font-size: Theme.font-size-title + 2px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if MusicState.artist != "": Text {
+                    text: MusicState.artist;
+                    color: MusicState.current-library-artist != "" ? Theme.text-accent : Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    if MusicState.current-library-artist != "": TipArea {
+                        mouse-cursor: pointer;
+                        tip: "Show albums by " + MusicState.current-library-artist;
+                        clicked => {
+                            UiSound.play(6);
+                            MusicState.visit-artist(MusicState.current-library-artist);
+                        }
+                    }
+                }
+                if MusicState.position-in-queue != "" || MusicState.requested-by != "": Text {
+                    text: MusicState.position-in-queue != "" && MusicState.requested-by != "" ? MusicState.position-in-queue + "\n" + MusicState.requested-by : MusicState.position-in-queue + MusicState.requested-by;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            if MusicState.bot-notice != "": Rectangle {
+                background: #4a371040;
+                border-width: 1px;
+                border-color: Theme.text-warn.with-alpha(0.35);
+                border-radius: Theme.radius-md;
+                VerticalLayout {
+                    padding: 8px;
+                    Text {
+                        text: MusicState.bot-notice;
+                        color: Theme.text-warn;
+                        font-size: Theme.font-size-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component QueuePane inherits VerticalLayout {
+    property <bool> side: !Theme.touch && root.width >= 700px;
+    property <bool> tight: root.width < 640px;
+    property <bool> filtering: MusicState.queue-query != "";
+    property <int> jump: MusicState.jump-request;
+    changed jump => { list.reveal(MusicState.queue-current); }
+
+    PaneHeader {
+        title: Theme.touch ? "" : "Queue";
+        facts: MusicState.summary;
+        if MusicState.undo-text != "" && !(MusicState.status-undo && MusicState.status-text != ""): HeaderButton {
+            text: "Undo";
+            icon: @image-url("icons/undo.svg");
+            tip: "Bring back " + MusicState.undo-text + " (Ctrl+Z)";
+            clicked => { MusicState.transport(9); }
+        }
+        if MusicState.queue-total > 0: FilterBox {
+            placeholder: "Find in queue";
+            text <=> MusicState.queue-query;
+            edited => { MusicState.queue-query-changed(); }
+        }
+        if !Theme.touch && MusicState.queue-total > 0: HeaderButton {
+            text: root.tight ? "" : "Save…";
+            icon: @image-url("icons/list.svg");
+            tip: "Save the whole queue as a playlist";
+            clicked => { MusicState.ask-new-playlist(true); }
+        }
+        if MusicState.queue-total > 0: HeaderButton {
+            text: root.tight ? "" : "Clear";
+            icon: @image-url("icons/trash.svg");
+            tip: "Clear played songs, upcoming songs or everything";
+            clicked(x, y) => {
+                MusicState.menu-x = x;
+                MusicState.menu-y = y;
+                MusicState.menu = MusicMenu.clear;
+            }
+        }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Rectangle {
+                vertical-stretch: 1;
+                if MusicState.queue-total == 0: EmptyText {
+                    text: "The queue is empty";
+                    hint: "Search or paste a link above, or start a playlist or an album.";
+                }
+                if root.filtering && MusicState.queue.length == 0: EmptyText {
+                    icon: @image-url("icons/search.svg");
+                    text: "No queued song matches";
+                    hint: "The search looks at titles and artists.";
+                }
+                list := SongList {
+                    rows: MusicState.queue;
+                    list: 0;
+                    current: MusicState.queue-current;
+                    sections: !root.filtering;
+                    numbered: true;
+                    reorderable: !root.filtering;
+                    follow: true;
+                    query: MusicState.queue-query;
+                }
+            }
+            if MusicState.selected-count > (Theme.touch ? 0 : 1): SelectionBar {
+                list: 0;
+            }
+        }
+        if root.side: NowPlayingSide {
+            width: 232px;
+        }
+    }
+}

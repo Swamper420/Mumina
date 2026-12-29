@@ -1,6 +1,6 @@
-//! Play history and saved playlists, stored next to the song cache in `cache.db`.
+//! Play history, saved playlists and the queue, stored next to the song cache in `cache.db`.
 //!
-//! Both keep each song's metadata and link (not just its cache key), so they outlive cache
+//! All of them keep each song's metadata and link (not just its cache key), so they outlive cache
 //! eviction: a song that was evicted is downloaded again when someone queues it.
 //!
 //! Like [`MusicCache`], every method is synchronous; reach them through
@@ -8,13 +8,17 @@
 
 mod async_api;
 mod history;
+mod playlist_kinds;
 mod playlists;
+mod queue;
+mod releases;
 mod search;
 #[cfg(test)]
 mod test_support;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use mumina_protocol::MusicPlaylistKind;
 use rusqlite::Connection;
 
 use crate::BotError;
@@ -22,11 +26,11 @@ use crate::music::cache::{CachedTrack, MusicCache, sqlite_err};
 use crate::music::playlist::TrackEntry;
 
 pub use playlists::clean_playlist_name;
+pub use queue::{QueuedSong, StoredQueue};
+pub use releases::{SavedReleases, same_artist};
 
 /// Plays remembered in the history (older ones are dropped).
 pub const MAX_HISTORY_ROWS: i64 = 5_000;
-/// Songs per saved playlist.
-pub const MAX_PLAYLIST_ITEMS: usize = 1_000;
 /// Saved playlists per bot.
 pub const MAX_PLAYLISTS: i64 = 500;
 
@@ -63,7 +67,10 @@ pub(super) fn create_library_tables(conn: &Connection) -> Result<(), BotError> {
          CREATE INDEX IF NOT EXISTS idx_playlist_items_order
              ON playlist_items(playlist_id, position);",
     )
-    .map_err(sqlite_err)
+    .map_err(sqlite_err)?;
+    playlist_kinds::migrate(conn)?;
+    queue::create_tables(conn)?;
+    releases::create_tables(conn)
 }
 
 /// What the bot remembers about a song: enough to queue it again, cached or not.
@@ -153,6 +160,11 @@ pub struct PlaylistRow {
     pub track_count: u32,
     pub total_duration_ms: u64,
     pub updated_at_unix_ms: i64,
+    pub kind: MusicPlaylistKind,
+    /// Whose album or discography it is.
+    pub artist: Option<String>,
+    /// Songs whose covers stand for the playlist.
+    pub cover_keys: Vec<String>,
 }
 
 /// One song of a saved playlist, with its cache entry if it is saved.

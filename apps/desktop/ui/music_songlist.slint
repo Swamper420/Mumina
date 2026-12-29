@@ -1,0 +1,486 @@
+// The song list of every Music pane: only the rows on screen exist, the pointer belongs to the
+// list (not to rows, which come and go while it scrolls), and songs can be dragged to another
+// place while the list scrolls under them.
+
+import { Theme } from "theme.slint";
+import { Icon, ScrollArea, UiSound } from "widgets.slint";
+import { MusicState, MusicRow } from "music_state.slint";
+import { SongRow } from "music_row.slint";
+import { CoverArt } from "music_art.slint";
+
+component Caption inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent;
+    Text {
+        x: 12px;
+        text: root.text;
+        color: root.accent ? Theme.text-accent : Theme.text-muted;
+        font-size: Theme.font-size-caption;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: #ffffff0d;
+    }
+}
+
+/// The song in the hand, next to the pointer.
+component DragGhost inherits Rectangle {
+    width: 250px;
+    height: 44px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-accent;
+    background: Theme.popup-bg;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.popup-shadow;
+    HorizontalLayout {
+        padding: 5px;
+        padding-right: 10px;
+        spacing: 9px;
+        CoverArt {
+            width: 34px;
+            source: MusicState.drag-row.thumb;
+            has-art: MusicState.drag-row.has-thumb;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: MusicState.drag-row.title;
+                color: Theme.text-bright;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: MusicState.drag-count > 1 ? "and " + (MusicState.drag-count - 1) + " more" : MusicState.drag-row.artist;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+    }
+    if MusicState.drag-count > 1: Rectangle {
+        x: parent.width - 14px;
+        y: -8px;
+        width: max(20px, badge.preferred-width + 10px);
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent-unread;
+        border-width: 1px;
+        border-color: Theme.border-accent;
+        badge := Text {
+            text: MusicState.drag-count;
+            color: Theme.text-bright;
+            font-size: Theme.font-size-small;
+            font-weight: 700;
+        }
+    }
+}
+
+export component SongList inherits Rectangle {
+    in property <[MusicRow]> rows;
+    in property <int> list;
+    // Row of the song playing now (-1: not in this list).
+    in property <int> current: -1;
+    // Queue: captions split it into played, now playing and up next.
+    in property <bool> sections;
+    in property <bool> reorderable;
+    in property <bool> numbered;
+    // Open at the current song and keep it in view as songs change.
+    in property <bool> follow;
+    in property <bool> jump-button: true;
+    // What the rows are filtered by: other matches are shown from the first one on.
+    in property <string> query;
+    changed query => {
+        if root.query == "" && root.follow && root.cur >= 0 {
+            root.reveal(root.cur);
+        } else {
+            root.scroll-to(0px);
+        }
+    }
+
+    out property <length> row-height: Theme.touch ? 62px : 46px;
+    out property <length> scroll: area.content-y;
+    property <int> count: root.rows.length;
+    property <int> cur: root.current >= 0 && root.current < root.count ? root.current : -1;
+    property <bool> split: root.sections && root.cur >= 0;
+    property <length> caption: root.split ? (Theme.touch ? 28px : 23px) : 0px;
+    property <length> total: root.count == 0 ? 0px : root.row-top(root.count - 1) + root.row-height + 6px;
+    property <length> handle: Theme.touch && root.reorderable ? 46px : 0px;
+
+    // ---- Geometry: row tops and places are computed, never measured ----
+    pure function row-top(i: int) -> length {
+        i * root.row-height + (root.split && root.cur > 0 ? root.caption : 0px) + (root.split && i >= root.cur ? root.caption : 0px) + (root.split && i > root.cur ? root.caption : 0px)
+    }
+    /// The row at `y` in the list; a caption belongs to the row under it.
+    pure function row-at(y: length) -> int {
+        if root.split && y >= root.row-top(root.cur) + root.row-height {
+            return clamp(root.cur + 1 + floor((y - root.row-top(root.cur + 1)) / root.row-height), root.cur, root.count - 1);
+        }
+        if root.split && y >= root.row-top(root.cur) - root.caption {
+            return root.cur;
+        }
+        clamp(floor((y - (root.split && root.cur > 0 ? root.caption : 0px)) / root.row-height), 0, max(0, root.count - 1))
+    }
+    /// The row exactly at `y`, or -1 on a caption or past the end.
+    pure function row-hit(y: length) -> int {
+        let i = root.row-at(y);
+        root.count > 0 && y >= root.row-top(i) && y < root.row-top(i) + root.row-height ? i : -1
+    }
+    /// Dropping at `y` puts songs in front of this row (`count`: at the end).
+    pure function insert-at(y: length) -> int {
+        let i = root.row-at(y);
+        root.count == 0 ? 0 : y > root.row-top(i) + root.row-height / 2 ? i + 1 : i
+    }
+    pure function in-view(i: int) -> bool {
+        root.row-top(i) + root.row-height > -area.content-y + 4px && root.row-top(i) < -area.content-y + area.visible-height - 4px
+    }
+    function scroll-to(y: length) {
+        area.content-y = -clamp(y, 0px, max(0px, root.total - area.visible-height));
+    }
+    public function reveal(i: int) {
+        root.scroll-to(root.row-top(i) - max(0px, area.visible-height - root.row-height) * 0.32);
+    }
+
+    // ---- What is on screen ----
+    property <int> first: root.row-at(-area.content-y);
+    property <int> shown: min(root.count - root.first, ceil(area.visible-height / root.row-height) + 1);
+    function report() {
+        if root.count > 0 && area.visible-height > 0px {
+            MusicState.viewport(root.list, root.first, root.first + root.shown);
+        }
+    }
+    changed first => { root.report(); }
+    changed shown => { root.report(); }
+
+    // ---- Opening at, and following, the current song ----
+    property <bool> placed;
+    property <int> last-cur: -1;
+    function place() {
+        if !root.placed && root.count > 0 && area.visible-height > 0px {
+            root.placed = true;
+            root.last-cur = root.cur;
+            if root.follow && root.cur >= 0 {
+                root.reveal(root.cur);
+            }
+        }
+    }
+    property <length> view-height: area.visible-height;
+    changed view-height => { root.place(); }
+    changed count => { root.place(); }
+    changed cur => {
+        root.place();
+        if root.follow && root.cur >= 0 && root.cur != root.last-cur && !root.dragging {
+            if root.last-cur < 0 || (root.last-cur < root.count && root.in-view(root.last-cur) && !root.in-view(root.cur)) {
+                root.reveal(root.cur);
+            }
+        }
+        root.last-cur = root.cur;
+    }
+    init => {
+        root.place();
+        root.report();
+    }
+
+    // ---- Dragging ----
+    out property <bool> dragging: MusicState.drag-active && MusicState.drag-list == root.list;
+    // Pointer place in the visible part of the list.
+    property <length> px;
+    property <length> py;
+    property <length> press-y;
+    property <MusicRow> press-row;
+    // The button went down on a row (its id may be anything).
+    property <bool> armed;
+    property <bool> moved;
+    out property <int> drop-before: root.dragging ? root.insert-at(clamp(root.py, 0px, area.visible-height) - area.content-y) : -1;
+
+    function press(row: int) {
+        root.armed = row >= 0;
+        root.moved = false;
+        root.press-y = root.py;
+        if row >= 0 {
+            root.press-row = root.rows[row];
+        }
+    }
+    function pick-up() {
+        root.moved = true;
+        if root.reorderable && root.armed && !root.press-row.loading && root.count > 1 {
+            MusicState.drag-row = root.press-row;
+            MusicState.drag-count = root.press-row.selected ? max(1, MusicState.selected-count) : 1;
+            MusicState.drag-list = root.list;
+            MusicState.drag-active = true;
+            MusicState.drag-begin(root.list, root.press-row.id);
+        }
+    }
+    function let-go() {
+        root.armed = false;
+        if root.dragging {
+            let before = root.drop-before;
+            MusicState.drag-active = false;
+            MusicState.drag-drop(root.list, before);
+        }
+    }
+    function drag-wheel(delta: length) {
+        root.scroll-to(-area.content-y - delta * 1.6);
+    }
+
+    // Held near an edge, the list scrolls: gently at first, faster towards and past the edge.
+    property <length> zone: min(64px, area.visible-height / 4);
+    property <float> depth: !root.dragging ? 0
+        : root.py < root.zone ? -clamp((root.zone - root.py) / root.zone, 0, 3)
+        : root.py > area.visible-height - root.zone ? clamp((root.py - area.visible-height + root.zone) / root.zone, 0, 3)
+        : 0;
+    // Pixels per second.
+    property <float> speed: root.depth * abs(root.depth) * 700;
+    property <bool> at-edge: root.speed != 0;
+    property <duration> last-tick;
+    changed at-edge => { root.last-tick = animation-tick(); }
+    Timer {
+        interval: 12ms;
+        running: root.at-edge;
+        triggered => {
+            let now = animation-tick();
+            // A late frame moves further, a stalled one does not leap.
+            let seconds = clamp((now - root.last-tick) / 1s, 0, 0.1);
+            root.last-tick = now;
+            root.scroll-to(-area.content-y + root.speed * seconds * 1px);
+        }
+    }
+
+    clip: true;
+    area := ScrollArea {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(root.total, 1px);
+        // Stays in place while the list scrolls under it, so a drag keeps its grab.
+        ta := TouchArea {
+            y: -area.content-y;
+            width: area.visible-width;
+            height: area.visible-height;
+            mouse-cursor: root.dragging ? grabbing : default;
+            property <int> hover-row: self.has-hover && !root.dragging && !Theme.touch ? root.row-hit(self.mouse-y - area.content-y) : -1;
+            property <bool> held;
+            pointer-event(e) => {
+                root.px = self.mouse-x;
+                root.py = self.mouse-y;
+                let row = root.row-hit(self.mouse-y - area.content-y);
+                if e.kind == PointerEventKind.down {
+                    self.held = false;
+                    if e.button == PointerEventButton.left {
+                        root.press(row);
+                        // A picked row keeps the whole selection until it is clear that this
+                        // is a click and not the start of a drag.
+                        if row >= 0 && !Theme.touch && (!root.press-row.selected || e.modifiers.control || e.modifiers.shift) {
+                            MusicState.row-click(root.list, root.press-row.id, e.modifiers.control, e.modifiers.shift);
+                            root.press-row = root.rows[row];
+                            if e.modifiers.control || e.modifiers.shift { root.armed = false; }
+                        } else if row < 0 && !Theme.touch {
+                            MusicState.clear-selection();
+                        }
+                    }
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if root.dragging {
+                        root.let-go();
+                    } else if root.armed && !root.moved && !self.held {
+                        if !Theme.touch {
+                            MusicState.row-click(root.list, root.press-row.id, false, false);
+                        } else if MusicState.selected-count > 0 {
+                            UiSound.play(6);
+                            MusicState.row-click(root.list, root.press-row.id, true, false);
+                        } else {
+                            UiSound.play(6);
+                            root.open-menu(root.press-row.id, self.mouse-x, self.mouse-y);
+                        }
+                    }
+                    root.armed = false;
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && row >= 0 && !root.dragging {
+                    if !root.rows[row].selected {
+                        MusicState.row-click(root.list, root.rows[row].id, false, false);
+                    }
+                    root.open-menu(root.rows[row].id, self.mouse-x, self.mouse-y);
+                }
+                if e.kind == PointerEventKind.cancel {
+                    root.armed = false;
+                    if root.dragging && !Theme.touch { MusicState.drag-active = false; }
+                }
+            }
+            moved => {
+                root.px = self.mouse-x;
+                root.py = self.mouse-y;
+                if root.armed && !root.moved && abs(root.py - root.press-y) > 6px {
+                    if Theme.touch { root.moved = true; } else { root.pick-up(); }
+                }
+            }
+            double-clicked => {
+                let row = root.row-hit(self.mouse-y - area.content-y);
+                if row >= 0 && !root.moved && !Theme.touch {
+                    MusicState.row-action(root.list, root.rows[row].id, 0);
+                }
+            }
+            scroll-event(e) => {
+                if root.dragging {
+                    root.drag-wheel(e.delta-y);
+                    return accept;
+                }
+                reject
+            }
+            // Touch: holding a song picks it, and then every tap adds to the selection.
+            Timer {
+                interval: 450ms;
+                running: Theme.touch && ta.pressed && root.armed && !root.moved && !ta.held;
+                triggered => {
+                    ta.held = true;
+                    UiSound.play(4);
+                    MusicState.row-click(root.list, root.press-row.id, true, false);
+                }
+            }
+
+            for n in max(0, root.shown): SongRow {
+                property <int> index: root.first + n;
+                x: 0;
+                y: root.row-top(self.index) + area.content-y;
+                width: ta.width;
+                height: root.row-height;
+                data: root.rows[self.index];
+                list: root.list;
+                numbered: root.numbered;
+                handle: root.handle;
+                hovered: ta.hover-row == self.index;
+                striped: Math.mod(self.index, 2) == 1;
+                dimmed: root.split && self.index < root.cur;
+                lifted: root.dragging && (self.data.id == MusicState.drag-row.id || (MusicState.drag-row.selected && self.data.selected));
+                more(x, y) => { MusicState.open-song-menu(root.list, self.data.id, x, y); }
+            }
+            if root.split && root.cur > 0: Caption {
+                y: area.content-y;
+                height: root.caption;
+                text: "PLAYED  ·  " + root.cur;
+            }
+            if root.split: Caption {
+                y: root.row-top(root.cur) - root.caption + area.content-y;
+                height: root.caption;
+                text: MusicState.status == 3 ? "PAUSED" : MusicState.status == 0 ? "STOPPED AT" : "NOW PLAYING";
+                accent: true;
+            }
+            if root.split && root.cur + 1 < root.count: Caption {
+                y: root.row-top(root.cur + 1) - root.caption + area.content-y;
+                height: root.caption;
+                text: "UP NEXT  ·  " + (root.count - root.cur - 1);
+            }
+        }
+    }
+    function open-menu(id: int, x: length, y: length) {
+        MusicState.open-song-menu(root.list, id, ta.absolute-position.x + x, ta.absolute-position.y + y);
+    }
+
+    // Touch: a column of handles outside the scrolling part, so everything else still scrolls.
+    if root.handle > 0px: Rectangle {
+        x: area.visible-width - root.handle;
+        width: root.handle;
+        height: min(parent.height, root.total + area.content-y);
+        clip: true;
+        for n in max(0, root.shown): Icon {
+            property <int> index: root.first + n;
+            y: root.row-top(self.index) + area.content-y;
+            height: root.row-height;
+            width: parent.width;
+            padding-left: 13px;
+            source: @image-url("icons/grip.svg");
+            size: 18px;
+            tone: Theme.text-muted;
+        }
+        grip := TouchArea {
+            pointer-event(e) => {
+                root.px = area.visible-width - 60px;
+                root.py = self.mouse-y;
+                if e.kind == PointerEventKind.down {
+                    root.press(root.row-hit(self.mouse-y - area.content-y));
+                    root.pick-up();
+                }
+                if e.kind == PointerEventKind.up { root.let-go(); }
+                if e.kind == PointerEventKind.cancel {
+                    root.armed = false;
+                    MusicState.drag-active = false;
+                }
+            }
+            moved => { root.py = self.mouse-y; }
+        }
+    }
+
+    if root.dragging: Rectangle {
+        property <length> line: (root.drop-before >= root.count ? root.row-top(root.count - 1) + root.row-height
+            : root.split && root.drop-before == root.cur ? root.row-top(root.cur) - root.caption
+            : root.row-top(root.drop-before)) + area.content-y;
+        x: 6px;
+        y: clamp(self.line - 1.5px, 0px, root.height - 3px);
+        width: area.visible-width - 12px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #6ec6ff;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #3b9be0;
+        Rectangle {
+            x: -3px;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: #9fe0ff;
+        }
+    }
+    if root.dragging: DragGhost {
+        x: clamp(root.px + 14px, 4px, max(4px, root.width - self.width - 16px));
+        y: clamp(root.py - 22px, 2px, max(2px, root.height - self.height - 2px));
+    }
+
+    // Brings the current song back when it is out of sight.
+    property <int> away: root.cur < 0 || root.dragging || root.in-view(root.cur) ? 0
+        : root.row-top(root.cur) < -area.content-y ? -1 : 1;
+    if root.jump-button && root.away != 0: Rectangle {
+        x: (area.visible-width - self.width) / 2;
+        y: root.away < 0 ? 10px : root.height - self.height - 10px;
+        width: pill.preferred-width;
+        height: Theme.touch ? 44px : 32px;
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.border-accent;
+        background: jump.has-hover ? Theme.btn-hover : Theme.btn-primary;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.popup-shadow;
+        jump := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                UiSound.play(6);
+                root.reveal(root.cur);
+            }
+        }
+        pill := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 16px;
+            spacing: 8px;
+            Icon {
+                source: root.away < 0 ? @image-url("icons/arrow-up.svg") : @image-url("icons/arrow-down.svg");
+                size: Theme.touch ? 16px : 13px;
+                tone: Theme.text-bright;
+            }
+            Text {
+                text: "Jump to now playing";
+                color: Theme.text-bright;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        accessible-role: button;
+        accessible-label: "Jump to now playing";
+        accessible-action-default => { root.reveal(root.cur); }
+    }
+}
