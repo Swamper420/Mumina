@@ -53,6 +53,7 @@ mod thumbs;
 mod ui_util;
 mod updater;
 mod video;
+mod video_gl;
 mod view;
 mod window;
 

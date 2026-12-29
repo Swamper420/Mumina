@@ -97,7 +97,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     store.set_local_sharing(snap.local_screen_sharing.is_some());
     store.set_local_preview(snap.local_video_preview);
     store.set_share_notice(snap.screen_share_notice.clone().unwrap_or_default().into());
-    store.set_share_error(snap.screen_share_error.clone().unwrap_or_default().into());
+    crate::share::on_snapshot(app, &snap);
     store.set_show_telemetry(
         snap.settings.show_telemetry_overlay && (connected || snap.loopback_active),
     );
@@ -381,6 +381,7 @@ pub fn apply_telemetry(app: &Rc<MainPresenter>, t: VoiceTelemetry) {
     let speaking: BTreeSet<u16> = t.speaking_session_ids.iter().copied().collect();
     let changed = app.model.st.borrow().speaking != speaking;
     crate::settings_ui::on_telemetry(&app.model.settings, &t);
+    crate::video::on_telemetry(app, &t.video_streams);
     {
         let mut st = app.model.st.borrow_mut();
         st.speaking = speaking;

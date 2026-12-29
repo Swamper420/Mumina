@@ -247,6 +247,45 @@ export component SectionHeader inherits Rectangle {
     }
 }
 
+/// Makes a control usable with the keyboard: Tab reaches it, Space and Enter press it, and the
+/// arrow keys move through its choices if it has any. Shows a frame while it has the focus.
+export component KeyFocus inherits FocusScope {
+    in property <length> radius: Theme.radius-sm;
+    in property <bool> usable: true;
+    in property <bool> steps;
+    callback press();
+    callback step(int);
+    focus-on-click: false;
+    // Not `enabled`: a button that is pressed and then waits would lose the focus.
+    focus-on-tab-navigation: root.usable;
+    key-pressed(e) => {
+        if e.text == " " || e.text == Key.Return {
+            if root.usable && !e.repeat { root.press(); }
+            return accept;
+        }
+        if root.steps && root.usable {
+            if e.text == Key.LeftArrow || e.text == Key.UpArrow {
+                root.step(-1);
+                return accept;
+            }
+            if e.text == Key.RightArrow || e.text == Key.DownArrow {
+                root.step(1);
+                return accept;
+            }
+        }
+        reject
+    }
+    if root.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-width: 1px;
+        border-radius: root.radius + 2px;
+        border-color: Theme.text-accent;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------------------------
@@ -261,6 +300,8 @@ export component AeroButton inherits Rectangle {
     in property <bool> compact;
     // The main action of a group: taller, with a bigger icon and text.
     in property <bool> large;
+    // Tab reaches it.
+    in property <bool> tab-stop;
     property <length> normal-height: Theme.button-height + (root.large ? 12px : 0px);
     in property <string> tip;
     // -1 = automatic (danger -> 3, primary -> 2, else 1), 0 = silent, 1..7 = explicit UiSound id.
@@ -336,6 +377,10 @@ export component AeroButton inherits Rectangle {
         }
     }
 
+    if root.tab-stop: KeyFocus {
+        usable: root.enabled;
+        press => { root.activate(); }
+    }
     ta := TipArea {
         tip: root.tip;
         mouse-cursor: root.enabled ? pointer : default;

@@ -1,0 +1,226 @@
+// Dark Aero widget kit, part 7: controls that choose one of several options.
+
+import { Theme } from "theme.slint";
+import { Gloss, KeyFocus, TipArea, UiSound } from "widgets_base.slint";
+import { ScrollView } from "widgets_layout.slint";
+
+// ---------------------------------------------------------------------------------------------
+// Combo box
+// ---------------------------------------------------------------------------------------------
+
+export component AeroComboBox inherits Rectangle {
+    // Let a parent own the binding when it handles edits and can reject them.
+    in property <bool> controlled: false;
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
+    in property <bool> enabled: true;
+    in property <string> tip;
+    // Tab reaches it, and the arrow keys choose.
+    in property <bool> tab-stop;
+    callback selected(int);
+
+    accessible-role: combobox;
+    accessible-label: root.tip;
+    accessible-value: root.current-value;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { popup.show(); } }
+
+    function pick(i: int) {
+        UiSound.play(6);
+        if !root.controlled { root.current-index = i; }
+        root.selected(i);
+    }
+
+    min-width: 80px;
+    height: Theme.control-height;
+    horizontal-stretch: 1;
+    border-width: 1px;
+    border-radius: Theme.radius-xs;
+    border-color: !root.enabled ? Theme.border-subtle
+        : ta.pressed ? Theme.border-pressed
+        : ta.has-hover ? Theme.border-accent
+        : Theme.border-control;
+    background: !root.enabled ? Theme.btn-disabled
+        : ta.pressed ? Theme.btn-active
+        : ta.has-hover ? Theme.btn-hover
+        : Theme.btn;
+    drop-shadow-offset-y: root.enabled && !ta.pressed ? 1px : 0px;
+    drop-shadow-color: Theme.btn-shadow;
+
+    Gloss {
+        radius: Theme.radius-xs;
+        tone: !root.enabled ? Theme.gloss-soft : ta.pressed ? Theme.gloss-pressed : Theme.gloss;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.touch ? 8px : 6px;
+        padding-right: Theme.touch ? 6px : 4px;
+        spacing: 4px;
+        Text {
+            text: root.current-value;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/chevron-down.svg");
+                width: Theme.touch ? 12px : 10px;
+                height: self.width;
+                colorize: root.enabled ? Theme.text-secondary : Theme.text-muted;
+            }
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                UiSound.play(1);
+                popup.show();
+            }
+        }
+    }
+    if root.tab-stop: KeyFocus {
+        usable: root.enabled;
+        steps: true;
+        press => { popup.show(); }
+        step(by) => {
+            let next = clamp(root.current-index + by, 0, root.model.length - 1);
+            if next != root.current-index && root.model.length > 0 { root.pick(next); }
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: max(root.width, 140px);
+        // Finger-sized rows on touch screens.
+        property <length> row-h: Theme.touch ? 34px : 20px;
+        height: min(Theme.touch ? 380px : 260px, root.model.length * self.row-h + 2px);
+        Rectangle {
+            background: Theme.popup-bg;
+            border-width: 1px;
+            border-radius: Theme.radius-sm;
+            border-color: Theme.border-control;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: Theme.tooltip-shadow;
+            ScrollView {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                VerticalLayout {
+                    for item[i] in root.model: Rectangle {
+                        accessible-role: list-item;
+                        accessible-label: item;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.current-index;
+                        accessible-action-default => { root.pick(i); popup.close(); }
+                        height: popup.row-h;
+                        background: ita.has-hover ? Theme.btn-hover : i == root.current-index ? Theme.row-selected : transparent;
+                        Text {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            text: item;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ita := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pick(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Segmented buttons
+// ---------------------------------------------------------------------------------------------
+
+/// A row of joined toggle buttons where exactly one option is selected (`current-index`,
+/// -1 = none of them, e.g. a custom value set elsewhere).
+export component SegmentedButtons inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current-index: 0;
+    // False shows no segment as current (e.g. while another view replaces the tabs' content).
+    in property <bool> show-current: true;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    // Tab reaches it, and the arrow keys choose.
+    in property <bool> tab-stop;
+    callback selected(int);
+
+    function pick(i: int) {
+        if i != root.current-index {
+            UiSound.play(6);
+        }
+        root.current-index = i;
+        root.selected(i);
+    }
+
+    height: Theme.control-height;
+    min-width: root.options.length * 44px;
+    border-width: 1px;
+    border-radius: Theme.radius-sm;
+    border-color: root.enabled ? Theme.border-control : Theme.border-subtle;
+    background: root.enabled ? Theme.btn : Theme.btn-disabled;
+    drop-shadow-offset-y: root.enabled ? 1px : 0px;
+    drop-shadow-color: Theme.btn-shadow;
+    Gloss {
+        tone: root.enabled ? Theme.gloss : Theme.gloss-soft;
+    }
+    HorizontalLayout {
+        padding: 1px;
+        for option[i] in root.options: Rectangle {
+            property <bool> on: root.show-current && i == root.current-index;
+            horizontal-stretch: 1;
+            min-width: Theme.touch ? 0px : seg-label.preferred-width + 16px;
+            preferred-width: seg-label.preferred-width + (Theme.touch ? 10px : 22px);
+            background: !root.enabled ? Theme.btn-disabled
+                : sa.pressed || self.on ? Theme.btn-active
+                : sa.has-hover ? Theme.btn-hover
+                : transparent;
+            border-radius: Theme.radius-xs;
+            border-width: self.on ? 1px : 0px;
+            border-color: Theme.border-accent.with-alpha(0.6);
+            if i > 0 && !self.on && i - 1 != root.current-index: Rectangle {
+                x: 0;
+                y: 4px;
+                width: 1px;
+                height: parent.height - 8px;
+                background: Theme.border-subtle;
+            }
+            seg-label := Text {
+                text: option;
+                color: !root.enabled ? Theme.text-muted : parent.on ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                font-weight: parent.on ? 700 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sa := TipArea {
+                tip: root.tip;
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => { root.pick(i); }
+            }
+        }
+    }
+    if root.tab-stop: KeyFocus {
+        usable: root.enabled;
+        steps: true;
+        step(by) => {
+            let next = clamp(root.current-index + by, 0, root.options.length - 1);
+            if next != root.current-index && root.options.length > 0 { root.pick(next); }
+        }
+    }
+}

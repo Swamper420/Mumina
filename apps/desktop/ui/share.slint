@@ -1,8 +1,8 @@
 // Screen-share stage: presenter tiles in a grid or spotlight layout, hover controls, and the
-// window-filling fullscreen mode. Pictures arrive as RGBA frames decoded in Rust (`src/video.rs`).
+// window-filling fullscreen mode. `src/video.rs` draws the pictures.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, Banner, FlatIconButton, Tag } from "widgets.slint";
+import { AeroButton, AeroSlider, Banner, FlatIconButton, Tag, TipArea } from "widgets.slint";
 import { ShareTile, Store } from "store.slint";
 
 /// Icon button for the dark video overlays.
@@ -33,6 +33,26 @@ component ShareView inherits Rectangle {
     clip: true;
     border-width: 1px;
     border-color: root.compact && ta.has-hover ? Theme.border-accent : root.fullscreen ? transparent : #1c1c1c;
+
+    // Rust draws the picture at exactly this size.
+    function report-size() {
+        if root.tile.session-id != 0 {
+            Store.share-tile-sized(root.tile.session-id, root.width / 1phx, root.height / 1phx);
+        }
+    }
+    init => {
+        root.report-size();
+    }
+    property <int> session: root.tile.session-id;
+    changed session => {
+        root.report-size();
+    }
+    changed width => {
+        root.report-size();
+    }
+    changed height => {
+        root.report-size();
+    }
 
     hide-timer := Timer {
         interval: Theme.touch ? 3000ms : 2500ms;
@@ -81,13 +101,23 @@ component ShareView inherits Rectangle {
         }
 
         if root.tile.has-frame: Image {
-            width: parent.width;
-            height: parent.height;
+            // Text only stays sharp when each pixel of the picture is one on the screen.
+            property <length> own-width: max(1, self.source.width) * 1phx;
+            property <length> own-height: max(1, self.source.height) * 1phx;
+            property <float> grow: min(parent.width / self.own-width, parent.height / self.own-height);
+            property <bool> fits: abs(self.grow - 1) * max(self.own-width, self.own-height) <= 1phx;
+            pure function on-pixel(origin: length, at: length) -> length {
+                round((origin + at) / 1phx) * 1phx - origin
+            }
+            width: self.own-width * (self.fits ? 1 : self.grow);
+            height: self.own-height * (self.fits ? 1 : self.grow);
+            x: self.on-pixel(root.absolute-position.x, (parent.width - self.width) / 2);
+            y: self.on-pixel(root.absolute-position.y, (parent.height - self.height) / 2);
             source: root.tile.frame;
-            image-fit: contain;
+            image-fit: fill;
             image-rendering: smooth;
         }
-        if !root.tile.has-frame: VerticalLayout {
+        if !root.tile.has-frame && root.tile.problem == "": VerticalLayout {
             alignment: center;
             spacing: 8px;
             HorizontalLayout {
@@ -104,6 +134,55 @@ component ShareView inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-size;
                 horizontal-alignment: center;
+            }
+        }
+
+        // Why it does not play well: in the middle while there is no picture, else at the bottom.
+        if root.tile.problem != "" && root.compact: Image {
+            x: parent.width - self.width - 5px;
+            y: 5px;
+            width: 14px;
+            height: 14px;
+            source: @image-url("icons/warn.svg");
+            colorize: Theme.text-warn;
+        }
+        if root.tile.problem != "" && !root.compact: Rectangle {
+            width: min(parent.width - 16px, 440px);
+            height: problem.preferred-height;
+            y: root.tile.has-frame ? max(34px, parent.height - self.height - (root.show-controls ? 56px : 10px)) : (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: #101010e8;
+            border-width: 1px;
+            border-color: Theme.text-warn.with-alpha(0.5);
+            // Clicks here do not reach the picture.
+            TouchArea { }
+            problem := VerticalLayout {
+                padding: 8px;
+                spacing: 8px;
+                Text {
+                    text: root.tile.problem;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    AeroButton {
+                        text: "Try Again";
+                        icon: @image-url("icons/refresh.svg");
+                        clicked => {
+                            Store.retry-watching(root.tile.session-id);
+                        }
+                    }
+                    AeroButton {
+                        text: "Stop Watching";
+                        clicked => {
+                            Store.watch(root.tile.session-id, false);
+                        }
+                    }
+                }
             }
         }
 
@@ -269,12 +348,19 @@ component StageToolbar inherits Rectangle {
             }
         }
         Text {
-            text: Store.share-notice;
-            color: Theme.text-warn;
+            property <bool> warns: Store.local-share-reduced != "" || Store.share-notice != "";
+            property <string> note: Store.local-share-reduced != "" ? Store.local-share-reduced : Store.share-notice;
+            text: !Store.local-sharing ? Store.share-notice
+                : self.warns && Store.local-share-format != "" ? Store.local-share-format + " - " + self.note
+                : self.warns ? self.note : Store.local-share-format;
+            color: self.warns ? Theme.text-warn : Theme.text-secondary;
             font-size: Theme.font-size-small;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+            TipArea {
+                tip: parent.text;
+            }
         }
         if Store.local-sharing: VerticalLayout {
             alignment: center;
@@ -379,6 +465,17 @@ component StageEmpty inherits Rectangle {
             font-size: Theme.font-size;
             horizontal-alignment: center;
         }
+        if Store.local-sharing && Store.local-share-reduced != "": HorizontalLayout {
+            alignment: center;
+            Text {
+                max-width: 420px;
+                text: Store.local-share-format + " - " + Store.local-share-reduced;
+                color: Theme.text-warn;
+                font-size: Theme.font-size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
         if Store.local-sharing: HorizontalLayout {
             alignment: center;
             spacing: 6px;
@@ -409,10 +506,12 @@ export component ShareStage inherits Rectangle {
     background: #000000;
     VerticalLayout {
         if !root.fullscreen: StageToolbar { }
-        if Store.share-error != "": Banner {
+        if root.fullscreen && Store.share-error != "": Banner {
             text: Store.share-error;
             tone: Theme.text-danger;
-            closable: false;
+            close => {
+                Store.dismiss-share-error();
+            }
         }
         Rectangle {
             vertical-stretch: 1;

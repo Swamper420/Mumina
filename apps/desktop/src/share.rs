@@ -1,44 +1,46 @@
-//! Screen-share intents: the Share Screen dialog (sources, quality presets, sound) and the stage
-//! controls (preview, watch, per-presenter sound, spotlight, fullscreen).
+//! Screen-share intents: the Share Screen dialog (a thin view of the setup in the core), and the
+//! stage controls (preview, watch, per-presenter sound, spotlight, fullscreen).
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mumina_client_core::{
-    ClientSettings, Resolution, ScreenSource, ScreenSourceKind, ShareAudioMode, ShareAudioRequest,
+    ClientController, ClientSnapshot, Quality, Resolution, ScreenSource, ScreenSourceKind,
+    ShareAudioMode, ShareAudioOptions, ShareAudioRequest, ShareSetup, TestState,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
-use crate::{ShareDialogState, ShareSource};
+use crate::{ShareDialogState, ShareSource, ShareSourceState, ShareTest};
 
-/// Resolution presets offered by the dialog, in `SegmentedButtons` order.
-const RESOLUTIONS: [Resolution; 4] = [
-    Resolution::P720,
-    Resolution::P1080,
-    Resolution::P1440,
-    Resolution::P2160,
-];
-/// Frame-rate presets offered by the dialog.
-const FRAME_RATES: [u8; 3] = [15, 30, 60];
+pub mod dialog;
 
-/// Screen sources and audio apps offered by the open share dialog.
+/// What the open dialog offers, and what it knows about it.
 #[derive(Default)]
-pub struct ShareChoices {
+pub struct ShareUi {
     sources: Vec<ScreenSource>,
-    /// MainPresenter ids behind the "Sound from" combo (index 0 = no app selected).
+    /// Ids behind the "Sound from" combo (index 0 = no app selected).
     apps: Vec<Option<String>>,
+    setup: ShareSetup,
+    /// Counts openings of the dialog.
+    opening: Arc<AtomicU64>,
+    /// The end of a share that the user has read about.
+    dismissed: String,
 }
 
 pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
-    store.on_open_share_dialog(move || open_dialog(&a));
-    let sd = app.ui.global::<ShareDialogState>();
+    store.on_open_share_dialog(move || open_dialog(&a, false));
     let a = Rc::clone(app);
-    sd.on_refresh(move || load_sources(&a));
+    store.on_retest_share(move || {
+        dismiss_error(&a);
+        open_dialog(&a, true);
+    });
     let a = Rc::clone(app);
-    sd.on_start(move || start(&a));
-
+    store.on_dismiss_share_error(move || dismiss_error(&a));
+    install_dialog(app);
     let a = Rc::clone(app);
     store.on_stop_share(move || {
         let ctrl = a.ctrl();
@@ -92,33 +94,188 @@ pub fn set_fullscreen(app: &MainPresenter, on: bool) {
     crate::window::set_fullscreen(&app.ui, on);
 }
 
-fn open_dialog(app: &Rc<MainPresenter>) {
-    let sd = app.ui.global::<ShareDialogState>();
-    sd.set_error(SharedString::new());
-    sd.set_busy(false);
-    if let Some(snap) = app.snapshot() {
-        let s = &snap.settings;
-        sd.set_share_audio(s.screen_share_audio);
-        let res = RESOLUTIONS
-            .iter()
-            .position(|&r| r == s.screen_share_resolution);
-        let fps = FRAME_RATES.iter().position(|&f| f == s.screen_share_fps);
-        sd.set_resolution_index(res.map_or(-1, index));
-        sd.set_fps_index(fps.map_or(-1, index));
-        sd.set_custom_quality(s.screen_share_quality().label().into());
+
+/// What our own share does, and why it ended.
+pub fn on_snapshot(app: &MainPresenter, snap: &ClientSnapshot) {
+    let store = app.store();
+    let status = snap.local_share_status.as_ref();
+    let format = status.map(|s| format!("{} x {} at {} fps", s.width, s.height, s.fps));
+    store.set_local_share_format(format.unwrap_or_default().into());
+    let reduced = status.and_then(|s| s.reduced).map(|by| by.message());
+    store.set_local_share_reduced(reduced.unwrap_or_default().into());
+
+    let error = snap.screen_share_error.as_deref().unwrap_or_default();
+    let mut st = app.model.st.borrow_mut();
+    let dismissed = &mut st.media.share.dismissed;
+    if error.is_empty() {
+        // The same may happen to the next share.
+        dismissed.clear();
     }
-    sd.set_open(true);
-    load_sources(app);
+    let shown = if error == dismissed { "" } else { error };
+    store.set_share_error(shown.into());
 }
 
-fn index(i: usize) -> i32 {
-    i32::try_from(i).unwrap_or(-1)
+fn dismiss_error(app: &MainPresenter) {
+    let store = app.store();
+    app.model.st.borrow_mut().media.share.dismissed = store.get_share_error().into();
+    store.set_share_error(SharedString::new());
+}
+
+fn install_dialog(app: &Rc<MainPresenter>) {
+    let sd = app.ui.global::<ShareDialogState>();
+    let a = Rc::clone(app);
+    sd.on_closed(move || closed(&a));
+    let a = Rc::clone(app);
+    sd.on_refresh(move || load_sources(&a));
+    let a = Rc::clone(app);
+    sd.on_select_source(move |i| select_source(&a, i));
+    let a = Rc::clone(app);
+    sd.on_source_pressed(move || {
+        let sd = a.ui.global::<ShareDialogState>();
+        if source_kind(&a) == Some(ScreenSourceKind::Portal) {
+            setup_call(&a, async |ctrl| ctrl.pick_share_source().await);
+        } else {
+            select_source(&a, sd.get_source_index());
+        }
+    });
+    let a = Rc::clone(app);
+    sd.on_test_pressed(move || {
+        let sd = a.ui.global::<ShareDialogState>();
+        if sd.get_test() == ShareTest::Running {
+            setup_call(&a, async |ctrl| ctrl.cancel_share_test().await);
+        } else {
+            setup_call(&a, async |ctrl| ctrl.start_share_test().await);
+        }
+    });
+    let a = Rc::clone(app);
+    sd.on_select_resolution(move |i| {
+        let setup = setup(&a);
+        let resolution = at(&setup.resolutions(), i);
+        select_quality(&a, resolution.and_then(|r| dialog::quality_at(&setup, r)));
+    });
+    let a = Rc::clone(app);
+    sd.on_select_frame_rate(move |i| {
+        let setup = setup(&a);
+        let quality = setup.selected.and_then(|now| {
+            let fps = at(&setup.frame_rates(now.resolution), i)?;
+            Some(Quality::new(now.resolution, fps))
+        });
+        select_quality(&a, quality);
+    });
+    let a = Rc::clone(app);
+    sd.on_set_sound(move |_| sync_sound(&a));
+    let a = Rc::clone(app);
+    sd.on_start(move || start(&a));
+}
+
+fn at<T: Copy>(list: &[T], i: i32) -> Option<T> {
+    usize::try_from(i).ok().and_then(|i| list.get(i)).copied()
+}
+
+fn setup(app: &MainPresenter) -> ShareSetup {
+    app.model.st.borrow().media.share.setup.clone()
+}
+
+fn source_kind(app: &MainPresenter) -> Option<ScreenSourceKind> {
+    chosen(app).map(|source| source.kind)
+}
+
+fn chosen(app: &MainPresenter) -> Option<ScreenSource> {
+    let i = app.ui.global::<ShareDialogState>().get_source_index();
+    let st = app.model.st.borrow();
+    let sources = &st.media.share.sources;
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| sources.get(i))
+        .cloned()
+}
+
+/// The core has news about the open dialog.
+pub fn on_setup(app: &MainPresenter, setup: ShareSetup) {
+    dialog::View::of(&setup, source_kind(app)).show(&app.ui);
+    app.model.st.borrow_mut().media.share.setup = setup;
+}
+
+/// Tell the core what the user did, and show what came of it. The core only reports changes, so a
+/// refused choice would stay on the screen otherwise.
+fn setup_call<F>(app: &Rc<MainPresenter>, call: impl FnOnce(Arc<ClientController>) -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let ctrl = app.ctrl();
+    let call = call(app.ctrl());
+    app.spawn(
+        async move {
+            call.await;
+            ctrl.share_setup().await
+        },
+        |app, setup| on_setup(app, setup),
+    );
+}
+
+fn select_quality(app: &Rc<MainPresenter>, quality: Option<Quality>) {
+    if let Some(quality) = quality {
+        setup_call(app, async move |ctrl| ctrl.select_share_quality(quality).await);
+    }
+}
+
+/// `retest`: an earlier result is not to be trusted.
+fn open_dialog(app: &Rc<MainPresenter>, retest: bool) {
+    let sd = app.ui.global::<ShareDialogState>();
+    let sound = app
+        .current()
+        .is_some_and(|snap| snap.settings.screen_share_audio);
+    app.model
+        .st
+        .borrow()
+        .media
+        .share
+        .opening
+        .fetch_add(1, Ordering::AcqRel);
+    sd.set_error(SharedString::new());
+    sd.set_busy(false);
+    sd.set_share_audio(sound);
+    sd.set_sources(ModelRc::default());
+    sd.set_source_index(-1);
+    on_setup(app, ShareSetup::default());
+    sd.set_open(true);
+    if sd.get_camera_only() {
+        load_sources(app);
+        return;
+    }
+    let ctrl = app.ctrl();
+    app.spawn(
+        async move {
+            let setup = ctrl.open_share_setup(sound).await;
+            if retest && !matches!(setup.test, TestState::Running { .. }) {
+                ctrl.start_share_test().await;
+            }
+            ctrl.share_setup().await
+        },
+        |app, setup| {
+            on_setup(app, setup);
+            load_sources(app);
+        },
+    );
+}
+
+/// However it happened.
+fn closed(app: &Rc<MainPresenter>) {
+    let opening = Arc::clone(&app.model.st.borrow().media.share.opening);
+    let this = opening.load(Ordering::Acquire);
+    let ctrl = app.ctrl();
+    app.rt.spawn(async move {
+        // It may be open again already.
+        if opening.load(Ordering::Acquire) == this {
+            ctrl.close_share_setup().await;
+        }
+    });
 }
 
 fn source_row(s: &ScreenSource) -> ShareSource {
     let detail = match s.kind {
         ScreenSourceKind::Camera => "Camera".into(),
-        ScreenSourceKind::Portal => "Pick a screen or window".to_string(),
+        ScreenSourceKind::Portal => "Your desktop asks which one".to_string(),
         _ if s.width > 0 && s.height > 0 => format!("{} x {}", s.width, s.height),
         _ => String::new(),
     };
@@ -135,8 +292,23 @@ fn source_row(s: &ScreenSource) -> ShareSource {
     }
 }
 
+fn select_source(app: &Rc<MainPresenter>, i: i32) {
+    let sd = app.ui.global::<ShareDialogState>();
+    sd.set_source_index(i);
+    sd.set_error(SharedString::new());
+    let Some(source) = chosen(app) else { return };
+    if !sd.get_camera_only() {
+        setup_call(app, async move |ctrl| {
+            ctrl.set_share_source(Some(source.id)).await;
+        });
+    }
+}
+
 fn load_sources(app: &Rc<MainPresenter>) {
     let sd = app.ui.global::<ShareDialogState>();
+    if !sd.get_open() || sd.get_loading() {
+        return;
+    }
     sd.set_error(SharedString::new());
     sd.set_loading(true);
     let ctrl = app.ctrl();
@@ -150,100 +322,103 @@ fn load_sources(app: &Rc<MainPresenter>) {
         |app, (sources, audio, saved_app)| {
             let sd = app.ui.global::<ShareDialogState>();
             sd.set_loading(false);
-            let rows: Vec<ShareSource> = sources.iter().map(source_row).collect();
-            let primary = sources.iter().position(|s| s.is_primary).unwrap_or(0);
-            sd.set_sources(ModelRc::new(VecModel::from(rows)));
-            sd.set_source_index(index(primary));
-            if sources.is_empty() {
-                sd.set_error("No video sources found. Check camera access and refresh.".into());
+            if !sd.get_open() {
+                return;
             }
-
-            let mut app_ids = vec![None];
-            sd.set_requires_app(audio.support.mode == ShareAudioMode::Application);
-            let mut app_labels = vec![SharedString::from("Choose an app…")];
-            for a in &audio.apps {
-                app_ids.push(Some(a.id.clone()));
-                app_labels.push(a.name.clone().into());
-            }
-            let selected = app_ids
-                .iter()
-                .position(|id| id.as_deref() == Some(saved_app.as_str()))
-                .unwrap_or(0);
-            sd.set_audio_apps(ModelRc::new(VecModel::from(app_labels)));
-            sd.set_audio_app_index(index(selected));
-            sd.set_audio_supported(audio.support.available);
-            sd.set_audio_note(audio.support.reason.unwrap_or_default().into());
-            app.model.st.borrow_mut().media.share = ShareChoices {
-                sources,
-                apps: app_ids,
-            };
+            show_audio(app, audio, &saved_app);
+            sync_sound(app);
+            show_sources(app, sources);
         },
     );
 }
 
-/// Apply the dialog's quality presets to `s`; `None` keeps what is set.
-fn apply_quality(s: &mut ClientSettings, resolution: Option<usize>, fps: Option<usize>) -> bool {
-    let before = s.screen_share_quality();
-    let mut quality = before;
-    if let Some(&r) = resolution.and_then(|i| RESOLUTIONS.get(i)) {
-        quality.resolution = r;
+fn show_sources(app: &Rc<MainPresenter>, sources: Vec<ScreenSource>) {
+    let sd = app.ui.global::<ShareDialogState>();
+    let before = chosen(app).map(|source| source.id);
+    let kept = sources.iter().position(|s| Some(&s.id) == before.as_ref());
+    let primary = sources.iter().position(|s| s.is_primary).unwrap_or(0);
+    let rows: Vec<ShareSource> = sources.iter().map(source_row).collect();
+    let none = sources.is_empty();
+    app.model.st.borrow_mut().media.share.sources = sources;
+    sd.set_sources(ModelRc::new(VecModel::from(rows)));
+    if none {
+        sd.set_source_index(-1);
+        sd.set_error("No video sources found. Check camera access and refresh.".into());
+    } else if kept.is_some() {
+        // Goes on as it is: picked, checked and ready.
+        sd.set_source_index(dialog::index(kept));
+    } else {
+        select_source(app, dialog::index(Some(primary)));
     }
-    if let Some(&f) = fps.and_then(|i| FRAME_RATES.get(i)) {
-        quality.fps = f;
+}
+
+fn show_audio(app: &MainPresenter, audio: ShareAudioOptions, saved_app: &str) {
+    let sd = app.ui.global::<ShareDialogState>();
+    // Chosen since the dialog opened, or else for the last share.
+    let now = audio_app(app).unwrap_or_else(|| saved_app.to_string());
+    let mut ids = vec![None];
+    let mut labels = vec![SharedString::from("Choose an app…")];
+    for a in audio.apps {
+        ids.push(Some(a.id));
+        labels.push(a.name.into());
     }
-    s.set_screen_share_quality(quality);
-    quality != before
+    let selected = ids.iter().position(|id| id.as_deref() == Some(&*now));
+    sd.set_requires_app(audio.support.mode == ShareAudioMode::Application);
+    sd.set_audio_apps(ModelRc::new(VecModel::from(labels)));
+    sd.set_audio_app_index(dialog::index(selected.or(Some(0))));
+    sd.set_audio_supported(audio.support.available);
+    sd.set_audio_note(audio.support.reason.unwrap_or_default().into());
+    app.model.st.borrow_mut().media.share.apps = ids;
+}
+
+fn audio_app(app: &MainPresenter) -> Option<String> {
+    let i = app.ui.global::<ShareDialogState>().get_audio_app_index();
+    let st = app.model.st.borrow();
+    let apps = &st.media.share.apps;
+    usize::try_from(i).ok().and_then(|i| apps.get(i).cloned())?
+}
+
+fn wants_sound(app: &MainPresenter) -> bool {
+    let sd = app.ui.global::<ShareDialogState>();
+    sd.get_share_audio() && sd.get_audio_supported()
+}
+
+/// Sound takes a part of the upload.
+fn sync_sound(app: &Rc<MainPresenter>) {
+    let sound = wants_sound(app);
+    if !app.ui.global::<ShareDialogState>().get_camera_only() {
+        setup_call(app, async move |ctrl| ctrl.set_share_setup_sound(sound).await);
+    }
 }
 
 fn start(app: &Rc<MainPresenter>) {
     let sd = app.ui.global::<ShareDialogState>();
-    let (source, app_id) = {
-        let st = app.model.st.borrow();
-        let choices = &st.media.share;
-        (
-            usize::try_from(sd.get_source_index())
-                .ok()
-                .and_then(|i| choices.sources.get(i))
-                .cloned(),
-            usize::try_from(sd.get_audio_app_index())
-                .ok()
-                .and_then(|i| choices.apps.get(i).cloned())
-                .flatten(),
-        )
-    };
-    let Some(source) = source else { return };
-    if sd.get_loading() || sd.get_busy() {
+    let Some(source) = chosen(app) else { return };
+    if !sd.get_start_enabled() {
         return;
     }
     let camera = source.kind == ScreenSourceKind::Camera;
     let audio = ShareAudioRequest {
-        enabled: !camera && sd.get_share_audio() && sd.get_audio_supported(),
-        app_id,
+        enabled: !camera && wants_sound(app),
+        app_id: audio_app(app),
     };
-    if audio.enabled && sd.get_requires_app() && audio.app_id.is_none() {
-        sd.set_error("Choose the app playing sound or turn off Share sound.".into());
-        return;
-    }
-    let resolution = usize::try_from(sd.get_resolution_index()).ok();
-    let fps = usize::try_from(sd.get_fps_index()).ok();
     sd.set_busy(true);
     sd.set_error(SharedString::new());
     let ctrl = app.ctrl();
     app.spawn(
         async move {
-            let mut s = ctrl.settings().await;
-            if !camera && apply_quality(&mut s, resolution, fps) {
-                ctrl.edit_settings(|latest| {
-                    apply_quality(latest, resolution, fps);
-                })
-                .await?;
+            if camera {
+                // It would compete with the camera.
+                ctrl.cancel_share_test().await;
+                ctrl.start_screen_share(Some(source.id), audio).await
+            } else {
+                ctrl.start_prepared_share(audio).await
             }
-            ctrl.start_screen_share(Some(source.id), audio).await
         },
-        |app, res| {
+        |app, started| {
             let sd = app.ui.global::<ShareDialogState>();
             sd.set_busy(false);
-            match res {
+            match started {
                 Ok(snap) => {
                     sd.set_open(false);
                     crate::view::apply_snapshot(app, snap);
@@ -256,24 +431,7 @@ fn start(app: &Rc<MainPresenter>) {
 
 #[cfg(test)]
 mod tests {
-    use mumina_client_core::Quality;
-
     use super::*;
-
-    #[test]
-    fn presets_overwrite_only_what_was_picked() {
-        let mut s = ClientSettings::default();
-        assert!(!apply_quality(&mut s, None, Some(2)));
-        assert_eq!(
-            s.screen_share_quality(),
-            Quality::new(Resolution::P1080, 60)
-        );
-        assert!(apply_quality(&mut s, Some(2), Some(0)));
-        assert_eq!(
-            s.screen_share_quality(),
-            Quality::new(Resolution::P1440, 15)
-        );
-    }
 
     #[test]
     fn portal_sources_explain_the_system_picker() {
@@ -287,6 +445,6 @@ mod tests {
             refresh_hz: None,
         });
         assert_eq!(row.kind, 1);
-        assert_eq!(row.detail.as_str(), "Pick a screen or window");
+        assert_eq!(row.detail.as_str(), "Your desktop asks which one");
     }
 }
