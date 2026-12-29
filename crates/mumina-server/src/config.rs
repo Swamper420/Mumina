@@ -45,6 +45,10 @@ pub struct ServerConfig {
     pub max_users: u16,
     pub max_upload_bytes: u64,
     pub max_media_storage_bytes: u64,
+    /// The most one screen share may send, in kbit/s. Clients offer only what fits under it, and a
+    /// share that keeps going over it is stopped. No limit when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_screen_share_bitrate_kbps: Option<u32>,
     /// Fingerprints that were admins on a v8 server. Only read when its database is carried over
     /// to accounts; after that the role of an account decides.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -137,6 +141,10 @@ pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// Default total unique media storage quota on disk (100 GiB).
 pub const DEFAULT_MAX_MEDIA_STORAGE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 
+/// Accepted for `max_screen_share_bitrate_kbps`. Below the lower end not even the smallest picture
+/// with sound fits, which needs 632.5 kbit/s.
+const SHARE_LIMIT_KBPS: std::ops::RangeInclusive<u32> = 633..=1_000_000;
+
 const fn default_allow_bots() -> bool {
     true
 }
@@ -151,6 +159,7 @@ impl ServerConfig {
             max_users: 0,
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
             max_media_storage_bytes: DEFAULT_MAX_MEDIA_STORAGE_BYTES,
+            max_screen_share_bitrate_kbps: None,
             admin_pubkeys: Vec::new(),
             tls_cert_path: None,
             tls_key_path: None,
@@ -194,7 +203,24 @@ impl ServerConfig {
 
     pub fn load(path: &Path) -> Result<Self, ServerError> {
         let raw = fs::read_to_string(path)?;
-        Ok(toml::from_str(&raw)?)
+        let config: Self = toml::from_str(&raw)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Refuse settings that could only be a mistake.
+    pub(crate) fn validate(&self) -> Result<(), ServerError> {
+        match self.max_screen_share_bitrate_kbps {
+            Some(kbps) if !SHARE_LIMIT_KBPS.contains(&kbps) => {
+                Err(ServerError::InvalidConfig(format!(
+                    "max_screen_share_bitrate_kbps is {kbps}, but must be from {} to {} (or left \
+                     out for no limit)",
+                    SHARE_LIMIT_KBPS.start(),
+                    SHARE_LIMIT_KBPS.end()
+                )))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ServerError> {
@@ -306,6 +332,18 @@ mod tests {
         assert!(cfg.allow_bots && !cfg.allow_member_invites);
         let saved = toml::to_string_pretty(&cfg).expect("serialize");
         assert!(!saved.contains("password"), "{saved}");
+    }
+
+    #[test]
+    fn a_screen_share_limit_is_optional_and_checked() {
+        assert_eq!(parse_config("").max_screen_share_bitrate_kbps, None);
+        assert!(parse_config("").validate().is_ok());
+        let limit = |kbps| parse_config(&format!("max_screen_share_bitrate_kbps = {kbps}"));
+        assert_eq!(limit(20_000).max_screen_share_bitrate_kbps, Some(20_000));
+        assert!(limit(633).validate().is_ok() && limit(20_000).validate().is_ok());
+        for wrong in [0, 20, 2_000_000] {
+            assert!(limit(wrong).validate().is_err(), "{wrong}");
+        }
     }
 
     #[test]

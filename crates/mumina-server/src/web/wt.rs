@@ -4,7 +4,8 @@
 //! - First bidirectional stream (`StreamKind::Control`) -> auth + control loop
 //! - Subsequent bidirectional streams -> `Chat`, `Files`, `BotPanel`, media streams
 //! - Unreliable RFC 9221 datagrams -> raw 18+ byte `VoiceDatagram`s
-//! - Server-initiated unidirectional streams -> `StreamKind::VideoTrack` + initial `0x06` media token
+//! - Server-initiated unidirectional streams -> `StreamKind::VideoTrack` and `ShareAudio`,
+//!   and the initial media token
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -23,7 +24,8 @@ use crate::server::{
     authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
     write_control,
 };
-use crate::transport::{PeerConn, PeerRecv, PeerSend, WebPeerConn};
+use crate::transport::{PeerConn, PeerRecv, PeerSend, WebMedia, WebPeerConn, media_priority};
+use crate::video_relay::VIDEO_STREAM_RESTART_CODE;
 
 /// Unidirectional server->client tag carrying the short-lived HTTP Range media bearer token.
 const WT_UNI_TAG_MEDIA_TOKEN: u8 = 0xFE;
@@ -100,14 +102,14 @@ async fn handle_wt_incoming(
     }
 
     let (voice_tx, mut voice_rx) = mpsc::channel::<Bytes>(MAX_VOICE_QUEUE_FRAMES);
-    let (video_open_tx, mut video_open_rx) = mpsc::channel::<mpsc::Receiver<Bytes>>(8);
+    let (media_open_tx, mut media_open_rx) = mpsc::channel::<WebMedia>(8);
     let (close_tx, mut close_rx) = mpsc::channel::<String>(2);
 
     let peer_conn = PeerConn::Web(WebPeerConn::new(
         remote.ip(),
         format!("wt://{remote}"),
         voice_tx,
-        video_open_tx,
+        media_open_tx,
         close_tx,
     ));
 
@@ -166,32 +168,11 @@ async fn handle_wt_incoming(
         }
     });
 
-    // Server -> watcher video track unidirectional streams.
-    let video_conn = conn.clone();
-    let video_task = tokio::spawn(async move {
-        while let Some(mut frame_rx) = video_open_rx.recv().await {
-            let c = video_conn.clone();
-            tokio::spawn(async move {
-                let Ok(opening) = c.open_uni().await else {
-                    return;
-                };
-                let Ok(mut uni) = opening.await else {
-                    return;
-                };
-                if uni
-                    .write_all(&[StreamKind::VideoTrack.as_u8()])
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                while let Some(encoded) = frame_rx.recv().await {
-                    if uni.write_all(&encoded).await.is_err() {
-                        break;
-                    }
-                }
-                let _ = uni.finish().await;
-            });
+    // Each stream of a watched screen share gets a unidirectional stream.
+    let media_conn = conn.clone();
+    let media_task = tokio::spawn(async move {
+        while let Some(media) = media_open_rx.recv().await {
+            tokio::spawn(send_media(media_conn.clone(), media));
         }
     });
 
@@ -219,7 +200,7 @@ async fn handle_wt_incoming(
 
     app.media_tokens.revoke(&media_token);
     bi_task.abort();
-    video_task.abort();
+    media_task.abort();
     voice_in_task.abort();
     voice_out_task.abort();
     close_task.abort();
@@ -229,6 +210,27 @@ async fn handle_wt_incoming(
     conn.close(0u32.into(), b"session ended");
     warn!(session_id, "WebTransport peer disconnected");
     Ok(())
+}
+
+async fn send_media(conn: wtransport::Connection, media: WebMedia) {
+    let WebMedia { kind, mut frames } = media;
+    let Ok(opening) = conn.open_uni().await else {
+        return;
+    };
+    let Ok(mut uni) = opening.await else {
+        return;
+    };
+    uni.set_priority(media_priority(kind));
+    if uni.write_all(&[kind.as_u8()]).await.is_err() {
+        return;
+    }
+    while let Some(frame) = frames.recv().await {
+        if uni.write_all(&frame).await.is_err() {
+            return;
+        }
+    }
+    // The subscription is over, so what is still under way is stale.
+    let _ = uni.reset(VIDEO_STREAM_RESTART_CODE.into());
 }
 
 /// Bridge a `wtransport` bidirectional stream onto `PeerSend::Duplex` / `PeerRecv::Duplex`.

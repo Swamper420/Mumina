@@ -5,9 +5,10 @@
 //! - `0x02 | <u32 stream_id BE> | <u8 kind>`    : open logical stream (client -> server)
 //! - `0x03 | <u32 stream_id BE> | <payload>`    : logical stream data (client <-> server)
 //! - `0x04 | <u32 stream_id BE>`                : logical stream close/FIN (client <-> server)
-//! - `0x05 | <raw VideoFrame>`                  : server -> client screen-share frame
+//! - `0x05 | <raw VideoFrame>`                  : server -> client screen-share picture
 //! - `0x06 | <UTF-8 media_token>`               : server -> client HTTP Range bearer token
 //! - `0x07 | <32-byte server cert_sha256>`      : server -> client initial cert fingerprint
+//! - `0x08 | <raw VideoFrame>`                  : server -> client screen-share sound
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -29,7 +30,7 @@ use crate::server::{
     authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
     write_control,
 };
-use crate::transport::{PeerConn, PeerRecv, PeerSend, WebPeerConn};
+use crate::transport::{PeerConn, PeerRecv, PeerSend, WebMedia, WebPeerConn};
 
 pub const TAG_VOICE: u8 = 0x01;
 pub const TAG_STREAM_OPEN: u8 = 0x02;
@@ -38,6 +39,7 @@ pub const TAG_STREAM_CLOSE: u8 = 0x04;
 pub const TAG_VIDEO_FRAME: u8 = 0x05;
 pub const TAG_MEDIA_TOKEN: u8 = 0x06;
 pub const TAG_CERT_FINGERPRINT: u8 = 0x07;
+pub const TAG_SHARE_AUDIO: u8 = 0x08;
 
 /// Outbound voice queue depth: 8 frames × 10 ms = 80 ms (160 ms of 20 ms frames) before dropping stale voice.
 const MAX_VOICE_QUEUE_FRAMES: usize = 8;
@@ -45,6 +47,13 @@ const DUPLEX_BUF_BYTES: usize = 64 * 1024;
 /// How long a peer has to take the close message and hang up itself.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_STREAMS: usize = 64;
+
+fn tagged(tag: u8, payload: &[u8]) -> Bytes {
+    let mut message = BytesMut::with_capacity(1 + payload.len());
+    message.put_u8(tag);
+    message.put_slice(payload);
+    message.freeze()
+}
 
 pub(crate) async fn ws_upgrade(
     State(app): State<WebAppState>,
@@ -58,14 +67,8 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
     let (mut ws_sink, mut ws_stream) = socket.split();
 
     // Send server cert_sha256 immediately so the client can bind its Ed25519 challenge signature.
-    let mut fp_msg = BytesMut::with_capacity(1 + 32);
-    fp_msg.put_u8(TAG_CERT_FINGERPRINT);
-    fp_msg.put_slice(&app.shared.cert_sha256);
-    if ws_sink
-        .send(Message::Binary(fp_msg.freeze()))
-        .await
-        .is_err()
-    {
+    let fingerprint = tagged(TAG_CERT_FINGERPRINT, &app.shared.cert_sha256);
+    if ws_sink.send(Message::Binary(fingerprint)).await.is_err() {
         return;
     }
 
@@ -73,26 +76,29 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
     let (ws_out_tx, mut ws_out_rx) = mpsc::channel::<Bytes>(256);
     // Bounded voice channel; `PeerConn::send_datagram` uses `try_send` to drop stale audio.
     let (voice_tx, mut voice_rx) = mpsc::channel::<Bytes>(MAX_VOICE_QUEUE_FRAMES);
-    let (video_open_tx, mut video_open_rx) = mpsc::channel::<mpsc::Receiver<Bytes>>(8);
+    // Screen shares wait in the queues of the relay, not here.
+    let (sound_tx, mut sound_rx) = mpsc::channel::<Bytes>(1);
+    let (picture_tx, mut picture_rx) = mpsc::channel::<Bytes>(1);
+    let (media_open_tx, mut media_open_rx) = mpsc::channel::<WebMedia>(8);
     let (close_tx, mut close_rx) = mpsc::channel::<String>(2);
 
     // Single writer task draining reliable frames, voice datagrams, and close signals onto WS.
     let mut writer_task = tokio::spawn(async move {
         let pump = async {
             loop {
+                // Most urgent first, like the stream priorities over QUIC.
                 let message = tokio::select! {
                     biased;
                     voice = voice_rx.recv() => {
                         let Some(dgram) = voice else { break };
-                        let mut buf = BytesMut::with_capacity(1 + dgram.len());
-                        buf.put_u8(TAG_VOICE);
-                        buf.put_slice(&dgram);
-                        buf.freeze()
+                        tagged(TAG_VOICE, &dgram)
                     }
                     frame = ws_out_rx.recv() => {
                         let Some(bytes) = frame else { break };
                         bytes
                     }
+                    Some(packet) = sound_rx.recv() => tagged(TAG_SHARE_AUDIO, &packet),
+                    Some(frame) = picture_rx.recv() => tagged(TAG_VIDEO_FRAME, &frame),
                 };
                 if ws_sink.send(Message::Binary(message)).await.is_err() {
                     break;
@@ -110,18 +116,17 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
         let _ = tokio::time::timeout(CLOSE_GRACE, goodbye).await;
     });
 
-    // Bridge server->watcher video subscriptions onto `TAG_VIDEO_FRAME` WS frames.
-    let video_out_tx = ws_out_tx.clone();
-    let video_task = tokio::spawn(async move {
-        while let Some(mut frame_rx) = video_open_rx.recv().await {
-            let out = video_out_tx.clone();
+    // Bridge the streams of watched screen shares onto the one connection.
+    let media_task = tokio::spawn(async move {
+        while let Some(WebMedia { kind, mut frames }) = media_open_rx.recv().await {
+            let out = match kind {
+                StreamKind::ShareAudio => sound_tx.clone(),
+                _ => picture_tx.clone(),
+            };
             tokio::spawn(async move {
-                while let Some(encoded) = frame_rx.recv().await {
-                    let mut buf = BytesMut::with_capacity(1 + encoded.len());
-                    buf.put_u8(TAG_VIDEO_FRAME);
-                    buf.put_slice(&encoded);
-                    if out.try_send(buf.freeze()).is_err() {
-                        // Drop congested video frame rather than stalling control/voice.
+                while let Some(frame) = frames.recv().await {
+                    if out.send(frame).await.is_err() {
+                        return;
                     }
                 }
             });
@@ -132,7 +137,7 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
         remote.ip(),
         format!("ws://{remote}"),
         voice_tx,
-        video_open_tx,
+        media_open_tx,
         close_tx,
     ));
 
@@ -145,7 +150,7 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
         wait_for_control_open(&mut ws_stream, ws_out_tx.clone(), Arc::clone(&streams)).await
     else {
         writer_task.abort();
-        video_task.abort();
+        media_task.abort();
         return;
     };
 
@@ -228,7 +233,7 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
         authenticate_and_register(&peer_conn, &mut ctrl_send, &mut ctrl_recv, &app.shared).await;
     let Ok(Some(active)) = auth_res else {
         reader_task.abort();
-        video_task.abort();
+        media_task.abort();
         writer_task.abort();
         return;
     };
@@ -241,10 +246,8 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
 
     // Mint and send the per-session HTTP Range media token.
     let media_token = app.media_tokens.issue(session_id);
-    let mut tok_msg = BytesMut::with_capacity(1 + media_token.len());
-    tok_msg.put_u8(TAG_MEDIA_TOKEN);
-    tok_msg.put_slice(media_token.as_bytes());
-    let _ = ws_out_tx.send(tok_msg.freeze()).await;
+    let token = tagged(TAG_MEDIA_TOKEN, media_token.as_bytes());
+    let _ = ws_out_tx.send(token).await;
 
     let ctrl_writer = tokio::spawn(write_control(
         ctrl_send,
@@ -269,7 +272,7 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
     app.media_tokens.revoke(&media_token);
     ctrl_writer.abort();
     reader_task.abort();
-    video_task.abort();
+    media_task.abort();
     writer_task.abort();
 
     finish_session(session_id, account_id, device, &peer_conn, &app.shared).await;

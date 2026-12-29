@@ -18,9 +18,9 @@ pub use quinn;
 
 pub use framing::{
     bind_client_endpoint_for, bind_server_endpoint, peer_cert_fingerprint, read_cbor_frame,
-    read_cbor_frame_within, read_stream_kind, read_video_frame, read_voice_bind,
-    recv_voice_datagram, send_voice_datagram, write_cbor_frame, write_stream_kind,
-    write_video_frame, write_voice_bind,
+    read_cbor_frame_within, read_stream_kind, read_video_frame, read_video_header,
+    read_video_payload, read_voice_bind, recv_voice_datagram, send_voice_datagram,
+    skip_video_payload, write_cbor_frame, write_stream_kind, write_video_frame, write_voice_bind,
 };
 
 pub use probe::{PROBE_ABORT_CODE, ProbeRecordReader, ProbeReplyReader, ProbeWriter, open_probe};

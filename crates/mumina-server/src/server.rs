@@ -68,6 +68,7 @@ impl MuminaServer {
         cert_der: Vec<u8>,
         key_pkcs8_der: Vec<u8>,
     ) -> Result<Self, ServerError> {
+        config.validate()?;
         let cert_fingerprint_sha256 = cert_fingerprint_sha256(&cert_der);
         let cert_fingerprint_display = format_cert_fingerprint(&cert_fingerprint_sha256);
         let quic_server_cfg = build_server_config(cert_der, key_pkcs8_der)?;
@@ -92,11 +93,9 @@ impl MuminaServer {
                  `mumina-server account set-role <username> admin`"
             );
         }
-        let state = Arc::new(RwLock::new(ServerState::new(
-            config.max_users,
-            has_admin,
-            initial_channels,
-        )));
+        let mut state = ServerState::new(config.max_users, has_admin, initial_channels);
+        state.max_share_kbps = config.max_screen_share_bitrate_kbps;
+        let state = Arc::new(RwLock::new(state));
         let (parties, party_changes) = WatchPartyHub::new();
         let accounts = Arc::new(Accounts::new(
             &config,
@@ -628,14 +627,18 @@ async fn accept_uni_streams(
             let Ok(kind) = read_stream_kind(&mut recv).await else {
                 return;
             };
-            if kind == StreamKind::VideoTrack {
-                handle_video_track_stream(recv, session_id, state).await;
-            } else {
-                debug!(
+            match kind {
+                StreamKind::VideoTrack => {
+                    handle_share_stream(recv, false, session_id, state).await;
+                }
+                StreamKind::ShareAudio => {
+                    handle_share_stream(recv, true, session_id, state).await;
+                }
+                _ => debug!(
                     session_id,
                     ?kind,
                     "ignoring unsupported client unidirectional stream kind"
-                );
+                ),
             }
         });
     }
@@ -742,4 +745,4 @@ mod search;
 mod video;
 use media_streams::{handle_media_download_chunked_stream, handle_media_upload_chunked_stream};
 use probe::ProbeSlots;
-use video::handle_video_track_stream;
+use video::handle_share_stream;

@@ -117,6 +117,7 @@ impl Accounts {
             member_invites: config.allow_member_invites,
             web_url: config.effective_web_url(),
             moderation: true,
+            max_screen_share_bitrate_kbps: config.max_screen_share_bitrate_kbps,
             ..games.offered()
         };
         Self {
