@@ -8,11 +8,11 @@ impl FilesUi {
     pub(super) fn viewport(self: &Rc<Self>, app: &Rc<FilesPresenter>, first: i32, count: i32) {
         let mut l = self.local.borrow_mut();
         l.viewport = (first, count);
-        let start = usize::try_from(first).unwrap_or_default() * l.columns;
-        let len = usize::try_from(count).unwrap_or_default() * l.columns;
+        let start = usize::try_from(first).unwrap_or_default();
+        let len = usize::try_from(count).unwrap_or_default();
         let mut ids: Vec<_> = l.shown.iter().skip(start).take(len).cloned().collect();
-        if count > 0 && self.state().get_has_selection() {
-            ids.push(self.state().get_selected_id().to_string());
+        if count > 0 && l.selected.contains(&l.anchor) {
+            ids.push(l.anchor.clone());
         }
         let needed = ids
             .iter()
@@ -76,7 +76,7 @@ impl FilesUi {
                     let ready = image.is_some();
                     me.local.borrow_mut().thumbs.done(&id, image);
                     if ready {
-                        me.update_tile(&id);
+                        me.show_thumb(&id);
                     }
                     me.pump_thumbs(app);
                 },
@@ -84,26 +84,19 @@ impl FilesUi {
         }
     }
 
-    /// Put a freshly loaded thumbnail into the tile on screen, without resetting the lists.
-    pub(super) fn update_tile(&self, id: &str) {
-        let (pos, columns) = {
-            let l = self.local.borrow();
-            (l.shown.iter().position(|s| s == id), l.columns.max(1))
-        };
-        let Some(pos) = pos else { return };
-        let Some(file) = self.file(id) else { return };
-        let tile = self.tile(&file, &self.local.borrow().thumbs);
-        if pos < self.list.row_count() {
-            self.list.set_row_data(pos, tile.clone());
-        }
-        if let Some(row) = self.rows.row_data(pos / columns) {
-            let col = pos % columns;
-            if col < row.tiles.row_count() {
-                row.tiles.set_row_data(col, tile);
+    /// Put a freshly loaded thumbnail into the tile on screen, without resetting the list.
+    fn show_thumb(&self, id: &str) {
+        let at = self.local.borrow().shown.iter().position(|s| s == id);
+        let image = self.local.borrow().thumbs.get(id);
+        if let (Some(at), Some(image)) = (at, image)
+            && let Some(mut tile) = self.items.row_data(at)
+        {
+            tile.thumb = image;
+            tile.has_thumb = true;
+            self.items.set_row_data(at, tile);
+            if self.state().get_subject().item.id == id {
+                self.show_subject();
             }
-        }
-        if self.state().get_selected_id().as_str() == id {
-            self.render_details();
         }
     }
 }

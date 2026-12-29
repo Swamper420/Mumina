@@ -21,8 +21,8 @@ use super::WebAppState;
 use super::ca::WebTlsMaterial;
 use crate::config::ServerError;
 use crate::server::{
-    authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
-    write_control,
+    AUTH_HANDSHAKE_TIMEOUT, authenticate_and_register, finish_session, forward_voice_raw,
+    run_control_loop, serve_stream, write_control,
 };
 use crate::transport::{PeerConn, PeerRecv, PeerSend, WebMedia, WebPeerConn, media_priority};
 use crate::video_relay::VIDEO_STREAM_RESTART_CODE;
@@ -88,16 +88,28 @@ async fn handle_wt_incoming(
         req.forbidden().await;
         return Ok(());
     }
-    let conn = req.accept().await.map_err(|e| e.to_string())?;
+    let conn = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, req.accept())
+        .await
+        .map_err(|_| "webtransport accept timed out".to_string())?
+        .map_err(|e| e.to_string())?;
     let remote = conn.remote_address();
 
-    let (wt_send, mut wt_recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
-    let mut kind_byte = [0u8; 1];
-    wt_recv
-        .read_exact(&mut kind_byte)
-        .await
-        .map_err(|e| e.to_string())?;
-    if StreamKind::try_from(kind_byte[0]).ok() != Some(StreamKind::Control) {
+    let open_ctrl = async {
+        let (wt_send, mut wt_recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
+        let mut kind_byte = [0u8; 1];
+        wt_recv
+            .read_exact(&mut kind_byte)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((wt_send, wt_recv, kind_byte[0]))
+    };
+    let Ok(first_res) = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, open_ctrl).await else {
+        conn.close(0u32.into(), b"handshake timed out");
+        return Err("WebTransport Control stream open timed out".into());
+    };
+    let (wt_send, wt_recv, first_kind) = first_res?;
+    if StreamKind::try_from(first_kind).ok() != Some(StreamKind::Control) {
+        conn.close(0u32.into(), b"expected Control stream first");
         return Err("expected Control stream first on WebTransport".into());
     }
 

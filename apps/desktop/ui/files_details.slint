@@ -1,17 +1,18 @@
-// Files window right-hand inspector and empty/error status view.
+// What there is to know about the selected file or folder, or about the open folder when nothing is
+// selected, and the empty and error states.
 
 import { Theme } from "theme.slint";
-import { AeroButton, ScrollView, SectionHeader, TipArea } from "widgets.slint";
-import { FilesState } from "files_state.slint";
-import { KindIcon } from "files_grid.slint";
+import { AeroButton, FlatIconButton, ScrollView, SectionHeader, TipArea } from "widgets.slint";
+import { FileAction, FilesMenu, FilesState, FileSubject } from "files_state.slint";
+import { KindIcon } from "files_tile.slint";
 
 component Field inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
-    spacing: 6px;
+    spacing: 8px;
     Text {
         text: root.label;
-        width: 72px;
+        width: Theme.touch ? 84px : 66px;
         color: Theme.text-muted;
         font-size: Theme.font-size-small;
     }
@@ -24,182 +25,152 @@ component Field inherits HorizontalLayout {
     }
 }
 
+component Preview inherits Rectangle {
+    in property <FileSubject> subject;
+    property <int> kind: root.subject.item.kind;
+    property <bool> media: root.kind >= 1 && root.kind <= 3 && root.subject.count == 1;
+    border-radius: Theme.radius-sm;
+    background: root.subject.item.has-thumb ? #000000a0 : @linear-gradient(180deg, #ffffff0d 0%, #ffffff05 100%);
+    border-width: 1px;
+    border-color: ta.has-hover && root.media ? Theme.border-accent : Theme.border-subtle;
+    clip: true;
+    if root.subject.item.has-thumb: Image {
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        source: root.subject.item.thumb;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+    if !root.subject.item.has-thumb: KindIcon {
+        kind: root.kind;
+        place-kind: root.subject.item.place-kind;
+        width: 46px;
+        height: 46px;
+    }
+    if (root.kind == 2 || root.kind == 3) && root.subject.count == 1: Rectangle {
+        x: root.subject.item.has-thumb ? (parent.width - self.width) / 2 : parent.width - self.width - 8px;
+        y: root.subject.item.has-thumb ? (parent.height - self.height) / 2 : parent.height - self.height - 8px;
+        width: 38px;
+        height: 38px;
+        border-radius: 19px;
+        border-width: 1px;
+        border-color: #ffffff90;
+        background: ta.has-hover ? #1c3a5ce8 : #000000b8;
+        Image {
+            x: (parent.width - self.width) / 2 + 1px;
+            width: 15px;
+            height: 15px;
+            source: @image-url("icons/play.svg");
+            colorize: #ffffff;
+        }
+    }
+    ta := TipArea {
+        tip: !root.media ? "" : root.kind == 1 ? "View it full size" : "Play it here";
+        mouse-cursor: root.media ? pointer : default;
+        clicked => { if root.media { FilesState.act(FileAction.open); } }
+    }
+}
+
 export component DetailsPane inherits Rectangle {
+    // On top of the files: closes with a button.
+    in property <bool> closable;
+    property <FileSubject> subject: FilesState.subject;
+    property <bool> file: root.subject.count == 1 && root.subject.item.kind > 0;
+    property <bool> one: root.subject.count == 1;
+    callback close();
     background: Theme.glass-sidebar;
     border-width: 1px;
     border-color: Theme.border-dark;
     VerticalLayout {
-        SectionHeader {
-            title: "Details";
+        Rectangle {
+            height: Theme.touch ? 44px : 24px;
+            SectionHeader {
+                width: parent.width;
+                height: parent.height;
+                title: root.file ? "File" : root.subject.count > 1 ? "Selection" : "Folder";
+            }
+            if root.closable: FlatIconButton {
+                x: parent.width - self.width - 2px;
+                height: parent.height;
+                icon: @image-url("icons/close.svg");
+                icon-size: Theme.touch ? 13px : 9px;
+                tip: "Close";
+                clicked => { root.close(); }
+            }
         }
         ScrollView {
             VerticalLayout {
                 padding: 10px;
                 spacing: 8px;
                 alignment: start;
-                Rectangle {
-                    height: min(320px, root.width * 0.7);
-                    border-radius: 3px;
-                    background: #000000a0;
-                    border-width: 1px;
-                    border-color: prev-ta.has-hover ? Theme.border-accent : Theme.border-subtle;
-                    clip: true;
-                    if FilesState.sel-has-preview: Image {
-                        width: parent.width - 2px;
-                        height: parent.height - 2px;
-                        source: FilesState.sel-preview;
-                        image-fit: contain;
-                        image-rendering: smooth;
-                    }
-                    if !FilesState.sel-has-preview: KindIcon {
-                        kind: FilesState.sel.kind;
-                        width: 48px;
-                        height: 48px;
-                    }
-                    if FilesState.sel.kind == 2 || FilesState.sel.kind == 3: Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        border-radius: 20px;
-                        border-width: 1px;
-                        border-color: #ffffff90;
-                        background: prev-ta.has-hover ? #1c3a5ce8 : #000000b8;
-                        Image {
-                            width: 18px;
-                            height: 18px;
-                            source: @image-url("icons/play.svg");
-                            colorize: #ffffff;
-                        }
-                    }
-                    prev-ta := TipArea {
-                        tip: FilesState.sel.kind == 1 ? "Click to view full size"
-                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Click to play here"
-                            : "Double-click to save to Downloads";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3 {
-                                FilesState.open(FilesState.sel.id);
-                            }
-                        }
-                        double-clicked => {
-                            FilesState.open(FilesState.sel.id);
-                        }
-                    }
+                Preview {
+                    height: root.file && (root.subject.item.kind <= 2) ? min(320px, root.width * 0.66, max(120px, root.height * 0.5)) : 96px;
+                    subject: root.subject;
                 }
                 Text {
-                    text: FilesState.sel.name;
-                    color: Theme.text;
+                    text: root.subject.count > 1 ? root.subject.title : root.one ? root.subject.item.name : FilesState.place-name;
+                    color: Theme.text-bright;
                     font-size: Theme.font-size-title;
                     font-weight: 700;
+                    // Long names without spaces break too.
+                    wrap: char-wrap;
+                }
+                if !root.file: Text {
+                    text: root.subject.detail;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }
-                Field {
-                    label: "Type";
-                    value: FilesState.sel.type-label;
-                }
-                Field {
-                    label: "Size";
-                    value: FilesState.sel.size;
-                }
-                if FilesState.sel.resolution != "": Field { label: "Resolution"; value: FilesState.sel.resolution; }
-                if FilesState.sel.duration != "": Field { label: "Duration"; value: FilesState.sel.duration; }
-                if FilesState.sel.modified != "": Field { label: "Modified"; value: FilesState.sel.modified; }
-                AeroButton {
-                    text: "By " + FilesState.sel.uploader;
-                    tip: "Filter files by this uploader";
-                    clicked => { FilesState.query = "from:" + FilesState.sel.uploader; FilesState.filters-changed(); }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    AeroButton { text: "Copy name"; clicked => { FilesState.copy-text(FilesState.sel.name); } }
-                    AeroButton { text: "Copy ID"; tip: FilesState.sel.id; clicked => { FilesState.copy-text(FilesState.sel.id); } }
-                }
-                Field {
-                    label: "Folder";
-                    value: "#" + FilesState.sel.channel;
-                }
-                Field {
-                    label: "Added";
-                    value: FilesState.sel.date;
-                }
-                Field {
-                    label: "Shared";
-                    value: FilesState.sel-where;
-                }
-                VerticalLayout {
-                    padding-top: 4px;
+                if root.file: Field { label: "Type"; value: root.subject.item.type-label; }
+                if root.file: Field { label: "Size"; value: root.subject.item.size; }
+                if root.file && root.subject.item.resolution != "": Field { label: "Pixels"; value: root.subject.item.resolution; }
+                if root.file && root.subject.item.duration != "": Field { label: "Length"; value: root.subject.item.duration; }
+                if root.subject.count <= 1 && root.subject.item.uploader != "": Field { label: root.file ? "Shared by" : "Made by"; value: root.subject.item.uploader; }
+                if root.subject.count <= 1 && root.subject.item.date != "": Field { label: root.file ? "Added" : "Made"; value: root.subject.item.date; }
+                if root.file && root.subject.item.modified != "": Field { label: "Modified"; value: root.subject.item.modified; }
+                if root.subject.count <= 1 && root.subject.item.location != "": Field { label: "In"; value: root.subject.item.location; }
+                if root.file: Field { label: "Available"; value: root.subject.shared; }
+                if root.file: VerticalLayout {
+                    padding-top: 6px;
                     spacing: 5px;
                     AeroButton {
                         primary: true;
-                        icon: FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? @image-url("icons/play.svg")
-                            : FilesState.sel.kind == 1 ? @image-url("icons/eye.svg")
-                            : @image-url("icons/download.svg");
-                        text: FilesState.sel.kind == 1 ? "View"
-                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play"
-                            : "Save to Downloads";
-                        tip: FilesState.sel.kind == 1 ? "View full size in this window (Enter)"
-                            : FilesState.sel.kind == 2 || FilesState.sel.kind == 3 ? "Play right here in the Files window (Enter)"
-                            : "Save to your Downloads folder (Enter)";
-                        clicked => {
-                            FilesState.open(FilesState.sel.id);
-                        }
+                        icon: !root.subject.can-open ? @image-url("icons/download.svg")
+                            : root.subject.item.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
+                        text: !root.subject.can-open ? "Download" : root.subject.item.kind == 1 ? "View" : "Play";
+                        clicked => { FilesState.act(root.subject.can-open ? FileAction.open : FileAction.download); }
                     }
-                    if FilesState.sel.kind == 2 || FilesState.sel.kind == 3: AeroButton {
+                    if root.subject.can-open: AeroButton {
+                        icon: @image-url("icons/download.svg");
+                        text: "Download";
+                        clicked => { FilesState.act(FileAction.download); }
+                    }
+                    if root.subject.item.kind == 2 || root.subject.item.kind == 3: AeroButton {
                         icon: @image-url("icons/speaker.svg");
                         text: "Play for everyone";
                         enabled: FilesState.can-play-for-everyone;
                         tip: FilesState.can-play-for-everyone
-                            ? "Start a synchronized watch party for everyone in #" + FilesState.voice-channel-name
+                            ? "Start a watch party for everyone in #" + FilesState.voice-channel-name
                             : "Join a voice channel first to play for everyone";
-                        clicked => {
-                            FilesState.play-for-everyone(FilesState.sel.id);
-                        }
+                        clicked => { FilesState.act(FileAction.party); }
                     }
-                    if FilesState.sel.in-chat: AeroButton {
+                    if root.subject.item.in-chat: AeroButton {
                         icon: @image-url("icons/chat.svg");
                         text: "Go to message";
-                        tip: "Jump to the chat message carrying this file in #" + FilesState.sel.channel;
-                        clicked => {
-                            FilesState.go-to-message(FilesState.sel.id);
-                        }
+                        clicked => { FilesState.act(FileAction.jump); }
                     }
-                    if FilesState.sel.kind == 1 || FilesState.sel.kind == 2 || FilesState.sel.kind == 3: AeroButton {
-                        icon: @image-url("icons/download.svg");
-                        text: "Save to Downloads";
-                        clicked => {
-                            FilesState.save-file(FilesState.sel.id);
-                        }
-                    }
-                    AeroButton {
+                    if !root.subject.item.in-chat: AeroButton {
                         icon: @image-url("icons/send.svg");
-                        text: "Post in #" + FilesState.sel.channel;
-                        tip: "Post this file in its folder's chat";
-                        clicked => {
-                            FilesState.post();
-                        }
+                        text: "Post in " + root.subject.channel;
+                        tip: "Post it in the chat of its channel";
+                        clicked => { FilesState.act(FileAction.post); }
                     }
-                    if FilesState.sel-can-publish: AeroButton {
-                        icon: @image-url("icons/folder.svg");
-                        text: "Add to library";
-                        tip: "Keep this chat attachment in the library";
+                    if root.closable: AeroButton {
+                        icon: @image-url("icons/more.svg");
+                        text: "More…";
                         clicked => {
-                            FilesState.publish();
-                        }
-                    }
-                    if FilesState.sel-can-manage && FilesState.sel.in-library: AeroButton {
-                        icon: @image-url("icons/edit.svg");
-                        text: "Rename...";
-                        tip: "Rename (F2)";
-                        clicked => {
-                            FilesState.rename-start();
-                        }
-                    }
-                    if FilesState.sel-can-manage && FilesState.sel.in-library: AeroButton {
-                        danger: true;
-                        icon: @image-url("icons/trash.svg");
-                        text: "Remove from library...";
-                        tip: "Remove (Delete)";
-                        clicked => {
-                            FilesState.remove-ask();
+                            FilesState.place-menu("");
+                            FilesState.open-menu(FilesMenu.items, self.absolute-position.x, self.absolute-position.y);
                         }
                     }
                 }
@@ -211,6 +182,7 @@ export component DetailsPane inherits Rectangle {
 export component StatusMessage inherits VerticalLayout {
     alignment: center;
     spacing: 10px;
+    padding: 30px;
     HorizontalLayout {
         alignment: center;
         KindIcon {
@@ -230,21 +202,9 @@ export component StatusMessage inherits VerticalLayout {
     if FilesState.status == 3: HorizontalLayout {
         alignment: center;
         AeroButton {
-            icon: @image-url("icons/telemetry.svg");
-            text: FilesState.limits-label;
-            active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
-            tip: "Set upload and download speed limits (applies immediately)";
-            clicked => {
-                FilesState.limits-open = true;
-            }
-        }
-        AeroButton {
             icon: @image-url("icons/refresh.svg");
             text: "Try again";
-            clicked => {
-                FilesState.refresh();
-            }
+            clicked => { FilesState.refresh(); }
         }
     }
 }
-

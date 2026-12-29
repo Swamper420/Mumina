@@ -38,6 +38,14 @@ wasm-bindgen \
   --no-typescript \
   "$WASM_IN"
 
+WASM_OUT="$WEB_DIST/pkg/mumina_web_core_bg.wasm"
+if command -v wasm-opt >/dev/null 2>&1; then
+  echo "==> Optimizing Wasm with wasm-opt -Oz..."
+  wasm-opt -Oz "$WASM_OUT" -o "$WASM_OUT"
+else
+  echo "==> Skipping wasm-opt (not installed; install binaryen for smaller .wasm bundles)"
+fi
+
 echo "==> Copying static Dark Aero PWA assets..."
 for item in index.html manifest.webmanifest sw.js styles.css icon.svg js; do
   if [ -e "$WEB_SRC/$item" ]; then

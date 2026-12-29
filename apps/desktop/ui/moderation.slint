@@ -60,7 +60,7 @@ export component AdminMenu inherits VerticalLayout {
             MenuState.kind = 5;
         }
     }
-    if MenuState.sharing && Store.moderation: ContextMenuItem {
+    if MenuState.sharing: ContextMenuItem {
         text: "Stop their screen share";
         clicked => {
             MenuState.kind = 0;

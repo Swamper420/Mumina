@@ -41,7 +41,6 @@ fn admins_reach_everything(touch: bool, name: &str, (width, height): (u32, u32))
         raise();
     });
     store.set_is_admin(true);
-    store.set_moderation(true);
     peer_menu(&ui, 200.);
     let menu = screen.shot(&format!("{name}-peer-menu"), width, height);
     assert!(plain != menu);

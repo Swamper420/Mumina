@@ -1,28 +1,26 @@
-//! Selection and navigation use media IDs, independent of sort order or recycled Slint rows.
-use super::{FilesUi, SharedFileView, preferences, view::Filters};
-use crate::{FileRow, FileTile, app::FilesPresenter, chat::format_bytes};
-use slint::{Model, SharedString};
+//! Selection, history and the way through the folders. All of it uses ids, whatever order the items
+//! are shown in.
+use super::tree::Place;
+use super::{FilesUi, SharedFileView, preferences, view::Spot};
+use crate::app::FilesPresenter;
+use slint::SharedString;
 use std::{collections::HashSet, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct History {
-    past: Vec<Filters>,
-    current: Option<Filters>,
-    future: Vec<Filters>,
+    past: Vec<Spot>,
+    current: Option<Spot>,
+    future: Vec<Spot>,
 }
 impl History {
-    pub(super) fn visit(&mut self, mut next: Filters) {
-        // Store only whether the shortcut is enabled, not a copy of the access log.
-        if let Some(ids) = &mut next.accessed {
-            ids.clear();
-        }
+    pub(super) fn visit(&mut self, next: Spot) {
         if let Some(old) = self.current.replace(next.clone())
             && old != next
         {
             self.future.clear();
-            let mut without_query = old.clone();
-            without_query.query.clone_from(&next.query);
-            if without_query != next || old.query.is_empty() || next.query.is_empty() {
+            // Typing on in a search is one step.
+            let typed = old.place == next.place && old.category == next.category;
+            if !typed || old.query.is_empty() || next.query.is_empty() {
                 self.past.push(old);
                 if self.past.len() > 64 {
                     self.past.remove(0);
@@ -30,7 +28,7 @@ impl History {
             }
         }
     }
-    fn step(&mut self, dir: i32) -> Option<Filters> {
+    fn step(&mut self, dir: i32) -> Option<Spot> {
         let (from, to) = if dir < 0 {
             (&mut self.past, &mut self.future)
         } else {
@@ -74,42 +72,108 @@ impl FilesUi {
         self.render();
         preferences::save(self);
     }
+
+    /// Open a folder. A search or filter belongs to the folder it was made in.
+    pub(super) fn go(&self, place: Place) {
+        self.local.borrow_mut().select_next = None;
+        self.enter(Spot {
+            place,
+            ..Spot::default()
+        });
+    }
+
+    /// Open the folder of `id` and select it there.
+    pub(super) fn show_in(&self, place: Place, id: String) {
+        self.local.borrow_mut().select_next = Some(id);
+        self.enter(Spot {
+            place,
+            ..Spot::default()
+        });
+    }
+
+    /// Open the folder this one is in. Except on phones, where a selection takes over the taps,
+    /// the folder one came from is selected there.
+    pub(super) fn go_up(&self, touch: bool) {
+        let place = self.place();
+        if place != Place::All {
+            let up = self.with_tree(|tree, _| tree.parent(place));
+            if touch {
+                self.go(up);
+            } else {
+                self.show_in(up, place.key());
+            }
+        }
+    }
+
     pub(super) fn history(&self, dir: i32) {
-        let Some(f) = self.local.borrow_mut().history.step(dir) else {
-            return;
-        };
+        let step = self.local.borrow_mut().history.step(dir);
+        if let Some(spot) = step {
+            self.enter(spot);
+        }
+    }
+
+    fn enter(&self, spot: Spot) {
         let fs = self.state();
-        fs.set_folder(f.folder);
-        fs.set_category(f.category);
-        fs.set_query(f.query.into());
-        fs.set_mine(f.mine);
-        fs.set_recent(f.recent);
-        fs.set_accessed(f.accessed.is_some());
-        fs.set_library_only(f.library_only);
-        fs.set_show_bots(f.show_bots);
-        fs.set_sort_index(i32::try_from(f.sort).unwrap_or_default());
-        preferences::save(self);
+        let moved = self.place() != spot.place;
+        fs.set_place(spot.place.key().into());
+        fs.set_category(spot.category);
+        fs.set_search_open(!spot.query.is_empty());
+        fs.set_query(spot.query.into());
+        fs.set_nav_open(false);
+        fs.set_details_page(false);
+        if moved {
+            // Fold the tree out as far as the open folder.
+            let mut path = self.with_tree(|tree, _| tree.path(spot.place));
+            path.pop();
+            let mut l = self.local.borrow_mut();
+            l.expanded.extend(path);
+            l.selected.clear();
+            l.anchor.clear();
+        }
         self.render();
     }
+
+    pub(super) fn fold(&self, key: &str) {
+        let Some(place) = Place::parse(key) else {
+            return;
+        };
+        let mut l = self.local.borrow_mut();
+        if !l.expanded.remove(&place) {
+            l.expanded.insert(place);
+        }
+        drop(l);
+        self.render_tree();
+    }
+
     pub(super) fn record(&self, id: &str) {
         let mut l = self.local.borrow_mut();
-        l.accessed.retain(|i| i != id);
-        l.accessed.insert(0, id.to_owned());
-        l.accessed.truncate(100);
+        l.opened.retain(|i| i != id);
+        l.opened.insert(0, id.to_owned());
+        l.opened.truncate(100);
         drop(l);
-        if self.state().get_accessed() {
+        if self.place() == Place::Opened {
             self.render();
         }
     }
-    pub(super) fn selection(&self) -> Vec<SharedFileView> {
+
+    /// Ids of everything selected, in display order.
+    pub(super) fn selection(&self) -> Vec<String> {
         let l = self.local.borrow();
-        l.view
-            .iter()
-            .flat_map(|v| &v.files)
-            .filter(|f| l.selected.contains(&f.media_id))
+        let selected = |id: &&String| l.selected.contains(*id);
+        l.shown.iter().filter(selected).cloned().collect()
+    }
+
+    /// The files among `ids`.
+    pub(super) fn files_of(&self, ids: &[String]) -> Vec<SharedFileView> {
+        let l = self.local.borrow();
+        let files = l.view.iter().flat_map(|v| &v.files);
+        files
+            .filter(|f| ids.contains(&f.media_id))
             .cloned()
             .collect()
     }
+
+    /// Forget what is not on screen any more, and bring the buttons and details up to date.
     pub(super) fn reconcile(&self) {
         let fs = self.state();
         let mut l = self.local.borrow_mut();
@@ -129,36 +193,38 @@ impl FilesUi {
         }
         requests.retain(|id, _| visible.contains(id.as_str()));
         thumbs.retain_requests(&visible);
-        let current = fs.get_selected_id();
-        let pos = shown
-            .iter()
-            .position(|id| id == current.as_str() && selected.contains(id))
-            .or_else(|| shown.iter().position(|id| selected.contains(id)));
-        let id = pos
-            .map(|p| SharedString::from(shown[p].as_str()))
-            .unwrap_or_default();
-        let back = !history.past.is_empty();
-        let forward = !history.future.is_empty();
+        fs.set_can_back(!history.past.is_empty());
+        fs.set_can_forward(!history.future.is_empty());
+        if selected.is_empty() {
+            fs.set_cursor(-1);
+        } else if usize::try_from(fs.get_cursor())
+            .ok()
+            .and_then(|at| shown.get(at))
+            .is_none_or(|id| !selected.contains(id))
+        {
+            let at = shown
+                .iter()
+                .position(|id| id == anchor)
+                .or_else(|| shown.iter().position(|id| selected.contains(id)));
+            fs.set_cursor(at.and_then(|at| i32::try_from(at).ok()).unwrap_or(-1));
+        }
         drop(l);
-        fs.set_can_back(back);
-        fs.set_can_forward(forward);
-        fs.set_selected_id(id);
-        fs.set_cursor(pos.and_then(|p| i32::try_from(p).ok()).unwrap_or(-1));
-        let files = self.selection();
-        fs.set_selection_count(i32::try_from(files.len()).unwrap_or_default());
-        fs.set_selection_summary(
-            format!(
-                "{} selected · {}",
-                files.len(),
-                format_bytes(files.iter().map(|f| f.byte_len).sum())
-            )
-            .into(),
-        );
-        fs.set_removable(!files.is_empty() && files.iter().all(|f| f.can_manage && f.in_library));
-        if files.is_empty() {
-            fs.set_menu(false);
+        self.show_subject();
+    }
+
+    pub(super) fn show_subject(&self) {
+        let fs = self.state();
+        let ids = self.selection();
+        fs.set_selection_count(i32::try_from(ids.len()).unwrap_or_default());
+        fs.set_subject(self.subject(&ids));
+        if ids.is_empty() && crate::FilesMenu::Items == fs.get_menu() {
+            let of_selection = self.local.borrow().menu_place.is_none();
+            if of_selection {
+                fs.set_menu(crate::FilesMenu::None);
+            }
         }
     }
+
     pub(super) fn choose(
         self: &Rc<Self>,
         app: &Rc<FilesPresenter>,
@@ -176,71 +242,32 @@ impl FilesUi {
         let old = selected.clone();
         choose(shown, selected, anchor, id, ctrl, shift);
         let changed: Vec<_> = old.symmetric_difference(selected).cloned().collect();
+        let at = shown.iter().position(|s| s == id);
         drop(l);
-        self.state().set_selected_id(id.into());
-        self.reconcile();
-        if changed.len() > 32 {
-            self.render();
-            return;
-        }
+        let at = at.and_then(|at| i32::try_from(at).ok()).unwrap_or(-1);
+        self.state().set_cursor(at);
         for key in changed {
-            self.update_tile(&key);
+            self.mark(&key);
         }
-        self.render_details();
+        self.reconcile();
         if !id.is_empty() {
             self.want_thumb(app, id);
         }
     }
+
     pub(super) fn select_all(&self) {
         let mut l = self.local.borrow_mut();
         l.selected = l.shown.iter().cloned().collect();
         drop(l);
         self.render();
     }
-    pub(super) fn navigate(self: &Rc<Self>, app: &Rc<FilesPresenter>, delta: i32, shift: bool) {
-        let l = self.local.borrow();
-        let fs = self.state();
-        let cur = fs.get_cursor();
-        let step = if delta.abs() == 2 {
-            if fs.get_view_mode() == 0 {
-                i32::try_from(l.columns).unwrap_or(1)
-            } else {
-                1
-            }
-        } else {
-            1
-        };
-        let pos = if cur < 0 {
-            0
-        } else {
-            (cur + delta.signum() * step).max(0)
-        };
-        let Some(id) = l
-            .shown
-            .get(usize::try_from(pos).unwrap_or_default())
-            .cloned()
-        else {
-            return;
-        };
-        drop(l);
-        self.choose(app, &id, false, shift);
-    }
-}
 
-pub(super) fn sync_models(ui: &FilesUi, tiles: Vec<FileTile>, rows: Vec<FileRow>) {
-    crate::ui_util::sync_model(&ui.list, tiles);
-    let n = rows.len();
-    for (i, row) in rows.into_iter().enumerate() {
-        if let Some(old) = ui.rows.row_data(i) {
-            if !old.tiles.iter().eq(row.tiles.iter()) {
-                ui.rows.set_row_data(i, row);
-            }
-        } else {
-            ui.rows.push(row);
-        }
-    }
-    while ui.rows.row_count() > n {
-        ui.rows.remove(ui.rows.row_count() - 1);
+    pub(super) fn clear_filters(&self) {
+        let fs = self.state();
+        fs.set_query(SharedString::new());
+        fs.set_search_open(false);
+        fs.set_category(0);
+        self.render();
     }
 }
 
@@ -264,12 +291,19 @@ mod tests {
     fn history_groups_typing() {
         let mut h = History::default();
         for q in ["", "a", "ab"] {
-            h.visit(Filters {
+            h.visit(Spot {
                 query: q.into(),
-                ..Default::default()
+                ..Spot::default()
             });
         }
         assert!(h.step(-1).unwrap().query.is_empty());
         assert_eq!(h.step(1).unwrap().query, "ab");
+        h.visit(Spot {
+            place: Place::Channel(1),
+            ..Spot::default()
+        });
+        assert_eq!(h.step(-1).unwrap().query, "ab");
+        assert!(h.step(1).is_some_and(|s| s.place == Place::Channel(1)));
+        assert!(h.step(1).is_none());
     }
 }

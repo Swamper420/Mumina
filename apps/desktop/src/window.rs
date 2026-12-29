@@ -128,9 +128,7 @@ fn install_native_events(app: &Rc<MainPresenter>) {
 /// composer stages one file at a time).
 pub fn drop_files(app: &Rc<MainPresenter>, paths: Vec<std::path::PathBuf>) {
     if app.store().get_page() == crate::PageId::Files {
-        for path in paths {
-            crate::files::drop_on_page(&app.model.files, path);
-        }
+        crate::files::drop_on_page(&app.model.files, paths);
     } else if let Some(path) = paths.into_iter().next() {
         crate::attach::attach_path(app, path);
     }

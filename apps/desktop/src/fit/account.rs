@@ -96,7 +96,6 @@ fn the_tabs_fit(touch: bool, (width, height): (u32, u32), x: (i32, i32), y: (i32
     screen.shot("settings-members", width, height);
     let (banned, raise) = flag();
     account.on_ask_set_disabled(move |_, _| raise());
-    account.set_moderation(true);
     account.set_managed("3".into());
     account.set_rename_draft(LONG.into());
     screen.scroll_down(middle.0, middle.1);

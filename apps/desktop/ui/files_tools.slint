@@ -1,98 +1,160 @@
+// Small parts of Files: the transfers, column grips and scrolling at the edges.
+
 import { Theme } from "theme.slint";
 import { FilesState } from "files_state.slint";
-import { AeroButton, ContextMenuItem, ContextMenuLayerBase, ListView, ProgressBar, Separator, Splitter } from "widgets.slint";
+import { AeroButton, FlatIconButton, ListView, ProgressBar, Splitter } from "widgets.slint";
 
+/// Running and finished uploads and downloads.
 export component Transfers inherits Rectangle {
+    // How high the page is: the files keep most of it.
+    in property <length> room;
+    property <length> job-height: Theme.touch ? 52px : 40px;
+    property <length> head: Theme.touch ? 36px : 26px;
+    property <int> shown: clamp(floor((root.room * 0.42 - root.head) / root.job-height), 1, 4);
     background: Theme.glass-sidebar;
     border-width: 1px;
     border-color: Theme.border-dark;
-    height: min(154px, FilesState.transfers.length * 46px + 8px);
-    ListView {
-        for job in FilesState.transfers: HorizontalLayout {
-            height: 46px;
-            padding: 5px;
-            spacing: 6px;
-            VerticalLayout {
-                horizontal-stretch: 1;
+    height: root.head + min(root.shown, FilesState.transfers.length) * root.job-height;
+    VerticalLayout {
+        padding: 1px;
+        Rectangle {
+            height: Theme.touch ? 34px : 24px;
+            background: Theme.section-header;
+            HorizontalLayout {
+                padding-left: 9px;
+                spacing: 4px;
                 Text {
-                    text: job.label;
-                    color: Theme.text;
+                    horizontal-stretch: 1;
+                    text: "Transfers";
+                    color: Theme.text-secondary;
                     font-size: Theme.font-size;
-                    overflow: elide;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
-                Text {
-                    text: job.detail;
-                    color: job.failed ? Theme.text-danger : Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    overflow: elide;
+                if FilesState.transferring: VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        compact: true;
+                        text: "Cancel all";
+                        clicked => { FilesState.transfer-command(0, "cancel-all"); }
+                    }
                 }
-                ProgressBar {
-                    progress: job.progress;
-                    fill: job.failed ? Theme.text-danger : Theme.text-accent;
-                    track: Theme.panel;
+                VerticalLayout {
+                    alignment: center;
+                    AeroButton {
+                        compact: true;
+                        text: "Clear finished";
+                        clicked => { FilesState.transfer-command(0, "clear"); }
+                    }
+                }
+                FlatIconButton {
+                    icon: @image-url("icons/close.svg");
+                    icon-size: 9px;
+                    width: 26px;
+                    height: parent.height;
+                    tip: "Hide the transfers. They keep going";
+                    clicked => { FilesState.transfers-open = false; }
                 }
             }
-            if job.active: AeroButton {
-                text: job.paused ? "Resume" : "Pause";
-                tip: job.paused ? "Resume this transfer" : "Pause this transfer";
-                clicked => { FilesState.transfer-command(job.key, "pause"); }
-            }
-            if job.active || job.waiting: AeroButton {
-                text: "Cancel";
-                tip: "Cancel this transfer";
-                clicked => { FilesState.transfer-command(job.key, "cancel"); }
-            }
-            if job.failed: AeroButton {
-                text: "Retry";
-                tip: job.detail;
-                clicked => { FilesState.transfer-command(job.key, "retry"); }
-            }
-            if job.openable: AeroButton {
-                text: "Open";
-                tip: job.detail;
-                clicked => { FilesState.transfer-command(job.key, "open"); }
-            }
-            if job.saved: AeroButton {
-                text: "Show in folder";
-                tip: "Open the folder containing this downloaded file";
-                clicked => { FilesState.transfer-command(job.key, "folder"); }
+        }
+        ListView {
+            for job in FilesState.transfers: HorizontalLayout {
+                height: root.job-height;
+                padding-left: 9px;
+                padding-right: 6px;
+                spacing: 6px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: job.label;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                            overflow: elide;
+                        }
+                        Text {
+                            horizontal-stretch: 0;
+                            max-width: root.width * 0.45;
+                            text: job.detail;
+                            color: job.failed ? Theme.text-danger : Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            overflow: elide;
+                        }
+                    }
+                    ProgressBar {
+                        height: 5px;
+                        progress: job.progress;
+                        fill: job.failed ? Theme.text-danger : job.saved || job.progress >= 1 ? Theme.led-online : Theme.border-accent;
+                        track: Theme.input;
+                    }
+                }
+                if job.active: FlatIconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: job.paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                    tip: job.paused ? "Resume" : "Pause";
+                    clicked => { FilesState.transfer-command(job.key, "pause"); }
+                }
+                if job.active || job.waiting: FlatIconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/close.svg");
+                    tip: "Cancel";
+                    clicked => { FilesState.transfer-command(job.key, "cancel"); }
+                }
+                if job.failed: FlatIconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/refresh.svg");
+                    tip: "Try again";
+                    clicked => { FilesState.transfer-command(job.key, "retry"); }
+                }
+                if job.openable: FlatIconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/popout.svg");
+                    tip: "Open";
+                    clicked => { FilesState.transfer-command(job.key, "open"); }
+                }
+                if job.saved: FlatIconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/folder.svg");
+                    tip: "Show in folder";
+                    clicked => { FilesState.transfer-command(job.key, "folder"); }
+                }
             }
         }
     }
 }
 
-export component FileMenu inherits ContextMenuLayerBase {
-    anchor-x: FilesState.menu-x - root.absolute-position.x;
-    anchor-y: FilesState.menu-y - root.absolute-position.y;
-    menu-width: 184px;
-    dismiss => {
-        FilesState.menu = false;
-    }
-    if FilesState.selection-count == 1 && FilesState.sel.kind <= 3: ContextMenuItem {
-        text: "Preview";
-        clicked => { FilesState.menu = false; FilesState.open(FilesState.selected-id); }
-    }
-    ContextMenuItem {
-        text: "Download selected";
-        clicked => { FilesState.menu = false; FilesState.save-selection(); }
-    }
-    if FilesState.selection-count == 1: ContextMenuItem {
-        text: "Copy filename";
-        clicked => { FilesState.menu = false; FilesState.copy-text(FilesState.sel.name); }
-    }
-    if FilesState.selection-count == 1 && FilesState.sel.in-chat: ContextMenuItem {
-        text: "Go to message";
-        clicked => { FilesState.menu = false; FilesState.go-to-message(FilesState.selected-id); }
-    }
-    if FilesState.selection-count == 1 && FilesState.removable: Separator { }
-    if FilesState.selection-count == 1 && FilesState.removable: ContextMenuItem {
-        text: "Rename";
-        clicked => { FilesState.menu = false; FilesState.rename-start(); }
-    }
-    if FilesState.removable: ContextMenuItem {
-        text: "Remove from library";
-        danger: true;
-        clicked => { FilesState.menu = false; FilesState.remove-ask(); }
+/// Scrolls a list while something is held near its edge: gently at first, faster towards and past
+/// the edge.
+export component EdgeScroll inherits Rectangle {
+    in property <bool> active;
+    // Where the pointer is in the list, and how high the list is.
+    in property <length> at;
+    in property <length> span;
+    callback scroll(length);
+    property <length> zone: min(56px, root.span / 4);
+    property <float> depth: !root.active ? 0
+        : root.at < root.zone ? -clamp((root.zone - root.at) / root.zone, 0, 2)
+        : root.at > root.span - root.zone ? clamp((root.at - root.span + root.zone) / root.zone, 0, 2)
+        : 0;
+    property <bool> running: root.depth != 0;
+    property <duration> last-tick;
+    changed running => { root.last-tick = animation-tick(); }
+    width: 0px;
+    height: 0px;
+    Timer {
+        interval: 12ms;
+        running: root.running;
+        triggered => {
+            let now = animation-tick();
+            // A late frame moves further, a stalled one does not leap.
+            let seconds = clamp((now - root.last-tick) / 1s, 0, 0.1);
+            root.last-tick = now;
+            root.scroll(root.depth * abs(root.depth) * 700px * seconds);
+        }
     }
 }
 

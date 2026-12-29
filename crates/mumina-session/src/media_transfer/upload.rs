@@ -72,7 +72,7 @@ pub(crate) async fn upload_file_chunked(
     filename: String,
     mime_type: String,
     observer: &TransferObserver,
-    library: bool,
+    dest: super::UploadDest,
 ) -> Result<UploadOutcome, ClientError> {
     let conn = &session.conn;
     let max_upload_bytes = session.max_upload_bytes();
@@ -108,7 +108,7 @@ pub(crate) async fn upload_file_chunked(
         Default::default()
     };
     details.modified_ms = modified_ms;
-    let options = mumina_protocol::UploadOptions { library, details };
+    let options = dest.options(details);
     let mut resume_upload_id: Option<String> = None;
 
     for attempt in 0..=MAX_RESUME_ATTEMPTS {
@@ -314,7 +314,7 @@ pub(crate) async fn upload_bytes_chunked(
     filename: String,
     mime_type: String,
     data: Vec<u8>,
-    library: bool,
+    dest: super::UploadDest,
 ) -> Result<UploadOutcome, ClientError> {
     let conn = &session.conn;
     let max_upload_bytes = session.max_upload_bytes();
@@ -342,7 +342,7 @@ pub(crate) async fn upload_bytes_chunked(
     })
     .await
     .map_err(|e| ClientError::MediaError(e.to_string()))?;
-    let options = mumina_protocol::UploadOptions { library, details };
+    let options = dest.options(details);
 
     let (mut send, mut recv) = conn.open_bi().await.map_err(mumina_net::NetError::from)?;
     let _ = send.set_priority(mumina_net::STREAM_PRIORITY_BULK);

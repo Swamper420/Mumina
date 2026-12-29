@@ -146,39 +146,104 @@ fn send_dbus_notification(summary: &str, body: &str) -> Result<(), dbus::Error> 
 
 #[cfg(target_os = "windows")]
 fn send_os_notification(summary: &str, body: &str) {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-$appId = 'Mumina'
-$reg = "HKCU:\Software\Classes\AppUserModelId\$appId"
-if (-not (Test-Path $reg)) {
-    New-Item -Path $reg -Force | Out-Null
-    New-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Mumina' -PropertyType String -Force | Out-Null
+    let _ = send_windows_toast(summary, body);
 }
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-$t = [System.Security.SecurityElement]::Escape($env:MUMINA_NOTIF_TITLE)
-$b = [System.Security.SecurityElement]::Escape($env:MUMINA_NOTIF_BODY)
-$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml("<toast><visual><binding template='ToastText02'><text id='1'>$t</text><text id='2'>$b</text></binding></visual></toast>")
-$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
-"#;
-    let _ = std::process::Command::new("powershell.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            SCRIPT,
-        ])
-        .env("MUMINA_NOTIF_TITLE", summary)
-        .env("MUMINA_NOTIF_BODY", body)
-        .status();
+
+#[cfg(target_os = "windows")]
+fn ensure_windows_aumid() {
+    use std::sync::Once;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegSetValueExW,
+    };
+    use windows::core::{PCWSTR, w};
+
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| {
+        let mut hkey = HKEY::default();
+        // Justification: Win32 registry calls with static UTF-16 literals and valid out-pointer.
+        #[allow(unsafe_code)]
+        let created = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Classes\AppUserModelId\Mumina"),
+                None,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if created.is_err() {
+            return;
+        }
+        let display: Vec<u16> = "Mumina\0".encode_utf16().collect();
+        // Justification: `display` is a NUL-terminated UTF-16 slice; byte length is `len * 2`.
+        #[allow(unsafe_code)]
+        unsafe {
+            let bytes =
+                std::slice::from_raw_parts(display.as_ptr().cast::<u8>(), display.len() * 2);
+            let _ = RegSetValueExW(hkey, w!("DisplayName"), None, REG_SZ, Some(bytes));
+            let _ = RegCloseKey(hkey);
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn send_windows_toast(summary: &str, body: &str) -> windows::core::Result<()> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+    use windows::core::HSTRING;
+
+    ensure_windows_aumid();
+
+    struct RoGuard(bool);
+    impl Drop for RoGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // Justification: balanced with a successful `RoInitialize` on this thread.
+                #[allow(unsafe_code)]
+                unsafe {
+                    RoUninitialize();
+                }
+            }
+        }
+    }
+
+    // Justification: initialize WinRT apartment on the `spawn_blocking` worker thread.
+    #[allow(unsafe_code)]
+    let ro_init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    let _ro_guard = RoGuard(ro_init.is_ok());
+
+    let xml_text = format!(
+        "<toast><visual><binding template='ToastText02'><text id='1'>{}</text><text id='2'>{}</text></binding></visual></toast>",
+        escape_xml(summary),
+        escape_xml(body),
+    );
+    let xml = XmlDocument::new()?;
+    xml.LoadXml(&HSTRING::from(xml_text))?;
+    let toast = ToastNotification::CreateToastNotification(&xml)?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Mumina"))?;
+    notifier.Show(&toast)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn escape_xml(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 #[cfg(target_os = "android")]
@@ -208,5 +273,13 @@ mod tests {
         let preview = format_preview(&long, None);
         assert_eq!(preview.chars().count(), MAX_BODY_CHARS + 1);
         assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn toast_text_cannot_break_out_of_its_xml() {
+        assert_eq!(
+            escape_xml(r#"</text> Tom & "Zoë's" <b>"#),
+            "&lt;/text&gt; Tom &amp; &quot;Zoë&apos;s&quot; &lt;b&gt;"
+        );
     }
 }

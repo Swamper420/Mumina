@@ -20,6 +20,9 @@ use mumina_bot::bridge::{BridgeEvent, BridgeExit, run_bridge, write_event};
 use mumina_bot::{Bot, BotConfig, BotError, invite_or_env};
 use tracing::{error, info};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const EXIT_RETRY: u8 = 1;
 const EXIT_FATAL: u8 = 2;
 const CLOSE_GRACE: Duration = Duration::from_millis(250);

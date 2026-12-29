@@ -1,8 +1,9 @@
 //! Callbacks shared by the embedded and detached browser.
 use super::{
-    FilesPresenter, FilesState, FilesUi, FilesWindow, actions, attach, back, close, detach, player,
-    preferences, transfers,
+    FilesPresenter, FilesState, FilesUi, FilesWindow, Place, actions, attach, back, close, detach,
+    player, preferences, transfers,
 };
+use slint::ComponentHandle as _;
 use std::rc::Rc;
 
 /// Connect the callbacks of one window's copy of `FilesState`.
@@ -18,24 +19,49 @@ pub(super) fn wire(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, fs: &FilesState<'
             });
         }};
     }
-    on!(on_filters_changed, |ui, _app| {
-        ui.changed();
-    });
+    on!(
+        on_go,
+        |ui, _app, key| if let Some(place) = Place::parse(&key) {
+            ui.go(place);
+        }
+    );
+    on!(on_go_up, |ui, app| ui
+        .go_up(app.ui.global::<crate::Theme>().get_touch()));
+    on!(on_fold, |ui, _app, key| ui.fold(&key));
     on!(on_history, |ui, _app, dir| ui.history(dir));
+    on!(on_filters_changed, |ui, _app| ui.changed());
+    on!(on_clear_filters, |ui, _app| ui.clear_filters());
     on!(on_preferences, |ui, _app| preferences::save(&ui));
-    on!(on_copy_text, |_ui, app, text| app
-        .ui
-        .invoke_copy_to_clipboard(text));
     on!(on_choose, |ui, app, id, ctrl, shift| ui
         .choose(&app, &id, ctrl, shift));
     on!(on_select_all, |ui, _app| ui.select_all());
-    on!(on_navigate, |ui, app, delta, shift| ui
-        .navigate(&app, delta, shift));
-    on!(on_save_selection, |ui, app| transfers::download(
-        &app,
-        &ui,
-        &ui.selection()
-    ));
+    on!(on_open, |ui, app, id| actions::open(&app, &ui, &id));
+    on!(on_act, |ui, app, action| {
+        let ids = ui.selection();
+        actions::act(&app, &ui, action, ids);
+    });
+    on!(on_act_menu, |ui, app, action| {
+        let ids = ui.menu_ids();
+        actions::act(&app, &ui, action, ids);
+    });
+    on!(on_place_menu, |ui, _app, key| ui.menu_for(&key));
+    on!(on_drag_begin, |ui, app, id| ui.drag_begin(&app, &id));
+    on!(on_drag_drop, |ui, app| ui.drop_dragged(&app));
+    on!(on_undo, |ui, app| ui.undo_move(&app));
+    on!(on_prompt_accept, |ui, app| ui.prompt_accept(&app));
+    on!(
+        on_move_pick,
+        |ui, _app, key| if let Some(place) = Place::parse(&key) {
+            ui.move_pick(place);
+        }
+    );
+    on!(on_move_fold, |ui, _app, key| ui.move_fold(&key));
+    on!(on_move_accept, |ui, app| ui.move_accept(&app));
+    on!(on_confirm_accept, |ui, app| ui.remove_accept(&app));
+    {
+        let w = Rc::downgrade(ui);
+        fs.on_can_drop(move |key| w.upgrade().is_some_and(|ui| ui.can_drop(&key)));
+    }
     on!(on_transfer_command, |ui, app, id, action| {
         transfers::command(&app, &ui, id, &action)
     });
@@ -93,22 +119,8 @@ pub(super) fn wire(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, fs: &FilesState<'
         fs.set_sort_index(next);
         ui.changed();
     });
-    on!(on_columns_changed, |ui, app, n| {
-        let _ = &app;
-        let n = usize::try_from(n).unwrap_or(1).max(1);
-        if ui.local.borrow().columns != n {
-            ui.local.borrow_mut().columns = n;
-            ui.render();
-        }
-    });
-    on!(on_select, |ui, app, id| {
-        ui.choose(&app, &id, false, false);
-    });
     on!(on_viewport, |ui, app, start, count| ui
         .viewport(&app, start, count));
-    on!(on_want_thumb, |ui, app, id| ui.want_thumb(&app, &id));
-    on!(on_open, |ui, app, id| actions::open(&app, &ui, &id));
-    on!(on_upload, |ui, app| transfers::pick_uploads(&app, &ui));
     on!(on_save_file, |ui, app, id| actions::save_by_id(
         &app, &ui, &id
     ));
@@ -142,22 +154,6 @@ pub(super) fn wire(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, fs: &FilesState<'
         &app, &ui, delta
     ));
     on!(on_player_close, |ui, app| player::close_media(&app, &ui));
-    on!(on_post, |ui, app| actions::post(&app, &ui));
-    on!(on_publish, |ui, app| actions::publish(&app, &ui));
-    on!(on_rename_start, |ui, app| {
-        let _ = &app;
-        actions::rename_start(&ui);
-    });
-    on!(on_rename_commit, |ui, app| actions::rename_commit(
-        &app, &ui
-    ));
-    on!(on_remove_ask, |ui, app| {
-        let _ = &app;
-        actions::remove_ask(&ui);
-    });
-    on!(on_remove_confirm, |ui, app| actions::remove_confirm(
-        &app, &ui
-    ));
     on!(on_refresh, |ui, app| actions::refresh(&app, &ui));
     on!(on_close_window, |ui, app| {
         let _ = &ui;

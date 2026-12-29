@@ -470,7 +470,6 @@ fn screen_share_control_messages_round_trip() {
             chickens: true,
             member_invites: true,
             web_url: Some("https://chat.example.org:7443".to_string()),
-            moderation: true,
             open_channels: false,
             max_screen_share_bitrate_kbps: Some(20_000),
         }),

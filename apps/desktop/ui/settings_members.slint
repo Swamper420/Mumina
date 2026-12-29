@@ -122,7 +122,7 @@ component MemberActions inherits VerticalLayout {
     padding-top: 2px;
     padding-bottom: 2px;
     spacing: 6px;
-    if AccountState.moderation: HorizontalLayout {
+    HorizontalLayout {
         spacing: 6px;
         AeroLineEdit {
             horizontal-stretch: 1;
@@ -143,7 +143,7 @@ component MemberActions inherits VerticalLayout {
     HorizontalLayout {
         spacing: 6px;
         alignment: end;
-        if AccountState.moderation: AeroButton {
+        AeroButton {
             compact: true;
             text: root.data.muted ? "Unmute" : "Mute";
             tip: root.data.muted ? "Let everyone hear them again" : "Nobody hears them, on any of their devices, until an admin unmutes them";
@@ -170,7 +170,7 @@ component MemberActions inherits VerticalLayout {
                 AccountState.ask-recover(root.data.id);
             }
         }
-        if AccountState.moderation && !root.data.disabled: AeroButton {
+        if !root.data.disabled: AeroButton {
             compact: true;
             danger: true;
             text: "Sign Out...";

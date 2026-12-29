@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{connect, support::open_store};
-use mumina_client_core::{ClientController, SharedFileView, SharedFilesStatus, SharedFilesView};
+use mumina_client_core::{
+    ClientController, FilesPlace, SharedFileView, SharedFilesStatus, SharedFilesView,
+    SharedFolderView, TransferObserver,
+};
 use mumina_crypto::format_cert_fingerprint;
 use mumina_net::generate_self_signed_cert;
 use mumina_server::{MuminaServer, ServerConfig};
@@ -85,7 +88,10 @@ async fn shared_files_library_end_to_end() {
     // Alice uploads a song to the Lobby folder; Bob sees it live.
     let song = dir_a.join("track01.flac");
     std::fs::write(&song, vec![7u8; 150 * 1024]).expect("write song");
-    alice.upload_to_library(1, &song).await.expect("upload");
+    alice
+        .upload_to_library(FilesPlace::channel(1), &song)
+        .await
+        .expect("upload");
     let view = wait_for(&bob, "bob sees the song", |v| {
         find(v, "track01.flac").is_some()
     })
@@ -215,4 +221,123 @@ async fn shared_files_library_end_to_end() {
     for d in [&srv_dir, &dir_a, &dir_b] {
         let _ = std::fs::remove_dir_all(d);
     }
+}
+
+fn folder<'a>(view: &'a SharedFilesView, name: &str) -> Option<&'a SharedFolderView> {
+    view.folders.iter().find(|f| f.name == name)
+}
+
+#[tokio::test]
+async fn folders_end_to_end() {
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let cert_fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let tmp = temp_dir("folders");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut cfg = ServerConfig::default_with_data_dir(tmp.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
+    let port = server.local_addr().expect("local_addr").port();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+    let open = |name: &str| ClientController::open_in_dir(&tmp.join(name)).expect("open");
+    let (alice, bob) = (open("alice"), open("bob"));
+    connect(&alice, &store, port, "Alice", &cert_fp).await;
+    connect(&bob, &store, port, "Bob", &cert_fp).await;
+    let ready = |v: &SharedFilesView| v.status == SharedFilesStatus::Ready;
+    wait_for(&alice, "alice ready", ready).await;
+    wait_for(&bob, "bob ready", ready).await;
+
+    // Alice makes a folder, and Bob sees it live.
+    let lobby = FilesPlace::channel(1);
+    let trips = alice.create_shared_folder(lobby, "Trips".into()).await;
+    let trips = trips.expect("create");
+    let trips_id = trips.folder_id.expect("a folder");
+    let view = wait_for(&bob, "bob sees the folder", |v| {
+        folder(v, "Trips").is_some()
+    })
+    .await;
+    let seen = folder(&view, "Trips").expect("folder");
+    assert_eq!((seen.channel_id, seen.parent_id), (1, None));
+    assert_eq!(seen.creator_nickname, "Alice");
+    assert!(!seen.can_manage);
+    let refused = bob.rename_shared_folder(trips_id, "Mine".into()).await;
+    let refused = refused.expect_err("not his").to_string();
+    assert_eq!(
+        refused,
+        "only the folder's creator or an admin can change it"
+    );
+
+    // Bob uploads a whole folder into it, twice: its folders are made once.
+    let local = tmp.join("Norway");
+    std::fs::create_dir_all(local.join("Day 1")).expect("dirs");
+    std::fs::write(local.join("map.txt"), "a map").expect("write");
+    std::fs::write(local.join("Day 1/notes.txt"), "it rained").expect("write");
+    for _ in 0..2 {
+        let plan = bob.prepare_folder_upload(trips, local.clone()).await;
+        let plan = plan.expect("prepare");
+        assert_eq!(plan.files.len(), 2);
+        for (path, place) in plan.files {
+            bob.upload_to_library(place, &path).await.expect("upload");
+        }
+    }
+    let view = wait_for(&alice, "alice sees both files", |v| v.files.len() == 2).await;
+    assert_eq!(view.folders.len(), 3);
+    let day = folder(&view, "Day 1").expect("day folder");
+    let norway = folder(&view, "Norway").expect("norway folder");
+    assert_eq!(day.parent_id, Some(norway.folder_id));
+    assert_eq!(norway.parent_id, Some(trips_id));
+    let notes = find(&view, "notes.txt").expect("notes").clone();
+    assert_eq!(notes.folder_id, Some(day.folder_id));
+
+    // Downloading keeps the folders.
+    let downloads = tmp.join("alice").join("downloads");
+    let names = ["Norway".to_string(), "Day 1".to_string()];
+    let saved = alice
+        .save_shared_file(&notes.media_id, &names, &TransferObserver::default())
+        .await
+        .expect("save");
+    let expected = downloads.join("Norway").join("Day 1").join("notes.txt");
+    assert_eq!(PathBuf::from(saved.path), expected);
+    assert_eq!(std::fs::read(expected).expect("read"), b"it rained");
+
+    // Bob moves his file and his folder; the folder takes the rest with it.
+    let ids = vec![notes.media_id.clone()];
+    assert!(alice.move_shared_files(ids.clone(), lobby).await.is_err());
+    bob.move_shared_files(ids, lobby).await.expect("move file");
+    let voice = FilesPlace::channel(2);
+    let norway_id = norway.folder_id;
+    bob.move_shared_folder(norway_id, voice)
+        .await
+        .expect("move folder");
+    let view = wait_for(&alice, "the folder moved", |v| {
+        folder(v, "Norway").is_some_and(|f| f.channel_id == 2)
+            && find(v, "notes.txt").is_some_and(|f| f.folder_id.is_none())
+    })
+    .await;
+    let map = find(&view, "map.txt").expect("map");
+    assert_eq!((map.channel_id, map.folder_id), (2, Some(norway_id)));
+
+    // Deleting it with its files takes the map along.
+    bob.remove_shared_folder(norway_id, true)
+        .await
+        .expect("delete");
+    let view = wait_for(&alice, "the folder is gone", |v| v.folders.len() == 1).await;
+    assert!(find(&view, "map.txt").is_none());
+    assert_eq!(view.files.len(), 1);
+
+    // A new session lists the folders again.
+    bob.disconnect().await;
+    connect(&bob, &store, port, "Bob", &cert_fp).await;
+    wait_for(&bob, "bob's folders after reconnecting", |v| {
+        ready(v) && folder(v, "Trips").is_some()
+    })
+    .await;
+
+    alice.disconnect().await;
+    bob.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server_handle).await;
+    let _ = std::fs::remove_dir_all(&tmp);
 }

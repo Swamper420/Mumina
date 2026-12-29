@@ -19,6 +19,7 @@ use crate::config::ServerError;
 pub(crate) mod accounts;
 mod blobs;
 mod channels;
+mod folders;
 mod history;
 mod interactions;
 mod library;
@@ -103,6 +104,9 @@ impl ServerStore {
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16000;
+             PRAGMA mmap_size = 67108864;
 
              CREATE TABLE IF NOT EXISTS channels (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,

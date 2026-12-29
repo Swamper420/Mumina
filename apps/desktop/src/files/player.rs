@@ -7,6 +7,7 @@ use std::rc::Rc;
 use mumina_client_core::{MediaPlayerCommand, MediaPlayerStatus, SharedFileView};
 use slint::SharedString;
 
+use super::tree::Place;
 use super::{FilesUi, view};
 use crate::app::FilesPresenter;
 use crate::media_pump::{MediaPump, ms_f32, ms_u64, seek_relative_pos, time_text};
@@ -26,10 +27,10 @@ pub struct ViewerState {
 
 fn file_subtitle(ui: &FilesUi, file: &SharedFileView) -> String {
     format!(
-        "{} · {} · #{}",
+        "{} · {} · {}",
         format_bytes(file.byte_len),
         file.uploader_nickname,
-        ui.channel_name(file.channel_id)
+        ui.with_tree(|tree, _| tree.path_text(Place::of(file)))
     )
 }
 
@@ -98,7 +99,6 @@ pub fn open_image(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileV
     fs.set_viewer_loading(true);
     fs.set_viewer_image(slint::Image::default());
     fs.set_viewer_open(true);
-    ui.render_details();
 
     let ctrl = app.ctrl();
     let media_id = file.media_id.clone();
@@ -193,7 +193,6 @@ pub fn open_media(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileV
     fs.set_player_duration(0.0);
     fs.set_player_time(SharedString::new());
     fs.set_player_open(true);
-    ui.render_details();
 
     let ctrl = app.ctrl();
     let media_id = file.media_id.clone();

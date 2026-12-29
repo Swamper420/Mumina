@@ -245,6 +245,28 @@ impl TransferObserver {
     }
 }
 
+/// What an upload is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadDest {
+    /// A chat attachment: listed once a message carries it.
+    Chat,
+    /// The Shared Files library, in this folder of the channel (`None`: its top level).
+    Library(Option<mumina_protocol::FolderId>),
+}
+
+impl UploadDest {
+    fn options(self, details: mumina_protocol::MediaDetails) -> mumina_protocol::UploadOptions {
+        mumina_protocol::UploadOptions {
+            library: self != Self::Chat,
+            folder_id: match self {
+                Self::Chat => None,
+                Self::Library(folder_id) => folder_id,
+            },
+            details,
+        }
+    }
+}
+
 /// Outcome of a media upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadOutcome {

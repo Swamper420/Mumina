@@ -132,6 +132,9 @@ struct PeerTrack {
     quiet: bool,
     /// Samples handed out for decoding beyond the ticks played so far.
     ahead: usize,
+    reported_lost: u64,
+    reported_total: u64,
+    reported_late: u64,
 }
 
 impl PeerTrack {
@@ -144,6 +147,9 @@ impl PeerTrack {
             active: false,
             quiet: false,
             ahead: 0,
+            reported_lost: 0,
+            reported_total: 0,
+            reported_late: 0,
         }
     }
 }
@@ -350,6 +356,50 @@ impl WebJitterMixer {
             .filter_map(|(&id, t)| t.active.then_some(id))
             .collect()
     }
+
+    /// Snapshot `[loss_pct_x10, late_per_min]` across active peers since the previous call,
+    /// matching native `ClientController` `VoiceQualityReport` metrics.
+    #[must_use]
+    pub fn take_quality_report(&mut self, elapsed_secs: f32) -> Vec<u16> {
+        let mut d_lost = 0_u64;
+        let mut d_total = 0_u64;
+        let mut d_late = 0_u64;
+        for track in self.peers.values_mut() {
+            let st = track.jitter.stats();
+            let cur_lost = st
+                .plc_frames
+                .saturating_sub(st.waited_frames)
+                .saturating_add(st.fec_recovered)
+                .saturating_add(st.red_recovered)
+                .saturating_add(st.late_dropped)
+                .saturating_add(st.overflow_dropped);
+            let cur_total = st
+                .packets_popped
+                .saturating_sub(st.red_recovered)
+                .saturating_add(cur_lost);
+            d_lost = d_lost.saturating_add(cur_lost.saturating_sub(track.reported_lost));
+            d_total = d_total.saturating_add(cur_total.saturating_sub(track.reported_total));
+            d_late = d_late.saturating_add(st.late_dropped.saturating_sub(track.reported_late));
+            track.reported_lost = cur_lost;
+            track.reported_total = cur_total;
+            track.reported_late = st.late_dropped;
+        }
+        let loss_pct_x10 = if d_total > 0 {
+            ((d_lost as f32 / d_total as f32) * 1000.0)
+                .round()
+                .clamp(0.0, 1000.0) as u16
+        } else {
+            0
+        };
+        let late_per_min = if elapsed_secs > 0.0 {
+            ((d_late as f32 / elapsed_secs) * 60.0)
+                .round()
+                .clamp(0.0, 6000.0) as u16
+        } else {
+            0
+        };
+        vec![loss_pct_x10, late_per_min]
+    }
 }
 
 impl Default for WebJitterMixer {
@@ -427,5 +477,25 @@ mod tests {
                 .iter()
                 .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
         );
+    }
+
+    #[test]
+    fn quality_report_tracks_windowed_loss_and_resets_deltas() {
+        let mut mixer = WebJitterMixer::new();
+        assert_eq!(mixer.take_quality_report(2.0), vec![0, 0]);
+
+        // Deliver seq 0, skip seq 1, deliver seq 2..=9 (1 lost out of 10 = 10.0% -> 100).
+        let toc = 31_u8 << 3;
+        mixer.push_packet(7, 1, 0, 0, 0, &[toc, 1]);
+        for seq in 2..10_u32 {
+            mixer.push_packet(7, 1, seq, seq * 960, 0, &[toc, 1]);
+        }
+        for _ in 0..10 {
+            let _ = mixer.pop_tick_json();
+        }
+        let report = mixer.take_quality_report(2.0);
+        assert_eq!(report[0], 100, "expected 10.0% loss (100), got {report:?}");
+        // Next window with no new traffic reports zero again.
+        assert_eq!(mixer.take_quality_report(2.0), vec![0, 0]);
     }
 }

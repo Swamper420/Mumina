@@ -1,8 +1,23 @@
-// Files window dialogs: Transfer Speed Limits (Rename and Confirm use shared widgets).
+// Dialogs of Files: moving, deleting, naming, and transfer speed limits.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, DialogFrame, ModalBackdrop } from "widgets.slint";
-import { FilesState } from "files_state.slint";
+import { AeroButton, AeroCheckBox, AeroSlider, ConfirmDialog, DialogFrame, ModalBackdrop, PromptDialog } from "widgets.slint";
+import { FileAction, FilesPrompt, FilesState } from "files_state.slint";
+import { FolderTree } from "files_rail.slint";
+
+component Presets inherits HorizontalLayout {
+    in property <[int]> limits;
+    in property <float> current;
+    callback picked(kib: int);
+    spacing: 4px;
+    for kib in root.limits: AeroButton {
+        horizontal-stretch: 1;
+        compact: true;
+        text: kib == 0 ? "Unlimited" : kib < 1024 ? kib + " KiB/s" : kib / 1024 + " MiB/s";
+        active: root.current == kib;
+        clicked => { root.picked(kib); }
+    }
+}
 
 component SpeedLimitSection inherits VerticalLayout {
     in property <string> label;
@@ -38,42 +53,39 @@ component SpeedLimitSection inherits VerticalLayout {
             root.changed();
         }
     }
-    HorizontalLayout {
-        spacing: 4px;
-        for preset in [
-            { label: "Unlimited", kib: 0 },
-            { label: "512 KiB/s", kib: 512 },
-            { label: "2 MiB/s", kib: 2048 },
-            { label: "5 MiB/s", kib: 5120 },
-            { label: "10 MiB/s", kib: 10240 },
-            { label: "25 MiB/s", kib: 25600 },
-        ]: AeroButton {
-            compact: true;
-            text: preset.label;
-            active: root.limit-kib == preset.kib;
-            clicked => {
-                root.limit-kib = preset.kib;
-                root.changed();
-            }
-        }
+    // Six in a row are too many for a phone.
+    if !Theme.touch: Presets {
+        limits: [0, 512, 2048, 5120, 10240, 25600];
+        current: root.limit-kib;
+        picked(kib) => { root.limit-kib = kib; root.changed(); }
+    }
+    if Theme.touch: Presets {
+        limits: [0, 512, 2048];
+        current: root.limit-kib;
+        picked(kib) => { root.limit-kib = kib; root.changed(); }
+    }
+    if Theme.touch: Presets {
+        limits: [5120, 10240, 25600];
+        current: root.limit-kib;
+        picked(kib) => { root.limit-kib = kib; root.changed(); }
     }
 }
 
-export component SpeedLimitsDialog inherits ModalBackdrop {
+component SpeedLimitsDialog inherits ModalBackdrop {
     dismiss => {
         FilesState.limits-open = false;
     }
     DialogFrame {
         title: "Transfer Speed Limits";
         icon: @image-url("icons/telemetry.svg");
-        width: 440px;
-        height: 244px;
+        width: min(parent.width - 16px, Theme.touch ? 480px : 440px);
+        height: min(parent.height - 16px, content.preferred-height + (Theme.touch ? 40px : 32px));
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: max(8px, (parent.height - self.height) / 2);
         close => {
             FilesState.limits-open = false;
         }
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 12px;
             spacing: 10px;
             SpeedLimitSection {
@@ -102,4 +114,95 @@ export component SpeedLimitsDialog inherits ModalBackdrop {
             }
         }
     }
+}
+
+component MoveDialog inherits ModalBackdrop {
+    dismiss => { FilesState.move-open = false; }
+    DialogFrame {
+        title: FilesState.move-title;
+        icon: @image-url("icons/folder-move.svg");
+        width: min(parent.width - 16px, 400px);
+        height: min(parent.height - 24px, 440px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => { FilesState.move-open = false; }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.input;
+                border-width: 1px;
+                border-color: Theme.border-inset;
+                FolderTree {
+                    x: 1px;
+                    y: 3px;
+                    width: parent.width - 2px;
+                    height: parent.height - 4px;
+                    rows: FilesState.move-tree;
+                    active: FilesState.move-target;
+                    picked(key) => { FilesState.move-pick(key); }
+                    fold(key) => { FilesState.move-fold(key); }
+                }
+            }
+            Text {
+                text: FilesState.move-ok ? "To " + FilesState.move-where : "Already there. Choose another folder.";
+                color: FilesState.move-ok ? Theme.text-secondary : Theme.text-muted;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                AeroButton {
+                    text: "New folder…";
+                    icon: @image-url("icons/folder-plus.svg");
+                    enabled: FilesState.move-target != "";
+                    tip: "Make a folder in the chosen one";
+                    clicked => {
+                        FilesState.place-menu(FilesState.move-target);
+                        FilesState.act-menu(FileAction.new-folder);
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                AeroButton {
+                    text: "Cancel";
+                    sound: 7;
+                    clicked => { FilesState.move-open = false; }
+                }
+                AeroButton {
+                    text: "Move here";
+                    primary: true;
+                    enabled: FilesState.move-ok;
+                    clicked => { FilesState.move-accept(); }
+                }
+            }
+        }
+    }
+}
+
+/// Everything that opens over the files, but for menus and players.
+export component FilesDialogs inherits Rectangle {
+    if FilesState.move-open: MoveDialog { }
+    if FilesState.prompt != FilesPrompt.none: PromptDialog {
+        title: FilesState.prompt-title;
+        icon: FilesState.prompt == FilesPrompt.new-folder ? @image-url("icons/folder-plus.svg") : @image-url("icons/edit.svg");
+        placeholder: "Name";
+        submit-text: FilesState.prompt == FilesPrompt.new-folder ? "Create" : "Rename";
+        value <=> FilesState.prompt-text;
+        submit => { FilesState.prompt-accept(); }
+        cancel => { FilesState.prompt = FilesPrompt.none; }
+    }
+    if FilesState.confirm-open: ConfirmDialog {
+        title: FilesState.confirm-title;
+        icon: @image-url("icons/trash.svg");
+        body: FilesState.confirm-text;
+        confirm-text: FilesState.confirm-button;
+        confirm => { FilesState.confirm-accept(); }
+        cancel => { FilesState.confirm-open = false; }
+        if FilesState.confirm-asks-files: AeroCheckBox {
+            text: "Also delete the files in it";
+            checked <=> FilesState.confirm-files;
+        }
+    }
+    if FilesState.limits-open: SpeedLimitsDialog { }
 }

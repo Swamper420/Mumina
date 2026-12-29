@@ -124,6 +124,7 @@ async fn resume_and_dedup_publish_only_on_commit() {
     let req = ChunkedUploadInit {
         options: UploadOptions {
             library: true,
+            folder_id: None,
             details: MediaDetails {
                 modified_ms: Some(42),
                 dimensions: Some((512, 256)),

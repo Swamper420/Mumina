@@ -23,6 +23,9 @@ use mumina_bot::{Bot, BotConfig, BotError, BotEvent, ChannelId, invite_or_env};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "mumina-music-bot",

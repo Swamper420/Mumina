@@ -51,10 +51,11 @@ pub use clipboard::{
 pub use controller::{
     BotPanelView, BotPanelsView, ChatUploadBatch, ClientController, ClientSnapshot,
     ConnectCredential, ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe,
-    InviteSecret, InviteUri, MicTake, ModelAutoInstallState, ModelInstallSource, PeerView,
-    SOUND_MAX, SavedSounds, SessionSignal, ShareAudioOptions, ShareAudioRequest, SharedFileView,
-    SharedFilesView, SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry,
-    install_cue_synth, join_address, panel_request_timeout, parse_invite_uri, split_address,
+    FolderUpload, InviteSecret, InviteUri, MicTake, ModelAutoInstallState, ModelInstallSource,
+    PeerView, SOUND_MAX, SavedSounds, SessionSignal, ShareAudioOptions, ShareAudioRequest,
+    SharedFileView, SharedFilesView, SharedFolderView, SoundRecording, SoundView, SoundsView,
+    VideoCodecStatus, VoiceTelemetry, install_cue_synth, join_address, panel_request_timeout,
+    parse_invite_uri, split_address,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use files::{SharedFiles, SharedFilesStatus};
@@ -64,7 +65,7 @@ pub use media_player::{
     MediaPlayerStatus,
 };
 pub use media_transfer::{
-    TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadOutcome,
+    TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadDest, UploadOutcome,
 };
 pub use models::{ModelInstallStatus, ModelManager};
 pub use mumina_audio::ShareAudioMode;
@@ -72,8 +73,8 @@ pub use mumina_audio::ShareAudioMode;
 pub use mumina_audio::share_audio::android as android_audio;
 pub use mumina_protocol::{
     AccountEvent, AccountId, AccountInfo, AccountRequest, AttachmentMetaDto, AuthCredential,
-    AuthErrorCode, DeviceInfo, InviteInfo, InviteKind, Role, ScreenShareInfo, ServerCapabilities,
-    SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
+    AuthErrorCode, DeviceInfo, FilesPlace, FolderId, InviteInfo, InviteKind, Role, ScreenShareInfo,
+    ServerCapabilities, SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
 pub use mumina_video::{
     CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderInfo,

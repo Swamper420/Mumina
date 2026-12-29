@@ -39,6 +39,10 @@ pub struct MediaDetails {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UploadOptions {
     pub library: bool,
+    /// The folder a library upload goes to. If it was deleted meanwhile, the file goes to the
+    /// channel's top level.
+    #[serde(default)]
+    pub folder_id: Option<crate::FolderId>,
     pub details: MediaDetails,
 }
 /// First frame sent by the client on `StreamKind::MediaUploadChunked`.

@@ -88,10 +88,6 @@ pub struct ServerCapabilities {
     pub member_invites: bool,
     /// Base URL of the web client, when the server hosts one.
     pub web_url: Option<String>,
-    /// Knows the admin requests added after v9.2: [`AccountRequest::SetMuted`],
-    /// [`AccountRequest::RenameAccount`], [`AccountRequest::SignOutAccount`] and
-    /// `ControlMessage::StopPeerScreenShare`. An older server drops a client that sends one.
-    pub moderation: bool,
     /// No account is an admin, so everyone may manage channels.
     pub open_channels: bool,
     /// The most a screen share may send, in kbit/s, when the server sets a limit.
@@ -185,8 +181,7 @@ pub enum AccountRequest {
         account_id: AccountId,
         disabled: bool,
     },
-    /// Mute or unmute an account at the SFU, online or not. Only for servers with
-    /// [`ServerCapabilities::moderation`], like the two below.
+    /// Mute or unmute an account at the SFU, online or not.
     SetMuted {
         account_id: AccountId,
         muted: bool,

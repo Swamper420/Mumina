@@ -67,6 +67,17 @@ export function videoFrameReader(onFrame) {
   return new FrameReader(onFrame, { headerLen: 33, maxLen: 4 * 1024 * 1024, keepHeader: true });
 }
 
+/**
+ * Actionable error when server and web bundle speak different wire protocol versions,
+ * or null when they match.
+ */
+export function protocolMismatchMessage(serverVersion, clientVersion) {
+  if (serverVersion == null || clientVersion == null || serverVersion === clientVersion) {
+    return null;
+  }
+  return `Protocol version mismatch (server v${serverVersion}, web app v${clientVersion}). Reload the page to update.`;
+}
+
 export class MuminaTransport {
   constructor({ onVoice, onVideo, onShareAudio, onMediaToken, onClose }) {
     this.onVoice = onVoice;

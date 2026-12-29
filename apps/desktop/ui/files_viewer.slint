@@ -159,6 +159,7 @@ export component FilesVideoPlayer inherits ModalBackdrop {
 
 /// Docked audio player bar at the bottom of FilesWindow (lets you keep browsing while listening).
 export component FilesAudioBar inherits Rectangle {
+    in property <bool> narrow;
     height: FilesState.player-error != "" ? 76px : 46px;
     background: Theme.glass-dialog;
     border-width: 1px;
@@ -171,13 +172,13 @@ export component FilesAudioBar inherits Rectangle {
         spacing: 3px;
         HorizontalLayout {
             spacing: 8px;
-            Icon {
+            if !root.narrow: Icon {
                 source: @image-url("icons/music.svg");
                 size: 16px;
                 tone: Theme.text-success;
             }
             VerticalLayout {
-                width: 190px;
+                width: root.narrow ? 84px : 190px;
                 alignment: center;
                 Text {
                     text: FilesState.player-title;
@@ -228,7 +229,7 @@ export component FilesAudioBar inherits Rectangle {
                     FilesState.player-set-volume(v);
                 }
             }
-            AeroButton {
+            if !root.narrow: AeroButton {
                 compact: true;
                 primary: FilesState.can-play-for-everyone;
                 text: "Play for everyone";
@@ -240,7 +241,7 @@ export component FilesAudioBar inherits Rectangle {
                     FilesState.play-for-everyone(FilesState.player-id);
                 }
             }
-            if FilesState.player-in-chat: AeroButton {
+            if FilesState.player-in-chat && !root.narrow: AeroButton {
                 compact: true;
                 icon: @image-url("icons/chat.svg");
                 tip: "Go to message in chat";

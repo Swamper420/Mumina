@@ -1,6 +1,6 @@
 # ADR 0010 — Shared Files library (protocol v5 compatible)
 
-- **Status:** Accepted
+- **Status:** Accepted, extended by [ADR 0023](0023-folders-in-shared-files.md) (folders)
 - **Date:** 2026-12-10
 
 ## Context

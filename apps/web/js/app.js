@@ -7,7 +7,7 @@ import {
   parseImportedSeedFile,
   saveDeviceSeed,
 } from './storage.js';
-import { FrameReader, MuminaTransport, STREAM_KIND } from './transport.js';
+import { FrameReader, MuminaTransport, STREAM_KIND, protocolMismatchMessage } from './transport.js';
 import { adminUi } from './admin.js';
 import { panelsUi } from './panels.js';
 import { chatUi } from './chat.js';
@@ -82,6 +82,11 @@ async function boot() {
       state.serverInfo = await resp.json();
       $('server-title').textContent = state.serverInfo.server_name || 'Mumina';
       document.title = `${state.serverInfo.server_name || 'Mumina'} — Mumina`;
+      const mismatch = protocolMismatchMessage(
+        state.serverInfo.protocol_version,
+        wasm.protocol_version(),
+      );
+      if (mismatch) showAuthError(mismatch);
     }
   } catch (err) {
     showAuthError(`Could not reach server: ${err.message}`);
@@ -175,7 +180,17 @@ async function connectWithCredential(credential) {
     },
   });
   state.transport = transport;
-  state.voice = new VoiceEngine(wasm, transport, channels.speakingChanged, state.prefs);
+  state.voice = new VoiceEngine(
+    wasm,
+    transport,
+    channels.speakingChanged,
+    state.prefs,
+    (report) => {
+      if (state.transport === transport) {
+        sendControl({ VoiceQualityReport: report }).catch(() => {});
+      }
+    },
+  );
 
   function failed(error) {
     if (state.transport === transport) handleDisconnected(error?.message || String(error));
@@ -201,6 +216,14 @@ async function connectWithCredential(credential) {
 
 async function handleControlMessage(msg, pendingCredential) {
   if (msg.ServerHello) {
+    const mismatch = protocolMismatchMessage(
+      msg.ServerHello.protocol_version,
+      wasm.protocol_version(),
+    );
+    if (mismatch) {
+      handleDisconnected(mismatch);
+      return;
+    }
     state.maxUploadBytes = msg.ServerHello.max_upload_bytes;
     const nonce = new Uint8Array(msg.ServerHello.nonce);
     const sig = Array.from(wasm.sign_auth_challenge(state.seed, nonce, state.transport.certSha256));
@@ -315,6 +338,8 @@ async function handleControlMessage(msg, pendingCredential) {
     state.capabilities = msg.CapabilitiesUpdated;
     channels.renderChannels();
     await admin.permissionsChanged();
+  } else if (msg.ChannelVoiceAdvice) {
+    state.voice?.setRecommendedRedDepth(msg.ChannelVoiceAdvice.recommended_red_depth);
   } else if (msg.Kicked) {
     handleDisconnected(`Disconnected: ${msg.Kicked.reason}`);
   } else if (msg.ControlError) {

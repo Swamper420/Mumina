@@ -21,8 +21,14 @@ impl ClientSession {
         mime_type: String,
         data: Vec<u8>,
     ) -> Result<AttachmentMetaDto, ClientError> {
-        self.upload_bytes_to(channel_id, filename, mime_type, data, false)
-            .await
+        self.upload_bytes_to(
+            channel_id,
+            filename,
+            mime_type,
+            data,
+            crate::UploadDest::Chat,
+        )
+        .await
     }
     pub async fn upload_bytes_to(
         &self,
@@ -30,10 +36,10 @@ impl ClientSession {
         filename: String,
         mime_type: String,
         data: Vec<u8>,
-        library: bool,
+        dest: crate::UploadDest,
     ) -> Result<AttachmentMetaDto, ClientError> {
         let outcome = crate::media_transfer::upload_bytes_chunked(
-            self, channel_id, filename, mime_type, data, library,
+            self, channel_id, filename, mime_type, data, dest,
         )
         .await?;
         Ok(outcome.meta)
@@ -63,8 +69,14 @@ impl ClientSession {
         mime_type: Option<String>,
         observer: &crate::media_transfer::TransferObserver,
     ) -> Result<crate::media_transfer::UploadOutcome, ClientError> {
-        self.upload_file_to(channel_id, path, mime_type, observer, false)
-            .await
+        self.upload_file_to(
+            channel_id,
+            path,
+            mime_type,
+            observer,
+            crate::UploadDest::Chat,
+        )
+        .await
     }
     pub async fn upload_file_to(
         &self,
@@ -72,7 +84,7 @@ impl ClientSession {
         path: &Path,
         mime_type: Option<String>,
         observer: &crate::TransferObserver,
-        library: bool,
+        dest: crate::UploadDest,
     ) -> Result<crate::media_transfer::UploadOutcome, ClientError> {
         let filename = path
             .file_name()
@@ -87,7 +99,7 @@ impl ClientSession {
             filename,
             resolved_mime,
             observer,
-            library,
+            dest,
         )
         .await
     }

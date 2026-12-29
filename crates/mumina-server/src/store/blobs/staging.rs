@@ -224,6 +224,7 @@ impl ServerStore {
                             && s.expected_sha256 == req.content_sha256
                             && s.expected_byte_len == req.byte_len
                             && s.options.library == req.options.library
+                            && s.options.folder_id == req.options.folder_id
                     })
                     .map(|(id, _)| id.clone())
             });

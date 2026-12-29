@@ -3389,6 +3389,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "libmimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libopus_sys"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3607,6 +3616,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimalloc"
+version = "0.1.52"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+dependencies = [
+ "libmimalloc-sys",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3686,7 +3704,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3694,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3715,11 +3733,12 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
  "hex",
+ "mimalloc",
  "mumina-audio",
  "mumina-client-core",
  "mumina-crypto",
@@ -3742,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3750,7 +3769,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "ashpd",
  "base64 0.23.1",
@@ -3780,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3792,7 +3811,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3806,6 +3825,7 @@ dependencies = [
  "jiff",
  "jni 0.22.5",
  "libc",
+ "mimalloc",
  "mumina-chicken",
  "mumina-client-core",
  "mumina-desktop-ui",
@@ -3827,12 +3847,13 @@ dependencies = [
  "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
+ "windows",
  "winresource",
 ]
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3840,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -3852,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -3870,7 +3891,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -3889,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -3908,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -3918,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3933,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3943,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3951,16 +3972,18 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
  "clap",
+ "flate2",
  "futures-util",
  "hex",
  "hyper",
  "hyper-util",
+ "mimalloc",
  "mumina-chicken",
  "mumina-crypto",
  "mumina-draw",
@@ -3989,7 +4012,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4007,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4027,7 +4050,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4046,7 +4069,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "9.3.0"
+version = "10.0.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",

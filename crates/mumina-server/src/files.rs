@@ -1,5 +1,5 @@
-//! `StreamKind::Files`: the Shared Files library. Answers list / add / rename / remove requests
-//! and forwards the store's change feed to the client for as long as the stream stays open.
+//! `StreamKind::Files`: the Shared Files library. Answers list / add / rename / move / remove
+//! requests for files and folders, and forwards the store's change feed to the client for as long as the stream stays open.
 
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{RwLock, mpsc};
 use tracing::debug;
 
+use crate::config::ServerError;
 use crate::state::ServerState;
 use crate::store::ServerStore;
 use crate::transport::{PeerRecv, PeerSend};
@@ -70,54 +71,108 @@ async fn answer(
     is_admin: bool,
     store: &ServerStore,
 ) -> Vec<FilesFrame> {
-    let error = |request_id: u64, err: crate::config::ServerError| FilesFrame::Error {
-        request_id: Some(request_id),
-        message: err.to_string(),
+    let done = |request_id: u64, result: Result<(), ServerError>| match result {
+        Ok(()) => vec![FilesFrame::Done { request_id }],
+        Err(err) => vec![FilesFrame::Error {
+            request_id: Some(request_id),
+            message: match err {
+                ServerError::Store(reason) => reason,
+                err => err.to_string(),
+            },
+        }],
     };
     match frame {
-        FilesFrame::List { request_id } => match store.list_shared_files().await {
-            Ok(pages) => {
-                let last = pages.len().saturating_sub(1);
-                pages
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, files)| FilesFrame::Listing {
-                        request_id,
-                        files,
-                        done: i == last,
-                    })
-                    .collect()
-            }
-            Err(err) => vec![error(request_id, err)],
+        FilesFrame::List { request_id } => match list(request_id, store).await {
+            Ok(pages) => pages,
+            Err(err) => done(request_id, Err(err)),
         },
         FilesFrame::AddToLibrary {
             request_id,
             media_id,
-        } => match store.add_to_library(media_id, account, is_admin).await {
-            Ok(_) => vec![FilesFrame::Done { request_id }],
-            Err(err) => vec![error(request_id, err)],
-        },
+        } => {
+            let result = store.add_to_library(media_id, account, is_admin).await;
+            done(request_id, result.map(drop))
+        }
         FilesFrame::Rename {
             request_id,
             media_id,
             filename,
-        } => match store
-            .rename_shared_file(media_id, account, is_admin, filename)
-            .await
-        {
-            Ok(_) => vec![FilesFrame::Done { request_id }],
-            Err(err) => vec![error(request_id, err)],
-        },
+        } => {
+            let result = store
+                .rename_shared_file(media_id, account, is_admin, filename)
+                .await;
+            done(request_id, result.map(drop))
+        }
         FilesFrame::Remove {
             request_id,
             media_id,
-        } => match store.remove_from_library(media_id, account, is_admin).await {
-            Ok(_) => vec![FilesFrame::Done { request_id }],
-            Err(err) => vec![error(request_id, err)],
+        } => {
+            let result = store.remove_from_library(media_id, account, is_admin).await;
+            done(request_id, result.map(drop))
+        }
+        FilesFrame::CreateFolder {
+            request_id,
+            place,
+            name,
+        } => match store.create_folder(place, name, account).await {
+            Ok(folder) => vec![FilesFrame::FolderCreated { request_id, folder }],
+            Err(err) => done(request_id, Err(err)),
         },
+        FilesFrame::RenameFolder {
+            request_id,
+            folder_id,
+            name,
+        } => {
+            let result = store.rename_folder(folder_id, name, account, is_admin);
+            done(request_id, result.await)
+        }
+        FilesFrame::MoveFolder {
+            request_id,
+            folder_id,
+            to,
+        } => {
+            let result = store.move_folder(folder_id, to, account, is_admin);
+            done(request_id, result.await)
+        }
+        FilesFrame::RemoveFolder {
+            request_id,
+            folder_id,
+            delete_files,
+        } => {
+            let result = store.remove_folder(folder_id, delete_files, account, is_admin);
+            done(request_id, result.await)
+        }
+        FilesFrame::MoveFiles {
+            request_id,
+            media_ids,
+            to,
+        } => {
+            let result = store.move_files(media_ids, to, account, is_admin);
+            done(request_id, result.await)
+        }
         other => {
             debug!(?other, "ignoring a server-only Files frame from a client");
             Vec::new()
         }
     }
+}
+
+/// The folders, then the files.
+async fn list(request_id: u64, store: &ServerStore) -> Result<Vec<FilesFrame>, ServerError> {
+    let folders = store.list_folders().await?;
+    let pages = store.list_shared_files().await?;
+    let last = pages.len().saturating_sub(1);
+    let folders = folders.into_iter().map(|folders| FilesFrame::Folders {
+        request_id,
+        folders,
+    });
+    let files = pages
+        .into_iter()
+        .enumerate()
+        .map(|(i, files)| FilesFrame::Listing {
+            request_id,
+            files,
+            done: i == last,
+        });
+    Ok(folders.chain(files).collect())
 }

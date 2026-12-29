@@ -1,9 +1,7 @@
 //! Exercise the real chat list and wheel dispatch.
 use std::rc::Rc;
 
-use mumina_desktop_ui::{
-    AppWindow, FileRow, FileTile, FilesState, MenuState, PageId, Store, Theme,
-};
+use mumina_desktop_ui::{AppWindow, FileTile, FilesState, MenuState, PageId, Store, Theme};
 use slint::platform::{self, Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, VecModel};
 
@@ -118,11 +116,10 @@ fn chat_scroll_and_prepend() {
         "open context menu leaked wheel events to chat"
     );
 
-    // Touchpad Ctrl+wheel on FileGrid accumulates small deltas instead of
+    // Touchpad Ctrl+wheel on the files accumulates small deltas instead of
     // jumping one full tile-size step per tiny event.
     let files = ui.global::<FilesState>();
     files.set_status(1);
-    files.set_shown(1);
     files.set_tile_size(140);
     files.set_view_mode(0);
     let tiles = Rc::new(VecModel::from(vec![FileTile {
@@ -131,12 +128,7 @@ fn chat_scroll_and_prepend() {
         kind: 1,
         ..Default::default()
     }]));
-    files.set_rows(
-        Rc::new(VecModel::from(vec![FileRow {
-            tiles: tiles.into(),
-        }]))
-        .into(),
-    );
+    files.set_items(tiles.into());
     store.set_page(PageId::Files);
     let _ = messages();
     window.dispatch_event(WindowEvent::KeyPressed {

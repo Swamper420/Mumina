@@ -5,12 +5,12 @@
 //! message carries it, and its channel still exists. Chat attachments are never deleted here:
 //! bots reuse uploaded `media_id`s across messages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::Arc;
 
-use mumina_protocol::{FILES_LIST_PAGE, FilesFrame, PublicKeyBytes, SharedFileDto};
-use rusqlite::{Connection, OptionalExtension, params};
+use mumina_protocol::{FILES_LIST_PAGE, FilesFrame, FilesPlace, PublicKeyBytes, SharedFileDto};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use tokio::sync::broadcast;
 
 use super::{
@@ -27,7 +27,11 @@ const LISTED_FILE_SELECT: &str = "SELECT a.media_id, a.channel_id, a.uploader_pu
             (SELECT MAX(ma.message_id) FROM message_attachments ma
               JOIN messages m ON m.id = ma.message_id
               WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL),
-            acc.display_name, COALESCE(acc.role = 2, 0), a.content_sha256
+            acc.display_name, COALESCE(acc.role = 2, 0), a.content_sha256, a.folder_id,
+            (SELECT m.channel_id FROM message_attachments ma
+              JOIN messages m ON m.id = ma.message_id
+              WHERE ma.attachment_id = a.media_id AND m.deleted_at_ms IS NULL
+              ORDER BY m.id DESC LIMIT 1)
      FROM attachments a
      JOIN channels c ON c.id = a.channel_id
      LEFT JOIN accounts acc ON acc.account_id = a.uploader_pubkey";
@@ -39,6 +43,10 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), ServerError> {
             "ALTER TABLE attachments ADD COLUMN library INTEGER NOT NULL DEFAULT 0;",
         )?;
     }
+    if !has_column(conn, "attachments", "folder_id")? {
+        conn.execute_batch("ALTER TABLE attachments ADD COLUMN folder_id INTEGER;")?;
+    }
+    super::folders::create_table(conn)?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_messages_attachment_id ON messages (attachment_id);
          CREATE INDEX IF NOT EXISTS idx_attachments_created ON attachments (created_at_ms DESC);",
@@ -72,6 +80,8 @@ fn read_listed_row(
     let message_id: Option<i64> = row.get(8)?;
     let nickname: Option<String> = row.get(9)?;
     let is_bot = row.get::<_, i64>(10)? != 0;
+    let folder_id: Option<i64> = row.get(12)?;
+    let message_channel: Option<i64> = row.get(13)?;
     if !in_library && message_id.is_none() {
         return Ok(None);
     }
@@ -90,13 +100,38 @@ fn read_listed_row(
     Ok(Some(SharedFileDto {
         meta,
         channel_id,
+        folder_id,
         uploader_pubkey,
         uploader_nickname: nickname.unwrap_or_else(|| "unknown".to_string()),
         uploader_is_bot: is_bot,
         created_at_unix_ms,
         in_library,
         message_id,
+        message_channel_id: message_channel.and_then(|id| u16::try_from(id).ok()),
     }))
+}
+
+/// Which of several files with the same content are listed: one in each place of the library, or
+/// the newest post when none is in the library. Rows come library first, then newest first.
+#[derive(Default)]
+struct Listed(HashMap<Vec<u8>, HashSet<FilesPlace>>);
+
+impl Listed {
+    fn takes(&mut self, sha256: Vec<u8>, file: &SharedFileDto) -> bool {
+        if sha256.is_empty() {
+            return true;
+        }
+        let place = FilesPlace {
+            channel_id: file.channel_id,
+            folder_id: file.folder_id,
+        };
+        let places = self.0.entry(sha256).or_default();
+        if file.in_library || places.is_empty() {
+            places.insert(place)
+        } else {
+            false
+        }
+    }
 }
 
 /// The listing entry of `media_id`, or `None` when it is not listed.
@@ -113,7 +148,7 @@ fn load_listed(
     }
 }
 
-/// Push the current deduplicated listing state for `media_id` (and any duplicates sharing its
+/// Push the current listing state for `media_id` (and any duplicates sharing its
 /// `content_sha256`) to every open Files stream.
 pub(super) fn notify_file(inner: &ServerStoreInner, conn: &Connection, media_id: &str) {
     if inner.library_tx.receiver_count() == 0 {
@@ -155,29 +190,21 @@ fn notify_file_for_sha(
         return;
     };
 
-    let group = load_listed_by_sha256(inner, conn, hash);
-    match group {
-        Ok(mut files) => {
-            if files.is_empty() {
-                let _ = inner.library_tx.send(FilesFrame::Removed {
-                    media_id: media_id.to_string(),
-                });
-                return;
+    match load_listed_by_sha256(inner, conn, hash) {
+        Ok(files) => {
+            let mut seen = Listed::default();
+            let (winners, losers): (Vec<_>, Vec<_>) = files
+                .into_iter()
+                .partition(|file| seen.takes(hash.to_vec(), file));
+            let is_listed = |id: &str| winners.iter().any(|f| f.meta.media_id == id);
+            let gone = losers.into_iter().map(|f| f.meta.media_id);
+            let changed = (!is_listed(media_id)).then(|| media_id.to_string());
+            for id in gone.filter(|id| id != media_id).chain(changed) {
+                let _ = inner.library_tx.send(FilesFrame::Removed { media_id: id });
             }
-            let winner = files.remove(0);
-            if winner.meta.media_id != media_id {
-                let _ = inner.library_tx.send(FilesFrame::Removed {
-                    media_id: media_id.to_string(),
-                });
+            for file in winners {
+                let _ = inner.library_tx.send(FilesFrame::Upsert(file));
             }
-            for loser in files {
-                if loser.meta.media_id != media_id {
-                    let _ = inner.library_tx.send(FilesFrame::Removed {
-                        media_id: loser.meta.media_id,
-                    });
-                }
-            }
-            let _ = inner.library_tx.send(FilesFrame::Upsert(winner));
         }
         Err(err) => {
             tracing::warn!(error = %err, "could not load a changed shared file; asking clients to resync");
@@ -186,7 +213,7 @@ fn notify_file_for_sha(
     }
 }
 
-/// Every listed row sharing `sha256`, winner first (`in_library` preferred, then newest).
+/// Every row sharing `sha256` that could be listed, library files first, then newest first.
 fn load_listed_by_sha256(
     inner: &ServerStoreInner,
     conn: &Connection,
@@ -217,7 +244,10 @@ pub(super) fn notify_resync(inner: &ServerStoreInner) {
 }
 
 /// Uploader and library flag of `media_id` (its channel must still exist).
-fn load_owner(conn: &Connection, media_id: &str) -> Result<(PublicKeyBytes, bool), ServerError> {
+pub(super) fn load_owner(
+    conn: &Connection,
+    media_id: &str,
+) -> Result<(PublicKeyBytes, bool), ServerError> {
     let row = conn
         .query_row(
             "SELECT a.uploader_pubkey, a.library
@@ -236,7 +266,7 @@ fn load_owner(conn: &Connection, media_id: &str) -> Result<(PublicKeyBytes, bool
     Ok((uploader, library != 0))
 }
 
-fn check_manage(
+pub(super) fn check_manage(
     uploader: &PublicKeyBytes,
     requester: &PublicKeyBytes,
     is_admin: bool,
@@ -259,6 +289,78 @@ pub enum LibraryRemoval {
     KeptInChat,
 }
 
+/// Take one library file out of the library: delete it, or leave it to the chat messages that
+/// carry it. Also returns the blob whose file has to be deleted after the commit.
+pub(super) fn remove_row(
+    tx: &Transaction<'_>,
+    media_id: &str,
+) -> Result<(LibraryRemoval, Option<String>), ServerError> {
+    // Deleted messages drop their attachment_id, so any reference is a live message.
+    let posted_in: Option<i64> = tx
+        .query_row(
+            "SELECT m.channel_id FROM message_attachments ma
+             JOIN messages m ON m.id = ma.message_id
+             WHERE ma.attachment_id = ?1 AND m.deleted_at_ms IS NULL
+             ORDER BY m.id DESC LIMIT 1",
+            params![media_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(channel) = posted_in {
+        // Back to where it was posted, in case it was moved to another channel.
+        tx.execute(
+            "UPDATE attachments SET library = 0, folder_id = NULL, channel_id = ?2
+             WHERE media_id = ?1",
+            params![media_id, channel],
+        )?;
+        return Ok((LibraryRemoval::KeptInChat, None));
+    }
+    let blob_id: String = tx.query_row(
+        "SELECT COALESCE(blob_id, media_id) FROM attachments WHERE media_id = ?1",
+        params![media_id],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "DELETE FROM attachments WHERE media_id = ?1",
+        params![media_id],
+    )?;
+    let unused = super::blobs::cleanup_blob_if_unreferenced(tx, &blob_id)?;
+    Ok((LibraryRemoval::Deleted, unused.then_some(blob_id)))
+}
+
+pub(super) fn delete_blob_files(inner: &ServerStoreInner, blob_ids: &[String]) {
+    for blob_id in blob_ids {
+        if let Err(err) = fs::remove_file(inner.media_dir.join(format!("{blob_id}.enc"))) {
+            tracing::warn!(error = %err, "could not delete a removed file's blob");
+        }
+    }
+}
+
+/// `media_id`, and the library files with the same content in the same place that `requester`
+/// may change too. Only one of them is listed, so they move and go together.
+pub(super) fn same_file_ids(
+    conn: &Connection,
+    media_id: &str,
+    requester: &PublicKeyBytes,
+    is_admin: bool,
+) -> Result<Vec<String>, ServerError> {
+    let mut stmt = conn.prepare(
+        "SELECT b.media_id FROM attachments a JOIN attachments b
+           ON b.content_sha256 = a.content_sha256 AND b.channel_id = a.channel_id
+          AND b.folder_id IS a.folder_id AND b.library = 1
+         WHERE a.media_id = ?1 AND a.library = 1 AND length(a.content_sha256) > 0
+           AND b.media_id != ?1 AND (?3 OR b.uploader_pubkey = ?2)",
+    )?;
+    let twins = stmt.query_map(params![media_id, requester.as_slice(), is_admin], |r| {
+        r.get(0)
+    })?;
+    let mut ids = vec![media_id.to_owned()];
+    for twin in twins {
+        ids.push(twin?);
+    }
+    Ok(ids)
+}
+
 impl ServerStore {
     /// Receive library change events (`Upsert` / `Removed` / `Resync`).
     #[must_use]
@@ -266,8 +368,8 @@ impl ServerStore {
         self.inner.library_tx.subscribe()
     }
 
-    /// Every listed file (deduplicated by `content_sha256`, preferring library entries then
-    /// newest), newest first, split into `FILES_LIST_PAGE`-sized pages.
+    /// Every listed file (see `Listed` for files with the same content), newest first, split into
+    /// `FILES_LIST_PAGE`-sized pages.
     pub async fn list_shared_files(&self) -> Result<Vec<Vec<SharedFileDto>>, ServerError> {
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
@@ -284,19 +386,15 @@ impl ServerStore {
                  ORDER BY a.library DESC, a.created_at_ms DESC, a.media_id ASC"
             ))?;
             let mut rows = stmt.query([])?;
-            let mut seen_sha: HashMap<Vec<u8>, ()> = HashMap::new();
+            let mut seen = Listed::default();
             let mut unique: Vec<SharedFileDto> = Vec::new();
             while let Some(row) = rows.next()? {
                 let sha256: Vec<u8> = row.get(11).unwrap_or_default();
-                if !sha256.is_empty() && seen_sha.contains_key(&sha256) {
-                    continue;
-                }
                 match read_listed_row(&inner, row) {
                     Ok(Some(file)) => {
-                        if !sha256.is_empty() {
-                            seen_sha.insert(sha256, ());
+                        if seen.takes(sha256, &file) {
+                            unique.push(file);
                         }
-                        unique.push(file);
                     }
                     Ok(None) => {}
                     // One corrupt row must not hide the whole library.
@@ -431,50 +529,23 @@ impl ServerStore {
             if !in_library {
                 return Err(ServerError::Store("the file is not in the library".into()));
             }
-            // Deleted messages drop their attachment_id, so any reference is a live message.
-            let in_chat: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM message_attachments ma
-                                JOIN messages m ON m.id = ma.message_id
-                                WHERE ma.attachment_id = ?1 AND m.deleted_at_ms IS NULL)",
+            let sha256: Vec<u8> = tx.query_row(
+                "SELECT content_sha256 FROM attachments WHERE media_id = ?1",
                 params![&media_id],
                 |r| r.get(0),
             )?;
-            let mut blob_to_delete: Option<String> = None;
-            let mut deleted_sha256: Option<Vec<u8>> = None;
-            let outcome = if in_chat {
-                tx.execute(
-                    "UPDATE attachments SET library = 0 WHERE media_id = ?1",
-                    params![&media_id],
-                )?;
-                LibraryRemoval::KeptInChat
-            } else {
-                let (blob_id, sha256): (String, Vec<u8>) = tx.query_row(
-                    "SELECT COALESCE(blob_id, media_id), content_sha256 FROM attachments WHERE media_id = ?1",
-                    params![&media_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                deleted_sha256 = Some(sha256);
-                tx.execute(
-                    "DELETE FROM attachments WHERE media_id = ?1",
-                    params![&media_id],
-                )?;
-                if super::blobs::cleanup_blob_if_unreferenced(&tx, &blob_id)? {
-                    blob_to_delete = Some(blob_id);
+            let mut outcome = LibraryRemoval::Deleted;
+            let mut blobs = Vec::new();
+            for id in same_file_ids(&tx, &media_id, &requester, is_admin)? {
+                let (kind, blob) = remove_row(&tx, &id)?;
+                if id == media_id {
+                    outcome = kind;
                 }
-                LibraryRemoval::Deleted
-            };
+                blobs.extend(blob);
+            }
             tx.commit()?;
-            if let Some(blob_id) = blob_to_delete {
-                let blob = inner.media_dir.join(format!("{blob_id}.enc"));
-                if let Err(err) = fs::remove_file(&blob) {
-                    tracing::warn!(error = %err, "could not delete a removed file's blob");
-                }
-            }
-            if let Some(sha) = deleted_sha256.as_deref() {
-                notify_file_for_sha(&inner, &conn, &media_id, Some(sha));
-            } else {
-                notify_file(&inner, &conn, &media_id);
-            }
+            delete_blob_files(&inner, &blobs);
+            notify_file_for_sha(&inner, &conn, &media_id, Some(&sha256));
             Ok(outcome)
         })
         .await

@@ -219,18 +219,36 @@ impl MuminaServer {
     }
 }
 
-async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<(), ServerError> {
-    let conn = incoming.await.map_err(mumina_net::NetError::from)?;
+/// Deadline for an unauthenticated connection to open its initial stream and complete
+/// `ClientAuth`, even if the peer sends transport keepalives.
+pub(crate) const AUTH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-    let (first_send, mut first_recv) =
-        conn.accept_bi().await.map_err(mumina_net::NetError::from)?;
-    let kind = read_stream_kind(&mut first_recv).await?;
+/// Deadline for a dedicated audio-only QUIC connection to complete `StreamKind::VoiceBind`.
+const VOICE_BIND_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<(), ServerError> {
+    let Ok(incoming_res) = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, incoming).await else {
+        return Ok(());
+    };
+    let conn = incoming_res.map_err(mumina_net::NetError::from)?;
+
+    let open_first = async {
+        let (send, mut recv) = conn.accept_bi().await.map_err(mumina_net::NetError::from)?;
+        let kind = read_stream_kind(&mut recv).await?;
+        Ok::<_, ServerError>((send, recv, kind))
+    };
+    let Ok(first_res) = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, open_first).await else {
+        conn.close(0u32.into(), b"handshake timed out");
+        return Ok(());
+    };
+    let (first_send, first_recv, kind) = first_res?;
     match kind {
         StreamKind::Control => {}
         StreamKind::VoiceBind => {
             return handle_voice_bind_connection(conn, first_send, first_recv, shared).await;
         }
         other => {
+            conn.close(0u32.into(), b"expected Control or VoiceBind stream first");
             return Err(ServerError::InvalidConfig(format!(
                 "expected Control or VoiceBind stream first, got {other:?}"
             )));
@@ -287,14 +305,19 @@ async fn handle_voice_bind_connection(
     mut recv: quinn::RecvStream,
     shared: Shared,
 ) -> Result<(), ServerError> {
-    let (session_id, token) = read_voice_bind(&mut recv).await?;
+    let Ok(bind_res) = tokio::time::timeout(VOICE_BIND_TIMEOUT, read_voice_bind(&mut recv)).await
+    else {
+        conn.close(0u32.into(), b"voice bind timed out");
+        return Ok(());
+    };
+    let (session_id, token) = bind_res?;
     let bound = shared
         .state
         .write()
         .await
         .bind_voice_connection(session_id, token, conn.clone());
     let reply = if bound { VOICE_BIND_OK } else { VOICE_BIND_ERR };
-    let _ = send.write_all(&[reply]).await;
+    let _ = tokio::time::timeout(VOICE_BIND_TIMEOUT, send.write_all(&[reply])).await;
     let _ = send.finish();
     if !bound {
         debug!(session_id, "rejected invalid VoiceBind token");
@@ -453,16 +476,21 @@ async fn authenticate(
         nonce,
         max_upload_bytes: shared.config.max_upload_bytes,
     };
-    ctrl_send
-        .write_cbor_frame(&hello)
-        .await
-        .map_err(ServerError::Store)?;
-
-    let Some(auth_msg) = ctrl_recv
-        .read_cbor_frame::<ControlMessage>()
-        .await
-        .map_err(|e| ServerError::Store(e.to_string()))?
-    else {
+    let exchange = async {
+        ctrl_send
+            .write_cbor_frame(&hello)
+            .await
+            .map_err(ServerError::Store)?;
+        ctrl_recv
+            .read_cbor_frame::<ControlMessage>()
+            .await
+            .map_err(|e| ServerError::Store(e.to_string()))
+    };
+    let Ok(auth_res) = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, exchange).await else {
+        conn.close(b"authentication timed out");
+        return Ok(None);
+    };
+    let Some(auth_msg) = auth_res? else {
         return Ok(None);
     };
     let other = |reason| AuthFailure::Refused {

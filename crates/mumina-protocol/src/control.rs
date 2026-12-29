@@ -121,8 +121,7 @@ pub enum ControlMessage {
         session_id: SessionId,
         channel_id: Option<ChannelId>,
     },
-    /// Admin -> server: end the screen share of a peer. Only for servers with
-    /// [`ServerCapabilities::moderation`].
+    /// Admin -> server: end the screen share of a peer.
     StopPeerScreenShare {
         session_id: SessionId,
     },

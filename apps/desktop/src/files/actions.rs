@@ -1,17 +1,18 @@
-//! Files window actions: chunked uploads & downloads with live progress/cancel, in-window
-//! playback/viewing, Go to message, Play for everyone (Watch Party), publish, rename, and remove.
+//! What the menus, buttons and keys of Files do: open and play things in the window, download, post,
+//! Go to message, Play for everyone (Watch Party), and hand the rest to `folders` and `moving`.
 
-use mumina_client_core::SharedFileView;
 use slint::SharedString;
 use std::rc::Rc;
 
-use super::transfers;
-use super::{FilesUi, player, view};
+use super::tree::Place;
+use super::{FilesUi, player, transfers, view};
+use crate::FileAction;
 use crate::app::FilesPresenter;
 
-fn notice(ui: &FilesUi, text: impl Into<SharedString>) {
+pub(super) fn notice(ui: &FilesUi, text: impl Into<SharedString>) {
     let fs = ui.state();
     fs.set_error(SharedString::new());
+    fs.set_can_undo(false);
     fs.set_notice(text.into());
 }
 
@@ -21,8 +22,59 @@ pub(super) fn error(ui: &FilesUi, text: impl Into<SharedString>) {
     fs.set_error(text.into());
 }
 
-fn selected(ui: &FilesUi) -> Option<SharedFileView> {
-    ui.selected()
+impl FilesUi {
+    /// What the next menu is about: one folder, or the selection ("").
+    pub(super) fn menu_for(&self, key: &str) {
+        self.local.borrow_mut().menu_place = Place::parse(key);
+        let ids = self.menu_ids();
+        self.state().set_menu_subject(self.subject(&ids));
+    }
+
+    pub(super) fn menu_ids(&self) -> Vec<String> {
+        let place = self.local.borrow().menu_place;
+        place.map_or_else(|| self.selection(), |place| vec![place.key()])
+    }
+}
+
+/// Do something with `ids`; without any, with the open folder.
+pub fn act(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, action: FileAction, ids: Vec<String>) {
+    let first = ids.first().cloned().unwrap_or_default();
+    let place = match (Place::parse(&first), ids.len()) {
+        (Some(place), 1) => place,
+        _ => ui.place(),
+    };
+    match action {
+        FileAction::Open => open(app, ui, &first),
+        FileAction::Download => transfers::download(app, ui, &ids),
+        FileAction::Move => ui.move_ask(ids),
+        FileAction::Rename => ui.rename_ask(&ids),
+        FileAction::Delete => ui.remove_ask(&ids),
+        FileAction::Post => post(app, ui, &first),
+        FileAction::Jump => go_to_message(app, ui, &first),
+        FileAction::Party => play_for_everyone(app, ui, &first),
+        FileAction::CopyName => app.ui.invoke_copy_to_clipboard(ui.subject(&ids).item.name),
+        FileAction::ByUploader => {
+            if let Some(file) = ui.file(&first) {
+                // Search terms end at a space.
+                let name = file.uploader_nickname.split_whitespace().next();
+                let fs = ui.state();
+                fs.set_query(format!("from:{}", name.unwrap_or_default()).into());
+                fs.set_search_open(true);
+                ui.changed();
+            }
+        }
+        FileAction::ShowFolder => match (Place::parse(&first), ui.file(&first)) {
+            (Some(folder), _) => {
+                let parent = ui.with_tree(|tree, _| tree.parent(folder));
+                ui.show_in(parent, first);
+            }
+            (None, Some(file)) => ui.show_in(Place::of(&file), first),
+            _ => {}
+        },
+        FileAction::NewFolder => ui.new_folder_ask(place),
+        FileAction::Upload => transfers::pick_uploads(app, ui, place),
+        FileAction::UploadFolder => transfers::pick_upload_folder(app, ui, place),
+    }
 }
 
 fn short_limit(kib_s: u32) -> String {
@@ -45,7 +97,7 @@ pub fn sync_speed_limits(ui: &FilesUi, up_kib: u32, down_kib: u32) {
         fs.set_download_limit_kib(down_kib as f32);
     }
     let label = match (up_kib > 0, down_kib > 0) {
-        (false, false) => "Speed".to_string(),
+        (false, false) => String::new(),
         (true, false) => format!("↑{}", short_limit(up_kib)),
         (false, true) => format!("↓{}", short_limit(down_kib)),
         (true, true) => format!("↑{} ↓{}", short_limit(up_kib), short_limit(down_kib)),
@@ -64,14 +116,17 @@ pub fn apply_speed_limits(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
     app.spawn_try(async move { ctrl.set_transfer_speed_limits(up_kib, down_kib).await });
 }
 
-/// Open a file RIGHT INSIDE the Files window (images in the Files lightbox, videos/audio in the
-/// Files media player, other files saved to Downloads).
+/// Go into a folder, or open a file inside Files (images in the lightbox, videos and audio in the
+/// media player). Other files are saved to Downloads.
 pub fn open(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
+    if let Some(place) = Place::parse(id) {
+        return ui.go(place);
+    }
     let Some(file) = ui.file(id) else { return };
     match view::kind_of(&file.mime_type, &file.filename) {
         view::IMAGE => player::open_image(app, ui, &file),
         view::VIDEO | view::AUDIO => player::open_media(app, ui, &file),
-        _ => save_file(app, ui, &file),
+        _ => save_by_id(app, ui, id),
     }
 }
 
@@ -79,13 +134,11 @@ pub fn open(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
 pub fn go_to_message(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
     let Some(file) = ui.file(id) else { return };
     let Some(message_id) = file.message_id else {
-        notice(
-            ui,
-            "This file is only in the library (not attached to a chat message).",
-        );
-        return;
+        return notice(ui, "This file is not attached to a chat message.");
     };
-    app.go_to_message(file.channel_id, message_id);
+    // It may have been moved to another channel's folder since.
+    let channel = file.message_channel_id.unwrap_or(file.channel_id);
+    app.go_to_message(channel, message_id);
 }
 
 /// Start a synchronized watch party for everyone in the user's current voice channel (or queue
@@ -141,125 +194,19 @@ pub fn play_for_everyone(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
 }
 
 pub fn save_by_id(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
-    if let Some(file) = ui.file(id) {
-        save_file(app, ui, &file);
-    }
+    transfers::download(app, ui, &[id.to_owned()]);
 }
 
-fn save_file(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, file: &SharedFileView) {
-    transfers::download(app, ui, std::slice::from_ref(file));
-}
-
-pub fn post(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
-    let Some(file) = selected(ui) else { return };
+fn post(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, id: &str) {
+    let Some(file) = ui.file(id) else { return };
     let channel = ui.channel_name(file.channel_id);
     let ctrl = app.ctrl();
     let me = Rc::clone(ui);
     app.spawn(
         async move { ctrl.post_shared_file(file.media_id, String::new()).await },
         move |_, res| match res {
-            Ok(()) => notice(&me, format!("Posted {} in #{channel}.", file.filename)),
+            Ok(()) => notice(&me, format!("Posted {} in {channel}.", file.filename)),
             Err(e) => error(&me, format!("Could not post the file: {e}")),
-        },
-    );
-}
-
-pub fn publish(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
-    let Some(file) = selected(ui) else { return };
-    let ctrl = app.ctrl();
-    let me = Rc::clone(ui);
-    app.spawn(
-        async move { ctrl.add_to_library(file.media_id).await },
-        move |_, res| match res {
-            Ok(()) => notice(&me, format!("Added {} to the library.", file.filename)),
-            Err(e) => error(&me, format!("Could not add the file: {e}")),
-        },
-    );
-}
-
-pub fn rename_start(ui: &Rc<FilesUi>) {
-    let Some(file) = selected(ui) else { return };
-    let fs = ui.state();
-    ui.local.borrow_mut().rename = Some(file.media_id);
-    fs.set_rename_text(file.filename.into());
-    fs.set_rename_open(true);
-}
-
-pub fn rename_commit(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
-    let fs = ui.state();
-    let name = fs.get_rename_text().trim().to_string();
-    fs.set_rename_open(false);
-    let Some(id) = ui.local.borrow_mut().rename.take() else {
-        return;
-    };
-    let Some(file) = ui.file(&id) else { return };
-    if name.is_empty() || name == file.filename {
-        return;
-    }
-    let ctrl = app.ctrl();
-    let me = Rc::clone(ui);
-    app.spawn(
-        async move { ctrl.rename_shared_file(file.media_id, name).await },
-        move |_, res| {
-            if let Err(e) = res {
-                error(&me, format!("Could not rename the file: {e}"));
-            }
-        },
-    );
-}
-
-pub fn remove_ask(ui: &Rc<FilesUi>) {
-    let files = ui.selection();
-    if files.is_empty() || files.iter().any(|f| !f.can_manage || !f.in_library) {
-        return;
-    }
-    let deleted = files.iter().filter(|f| f.message_id.is_none()).count();
-    let subject = if files.len() == 1 {
-        format!("“{}”", files[0].filename)
-    } else {
-        format!("{} files", files.len())
-    };
-    let text = format!(
-        "Remove {subject} from the library? {deleted} will be deleted for everyone. {} will stay attached to chat.",
-        files.len() - deleted
-    );
-    ui.local.borrow_mut().remove = files;
-    let fs = ui.state();
-    fs.set_confirm_text(text.into());
-    fs.set_confirm_open(true);
-}
-
-pub fn remove_confirm(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>) {
-    ui.state().set_confirm_open(false);
-    let files = std::mem::take(&mut ui.local.borrow_mut().remove);
-    if files.is_empty()
-        || files.iter().any(|f| {
-            ui.file(&f.media_id).is_none_or(|now| {
-                now.message_id != f.message_id || !now.can_manage || !now.in_library
-            })
-        })
-    {
-        return error(
-            ui,
-            "The selection changed on the server. Review it before removing files.",
-        );
-    }
-    let ctrl = app.ctrl();
-    let me = ui.clone();
-    app.spawn(
-        async move {
-            let mut done = 0;
-            for f in files {
-                ctrl.remove_shared_file(f.media_id)
-                    .await
-                    .map_err(|e| format!("Removed {done}. Stopped at {} — {e}", f.filename))?;
-                done += 1;
-            }
-            Ok(done)
-        },
-        move |_, result: Result<usize, String>| match result {
-            Ok(n) => notice(&me, format!("Removed {n} from the library.")),
-            Err(e) => error(&me, e),
         },
     );
 }

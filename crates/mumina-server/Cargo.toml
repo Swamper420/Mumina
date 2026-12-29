@@ -17,6 +17,7 @@ games = ["dep:mumina-games-server"]
 web = [
     "dep:axum",
     "dep:base64",
+    "dep:flate2",
     "dep:futures-util",
     "dep:hyper",
     "dep:hyper-util",
@@ -32,10 +33,12 @@ axum = { version = "0.8", optional = true, features = ["ws"] }
 base64 = { workspace = true, optional = true }
 bytes.workspace = true
 clap.workspace = true
+flate2 = { workspace = true, optional = true }
 futures-util = { version = "0.3", optional = true }
 hex.workspace = true
 hyper = { version = "1", optional = true, features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1", optional = true, features = ["tokio", "server-auto", "http1", "http2"] }
+mimalloc.workspace = true
 mumina-crypto.workspace = true
 mumina-games-server = { workspace = true, optional = true }
 mumina-net.workspace = true

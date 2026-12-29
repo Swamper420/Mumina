@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 mod account;
 mod chat;
+mod files;
 #[cfg(feature = "games")]
 mod games;
 mod moderation;

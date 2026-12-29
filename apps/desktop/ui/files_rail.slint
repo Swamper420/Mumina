@@ -1,0 +1,288 @@
+// Side bar of Files: everything, one's own, and every channel with its folders.
+
+import { Theme } from "theme.slint";
+import { FlatIconButton, Icon, ScrollArea, TipArea, UiSound } from "widgets.slint";
+import { FileAction, FilesMenu, FilesState, FileTreeRow } from "files_state.slint";
+import { KindIcon } from "files_tile.slint";
+import { EdgeScroll } from "files_tools.slint";
+
+component RailItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <int> count;
+    in property <string> place;
+    in property <string> tip;
+    property <bool> active: FilesState.place == root.place;
+    height: Theme.touch ? 44px : 28px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.active ? Theme.row-selected-border.with-alpha(0.7) : transparent;
+    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            FilesState.go(root.place);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 9px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tone: root.active ? Theme.text-accent : Theme.text-secondary;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.active ? Theme.text-bright : Theme.text;
+            font-size: Theme.font-size;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count > 0: Text {
+            text: root.count;
+            color: root.active ? Theme.text-accent : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { FilesState.go(root.place); }
+}
+
+component TreeItem inherits Rectangle {
+    in property <FileTreeRow> data;
+    in property <bool> active;
+    in property <bool> hovered;
+    in property <bool> dropping;
+    border-radius: Theme.radius-sm;
+    border-width: root.dropping ? 2px : 1px;
+    border-color: root.dropping ? #6ec6ff : root.active ? Theme.row-selected-border.with-alpha(0.7) : transparent;
+    background: root.active || root.dropping ? Theme.row-selected-glass : root.hovered ? Theme.row-hover-accent : transparent;
+    HorizontalLayout {
+        padding-left: 3px + root.data.depth * (Theme.touch ? 18px : 13px);
+        padding-right: 9px;
+        spacing: Theme.touch ? 8px : 5px;
+        Icon {
+            size: Theme.touch ? 13px : 9px;
+            source: root.data.expanded ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
+            tone: Theme.text-secondary;
+            opacity: root.data.expandable ? 1 : 0;
+        }
+        VerticalLayout {
+            alignment: center;
+            KindIcon {
+                kind: 0;
+                place-kind: root.data.kind;
+                width: Theme.touch ? 18px : 14px;
+                height: self.width;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.name;
+            color: root.active ? Theme.text-bright : Theme.text;
+            font-size: Theme.font-size;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.data.files > 0: Text {
+            text: root.data.files;
+            color: root.active ? Theme.text-accent : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+    callback opened();
+    accessible-role: button;
+    accessible-label: root.data.name;
+    accessible-action-default => { root.opened(); }
+}
+
+/// A tree of folders. Its rows are placed by arithmetic, so dragged files can be dropped on them.
+export component FolderTree inherits Rectangle {
+    in property <[FileTreeRow]> rows;
+    in property <string> active;
+    // Takes what is dragged.
+    in property <bool> takes-drops;
+    callback picked(string);
+    callback fold(string);
+    callback menu(string, length, length);
+
+    property <length> row-height: Theme.touch ? 42px : 26px;
+    property <int> first: clamp(floor(-area.content-y / root.row-height), 0, max(0, root.rows.length - 1));
+    property <int> shown: clamp(ceil(area.visible-height / root.row-height) + 1, 0, root.rows.length - root.first);
+
+    function scroll-to(y: length) {
+        area.content-y = -clamp(y, 0px, max(0px, area.content-height - area.visible-height));
+    }
+
+    property <int> drop-row: !root.takes-drops || !FilesState.drag-active || FilesState.drag-x < area.absolute-position.x
+            || FilesState.drag-x > area.absolute-position.x + area.width
+            || FilesState.drag-y < area.absolute-position.y || FilesState.drag-y >= area.absolute-position.y + min(area.height, root.rows.length * root.row-height + area.content-y)
+        ? -1 : floor((FilesState.drag-y - area.absolute-position.y - area.content-y) / root.row-height);
+    property <string> drop-key: root.drop-row >= 0 && root.drop-row < root.rows.length ? root.rows[root.drop-row].key : "";
+    property <string> last-drop;
+    changed drop-key => {
+        if root.drop-key != "" {
+            FilesState.drag-target = root.drop-key;
+        } else if FilesState.drag-target == root.last-drop {
+            FilesState.drag-target = "";
+        }
+        root.last-drop = root.drop-key;
+    }
+    // Held over a closed folder, it opens.
+    Timer {
+        interval: 700ms;
+        running: root.drop-key != "";
+        triggered => {
+            let row = root.rows[root.drop-row];
+            if row.expandable && !row.expanded { root.fold(row.key); }
+        }
+    }
+
+    area := ScrollArea {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(1px, root.rows.length * root.row-height + 4px);
+        ta := TipArea {
+            y: -area.content-y;
+            width: area.visible-width;
+            height: area.visible-height;
+            mouse-cursor: self.under >= 0 ? pointer : default;
+            property <int> under: self.has-hover ? root.at(self.mouse-y) : -1;
+            clicked => {
+                let i = root.at(self.mouse-y);
+                if i >= 0 && !self.long-pressed {
+                    let row = root.rows[i];
+                    let chevron = 6px + row.depth * (Theme.touch ? 18px : 13px) + (Theme.touch ? 26px : 12px);
+                    UiSound.play(6);
+                    if row.expandable && self.mouse-x < chevron {
+                        root.fold(row.key);
+                    } else {
+                        root.picked(row.key);
+                    }
+                }
+            }
+            double-clicked => {
+                let i = root.at(self.mouse-y);
+                if i >= 0 && root.rows[i].expandable && !root.rows[i].expanded { root.fold(root.rows[i].key); }
+            }
+            pointer-event(e) => {
+                let i = root.at(self.mouse-y);
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && i >= 0 {
+                    root.menu(root.rows[i].key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            for n in root.shown: TreeItem {
+                property <int> index: root.first + n;
+                x: 3px;
+                y: self.index * root.row-height + area.content-y;
+                width: ta.width - 6px;
+                height: root.row-height;
+                data: root.rows[self.index];
+                opened => { root.picked(self.data.key); }
+                active: root.active == self.data.key;
+                hovered: ta.under == self.index;
+                dropping: root.drop-row == self.index && FilesState.can-drop(self.data.key);
+            }
+        }
+    }
+    pure function at(y: length) -> int {
+        let i = floor((y - area.content-y) / root.row-height);
+        i >= 0 && i < root.rows.length ? i : -1
+    }
+    EdgeScroll {
+        active: root.takes-drops && FilesState.drag-active && FilesState.drag-x >= area.absolute-position.x && FilesState.drag-x <= area.absolute-position.x + area.width;
+        at: FilesState.drag-y - area.absolute-position.y;
+        span: area.visible-height;
+        scroll(by) => { root.scroll-to(-area.content-y + by); }
+    }
+}
+
+export component FilesRail inherits Rectangle {
+    background: Theme.glass-sidebar;
+    clip: true;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border-dark;
+    }
+    VerticalLayout {
+        padding-right: 1px;
+        VerticalLayout {
+            padding: 6px;
+            padding-bottom: 2px;
+            spacing: 1px;
+            vertical-stretch: 0;
+            RailItem {
+                icon: @image-url("icons/grid.svg");
+                text: "All files";
+                count: FilesState.all-count;
+                place: "all";
+                tip: "Everything shared on this server";
+            }
+            RailItem {
+                icon: @image-url("icons/person.svg");
+                text: "My uploads";
+                count: FilesState.mine-count;
+                place: "mine";
+                tip: "What you shared, here or in chat";
+            }
+            RailItem {
+                icon: @image-url("icons/history.svg");
+                text: "Opened recently";
+                place: "opened";
+                tip: "What you opened or downloaded since Mumina started";
+            }
+        }
+        HorizontalLayout {
+            height: Theme.touch ? 38px : 26px;
+            padding-left: 13px;
+            padding-right: 7px;
+            Text {
+                horizontal-stretch: 1;
+                text: "FOLDERS";
+                color: Theme.text-muted;
+                font-size: Theme.font-size-caption;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                FlatIconButton {
+                    width: Theme.touch ? 40px : 24px;
+                    height: Theme.touch ? 36px : 22px;
+                    icon-size: Theme.touch ? 14px : 11px;
+                    icon: @image-url("icons/plus.svg");
+                    enabled: FilesState.status == 1 && FilesState.upload-target != "";
+                    tip: "New folder in " + FilesState.upload-target;
+                    clicked => {
+                        FilesState.place-menu(FilesState.place);
+                        FilesState.act-menu(FileAction.new-folder);
+                    }
+                }
+            }
+        }
+        FolderTree {
+            vertical-stretch: 1;
+            rows: FilesState.tree;
+            active: FilesState.place;
+            takes-drops: true;
+            picked(key) => { FilesState.go(key); }
+            fold(key) => { FilesState.fold(key); }
+            menu(key, x, y) => {
+                FilesState.place-menu(key);
+                FilesState.open-menu(FilesMenu.items, x, y);
+            }
+        }
+    }
+}

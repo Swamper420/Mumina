@@ -109,6 +109,7 @@ pub(super) fn insert_dedup_attachment_in_tx(
     options: mumina_protocol::UploadOptions,
     blob: &BlobRecord,
 ) -> Result<AttachmentMetaDto, ServerError> {
+    let place = super::folders::upload_place(tx, channel_id, options)?;
     let media_id = generate_media_id();
     let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
         details: options.details,
@@ -126,11 +127,11 @@ pub(super) fn insert_dedup_attachment_in_tx(
         "INSERT INTO attachments (
              media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
              file_nonce_prefix, dek_nonce, dek_ciphertext,
-             meta_nonce, meta_ciphertext, created_at_ms, blob_id,library
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             meta_nonce, meta_ciphertext, created_at_ms, blob_id, library, folder_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             &media_id,
-            i64::from(channel_id),
+            i64::from(place.channel_id),
             uploader_pubkey.as_slice(),
             byte_len_i64,
             sha256.as_slice(),
@@ -142,6 +143,7 @@ pub(super) fn insert_dedup_attachment_in_tx(
             now,
             &blob.blob_id,
             options.library,
+            place.folder_id,
         ],
     )?;
 
@@ -229,6 +231,7 @@ pub(super) fn commit_new_blob_and_attachment(
         ],
     )?;
 
+    let place = super::folders::upload_place(&tx, channel_id, options)?;
     let meta_bytes = serde_json::to_vec(&StoredAttachmentMeta {
         details: options.details,
         filename: safe_filename.clone(),
@@ -243,11 +246,11 @@ pub(super) fn commit_new_blob_and_attachment(
         "INSERT INTO attachments (
              media_id, channel_id, uploader_pubkey, byte_len, content_sha256,
              file_nonce_prefix, dek_nonce, dek_ciphertext,
-             meta_nonce, meta_ciphertext, created_at_ms, blob_id,library
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             meta_nonce, meta_ciphertext, created_at_ms, blob_id, library, folder_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             &blob_id,
-            i64::from(channel_id),
+            i64::from(place.channel_id),
             uploader_pubkey.as_slice(),
             byte_len_i64,
             expected_sha256.as_slice(),
@@ -259,6 +262,7 @@ pub(super) fn commit_new_blob_and_attachment(
             now,
             &blob_id,
             options.library,
+            place.folder_id,
         ],
     )?;
     tx.commit()?;

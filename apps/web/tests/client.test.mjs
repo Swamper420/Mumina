@@ -7,7 +7,7 @@ import { adminUi, inviteTitle, movedOrder } from '../js/admin.js';
 import { VoiceEngine } from '../js/voice.js';
 import { channelsUi, volumeKey } from '../js/channels.js';
 import { Outbox } from '../js/delivery.js';
-import { FrameReader, MuminaTransport, STREAM_KIND } from '../js/transport.js';
+import { FrameReader, MuminaTransport, STREAM_KIND, protocolMismatchMessage } from '../js/transport.js';
 import { VideoViewer } from '../js/video.js';
 import { chatUi } from '../js/chat.js';
 
@@ -489,4 +489,34 @@ test('stream kinds and WebSocket tags are those of the server', () => {
   for (const [, name, value] of tags) {
     assert.equal(server.match(new RegExp(`\\b${name}: u8 = (0x\\w+)`))?.[1], value, name);
   }
+});
+
+test('protocol version check rejects mismatched server hello and voice adapts RED depth', () => {
+  assert.equal(protocolMismatchMessage(10, 10), null);
+  assert.match(protocolMismatchMessage(10, 9), /server v10, web app v9/);
+
+  let currentDepth = 1;
+  const reports = [];
+  const voiceWasm = {
+    ...wasm,
+    WebVoiceRedEncoder: class {
+      set_red_depth(d) { currentDepth = d; }
+      reset() {}
+    },
+    WebJitterMixer: class {
+      free() {}
+      speaking_senders() { return []; }
+      take_quality_report() { return Uint16Array.of(35, 12); }
+    },
+  };
+  const voice = new VoiceEngine(voiceWasm, null, () => {}, {}, (r) => reports.push(r));
+  voice.move(1);
+  assert.equal(currentDepth, 1);
+  voice.setRecommendedRedDepth(2);
+  assert.equal(currentDepth, 2);
+  assert.deepEqual(voice.pollQualityReport(2.0), { loss_pct_x10: 35, late_per_min: 12 });
+  assert.deepEqual(reports, [{ loss_pct_x10: 35, late_per_min: 12 }]);
+  // Moving channels resets per-channel RED advice back to 1x.
+  voice.move(2);
+  assert.equal(currentDepth, 1);
 });

@@ -1,3 +1,14 @@
+# All x86_64 users run Haswell+ / Excavator+ CPUs (x86-64-v3: AVX2, FMA, BMI1/2, SSE4.2).
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+# Modern ARM64 servers/bots (Armv8.2-A features: LSE atomics, CRC, RDM, dotprod — Pi 5, Ampere Altra, Graviton2+).
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+lse,+crc,+rdm,+dotprod"]
+
 [alias]
 # Desktop client with a hot-reloading UI: `.slint` edits show up on save. It has its own target
 # directory, so switching back to a normal build does not rebuild Slint. Add

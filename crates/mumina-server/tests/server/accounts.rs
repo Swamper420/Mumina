@@ -7,7 +7,8 @@ use mumina_crypto::IdentityKeypair;
 use mumina_net::{recv_voice_datagram, send_voice_datagram};
 use mumina_protocol::{
     AccountEvent, AccountInfo, AccountRequest, AuthCredential, AuthErrorCode, ControlMessage,
-    DeviceInfo, InviteInfo, InviteKind, PROTOCOL_VERSION, Role, VoiceDatagram, VoiceFlags,
+    DeviceInfo, InviteInfo, InviteKind, PROTOCOL_VERSION, Role, StreamKind, VoiceDatagram,
+    VoiceFlags,
 };
 use mumina_server::admin::AccountAdmin;
 use mumina_server::{ServerStore, init_data_dir};
@@ -594,5 +595,32 @@ async fn the_admins_of_a_v8_server_stay_admins() {
     assert_eq!((admin.account_id, admin.role), (id, Role::Admin));
     assert_eq!(admin.peers[0].username, "old_admin");
     drop(admin);
+    clean_up(server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stalled_voice_bind_and_bad_initial_stream_are_closed_promptly() {
+    let server = start("preauth-deadlines").await;
+
+    // 1. Opening any stream other than Control or VoiceBind first closes immediately.
+    let (_ep1, bad_conn) = server.dial().await;
+    let (mut bad_send, _bad_recv) = bad_conn.open_bi().await.expect("open_bi");
+    mumina_net::write_stream_kind(&mut bad_send, StreamKind::Chat)
+        .await
+        .expect("write kind");
+    tokio::time::timeout(Duration::from_secs(2), bad_conn.closed())
+        .await
+        .expect("bad initial stream closed promptly");
+
+    // 2. Opening VoiceBind and stalling without sending the 18-byte token closes within ~2 s.
+    let (_ep2, stalled_conn) = server.dial().await;
+    let (mut vb_send, _vb_recv) = stalled_conn.open_bi().await.expect("open_bi");
+    mumina_net::write_stream_kind(&mut vb_send, StreamKind::VoiceBind)
+        .await
+        .expect("write kind");
+    tokio::time::timeout(Duration::from_secs(4), stalled_conn.closed())
+        .await
+        .expect("stalled VoiceBind closed promptly");
+
     clean_up(server).await;
 }

@@ -1,304 +1,110 @@
-// Files window (a second native window): browse every file shared on the server (library
-// uploads and chat attachments), upload into the library, and save / post / rename / remove.
+// Files: everything shared on the server, in folders. `FilesView` puts the parts together for a page
+// of the main window, its own window (`FilesWindow`) and phones.
 
-import { FileMenu, Grip, Transfers } from "files_tools.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, AeroSlider, Banner, ConfirmDialog, DialogFrame, FlatIconButton, ModalBackdrop, Muted, PageHeader, PromptDialog, ScrollView, SectionHeader, StatusBar, TipArea, UiSound, WindowFrame } from "widgets.slint";
-import { FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files_state.slint";
-import { FileGrid, FileList, KindIcon } from "files_grid.slint";
+import { AeroButton, Banner, PageHeader, WindowFrame } from "widgets.slint";
+import { FileAction, FileCrumb, FilesMenu, FilesPrompt, FilesState, FileSubject, FileTile, FileTransfer, FileTreeRow, FileType } from "files_state.slint";
+import { FileItems } from "files_grid.slint";
+import { FilesToolbar, SelectionStrip } from "files_bar.slint";
+import { FilesRail } from "files_rail.slint";
+import { DetailsPane, StatusMessage } from "files_details.slint";
+import { FilesDialogs } from "files_dialogs.slint";
+import { FilesMenus } from "files_menu.slint";
+import { Grip, Transfers } from "files_tools.slint";
+import { KindIcon } from "files_tile.slint";
 import { FilesAudioBar, FilesImageViewer, FilesVideoPlayer } from "files_viewer.slint";
 
-import { DetailsPane, StatusMessage } from "files_details.slint";
-import { SpeedLimitsDialog } from "files_dialogs.slint";
-export { FilesState, FileTransfer, FileTile, FileRow, FileNavItem }
+export { FileAction, FileCrumb, FilesMenu, FilesPrompt, FilesState, FileSubject, FileTile, FileTransfer, FileTreeRow, FileType }
 
-component NavRow inherits Rectangle {
-    in property <FileNavItem> item;
-    in property <int> kind;
-    in property <bool> active;
-    callback clicked();
-    height: Theme.touch ? 36px : 24px;
-    border-radius: 2px;
-    border-width: root.active || ta.has-hover ? 1px : 0px;
-    border-color: root.active ? Theme.row-selected-border : Theme.row-hover-border;
-    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            if !root.active {
-                UiSound.play(6);
-            }
-            root.clicked();
-        }
+/// What the last action did, with Undo when that takes it back.
+component NoticeStrip inherits Rectangle {
+    height: Theme.touch ? 44px : 28px;
+    background: #14283cf0;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.row-hover-border;
+    }
+    Timer {
+        interval: 9s;
+        triggered => { FilesState.notice = ""; }
     }
     HorizontalLayout {
-        padding-left: 8px;
+        padding-left: 12px;
         padding-right: 8px;
-        spacing: 7px;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: FilesState.notice;
+            color: Theme.text-primary-bright;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if FilesState.can-undo: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                text: "Undo";
+                icon: @image-url("icons/undo.svg");
+                tip: "Move it back (Ctrl+Z)";
+                clicked => { FilesState.undo(); }
+            }
+        }
+    }
+}
+
+/// What is dragged, next to the pointer.
+component DragGhost inherits Rectangle {
+    property <bool> ok: FilesState.drag-target != "" && FilesState.can-drop(FilesState.drag-target);
+    width: min(230px, row.preferred-width);
+    height: 34px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.ok ? Theme.border-accent : Theme.border-control;
+    background: Theme.popup-bg;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.popup-shadow;
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 12px;
+        spacing: 9px;
         VerticalLayout {
             alignment: center;
             KindIcon {
-                kind: root.kind;
-                width: 13px;
-                height: 13px;
+                kind: FilesState.drag-item.kind;
+                place-kind: FilesState.drag-item.place-kind;
+                width: 17px;
+                height: 17px;
             }
         }
         Text {
-            text: root.item.label;
-            color: root.active ? #ffffff : Theme.text;
+            text: FilesState.drag-count > 1 ? FilesState.drag-count + " items" : FilesState.drag-item.name;
+            color: Theme.text-bright;
             font-size: Theme.font-size;
-            font-weight: root.active ? 600 : 400;
+            font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
-            horizontal-stretch: 1;
         }
-        Text {
-            text: root.item.count;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-small;
-            vertical-alignment: center;
-        }
-    }
-}
-
-component NavPane inherits Rectangle {
-    // Phone layout: picking a category or folder goes back to the files.
-    in property <bool> closable;
-    background: Theme.glass-sidebar;
-    border-width: 1px;
-    border-color: Theme.border-dark;
-    ScrollView {
-        VerticalLayout {
-            alignment: start;
-            SectionHeader {
-                title: "Show";
-            }
-            VerticalLayout {
-                padding: 4px;
-                spacing: 1px;
-                for c in FilesState.categories: NavRow {
-                    item: c;
-                    kind: c.id == 0 ? 0 : c.id;
-                    active: FilesState.category == c.id;
-                    clicked => {
-                        FilesState.category = c.id;
-                        FilesState.filters-changed();
-                        if root.closable { FilesState.nav-open = false; }
-                    }
-                }
-            }
-            SectionHeader {
-                title: "Folders";
-            }
-            VerticalLayout {
-                padding: 4px;
-                spacing: 1px;
-                alignment: start;
-                for f in FilesState.folders: NavRow {
-                    item: f;
-                    kind: 0;
-                    active: FilesState.folder == f.id;
-                    clicked => {
-                        FilesState.folder = f.id;
-                        FilesState.filters-changed();
-                        if root.closable { FilesState.nav-open = false; }
-                    }
-                }
-            }
-            SectionHeader { title: "Filters"; }
-            VerticalLayout {
-                padding: 8px;
-                spacing: 4px;
-                AeroCheckBox {
-                    text: "Uploaded by me";
-                    tip: "Show only files you uploaded";
-                    checked <=> FilesState.mine;
-                    toggled => { FilesState.filters-changed(); }
-                }
-                AeroCheckBox {
-                    text: "Last 7 days";
-                    tip: "Show only files uploaded in the last 7 days";
-                    checked <=> FilesState.recent;
-                    toggled => { FilesState.filters-changed(); }
-                }
-                AeroCheckBox {
-                    text: "Recently accessed";
-                    tip: "Last 100 previews and downloads this session, most recent first";
-                    checked <=> FilesState.accessed;
-                    toggled => { FilesState.filters-changed(); }
-                }
-                AeroButton {
-                    text: "Reset filters";
-                    tip: "Clear search query, folder, category and filter checkboxes";
-                    clicked => {
-                        FilesState.mine = false;
-                        FilesState.recent = false;
-                        FilesState.accessed = false;
-                        FilesState.query = "";
-                        FilesState.folder = -1;
-                        FilesState.category = 0;
-                        FilesState.show-bots = false;
-                        FilesState.library-only = false;
-                        FilesState.filters-changed();
-                    }
-                }
-                AeroCheckBox {
-                    text: "Library only";
-                    tip: "Hide files that were only attached to chat messages";
-                    checked <=> FilesState.library-only;
-                    toggled => {
-                        FilesState.filters-changed();
-                    }
-                }
-                AeroCheckBox {
-                    text: "Include bot posts";
-                    tip: "Show files posted by bots (for example music bot song covers)";
-                    checked <=> FilesState.show-bots;
-                    toggled => {
-                        FilesState.filters-changed();
-                    }
-                }
-                if root.closable: AeroButton {
-                    primary: true;
-                    text: "Show files";
-                    clicked => { FilesState.nav-open = false; }
-                }
-            }
-        }
-    }
-}
-
-component Toolbar inherits Rectangle {
-    out property <bool> searching: search.has-focus;
-    in property <bool> narrow;
-    height: Theme.touch ? 44px : 34px;
-    background: Theme.toolbar;
-    border-width: 1px;
-    border-color: Theme.border-dark;
-    Rectangle {
-        y: 1px;
-        height: 1px;
-        background: Theme.inner-highlight;
-    }
-    HorizontalLayout {
-        padding: 5px;
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 6px;
-        if root.narrow: AeroButton {
-            icon: @image-url("icons/folder.svg");
-            active: FilesState.nav-open;
-            tip: "Categories, folders and filters";
-            clicked => { FilesState.nav-open = !FilesState.nav-open; }
-        }
-        if !root.narrow: AeroButton {
-            text: "←";
-            tip: "Back (Alt+Left)";
-            enabled: FilesState.can-back;
-            clicked => { FilesState.history(-1); }
-        }
-        if !root.narrow: AeroButton {
-            text: "→";
-            tip: "Forward (Alt+Right)";
-            enabled: FilesState.can-forward;
-            clicked => { FilesState.history(1); }
-        }
-        AeroButton {
-            primary: true;
-            icon: @image-url("icons/upload.svg");
-            text: root.narrow ? "" : "Upload...";
-            enabled: FilesState.status == 1 && FilesState.upload-target != "";
-            tip: "Add files to the library" + (FilesState.upload-target != "" ? " (into #" + FilesState.upload-target + ")" : "") + ". You can also drop files on this window.";
-            clicked => {
-                FilesState.upload();
-            }
-        }
-        search := AeroLineEdit {
-            placeholder: Theme.touch ? "Search files" : "Search files (Ctrl+F)";
-            tip: "Try ext:mp4 from:Alice size:>100MB #Music\nUse after:2026-01-01 before:2026-02-01 for a date range";
-            text <=> FilesState.query;
-            edited => {
-                FilesState.filters-changed();
-            }
-        }
-        if FilesState.query != "": FlatIconButton {
-            icon: @image-url("icons/close.svg");
-            icon-size: Theme.touch ? 12px : 9px;
-            width: Theme.touch ? 32px : 22px;
-            tip: "Clear search";
-            clicked => {
-                FilesState.query = "";
-                FilesState.filters-changed();
-            }
-        }
-        if !root.narrow: AeroComboBox {
-            width: 150px;
-            horizontal-stretch: 0;
-            model: FilesState.sort-options;
-            current-index <=> FilesState.sort-index;
-            tip: "Sort order";
-            selected => {
-                FilesState.filters-changed();
-            }
-        }
-        if !root.narrow: AeroButton {
-            icon: @image-url("icons/grid.svg");
-            active: FilesState.view-mode == 0;
-            tip: "Thumbnails";
-            clicked => {
-                FilesState.view-mode = 0; FilesState.preferences();
-            }
-        }
-        if !root.narrow: AeroButton {
-            icon: @image-url("icons/list.svg");
-            active: FilesState.view-mode == 1;
-            tip: "Details list";
-            clicked => {
-                FilesState.view-mode = 1; FilesState.preferences();
-            }
-        }
-        if !root.narrow: AeroButton {
-            icon: @image-url("icons/telemetry.svg");
-            text: FilesState.limits-label;
-            active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
-            tip: "Set upload and download speed limits (applies immediately)";
-            clicked => {
-                FilesState.limits-open = true;
-            }
-        }
-        if !root.narrow: AeroButton {
-            icon: @image-url("icons/refresh.svg");
-            tip: "Reload the list";
-            enabled: FilesState.status != 4;
-            clicked => {
-                FilesState.refresh();
-            }
-        }
-    }
-
-    public function focus-search() {
-        search.focus-input();
     }
 }
 
 export component FilesView inherits Rectangle {
     in property <bool> embedded;
-    // Phone layout: one pane at a time (files, filters or one file's details).
-    property <bool> narrow: Theme.touch && root.width < 720px;
+    // Phones: one pane at a time, and held sideways the bars share a row.
+    property <bool> narrow: Theme.touch && (root.width < 720px || root.height < 480px);
+    property <bool> flat: Theme.touch && root.height < 480px && root.width >= 640px;
+    property <bool> roomy: !root.narrow && root.width >= 900px;
 
     property <int> focus-request: FilesState.focus-request;
     changed focus-request => { keys.focus(); }
     keys := FocusScope {
-        init => {
-            self.focus();
-        }
+        init => { self.focus(); }
         capture-key-pressed(e) => {
-            if e.modifiers.control && (e.text == "f" || e.text == "F") {
-                toolbar.focus-search();
-                return accept;
-            }
             if e.text == Key.Escape {
                 if FilesState.escape() {
+                    keys.focus();
                     return accept;
                 }
                 if root.embedded {
@@ -306,7 +112,11 @@ export component FilesView inherits Rectangle {
                     return accept;
                 }
             }
-            if FilesState.viewer-open && !FilesState.rename-open && !FilesState.confirm-open {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") && !FilesState.has-dialog() {
+                toolbar.focus-search();
+                return accept;
+            }
+            if FilesState.viewer-open && FilesState.menu == FilesMenu.none {
                 if e.text == Key.LeftArrow && FilesState.viewer-has-prev {
                     FilesState.viewer-step(-1);
                     return accept;
@@ -316,60 +126,72 @@ export component FilesView inherits Rectangle {
                     return accept;
                 }
             }
-            if FilesState.player-open && FilesState.player-is-video && !FilesState.rename-open && !FilesState.confirm-open {
+            if FilesState.player-open && FilesState.player-is-video {
                 if e.text == " " {
                     FilesState.player-play-pause();
                     return accept;
                 }
-                if e.text == Key.LeftArrow {
-                    FilesState.player-seek-relative(-5000);
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    FilesState.player-seek-relative(e.text == Key.LeftArrow ? -5000 : 5000);
                     return accept;
                 }
-                if e.text == Key.RightArrow {
-                    FilesState.player-seek-relative(5000);
-                    return accept;
-                }
+            }
+            if FilesState.move-open && FilesState.prompt == FilesPrompt.none && FilesState.move-ok && e.text == Key.Return {
+                FilesState.move-accept();
+                return accept;
+            }
+            if FilesState.confirm-open && e.text == Key.Return {
+                FilesState.confirm-accept();
+                return accept;
             }
             reject
         }
+        // Reached only when no text box took the key.
         key-pressed(e) => {
-            if FilesState.rename-open || FilesState.confirm-open || FilesState.viewer-open || (FilesState.player-open && FilesState.player-is-video) {
+            if FilesState.has-dialog() || toolbar.searching || FilesState.drag-active {
                 return reject;
             }
-            if FilesState.player-open && !FilesState.player-is-video && e.text == " " {
+            if e.modifiers.alt {
+                if e.text == Key.LeftArrow { FilesState.history(-1); return accept; }
+                if e.text == Key.RightArrow { FilesState.history(1); return accept; }
+                if e.text == Key.UpArrow { FilesState.go-up(); return accept; }
+                return reject;
+            }
+            if e.modifiers.control {
+                if e.text == "a" || e.text == "A" { FilesState.select-all(); return accept; }
+                if (e.text == "z" || e.text == "Z") && FilesState.can-undo { FilesState.undo(); return accept; }
+                if e.modifiers.shift && (e.text == "n" || e.text == "N") {
+                    FilesState.place-menu(FilesState.place);
+                    FilesState.act-menu(FileAction.new-folder);
+                    return accept;
+                }
+                return reject;
+            }
+            if e.text == Key.F5 { FilesState.refresh(); return accept; }
+            if e.text == Key.Backspace { FilesState.go-up(); return accept; }
+            let way = e.text == Key.LeftArrow ? 0 : e.text == Key.RightArrow ? 1
+                : e.text == Key.UpArrow ? 2 : e.text == Key.DownArrow ? 3
+                : e.text == Key.Home ? 4 : e.text == Key.End ? 5
+                : e.text == Key.PageUp ? 6 : e.text == Key.PageDown ? 7 : -1;
+            if way >= 0 {
+                items.step(way, e.modifiers.shift);
+                return accept;
+            }
+            if e.text == " " && FilesState.player-open {
                 FilesState.player-play-pause();
                 return accept;
             }
-            if toolbar.searching || FilesState.limits-open || FilesState.menu { return reject; }
-            if e.modifiers.alt && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                FilesState.history(e.text == Key.LeftArrow ? -1 : 1);
+            if FilesState.selection-count == 0 { return reject; }
+            if (e.text == Key.Return || e.text == " ") && FilesState.subject.can-open {
+                FilesState.act(FileAction.open);
                 return accept;
             }
-            if e.modifiers.control && (e.text == "a" || e.text == "A") {
-                FilesState.select-all();
+            if e.text == Key.F2 && FilesState.subject.can-rename {
+                FilesState.act(FileAction.rename);
                 return accept;
             }
-            if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
-                FilesState.navigate(e.text == Key.LeftArrow ? -1 : e.text == Key.RightArrow ? 1 : e.text == Key.UpArrow ? -2 : 2, e.modifiers.shift);
-                return accept;
-            }
-            if !FilesState.has-selection {
-                return reject;
-            }
-            if FilesState.selection-count > 1 {
-                if e.text == Key.Delete && FilesState.removable { FilesState.remove-ask(); return accept; }
-                return reject;
-            }
-            if e.text == Key.Return || (e.text == " " && FilesState.sel.kind <= 3) {
-                FilesState.open(FilesState.selected-id);
-                return accept;
-            }
-            if e.text == Key.F2 && FilesState.sel-can-manage && FilesState.sel.in-library {
-                FilesState.rename-start();
-                return accept;
-            }
-            if e.text == Key.Delete && FilesState.sel-can-manage && FilesState.sel.in-library {
-                FilesState.remove-ask();
+            if e.text == Key.Delete {
+                FilesState.act(FileAction.delete);
                 return accept;
             }
             reject
@@ -380,228 +202,90 @@ export component FilesView inherits Rectangle {
             y: 0;
             width: parent.width;
             height: parent.height;
-            if root.embedded: PageHeader {
+            if root.embedded && !root.flat: PageHeader {
                 icon: @image-url("icons/folder.svg");
                 title: "Files";
                 subtitle: FilesState.subtitle;
-                back => {
-                    FilesState.back();
-                }
-                detach => {
-                    FilesState.detach();
-                }
+                back => { FilesState.back(); }
+                detach => { FilesState.detach(); }
             }
-            toolbar := Toolbar {
+            toolbar := FilesToolbar {
                 narrow: root.narrow;
+                flat: root.flat;
+                has-details: root.roomy;
+                search-done => { keys.focus(); }
             }
             if FilesState.error != "": Banner {
                 text: FilesState.error;
                 tone: Theme.text-danger;
-                close => {
-                    FilesState.error = "";
-                }
-            }
-            if FilesState.notice != "": Banner {
-                text: FilesState.notice;
-                tone: Theme.text-accent;
-                close => {
-                    FilesState.notice = "";
-                }
-            }
-            // Phones: sort, view and limits move into the nav pane's place.
-            if root.narrow && FilesState.nav-open: Rectangle {
-                height: 34px;
-                background: Theme.toolbar;
-                HorizontalLayout {
-                    padding: 5px;
-                    spacing: 6px;
-                    AeroComboBox {
-                        horizontal-stretch: 1;
-                        model: FilesState.sort-options;
-                        current-index <=> FilesState.sort-index;
-                        selected => { FilesState.filters-changed(); }
-                    }
-                    AeroButton {
-                        icon: @image-url("icons/grid.svg");
-                        active: FilesState.view-mode == 0;
-                        clicked => { FilesState.view-mode = 0; FilesState.preferences(); }
-                    }
-                    AeroButton {
-                        icon: @image-url("icons/list.svg");
-                        active: FilesState.view-mode == 1;
-                        clicked => { FilesState.view-mode = 1; FilesState.preferences(); }
-                    }
-                    AeroButton {
-                        icon: @image-url("icons/telemetry.svg");
-                        active: FilesState.upload-limit-kib > 0 || FilesState.download-limit-kib > 0;
-                        clicked => { FilesState.limits-open = true; }
-                    }
-                    AeroButton {
-                        icon: @image-url("icons/refresh.svg");
-                        enabled: FilesState.status != 4;
-                        clicked => { FilesState.refresh(); }
-                    }
-                }
+                close => { FilesState.error = ""; }
             }
             HorizontalLayout {
                 vertical-stretch: 1;
-                if !root.narrow || FilesState.nav-open: NavPane {
-                    width: root.narrow ? root.width : 174px;
-                    closable: root.narrow;
-                }
-                if !(root.narrow && (FilesState.nav-open || FilesState.selection-count == 1)): Rectangle {
+                // The files give way to the strips below them.
+                min-height: 0px;
+                if !root.narrow: FilesRail { width: root.width < 900px ? 172px : 196px; }
+                Rectangle {
                     horizontal-stretch: 1;
                     background: Theme.glass-chat;
-                    border-width: 1px;
-                    border-color: Theme.border-dark;
-                    // Clicking empty space clears the selection and takes focus off the search.
-                    TouchArea {
-                        clicked => {
-                            FilesState.select("");
-                            keys.focus();
-                        }
+                    items := FileItems {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: FilesState.status == 1;
                     }
                     if FilesState.status != 1: StatusMessage {
-                        padding: 30px;
+                        width: parent.width;
+                        height: parent.height;
                     }
-                    if FilesState.status == 1 && FilesState.shown == 0: Muted {
-                        text: FilesState.empty-text;
-                        width: parent.width - 24px;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if root.narrow && FilesState.nav-open: Rectangle {
+                        background: Theme.carbon;
+                        TouchArea { }
+                        FilesRail { width: parent.width; height: parent.height; }
                     }
-                    if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 0: FileGrid { }
-                    if FilesState.status == 1 && FilesState.shown > 0 && FilesState.view-mode == 1: FileList { }
                 }
-                if FilesState.selection-count == 1 && !root.narrow: Grip {
+                if root.roomy && FilesState.details-open: Grip {
                     value <=> FilesState.details-width;
                     low: 210;
                     high: 480;
                     reverse: true;
                 }
-                if FilesState.selection-count == 1 && !root.narrow: DetailsPane {
+                if root.roomy && FilesState.details-open: DetailsPane {
                     width: min(root.width * 0.38, FilesState.details-width * 1px);
                 }
-                // Phones: the selected file's details take the list's place; Back returns.
-                if FilesState.selection-count == 1 && root.narrow && !FilesState.nav-open: VerticalLayout {
-                    horizontal-stretch: 1;
-                    Rectangle {
-                        height: 34px;
-                        background: Theme.toolbar;
-                        HorizontalLayout {
-                            padding: 5px;
-                            AeroButton {
-                                icon: @image-url("icons/arrow-left.svg");
-                                text: "All files";
-                                clicked => { FilesState.select(""); }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                    }
-                    DetailsPane {
-                        vertical-stretch: 1;
-                    }
-                }
             }
-            if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { }
-            if FilesState.selection-count > 1: Rectangle {
-                height: 34px;
-                background: Theme.row-selected-glass;
-                border-width: 1px;
-                border-color: Theme.row-selected-border;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 6px;
-                    spacing: 6px;
-                    Text {
-                        text: FilesState.selection-summary;
-                        color: Theme.text-bright;
-                        font-weight: 700;
-                        font-size: Theme.font-size;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    AeroButton {
-                        compact: true;
-                        icon: @image-url("icons/download.svg");
-                        text: root.narrow ? "" : "Download selected";
-                        tip: "Download all selected files";
-                        clicked => { FilesState.save-selection(); }
-                    }
-                    AeroButton {
-                        compact: true;
-                        danger: true;
-                        icon: @image-url("icons/trash.svg");
-                        text: root.narrow ? "" : "Remove selected";
-                        tip: "Remove selected files from the library";
-                        enabled: FilesState.removable;
-                        clicked => { FilesState.remove-ask(); }
-                    }
-                }
+            if FilesState.notice != "": NoticeStrip { }
+            if FilesState.transfers-open && FilesState.transfer-text != "": Transfers { room: root.height; }
+            if FilesState.player-open && !FilesState.player-is-video: FilesAudioBar { narrow: root.narrow; }
+            if !(root.narrow && FilesState.nav-open): SelectionStrip { narrow: root.narrow; }
+        }
+
+        // Without room for them next to the files, the details lie over them.
+        if FilesState.details-page && !(root.roomy && FilesState.details-open): Rectangle {
+            property <length> side: root.narrow ? root.width : 290px;
+            TouchArea {
+                clicked => { FilesState.details-page = false; }
+                scroll-event(e) => { accept }
             }
-            if FilesState.transfers-open && FilesState.transfer-text != "": Transfers { }
-            StatusBar {
-                pad-x: 8px;
-                Text {
-                    text: FilesState.summary;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Text {
-                    text: FilesState.upload-target != "" ? "Upload to #" + FilesState.upload-target : "";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if FilesState.transfer-text != "": AeroButton {
-                    compact: true;
-                    text: FilesState.transfer-text;
-                    tip: "Show or hide active file transfers";
-                    active: FilesState.transfers-open;
-                    clicked => { FilesState.transfers-open = !FilesState.transfers-open; }
-                }
-                if FilesState.transfers-open && FilesState.transfer-text != "": AeroButton {
-                    compact: true;
-                    text: "Clear finished";
-                    tip: "Clear completed transfers from the list";
-                    clicked => { FilesState.transfer-command(0, "clear"); }
+            background: Theme.backdrop;
+            Rectangle {
+                x: parent.width - self.width;
+                width: parent.side;
+                background: Theme.carbon;
+                TouchArea { scroll-event(e) => { accept } }
+                DetailsPane {
+                    closable: true;
+                    close => { FilesState.escape(); }
                 }
             }
         }
-        if FilesState.menu: FileMenu { }
+        if FilesState.drag-active: DragGhost {
+            x: clamp(FilesState.drag-x - root.absolute-position.x + 14px, 4px, max(4px, root.width - self.width - 4px));
+            y: clamp(FilesState.drag-y - root.absolute-position.y + 12px, 4px, max(4px, root.height - self.height - 4px));
+        }
         if FilesState.viewer-open: FilesImageViewer { }
         if FilesState.player-open && FilesState.player-is-video: FilesVideoPlayer { }
-        if FilesState.rename-open: PromptDialog {
-            title: "Rename file";
-            icon: @image-url("icons/edit.svg");
-            submit-text: "Rename";
-            value <=> FilesState.rename-text;
-            submit => {
-                FilesState.rename-commit();
-            }
-            cancel => {
-                FilesState.rename-open = false;
-            }
-        }
-        if FilesState.confirm-open: ConfirmDialog {
-            title: "Remove from library";
-            icon: @image-url("icons/trash.svg");
-            body: FilesState.confirm-text;
-            confirm-text: "Remove";
-            confirm => {
-                FilesState.remove-confirm();
-            }
-            cancel => {
-                FilesState.confirm-open = false;
-            }
-        }
-        if FilesState.limits-open: SpeedLimitsDialog { }
+        FilesDialogs { }
+        FilesMenus { }
     }
 }
 

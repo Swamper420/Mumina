@@ -27,8 +27,8 @@ use tracing::debug;
 
 use super::WebAppState;
 use crate::server::{
-    authenticate_and_register, finish_session, forward_voice_raw, run_control_loop, serve_stream,
-    write_control,
+    AUTH_HANDSHAKE_TIMEOUT, authenticate_and_register, finish_session, forward_voice_raw,
+    run_control_loop, serve_stream, write_control,
 };
 use crate::transport::{PeerConn, PeerRecv, PeerSend, WebMedia, WebPeerConn};
 
@@ -146,8 +146,9 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
         Arc::new(Mutex::new(HashMap::new()));
 
     // Wait for the client to open stream_id with `StreamKind::Control` first.
-    let Some((ctrl_id, ctrl_send, ctrl_recv)) =
-        wait_for_control_open(&mut ws_stream, ws_out_tx.clone(), Arc::clone(&streams)).await
+    let wait_ctrl = wait_for_control_open(&mut ws_stream, ws_out_tx.clone(), Arc::clone(&streams));
+    let Ok(Some((ctrl_id, ctrl_send, ctrl_recv))) =
+        tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, wait_ctrl).await
     else {
         writer_task.abort();
         media_task.abort();

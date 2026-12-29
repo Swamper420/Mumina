@@ -78,7 +78,6 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     store.set_online_count(i32::try_from(snap.peers.len()).unwrap_or(i32::MAX));
     store.set_is_admin(snap.is_admin());
     store.set_can_manage_channels(snap.can_manage_channels());
-    store.set_moderation(snap.capabilities.moderation);
     store.set_server_muted(
         snap.peers
             .iter()

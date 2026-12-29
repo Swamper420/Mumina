@@ -1,0 +1,341 @@
+// Context menus of Files; on phones they come up from the bottom.
+
+import { Theme } from "theme.slint";
+import { ContextMenuLayerBase, Icon, ModalBackdrop, ScrollView, UiSound } from "widgets.slint";
+import { FileAction, FilesMenu, FilesState, FileSubject } from "files_state.slint";
+import { KindIcon } from "files_tile.slint";
+
+component Item inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> hint;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    // Another menu follows.
+    in property <bool> stays;
+    callback clicked();
+    function run() {
+        if root.enabled {
+            UiSound.play(root.danger ? 3 : 1);
+            if !root.stays { FilesState.menu = FilesMenu.none; }
+            root.clicked();
+        }
+    }
+    height: Theme.touch ? 48px : 25px;
+    border-radius: Theme.radius-xs;
+    background: !root.enabled ? transparent
+        : ta.has-hover ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
+    HorizontalLayout {
+        padding-left: Theme.touch ? 16px : 8px;
+        padding-right: 10px;
+        spacing: Theme.touch ? 14px : 9px;
+        Icon {
+            source: root.icon;
+            size: Theme.touch ? 17px : 12px;
+            tone: !root.enabled ? Theme.text-muted.with-alpha(0.5) : root.danger ? Theme.text-danger : Theme.text-secondary;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.hint != "" && !Theme.touch: Text {
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.run(); }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.run(); }
+}
+
+component Line inherits Rectangle {
+    height: 7px;
+    Rectangle {
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+}
+
+component SubjectItems inherits VerticalLayout {
+    property <FileSubject> s: FilesState.menu-subject;
+    property <int> kind: root.s.item.kind;
+    property <bool> one: root.s.count == 1;
+    property <bool> file: root.one && root.kind > 0;
+    // Channels and their chat folders are not ours to change.
+    property <bool> fixed: root.one && root.kind == 0 && root.s.item.place-kind != 0;
+    spacing: 1px;
+    if root.s.can-open: Item {
+        text: root.kind == 0 ? "Open" : root.kind == 1 ? "View" : "Play";
+        icon: root.kind == 0 ? @image-url("icons/folder.svg") : root.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
+        hint: "Enter";
+        clicked => { FilesState.act-menu(FileAction.open); }
+    }
+    if root.file && (root.kind == 2 || root.kind == 3): Item {
+        text: "Play for everyone";
+        icon: @image-url("icons/speaker.svg");
+        enabled: FilesState.can-play-for-everyone;
+        clicked => { FilesState.act-menu(FileAction.party); }
+    }
+    Item {
+        text: "Download";
+        icon: @image-url("icons/download.svg");
+        enabled: root.s.can-download;
+        clicked => { FilesState.act-menu(FileAction.download); }
+    }
+    if root.file && FilesState.flat: Item {
+        text: "Show in its folder";
+        icon: @image-url("icons/folder.svg");
+        clicked => { FilesState.act-menu(FileAction.show-folder); }
+    }
+    if root.s.can-fill: Line { }
+    if root.s.can-fill: Item {
+        text: "New folder inside…";
+        icon: @image-url("icons/folder-plus.svg");
+        clicked => { FilesState.act-menu(FileAction.new-folder); }
+    }
+    if root.s.can-fill: Item {
+        text: "Upload files into it…";
+        icon: @image-url("icons/upload.svg");
+        clicked => { FilesState.act-menu(FileAction.upload); }
+    }
+    if root.file: Line { }
+    if root.file && root.s.item.in-chat: Item {
+        text: "Go to message";
+        icon: @image-url("icons/chat.svg");
+        clicked => { FilesState.act-menu(FileAction.jump); }
+    }
+    if root.file: Item {
+        text: "Post in " + root.s.channel;
+        icon: @image-url("icons/send.svg");
+        clicked => { FilesState.act-menu(FileAction.post); }
+    }
+    if root.file: Item {
+        text: "More from " + root.s.item.uploader;
+        icon: @image-url("icons/person.svg");
+        clicked => { FilesState.act-menu(FileAction.by-uploader); }
+    }
+    if root.one: Item {
+        text: "Copy name";
+        icon: @image-url("icons/document.svg");
+        clicked => { FilesState.act-menu(FileAction.copy-name); }
+    }
+    if root.file && !FilesState.details-page: Item {
+        text: "Details";
+        icon: @image-url("icons/info.svg");
+        clicked => { FilesState.details-page = true; }
+    }
+    if !root.fixed: Line { }
+    if !root.fixed && root.one: Item {
+        text: "Rename…";
+        icon: @image-url("icons/edit.svg");
+        hint: "F2";
+        enabled: root.s.can-rename;
+        clicked => { FilesState.act-menu(FileAction.rename); }
+    }
+    if !root.fixed: Item {
+        text: root.file && root.s.item.in-chat && root.s.shared == "In chat only" ? "Keep in a folder…" : "Move to…";
+        icon: @image-url("icons/folder-move.svg");
+        enabled: root.s.can-move;
+        clicked => { FilesState.act-menu(FileAction.move); }
+    }
+    if !root.fixed: Item {
+        text: "Delete…";
+        icon: @image-url("icons/trash.svg");
+        hint: "Del";
+        danger: true;
+        enabled: root.s.can-delete;
+        clicked => { FilesState.act-menu(FileAction.delete); }
+    }
+}
+
+component PlaceItems inherits VerticalLayout {
+    property <bool> open: FilesState.status == 1 && FilesState.upload-target != "";
+    spacing: 1px;
+    Item {
+        text: "New folder…";
+        icon: @image-url("icons/folder-plus.svg");
+        enabled: root.open;
+        clicked => { FilesState.act(FileAction.new-folder); }
+    }
+    Item {
+        text: "Upload files…";
+        icon: @image-url("icons/upload.svg");
+        enabled: root.open;
+        clicked => { FilesState.act(FileAction.upload); }
+    }
+    if !Theme.touch: Item {
+        text: "Upload a folder…";
+        icon: @image-url("icons/folder.svg");
+        enabled: root.open;
+        clicked => { FilesState.act(FileAction.upload-folder); }
+    }
+    Line { }
+    Item {
+        text: "Select everything here";
+        icon: @image-url("icons/check.svg");
+        hint: "Ctrl+A";
+        enabled: FilesState.items.length > 0;
+        clicked => { FilesState.select-all(); }
+    }
+}
+
+component MoreItems inherits VerticalLayout {
+    spacing: 1px;
+    PlaceItems { }
+    Item {
+        text: "Reload the list";
+        icon: @image-url("icons/refresh.svg");
+        hint: "F5";
+        enabled: FilesState.status != 4;
+        clicked => { FilesState.refresh(); }
+    }
+    Line { }
+    if Theme.touch: Item {
+        text: "Sort by: " + FilesState.sort-options[FilesState.sort-index];
+        icon: @image-url("icons/arrow-down.svg");
+        stays: true;
+        clicked => { FilesState.menu = FilesMenu.sort; }
+    }
+    if Theme.touch: Item {
+        text: FilesState.view-mode == 0 ? "Show as a list" : "Show as pictures";
+        icon: FilesState.view-mode == 0 ? @image-url("icons/list.svg") : @image-url("icons/grid.svg");
+        clicked => {
+            FilesState.view-mode = 1 - FilesState.view-mode;
+            FilesState.preferences();
+        }
+    }
+    Item {
+        text: FilesState.show-bots ? "Hide files posted by bots" : "Show files posted by bots";
+        icon: @image-url("icons/eye.svg");
+        clicked => {
+            FilesState.show-bots = !FilesState.show-bots;
+            FilesState.filters-changed();
+        }
+    }
+    Item {
+        text: FilesState.limits-label == "" ? "Speed limits…" : "Speed limits: " + FilesState.limits-label;
+        icon: @image-url("icons/telemetry.svg");
+        clicked => { FilesState.limits-open = true; }
+    }
+}
+
+component SortItems inherits VerticalLayout {
+    spacing: 1px;
+    for name[i] in FilesState.sort-options: Item {
+        text: name;
+        icon: i == FilesState.sort-index ? @image-url("icons/check.svg") : @image-url("");
+        clicked => {
+            FilesState.sort-index = i;
+            FilesState.filters-changed();
+        }
+    }
+}
+
+component MenuItems inherits VerticalLayout {
+    if FilesState.menu == FilesMenu.items: SubjectItems { }
+    if FilesState.menu == FilesMenu.place: PlaceItems { }
+    if FilesState.menu == FilesMenu.more: MoreItems { }
+    if FilesState.menu == FilesMenu.sort: SortItems { }
+}
+
+component MenuTitle inherits HorizontalLayout {
+    in property <FileSubject> s: FilesState.menu-subject;
+    height: Theme.touch ? 60px : 38px;
+    padding-left: Theme.touch ? 14px : 6px;
+    padding-right: 8px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    spacing: Theme.touch ? 12px : 9px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: Theme.touch ? 46px : 28px;
+            height: self.width;
+            border-radius: Theme.radius-xs;
+            background: root.s.item.has-thumb ? #000000a0 : transparent;
+            clip: true;
+            if root.s.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.s.item.thumb;
+                image-fit: cover;
+            }
+            if !root.s.item.has-thumb: KindIcon {
+                kind: root.s.item.kind;
+                place-kind: root.s.item.place-kind;
+                width: Theme.touch ? 28px : 19px;
+                height: self.width;
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.s.title;
+            color: Theme.text-bright;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.s.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+}
+
+component BottomSheet inherits ModalBackdrop {
+    dismiss => { FilesState.menu = FilesMenu.none; }
+    Rectangle {
+        width: min(parent.width, 460px);
+        x: (parent.width - self.width) / 2;
+        height: min(parent.height - 40px, content.preferred-height + 1px);
+        y: parent.height - self.height;
+        background: Theme.popup-bg;
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.popup-shadow;
+        TouchArea { scroll-event(e) => { accept } }
+        ScrollView {
+            content := VerticalLayout {
+                padding: 6px;
+                padding-bottom: 10px;
+                alignment: start;
+                if FilesState.menu == FilesMenu.items: MenuTitle { }
+                if FilesState.menu == FilesMenu.items: Line { }
+                MenuItems { }
+            }
+        }
+    }
+}
+
+export component FilesMenus inherits Rectangle {
+    if FilesState.menu != FilesMenu.none && Theme.touch: BottomSheet { }
+    if FilesState.menu != FilesMenu.none && !Theme.touch: ContextMenuLayerBase {
+        anchor-x: FilesState.menu-x - root.absolute-position.x;
+        anchor-y: FilesState.menu-y - root.absolute-position.y;
+        menu-width: 230px;
+        dismiss => { FilesState.menu = FilesMenu.none; }
+        if FilesState.menu == FilesMenu.items: MenuTitle { }
+        if FilesState.menu == FilesMenu.items: Line { }
+        MenuItems { }
+    }
+}

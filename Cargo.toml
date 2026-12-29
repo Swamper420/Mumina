@@ -25,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "9.3.0"
+version = "10.0.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
@@ -100,6 +100,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 # CLI, paths & storage
 clap = { version = "4", features = ["derive"] }
 directories = "6"
+mimalloc = "0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Desktop UI (Slint)
@@ -140,6 +141,26 @@ incremental = false
 [profile.dev.package.mumina-games-ui]
 debug = false
 incremental = false
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# Tighter LLVM optimization on the hot DSP and video crates without slowing down the full
+# Slint desktop build with global `codegen-units = 1`.
+[profile.release.package.mumina-audio]
+codegen-units = 1
+
+[profile.release.package.mumina-video]
+codegen-units = 1
+
+[profile.release.package.sonora-aec3]
+codegen-units = 1
+
+# Keep the embedded browser / iOS PWA `.wasm` payload compact.
+[profile.release.package.mumina-web-core]
+opt-level = "s"
+codegen-units = 1
 
 # All Slint rendering/layout crates (`slint`, `i-slint-*`) stay at opt-level 3; keeping
 # the giant generated binding glue at opt-level 1 cuts release compile time sharply.

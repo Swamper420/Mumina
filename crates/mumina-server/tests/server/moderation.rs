@@ -225,7 +225,6 @@ async fn admins_stop_screen_shares_and_members_do_not() {
 async fn clients_learn_whether_everyone_may_manage_channels() {
     let server = start("open-channels").await;
     let mut ann = server.join("Ann", Role::Member).await;
-    assert!(ann.capabilities.moderation);
     assert!(ann.capabilities.open_channels, "nobody is an admin yet");
 
     let admin = server.join("Root", Role::Admin).await;

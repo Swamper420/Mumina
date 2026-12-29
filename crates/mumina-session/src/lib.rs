@@ -20,7 +20,7 @@ pub use chat::{DownloadedMedia, guess_mime_from_filename};
 pub use files::{SharedFiles, SharedFilesStatus};
 pub use invite::*;
 pub use media_transfer::{
-    TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadOutcome,
+    TransferControl, TransferObserver, TransferPhase, TransferProgress, UploadDest, UploadOutcome,
 };
 pub use mumina_crypto::new_message_id;
 pub use mumina_protocol::{
@@ -95,8 +95,6 @@ pub enum ClientError {
     Video(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("not connected to a server")]
     NotConnected,
-    #[error("the server has to be updated before it can do that")]
-    ServerTooOld,
     #[error("connection attempt cancelled")]
     Cancelled,
     #[error("invalid parameter: {0}")]
@@ -107,6 +105,9 @@ pub enum ClientError {
     DrawWordList(String),
     #[error("media transfer failed: {0}")]
     MediaError(String),
+    /// A Shared Files request failed; the text is user-facing.
+    #[error("{0}")]
+    Files(String),
     /// A bot panel request failed (the bot refused it, timed out, or the server lacks panels).
     #[error("{0}")]
     BotPanel(String),

@@ -122,8 +122,14 @@ build_opus() {
 # ---- Native library ------------------------------------------------------------------------
 for ABI in "${ABIS[@]}"; do
     case "$ABI" in
-        arm64-v8a) TRIPLE=aarch64-linux-android ;;
-        x86_64) TRIPLE=x86_64-linux-android ;;
+        arm64-v8a)
+            TRIPLE=aarch64-linux-android
+            TARGET_CPU_FLAGS="-C target-feature=+lse,+crc,+rdm,+dotprod"
+            ;;
+        x86_64)
+            TRIPLE=x86_64-linux-android
+            TARGET_CPU_FLAGS="-C target-cpu=x86-64-v3"
+            ;;
         *) echo "unsupported ABI $ABI" >&2; exit 2 ;;
     esac
     ENV_TRIPLE="${TRIPLE//-/_}"
@@ -134,7 +140,7 @@ for ABI in "${ABIS[@]}"; do
     export "CARGO_TARGET_${UPPER}_LINKER=$TC/bin/$TRIPLE$MIN_API-clang"
     # 16 KiB page alignment (required on Android 15+ devices with 16 KiB pages). The C++ in
     # oboe (cpal's AAudio/OpenSL backend) needs the NDK's static libc++ linked in explicitly.
-    export "CARGO_TARGET_${UPPER}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi"
+    export "CARGO_TARGET_${UPPER}_RUSTFLAGS=$TARGET_CPU_FLAGS -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi"
     # The cc crate defaults to libc++_shared for Android C++ (the FFmpeg shim): keep a single,
     # static C++ runtime in the library instead.
     export "CXXSTDLIB_$ENV_TRIPLE=c++_static"

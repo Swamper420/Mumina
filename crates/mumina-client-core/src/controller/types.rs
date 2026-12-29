@@ -140,13 +140,10 @@ impl ClientSnapshot {
         self.account.as_ref().is_some_and(|a| a.role == Role::Admin)
     }
 
-    /// May create, edit, reorder and delete channels. A server from before v9.3 does not say
-    /// when everyone may, so there it is left to the server to refuse.
+    /// May create, edit, reorder and delete channels.
     #[must_use]
     pub fn can_manage_channels(&self) -> bool {
-        self.is_admin()
-            || (self.account.is_some()
-                && (self.capabilities.open_channels || !self.capabilities.moderation))
+        self.is_admin() || (self.account.is_some() && self.capabilities.open_channels)
     }
 }
 

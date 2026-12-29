@@ -58,7 +58,7 @@ A watch party plays one chat attachment at the same moment for everyone in a voi
 ## 2. Running the party bot (`mumina-bot`)
 
 Release tarballs: `mumina-bot-linux-x86_64.tar.gz` (Intel/AMD) and `mumina-bot-linux-aarch64.tar.gz`
-(ARM64, e.g. Oracle Ampere or Raspberry Pi 4/5 with a 64-bit OS) contain the binary, the pinned
+(ARM64, e.g. Oracle Ampere or Raspberry Pi 5 with a 64-bit OS) contain the binary, the pinned
 LGPL FFmpeg libraries in `ffmpeg/` (loaded at runtime), a systemd unit and this guide. Pick the one
 matching `uname -m`; the wrong one fails with `Exec format error`.
 

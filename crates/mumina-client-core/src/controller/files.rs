@@ -5,14 +5,16 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use mumina_crypto::format_pubkey_fingerprint;
-use mumina_protocol::{AccountId, ChannelId, SharedFileDto, can_manage_shared_file};
+use mumina_protocol::{
+    AccountId, ChannelId, FilesPlace, FolderId, SharedFileDto, can_manage_shared_file,
+};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
-use super::{ClientController, ControllerEvent};
-use crate::ClientError;
+use super::{ClientController, ControllerEvent, SharedFolderView};
 use crate::files::{SharedFiles, SharedFilesStatus};
 use crate::session::ClientSession;
+use crate::{ClientError, UploadDest};
 
 /// The Files stream of one session, plus the task that reports its changes.
 pub(super) struct SharedFilesHandle {
@@ -36,17 +38,21 @@ pub struct SharedFileView {
     pub mime_type: String,
     pub byte_len: u64,
     pub channel_id: ChannelId,
+    /// The folder of that channel it is in (`None`: its top level, or only posted in chat).
+    pub folder_id: Option<FolderId>,
     pub uploader_nickname: String,
     pub uploader_fingerprint: String,
     pub uploader_is_bot: bool,
     /// We uploaded it.
     pub own: bool,
-    /// We may rename it or take it out of the library (uploader or admin).
+    /// We may rename it, move it or take it out of the library (uploader or admin).
     pub can_manage: bool,
     pub created_at_unix_ms: i64,
     pub in_library: bool,
     /// Newest live chat message carrying it.
     pub message_id: Option<i64>,
+    /// The channel of that message.
+    pub message_channel_id: Option<ChannelId>,
 }
 
 /// The whole library.
@@ -55,6 +61,8 @@ pub struct SharedFilesView {
     pub status: SharedFilesStatus,
     /// Newest first.
     pub files: Vec<SharedFileView>,
+    /// In no particular order.
+    pub folders: Vec<SharedFolderView>,
 }
 
 fn to_view(file: SharedFileDto, own_account: &AccountId, is_admin: bool) -> SharedFileView {
@@ -68,11 +76,13 @@ fn to_view(file: SharedFileDto, own_account: &AccountId, is_admin: bool) -> Shar
         byte_len: file.meta.byte_len,
         details: file.meta.details,
         channel_id: file.channel_id,
+        folder_id: file.folder_id,
         uploader_nickname: file.uploader_nickname,
         uploader_is_bot: file.uploader_is_bot,
         created_at_unix_ms: file.created_at_unix_ms,
         in_library: file.in_library,
         message_id: file.message_id,
+        message_channel_id: file.message_channel_id,
     }
 }
 
@@ -89,6 +99,11 @@ impl ClientController {
                 .into_iter()
                 .map(|f| to_view(f, &own_account, is_admin))
                 .collect(),
+            folders: files
+                .folders()
+                .into_iter()
+                .map(|f| SharedFolderView::new(f, &own_account, is_admin))
+                .collect(),
         })
     }
 
@@ -100,43 +115,54 @@ impl ClientController {
         Ok(())
     }
 
-    /// Upload a local file into `channel_id`'s folder of the library.
+    /// Upload a local file to `place` in the library.
     pub async fn upload_to_library(
         &self,
-        channel_id: ChannelId,
+        place: FilesPlace,
         path: &Path,
     ) -> Result<(), ClientError> {
-        self.upload_to_library_with_progress(channel_id, path, &crate::TransferObserver::default())
+        self.upload_to_library_with_progress(place, path, &crate::TransferObserver::default())
             .await
             .map(|_| ())
     }
 
-    /// Upload a local file into `channel_id`'s folder of the library with progress & cancellation,
-    /// returning whether the file was deduplicated on the server.
+    /// Upload a local file to `place` in the library with progress & cancellation, returning whether the file was deduplicated on the server.
     pub async fn upload_to_library_with_progress(
         &self,
-        channel_id: ChannelId,
+        place: FilesPlace,
         path: &Path,
         observer: &crate::TransferObserver,
     ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
         session
-            .upload_file_to(channel_id, path, None, &obs, true)
+            .upload_file_to(
+                place.channel_id,
+                path,
+                None,
+                &obs,
+                UploadDest::Library(place.folder_id),
+            )
             .await
     }
 
     /// Upload in-memory bytes (a pasted image) into the library.
     pub async fn upload_bytes_to_library(
         &self,
-        channel_id: ChannelId,
+        place: FilesPlace,
         filename: String,
         mime_type: String,
         bytes: Vec<u8>,
     ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         session
-            .upload_bytes_to(channel_id, filename, mime_type, bytes, true)
+            .upload_bytes_to(
+                place.channel_id,
+                filename,
+                mime_type,
+                bytes,
+                UploadDest::Library(place.folder_id),
+            )
             .await
             .map(|_| ())
     }
@@ -189,7 +215,7 @@ impl ClientController {
     }
 
     /// Reopen a closed stream on the next request.
-    async fn shared_files_handle(
+    pub(super) async fn shared_files_handle(
         &self,
         session: &Arc<ClientSession>,
     ) -> Result<Arc<SharedFiles>, ClientError> {

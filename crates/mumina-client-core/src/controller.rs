@@ -29,6 +29,7 @@ mod cues;
 mod devices;
 mod extension;
 mod files;
+mod folders;
 mod invite;
 mod media_playback;
 mod mic;
@@ -59,6 +60,7 @@ use cues::CueRouter;
 use extension::SessionSignals;
 pub use extension::{Cues, SessionSignal, install_cue_synth};
 pub use files::{SharedFileView, SharedFilesView};
+pub use folders::{FolderUpload, SharedFolderView};
 pub use invite::{
     ConnectCredential, InviteSecret, InviteUri, join_address, parse_invite_uri, split_address,
 };

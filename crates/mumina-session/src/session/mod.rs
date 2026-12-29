@@ -250,26 +250,9 @@ impl ClientSession {
     /// Manage our account, devices and invites. Answers arrive as `SessionEvent::Account`.
     ///
     /// # Errors
-    /// The connection is closed, or the server is too old to know the request.
+    /// The connection is closed.
     pub async fn account_request(&self, request: AccountRequest) -> Result<(), ClientError> {
-        if matches!(
-            request,
-            AccountRequest::SetMuted { .. }
-                | AccountRequest::RenameAccount { .. }
-                | AccountRequest::SignOutAccount { .. }
-        ) {
-            self.require_moderation()?;
-        }
         self.send_control(ControlMessage::Account(request)).await
-    }
-
-    /// A server that does not know a request drops the connection instead of refusing.
-    fn require_moderation(&self) -> Result<(), ClientError> {
-        if self.capabilities().moderation {
-            Ok(())
-        } else {
-            Err(ClientError::ServerTooOld)
-        }
     }
 
     pub(super) async fn send_control(&self, msg: ControlMessage) -> Result<(), ClientError> {

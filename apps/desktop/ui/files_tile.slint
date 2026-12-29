@@ -1,0 +1,273 @@
+// How one file or folder looks: a card for folders, a tile for files, and a row for both in the
+// list. None of them takes the pointer; the area they are in does (`files_grid.slint`).
+
+import { Theme } from "theme.slint";
+import { FilesState, FileTile } from "files_state.slint";
+
+/// Icon and colour of a file kind (see `FileTile.kind`).
+export component KindIcon inherits Image {
+    in property <int> kind;
+    // Folders: `FileTile.place-kind`.
+    in property <int> place-kind;
+    source: root.kind == 0 ? (root.place-kind == 1 ? @image-url("icons/hash.svg")
+            : root.place-kind == 2 ? @image-url("icons/chat.svg")
+            : @image-url("icons/folder-fill.svg"))
+        : root.kind == 1 ? @image-url("icons/image.svg")
+        : root.kind == 2 ? @image-url("icons/video-file.svg")
+        : root.kind == 3 ? @image-url("icons/music.svg")
+        : root.kind == 4 ? @image-url("icons/document.svg")
+        : root.kind == 5 ? @image-url("icons/archive.svg")
+        : @image-url("icons/file.svg");
+    colorize: root.kind == 0 ? (root.place-kind == 1 ? Theme.text-accent : root.place-kind == 2 ? Theme.text-secondary : #e0b04c)
+        : root.kind == 1 ? #82c4ff
+        : root.kind == 2 ? #c49bff
+        : root.kind == 3 ? #7fd88f
+        : root.kind == 4 ? #f0c060
+        : root.kind == 5 ? #e0a070
+        : Theme.text-secondary;
+}
+
+/// The frame every item shares: selected, under the pointer, or about to take what is dragged.
+component Item inherits Rectangle {
+    in property <FileTile> data;
+    in property <bool> hovered;
+    in property <bool> dropping;
+    // In the hand.
+    in property <bool> lifted;
+    border-radius: Theme.radius-md;
+    border-width: root.dropping ? 2px : 1px;
+    border-color: root.dropping ? #6ec6ff
+        : root.data.selected ? Theme.row-selected-border
+        : root.hovered ? Theme.row-hover-border : transparent;
+    background: root.dropping ? Theme.row-selected
+        : root.data.selected ? Theme.row-selected-glass
+        : root.hovered ? Theme.row-hover-accent : transparent;
+    opacity: root.lifted ? 0.45 : 1;
+    accessible-role: list-item;
+    accessible-label: root.data.name;
+    accessible-description: root.data.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.data.selected;
+    accessible-action-default => { FilesState.open(root.data.id); }
+}
+
+export component FolderCard inherits Item {
+    background: root.dropping ? Theme.row-selected
+        : root.data.selected ? Theme.row-selected-glass
+        : root.hovered ? Theme.row-hover-accent : Theme.card-tint;
+    border-color: root.dropping ? #6ec6ff
+        : root.data.selected ? Theme.row-selected-border
+        : root.hovered ? Theme.row-hover-border : Theme.border-subtle;
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            KindIcon {
+                kind: 0;
+                place-kind: root.data.place-kind;
+                width: root.data.place-kind == 0 ? 24px : 19px;
+                height: self.width;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-caption;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component Tile inherits Item {
+    VerticalLayout {
+        padding: 6px;
+        spacing: 2px;
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: root.data.has-thumb ? #000000a0 : @linear-gradient(180deg, #ffffff0d 0%, #ffffff05 100%);
+            border-width: 1px;
+            border-color: #ffffff12;
+            clip: true;
+            if root.data.has-thumb: Image {
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                source: root.data.thumb;
+                image-fit: contain;
+                image-rendering: smooth;
+            }
+            if !root.data.has-thumb: KindIcon {
+                kind: root.data.kind;
+                width: min(40px, parent.height * 0.45);
+                height: self.width;
+            }
+            if root.data.duration != "": Rectangle {
+                x: parent.width - self.width - 5px;
+                y: parent.height - self.height - 5px;
+                width: time.preferred-width + 10px;
+                height: 17px;
+                background: #000000cc;
+                border-radius: Theme.radius-sm;
+                time := Text {
+                    text: root.data.duration;
+                    color: Theme.text-bright;
+                    font-size: Theme.font-size-caption;
+                }
+            }
+            if root.data.kind == 2 && root.data.has-thumb: Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                border-width: 1px;
+                border-color: #ffffff70;
+                background: root.hovered ? #1c3a5ce8 : #00000098;
+                Image {
+                    x: (parent.width - self.width) / 2 + 1px;
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("icons/play.svg");
+                    colorize: Theme.text-bright;
+                }
+            }
+            if root.data.in-chat: Rectangle {
+                x: 5px;
+                y: 5px;
+                width: 17px;
+                height: 17px;
+                border-radius: Theme.radius-sm;
+                background: #000000b0;
+                Image {
+                    width: 10px;
+                    height: 10px;
+                    source: @image-url("icons/chat.svg");
+                    colorize: Theme.text-secondary;
+                }
+            }
+        }
+        Rectangle { height: 3px; }
+        Text {
+            text: root.data.name;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-caption;
+            overflow: elide;
+        }
+    }
+}
+
+component Cell inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-size-small;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+/// Which columns fit, for the header and the rows alike.
+export global Columns {
+    in-out property <length> width;
+    out property <length> spare: root.width - max(0px, (FilesState.size-width + FilesState.author-width + FilesState.date-width - 280) * 1px);
+    out property <bool> date: root.spare > 385px;
+    out property <bool> author: root.spare > 500px;
+    out property <bool> location: FilesState.flat && !Theme.touch && root.spare > 640px;
+    out property <bool> type: root.spare > (FilesState.flat ? 760px : 640px);
+    out property <bool> duration: root.spare > 860px;
+    out property <bool> resolution: root.spare > 960px;
+    out property <bool> modified: root.spare > 1080px;
+}
+
+export component ListRow inherits Item {
+    in property <bool> striped;
+    border-radius: 0px;
+    background: root.dropping ? Theme.row-selected
+        : root.data.selected ? Theme.row-selected-glass
+        : root.hovered ? Theme.row-hover-accent
+        : root.striped ? Theme.zebra-row : transparent;
+    HorizontalLayout {
+        padding-left: Theme.touch ? 12px : 9px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            KindIcon {
+                kind: root.data.kind;
+                place-kind: root.data.place-kind;
+                width: Theme.touch ? 20px : 15px;
+                height: self.width;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 54px;
+            alignment: center;
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                font-weight: root.data.kind == 0 ? 600 : 400;
+                overflow: elide;
+            }
+            if Theme.touch: Text {
+                text: root.data.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-caption;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            width: 12px;
+            if root.data.in-chat: Image {
+                source: @image-url("icons/chat.svg");
+                width: 11px;
+                height: 11px;
+                colorize: Theme.text-muted;
+            }
+        }
+        if Columns.location: Cell {
+            text: root.data.location;
+            width: 130px;
+        }
+        if Columns.type: Cell {
+            text: root.data.type-label;
+            width: 90px;
+        }
+        if !Theme.touch: Rectangle { width: 5px; }
+        if !Theme.touch: Cell {
+            text: root.data.size;
+            width: FilesState.size-width * 1px;
+            horizontal-alignment: right;
+        }
+        if Columns.author && !Theme.touch: Rectangle { width: 5px; }
+        if Columns.author && !Theme.touch: Cell {
+            text: root.data.uploader;
+            width: FilesState.author-width * 1px;
+        }
+        if Columns.duration: Cell { text: root.data.duration; width: 60px; }
+        if Columns.resolution: Cell { text: root.data.resolution; width: 80px; }
+        if Columns.modified: Cell { text: root.data.modified; width: 110px; }
+        if Columns.date && !Theme.touch: Rectangle { width: 5px; }
+        if Columns.date && !Theme.touch: Cell {
+            text: root.data.date;
+            width: FilesState.date-width * 1px;
+        }
+    }
+}

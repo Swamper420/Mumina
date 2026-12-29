@@ -76,8 +76,6 @@ export global AccountState {
     in property <bool> invites-loading;
     in property <[AccountRow]> accounts;
     in property <bool> accounts-loading;
-    // The server can mute, rename and sign out members.
-    in property <bool> moderation;
     // The member whose actions are shown, and the name typed for them.
     in-out property <string> managed;
     in-out property <string> rename-draft;

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use super::{connect, support::open_store};
 use mumina_client_core::{
-    ClientController, DecodedPixelFormat, MediaFramePull, MediaPlayerCommand, TransferControl,
-    TransferObserver, TransferPhase, TransferProgress, media_playback_status,
+    ClientController, DecodedPixelFormat, FilesPlace, MediaFramePull, MediaPlayerCommand,
+    TransferControl, TransferObserver, TransferPhase, TransferProgress, media_playback_status,
 };
 use mumina_crypto::format_cert_fingerprint;
 use mumina_net::generate_self_signed_cert;
@@ -79,7 +79,7 @@ async fn chunked_upload_download_and_sha256_deduplication_end_to_end() {
         })),
     };
     let out1 = ctrl
-        .upload_to_library_with_progress(1, &file1, &obs1)
+        .upload_to_library_with_progress(FilesPlace::channel(1), &file1, &obs1)
         .await
         .expect("first upload");
     assert!(!out1.deduplicated);
@@ -117,7 +117,7 @@ async fn chunked_upload_download_and_sha256_deduplication_end_to_end() {
         })),
     };
     let out2 = ctrl
-        .upload_to_library_with_progress(2, &file2, &obs2)
+        .upload_to_library_with_progress(FilesPlace::channel(2), &file2, &obs2)
         .await
         .expect("deduplicated upload");
     assert!(out2.deduplicated, "second identical file must deduplicate");
@@ -180,7 +180,11 @@ async fn chunked_upload_download_and_sha256_deduplication_end_to_end() {
     let file3 = cli_dir.join("unique.bin");
     std::fs::write(&file3, &unique).expect("write unique");
     let out3 = ctrl
-        .upload_to_library_with_progress(1, &file3, &TransferObserver::default())
+        .upload_to_library_with_progress(
+            FilesPlace::channel(1),
+            &file3,
+            &TransferObserver::default(),
+        )
         .await
         .expect("unique upload after quota freed");
     assert!(!out3.deduplicated);
@@ -328,7 +332,7 @@ async fn pause_resume_and_speed_limiters_work_on_uploads_and_downloads() {
     let c_up = Arc::clone(&ctrl);
     let p_up = src_path.clone();
     let up_task = tokio::spawn(async move {
-        c_up.upload_to_library_with_progress(1, &p_up, &up_obs)
+        c_up.upload_to_library_with_progress(FilesPlace::channel(1), &p_up, &up_obs)
             .await
     });
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;

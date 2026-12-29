@@ -31,3 +31,17 @@ pub async fn pick_files(title: &'static str) -> Vec<PathBuf> {
         .flatten()
         .unwrap_or_default()
 }
+
+/// Let the user choose a folder. Android's picker hands over single documents only.
+pub async fn pick_folder(title: &'static str) -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = title;
+        None
+    }
+    #[cfg(not(target_os = "android"))]
+    tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_title(title).pick_folder())
+        .await
+        .ok()
+        .flatten()
+}

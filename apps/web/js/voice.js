@@ -41,10 +41,11 @@ export class PcmQueue {
 }
 
 export class VoiceEngine {
-  constructor(wasm, transport, onSpeakingChange, prefs = {}) {
+  constructor(wasm, transport, onSpeakingChange, prefs = {}, onQualityReport = null) {
     this.wasm = wasm;
     this.transport = transport;
     this.onSpeakingChange = onSpeakingChange;
+    this.onQualityReport = onQualityReport;
 
     this.ctx = null;
     this.stream = null;
@@ -54,6 +55,8 @@ export class VoiceEngine {
     this.redEncoder = typeof wasm.WebVoiceRedEncoder === 'function'
       ? new wasm.WebVoiceRedEncoder()
       : null;
+    this.recommendedRedDepth = 1;
+    this.qualityTicks = 0;
 
     this.channelId = null;
     this.selfMuted = !!prefs.selfMuted;
@@ -160,10 +163,36 @@ export class VoiceEngine {
     this.timestamp = 0;
     this.pttActive = false;
     this.channelId = channelId;
+    this.qualityTicks = 0;
+    this.setRecommendedRedDepth(1);
     this.redEncoder?.reset();
     this.syncCapture();
     this.worklet?.port.postMessage({ flush: true });
     this.resetPlayback();
+  }
+
+  setRecommendedRedDepth(depth) {
+    const clamped = Math.max(1, Math.min(2, Number(depth) || 1));
+    this.recommendedRedDepth = clamped;
+    this.redEncoder?.set_red_depth(clamped);
+  }
+
+  pollQualityReport(elapsedSecs = 2.0) {
+    if (
+      this.channelId === null ||
+      this.selfDeafened ||
+      typeof this.mixer?.take_quality_report !== 'function'
+    ) {
+      return null;
+    }
+    const report = this.mixer.take_quality_report(elapsedSecs);
+    if (!report || report.length < 2) return null;
+    const payload = {
+      loss_pct_x10: report[0],
+      late_per_min: report[1],
+    };
+    this.onQualityReport?.(payload);
+    return payload;
   }
 
   resetPlayback() {
@@ -340,6 +369,11 @@ export class VoiceEngine {
         chunks.forEach((c, i) => flat.set(c, i * TICK_SAMPLES));
         const mixed = this.mixer.mix_decoded_frames(new Uint16Array(readyIds), flat, TICK_SAMPLES);
         this.worklet.port.postMessage(mixed);
+      }
+
+      if (++this.qualityTicks >= 100) {
+        this.qualityTicks = 0;
+        this.pollQualityReport(2.0);
       }
     }, 20);
   }

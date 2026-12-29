@@ -1,5 +1,8 @@
 //! Mumina self-hosted Linux VoIP & persistent messaging server binary.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod storage;
 
 use std::path::{Path, PathBuf};

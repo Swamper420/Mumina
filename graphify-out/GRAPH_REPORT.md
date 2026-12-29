@@ -1,45 +1,45 @@
 # Graph Report - Mumina  (2026-12-29)
 
 ## Corpus Check
-- 668 files · ~728,343 words
+- 851 files · ~887,225 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 197 file(s) not represented in the graph (top: .slint 88, .opus 83, .csv 6)
+- Unclassified: 211 file(s) not represented in the graph (top: .slint 102, .opus 83, .csv 6)
 
 ## Summary
-- 14098 nodes · 38181 edges · 785 communities (327 shown, 458 thin omitted)
-- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 3080 edges (avg confidence: 0.8)
+- 17934 nodes · 48513 edges · 830 communities (400 shown, 430 thin omitted)
+- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 3758 edges (avg confidence: 0.79)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `64d7f77e`
+- Built from commit: `664eff17`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- music/window.rs
-- Kit
-- ServerError
-- ordering
-- arena.rs
-- ClientError
+- web.rs
+- Bot
+- AttachmentMetaDto
+- AudioError
+- mumina-protocol/src/lib.rs
+- staging.rs
 - mumina-protocol/src/racing.rs
 - style.rs
 - mumina-chicken/src/lib.rs
-- panel_publish.rs
-- mumina-net/src/lib.rs
-- VideoError
-- Motion
+- ClientError
+- src/invite.rs
+- Hub
+- Track
 - write_cbor_frame
 - interactions.rs
 - mumina-protocol/src/lib.rs
-- FilesUi
-- chassis.rs
-- PlayerShared
-- session.rs
-- Track
-- CryptoError
-- check_pinned_deps.py
-- share_audio/linux.rs
+- hw/mod.rs
+- mumina-chicken/src/lib.rs
+- FilesPresenter
+- cpal_io.rs
+- server.rs
+- src/controller.rs
+- DecodeTarget
+- ScreenSource
 - ClientController
 - gen_circuits.py
 - Element
@@ -50,1703 +50,2064 @@
 - sfx_tests.rs
 - practice
 - src/coop.rs
-- racing/render.rs
-- capture/linux.rs
-- server/accounts.rs
-- controller/devices.rs
+- sender/mod.rs
+- mumina-client-core/src/lib.rs
+- youtube_topic.rs
+- BotPanelResponse
 - src/controller.rs
-- HotkeyBackendStatus
-- hotkeys/linux.rs
-- ClientError
+- ClientSession
+- CursorImage
+- ClientSnapshot
 - mumina-protocol/src/lib.rs
 - draw.rs
-- ChickenSfx
-- Client
-- WatchPartyState
+- Bot
+- VoiceSpeaker
+- mumina-chicken/src/wire.rs
 - moves.rs
-- check_pinned_deps.py
-- Accounts
+- files/view.rs
+- ffmpeg/decoder.rs
 - ServerError
-- jvm.rs
-- ArcadeMenu
+- hotkeys/linux.rs
+- share/upload_test.rs
 - controller/bot_panel.rs
-- src/mixer.rs
+- SessionId
 - MusicCommand
 - ClientController
-- Survey
-- DrawOp
-- bot.rs
+- Car
+- Track
+- .state
 - sink.rs
-- instant
+- web.rs
 - mumina_ffmpeg.cpp
-- mumina-audio/src/lib.rs
-- coop/art.rs
-- src/connect.rs
-- encode_cbor_frame
+- mumina_pipewire.c
+- moves.rs
+- ytdlp.rs
+- store/accounts.rs
 - store/tests.rs
-- fit.rs
+- artist.rs
 - duration
-- Origin
+- DrawUi
 - draw_input.rs
-- Bot
-- dpdfnet.rs
+- draw_word_lists.rs
+- BotError
 - sound_pack.rs
-- encoder.rs
-- mumina-client-core/src/files.rs
-- words.rs
+- snapshot.rs
+- media_output.rs
+- fit/music.rs
 - ScreenSource
-- GameStore
+- cards.rs
 - music/rows.rs
 - shots.rs
-- Draft
-- accounts/pairing.rs
-- format_cert_fingerprint
+- mumina-session/src/lib.rs
+- Gl
+- media_player/session.rs
 - bank.rs
 - breed_art.rs
 - ffmpeg.rs
 - desktop/src/music/mod.rs
 - fighter
-- mumina-net/src/lib.rs
-- store/library.rs
+- MusicPresenter
+- server/upload_test.rs
 - splice.rs
-- settings_ui.rs
-- ClientController
+- extension.rs
+- desktop/src/draw.rs
 - IdentityKeypair
 - coop_arena.rs
-- voice_router.rs
-- instant
-- VideoSink
-- engine_tests.rs
-- mumina-server/src/racing.rs
+- MusicWin
+- Battle
+- ClientSettings
+- super
+- bot_e2e.rs
 - jvm.rs
 - mumina-chicken/src/lib.rs
-- desktop/src/draw.rs
-- hat_art.rs
+- video_relay/queue.rs
+- ServerError
 - store/library.rs
 - trails.rs
-- MusicCommand
+- cues/tests.rs
 - VideoError
-- mumina-video/src/lib.rs
-- youtube_topic.rs
-- updater.rs
+- coop/art.rs
+- mumina-audio/src/lib.rs
+- Callback
 - MusicPresenter
 - Tool
 - super
 - jpeg.rs
 - DrawingSurface
 - src/view.rs
-- share_audio_rx.rs
+- mumina-games-client/src/lib.rs
 - interactions.rs
 - numpy
-- Px
-- aead.rs
+- md3_error
+- mumina-audio/src/lib.rs
 - MdxCapture
 - media_io.rs
 - src/racing/garage.rs
-- server.rs
+- mumina-server/src/main.rs
 - share_audio/linux.rs
-- sprite.rs
+- DrawGame
 - StorageKey
 - BotPanelResponse
 - bot_e2e.rs
-- cbor_bytes.rs
-- componenthandle
+- ordering
+- career.rs
 - share_audio_rx.rs
-- coop_battle.rs
-- Ctx
-- CueRouter
-- MusicRequest
+- src/rooms.rs
+- src/rubber.rs
+- store/library.rs
+- mumina-games-server/src/coop/mod.rs
 - battle_view.rs
-- arc
+- ArcadeMenu
 - src/mixer.rs
 - music.rs
-- mumina-client-core/src/chat.rs
+- Place
 - mic.rs
-- media_player/session.rs
+- controller/sounds.rs
 - VideoPull
-- music/download.rs
-- mumina-client-core/src/lib.rs
-- mumina_loopback.cpp
+- controller/files.rs
+- AccountId
+- ChannelId
 - music_bot_e2e.rs
 - controller/sounds.rs
-- SessionEvent
-- src/rubber.rs
+- controller/bot_panel.rs
+- State
 - MuminaActivity.java
-- ClientController
-- screenshot.rs
+- SavedSong
+- DeviceChoice
 - desktop/src/media.rs
 - SoundClip
 - shape
-- encode_cbor_frame
+- video/pull.rs
 - PlayerShared
-- mumina-client-core/src/lib.rs
+- clip/mod.rs
 - mentions.rs
 - FilesUi
-- PasteMask
+- mumina-protocol/src/chat.rs
 - hashmap
 - release.rs
-- cues/tests.rs
-- HatId
+- MusicRequest
+- check_pinned_deps.py
 - render
-- Feed
-- settings_map.rs
-- portal_request.rs
-- src/install.rs
-- tests/server/moderation.rs
-- ShareAudioRx
-- x11.rs
-- VideoSinkHub
+- HatId
+- ControlMessage
+- MusicPresenter
+- src/rooms.rs
+- tests/media_playback.rs
+- GameError
+- MusicPresenter
+- DecodedPixelFormat
 - mumina-session/src/bot_panel.rs
 - MuminaFileProvider.java
-- fit/chat.rs
+- CursorImage
 - VoiceSpeaker
 - mumina-client-core/src/watch_party.rs
-- media_player/mod.rs
-- updates
-- mumina-update/src/lib.rs
+- CameraPreview.java
+- CryptoError
+- app.rs
 - mumina-update/src/main.rs
 - attach.rs
-- HotkeyBackend
-- BoxFuture
+- circuits/bathurst.rs
+- ScreenEncoder
 - ground.rs
-- steps
-- CameraPreview
+- share_setup.rs
+- mumina-server/src/config.rs
 - tests/coop.rs
-- tests/sounds.rs
+- fit/files.rs
 - Stat
-- Bundle
-- BotEvent
-- ytdlp_channels.rs
+- linux_camera/mod.rs
+- settings_ui.rs
+- thumb.rs
 - cbor_bytes.rs
-- Role
-- mumina-web-core/src/voice.rs
-- tests/install.rs
-- env
+- video_gl/d3d11.rs
+- ControllerState
+- desktop/src/coop/view.rs
+- NetError
 - IdentityKeypair
-- mumina-audio/src/lib.rs
-- VoiceSpeaker
+- track_wire.rs
+- ChatFrame
 - Reaction
 - VideoSink
-- coop_roam.rs
-- Repaint
+- mumina-client-core/src/chat.rs
+- src/connect.rs
 - Feed
-- windows_dxgi.rs
+- .state
 - MusicRequest
 - StereoResampler
-- src/roam.rs
-- mumina-server/src/watch_party.rs
+- pacer.rs
+- clipboard_wayland.rs
 - steps
-- account/pairing.rs
+- Bot
 - AccountRequest
 - stereo_tone_wav
 - smoke.rs
 - hotkeys/linux.rs
-- share_audio/windows.rs
+- server/games.rs
 - BridgeEvent
-- RoamWorld
+- QueueTracks
 - sink.rs
 - thumb.rs
-- receive_drop
+- media_player/session.rs
 - coop/battle.rs
-- Bot
-- StorageKey
+- AccountRequest
+- PublicKeyBytes
 - TransferControl
-- .apply_action
+- draw/view.rs
 - circuits/bathurst.rs
-- library/search.rs
+- splice.rs
 - scroll.rs
 - playback_buffer.rs
-- battles.rs
-- protocol.rs
-- ModelAutoInstallState
-- collaboration/coop.rs
-- MuminaVoiceService
-- racing_editor.rs
-- fit/account.rs
+- ChatPresenter
+- music/rows.rs
+- share_audio/mod.rs
+- Http
+- Draft
+- mumina-protocol/src/files.rs
+- check_pinned_deps.py
+- clipboard/x11.rs
 - accounts/migrate.rs
 - sounds_tests.rs
 - .bundled
-- ytdlp.rs
-- RoamAction
-- VideoSink
-- channels.rs
-- ProtocolError
-- jobs
-- BotAudioMode
-- package-desktop
+- folders_tests.rs
+- track_wire.rs
+- controller/bot_panel.rs
+- device.rs
+- recorder.rs
+- BotPanelResponse
+- video_gl/d3d11.rs
+- .lock
 - Host<W>
 - flag
-- smooth.rs
-- android/mod.rs
+- ca.rs
+- jvm.rs
 - StreamKind
-- RoamPose
-- tracks.rs
+- phone_camera.rs
+- transfers.rs
 - fit/games.rs
-- media_player/tests.rs
+- android/mod.rs
 - with
 - env
-- tests/signature.rs
-- UpdateError
+- screen.rs
+- cue_player.rs
 - include
-- portal.rs
-- Http
-- ytdlp.rs
-- Action
+- coop_battle.rs
+- share/upload_test.rs
+- connect/mod.rs
+- StereoResampler
 - chicken_sfx/tests.rs
-- YtDlpConfig
+- Parties
 - DelayEstimator
-- .generate
-- StreamReadError
+- editor/tests.rs
+- notify.rs
 - ReleaseSource
-- motion.rs
-- Rng
-- tests/signature.rs
-- SocialEvent
-- v0.1.0-alpha.2.md
+- Bundle
+- chat_cues.rs
+- files/actions.rs
+- mumina-server/src/watch_party.rs
+- arena_tests.rs
 - package-desktop
 - keys.rs
-- RoamSnapshot
-- .decrypt_media_chunk
-- v0.1.0-alpha.1.md
+- render.py
+- ControllerState
+- decode_loop
 - DelayEstimator
-- random_bytes
+- racing/frame.rs
 - message_aead_round_trip_and_aad_binding
 - .video_thumbnail
 - extension.rs
-- serve_game_stream
-- keys.rs
+- WatchPartyHub
+- VideoPull
 - build-appimage.sh
 - desktop/src/main.rs
 - ui/build.rs
 - Aero
-- pick_files
-- AndroidApp
+- Coop
+- CameraPreview.java
 - TransferControl
-- WatchPartyAction
+- files/testing.rs
 - SessionId
 - Image
-- Object
-- get_server_info
-- Prop
-- Rgba8Pixel
-- contact.rs
+- settings_ui/sounds.rs
 - android/camera.rs
-- Reader
-- tracks.rs
-- jobs
+- player
+- Rgba8Pixel
+- Fixture
+- draw/selection.rs
+- duration
+- drag.rs
+- Player
 - desktop/build.rs
-- AuthFailure
+- src/rubber.rs
+- UpdateError
 - Cluck
-- CoopMove
-- AtomicU32
-- ui_util.rs
-- HeapProd
-- Item
-- Mutex
-- Receiver
+- settings/mod.rs
+- Request
+- sfx_tests.rs
+- DelayEstimator
+- AuthErrorCode
+- server/games.rs
+- racing/trails.rs
+- ClientEngine
+- src/signature.rs
+- ActivateHandler
 - attach
-- SyncSender
+- portal.rs
+- RoamSnapshot
 - R
-- ExitCode
-- JoinHandle
-- Notify
-- Reaction
-- ReplyPreview
+- MediaPlayerCommand
+- share_audio/android.rs
+- panelsUi
+- HotkeyBackend
+- desktop/build.rs
 - ChatPost
-- DrawGameSummary
-- HistoryQuery
-- Mention
+- MediaFramePull
+- readme.rs
+- video_relay/tests.rs
 - MessageEdit
-- SocialEvent
+- fit/account.rs
 - SocketAddr
 - VideoError
-- AtomicBool
-- Connection
+- src/moderation.rs
+- AtomicU64
+- impact.rs
+- music/download.rs
+- Handle
+- web/assets.rs
 - Mutex
 - Notify
-- storage.js
-- requests.rs
-- MfmItem
-- .look
-- mumina-video/build.rs
-- MffSrcFormat
-- mumina-e2e-tests
+- RecvStream
+- SendStream
+- mumina-games-server/src/draw.rs
+- AtomicU64
+- RoamAction
+- RoamEmote
+- MediaReader
+- DrawWordListResponse
+- engine/playback.rs
+- Livery
+- .fill_covers
+- mumina-update/src/lib.rs
+- pine_bay
+- mixer/tests.rs
+- render
+- src/volume.rs
+- Sender
+- FilesPlace
+- SocialEvent
+- ControllerState
+- F
+- dialogs_and_pages
+- session/main.rs
+- ClientConfig
+- device_label.rs
+- ServerConfig
+- desktop/src/lib.rs
+- P
+- survey/interlagos.rs
+- Surface
+- MutexGuard
+- Bytes
+- survey/laguna_seca.rs
+- survey/monaco.rs
+- NetError
+- RecvStream
+- Connection
+- ChannelId
+- PublicKeyBytes
+- MediaDetails
+- Receiver
+- mumina-audio/build.rs
+- desktop/src/main.rs
+- Item
+- mumina-bot/src/voice.rs
+- vad_calibration.rs
+- call_string
+- chat/history.rs
+- VideoError
+- VoiceRedundancyMode
+- surface/tests.rs
+- enqueue_request
+- SharedString
+- sink/tests.rs
+- music_bot_e2e/main.rs
+- BotAudioMode
+- systemd.rs
+- ogg.rs
+- SpeakerWorker
+- library_tests.rs
+- fit/moderation.rs
+- mixer_network_tests.rs
+- SendAction
+- prompts.rs
+- mumina-server/build.rs
+- ListenerMsg
 
 ## God Nodes (most connected - your core abstractions)
-1. `SessionId` - 418 edges
-2. `ClientError` - 268 edges
-3. `ChannelId` - 229 edges
-4. `PublicKeyBytes` - 207 edges
-5. `ServerError` - 189 edges
-6. `BotError` - 162 edges
-7. `SoundCue` - 152 edges
-8. `ClientSnapshot` - 119 edges
-9. `MainPresenter` - 118 edges
-10. `AccountId` - 114 edges
+1. `SessionId` - 428 edges
+2. `ClientError` - 336 edges
+3. `ChannelId` - 231 edges
+4. `VideoError` - 218 edges
+5. `PublicKeyBytes` - 217 edges
+6. `ServerError` - 213 edges
+7. `BotError` - 199 edges
+8. `SoundCue` - 153 edges
+9. `MainPresenter` - 140 edges
+10. `ClientSnapshot` - 132 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `a_username_wins_over_an_equal_display_name()` --calls--> `post()`  [INFERRED]
-  crates/mumina-server/src/store/interactions.rs → apps/desktop/src/files/actions.rs
 - `a_blank_editor_keeps_the_size_of_the_default_circuit()` --calls--> `harbor_loop()`  [INFERRED]
   apps/desktop/src/racing/course.rs → crates/mumina-racing/src/circuits.rs
-- `the_tabs_fit()` --calls--> `raise()`  [INFERRED]
-  apps/desktop/src/fit/account.rs → crates/mumina-audio/src/thread_priority.rs
-- `admins_reach_everything()` --calls--> `raise()`  [INFERRED]
-  apps/desktop/src/fit/moderation.rs → crates/mumina-audio/src/thread_priority.rs
-- `only_those_who_may_get_channel_and_delete_buttons()` --calls--> `raise()`  [INFERRED]
-  apps/desktop/src/fit/moderation.rs → crates/mumina-audio/src/thread_priority.rs
+- `a_grid_of_many_albums_gets_every_cover()` --calls--> `done()`  [INFERRED]
+  apps/desktop/src/fit/music/pages.rs → crates/mumina-bot/src/music/controller/panel_publish.rs
+- `ROLES` --references--> `Role`  [EXTRACTED]
+  apps/desktop/src/account/text.rs → crates/mumina-protocol/src/account.rs
+- `channel_name()` --references--> `ClientSnapshot`  [EXTRACTED]
+  apps/desktop/src/ui_util.rs → crates/mumina-client-core/src/controller/types.rs
+- `resolve_address()` --calls--> `parse_invite_uri()`  [INFERRED]
+  apps/desktop/src/connect/form.rs → crates/mumina-session/src/invite.rs
 
 ## Import Cycles
-- 1-file cycle: `crates/mumina-audio/src/devices.rs -> crates/mumina-audio/src/devices.rs`
-- 1-file cycle: `crates/mumina-chicken/src/types.rs -> crates/mumina-chicken/src/types.rs`
-- 1-file cycle: `apps/desktop/src/settings_ui.rs -> apps/desktop/src/settings_ui.rs`
-- 1-file cycle: `crates/mumina-server/src/web/media.rs -> crates/mumina-server/src/web/media.rs`
 - 1-file cycle: `crates/mumina-server/src/store/video_emoji.rs -> crates/mumina-server/src/store/video_emoji.rs`
+- 1-file cycle: `apps/desktop/src/settings_ui.rs -> apps/desktop/src/settings_ui.rs`
+- 1-file cycle: `crates/mumina-chicken/src/types.rs -> crates/mumina-chicken/src/types.rs`
+- 1-file cycle: `crates/mumina-client-core/src/clipboard.rs -> crates/mumina-client-core/src/clipboard.rs`
 - 1-file cycle: `apps/desktop/src/moderation.rs -> apps/desktop/src/moderation.rs`
 - 1-file cycle: `apps/desktop/src/view.rs -> apps/desktop/src/view.rs`
-- 1-file cycle: `crates/mumina-client-core/src/clipboard.rs -> crates/mumina-client-core/src/clipboard.rs`
-- 2-file cycle: `crates/mumina-audio/src/devices.rs -> crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/devices.rs`
-- 2-file cycle: `crates/mumina-audio/src/dpdfnet.rs -> crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/dpdfnet.rs`
+- 1-file cycle: `crates/mumina-server/src/web/media.rs -> crates/mumina-server/src/web/media.rs`
+- 1-file cycle: `crates/mumina-audio/src/devices.rs -> crates/mumina-audio/src/devices.rs`
+- 2-file cycle: `crates/mumina-bot/src/bot.rs -> crates/mumina-bot/src/voice.rs -> crates/mumina-bot/src/bot.rs`
+- 2-file cycle: `crates/mumina-bot/src/bot.rs -> crates/mumina-bot/src/lib.rs -> crates/mumina-bot/src/bot.rs`
+- 2-file cycle: `crates/mumina-bot/src/bridge/mod.rs -> crates/mumina-bot/src/bridge/protocol.rs -> crates/mumina-bot/src/bridge/mod.rs`
+- 2-file cycle: `crates/mumina-bot/src/lib.rs -> crates/mumina-bot/src/volume.rs -> crates/mumina-bot/src/lib.rs`
+- 2-file cycle: `crates/mumina-bot/src/music/controller.rs -> crates/mumina-bot/src/music/controller/playback.rs -> crates/mumina-bot/src/music/controller.rs`
+- 2-file cycle: `crates/mumina-bot/src/config.rs -> crates/mumina-bot/src/lib.rs -> crates/mumina-bot/src/config.rs`
+- 2-file cycle: `crates/mumina-audio/src/clip/mod.rs -> crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/clip/mod.rs`
 - 2-file cycle: `crates/mumina-audio/src/engine/config.rs -> crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/engine/config.rs`
+- 2-file cycle: `crates/mumina-audio/src/engine/config.rs -> crates/mumina-audio/src/engine/mod.rs -> crates/mumina-audio/src/engine/config.rs`
 - 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/opus_codec.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/pipeline.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/share_audio/mod.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/mixer.rs -> crates/mumina-audio/src/lib.rs`
 - 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/resampler.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/media_output.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/model_manifest.rs -> crates/mumina-audio/src/lib.rs`
-- 2-file cycle: `crates/mumina-audio/src/engine/mod.rs -> crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/engine/mod.rs`
-- 2-file cycle: `crates/mumina-protocol/src/lib.rs -> crates/mumina-protocol/src/media.rs -> crates/mumina-protocol/src/lib.rs`
+- 2-file cycle: `crates/mumina-audio/src/lib.rs -> crates/mumina-audio/src/pipeline.rs -> crates/mumina-audio/src/lib.rs`
 
-## Communities (785 total, 458 thin omitted)
+## Communities (830 total, 430 thin omitted)
 
-### Community 0 - "music/window.rs"
-Cohesion: 0.03
-Nodes (127): best_hit(), by_level(), daily_ready(), DOUBLE_CLICK, fight(), fight_hint(), fight_request(), fighting() (+119 more)
+### Community 0 - "web.rs"
+Cohesion: 0.14
+Nodes (14): a_web_client_that_stops_reading_leaves_the_roster(), a_websocket_viewer_gets_pictures_and_sound(), a_webtransport_viewer_gets_pictures_and_sound(), CHAT, connect(), connect_webtransport(), CONTROL, open() (+6 more)
 
-### Community 1 - "Kit"
-Cohesion: 0.03
-Nodes (94): matchup(), move_hints_match_the_type_chart(), answer(), base_damage(), best_attack(), Blow, blow(), DRAW (+86 more)
-
-### Community 2 - "ServerError"
-Cohesion: 0.04
-Nodes (42): AccountAdmin, works_beside_an_open_server_database(), ServerError, Crypto, Io, Net, Protocol, Sqlite (+34 more)
-
-### Community 3 - "ordering"
+### Community 1 - "Bot"
 Cohesion: 0.06
-Nodes (31): BotError, Audio, Config, Crypto, FingerprintMismatch, Io, NoAccount, NotInChannel (+23 more)
+Nodes (23): Cli, CLOSE_GRACE, connect(), EXIT_FATAL, EXIT_RETRY, GLOBAL, main(), Cli (+15 more)
 
-### Community 4 - "arena.rs"
-Cohesion: 0.04
-Nodes (49): answer(), handle_files_stream(), accept_streams(), accept_uni_streams(), authenticate(), authenticate_and_register(), disconnect(), end_session() (+41 more)
+### Community 2 - "AttachmentMetaDto"
+Cohesion: 0.03
+Nodes (140): best_hit(), by_level(), daily_ready(), DOUBLE_CLICK, fight(), fight_hint(), fight_request(), fighting() (+132 more)
 
-### Community 5 - "ClientError"
-Cohesion: 0.06
-Nodes (96): AccountId, InviteInfo, Account, account_by_username(), account(), ACCOUNT_COLUMNS, AccountSnapshot, acting_account() (+88 more)
+### Community 3 - "AudioError"
+Cohesion: 0.03
+Nodes (70): ChickenSfx, .ALL, Bagawk, BigHit, Challenge, Cluck, CriticalHit, Crow (+62 more)
+
+### Community 4 - "mumina-protocol/src/lib.rs"
+Cohesion: 0.02
+Nodes (90): careers_are_optional_on_the_wire(), a_refusal_is_a_plain_error_map(), MAX_FILES_PER_MOVE, ALPN_PROTOCOL, AVATAR_BYTES, AVATAR_SIDE, decode_cbor_payload(), encode_cbor_frame() (+82 more)
+
+### Community 5 - "staging.rs"
+Cohesion: 0.03
+Nodes (47): to_view(), devices_of_one_account_have_their_own_volume(), PeerPreference, AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, auth_challenge_binds_nonce_and_cert(), AUTH_DOMAIN_SEPARATOR, build_auth_signing_input() (+39 more)
 
 ### Community 6 - "mumina-protocol/src/racing.rs"
-Cohesion: 0.04
-Nodes (80): A, bathurst(), bush(), HAY, M, N, O, P (+72 more)
+Cohesion: 0.03
+Nodes (110): A, bathurst(), bush(), HAY, M, N, O, P (+102 more)
 
 ### Community 7 - "style.rs"
-Cohesion: 0.08
-Nodes (31): send(), toast(), catalog_steps_wrap_and_count(), count(), Draft, edit(), Fields, grown_level() (+23 more)
+Cohesion: 0.02
+Nodes (76): Acceleration, Hardware, Software, Unverified, BRIDGE, choose_decoders(), CodecBridge, CodecInfo (+68 more)
 
 ### Community 8 - "mumina-chicken/src/lib.rs"
-Cohesion: 0.06
-Nodes (79): CoopEvent, Battle, BattleClosed, Challenges, Cluck, Error, HatFound, Obituary (+71 more)
+Cohesion: 0.03
+Nodes (77): Context, Device, Display, EGL_CONTEXT_MAJOR, EGL_DEVICE_PLATFORM, EGL_DRM_FOURCC, EGL_DRM_RENDER_NODE_FILE, EGL_EXTENSIONS (+69 more)
 
-### Community 9 - "panel_publish.rs"
-Cohesion: 0.06
-Nodes (36): status_code(), MusicBotCore, MAX_QUEUE, only_real_changes_and_seeks_republish(), panel(), playlist_links_are_told_apart_from_songs_in_a_playlist(), build_panel(), DRIFT_MS (+28 more)
-
-### Community 10 - "mumina-net/src/lib.rs"
+### Community 9 - "ClientError"
 Cohesion: 0.04
-Nodes (92): DIRTY, DIRTY_LENGTH, FAST, front_wing(), LEVER, package(), SETTLE, spoiler() (+84 more)
+Nodes (30): SavedMediaInfo, ClientController, ClientController, ClientController, ClientError, Audio, Auth, BotPanel (+22 more)
 
-### Community 11 - "VideoError"
+### Community 10 - "src/invite.rs"
+Cohesion: 0.06
+Nodes (27): an_invite_link_is_enough_to_find_the_server(), BotConfig, INVITE_ENV, known_servers_round_trip(), KnownServers, parse_link(), parses_plain_hosts_and_invites(), ServerTarget (+19 more)
+
+### Community 11 - "Hub"
 Cohesion: 0.05
-Nodes (28): parse_ppm_p6(), Camera, deliver(), list(), mum_camera_list(), mum_camera_run(), open(), Worker (+20 more)
+Nodes (65): battle(), fighter(), nugget(), open(), Float, index(), MIN_MS, plan() (+57 more)
 
-### Community 12 - "Motion"
-Cohesion: 0.07
-Nodes (100): a_fast_car_stays_in_view_with_more_road_ahead_than_behind(), a_recovery_cuts_instead_of_gliding(), BREATHE, Camera, CHASE, FAST, JUMP, WIDEN (+92 more)
+### Community 12 - "Track"
+Cohesion: 0.06
+Nodes (55): SPLIT_TICKS, centerline(), CIRCUITS, COAST, coast_run(), crowds(), fan(), forest() (+47 more)
 
 ### Community 13 - "write_cbor_frame"
-Cohesion: 0.04
-Nodes (73): active(), Blow, DT, FIRM, INERTIA, MAX_SPIN, pair(), PASSES (+65 more)
+Cohesion: 0.06
+Nodes (84): CoopEvent, Battle, BattleClosed, Challenges, Cluck, Error, HatFound, Obituary (+76 more)
 
 ### Community 14 - "interactions.rs"
-Cohesion: 0.05
-Nodes (49): ChannelReadState, EMOJI_SIDE, EmojiSummary, HistoryQuery, After, Around, Before, Pinned (+41 more)
+Cohesion: 0.06
+Nodes (13): main(), catmull_rom(), DECIM_48K_TO_16K_TAPS, DEFAULT_LATENCY_MS, DpdfNetConfig, DpdfNetDenoiser, ensure_ort_initialized(), Fixed3xRateAdapter (+5 more)
 
 ### Community 15 - "mumina-protocol/src/lib.rs"
-Cohesion: 0.02
-Nodes (103): MEDIA_CHUNK_PLAINTEXT_LEN, RETRY, COALESCE, MAX_PER_SESSION, read_cbor_frame(), write_cbor_frame(), write_stream_kind(), format_pairing_code() (+95 more)
-
-### Community 16 - "FilesUi"
-Cohesion: 0.02
-Nodes (104): ChickenSfx, .ALL, Bagawk, BigHit, Challenge, Cluck, CriticalHit, Crow (+96 more)
-
-### Community 17 - "chassis.rs"
-Cohesion: 0.04
-Nodes (82): level_at(), by_time(), color(), colours_round_trip(), countdown(), countdowns_and_labels(), duration(), durations_round_up_to_minutes() (+74 more)
-
-### Community 18 - "PlayerShared"
-Cohesion: 0.12
-Nodes (14): apply_command(), AudioSink, decode_loop(), decode_one(), Decoding, flush_pending_audio(), open_audio(), OpenReply (+6 more)
-
-### Community 19 - "session.rs"
-Cohesion: 0.05
-Nodes (31): ClientController, SocialState, PartyPlayer, SYNC_INTERVAL, WatchPartyPlayerView, MAX_MEDIA_PLAYERS, MediaFrame, MediaFramePull (+23 more)
-
-### Community 20 - "Track"
-Cohesion: 0.07
-Nodes (71): problems(), a_far_view_makes_things_easier_to_grab(), at(), blank(), circuit_built_from_blank_with_the_tools_is_raced_for_a_lap(), clicking_a_road_spans_it_across_the_direction_of_travel(), crowd_brush_spaces_fans_and_fill_floods_one_region(), dragged_gate_is_one_edit_and_can_be_erased_in_the_middle() (+63 more)
-
-### Community 21 - "CryptoError"
-Cohesion: 0.15
-Nodes (12): message_edit_aad(), chicken_and_cluck_aead_bind_owner_and_domain(), draw_word_list_aead_binds_list_owner_and_revision(), draw_words_aad(), StorageKey, track_aead_binds_owner_name_and_domain(), CryptoError, DecryptFailed (+4 more)
-
-### Community 22 - "check_pinned_deps.py"
-Cohesion: 0.07
-Nodes (30): circuits_of_every_size_are_started_and_shaped(), shot(), Main, LogReload, reload(), leave(), show(), a_pairing_code_counts_down_and_can_be_renewed() (+22 more)
-
-### Community 23 - "share_audio/linux.rs"
-Cohesion: 0.04
-Nodes (58): app_key(), AppCapture, apps_in(), capture_channels(), CHUNK_QUEUE, DUMP, dump_graph(), garbage_dump_yields_empty_graph() (+50 more)
-
-### Community 24 - "ClientController"
-Cohesion: 0.03
-Nodes (147): account(), bot_invite(), human(), invite_token(), ClientController, SharedFilesView, ConnectRequest, ConnectResult (+139 more)
-
-### Community 25 - "gen_circuits.py"
 Cohesion: 0.08
-Nodes (16): build(), reach(), sample(), crossings(), fit(), grade(), heading(), hills() (+8 more)
+Nodes (100): a_fast_car_stays_in_view_with_more_road_ahead_than_behind(), a_recovery_cuts_instead_of_gliding(), BREATHE, Camera, CHASE, FAST, JUMP, WIDEN (+92 more)
 
-### Community 26 - "Element"
-Cohesion: 0.07
-Nodes (52): act(), advance(), closed(), deadline(), fill_log(), Local, open(), Float (+44 more)
-
-### Community 27 - "mumina-client-core/src/lib.rs"
-Cohesion: 0.04
-Nodes (61): a_blank_editor_keeps_the_size_of_the_default_circuit(), cost_of_a_course(), Course, damage(), paint(), patches_only_touch_overlapping_tiles(), portraits_of_the_circuits(), Tiles (+53 more)
-
-### Community 28 - "src/coop/tests.rs"
-Cohesion: 0.07
-Nodes (20): cache_stores_hits_across_urls_self_heals_and_evicts_lru(), CachedTrack, CacheStats, canonicalizes_youtube_url_variants_offline(), extract_canonical_key_from_url(), is_valid_youtube_id(), make_canonical_key(), migrate_tracks_columns() (+12 more)
-
-### Community 29 - "ControlMessage"
-Cohesion: 0.03
-Nodes (62): ControlMessage, Account, AccountEvent, AuthErr, AuthOk, CapabilitiesUpdated, ChannelCreated, ChannelDeleted (+54 more)
-
-### Community 30 - "CachedTrack"
-Cohesion: 0.22
-Nodes (26): Access, AccountUi, ask(), cancel_question(), check_invite(), closed(), create_invite(), failed() (+18 more)
-
-### Community 31 - "sfx_tests.rs"
+### Community 16 - "hw/mod.rs"
 Cohesion: 0.05
-Nodes (43): CHOOSE_TIME, CustomWord, DrawGame, Effects, GameEffect, Canvas, Chat, Draw (+35 more)
+Nodes (66): EncoderProbe, VideoCodecStatus, annexb(), AUD, avc_codec_string(), codec_string_from_sps(), contains_idr(), IDR (+58 more)
 
-### Community 32 - "practice"
-Cohesion: 0.05
-Nodes (28): BRIDGE_PROTOCOL_VERSION, BridgeChannel, BridgePeer, decode_pcm_s16le_b64(), encode_pcm_s16le_b64(), pcm_decode_rejects_bad_input(), pcm_encode_clips_out_of_range_samples(), pcm_roundtrip_is_exact_for_16_bit_values() (+20 more)
-
-### Community 33 - "src/coop.rs"
-Cohesion: 0.06
-Nodes (32): DrawGameRequest, ChooseWord, Configure, Draw, Guess, RemoveWord, ReturnToLobby, SkipTurn (+24 more)
-
-### Community 34 - "racing/render.rs"
-Cohesion: 0.06
-Nodes (16): cluck_packets(), GamesClient, Hub, Pending, secs(), Side, Coop, Hub (+8 more)
-
-### Community 35 - "capture/linux.rs"
-Cohesion: 0.03
-Nodes (71): cue_for_id(), play(), wire(), SOUND_GROUPS, SoundCue, .ALL, AppClose, AppStartup (+63 more)
-
-### Community 36 - "server/accounts.rs"
-Cohesion: 0.19
-Nodes (30): a_full_server_does_not_use_up_the_invite(), a_pairing_code_works_once_and_can_be_cancelled(), a_running_server_follows_the_command_line(), accounts(), add_device(), ADMIN, clean_up(), create_channel() (+22 more)
-
-### Community 37 - "controller/devices.rs"
-Cohesion: 0.23
-Nodes (3): ControllerState, DeviceMessages, messages_say_what_is_missing_and_what_is_used_instead()
-
-### Community 38 - "src/controller.rs"
-Cohesion: 0.02
-Nodes (54): ChatMessageDeletedEvent, audio_config(), connect_resolved_addrs(), ConnectAttemptOutcome, Connected, TofuMismatch, TofuPrompt, interleave_addrs() (+46 more)
-
-### Community 39 - "HotkeyBackendStatus"
-Cohesion: 0.16
-Nodes (13): create_hotkey_backend(), HotkeyBackendStatus, Active, FallbackWindowFocus, Unavailable, manual_backend_tracks_pressed_and_validates_keybind(), ManualHotkeyBackend, normalizes_common_keybinds() (+5 more)
-
-### Community 40 - "hotkeys/linux.rs"
+### Community 17 - "mumina-chicken/src/lib.rs"
 Cohesion: 0.04
-Nodes (35): CueCommand, Play, Shutdown, CuePlayer, IDLE_CLOSE_GRACE, MIX_FRAME_MS, MIX_FRAME_SAMPLES, run_cue_player_thread() (+27 more)
+Nodes (78): nature(), STAT_OF, answer(), base_damage(), best_attack(), Blow, blow(), DRAW (+70 more)
 
-### Community 41 - "ClientError"
-Cohesion: 0.02
-Nodes (41): ChatUploadBatch, concurrent_publication_preserves_every_copy(), publish(), reserve_and_replace(), reserved_names_never_replace_files_and_leave_no_placeholder(), staged(), a_move_after_our_join_is_followed_and_a_refused_join_is_given_up(), ANSWER_LIMIT (+33 more)
-
-### Community 42 - "mumina-protocol/src/lib.rs"
-Cohesion: 0.06
-Nodes (50): car(), copy(), finished(), image(), preview(), sprite(), aura(), body() (+42 more)
-
-### Community 43 - "draw.rs"
-Cohesion: 0.04
-Nodes (51): emit_audio(), emit_video(), fit_even(), frame_ms(), mfm_av_err(), mfm_avio_seek(), mfm_close(), mfm_copy_err() (+43 more)
-
-### Community 44 - "ChickenSfx"
-Cohesion: 0.06
-Nodes (49): a_card_number_that_can_change_is_never_the_id(), a_device_with_a_new_id_is_found_by_name_and_a_missing_one_not_at_all(), a_saved_name_or_choice_can_be_read(), best_match(), card_id(), choices_from_older_versions_find_their_device(), DeviceChoice, DeviceMatch (+41 more)
-
-### Community 45 - "Client"
-Cohesion: 0.16
-Nodes (3): Heard, listen(), Client
-
-### Community 46 - "WatchPartyState"
+### Community 18 - "FilesPresenter"
 Cohesion: 0.08
-Nodes (28): an_invite_link_is_enough_to_find_the_server(), known_servers_round_trip(), KnownServers, parse_link(), parses_plain_hosts_and_invites(), ServerTarget, cert_fingerprint_parse_round_trip(), cert_fingerprint_sha256() (+20 more)
+Nodes (42): FilesPresenter, open(), save_by_id(), attach(), back(), close(), create(), detach() (+34 more)
 
-### Community 47 - "moves.rs"
-Cohesion: 0.12
-Nodes (25): BotPanelFrame, Error, Incoming, Publish, Removed, Reply, Request, Respond (+17 more)
-
-### Community 48 - "check_pinned_deps.py"
-Cohesion: 0.17
-Nodes (23): apply_updates(), check_android_ffmpeg(), check_btbn_ffmpeg(), check_github_single_asset(), check_ort(), check_tauri_cli(), CheckResult, extract_github_sha256() (+15 more)
-
-### Community 49 - "Accounts"
-Cohesion: 0.13
-Nodes (13): Accounts, Audience, Allowed, Asked, Only, Change, Account, Devices (+5 more)
-
-### Community 50 - "ServerError"
-Cohesion: 0.05
-Nodes (32): BITRATE_KBPS, FADE_OUT_FRAMES, LEAD_FRAMES, MAX_GAIN, MAX_SOUND_FRAMES, SILENCE_DB, TAIL_FRAMES, TARGET_PEAK (+24 more)
-
-### Community 51 - "jvm.rs"
-Cohesion: 0.18
-Nodes (13): call_void(), call_with_bool_string(), call_with_string(), call_with_strings(), HANDLES, JniResult, native_back(), native_files_picked() (+5 more)
-
-### Community 52 - "ArcadeMenu"
-Cohesion: 0.04
-Nodes (66): ArcadeMenu, challenges(), closed(), CoopUi, ensure(), install(), Local, on! (+58 more)
-
-### Community 53 - "controller/bot_panel.rs"
-Cohesion: 0.07
-Nodes (20): DrawGameEvent, Canvas, Chat, Draw, Error, Rooms, State, DrawRoomSummary (+12 more)
-
-### Community 54 - "src/mixer.rs"
-Cohesion: 0.04
-Nodes (33): ActiveLocalShare, encoder_config_from_settings(), request_share(), abr_backs_off_on_delay_and_recovers_slowly(), abr_disabled_only_restarts_on_extreme_delay(), AbrController, AbrDecision, ENCODE_FAILURES_BEFORE_FALLBACK (+25 more)
-
-### Community 55 - "MusicCommand"
-Cohesion: 0.05
-Nodes (61): BotCommand, Echo, Help, Hush, Pause, Ping, Resume, Say (+53 more)
-
-### Community 56 - "ClientController"
-Cohesion: 0.09
-Nodes (41): SettingsPresenter, settings_error(), export(), import_sounds(), import_text(), install(), install_pack(), offer_pack() (+33 more)
-
-### Community 57 - "Survey"
-Cohesion: 0.09
-Nodes (30): PackClip, write_user_private(), a_pack_survives_the_trip(), bounded_sounds(), clean_pack_text(), Clip, clip(), error() (+22 more)
-
-### Community 58 - "DrawOp"
-Cohesion: 0.04
-Nodes (39): burn(), catalog_is_sane(), Category, Physical, Special, Status, Effect, Ailment (+31 more)
-
-### Community 59 - "bot.rs"
-Cohesion: 0.05
-Nodes (51): to_peer_view(), ClientBootstrapState, mumina_session::SessionOptions, a_file_from_before_v9_with_roaming_chickens_still_loads(), a_saved_v8_password_is_dropped_and_the_file_is_user_only(), a_sound_device_saved_by_name_is_kept_and_a_new_choice_survives_saving(), clean_device_label(), ClientSettings (+43 more)
-
-### Community 60 - "sink.rs"
-Cohesion: 0.14
-Nodes (12): DECODER_QUEUE_FRAMES, decoder_thread(), DecoderConfig, DecoderHandle, HW_DECODE_FAILURES_BEFORE_SW, IDLE_AFTER, KEYFRAME_REQUEST_COOLDOWN, MAX_QUEUED_BYTES (+4 more)
-
-### Community 61 - "instant"
-Cohesion: 0.06
-Nodes (27): a_stream_that_ended_or_hangs_holds_up_nobody(), closed_streams_do_not_accumulate_without_a_reader(), MAX_LEAD, mix(), other_device_rates_become_48_khz(), pair(), play(), read() (+19 more)
-
-### Community 62 - "mumina_ffmpeg.cpp"
-Cohesion: 0.03
-Nodes (59): LobbySummary, .KIND, .WATCH, BRAKE, Event, Circuit, Error, Lobbies (+51 more)
-
-### Community 63 - "mumina-audio/src/lib.rs"
-Cohesion: 0.11
-Nodes (31): label(), WordLists, DrawWordListDraft, DrawWordListRequest, Edit, List, Remove, Save (+23 more)
-
-### Community 64 - "coop/art.rs"
-Cohesion: 0.07
-Nodes (36): battle_tab_starts_fights_and_fits_every_window(), challenges(), chicken(), ELECTRIC, FIGHTING, FIRE, Fought, GRASS (+28 more)
-
-### Community 65 - "src/connect.rs"
-Cohesion: 0.08
-Nodes (42): address_changed(), Approval, ask_about_certificate(), bookmark_row(), certificate_changed(), check_username(), connect(), ConnectUi (+34 more)
-
-### Community 66 - "encode_cbor_frame"
-Cohesion: 0.05
-Nodes (38): ChatFrame, AvatarChanged, Committed, CreateVideoEmoji, DeleteMessage, EditHistory, EditMessage, Error (+30 more)
-
-### Community 67 - "store/tests.rs"
-Cohesion: 0.11
-Nodes (13): long_replies_leave_room_for_broadcasts_and_end_with_the_writer(), Reservation, Reserved, StagedUpload, UploadManager, channel_crud_and_persistence(), media_streaming_encryption_tamper_detection_and_quota(), message_crud_pagination_and_encryption_at_rest() (+5 more)
-
-### Community 68 - "fit.rs"
-Cohesion: 0.17
-Nodes (8): a_watch_party_fits_a_phone(), open(), Headless, model(), Screen, settings_fit_the_main_window(), texts(), the_main_window_fits()
-
-### Community 69 - "duration"
-Cohesion: 0.03
-Nodes (44): resource_dirs(), run(), run_android(), run_client(), default_model_manifest(), find_model(), MANIFEST, MANIFEST_JSON (+36 more)
-
-### Community 70 - "Origin"
-Cohesion: 0.05
-Nodes (56): Aero, ABS, advance(), ARM, axle_grip(), CALM, CASTER, Controls (+48 more)
-
-### Community 71 - "draw_input.rs"
-Cohesion: 0.09
-Nodes (3): ClientController, ClientController, ClientController
-
-### Community 73 - "dpdfnet.rs"
-Cohesion: 0.06
-Nodes (19): After, MusicWin, ImportRun, MusicWin, MusicWin, links_and_searches_are_told_apart(), MusicWin, looks_like_link() (+11 more)
-
-### Community 74 - "sound_pack.rs"
-Cohesion: 0.07
-Nodes (35): CREAM, CX, CY, RX, RY, SPECKLE, CHECKS, CHOCOLATE (+27 more)
-
-### Community 75 - "encoder.rs"
-Cohesion: 0.14
-Nodes (17): blend4(), compute_scaled_dimensions(), convert_and_scale_to_rgb24(), downscales_bgra_frame_cleanly(), EncodeOutcome, Frame, Unchanged, EncoderConfig (+9 more)
-
-### Community 76 - "mumina-client-core/src/files.rs"
-Cohesion: 0.05
-Nodes (39): AccountCommand, Ban, List, SetRole, SignOut, Unban, Cli, Command (+31 more)
-
-### Community 77 - "words.rs"
-Cohesion: 0.12
-Nodes (21): DrawGame, builtin_list_is_clean_and_unique(), BUILTIN_WORDS_TXT, clean_custom_word(), clean_saved_word(), compact(), custom_words_are_tidied_and_validated(), edit_distance() (+13 more)
-
-### Community 78 - "ScreenSource"
-Cohesion: 0.06
-Nodes (32): Camera, list(), open(), pipeline_delivers_rgb_and_stops(), GrimCapturer, has_command(), has_x11_display(), is_wayland_session() (+24 more)
-
-### Community 79 - "GameStore"
-Cohesion: 0.15
-Nodes (5): explain(), serve(), Offered, Store, GameStore
-
-### Community 80 - "music/rows.rs"
-Cohesion: 0.18
-Nodes (21): ago(), cache_figures_read_naturally(), cache_text(), clock(), duration(), history_rows(), library_rows(), library_summary() (+13 more)
-
-### Community 81 - "shots.rs"
-Cohesion: 0.07
-Nodes (28): bundled(), CueSynth, custom_sound_files(), decode_file(), Encoded, load(), MAX_CUSTOM_FRAMES, MAX_CUSTOM_SOUND_BYTES (+20 more)
-
-### Community 82 - "Draft"
-Cohesion: 0.16
-Nodes (7): auto_gate(), Draft, extent(), level(), spacing(), angle(), fits()
-
-### Community 83 - "accounts/pairing.rs"
-Cohesion: 0.11
-Nodes (19): a_code_expires(), a_code_works_once_however_it_is_typed(), a_new_code_replaces_the_old_one_and_can_be_cancelled(), ADDRESS_WINDOW, an_address_runs_out_of_tries_until_the_window_ends(), ANN, Attempts, BO (+11 more)
-
-### Community 84 - "format_cert_fingerprint"
-Cohesion: 0.06
-Nodes (46): Action, Ban, DeleteMessage, Kick, ask(), excerpt(), excerpts_are_one_short_line(), find_peer() (+38 more)
-
-### Community 85 - "bank.rs"
-Cohesion: 0.09
-Nodes (26): candidate_ordering_respects_preference_and_forced_name(), codec_runtime_status(), CodecRuntimeStatus, encoder_candidates(), EncoderPreference, Auto, HardwareOnly, SoftwareOnly (+18 more)
-
-### Community 86 - "breed_art.rs"
-Cohesion: 0.08
-Nodes (34): av_err(), copy_err(), decoder_free(), encoder_free(), lib_file_name(), lib_sym(), LibHandle, load_one() (+26 more)
-
-### Community 87 - "ffmpeg.rs"
-Cohesion: 0.06
-Nodes (14): main(), catmull_rom(), DECIM_48K_TO_16K_TAPS, DEFAULT_LATENCY_MS, DpdfNetConfig, DpdfNetDenoiser, ensure_ort_initialized(), Fixed3xRateAdapter (+6 more)
-
-### Community 88 - "desktop/src/music/mod.rs"
-Cohesion: 0.05
-Nodes (36): download_decoded(), pump_thumbs(), frame_loop(), spawn_rgba_watch(), composites_full_jpeg_then_tiles(), decode_bounded(), decode_image(), decodes_and_fits_images() (+28 more)
-
-### Community 89 - "fighter"
-Cohesion: 0.10
-Nodes (14): Dropped, is_would_block(), MAX_URI_LIST_BYTES, offers_files(), OfferTypes, POLL_INTERVAL, READ_TIMEOUT, receive_drop() (+6 more)
-
-### Community 90 - "mumina-net/src/lib.rs"
-Cohesion: 0.02
-Nodes (94): bind_client_endpoint_for(), bind_server_endpoint(), peer_cert_fingerprint(), read_stream_kind(), read_video_frame(), read_voice_bind(), recv_voice_datagram(), send_voice_datagram() (+86 more)
-
-### Community 91 - "store/library.rs"
-Cohesion: 0.07
-Nodes (26): battle(), battles_play_turns_and_pay_out(), CHOOSE, Clocked, fighter(), move_id(), nugget(), open() (+18 more)
-
-### Community 92 - "splice.rs"
-Cohesion: 0.16
-Nodes (17): SenderChannel, a_voiced_cut_takes_out_whole_periods_without_a_click(), a_voiced_stretch_inserts_whole_periods_without_a_click(), best_repetition(), biggest_step(), cut(), FADE, is_quiet() (+9 more)
-
-### Community 93 - "settings_ui.rs"
-Cohesion: 0.09
-Nodes (24): after_model_installed(), ClientController, install_selected(), model_settings_changed(), run_model_auto_install(), set_install_state(), SharedState, wants_dpdfnet() (+16 more)
-
-### Community 94 - "ClientController"
-Cohesion: 0.14
-Nodes (3): ClientController, effective_voice_bitrate_kbps(), live_params_from_settings()
-
-### Community 95 - "IdentityKeypair"
-Cohesion: 0.19
-Nodes (7): auth_challenge_binds_nonce_and_cert(), AUTH_DOMAIN_SEPARATOR, build_auth_signing_input(), identity_export_import_and_save_round_trip(), IdentityKeypair, verify_auth_challenge(), write_secret_file()
-
-### Community 96 - "coop_arena.rs"
-Cohesion: 0.11
-Nodes (30): ChatPresenter, ChannelLog, latest(), message(), newer(), search_all(), search_pages_replace_local_window_then_prepend_only_matching_queries(), request_row() (+22 more)
-
-### Community 97 - "voice_router.rs"
-Cohesion: 0.12
-Nodes (14): CALM_LATE_PER_MIN, CALM_LOSS_X10, ChannelAdviceState, DEESCALATE_HOLD, ELEVATED_REFRESH, ESCALATE_LATE_PER_MIN, ESCALATE_LOSS_X10, ListenerReport (+6 more)
-
-### Community 98 - "instant"
-Cohesion: 0.04
-Nodes (35): is_slow(), MAX_CONSECUTIVE_ERRORS, PlaybackState, MAX_BACKLOG_SAMPLES, MAX_VIDEO_FRAME_BYTES, MAX_VIDEO_TILES, PROTOCOL_VERSION, VIDEO_FRAME_HEADER_LEN (+27 more)
-
-### Community 99 - "VideoSink"
-Cohesion: 0.12
-Nodes (9): a_slow_reader_gets_the_whole_frame_and_a_stalled_one_is_given_up(), Quic, read_slowly(), trickled_bytes_do_not_hold_a_writer_forever(), VideoSink, Quic, Web, WebPeerConn (+1 more)
-
-### Community 100 - "engine_tests.rs"
-Cohesion: 0.15
-Nodes (9): MusicBotEngine, MusicBotEngine, Origin, Chat, Panel, entry_from_cached(), entry_from_resolved(), MusicBotEngine (+1 more)
-
-### Community 101 - "mumina-server/src/racing.rs"
-Cohesion: 0.09
-Nodes (26): CHECKPOINT_EVERY, FILL_TOLERANCE, clockwise_and_reflected(), Mapping, MAX_CHECKPOINTS, MAX_DIAMETER_PX, sanitize_op(), canvas_refuses_points_past_the_cap() (+18 more)
-
-### Community 102 - "jvm.rs"
-Cohesion: 0.10
-Nodes (25): Catalog, change(), decode_frame(), emoji_cache_dir(), emoji_cache_path(), EmojiEntry, encode_png(), ensure_anim_timer() (+17 more)
-
-### Community 103 - "mumina-chicken/src/lib.rs"
-Cohesion: 0.05
-Nodes (74): Art, canvas(), CANVAS, canvas_points_map_to_cells(), CELL, cell_at(), crop(), diff_box() (+66 more)
-
-### Community 104 - "desktop/src/draw.rs"
-Cohesion: 0.07
-Nodes (36): FLUSH_MS, Local, MAX_CHAT, PAINT_MS, PALETTE, DRAW_LOW_TIME_MS, DrawChatEntry, DrawCustomWord (+28 more)
-
-### Community 105 - "hat_art.rs"
-Cohesion: 0.12
-Nodes (27): AV_LOG_QUIET, AV_LOG_WARNING, ERR_LEN, ErrBuf, H264Decoder, H264Encoder, load(), mff_decoder_close() (+19 more)
-
-### Community 106 - "store/library.rs"
-Cohesion: 0.10
-Nodes (35): SharedFileDto, load_blob_access(), ServerStore, Candidate, decrypt(), File, scan_batch(), chat_attachments_are_listed_while_their_message_lives() (+27 more)
-
-### Community 107 - "trails.rs"
-Cohesion: 0.04
-Nodes (43): 1. Prime Directive & Scope Discipline, 2. Codebase Intelligence: Graphify-First Workflow, 3. Repository Map & Strict Crate Boundaries, 4.1 Real-Time Audio Safety (`mumina-audio`), 4.2 Async Runtime Hygiene (`tokio`), 4.3 DPDFNet Noise Cancellation Contract, 4.4 Security & Cryptography (`mumina-crypto`), 4.5 Cross-Platform Client Discipline (Linux + Windows) (+35 more)
-
-### Community 108 - "MusicCommand"
-Cohesion: 0.09
-Nodes (21): FilesFrame, AddToLibrary, Done, Error, List, Listing, Remove, Removed (+13 more)
-
-### Community 109 - "VideoError"
-Cohesion: 0.11
-Nodes (14): duplicate_tracks_keep_their_ids_beyond_the_panel_preview(), format_progress_bar(), insert_and_move_keep_the_cursor_on_the_same_track(), PlaybackStatus, Loading, Paused, Playing, Stopped (+6 more)
-
-### Community 110 - "mumina-video/src/lib.rs"
-Cohesion: 0.10
-Nodes (31): on_focus_changed(), set_immersive(), mouse_back(), ensure_unzoomed(), GetCursorPos(), hwnd(), in_ptt_channel(), install() (+23 more)
-
-### Community 111 - "youtube_topic.rs"
-Cohesion: 0.12
-Nodes (7): BACKGROUND, Game, Pace, refresh_library(), server(), wire(), PROPS
-
-### Community 112 - "updater.rs"
-Cohesion: 0.09
-Nodes (20): ChannelLog, ChatState, GROUP_MS, append_row(), appending_groups_messages_like_a_full_render(), attachment_kind(), build_rows(), invite_body() (+12 more)
-
-### Community 113 - "MusicPresenter"
-Cohesion: 0.05
-Nodes (73): MusicPresenter, cancel(), Downloads, enqueue(), finish(), Job, next(), show() (+65 more)
-
-### Community 114 - "Tool"
-Cohesion: 0.10
-Nodes (18): Grab, GateEnd, Object, Start, HALF_SPAN_ART, Tool, Erase, Fill (+10 more)
-
-### Community 115 - "super"
-Cohesion: 0.07
-Nodes (34): chain_validation_drops_until_keyframe_and_ignores_stale_streams(), frame(), pull_wakes_when_a_frame_arrives(), rx(), a_restart_or_a_leaver_clears_the_board(), at(), board(), Gap (+26 more)
-
-### Community 116 - "jpeg.rs"
-Cohesion: 0.07
-Nodes (14): library(), Listed, Lobby, RacingHub, Snapshot, Race, a_stop_takes_ten_presses_in_order_and_never_ends_by_waiting(), adjacent_bays_work_without_driving_out_of_the_pit_lane() (+6 more)
-
-### Community 117 - "DrawingSurface"
-Cohesion: 0.07
-Nodes (47): an_unplugged_choice_is_shown_and_can_be_replaced(), apply_edits(), clamp_u16(), clamp_u32(), clamp_u8(), device_choice(), device_index(), device_labels() (+39 more)
-
-### Community 118 - "src/view.rs"
-Cohesion: 0.09
-Nodes (36): AudioTrackStream, decode_audio_bytes(), decode_audio_bytes_stereo(), decode_audio_file(), decode_audio_file_stereo(), decode_wav_frames_stereo(), decode_with_ffmpeg_mono(), decode_with_ffmpeg_stereo() (+28 more)
-
-### Community 119 - "share_audio_rx.rs"
-Cohesion: 0.05
-Nodes (41): ART_COUNT, Body, Chest, Fluff, Frizz, Laced, Plain, Skirt (+33 more)
-
-### Community 120 - "interactions.rs"
-Cohesion: 0.12
-Nodes (35): admin, boot(), channels, chat, closeVideoStage(), connectWithCredential(), failed(), esc() (+27 more)
-
-### Community 121 - "numpy"
-Cohesion: 0.26
-Nodes (10): brush(), chord(), grain(), layer(), main(), notices(), render(), rev() (+2 more)
-
-### Community 122 - "Px"
-Cohesion: 0.09
-Nodes (23): asset_response(), assets_are_revalidated_and_only_resent_when_changed(), content_type_for(), escape_html(), get_ca_crt(), get_ca_mobileconfig(), get_setup_page(), serve_static() (+15 more)
-
-### Community 123 - "aead.rs"
-Cohesion: 0.13
-Nodes (11): ATTACHMENT_META_AAD_PREFIX, DEK_AAD_PREFIX, MEDIA_AAD_PREFIX, media_chunk_aad(), media_chunk_aead_detects_reordering_and_truncation(), media_chunk_nonce(), message_aad(), MESSAGE_AAD_PREFIX (+3 more)
-
-### Community 124 - "MdxCapture"
-Cohesion: 0.09
-Nodes (27): ACCENT_COLORS, balance(), both_tires_can_be_picked_and_shown_again(), COLORS, describe(), every_wing_can_be_picked_and_shown_again(), find(), FRONT_WINGS (+19 more)
-
-### Community 125 - "media_io.rs"
+### Community 19 - "cpal_io.rs"
 Cohesion: 0.06
 Nodes (27): CAPTURE_BUFFER_MS, ClipRecorder, DRAIN_CHUNK, DRAIN_INTERVAL, MAX_PREALLOC_SAMPLES, run_recorder(), Shared, SILENCE_DB (+19 more)
 
-### Community 127 - "server.rs"
+### Community 20 - "server.rs"
+Cohesion: 0.02
+Nodes (111): MAX_BACKLOG_SAMPLES, MAX_VIDEO_FRAME_BYTES, StreamKind, BotPanel, Chat, Control, Coop, DrawGame (+103 more)
+
+### Community 21 - "src/controller.rs"
+Cohesion: 0.03
+Nodes (52): DeviceTurns, to_chat_message_view(), ClientController, connect_resolved_addrs(), ConnectAttemptOutcome, Connected, TofuMismatch, TofuPrompt (+44 more)
+
+### Community 22 - "DecodeTarget"
+Cohesion: 0.04
+Nodes (41): Backend, Ffmpeg, MediaCodec, H264Decoder, KNOWN_LIMIT, PICTURE_WAIT, Refusal, shown_area() (+33 more)
+
+### Community 23 - "ScreenSource"
+Cohesion: 0.04
+Nodes (72): MONITOR, PORTAL, Noise, bgra(), convert(), invalid(), mode(), padded_yuyv_and_nv12_colors() (+64 more)
+
+### Community 24 - "ClientController"
+Cohesion: 0.05
+Nodes (43): car(), Coach, ghost_replays_the_best_lap_from_the_line_and_resets_with_the_circuit(), JUMP, Lap, lap(), Sample, Split (+35 more)
+
+### Community 25 - "gen_circuits.py"
+Cohesion: 0.05
+Nodes (57): CHOOSE_TIME, CustomWord, GameEffect, Canvas, Chat, Draw, Solved, State (+49 more)
+
+### Community 26 - "Element"
+Cohesion: 0.06
+Nodes (72): SharedFilesView, format_cert_fingerprint(), admin_moderation_mute_move_and_kick(), an_upload_batch_never_continues_on_another_server(), encrypted_chat_media_streaming_and_server_restart_persistence(), next_event_matching(), server_generates_jpeg_for_an_uploaded_video(), temp_dir() (+64 more)
+
+### Community 27 - "mumina-client-core/src/lib.rs"
+Cohesion: 0.07
+Nodes (20): cache_stores_hits_across_urls_self_heals_and_evicts_lru(), CachedTrack, CacheStats, canonicalizes_youtube_url_variants_offline(), extract_canonical_key_from_url(), is_valid_youtube_id(), make_canonical_key(), migrate_tracks_columns() (+12 more)
+
+### Community 28 - "src/coop/tests.rs"
+Cohesion: 0.04
+Nodes (42): BITRATE_KBPS, FADE_OUT_FRAMES, LEAD_FRAMES, MAX_GAIN, MAX_SOUND_FRAMES, SILENCE_DB, TAIL_FRAMES, TARGET_PEAK (+34 more)
+
+### Community 29 - "ControlMessage"
+Cohesion: 0.03
+Nodes (73): PackClip, SoundCue, .ALL, AppClose, AppStartup, BotJoinedChannel, ChatImageSend, ChatSend (+65 more)
+
+### Community 30 - "CachedTrack"
+Cohesion: 0.04
+Nodes (64): Area, auto_gate(), Draft, extent(), Grab, GateEnd, Object, Start (+56 more)
+
+### Community 31 - "sfx_tests.rs"
+Cohesion: 0.05
+Nodes (41): GpuSurface, D3d11, DmaBuf, HardwareBuffer, Exporter, mff_d3d11_converter_free(), mff_decoder_d3d11_device(), mff_decoder_export_d3d11() (+33 more)
+
+### Community 32 - "practice"
+Cohesion: 0.08
+Nodes (15): DrawRoomOpen, Create, Join, List, Watch, DrawRoomSummary, .KIND, .WATCH (+7 more)
+
+### Community 33 - "src/coop.rs"
+Cohesion: 0.03
+Nodes (80): copy_err(), mff_open_library(), emit_audio(), frame_ms(), MfmCloseFn, MfmInfo, audio_codec, duration_ms (+72 more)
+
+### Community 34 - "sender/mod.rs"
+Cohesion: 0.05
+Nodes (26): ShareAudioCapture, ActiveLocalShare, CAMERA_QUALITY, next_generation(), ShareStart, TEST_SOURCE, ScreenShareRuntime, output_box() (+18 more)
+
+### Community 35 - "mumina-client-core/src/lib.rs"
+Cohesion: 0.04
+Nodes (41): ChatHistoryPageView, check_media_compatibility(), decode_local_video_preview_rgba(), decode_still_image_rgba(), destination_candidates(), frame_level(), inspect_local_file(), LocalFileInspection (+33 more)
+
+### Community 36 - "youtube_topic.rs"
+Cohesion: 0.08
+Nodes (58): Client, ALBUM_PLAYLIST_PREFIX, album_url(), BROWSER_USER_AGENT, collect_albums(), collect_continuation_tokens(), collect_named(), CONSENT_COOKIE (+50 more)
+
+### Community 37 - "BotPanelResponse"
+Cohesion: 0.05
+Nodes (69): Held, held_additions_are_taken_once_and_bounded(), HeldAdditions, HOLD_FOR, key(), MAX_HELD, MusicBotEngine, NAMED_DUPLICATES (+61 more)
+
+### Community 38 - "src/controller.rs"
+Cohesion: 0.05
+Nodes (56): a_blank_editor_keeps_the_size_of_the_default_circuit(), cost_of_a_course(), Course, damage(), paint(), patches_only_touch_overlapping_tiles(), portraits_of_the_circuits(), Tiles (+48 more)
+
+### Community 39 - "ClientSession"
+Cohesion: 0.02
+Nodes (43): Role, Admin, Bot, Member, ChatStreamHandles, open_chat_stream(), ClientSession, AccountSnapshot (+35 more)
+
+### Community 40 - "CursorImage"
+Cohesion: 0.06
+Nodes (60): at(), blend(), blends_opaque_half_and_clear_pixels(), clips_at_every_edge_and_far_outside(), CursorImage, draw(), GREY, H (+52 more)
+
+### Community 41 - "ClientSnapshot"
+Cohesion: 0.05
+Nodes (49): UiState, NotifyUi, has_pending(), BAD, build(), codec_name(), GOOD, heavy_loss_is_flagged() (+41 more)
+
+### Community 42 - "mumina-protocol/src/lib.rs"
+Cohesion: 0.03
+Nodes (27): a_replaced_engine_never_opens_a_device_after_the_one_before_it(), AudioCueHandle, AudioEngineConfig, DeviceState, Chosen, Fallback, Missing, DeviceStateCell (+19 more)
+
+### Community 43 - "draw.rs"
+Cohesion: 0.07
+Nodes (40): add(), Capture, mpwa_available(), mpwa_capture_count(), mpwa_channels(), mpwa_close(), mpwa_foreign(), mpwa_list_apps() (+32 more)
+
+### Community 44 - "Bot"
+Cohesion: 0.03
+Nodes (70): Bot, BotEvent, ChannelsChanged, Chat, ChatDeleted, ChatEdited, Disconnected, Error (+62 more)
+
+### Community 45 - "VoiceSpeaker"
+Cohesion: 0.09
+Nodes (9): SpeakCmd, Pause, PcmMono, PcmStereo, PlayTrack, Resume, Seek, Stop (+1 more)
+
+### Community 46 - "mumina-chicken/src/wire.rs"
+Cohesion: 0.03
+Nodes (73): level_at(), Cluck, by_time(), duration(), durations_round_up_to_minutes(), feather_name(), progress(), STAGE_NAMES (+65 more)
+
+### Community 47 - "moves.rs"
+Cohesion: 0.05
+Nodes (57): Aero, ABS, advance(), ARM, axle_grip(), CALM, CASTER, Controls (+49 more)
+
+### Community 48 - "files/view.rs"
+Cohesion: 0.06
+Nodes (54): format_time(), Moving, only_what_is_ours_moves_and_nothing_into_itself(), Plan, plan(), Step, CLEAR_SEARCH, empty() (+46 more)
+
+### Community 49 - "ffmpeg/decoder.rs"
+Cohesion: 0.06
+Nodes (33): covers_come_from_different_artists(), H264Decoder, mff_decoder_close(), mff_decoder_convert(), mff_decoder_error_unsupported(), mff_decoder_export(), mff_decoder_flush(), mff_decoder_hw_name() (+25 more)
+
+### Community 50 - "ServerError"
+Cohesion: 0.07
+Nodes (23): Adjustment, Grow, None, Shrink, BOOST_DECAY_STEP_MS, CALM_BEFORE_SHRINK_MS, JitterBuffer, JitterPacket (+15 more)
+
+### Community 51 - "hotkeys/linux.rs"
+Cohesion: 0.12
+Nodes (18): create_linux_backend(), disconnected_keyboard_releases_only_its_own_press(), drain(), edge(), EV_KEY, EvdevHotkeyBackend, Input, INPUT_EVENT_SIZE (+10 more)
+
+### Community 52 - "share/upload_test.rs"
+Cohesion: 0.04
+Nodes (56): Arrived, BACK_OFF_PCT, between(), carried(), conclude(), DEADLINE, DELIVERED_PCT, DIRTY_REPORTS (+48 more)
+
+### Community 53 - "controller/bot_panel.rs"
+Cohesion: 0.06
+Nodes (50): a_card_number_that_can_change_is_never_the_id(), a_device_with_a_new_id_is_found_by_name_and_a_missing_one_not_at_all(), a_saved_name_or_choice_can_be_read(), best_match(), card_id(), choices_from_older_versions_find_their_device(), DeviceChoice, DeviceMatch (+42 more)
+
+### Community 54 - "SessionId"
+Cohesion: 0.02
+Nodes (89): VoiceChunk, BridgeChannel, BridgePeer, ChatMessageDeletedEvent, to_peer_view(), SocialState, PeerView, PartyPlayer (+81 more)
+
+### Community 55 - "MusicCommand"
+Cohesion: 0.06
+Nodes (50): car(), copy(), finished(), image(), preview(), sprite(), body(), BODY_H (+42 more)
+
+### Community 56 - "ClientController"
+Cohesion: 0.05
+Nodes (40): age_us(), ensure_clean(), keep_image(), keep_pointer(), mdx_acquire(), mdx_can_compose(), mdx_close(), mdx_compose() (+32 more)
+
+### Community 57 - "Car"
+Cohesion: 0.05
+Nodes (73): aura(), driving_and_results_are_not_spectated(), field(), finished(), ME, moves_on_when_the_car_finishes_or_leaves(), racing(), Spectator (+65 more)
+
+### Community 58 - "Track"
+Cohesion: 0.05
+Nodes (46): a_lost_image_is_never_shown_again(), an_undelivered_change_stays_due(), AT, Damage, moved(), nothing_is_due_before_the_first_image_or_without_a_change(), pointer_only_changes_make_frames(), stamps_are_the_time_of_the_change_and_always_grow() (+38 more)
+
+### Community 59 - ".state"
+Cohesion: 0.10
+Nodes (11): albums_have_more_than_four_songs(), format_track_count(), is_album_release(), MusicWin, links_and_searches_are_told_apart(), looks_like_link(), MusicWin, placement_of() (+3 more)
+
+### Community 60 - "sink.rs"
+Cohesion: 0.03
+Nodes (49): MAX_SONG_CHUNK, AttachmentMetaDto, ChunkedDownloadResponse, Err, Ok, DEFAULT_TRANSFER_CHUNK_BYTES, MediaDownloadRequest, PANEL_REQUEST_TIMEOUT (+41 more)
+
+### Community 61 - "web.rs"
+Cohesion: 0.08
+Nodes (33): battle_tab_starts_fights_and_fits_every_window(), challenges(), chicken(), ELECTRIC, FIGHTING, FIRE, Fought, GRASS (+25 more)
+
+### Community 62 - "mumina_ffmpeg.cpp"
+Cohesion: 0.06
+Nodes (31): room(), draw_tools_stay_reachable(), headless(), circuits_of_every_size_are_started_and_shaped(), shot(), hide(), Host, leave() (+23 more)
+
+### Community 63 - "mumina_pipewire.c"
+Cohesion: 0.05
+Nodes (46): client_info(), connect_session(), error(), fail(), global(), link_ports(), make_stream(), mpwa_available() (+38 more)
+
+### Community 64 - "moves.rs"
+Cohesion: 0.04
+Nodes (37): burn(), catalog_is_sane(), Category, Physical, Special, Status, Effect, Ailment (+29 more)
+
+### Community 65 - "ytdlp.rs"
+Cohesion: 0.07
+Nodes (29): find_downloaded_thumbnail(), BoxFuture, DownloadedMedia, json_entry_to_track(), long_errors_are_cut_between_characters(), MediaResolver, parse_playlist_json(), parse_search_results_json() (+21 more)
+
+### Community 66 - "store/accounts.rs"
+Cohesion: 0.07
+Nodes (77): Accounts, account(), ACCOUNT_COLUMNS, acting_account(), add_columns(), AuthFailure, .BOTS, Refused (+69 more)
+
+### Community 67 - "store/tests.rs"
+Cohesion: 0.06
+Nodes (44): d3d11_encoder_free(), d3d11_encoder_upload(), next_picture(), submit_picture(), mff_encoder_gpu_submit(), convert_pixels(), encoder_free(), encoder_submit() (+36 more)
+
+### Community 68 - "artist.rs"
+Cohesion: 0.13
+Nodes (14): ARTIST_CHANNEL_LIMIT, ArtistImportState, format_channel_detail(), format_subscribers(), formats_subscribers(), MIN_ALBUM_TRACKS, GEN_ARTIST, album_name() (+6 more)
+
+### Community 69 - "duration"
+Cohesion: 0.06
+Nodes (42): Adaptation, elapsed(), GIVE_UP, HEALTHY_MS, IDLE_HOLD_FACTOR, LinkSample, LONGEST_HOLD, LONGEST_RAMP_HOLD (+34 more)
+
+### Community 70 - "DrawUi"
+Cohesion: 0.13
+Nodes (5): DrawUi, DrawUi, DrawUi, models(), wire()
+
+### Community 71 - "draw_input.rs"
+Cohesion: 0.13
+Nodes (21): SettingsPresenter, sample(), on_telemetry(), settings_error(), export(), import_sounds(), import_text(), install_pack() (+13 more)
+
+### Community 72 - "draw_word_lists.rs"
 Cohesion: 0.11
-Nodes (31): boost_is_capped_by_max_boost(), boost_never_pushes_peaks_past_ceiling(), BOOST_RATE_DB_PER_S, CUT_RATE_DB_PER_S, db_to_gain(), DEFAULT_MAX_BOOST_DB, DEFAULT_TARGET_DBFS, disabled_glides_back_to_unity() (+23 more)
+Nodes (26): label(), WordLists, DrawWordListDraft, DrawWordListRequest, Edit, List, Remove, Save (+18 more)
+
+### Community 73 - "BotError"
+Cohesion: 0.03
+Nodes (84): song(), SORTS, BotError, Audio, Config, Crypto, FingerprintMismatch, Io (+76 more)
+
+### Community 74 - "sound_pack.rs"
+Cohesion: 0.05
+Nodes (55): BotCommand, Echo, Help, Hush, Pause, Ping, Resume, Say (+47 more)
+
+### Community 75 - "snapshot.rs"
+Cohesion: 0.09
+Nodes (25): default_model_manifest(), find_model(), MANIFEST, MANIFEST_JSON, ModelManifest, ModelManifestEntry, ClientController, ControllerState (+17 more)
+
+### Community 76 - "media_output.rs"
+Cohesion: 0.07
+Nodes (25): a_stream_that_ended_or_hangs_holds_up_nobody(), closed_streams_do_not_accumulate_without_a_reader(), MAX_LEAD, mix(), other_device_rates_become_48_khz(), pair(), play(), register() (+17 more)
+
+### Community 77 - "fit/music.rs"
+Cohesion: 0.14
+Nodes (11): EMBEDDED, OLD_TOOL, PHONE_FLAT, releases(), PHONE, search(), SMALLEST, Stage (+3 more)
+
+### Community 78 - "ScreenSource"
+Cohesion: 0.13
+Nodes (13): MusicBotEngine, MusicBotEngine, Origin, Chat, Panel, entry_from_saved(), saved_songs_without_a_cache_copy_queue_by_link(), entry_from_cached() (+5 more)
+
+### Community 79 - "cards.rs"
+Cohesion: 0.10
+Nodes (27): albums_gather_under_their_artist_and_playlists_stay_out(), Artist, ARTIST, artists(), card(), cards_show_what_there_is(), clean_artist(), find_artist() (+19 more)
+
+### Community 80 - "music/rows.rs"
+Cohesion: 0.04
+Nodes (91): on_focus_changed(), MainPresenter, attach_path(), attachment_at(), find_attachment_by_id(), FULL_H, FULL_W, install() (+83 more)
+
+### Community 81 - "shots.rs"
+Cohesion: 0.12
+Nodes (22): apply(), Arcade, ArcadeMenu, dress(), Game, .ALL, Chickens, Draw (+14 more)
+
+### Community 82 - "mumina-session/src/lib.rs"
+Cohesion: 0.09
+Nodes (34): Action, Emit, None, Pick, Preview, clamp_point(), constrain(), eraser_fill_and_picker() (+26 more)
+
+### Community 83 - "Gl"
+Cohesion: 0.06
+Nodes (30): FIELDS, fields(), same_picture(), TOLERANCE, Gl, SavedState, Draw, EXTERNAL (+22 more)
+
+### Community 84 - "media_player/session.rs"
+Cohesion: 0.07
+Nodes (23): bitrate_override(), control(), Delivery, delivery_is_a_rate_over_the_last_second(), DELIVERY_WINDOW, lock(), reports_of_another_share_are_ignored(), ShareControl (+15 more)
+
+### Community 85 - "bank.rs"
+Cohesion: 0.04
+Nodes (54): ControlMessage, Account, AccountEvent, AuthErr, AuthOk, CapabilitiesUpdated, ChannelCreated, ChannelDeleted (+46 more)
+
+### Community 86 - "breed_art.rs"
+Cohesion: 0.08
+Nodes (44): AccountEvent, Accounts, Devices, Error, InviteCreated, Invites, PairingCreated, a_full_server_does_not_use_up_the_invite() (+36 more)
+
+### Community 87 - "ffmpeg.rs"
+Cohesion: 0.14
+Nodes (24): an_unplugged_choice_is_shown_and_can_be_replaced(), apply_edits(), clamp_u16(), clamp_u32(), clamp_u8(), device_choice(), device_index(), device_labels() (+16 more)
+
+### Community 88 - "desktop/src/music/mod.rs"
+Cohesion: 0.04
+Nodes (94): DIRTY, DIRTY_LENGTH, FAST, front_wing(), LEVER, package(), SETTLE, spoiler() (+86 more)
+
+### Community 89 - "fighter"
+Cohesion: 0.04
+Nodes (74): cert_fingerprint_sha256(), REQUEST_QUEUE, bind_client_endpoint_for(), bind_server_endpoint(), drain_payload(), peer_cert_fingerprint(), read_cbor_frame(), read_cbor_frame_within() (+66 more)
+
+### Community 90 - "MusicPresenter"
+Cohesion: 0.05
+Nodes (63): MusicPresenter, ART_PX, back(), bar_request(), CARD_PX, close(), install(), Local (+55 more)
+
+### Community 91 - "server/upload_test.rs"
+Cohesion: 0.04
+Nodes (58): STREAM_PRIORITY_VIDEO, open_probe(), PROBE_ABORT_CODE, ProbeRecordReader, ProbeReplyReader, ProbeWriter, MAX_PROBE_BYTES, MAX_PROBE_DURATION_MS (+50 more)
+
+### Community 92 - "splice.rs"
+Cohesion: 0.06
+Nodes (32): DrawGameEvent, Canvas, Chat, Draw, Error, Rooms, State, DrawGameRequest (+24 more)
+
+### Community 93 - "extension.rs"
+Cohesion: 0.06
+Nodes (46): Canvas, EYE_DARK, GLOW, WHITE, CRACK, crack(), CREAM, CX (+38 more)
+
+### Community 94 - "desktop/src/draw.rs"
+Cohesion: 0.07
+Nodes (21): present(), FLUSH_MS, MAX_CHAT, PAINT_MS, PALETTE, back_to_rooms(), close(), DrawUi (+13 more)
+
+### Community 95 - "IdentityKeypair"
+Cohesion: 0.10
+Nodes (8): Desk, KnownUpload, NetPath, Ready, seconds_until(), ShareDesk, Network, Checked
+
+### Community 96 - "coop_arena.rs"
+Cohesion: 0.04
+Nodes (64): DevModeW, enum_monitor_cb(), EnumDisplayMonitors(), EnumDisplaySettingsW(), enumerate_monitors(), FallbackCapturer, BitBlt(), BitmapInfo (+56 more)
+
+### Community 97 - "MusicWin"
+Cohesion: 0.13
+Nodes (6): is_current(), keep_cover(), MusicWin, Paged, update(), MusicWin
+
+### Community 98 - "Battle"
+Cohesion: 0.09
+Nodes (25): pick(), act(), act_locked(), ailments_and_cures_are_not_repeated(), boosts_early_then_attacks(), damage_estimate_matches_the_engine(), every_state_gets_a_valid_pick(), favourite() (+17 more)
+
+### Community 99 - "ClientSettings"
+Cohesion: 0.07
+Nodes (31): after_model_installed(), ClientController, install_selected(), model_settings_changed(), run_model_auto_install(), set_install_state(), SharedState, wants_dpdfnet() (+23 more)
+
+### Community 100 - "super"
+Cohesion: 0.07
+Nodes (25): READ_WHOLE, LINE_REACH, progress(), a_corner_on_the_end_of_a_checkpoint_counts_and_order_is_kept(), a_parked_car_leaves_a_leaning_fan_standing(), fan_run(), gates_in_order_then_forward_crossing_only(), running_over_a_fan_costs_speed_stains_tires_and_resets_in_the_lobby() (+17 more)
+
+### Community 101 - "bot_e2e.rs"
+Cohesion: 0.07
+Nodes (42): compute_rms_db(), MAX_OPUS_PACKET_SAMPLES, OpusConfig, bot_config(), bot_hears_speaks_chats_and_hosts_synced_watch_party(), bot_tofu_pinning_and_server_bot_policy(), next_bot_event(), next_session_event() (+34 more)
+
+### Community 102 - "jvm.rs"
+Cohesion: 0.07
+Nodes (26): decode_frame(), emoji_cache_dir(), emoji_cache_path(), encode_png(), load_cached_emoji(), save_cached_emoji(), scale_rgba(), Catalog (+18 more)
+
+### Community 103 - "mumina-chicken/src/lib.rs"
+Cohesion: 0.10
+Nodes (20): CANVAS, clamp_point(), doubled_area(), drag_selects_copy_paste_move_and_drop(), Floating, lasso_loops_snap_to_the_drawing_and_paste_with_their_polygon(), lasso_polygon(), LASSO_SPACING (+12 more)
+
+### Community 104 - "video_relay/queue.rs"
+Cohesion: 0.13
+Nodes (18): a_backlog_ends_at_age_bytes_or_count_and_resumes_at_a_keyframe(), a_watcher_in_constant_trouble_asks_ever_less(), ASK_AGAIN, closed(), DELTA, FORGIVE_AFTER, KEY, MAX_PENALTY (+10 more)
+
+### Community 105 - "ServerError"
+Cohesion: 0.08
+Nodes (17): AccountAdmin, works_beside_an_open_server_database(), ServerError, Crypto, Io, Net, Protocol, Sqlite (+9 more)
+
+### Community 106 - "store/library.rs"
+Cohesion: 0.07
+Nodes (39): ChatModel, ChatPresenter, cancel_edit(), ChatState, clear_unread_divider(), ensure_typing_expiry_timer(), mark_channel_read(), on_chat_at_bottom() (+31 more)
+
+### Community 107 - "trails.rs"
+Cohesion: 0.08
+Nodes (40): forget_secrets(), a_form_signs_in_with_what_was_filled_in(), a_refusal_leads_somewhere(), code_problem(), DEFAULT_PORT, Form, form(), INVITE (+32 more)
+
+### Community 108 - "cues/tests.rs"
+Cohesion: 0.19
+Nodes (18): bundled(), a_single_take_can_be_replaced_and_broken_files_are_skipped(), an_encoded_sound_comes_back_the_same(), app_synth(), app_synthesised_cues_are_levelled_and_silent_without_a_synth(), assert_pitch(), bundled_sounds_are_click_free_and_evenly_loud(), changing_a_sound_leaves_a_playing_one_alone() (+10 more)
+
+### Community 109 - "VideoError"
+Cohesion: 0.07
+Nodes (39): marks_fill_rows_and_going_back_in_time_clears_them(), moment(), a_failed_test_says_why_and_when_to_try_again(), a_slow_upload_with_sound_offers_to_leave_the_sound_out(), ABOUT_THE_TEST, ages_are_easy_to_read(), ago(), limit_text() (+31 more)
+
+### Community 110 - "coop/art.rs"
+Cohesion: 0.09
+Nodes (27): Art, canvas(), CANVAS, canvas_points_map_to_cells(), CELL, cell_at(), crop(), diff_box() (+19 more)
+
+### Community 111 - "mumina-audio/src/lib.rs"
+Cohesion: 0.11
+Nodes (37): admin, boot(), channels, chat, connectWithCredential(), failed(), esc(), handleAccountEvent() (+29 more)
+
+### Community 112 - "Callback"
+Cohesion: 0.05
+Nodes (16): attribute(), Callback, ended, ready, refs, sample, STDMETHODCALLTYPE, capture() (+8 more)
+
+### Community 113 - "MusicPresenter"
+Cohesion: 0.07
+Nodes (39): CHECKPOINT_EVERY, FILL_TOLERANCE, clockwise_and_reflected(), Mapping, MAX_CHECKPOINTS, MAX_DIAMETER_PX, MAX_OP_POINTS, Rect (+31 more)
+
+### Community 114 - "Tool"
+Cohesion: 0.11
+Nodes (25): write_video_frame(), VideoFrame, a_share_far_over_the_limit_is_stopped_and_one_within_it_is_not(), a_stuck_watcher_holds_up_nobody(), an_update_keeps_the_watchers_and_a_new_generation_is_another_share(), delta(), join_voice(), key() (+17 more)
+
+### Community 115 - "super"
+Cohesion: 0.07
+Nodes (15): MdpPlace, visible, x, y, PointerPainter, constants_, context_, device_ (+7 more)
+
+### Community 116 - "jpeg.rs"
+Cohesion: 0.07
+Nodes (24): capture_failed(), every_colour_depth_becomes_bgrx(), IDLE_POLL, Layout, Pointer, source(), watch(), x11_protocol_error_is_reported_not_fatal() (+16 more)
+
+### Community 117 - "DrawingSurface"
+Cohesion: 0.09
+Nodes (12): Keys, LIMIT, taps_survive_a_full_queue_in_order(), built_ins(), connect_driver(), Game, on!, open() (+4 more)
+
+### Community 118 - "src/view.rs"
+Cohesion: 0.07
+Nodes (27): custom_sound_files(), decode_file(), Encoded, load(), MAX_CUSTOM_FRAMES, MAX_CUSTOM_SOUND_BYTES, pick(), seed() (+19 more)
+
+### Community 119 - "mumina-games-client/src/lib.rs"
+Cohesion: 0.04
+Nodes (25): CueSynth, chicken_cues_are_silent_without_a_synth(), ClientController, CUE_SYNTH, Cues, install_cue_synth(), installed_synth(), SessionSignal (+17 more)
+
+### Community 120 - "interactions.rs"
+Cohesion: 0.10
+Nodes (29): can_read(), Clean, Cpu, Gpu, ERR_LEN, gpu_layouts(), Held, live_node() (+21 more)
+
+### Community 121 - "numpy"
+Cohesion: 0.06
+Nodes (30): FilesFrame, AddToLibrary, CreateFolder, Done, Error, FolderCreated, Folders, List (+22 more)
+
+### Community 122 - "md3_error"
+Cohesion: 0.08
+Nodes (17): md3_addref(), md3_create_bgra(), md3_create_device(), md3_error(), md3_open_software(), md3_read_bgra(), md3_release(), md3_texture() (+9 more)
+
+### Community 123 - "mumina-audio/src/lib.rs"
+Cohesion: 0.04
+Nodes (45): build_denoiser(), build_processor(), FirstOpen, Input, MAX_CAPTURE_BACKLOG_MS, nothing_said_before_a_change_of_channel_is_sent_after_it(), OnePoleHpf, only_a_microphone_missing_from_the_start_waits_for_an_unmute() (+37 more)
+
+### Community 124 - "MdxCapture"
+Cohesion: 0.06
+Nodes (34): pack_custom(), a_pack_survives_the_trip(), bounded_sounds(), clean_pack_text(), Clip, clip(), error(), File (+26 more)
+
+### Community 126 - "src/racing/garage.rs"
+Cohesion: 0.09
+Nodes (36): charge_moves_strike_on_the_second_turn(), damage_to(), final_clutch_always_faints_the_user(), hp_scaled_power(), level_damage_is_fixed(), mystery_egg_rolls_a_type_each_use(), nest_robbery_steals_boosts(), one_hit_ko_rules() (+28 more)
+
+### Community 127 - "mumina-server/src/main.rs"
+Cohesion: 0.06
+Nodes (38): AccountCommand, Ban, List, SetRole, SignOut, Unban, Cli, Command (+30 more)
 
 ### Community 128 - "share_audio/linux.rs"
-Cohesion: 0.23
-Nodes (16): send_with_attachment(), Delivery, failed(), install(), Outgoing, prepare(), remember(), retry_after_second_file_failure_is_scoped_and_keeps_completed_ids() (+8 more)
+Cohesion: 0.07
+Nodes (25): CURSOR_EMBEDDED, CURSOR_METADATA, cursor_mode(), options(), pick(), PORTAL, PORTAL_PATH, SCREEN_CAST (+17 more)
 
-### Community 129 - "sprite.rs"
-Cohesion: 0.06
-Nodes (32): apply(), Arcade, ArcadeMenu, dress(), Game, .ALL, Chickens, Draw (+24 more)
+### Community 129 - "DrawGame"
+Cohesion: 0.11
+Nodes (7): DrawGame, Effects, DrawGame, DrawGame, Player, DrawGame, WordPick
 
 ### Community 130 - "StorageKey"
-Cohesion: 0.12
-Nodes (9): built_ins(), connect_driver(), Game, on!, open(), Painter, refresh_lobbies(), Sprites (+1 more)
+Cohesion: 0.16
+Nodes (36): ask(), cancel_question(), check_invite(), closed(), create_invite(), failed(), find_account(), forget_everything() (+28 more)
 
 ### Community 131 - "BotPanelResponse"
 Cohesion: 0.07
-Nodes (50): WinLocal, MusicBotEngine, artist(), cached_track_view(), done(), failed(), plural(), saved_track_view() (+42 more)
+Nodes (14): JitterBufferConfig, capture_dsp_vad_and_eos(), every_tick_plays_20_ms_whatever_the_packet_duration(), jitter_mixer_reorders_and_soft_limits(), now_ms(), opus_packet_samples(), packet_duration_is_read_from_the_opus_header(), PeerTrack (+6 more)
 
 ### Community 132 - "bot_e2e.rs"
-Cohesion: 0.15
-Nodes (31): charge_moves_strike_on_the_second_turn(), damage_to(), final_clutch_always_faints_the_user(), hp_scaled_power(), level_damage_is_fixed(), mystery_egg_rolls_a_type_each_use(), nest_robbery_steals_boosts(), one_hit_ko_rules() (+23 more)
+Cohesion: 0.04
+Nodes (52): MUSIC_HELP_TEXT, RepeatMode, All, Off, One, QUEUE_PAGE_SIZE, MusicBotCore, MusicEngineConfig (+44 more)
 
-### Community 133 - "cbor_bytes.rs"
-Cohesion: 0.11
-Nodes (4): BytesVisitor, deserialize(), Item, serialize()
+### Community 133 - "ordering"
+Cohesion: 0.08
+Nodes (33): Local, remaining_ms(), DrawGame, DrawChatEntry, DrawCustomWord, DrawGamePhase, Choosing, Drawing (+25 more)
 
-### Community 134 - "componenthandle"
-Cohesion: 0.28
-Nodes (31): ball(), beanie(), beret(), bow(), bucket(), cap(), chef(), cowboy() (+23 more)
+### Community 134 - "career.rs"
+Cohesion: 0.10
+Nodes (34): add_xp(), BattleResult, credit_online(), DAILY_BONUS_PERCENT, MAX_GAP, MIN_FORFEIT_TURNS, SECS_PER_XP, settle() (+26 more)
 
 ### Community 135 - "share_audio_rx.rs"
-Cohesion: 0.15
-Nodes (8): CUSHION_MS, MAX_QUEUED_MS, OUTPUT_BUFFER_MS, PACKET_QUEUE, Player, REOPEN_AFTER, ShareAudioStats, spawn_player()
+Cohesion: 0.06
+Nodes (4): MuminaProjectionService, MuminaVoiceService, models, schema_version
 
-### Community 136 - "coop_battle.rs"
-Cohesion: 0.07
-Nodes (45): Action, Emit, None, Pick, Preview, clamp_point(), constrain(), eraser_fill_and_picker() (+37 more)
+### Community 136 - "src/rooms.rs"
+Cohesion: 0.04
+Nodes (43): 1. Prime Directive & Scope Discipline, 2. Codebase Intelligence: Graphify-First Workflow, 3. Repository Map & Strict Crate Boundaries, 4.1 Real-Time Audio Safety (`mumina-audio`), 4.2 Async Runtime Hygiene (`tokio`), 4.3 DPDFNet Noise Cancellation Contract, 4.4 Security & Cryptography (`mumina-crypto`), 4.5 Cross-Platform Client Discipline (Linux + Windows) (+35 more)
 
-### Community 137 - "Ctx"
-Cohesion: 0.10
-Nodes (31): BI_RGB, BitBlt(), BitmapInfo, BitmapInfoHeader, CAPTUREBLT, CreateCompatibleBitmap(), CreateCompatibleDC(), DeleteDC() (+23 more)
+### Community 137 - "src/rubber.rs"
+Cohesion: 0.05
+Nodes (30): banner(), delta(), Game, gap_text(), grip_text(), Hud, instruments(), lap_times() (+22 more)
 
-### Community 138 - "CueRouter"
+### Community 138 - "store/library.rs"
 Cohesion: 0.11
-Nodes (30): attachment_from_offers(), CF_DIB, CF_HDROP, ClipboardAttachment, FilePath, Image, ClipboardGuard, copy_global_bytes() (+22 more)
+Nodes (26): SharedFileDto, cleanup_blob_if_unreferenced(), load_blob_access(), ServerStore, check_manage(), delete_blob_files(), has_column(), LIBRARY_EVENT_CAPACITY (+18 more)
 
-### Community 139 - "MusicRequest"
-Cohesion: 0.13
-Nodes (17): DRAW_TIMES, DrawUi, format_seconds(), hint_word_groups(), hint_word_groups_split_words_and_count_letters(), HINTS, index_of(), letter_count() (+9 more)
+### Community 139 - "mumina-games-server/src/coop/mod.rs"
+Cohesion: 0.04
+Nodes (26): MAX_CHICKEN_NAME_CHARS, Fight, Hub, Pending, Phase, Choose, Claim, Over (+18 more)
 
-### Community 140 - "battle_view.rs"
-Cohesion: 0.08
-Nodes (8): hashFile(), uploadFile(), FrameReader, hexToBytes(), MuminaTransport, STREAM_KIND, videoFrameReader(), wasm
-
-### Community 141 - "arc"
-Cohesion: 0.03
-Nodes (38): build_denoiser(), build_processor(), FirstOpen, Input, MAX_CAPTURE_BACKLOG_MS, nothing_said_before_a_change_of_channel_is_sent_after_it(), OnePoleHpf, only_a_microphone_missing_from_the_start_waits_for_an_unmute() (+30 more)
+### Community 141 - "ArcadeMenu"
+Cohesion: 0.05
+Nodes (90): ArcadeMenu, show(), act(), advance(), closed(), deadline(), fill_log(), Local (+82 more)
 
 ### Community 142 - "src/mixer.rs"
-Cohesion: 0.05
-Nodes (37): Adjustment, Grow, None, Shrink, BOOST_DECAY_STEP_MS, CALM_BEFORE_SHRINK_MS, JitterBuffer, JitterBufferConfig (+29 more)
+Cohesion: 0.07
+Nodes (16): ProcLoader, Drawn, FeedKey, Media, Share, importer(), Live, Route (+8 more)
 
 ### Community 143 - "music.rs"
 Cohesion: 0.08
-Nodes (54): Client, album_lockup(), ALBUM_PLAYLIST_PREFIX, album_url(), BROWSER_USER_AGENT, collect_albums(), collect_continuation_tokens(), collect_named() (+46 more)
+Nodes (23): init_client(), mlb_close(), mlb_free(), mlb_open(), mlb_read(), MlbActivationParams, ActivationType, ProcessLoopbackParams (+15 more)
 
-### Community 144 - "mumina-client-core/src/chat.rs"
-Cohesion: 0.09
-Nodes (27): UiState, MediaUi, NotifyUi, ShareChoices, add(), clear(), has_pending(), install() (+19 more)
+### Community 144 - "Place"
+Cohesion: 0.14
+Nodes (20): by_name(), CHAT_FOLDER, file(), folder(), folders_hold_what_is_below_them(), keys_round_trip_and_are_no_media_ids(), library(), numbers_in_names_count() (+12 more)
 
 ### Community 145 - "mic.rs"
-Cohesion: 0.24
-Nodes (8): a_web_client_that_stops_reading_leaves_the_roster(), CHAT, connect(), CONTROL, open(), read(), sign_in(), write()
+Cohesion: 0.16
+Nodes (13): a_paired_device_is_the_same_person_on_a_connection_of_its_own(), a_recovery_invite_gives_the_same_account_back(), a_revoked_device_is_kicked_and_stays_away(), an_invite_signs_up_and_the_device_key_is_enough_afterwards(), heard(), reading_on_one_device_reads_on_the_other(), refused(), Rig (+5 more)
 
-### Community 146 - "media_player/session.rs"
+### Community 146 - "controller/sounds.rs"
+Cohesion: 0.10
+Nodes (14): clip_text(), SoundClip, blocking(), ClientController, decode_media(), import(), MAX_IMPORT_BYTES, MAX_IMPORT_SAMPLES (+6 more)
+
+### Community 147 - "VideoPull"
+Cohesion: 0.05
+Nodes (42): ART_COUNT, Body, Chest, Fluff, Frizz, Laced, Plain, Skirt (+34 more)
+
+### Community 148 - "controller/files.rs"
+Cohesion: 0.22
+Nodes (6): ChatUploadBatch, concurrent_publication_preserves_every_copy(), publish(), reserve_and_replace(), reserved_names_never_replace_files_and_leave_no_placeholder(), staged()
+
+### Community 149 - "AccountId"
+Cohesion: 0.11
+Nodes (28): Access, AccountUi, AccountId, InviteInfo, InviteKind, NewAccount, RecoverAccount, create_invite() (+20 more)
+
+### Community 150 - "ChannelId"
+Cohesion: 0.08
+Nodes (22): focus(), Host<W>, ensure_unzoomed(), focus_native(), GetCursorPos(), hwnd(), is_printable(), is_zoomed() (+14 more)
+
+### Community 151 - "music_bot_e2e.rs"
+Cohesion: 0.08
+Nodes (22): ChannelLog, ChatState, GROUP_MS, append(), append_row(), appending_groups_messages_like_a_full_render(), apply_rows(), attachment_kind() (+14 more)
+
+### Community 152 - "controller/sounds.rs"
+Cohesion: 0.09
+Nodes (23): DmaBufImporter, Egl, EGL_EXTENSIONS, EGL_HEIGHT, EGL_LINUX_DMA_BUF, EGL_LINUX_DRM_FOURCC, EGL_NONE, EGL_PLANES (+15 more)
+
+### Community 153 - "controller/bot_panel.rs"
+Cohesion: 0.06
+Nodes (40): BotPanel, Music, BotPanelEntry, BotPanelFrame, Error, Incoming, Removed, Reply (+32 more)
+
+### Community 154 - "State"
+Cohesion: 0.14
+Nodes (10): ClipboardUi, Dropped, offers_files(), OfferTypes, Reader, receive_drop(), setup(), Shared (+2 more)
+
+### Community 155 - "MuminaActivity.java"
+Cohesion: 0.10
+Nodes (26): a_watch_party_fits_a_phone(), an_undelivered_post_can_be_retried_or_dismissed(), an_undelivered_post_can_be_retried_or_dismissed_on_a_phone(), new_messages(), new_messages_wait_until_they_are_on_screen(), new_messages_wait_until_they_are_on_screen_on_a_phone(), older_hits(), older_search_hits_can_be_loaded() (+18 more)
+
+### Community 156 - "SavedSong"
+Cohesion: 0.10
+Nodes (29): clock(), close_all(), close_player(), control(), install(), join_party(), leave_party(), MediaUi (+21 more)
+
+### Community 157 - "DeviceChoice"
+Cohesion: 0.06
+Nodes (38): av_err(), attach_decoder_device(), decoder_free(), describe_output(), download(), mff_decoder_close(), mff_decoder_convert(), mff_decoder_flush() (+30 more)
+
+### Community 158 - "desktop/src/media.rs"
+Cohesion: 0.09
+Nodes (25): a_late_wake_up_makes_up_for_what_was_missed(), a_nearly_empty_ring_is_refilled_without_waiting(), gaps(), LONGEST_WAIT, MAX_BEHIND, MixClock, MS, STEP (+17 more)
+
+### Community 159 - "SoundClip"
+Cohesion: 0.10
+Nodes (13): CUSHION_MS, decodes_packets_and_tracks_levels(), Inner, Level, MAX_QUEUED_MS, OUTPUT_BUFFER_MS, Packet, PACKET_QUEUE (+5 more)
+
+### Community 160 - "shape"
+Cohesion: 0.06
+Nodes (32): check_middle(), create_texture(), md3_there_and_back(), near_to(), plain(), TestColour, bgra, yuv (+24 more)
+
+### Community 161 - "video/pull.rs"
+Cohesion: 0.06
+Nodes (41): download_decoded(), avatar_changed(), decode_bounded(), decode_image(), decodes_and_fits_images(), download_decoded(), download_inline(), FULL_IMAGE_H (+33 more)
+
+### Community 162 - "PlayerShared"
+Cohesion: 0.10
+Nodes (25): ACCENT_COLORS, balance(), both_tires_can_be_picked_and_shown_again(), COLORS, describe(), every_wing_can_be_picked_and_shown_again(), find(), FRONT_WINGS (+17 more)
+
+### Community 163 - "clip/mod.rs"
+Cohesion: 0.14
+Nodes (19): assert_valid(), clip_round_trip_of_one_second_tone(), clip_trims_leading_and_trailing_silence(), CLUCK_BITRATE_KBPS, CLUCK_FRAME_SAMPLES, decode_clip(), decode_clip_rejects_oversized_packets(), encode_clip() (+11 more)
+
+### Community 164 - "mentions.rs"
+Cohesion: 0.10
+Nodes (31): boost_is_capped_by_max_boost(), boost_never_pushes_peaks_past_ceiling(), BOOST_RATE_DB_PER_S, CUT_RATE_DB_PER_S, db_to_gain(), DEFAULT_MAX_BOOST_DB, DEFAULT_TARGET_DBFS, disabled_glides_back_to_unity() (+23 more)
+
+### Community 165 - "FilesUi"
+Cohesion: 0.08
+Nodes (36): an_admin_stops_a_share_and_the_next_one_still_runs(), connect_client(), ffmpeg_available(), h264_two_presenters_native_decode_and_encoded_watchers(), pull_encoded(), ServerAt, ServerAt<'a>, start_server() (+28 more)
+
+### Community 166 - "mumina-protocol/src/chat.rs"
+Cohesion: 0.10
+Nodes (25): EmojiSummary, MAX_EMOJI_BYTES, MAX_EMOJI_DURATION_MS, MAX_EMOJI_FRAMES, MAX_EMOJI_VIDEO_SOURCE_MS, MIN_EMOJI_FRAME_DELAY_MS, ServerEmoji, SocialEvent (+17 more)
+
+### Community 167 - "hashmap"
+Cohesion: 0.09
+Nodes (36): AudioTrackStream, decode_audio_bytes(), decode_audio_bytes_stereo(), decode_audio_file(), decode_audio_file_stereo(), decode_wav_frames_stereo(), decode_with_ffmpeg_mono(), decode_with_ffmpeg_stereo() (+28 more)
+
+### Community 168 - "release.rs"
+Cohesion: 0.25
+Nodes (33): ball(), beanie(), beret(), bow(), bucket(), cap(), chef(), cowboy() (+25 more)
+
+### Community 169 - "MusicRequest"
+Cohesion: 0.04
+Nodes (61): a_full_queue_fits_in_one_frame(), a_full_song_chunk_fits_in_one_frame(), album_titles_drop_the_artist_prefix(), Publish, Updated, Music, clipping_respects_char_boundaries(), frames_cbor_round_trip() (+53 more)
+
+### Community 170 - "check_pinned_deps.py"
+Cohesion: 0.05
+Nodes (49): brush(), chord(), grain(), layer(), main(), notices(), render(), rev() (+41 more)
+
+### Community 171 - "render"
+Cohesion: 0.09
+Nodes (33): account(), account_row(), Action, Recover, RevokeDevice, RevokeInvite, SetAdmin, SetDisabled (+25 more)
+
+### Community 172 - "HatId"
+Cohesion: 0.12
+Nodes (19): catalog_and_names(), drops_follow_weights(), Hat, hat(), HAT_DROP_PERCENT, hat_info(), hat_name(), HATS (+11 more)
+
+### Community 173 - "ControlMessage"
+Cohesion: 0.08
+Nodes (19): DRAW_TIMES, DrawUi, format_seconds(), hint_word_groups(), hint_word_groups_split_words_and_count_letters(), HINTS, index_of(), letter_count() (+11 more)
+
+### Community 174 - "MusicPresenter"
+Cohesion: 0.10
+Nodes (8): BUFFER_WAIT, Content, Staged, Surface, Feed, Inner, Mapped, Picture
+
+### Community 175 - "src/rooms.rs"
+Cohesion: 0.12
+Nodes (10): News, only_rooms_others_open_later_are_news(), RETRY, Room, room(), .KIND, .WATCH, RoomWatch (+2 more)
+
+### Community 176 - "tests/media_playback.rs"
+Cohesion: 0.11
+Nodes (28): attachment_from_offers(), CF_DIB, CF_HDROP, ClipboardGuard, CloseClipboard(), copy_global_bytes(), DragQueryFileW(), FILE_LIST_MIMES (+20 more)
+
+### Community 177 - "GameError"
+Cohesion: 0.07
+Nodes (25): connecting_alone_leaves_no_trace(), explain(), serve(), Offered, only_offered_games_are_announced_and_served(), db_secs(), encrypted_chickens_and_clucks_survive_restart(), forget_all_last_seen() (+17 more)
+
+### Community 178 - "MusicPresenter"
+Cohesion: 0.07
+Nodes (8): MusicWin, After, MusicWin, MusicWin, move_block(), MusicWin, playlist_songs_move_as_a_block(), MusicWin
+
+### Community 179 - "DecodedPixelFormat"
+Cohesion: 0.11
+Nodes (8): ClientController, ClientController, run_party_sync(), QueuedFrame, DecodedPixelFormat, I420, Nv12, Rgba
+
+### Community 180 - "mumina-session/src/bot_panel.rs"
 Cohesion: 0.12
 Nodes (28): LIFT, PAD, a_crawling_car_marks_the_ground_once_per_pass(), a_full_grid_stays_within_the_upload_budget(), a_racing_line_appears_on_every_layout_without_flooding_the_renderer(), AXLE, darkest(), drive() (+20 more)
 
-### Community 147 - "VideoPull"
-Cohesion: 0.15
-Nodes (13): DecodedFrame, PULL_KIND_DECODED, PULL_KIND_EMPTY, PULL_KIND_ENCODED, PULL_KIND_GONE, VideoPull, Decoded, Empty (+5 more)
-
-### Community 148 - "music/download.rs"
-Cohesion: 0.12
-Nodes (27): finish(), install(), NOISE_SECS, sample(), SPEECH_SECS, start(), stop(), tick() (+19 more)
-
-### Community 149 - "mumina-client-core/src/lib.rs"
-Cohesion: 0.05
-Nodes (45): ChatHistoryPageView, ChatMessageView, check_media_compatibility(), decode_local_video_preview_rgba(), decode_still_image_rgba(), destination_candidates(), frame_level(), inspect_local_file() (+37 more)
-
-### Community 150 - "mumina_loopback.cpp"
-Cohesion: 0.08
-Nodes (27): CANVAS, clamp_point(), doubled_area(), drag_selects_copy_paste_move_and_drop(), Floating, lasso_loops_snap_to_the_drawing_and_paste_with_their_polygon(), lasso_polygon(), LASSO_SPACING (+19 more)
-
-### Community 151 - "music_bot_e2e.rs"
+### Community 181 - "MuminaFileProvider.java"
 Cohesion: 0.11
-Nodes (13): ActiveScreenShare, DELAY_BASELINE_WINDOW_MS, delay_tracker_measures_growth_against_baseline(), fan_out(), fan_out_gates_on_keyframes_and_flags_lagging_watchers(), ForwardTarget, KEYFRAME_REQUEST_INTERVAL_MS, KeyframeGate (+5 more)
+Nodes (17): AndroidScreenCapturer, BRIDGE, consent_rotation_and_revocation(), Device, Grant, ID, install(), MAX_BYTES (+9 more)
 
-### Community 152 - "controller/sounds.rs"
+### Community 182 - "CursorImage"
+Cohesion: 0.09
+Nodes (33): ACCESS_DENIED, ACCESS_LOST, acquire_next_frame(), add_ref(), as_dxgi_resource(), Change, Desc, Desktop (+25 more)
+
+### Community 183 - "VoiceSpeaker"
+Cohesion: 0.10
+Nodes (24): a_pool_hands_each_texture_to_one_user_at_a_time(), Blank, ComRef, D3d11Texture, device(), ERR_LEN, ErrText, .LEN (+16 more)
+
+### Community 184 - "mumina-client-core/src/watch_party.rs"
 Cohesion: 0.10
 Nodes (27): AAN_SCALE, BitWriter, BitWriter<'a>, build_huff_table(), category_and_bits(), encode_block(), encodes_non_multiple_of_16_dimensions_and_subregions(), encodes_valid_jpeg_markers_and_quality_scales_size() (+19 more)
 
-### Community 153 - "SessionEvent"
-Cohesion: 0.16
-Nodes (14): banner(), delta(), gap_text(), grip_text(), Hud, instruments(), lap_times(), ordinal() (+6 more)
+### Community 186 - "CryptoError"
+Cohesion: 0.07
+Nodes (30): ATTACHMENT_META_AAD_PREFIX, attachment_meta_aead_round_trip_and_aad_binding(), DEK_AAD_PREFIX, dek_wrapping_round_trip_and_aad_binding(), MEDIA_AAD_PREFIX, media_chunk_aad(), media_chunk_aead_detects_reordering_and_truncation(), media_chunk_nonce() (+22 more)
 
-### Community 154 - "src/rubber.rs"
-Cohesion: 0.10
-Nodes (14): install(), a_hilly_huge_circuit_reads_as_well(), car(), Headless, Log, marks(), NAMES, pit_stop() (+6 more)
+### Community 187 - "app.rs"
+Cohesion: 0.11
+Nodes (9): install(), on_event(), Presenter, Presenter<M>, start_event_pump(), UiContext, cue_for_id(), play() (+1 more)
 
-### Community 155 - "MuminaActivity.java"
-Cohesion: 0.06
-Nodes (32): mff_decoder_flush(), mff_decoder_hw_name(), mff_encoder_send(), MffDecoder, ctx, frame, hw_device, hw_failed (+24 more)
-
-### Community 156 - "ClientController"
-Cohesion: 0.24
-Nodes (4): blocking(), ClientController, remove_files(), remove_own()
-
-### Community 157 - "screenshot.rs"
-Cohesion: 0.12
-Nodes (6): install(), on_event(), Presenter, Presenter<M>, start_event_pump(), UiContext
-
-### Community 158 - "desktop/src/media.rs"
-Cohesion: 0.05
-Nodes (62): MainPresenter, attach_path(), attachment_at(), find_attachment_by_id(), FULL_H, FULL_W, install(), open_attachment() (+54 more)
-
-### Community 159 - "SoundClip"
+### Community 188 - "mumina-update/src/main.rs"
 Cohesion: 0.12
 Nodes (29): apply(), asset_file_name(), asset_names(), check(), current_version(), download_verified(), fetch_release(), install() (+21 more)
 
-### Community 160 - "shape"
-Cohesion: 0.09
-Nodes (9): BotPanelsHandle, BotPanelsView, ClientController, link_and_search_requests_wait_longer(), music_started(), music_starts_once_and_not_with_every_song(), panel_request_timeout(), SharedFilesHandle (+1 more)
-
-### Community 161 - "encode_cbor_frame"
-Cohesion: 0.07
-Nodes (28): careers_are_optional_on_the_wire(), to_view(), a_refusal_is_a_plain_error_map(), a_full_listing_page_fits_in_one_frame(), can_manage_shared_file(), files_frames_cbor_round_trip(), FILES_LIST_PAGE, only_the_uploader_or_an_admin_manages_a_file() (+20 more)
-
-### Community 162 - "PlayerShared"
-Cohesion: 0.18
-Nodes (13): Chick<'_>, edged(), grow(), scallop(), spiky(), Chick<'_>, on_ball(), Chick (+5 more)
-
-### Community 163 - "mumina-client-core/src/lib.rs"
-Cohesion: 0.06
-Nodes (38): run_party_sync(), MAX_WATCH_PARTY_QUEUE, position_extrapolates_only_while_playing_and_clamps_to_duration(), state(), WatchPartyAction, Pause, Play, Seek (+30 more)
-
-### Community 164 - "mentions.rs"
-Cohesion: 0.11
-Nodes (11): Action, Clear, Fill, Paste, Stroke, clamp_u8(), DrawingSurface, js_round() (+3 more)
-
-### Community 165 - "FilesUi"
-Cohesion: 0.03
-Nodes (123): FilesPresenter, apply_speed_limits(), error(), go_to_message(), notice(), open(), play_for_everyone(), post() (+115 more)
-
-### Community 166 - "PasteMask"
-Cohesion: 0.11
-Nodes (13): list_x11_regions(), x11_protocol_error_is_reported_not_fatal(), X11Region, X11ScreenCapturer, x_error_name(), X_TRAP_DISPLAY, X_TRAP_ERROR, x_trap_handler() (+5 more)
-
-### Community 167 - "hashmap"
-Cohesion: 0.11
-Nodes (22): init_client(), mlb_close(), mlb_free(), mlb_open(), mlb_read(), MlbActivationParams, ActivationType, ProcessLoopbackParams (+14 more)
-
-### Community 168 - "release.rs"
-Cohesion: 0.08
-Nodes (34): ChatModel, ChatPresenter, cancel_edit(), ChatState, clear_unread_divider(), ensure_typing_expiry_timer(), mark_channel_read(), on_chat_at_bottom() (+26 more)
-
-### Community 169 - "cues/tests.rs"
-Cohesion: 0.08
-Nodes (44): traits(), Canvas, BODY, BOX_X, BOX_Y, draw(), DROP, effects() (+36 more)
-
-### Community 170 - "HatId"
-Cohesion: 0.20
-Nodes (9): db_secs(), encrypted_chickens_and_clucks_survive_restart(), forget_all_last_seen(), GameStore, last_seen_persists_and_upgraded_rows_count_as_seen_now(), migrate(), Row, Sealed (+1 more)
-
-### Community 171 - "render"
-Cohesion: 0.10
-Nodes (20): mdx_close(), mdx_create_duplication(), mdx_next(), mdx_open(), mdx_read(), mdx_release_duplication(), mdx_size(), MdxCapture (+12 more)
-
-### Community 173 - "settings_map.rs"
-Cohesion: 0.09
-Nodes (29): ANCHOR_X, ANCHOR_Y, BEAK, blend(), COMB, DETAIL, EMPTY, FEATHER (+21 more)
-
-### Community 174 - "portal_request.rs"
-Cohesion: 0.20
-Nodes (9): extract_portal_stream(), portal_call_and_wait(), portal_empty_stream_list_is_an_error_not_cancel(), portal_stream_parses_node_id_and_size(), portal_stream_without_size_still_yields_node(), PORTAL_TOKEN_SEQ, PortalResponseData, PortalStream (+1 more)
-
-### Community 175 - "src/install.rs"
-Cohesion: 0.12
-Nodes (6): W, focus(), Host, Host<W>, focus_native(), wire_detached_window()
-
-### Community 176 - "tests/server/moderation.rs"
-Cohesion: 0.15
-Nodes (7): a_server_mute_covers_every_device_and_survives_reconnecting(), admins_stop_screen_shares_and_members_do_not(), clients_learn_whether_everyone_may_manage_channels(), control_error(), hears(), join_voice(), the_command_line_bans_and_signs_out()
-
-### Community 177 - "ShareAudioRx"
-Cohesion: 0.25
-Nodes (4): decodes_packets_and_tracks_levels(), Inner, Level, ShareAudioRx
-
-### Community 179 - "VideoSinkHub"
-Cohesion: 0.12
-Nodes (12): BANNER_H, blend_px(), compose_round_image(), compose_round_image_places_banner_above_canvas(), draw_text(), measure_text(), output_dir(), save_round_png() (+4 more)
-
-### Community 180 - "mumina-session/src/bot_panel.rs"
-Cohesion: 0.05
-Nodes (32): music_bot_commands_caching_and_stereo_playback_e2e(), connect_human(), temp_dir(), TestServer, wait_bot_message(), wait_bot_reply(), open_store(), BotPanel (+24 more)
-
-### Community 181 - "MuminaFileProvider.java"
-Cohesion: 0.15
-Nodes (14): BRIDGE, CameraBridge, compose(), compose_draws_both_feeds(), convert(), DUAL, dual_layout_follows_display_rotation(), install() (+6 more)
-
-### Community 182 - "fit/chat.rs"
-Cohesion: 0.23
-Nodes (14): an_undelivered_post_can_be_retried_or_dismissed(), an_undelivered_post_can_be_retried_or_dismissed_on_a_phone(), new_messages(), new_messages_wait_until_they_are_on_screen(), new_messages_wait_until_they_are_on_screen_on_a_phone(), older_hits(), older_search_hits_can_be_loaded(), older_search_hits_can_be_loaded_on_a_phone() (+6 more)
-
-### Community 183 - "VoiceSpeaker"
-Cohesion: 0.13
-Nodes (3): base64ToBytes(), PcmQueue, VoiceEngine
-
-### Community 184 - "mumina-client-core/src/watch_party.rs"
-Cohesion: 0.12
-Nodes (11): builds_from_older_versions_keep_their_character(), PaintProbe, Probe, read(), a_huge_hilly_circuit_survives_its_file(), decode_track(), GamesClient, MAX_TRACK_FILE (+3 more)
-
-### Community 185 - "media_player/mod.rs"
-Cohesion: 0.24
-Nodes (3): Game, line(), summary()
-
-### Community 186 - "updates"
-Cohesion: 0.20
-Nodes (23): adminUi(), ask(), askBan(), channelButton(), channelSheet(), close(), inviteCreated(), memberSheet() (+15 more)
-
-### Community 187 - "mumina-update/src/lib.rs"
-Cohesion: 0.26
-Nodes (5): VERSION_FILE, manifest_version_and_urls(), parse_manifest_version(), ReleaseSource, RELEASE_PUBKEY
-
-### Community 188 - "mumina-update/src/main.rs"
-Cohesion: 0.06
-Nodes (12): control_cbor_json_roundtrip(), decode_cbor_to_json(), decode_control_frame(), decode_voice_datagram_header(), DecodedVideoHeader, DecodedVoiceHeader, encode_control_json(), encode_json_to_cbor() (+4 more)
-
 ### Community 189 - "attach.rs"
-Cohesion: 0.10
-Nodes (10): attribute(), capture(), Devices, com, count, items, mf, mum_camera_list() (+2 more)
+Cohesion: 0.12
+Nodes (20): LOW_FUEL, my_car_makes_the_news_and_others_do_not(), news(), RaceCues, scene(), the_lights_count_down_and_go_out_once(), WORN_TIRES, FLAT_OUT (+12 more)
 
-### Community 190 - "HotkeyBackend"
-Cohesion: 0.22
-Nodes (5): HotkeyBackend, create_windows_backend(), GetAsyncKeyState(), keybind_to_vk(), Win32HotkeyBackend
-
-### Community 191 - "BoxFuture"
+### Community 190 - "circuits/bathurst.rs"
 Cohesion: 0.16
-Nodes (5): a_cue_can_go_back_to_the_bundled_sound_under_a_pack(), ActivePack, CueRouter, every_cue_has_its_own_switch_and_volume(), router_syncs_sound_cues_flag_and_ignores_when_disabled()
+Nodes (17): Chick<'_>, edged(), grow(), scallop(), spiky(), Chick<'_>, on_ball(), Chick (+9 more)
+
+### Community 191 - "ScreenEncoder"
+Cohesion: 0.13
+Nodes (4): EncodedPacket, compute_scaled_dimensions(), scale_preserves_aspect_ratio_and_even_dimensions(), ScreenEncoder
 
 ### Community 192 - "ground.rs"
-Cohesion: 0.20
-Nodes (8): Draft, hill_damage(), HILL_REACH, MAX_RADIUS, MIN_HILL_RADIUS, point(), SHADE, Sweep
+Cohesion: 0.11
+Nodes (10): Action, Clear, Fill, Paste, Stroke, clamp_u8(), DrawingSurface, js_round() (+2 more)
 
-### Community 193 - "steps"
-Cohesion: 0.18
-Nodes (23): set_pattern_pixel(), breeds_draw_distinct_chickens_at_every_level(), chickens_ignore_the_egg_style(), differing(), dump_breed_sheet(), egg(), egg_styles_are_distinct_and_crack(), hats_patterns_and_mirroring_work_for_every_breed() (+15 more)
+### Community 193 - "share_setup.rs"
+Cohesion: 0.08
+Nodes (9): ClientController, is_unmeasured(), ClientController, OpenedShareAudio, ShareAudioRequest, ClientController, look_at_network(), LOOK_EVERY (+1 more)
 
-### Community 194 - "CameraPreview"
-Cohesion: 0.13
-Nodes (6): Paint, Driver, GamesClient, Mode, Local, Online
+### Community 194 - "mumina-server/src/config.rs"
+Cohesion: 0.09
+Nodes (26): invite_uri(), links_have_a_host_a_port_and_a_fingerprint(), server_fingerprint(), a_data_dir_is_set_up_only_once(), a_screen_share_limit_is_optional_and_checked(), DEFAULT_MAX_MEDIA_STORAGE_BYTES, DEFAULT_MAX_UPLOAD_BYTES, DEFAULT_WEB_PORT (+18 more)
 
 ### Community 195 - "tests/coop.rs"
-Cohesion: 0.12
-Nodes (21): annexb(), AUD, avc_codec_string(), codec_string_from_sps(), contains_idr(), IDR, NAL_AUD, NAL_IDR (+13 more)
+Cohesion: 0.13
+Nodes (4): DisplayFrame, MediaViewer, Viewer, Viewers
 
-### Community 196 - "tests/sounds.rs"
-Cohesion: 0.20
-Nodes (18): arena(), colours_mix(), ground(), H, HORIZON, meadow(), mix(), noise() (+10 more)
+### Community 196 - "fit/files.rs"
+Cohesion: 0.21
+Nodes (15): a_right_click_offers_what_fits(), a_tap_opens_and_a_long_press_picks(), arrow_keys_go_through_folders_and_files(), EMBEDDED, files_are_dragged_onto_folders(), files_fit_a_phone(), files_fit_the_main_window(), files_fit_their_own_window() (+7 more)
 
 ### Community 197 - "Stat"
-Cohesion: 0.08
-Nodes (42): stage_text(), STAT_OF, build(), chicken(), FRESH_LEVELS, hatch(), hatching(), learn() (+34 more)
-
-### Community 198 - "Bundle"
-Cohesion: 0.14
-Nodes (6): MAX_CLIPBOARD_IMAGE_BYTES, intern(), lists_live_clipboard_formats(), read_clipboard_attachment(), Reader, STEP_TIMEOUT
-
-### Community 199 - "BotEvent"
-Cohesion: 0.15
-Nodes (13): cancel(), echo_disappears_at_any_delay(), ECHO_FRAME_SAMPLES, echo_of(), EchoCanceller, EchoFrame, LiveEchoCanceller, Noise (+5 more)
-
-### Community 200 - "ytdlp_channels.rs"
 Cohesion: 0.10
-Nodes (9): DrawRoomSummary, .KIND, .WATCH, News, Room, .KIND, .WATCH, RoomWatch (+1 more)
+Nodes (20): mff_encoder_set_bitrate(), find_rate(), hooked_create_buffer(), hooked_end_picture(), MffVaapiRate, bits_per_second, create_buffer, dirty (+12 more)
+
+### Community 198 - "linux_camera/mod.rs"
+Cohesion: 0.09
+Nodes (27): a_failed_retry_waits_and_reopens(), a_long_pause_between_calls_does_not_count_as_failing(), a_lost_device_is_replaced(), a_mode_change_is_retried_at_once_on_the_same_device(), ACCESS_LOST, DEVICE_HUNG, DEVICE_REMOVED, DEVICE_RESET (+19 more)
+
+### Community 199 - "settings_ui.rs"
+Cohesion: 0.14
+Nodes (21): open_path(), with_chosen(), add_bookmark(), busy(), codec_text(), edit_bookmarks(), install(), key_name() (+13 more)
+
+### Community 200 - "thumb.rs"
+Cohesion: 0.08
+Nodes (31): covers_are_the_middle_square(), decode_and_scale_to_jpeg(), decode_rgb(), encode_jpeg(), fetch_preview_thumbnail(), has_remote_cover(), live_covers_are_square_pictures(), MAX_PASSTHROUGH_BYTES (+23 more)
 
 ### Community 201 - "cbor_bytes.rs"
-Cohesion: 0.17
-Nodes (13): FLAT_OUT, GamesClient, GEAR, gear(), impacts_scale_with_speed_and_do_not_retrigger_on_repeat_updates(), Mixer, Output, passing_car_pans_and_doppler_changes_sign() (+5 more)
-
-### Community 202 - "Role"
-Cohesion: 0.14
-Nodes (23): account_row(), clip(), DAY, device_name(), device_row(), EXPIRIES, HOUR, invite() (+15 more)
-
-### Community 203 - "mumina-web-core/src/voice.rs"
-Cohesion: 0.05
-Nodes (27): BypassDenoiser, voice_red_payload_and_in_place_sender_stamp_round_trip(), decode_red_payload(), encode_red_payload(), MAX_RED_ENTRIES, RedBundler, RedEntry, VOICE_BIND_ERR (+19 more)
-
-### Community 205 - "env"
 Cohesion: 0.12
-Nodes (16): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, AR_aarch64_unknown_linux_gnu, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER, CC_aarch64_unknown_linux_gnu, FFMPEG_ASSET, FFMPEG_SHA256, GH_TOKEN (+8 more)
+Nodes (5): library(), Listed, Lobby, RacingHub, Snapshot
+
+### Community 202 - "video_gl/d3d11.rs"
+Cohesion: 0.12
+Nodes (14): CAPABILITIES, function(), UNITS, UNPACK, ACCESS_READ_ONLY, Com, D3d11Importer, Device (+6 more)
+
+### Community 203 - "ControllerState"
+Cohesion: 0.12
+Nodes (17): a_vpn_route_makes_a_difference(), ARP, at(), describe(), hardware_address(), Hop, hop(), hops() (+9 more)
+
+### Community 204 - "desktop/src/coop/view.rs"
+Cohesion: 0.08
+Nodes (12): BACKGROUND, Game, Pace, refresh_library(), server(), wire(), PROPS, app_project_dirs() (+4 more)
+
+### Community 205 - "NetError"
+Cohesion: 0.12
+Nodes (11): ClientController, Hold, lock(), Mic, Failed, Recording, Starting, MicTake (+3 more)
 
 ### Community 206 - "IdentityKeypair"
-Cohesion: 0.10
-Nodes (6): Callback, ended, ready, refs, sample, STDMETHODCALLTYPE
+Cohesion: 0.08
+Nodes (15): Chunk, Decoder, DELTA, delta(), HIGH_4_2, HIGH_5_1, key(), KEYFRAME (+7 more)
 
-### Community 207 - "mumina-audio/src/lib.rs"
-Cohesion: 0.04
-Nodes (49): assert_valid(), clip_round_trip_of_one_second_tone(), clip_trims_leading_and_trailing_silence(), CLUCK_BITRATE_KBPS, CLUCK_FRAME_SAMPLES, decode_clip(), decode_clip_rejects_oversized_packets(), encode_clip() (+41 more)
+### Community 207 - "track_wire.rs"
+Cohesion: 0.08
+Nodes (12): MffEncoderConfig, bitrate_kbps, encoder, fps, gop, height, level, low_latency (+4 more)
 
-### Community 208 - "VoiceSpeaker"
-Cohesion: 0.07
-Nodes (16): run_listener(), soft_limit_sample(), soft_limit_stereo(), SpeakCmd, Pause, PcmMono, PcmStereo, PlayTrack (+8 more)
+### Community 208 - "ChatFrame"
+Cohesion: 0.05
+Nodes (44): ChatFrame, AvatarChanged, Committed, CreateVideoEmoji, DeleteMessage, EditHistory, EditMessage, Error (+36 more)
 
 ### Community 209 - "Reaction"
 Cohesion: 0.11
-Nodes (12): SoundsUi, ClientController, Hold, lock(), Mic, Failed, Recording, Starting (+4 more)
+Nodes (13): DecodeJob, DecoderHandle, Fed, Full, Gone, Queued, HW_FAILURES_BEFORE_SW, IDLE_WAIT (+5 more)
 
-### Community 212 - "Repaint"
+### Community 210 - "VideoSink"
 Cohesion: 0.11
-Nodes (16): Area, GRID_REACH, BYTES, Cells, Spans, Whole, GAP, History (+8 more)
+Nodes (12): BANNER_H, blend_px(), compose_round_image(), compose_round_image_places_banner_above_canvas(), draw_text(), measure_text(), output_dir(), save_round_png() (+4 more)
+
+### Community 211 - "mumina-client-core/src/chat.rs"
+Cohesion: 0.09
+Nodes (29): ANCHOR_X, ANCHOR_Y, BEAK, blend(), COMB, DETAIL, EMPTY, FEATHER (+21 more)
+
+### Community 212 - "src/connect.rs"
+Cohesion: 0.17
+Nodes (22): on_intent(), address_changed(), Approval, ask_about_certificate(), bookmark_row(), certificate_changed(), check_username(), connect() (+14 more)
 
 ### Community 213 - "Feed"
-Cohesion: 0.08
-Nodes (23): default-days, semver-major-days, semver-minor-days, semver-patch-days, patterns, github-actions, rust-minor-and-patch, slint (+15 more)
+Cohesion: 0.14
+Nodes (18): supported(), check(), Dequeued, Device, disconnected(), failure(), Mapping, mvc_buffers() (+10 more)
 
-### Community 214 - "windows_dxgi.rs"
-Cohesion: 0.16
-Nodes (4): init(), open_log_file(), TeeGuard, TeeLogWriter
+### Community 214 - ".state"
+Cohesion: 0.08
+Nodes (5): FilesUi, FilesUi, FilesUi, FilesUi, FilesUi
 
 ### Community 215 - "MusicRequest"
-Cohesion: 0.06
-Nodes (31): MusicRequest, AddToPlaylist, ChannelReleases, ClearQueue, CreatePlaylist, CreatePlaylistFromLink, DeletePlaylist, Enqueue (+23 more)
+Cohesion: 0.15
+Nodes (20): assert_quarters(), COLOURS, Context, decoded(), dlopen(), dlsym(), eglChooseConfig(), eglCreateContext() (+12 more)
 
 ### Community 216 - "StereoResampler"
-Cohesion: 0.16
-Nodes (11): rows_appear_with_the_first_puff_and_go_with_the_race(), run(), Smoke, Look, only_wrecks_smoke_and_the_pool_is_bounded(), Pool, POOL, Puff (+3 more)
+Cohesion: 0.12
+Nodes (3): base64ToBytes(), PcmQueue, VoiceEngine
 
-### Community 217 - "src/roam.rs"
-Cohesion: 0.18
-Nodes (7): is_executable_file(), Layout, make_symlink(), read_version(), remove_any(), unique_path(), validate()
+### Community 217 - "pacer.rs"
+Cohesion: 0.06
+Nodes (35): a_drag_sends_ten_a_second_and_the_last_value(), EVERY, HOLD, LONGEST_DRAG, the_slider_keeps_its_value_while_held_and_shortly_after(), VolumeSender, a_keyframe_after_a_still_picture_leaves_at_once(), a_lower_cap_counts_what_was_sent_before() (+27 more)
 
-### Community 218 - "mumina-server/src/watch_party.rs"
-Cohesion: 0.23
-Nodes (3): Batch, deliver(), WatchPartyHub
+### Community 218 - "clipboard_wayland.rs"
+Cohesion: 0.10
+Nodes (9): is_would_block(), MAX_URI_LIST_BYTES, POLL_INTERVAL, poll_readable(), READ_TIMEOUT, read_with_timeout(), run(), surface_id() (+1 more)
 
 ### Community 219 - "steps"
-Cohesion: 0.26
-Nodes (13): a_room_is_listed_until_its_last_player_leaves(), a_session_plays_in_one_room(), a_slow_player_is_skipped_and_then_caught_up(), ANN, BO, choose(), CY, drain() (+5 more)
-
-### Community 220 - "account/pairing.rs"
-Cohesion: 0.23
-Nodes (12): clear(), devices_changed(), install(), Pairing, pause(), resume(), seconds_left(), show() (+4 more)
+Cohesion: 0.11
+Nodes (26): BODY, BOX_X, BOX_Y, draw(), DROP, effects(), EYE, eye() (+18 more)
 
 ### Community 221 - "AccountRequest"
-Cohesion: 0.12
-Nodes (16): AccountRequest, CancelDevicePairing, CreateDevicePairing, CreateInvite, ListAccounts, ListDevices, ListInvites, RenameAccount (+8 more)
+Cohesion: 0.32
+Nodes (14): a_dead_link_ends_the_share(), a_link_between_two_pairs_does_not_pump(), a_new_cap_applies_at_once(), a_severe_drop_skips_steps_and_drops_stale_video(), a_short_dip_only_trims_the_bitrate(), a_slow_encoder_lowers_the_picture_but_not_the_network_budget(), a_still_picture_is_weak_evidence(), a_wrong_step_up_is_taken_back_and_tried_less_often() (+6 more)
 
 ### Community 222 - "stereo_tone_wav"
-Cohesion: 0.50
-Nodes (3): audio_track_stream_decodes_real_stereo_mp3_and_opus_when_ffmpeg_exists(), stereo_bot_voice_preserves_left_right_separation_end_to_end(), stereo_tone_wav()
+Cohesion: 0.10
+Nodes (22): PAIRING_ALPHABET, PAIRING_CODE_CHARS, PAIRING_TTL_SECS, a_code_expires(), a_code_works_once_however_it_is_typed(), a_new_code_replaces_the_old_one_and_can_be_cancelled(), ADDRESS_WINDOW, an_address_runs_out_of_tries_until_the_window_ends() (+14 more)
 
 ### Community 223 - "smoke.rs"
-Cohesion: 0.06
-Nodes (30): SoundClip, apply_click_guard(), decode_ogg_opus_stereo(), decode_wav_stereo(), Decoded, MAX_OPUS_FRAME_SAMPLES, Packet, Packets (+22 more)
+Cohesion: 0.15
+Nodes (15): a_picture_stuck_half_way_shows_after_two_samples(), a_retransmission_is_no_queue_but_a_queue_is_one(), BASELINE, Cap, CAP_BURST_SECS, CAP_TOLERANCE_PCT, Delays, delays() (+7 more)
 
 ### Community 224 - "hotkeys/linux.rs"
-Cohesion: 0.17
-Nodes (13): create_linux_backend(), disconnected_keyboard_releases_only_its_own_press(), drain(), edge(), EV_KEY, EvdevHotkeyBackend, Input, INPUT_EVENT_SIZE (+5 more)
+Cohesion: 0.12
+Nodes (4): Com, p_, ContextLock, lock_
 
-### Community 225 - "share_audio/windows.rs"
-Cohesion: 0.26
-Nodes (21): ANN, BO, chats(), close_guesses_get_a_private_hint(), custom_words_come_first_with_a_saved_list(), custom_words_go_to_other_players_only(), CY, faster_guesser_wins_a_duel() (+13 more)
+### Community 225 - "server/games.rs"
+Cohesion: 0.22
+Nodes (14): lib_file_name(), lib_sym(), LibHandle, load_one(), mff_library_symbol(), mff_load(), note_dl_error(), note_load_error() (+6 more)
 
 ### Community 226 - "BridgeEvent"
-Cohesion: 0.17
-Nodes (11): host_arch(), Cli, Context, download_and_stage(), main(), MIN_CHECK_INTERVAL_SECS, restart_and_check(), run() (+3 more)
+Cohesion: 0.13
+Nodes (15): cancel(), echo_disappears_at_any_delay(), ECHO_FRAME_SAMPLES, echo_of(), EchoCanceller, EchoFrame, LiveEchoCanceller, Noise (+7 more)
 
-### Community 227 - "RoamWorld"
-Cohesion: 0.09
-Nodes (21): name, runs-on, steps, jobs, cargo-audit, name, on, pull_request (+13 more)
+### Community 227 - "QueueTracks"
+Cohesion: 0.12
+Nodes (12): a_long_queue_has_all_its_rows_and_loads_what_is_on_screen_first(), a_move_shows_at_once_and_skips_nothing_changes(), a_new_revision_keeps_the_songs_and_refreshes_those_on_screen(), found(), PAGE, page(), panel(), QueueTracks (+4 more)
 
 ### Community 228 - "sink.rs"
-Cohesion: 0.17
-Nodes (19): open_url(), escaped_lines_render_exactly_as_typed(), find_links(), finds_links_and_trims_trailing_punctuation(), hostile_text_still_parses(), hrefs(), Link, link_len() (+11 more)
+Cohesion: 0.24
+Nodes (8): SHARE_AUDIO_CHANNELS, ERR_LEN, err_string(), LoopbackCapture, MAX_READ_FRAMES, mlb_close(), mlb_open(), mlb_read()
 
 ### Community 229 - "thumb.rs"
-Cohesion: 0.15
-Nodes (10): decode_and_scale_to_jpeg(), fetch_preview_thumbnail(), MAX_PASSTHROUGH_BYTES, MAX_PREVIEW_DOWNLOAD_BYTES, MAX_PREVIEW_ENTRIES, MAX_THUMBNAIL_PX, PREVIEW_FETCH_TIMEOUT, PreviewThumbCache (+2 more)
+Cohesion: 0.21
+Nodes (24): set_pattern_pixel(), render(), breeds_draw_distinct_chickens_at_every_level(), chickens_ignore_the_egg_style(), differing(), dump_breed_sheet(), egg(), egg_styles_are_distinct_and_crack() (+16 more)
 
-### Community 230 - "receive_drop"
-Cohesion: 0.19
-Nodes (10): bot_config(), bot_hears_speaks_chats_and_hosts_synced_watch_party(), bot_tofu_pinning_and_server_bot_policy(), next_bot_event(), next_session_event(), start_server(), temp_dir(), TestServer (+2 more)
+### Community 230 - "media_player/session.rs"
+Cohesion: 0.05
+Nodes (38): MediaFramePull, Empty, Frame, Gone, MediaPlayerHub, MediaPlayerInfo, MediaPlayerOptions, PlayerEntry (+30 more)
 
 ### Community 231 - "coop/battle.rs"
+Cohesion: 0.14
+Nodes (7): battles_play_turns_and_pay_out(), Clocked, move_id(), open(), Screen, settle(), turn()
+
+### Community 232 - "AccountRequest"
+Cohesion: 0.05
+Nodes (42): AccountRequest, CancelDevicePairing, CreateDevicePairing, CreateInvite, ListAccounts, ListDevices, ListInvites, RenameAccount (+34 more)
+
+### Community 233 - "PublicKeyBytes"
+Cohesion: 0.06
+Nodes (36): Clucks, Hub, ChannelReadState, ChatMessageDto, HistoryQuery, After, Around, Before (+28 more)
+
+### Community 234 - "TransferControl"
 Cohesion: 0.19
-Nodes (14): fresh_install_creates_the_symlink(), Item, Dir, File, RawName, Symlink, migrates_a_manual_install_then_updates_and_rolls_back(), refuses_a_bundle_with_another_version() (+6 more)
+Nodes (19): arena(), colours_mix(), ground(), H, HORIZON, meadow(), mix(), noise() (+11 more)
 
-### Community 232 - "Bot"
-Cohesion: 0.02
-Nodes (108): MAX_OPUS_PACKET_SAMPLES, Cli, CLOSE_GRACE, connect(), EXIT_FATAL, EXIT_RETRY, main(), Cli (+100 more)
-
-### Community 233 - "StorageKey"
-Cohesion: 0.30
-Nodes (5): attachment_meta_aead_round_trip_and_aad_binding(), dek_wrapping_round_trip_and_aad_binding(), media_thumbnail_aead_round_trip_and_aad_binding(), prefixed_media_id_aad(), StorageKey
-
-### Community 235 - ".apply_action"
-Cohesion: 0.22
-Nodes (13): apply_quality(), codec_text(), FRAME_RATES, index(), install(), load_sources(), open_dialog(), portal_sources_explain_the_system_picker() (+5 more)
+### Community 235 - "draw/view.rs"
+Cohesion: 0.09
+Nodes (4): inviteTitle(), movedOrder(), sameId(), wasm
 
 ### Community 236 - "circuits/bathurst.rs"
-Cohesion: 0.17
-Nodes (15): reactions_say_who_used_them(), ChatCues, FOLLOWED, it_follows_a_bounded_number_of_messages(), ME, message(), MESSAGE_PAUSE, messages_sound_once_a_second_and_mentions_always() (+7 more)
+Cohesion: 0.14
+Nodes (17): a_small_difference_is_left_alone(), a_still_screen_does_not_move_the_sound(), AvClock, AvSync, late_sound_catches_up_as_far_as_its_queue_allows(), NONE, now_us(), PACKET_MS (+9 more)
 
-### Community 237 - "library/search.rs"
-Cohesion: 0.10
-Nodes (23): matches_substrings_subsequences_and_typos(), msg(), one_edit_bounds(), search_messages(), skips_deleted_messages(), SORTS, LibraryPage, LibraryRow (+15 more)
-
-### Community 238 - "scroll.rs"
+### Community 237 - "splice.rs"
 Cohesion: 0.15
-Nodes (7): bytes(), MAX_IN_FLIGHT, MAX_QUEUED, MAX_READY, queue_limits_and_failures(), the_queue_is_bounded(), Thumbs
+Nodes (17): SenderChannel, a_voiced_cut_takes_out_whole_periods_without_a_click(), a_voiced_stretch_inserts_whole_periods_without_a_click(), best_repetition(), biggest_step(), cut(), FADE, is_quiet() (+9 more)
 
-### Community 239 - "playback_buffer.rs"
-Cohesion: 0.10
-Nodes (24): a_late_wake_up_makes_up_for_what_was_missed(), a_nearly_empty_ring_is_refilled_without_waiting(), gaps(), LONGEST_WAIT, MAX_BEHIND, MixClock, MS, STEP (+16 more)
-
-### Community 240 - "battles.rs"
-Cohesion: 0.11
-Nodes (20): index(), plan(), a_newer_turn_replaces_the_one_playing(), at(), hit(), hits_heals_and_misses_have_their_tone(), hp_and_status_run_step_by_step(), long_turns_are_squeezed() (+12 more)
-
-### Community 241 - "protocol.rs"
-Cohesion: 0.12
-Nodes (9): Bundle, .ALL, Bot, Server, bundle_relative(), extract(), save_state(), bad_versions_round_trip_and_cap() (+1 more)
-
-### Community 242 - "ModelAutoInstallState"
-Cohesion: 0.27
-Nodes (20): mumina-android, mumina-audio, mumina-bot, mumina-chicken, mumina-client-core, mumina-crypto, mumina-desktop, mumina-desktop-ui (+12 more)
-
-### Community 245 - "MuminaVoiceService"
-Cohesion: 0.22
-Nodes (10): grey(), lasso_inside(), lasso_keeps_pixel_centres_inside_the_polygon(), over(), PasteMask, see_through_marks_border_white_edges_and_keeps_the_rest(), unblend(), unblend_previews_what_over_draws() (+2 more)
-
-### Community 246 - "racing_editor.rs"
-Cohesion: 0.11
-Nodes (19): env, ANDROID_BUILD_TOOLS, ANDROID_NDK_VERSION, APPIMAGE_RUNTIME_SHA256, APPIMAGE_RUNTIME_VERSION, APPIMAGETOOL_SHA256, APPIMAGETOOL_VERSION, CARGO_TERM_COLOR (+11 more)
-
-### Community 247 - "fit/account.rs"
-Cohesion: 0.24
-Nodes (11): account_tabs_fit_a_phone(), account_tabs_fit_the_main_window(), fill(), FINGERPRINT, LINK, LONG, pairing(), the_connect_dialog_fits() (+3 more)
-
-### Community 248 - "accounts/migrate.rs"
-Cohesion: 0.33
-Nodes (10): suggest_username(), DEVICE_LABEL, forgotten_owners(), free_username(), has_bot_column(), has_table(), Identity, known_peers() (+2 more)
-
-### Community 249 - "sounds_tests.rs"
-Cohesion: 0.24
-Nodes (16): an_empty_query_lists_everyone_up_to_the_limit(), cand(), Candidate, clear(), display_names_find_people_too(), gather(), insert(), install() (+8 more)
-
-### Community 250 - ".bundled"
-Cohesion: 0.18
-Nodes (13): ARTIST_CHANNEL_LIMIT, ArtistImportState, filters_artist_releases_to_albums_over_four_songs(), format_channel_detail(), format_subscribers(), format_track_count(), formats_subscribers_and_playlist_names(), is_album_release() (+5 more)
-
-### Community 251 - "ytdlp.rs"
-Cohesion: 0.28
-Nodes (16): channelsUi(), appendPeers(), joinVoiceChannel(), leave(), peerGain(), publishVoiceState(), release(), renderChannels() (+8 more)
-
-### Community 252 - "RoamAction"
-Cohesion: 0.27
-Nodes (18): open(), chatUi(), askDelete(), connect(), deliver(), handle(), historyPage(), messageRow() (+10 more)
-
-### Community 253 - "VideoSink"
-Cohesion: 0.27
-Nodes (7): DxgiScreenCapturer, err_string(), mdx_close(), mdx_next(), mdx_open(), mdx_read(), mdx_size()
-
-### Community 254 - "channels.rs"
-Cohesion: 0.17
-Nodes (11): RoamAction, Call, ClearItems, Pet, Place, Scatter, RoamItemKind, Seeds (+3 more)
-
-### Community 255 - "ProtocolError"
-Cohesion: 0.17
-Nodes (11): ProtocolError, CborDecode, CborEncode, DatagramTooShort, FrameTooLarge, InvalidVideoPayload, UnknownStreamKind, UnknownVideoCodec (+3 more)
-
-### Community 256 - "jobs"
-Cohesion: 0.19
-Nodes (19): a_connection_that_always_runs_late_keeps_every_word(), a_sender_switching_between_the_longest_and_shortest_packets_is_harmless(), a_steady_connection_gets_little_delay_and_no_gaps(), bursts_from_an_old_client_lose_nothing(), clock_drift_both_directions_stays_bounded_and_click_free(), FRAME_MS, intermittent_spikes_every_25_seconds_are_covered_without_late_drops(), lost_packets_do_not_build_up_delay() (+11 more)
-
-### Community 257 - "BotAudioMode"
-Cohesion: 0.11
-Nodes (18): CALL_SPACING, clamp_x(), DT, ELBOW_ROOM, HAPPY_SECS, IDLE_SECS, LEDGE_Y, MAX_X (+10 more)
-
-### Community 258 - "package-desktop"
-Cohesion: 0.22
-Nodes (8): Actor, Behavior, Eat, Happy, Idle, Sleep, Stroll, RoamWorld
-
-### Community 259 - "Host<W>"
-Cohesion: 0.39
-Nodes (9): calls_and_shoos_are_walked_calmly(), chicken(), items_are_capped_and_cleared(), left_alone_chickens_mostly_stand_or_sleep(), place(), simulation_is_deterministic(), the_nearest_chicken_eats_the_seeds(), toys_lie_still_and_disappear() (+1 more)
-
-### Community 260 - "flag"
-Cohesion: 0.27
-Nodes (9): flag(), starting_a_drawing_game_fits_its_window(), admin_menus_fit_a_phone(), admin_menus_fit_a_phone_on_its_side(), admin_menus_fit_the_main_window(), admins_reach_everything(), NAME, only_those_who_may_get_channel_and_delete_buttons() (+1 more)
-
-### Community 261 - "smooth.rs"
-Cohesion: 0.11
-Nodes (25): car(), Coach, ghost_replays_the_best_lap_from_the_line_and_resets_with_the_circuit(), JUMP, Lap, lap(), Sample, Split (+17 more)
-
-### Community 262 - "android/mod.rs"
-Cohesion: 0.13
-Nodes (14): set_activity(), init(), install_apk(), move_to_background(), on_back(), on_intent(), on_snapshot(), open_path() (+6 more)
-
-### Community 263 - "StreamKind"
-Cohesion: 0.03
-Nodes (56): AccountEvent, Accounts, Devices, Error, InviteCreated, Invites, PairingCreated, AccountInfo (+48 more)
-
-### Community 265 - "tracks.rs"
-Cohesion: 0.27
-Nodes (9): avatar(), channel(), face(), message(), person(), picture(), readme_pictures_desktop(), readme_pictures_mobile() (+1 more)
-
-### Community 267 - "media_player/tests.rs"
-Cohesion: 0.45
-Nodes (9): audio_clock_drives_real_mp4_playback(), caps_open_players_and_closes_on_request(), paused_player_shows_first_picture_then_seeks(), playback_available(), plays_video_paced_to_the_clock_until_the_end(), pull_frame(), rejects_unplayable_data_and_unknown_players(), video_only() (+1 more)
-
-### Community 268 - "with"
-Cohesion: 0.21
-Nodes (8): generate_device_key(), identity_roundtrip_and_challenge_signature(), public_key_fingerprint(), public_key_from_seed(), sha256_bytes(), sign_auth_challenge(), sliced_upload_digest_matches_one_shot(), UploadHasher
-
-### Community 269 - "env"
-Cohesion: 0.09
-Nodes (36): package-server-linux, verify-lint, verify-tests, verify-windows, steps, steps, steps, if (+28 more)
-
-### Community 270 - "tests/signature.rs"
-Cohesion: 0.30
-Nodes (6): another_list_starts_over_and_stale_rows_drop_out(), click_picks_one_and_ctrl_click_toggles(), RowRef, rows(), Selection, shift_click_picks_a_range_from_the_anchor()
-
-### Community 271 - "UpdateError"
+### Community 240 - "ChatPresenter"
 Cohesion: 0.15
-Nodes (12): UpdateError, Bundle, Failed, Http, Io, Manifest, Signature, Systemd (+4 more)
+Nodes (17): ChatPresenter, clear(), insert(), install(), refresh(), jump_to_hit(), jump_to_message(), scroll_to_message_id() (+9 more)
 
-### Community 273 - "portal.rs"
-Cohesion: 0.17
-Nodes (8): fallback(), keys_are_named_the_way_xkb_does(), launch(), listen(), Portal, RUNTIME, start(), trigger()
+### Community 241 - "music/rows.rs"
+Cohesion: 0.06
+Nodes (52): ago(), cache_figures_read_naturally(), cache_text(), clock(), duration(), filtered_playlist_songs_keep_their_numbers(), history_rows(), length() (+44 more)
 
-### Community 274 - "Http"
+### Community 242 - "share_audio/mod.rs"
+Cohesion: 0.16
+Nodes (15): CreateSync, DestroySync, DupFence, EGL_EXTENSIONS, EGL_NATIVE_BUFFER_ANDROID, EGL_NONE, EGL_SYNC_NATIVE_FENCE_ANDROID, eglGetCurrentDisplay() (+7 more)
+
+### Community 243 - "Http"
 Cohesion: 0.25
 Nodes (3): android_system_roots(), download_reports_bytes_before_the_response_finishes(), Http
 
-### Community 275 - "ytdlp.rs"
-Cohesion: 0.09
-Nodes (23): find_downloaded_thumbnail(), BoxFuture, DownloadedMedia, json_entry_to_track(), MediaResolver, parse_playlist_json(), parse_search_results_json(), parse_single_track_json() (+15 more)
+### Community 244 - "Draft"
+Cohesion: 0.15
+Nodes (11): bundle_relative(), extract(), is_executable_file(), Layout, make_symlink(), MAX_ENTRIES, MAX_UNPACKED_BYTES, read_version() (+3 more)
 
-### Community 276 - "Action"
+### Community 245 - "mumina-protocol/src/files.rs"
+Cohesion: 0.12
+Nodes (15): SharedFilesHandle, TransferHandles, a_full_listing_page_fits_in_one_frame(), can_manage_shared_file(), files_frames_cbor_round_trip(), FILES_LIST_PAGE, FolderUpsert, Upsert (+7 more)
+
+### Community 246 - "check_pinned_deps.py"
+Cohesion: 0.14
+Nodes (11): builds_from_older_versions_keep_their_character(), PaintProbe, Probe, read(), a_huge_hilly_circuit_survives_its_file(), decode_track(), GamesClient, MAX_TRACK_FILE (+3 more)
+
+### Community 247 - "clipboard/x11.rs"
+Cohesion: 0.16
+Nodes (6): MAX_CLIPBOARD_IMAGE_BYTES, intern(), lists_live_clipboard_formats(), read_clipboard_attachment(), Reader, STEP_TIMEOUT
+
+### Community 248 - "accounts/migrate.rs"
+Cohesion: 0.23
+Nodes (12): a_missing_vui_is_added(), BitReader, BitWriter, broken_input_is_refused(), complete(), escape(), existing_vui_fields_survive(), Layout (+4 more)
+
+### Community 249 - "sounds_tests.rs"
+Cohesion: 0.37
+Nodes (23): a_decoder_can_leave_rows_that_only_fill_up_blocks(), a_hidden_window_does_not_hold_up_the_viewer_for_long(), a_surface_that_cannot_be_drawn_switches_its_viewer_to_bytes(), a_whole_nv12_import_converts_like_the_shader(), a_wrong_picture_is_noticed(), assert_bars(), bars(), bytes_arrive_with_the_right_colours_at_the_size_of_the_tile() (+15 more)
+
+### Community 250 - ".bundled"
+Cohesion: 0.16
+Nodes (12): sharesUi(), clearStage(), close(), openParty(), render(), showParty(), showStatus(), tell() (+4 more)
+
+### Community 251 - "folders_tests.rs"
 Cohesion: 0.20
-Nodes (8): Action, Recover, RevokeDevice, RevokeInvite, SetAdmin, SetDisabled, SignOut, Question
+Nodes (13): ALICE, an_upload_follows_its_folder(), BOB, chat_files_join_the_library_when_moved(), deleting_a_folder_keeps_or_deletes_what_is_in_it(), files_and_folders_move_together(), Fixture, folders_are_made_renamed_and_survive_a_restart() (+5 more)
+
+### Community 252 - "track_wire.rs"
+Cohesion: 0.14
+Nodes (11): a_huge_circuit_fits_a_frame(), earlier_layouts_keep_their_plain_encoding_both_ways(), forged(), forged_terrain_is_refused_before_it_grows(), MAX_PACKED_TERRAIN, pack(), the_noisiest_circuit_that_decodes_can_be_sent_on(), TOO_DETAILED (+3 more)
+
+### Community 253 - "controller/bot_panel.rs"
+Cohesion: 0.17
+Nodes (7): BotPanelsHandle, BotPanelsView, ClientController, link_and_search_requests_wait_longer(), music_started(), music_starts_once_and_not_with_every_song(), panel_request_timeout()
+
+### Community 254 - "device.rs"
+Cohesion: 0.07
+Nodes (42): encoder_choice(), a_fast_encoder_needs_two_trials(), a_slow_encoder_is_tried_down_to_what_it_can_do(), cached_trial(), check(), EncoderChoice, FIRST_PICTURE, HEADROOM_PCT (+34 more)
+
+### Community 255 - "recorder.rs"
+Cohesion: 0.15
+Nodes (12): byte_range_parsing(), extract_bearer(), get_media(), get_thumbnail(), MEDIA_CSP, MediaTokenStore, only_media_types_show_inline(), parse_byte_range() (+4 more)
+
+### Community 256 - "BotPanelResponse"
+Cohesion: 0.08
+Nodes (23): default-days, semver-major-days, semver-minor-days, semver-patch-days, patterns, github-actions, rust-minor-and-patch, slint (+15 more)
+
+### Community 257 - "video_gl/d3d11.rs"
+Cohesion: 0.16
+Nodes (11): rows_appear_with_the_first_puff_and_go_with_the_race(), run(), Smoke, Look, only_wrecks_smoke_and_the_pool_is_bounded(), Pool, POOL, Puff (+3 more)
+
+### Community 258 - ".lock"
+Cohesion: 0.13
+Nodes (8): a_new_watcher_asks_for_a_keyframe_and_begins_with_it(), max_pictures(), Next, Frame, WantKeyframe, Penalty, Pictures, poll()
+
+### Community 259 - "Host<W>"
+Cohesion: 0.24
+Nodes (13): a_room_is_listed_until_its_last_player_leaves(), a_session_plays_in_one_room(), a_slow_player_is_skipped_and_then_caught_up(), ANN, BO, choose(), CY, drain() (+5 more)
+
+### Community 261 - "ca.rs"
+Cohesion: 0.11
+Nodes (10): build_ios_mobileconfig(), extract_url_host(), load_custom_tls(), load_or_create_local_ca(), load_or_create_web_tls(), parse_certs_pem_or_der(), parse_key_pem_or_der(), push_san() (+2 more)
+
+### Community 262 - "jvm.rs"
+Cohesion: 0.21
+Nodes (12): HANDLES, JniResult, native_back(), native_files_picked(), native_focus_changed(), native_intent(), native_screen_result(), native_screen_size() (+4 more)
+
+### Community 263 - "StreamKind"
+Cohesion: 0.13
+Nodes (7): Main, init(), LogReload, open_log_file(), reload(), TeeGuard, TeeLogWriter
+
+### Community 264 - "phone_camera.rs"
+Cohesion: 0.14
+Nodes (14): BRIDGE, CameraBridge, compose(), compose_draws_both_feeds(), convert(), DUAL, dual_layout_follows_display_rotation(), install() (+6 more)
+
+### Community 265 - "transfers.rs"
+Cohesion: 0.12
+Nodes (26): pick_files(), pick_folder(), command(), display(), download(), enqueue(), Item, Job (+18 more)
+
+### Community 266 - "fit/games.rs"
+Cohesion: 0.19
+Nodes (13): HIGHEST_BPS, a_new_result_replaces_a_faster_old_one_and_the_file_stays_small(), a_result_counts_for_a_week_on_the_same_way_to_the_same_server(), CLOCK_SLACK, Entry, FILE_NAME, KEPT, made_up_and_broken_files_are_ignored() (+5 more)
+
+### Community 267 - "android/mod.rs"
+Cohesion: 0.13
+Nodes (14): call_void(), call_with_bool_string(), set_activity(), attach(), init(), move_to_background(), on_back(), on_snapshot() (+6 more)
+
+### Community 268 - "with"
+Cohesion: 0.22
+Nodes (3): spawn_decoder(), SinkState, VideoSink
+
+### Community 269 - "env"
+Cohesion: 0.26
+Nodes (21): ANN, BO, chats(), close_guesses_get_a_private_hint(), custom_words_come_first_with_a_saved_list(), custom_words_go_to_other_players_only(), CY, faster_guesser_wins_a_duel() (+13 more)
+
+### Community 270 - "screen.rs"
+Cohesion: 0.15
+Nodes (8): with_activity(), ACTIVE, Bridge, NEXT, PICK, Reply, result(), stopped()
+
+### Community 271 - "cue_player.rs"
+Cohesion: 0.12
+Nodes (19): UpdateError, Bundle, Failed, Http, Io, Manifest, Signature, Systemd (+11 more)
+
+### Community 272 - "include"
+Cohesion: 0.09
+Nodes (21): name, runs-on, steps, jobs, cargo-audit, name, on, pull_request (+13 more)
+
+### Community 273 - "coop_battle.rs"
+Cohesion: 0.16
+Nodes (22): package-server-linux, verify-lint, verify-tests, steps, steps, steps, if, name (+14 more)
+
+### Community 274 - "share/upload_test.rs"
+Cohesion: 0.25
+Nodes (20): adminUi(), ask(), askBan(), channelButton(), channelSheet(), close(), inviteCreated(), memberSheet() (+12 more)
+
+### Community 275 - "connect/mod.rs"
+Cohesion: 0.19
+Nodes (14): fresh_install_creates_the_symlink(), Item, Dir, File, RawName, Symlink, migrates_a_manual_install_then_updates_and_rolls_back(), refuses_a_bundle_with_another_version() (+6 more)
+
+### Community 276 - "StereoResampler"
+Cohesion: 0.16
+Nodes (10): catmull_rom(), channel_downmix_and_upmix(), identity_resampler_is_bit_exact(), interleaved_to_mono(), LinearCubicResampler, mono_to_interleaved(), round_trip_44100_to_48000_to_44100_preserves_sine_energy(), stereo_resampler_preserves_channels_across_rate_change() (+2 more)
 
 ### Community 277 - "chicken_sfx/tests.rs"
 Cohesion: 0.27
-Nodes (4): decode_base64_text(), embedded_release_key_parses(), MAX_SIGNATURE_BYTES, Verifier
+Nodes (20): mumina-android, mumina-audio, mumina-bot, mumina-chicken, mumina-client-core, mumina-crypto, mumina-desktop, mumina-desktop-ui (+12 more)
 
 ### Community 279 - "DelayEstimator"
-Cohesion: 0.26
-Nodes (5): fast_cars_never_pass_through_each_other_or_a_barrier(), Lot, side_swipe_scrubs_speed_without_sticking_or_spinning(), sixteen_car_pile_up_against_the_wall_settles(), square_hits_push_straight_and_offset_hits_spin()
+Cohesion: 0.19
+Nodes (11): CHANNEL_COOLDOWN, ensure_windows_aumid(), escape_xml(), format_preview(), MAX_BODY_CHARS, on_chat_message(), preview_formats_text_attachments_and_truncates(), send_dbus_notification() (+3 more)
 
-### Community 280 - ".generate"
+### Community 280 - "editor/tests.rs"
+Cohesion: 0.17
+Nodes (19): open_url(), escaped_lines_render_exactly_as_typed(), find_links(), finds_links_and_trims_trailing_punctuation(), hostile_text_still_parses(), hrefs(), Link, link_len() (+11 more)
+
+### Community 281 - "notify.rs"
+Cohesion: 0.23
+Nodes (14): send_with_attachment(), Delivery, failed(), install(), Outgoing, prepare(), remember(), retry_after_second_file_failure_is_scoped_and_keeps_completed_ids() (+6 more)
+
+### Community 282 - "ReleaseSource"
+Cohesion: 0.15
+Nodes (8): open(), hashFile(), uploadFile(), FrameReader, hexToBytes(), MuminaTransport, STREAM_KIND, videoFrameReader()
+
+### Community 283 - "Bundle"
+Cohesion: 0.11
+Nodes (8): Bundle, .ALL, Bot, Server, host_arch(), save_state(), bad_versions_round_trip_and_cap(), UpdateState
+
+### Community 284 - "chat_cues.rs"
+Cohesion: 0.17
+Nodes (15): reactions_say_who_used_them(), ChatCues, FOLLOWED, it_follows_a_bounded_number_of_messages(), ME, message(), MESSAGE_PAUSE, messages_sound_once_a_second_and_mentions_always() (+7 more)
+
+### Community 285 - "files/actions.rs"
+Cohesion: 0.21
+Nodes (11): act(), apply_speed_limits(), error(), FilesUi, go_to_message(), notice(), play_for_everyone(), post() (+3 more)
+
+### Community 286 - "mumina-server/src/watch_party.rs"
+Cohesion: 0.05
+Nodes (41): is_watch_party_mime(), MAX_WATCH_PARTY_QUEUE, mime_filter_accepts_only_audio_and_video(), position_extrapolates_only_while_playing_and_clamps_to_duration(), state(), WatchPartyAction, Pause, Play (+33 more)
+
+### Community 287 - "arena_tests.rs"
+Cohesion: 0.17
+Nodes (13): attack(), fight_hints_give_the_reason(), fights_are_only_sent_to_servers_that_know_them(), FIRE, GRASS, hatched(), matchups_follow_known_moves_and_types(), NORMAL (+5 more)
+
+### Community 288 - "package-desktop"
+Cohesion: 0.15
+Nodes (7): bytes(), MAX_IN_FLIGHT, MAX_QUEUED, MAX_READY, queue_limits_and_failures(), the_queue_is_bounded(), Thumbs
+
+### Community 289 - "keys.rs"
+Cohesion: 0.11
+Nodes (17): CALL_SPACING, clamp_x(), DT, ELBOW_ROOM, HAPPY_SECS, IDLE_SECS, LEDGE_Y, MAX_X (+9 more)
+
+### Community 290 - "render.py"
+Cohesion: 0.22
+Nodes (10): grey(), lasso_inside(), lasso_keeps_pixel_centres_inside_the_polygon(), over(), PasteMask, see_through_marks_border_white_edges_and_keeps_the_rest(), unblend(), unblend_previews_what_over_draws() (+2 more)
+
+### Community 291 - "ControllerState"
+Cohesion: 0.18
+Nodes (9): generate_device_key(), identity_roundtrip_and_challenge_signature(), new_client_msg_id(), public_key_fingerprint(), public_key_from_seed(), sha256_bytes(), sign_auth_challenge(), sliced_upload_digest_matches_one_shot() (+1 more)
+
+### Community 292 - "decode_loop"
+Cohesion: 0.11
+Nodes (19): env, ANDROID_BUILD_TOOLS, ANDROID_NDK_VERSION, APPIMAGE_RUNTIME_SHA256, APPIMAGE_RUNTIME_VERSION, APPIMAGETOOL_SHA256, APPIMAGETOOL_VERSION, CARGO_TERM_COLOR (+11 more)
+
+### Community 293 - "DelayEstimator"
+Cohesion: 0.29
+Nodes (13): an_empty_query_lists_everyone_up_to_the_limit(), cand(), Candidate, display_names_find_people_too(), gather(), MAX_QUERY_CHARS, MAX_SUGGESTIONS, names() (+5 more)
+
+### Community 294 - "racing/frame.rs"
+Cohesion: 0.14
+Nodes (4): Game, install(), line(), summary()
+
+### Community 295 - "message_aead_round_trip_and_aad_binding"
+Cohesion: 0.28
+Nodes (16): channelsUi(), appendPeers(), joinVoiceChannel(), leave(), peerGain(), publishVoiceState(), release(), renderChannels() (+8 more)
+
+### Community 296 - ".video_thumbnail"
+Cohesion: 0.29
+Nodes (17): chatUi(), askDelete(), connect(), deliver(), handle(), historyPage(), messageRow(), render() (+9 more)
+
+### Community 297 - "extension.rs"
+Cohesion: 0.22
+Nodes (8): Actor, Behavior, Eat, Happy, Idle, Sleep, Stroll, RoamWorld
+
+### Community 298 - "WatchPartyHub"
+Cohesion: 0.30
+Nodes (15): a_failure_offers_no_preset(), a_picked_quality_stays_while_it_is_possible(), a_slower_retest_counts_and_is_remembered(), an_unknown_network_lasts_as_long_as_the_connection(), another_network_needs_another_test(), cancelling_a_retest_keeps_the_result_from_before(), Dialog, dialog() (+7 more)
+
+### Community 299 - "VideoPull"
+Cohesion: 0.13
+Nodes (10): ClientController, DecodedFrame, VideoPull, Decoded, Empty, Encoded, Gone, VideoPullMode (+2 more)
+
+### Community 300 - "build-appimage.sh"
+Cohesion: 0.25
+Nodes (6): Backlog, Outgoing, picture(), SendQueue, State, the_backlog_covers_what_is_half_written()
+
+### Community 301 - "desktop/src/main.rs"
+Cohesion: 0.17
+Nodes (12): End, Limit, Silent, handle_probe_stream(), measure(), reply(), COOLDOWN, Inner (+4 more)
+
+### Community 302 - "ui/build.rs"
+Cohesion: 0.36
+Nodes (8): channel_crud_and_persistence(), media_streaming_encryption_tamper_detection_and_quota(), message_crud_pagination_and_encryption_at_rest(), resume_and_dedup_publish_only_on_commit(), search_matches_tokens_across_all_attachment_positions_and_hydrates_hits(), search_pages_reach_every_hit_across_batches_and_skip_deleted_ones(), simultaneous_reservations_release_on_cancel_and_failed_commit(), temp_dir()
+
+### Community 303 - "Aero"
+Cohesion: 0.15
+Nodes (17): mff_decoder_export(), mff_dmabuf_release(), mff_encoder_gpu_begin(), mff_encoder_gpu_describe(), mff_render_node(), MffDmaBuf, fd_count, fds (+9 more)
+
+### Community 304 - "Coop"
+Cohesion: 0.16
+Nodes (3): Coop, GamesClient, run()
+
+### Community 305 - "CameraPreview.java"
+Cohesion: 0.20
+Nodes (5): egl(), Exported, load(), Offscreen, Ptr
+
+### Community 306 - "TransferControl"
+Cohesion: 0.26
+Nodes (3): avc1CodecFromAnnexB(), unsupported(), VideoViewer
+
+### Community 307 - "files/testing.rs"
+Cohesion: 0.16
+Nodes (5): Browser, folder(), library(), picture(), SONGS
+
+### Community 308 - "SessionId"
 Cohesion: 0.18
 Nodes (6): ArrivalStats, BASELINE_BUCKETS, Bucket, .EMPTY, BUCKET_MS, BUCKETS
 
-### Community 281 - "StreamReadError"
-Cohesion: 0.39
-Nodes (5): read_cbor_from_async(), StreamReadError, Other, Protocol, UploadCancelled
+### Community 310 - "settings_ui/sounds.rs"
+Cohesion: 0.15
+Nodes (21): count(), customised(), every_sound_has_a_row_and_only_changed_rows_are_touched(), groups_of(), install(), keep(), load(), on! (+13 more)
 
-### Community 282 - "ReleaseSource"
-Cohesion: 0.67
-Nodes (3): ReleaseSource, TopicHomePage, YtDlpTab
+### Community 311 - "android/camera.rs"
+Cohesion: 0.17
+Nodes (3): Bridge, parse_lenses(), Bridge
 
-### Community 283 - "motion.rs"
-Cohesion: 0.22
-Nodes (9): on, pull_request, push, schedule, workflow_dispatch, branches, branches, tags (+1 more)
-
-### Community 284 - "Rng"
-Cohesion: 0.16
-Nodes (14): arch, ffmpeg_asset_var, ffmpeg_sha_var, ort_native, ort_target, os, runner, target (+6 more)
-
-### Community 285 - "tests/signature.rs"
-Cohesion: 0.61
-Nodes (8): accepts_a_tauri_signature(), fixture(), read(), rejects_a_signature_for_another_file_name(), rejects_a_signature_from_another_key(), rejects_garbage(), rejects_tampered_data(), test_verifier()
-
-### Community 286 - "SocialEvent"
-Cohesion: 0.35
-Nodes (7): a_new_sound_is_used_at_once_and_after_a_restart(), clip(), files_are_checked_before_they_become_sounds(), frames(), Home, resetting_reaches_through_a_pack(), sounds_travel_to_a_friend_in_a_pack()
-
-### Community 287 - "v0.1.0-alpha.2.md"
+### Community 312 - "player"
 Cohesion: 0.28
-Nodes (7): Bundled, Clips, Notes, Synth, embed_one!, embed_two!, SoundCue
+Nodes (14): a_grid_of_many_albums_gets_every_cover(), a_playlist_of_thousands_is_read_page_by_page_and_searched_whole(), a_queue_kept_over_a_restart_can_go_on(), a_warning_about_the_bot_stays_until_it_is_closed_or_fixed(), embedded(), grids_open_pages_and_back_returns(), hundreds_of_releases_scroll_and_ask_only_for_covers_on_screen(), new_releases_are_saved_under_the_artist() (+6 more)
 
-### Community 288 - "package-desktop"
-Cohesion: 0.25
-Nodes (8): run, package-desktop, defaults, if, name, runs-on, shell, defaults
+### Community 313 - "Rgba8Pixel"
+Cohesion: 0.22
+Nodes (13): buffer(), fit(), mvc_buffers(), mvc_dequeue(), mvc_format(), mvc_interval(), mvc_query(), mvc_query_buf() (+5 more)
 
-### Community 289 - "keys.rs"
-Cohesion: 0.24
-Nodes (9): notify(), CHANNEL_COOLDOWN, format_preview(), MAX_BODY_CHARS, on_chat_message(), preview_formats_text_attachments_and_truncates(), send_dbus_notification(), send_os_notification() (+1 more)
+### Community 314 - "Fixture"
+Cohesion: 0.12
+Nodes (17): run, jobs, package-android, package-desktop, verify-windows, if, name, runs-on (+9 more)
 
-### Community 290 - "RoamSnapshot"
-Cohesion: 0.29
-Nodes (6): RoamChicken, RoamItem, RoamSnapshot, ROAM_ACT_COOLDOWN, ROAM_DT_SECS, ROAM_TICK
+### Community 315 - "draw/selection.rs"
+Cohesion: 0.17
+Nodes (11): generate_state_copies(), global_properties(), main(), MOVABLE_STATES, WINDOW_ONLY, HIGHLIGHT, HIGHLIGHT_ALPHA, highlight() (+3 more)
 
-### Community 291 - ".decrypt_media_chunk"
-Cohesion: 0.26
-Nodes (3): marks_fill_rows_and_going_back_in_time_clears_them(), moment(), Trails
+### Community 316 - "duration"
+Cohesion: 0.03
+Nodes (55): soft_limit_sample(), soft_limit_stereo(), a_move_after_our_join_is_followed_and_a_refused_join_is_given_up(), ANSWER_LIMIT, old_news_is_not_mistaken_for_a_move(), PendingJoins, LOOK_EVERY, REFUSAL_COUNTS_FOR (+47 more)
 
-### Community 293 - "DelayEstimator"
+### Community 317 - "drag.rs"
+Cohesion: 0.15
+Nodes (17): a_dragged_song_scrolls_the_queue_and_lands_where_the_line_was(), a_long_queue_opens_at_the_current_song_and_finds_back_to_it(), a_phone_moves_songs_by_their_handle(), a_queue_that_changes_under_a_drag_stays_right(), BOTTOM, CAPTIONS, dragging_stops_at_both_ends_and_the_wheel_works_meanwhile(), FIRST_ID (+9 more)
+
+### Community 319 - "desktop/build.rs"
+Cohesion: 0.11
+Nodes (18): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, AR_aarch64_unknown_linux_gnu, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS, CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS, CC_aarch64_unknown_linux_gnu, FFMPEG_ASSET (+10 more)
+
+### Community 320 - "src/rubber.rs"
+Cohesion: 0.17
+Nodes (8): cell(), JUMP, ROLL, Rubber, SKID, SLIDE, WHEELS, worn_in()
+
+### Community 321 - "UpdateError"
+Cohesion: 0.28
+Nodes (5): another_list_starts_over_and_rows_that_are_gone_drop_out(), click_picks_one_and_ctrl_click_toggles(), rows(), Selection, shift_click_picks_a_range_from_the_anchor()
+
+### Community 322 - "Cluck"
+Cohesion: 0.32
+Nodes (11): calls_and_shoos_are_walked_calmly(), chicken(), items_are_capped_and_cleared(), left_alone_chickens_mostly_stand_or_sleep(), place(), simulation_is_deterministic(), the_nearest_chicken_eats_the_seeds(), to_wire() (+3 more)
+
+### Community 323 - "settings/mod.rs"
+Cohesion: 0.10
+Nodes (14): clean_device_label(), ClientSettings, default_device_label(), quality_before_v8(), write_user_private(), a_file_from_before_v9_with_roaming_chickens_still_loads(), a_saved_v8_password_is_dropped_and_the_file_is_user_only(), a_sound_device_saved_by_name_is_kept_and_a_new_choice_survives_saving() (+6 more)
+
+### Community 324 - "Request"
+Cohesion: 0.08
+Nodes (21): LobbySummary, .KIND, .WATCH, Event, Circuit, Error, Lobbies, Update (+13 more)
+
+### Community 325 - "sfx_tests.rs"
+Cohesion: 0.08
+Nodes (34): CHOOSE, BattlePhase, Choose, Claim, Over, battle_event_sfx(), battle_result_sfx(), element_sfx() (+26 more)
+
+### Community 326 - "DelayEstimator"
 Cohesion: 0.43
 Nodes (3): DelayEstimator, HALF_WINDOW_MS, tracks_queue_growth_and_ignores_constant_clock_offset()
 
-### Community 294 - "random_bytes"
-Cohesion: 0.33
-Nodes (4): AEAD_TAG_LEN, new_message_id(), random_bytes(), new_client_msg_id()
+### Community 327 - "AuthErrorCode"
+Cohesion: 0.13
+Nodes (11): AuthErrorCode, AccountDisabled, InvalidInvite, InvalidPairingCode, InvalidUsername, NotEnrolled, Other, ServerFull (+3 more)
 
-### Community 296 - ".video_thumbnail"
-Cohesion: 0.50
-Nodes (4): generate(), ServerStore, thumbnails_survive_restarts_encrypted_and_cascade_with_attachments(), upload_video()
+### Community 328 - "server/games.rs"
+Cohesion: 0.26
+Nodes (8): a_chicken_is_stored_only_after_the_first_coop_stream(), a_server_without_games_refuses_them_all(), clean_up(), Client, only_the_switched_off_game_is_refused(), start(), switched_off_games_are_refused(), tables()
 
-### Community 297 - "extension.rs"
-Cohesion: 0.07
-Nodes (10): chicken_cues_are_silent_without_a_synth(), ClientController, CUE_SYNTH, Cues, install_cue_synth(), installed_synth(), ClientController, Audible (+2 more)
+### Community 329 - "racing/trails.rs"
+Cohesion: 0.32
+Nodes (12): a_burst_allowance_does_not_count_as_capacity(), a_fast_link_is_not_measured_beyond_what_shares_need(), a_hopeless_link_fails_in_time(), assert_close(), finds_the_rate_of_stable_links(), Link, link(), MAX_BYTES (+4 more)
 
-### Community 298 - "serve_game_stream"
-Cohesion: 0.47
-Nodes (4): Refusal, Error, refuse(), serve_game_stream()
+### Community 330 - "ClientEngine"
+Cohesion: 0.11
+Nodes (7): ClientBootstrapState, ClientEngine, ConnectionState, Connected, Connecting, Disconnected, engine_persists_identity_and_sanitized_settings()
 
-### Community 299 - "keys.rs"
-Cohesion: 0.50
-Nodes (3): Keys, LIMIT, taps_survive_a_full_queue_in_order()
+### Community 331 - "src/signature.rs"
+Cohesion: 0.27
+Nodes (4): decode_base64_text(), embedded_release_key_parses(), MAX_SIGNATURE_BYTES, Verifier
 
-### Community 300 - "build-appimage.sh"
+### Community 334 - "portal.rs"
+Cohesion: 0.20
+Nodes (8): fallback(), keys_are_named_the_way_xkb_does(), launch(), listen(), Portal, RUNTIME, start(), trigger()
+
+### Community 335 - "RoamSnapshot"
+Cohesion: 0.39
+Nodes (7): a_new_sound_is_used_at_once_and_after_a_restart(), clip(), files_are_checked_before_they_become_sounds(), frames(), Home, resetting_reaches_through_a_pack(), sounds_travel_to_a_friend_in_a_pack()
+
+### Community 336 - "R"
+Cohesion: 0.28
+Nodes (7): Bundled, Clips, Notes, Synth, embed_one!, embed_two!, SoundCue
+
+### Community 337 - "MediaPlayerCommand"
+Cohesion: 0.29
+Nodes (6): RoamItem, RoamItemKind, Seeds, Toy, Treat, Water
+
+### Community 338 - "share_audio/android.rs"
+Cohesion: 0.16
+Nodes (9): bridge(), BRIDGE, capability(), Capture, install(), open(), playback_requires_android_10_and_reads_interleaved_stereo(), ShareAudioBridge (+1 more)
+
+### Community 339 - "panelsUi"
+Cohesion: 0.18
+Nodes (11): openAuxiliaryStreams(), panelsUi(), filePlace(), fileRow(), handleBotPanelFrame(), handleFilesFrame(), relistSoon(), renderBotPanels() (+3 more)
+
+### Community 340 - "HotkeyBackend"
+Cohesion: 0.12
+Nodes (14): create_hotkey_backend(), HotkeyBackend, HotkeyBackendStatus, Active, FallbackWindowFocus, Unavailable, manual_backend_tracks_pressed_and_validates_keybind(), ManualHotkeyBackend (+6 more)
+
+### Community 341 - "desktop/build.rs"
+Cohesion: 0.27
+Nodes (8): matches_substrings_subsequences_and_typos(), msg(), one_edit_bounds(), search_messages(), skips_deleted_messages(), is_word_boundary(), match_token(), within_one_edit()
+
+### Community 343 - "MediaFramePull"
+Cohesion: 0.13
+Nodes (12): ANDROID_NDK, ANDROID_NDK_ROOT, build_opus(), default_jobs(), build-apk.sh script, build-ffmpeg.sh script, build-appimage.sh script, concurrency (+4 more)
+
+### Community 344 - "readme.rs"
+Cohesion: 0.27
+Nodes (9): avatar(), channel(), face(), message(), person(), picture(), readme_pictures_desktop(), readme_pictures_mobile() (+1 more)
+
+### Community 345 - "video_relay/tests.rs"
+Cohesion: 0.29
+Nodes (11): a_new_size_may_come_before_its_announcement_or_after(), a_restarted_stream_resumes_at_its_keyframe_and_sound_goes_on(), FEED, frames_that_do_not_belong_to_the_share_are_refused(), info(), one_watcher_starting_over_changes_nothing_for_the_others(), picture(), received() (+3 more)
+
+### Community 346 - "MessageEdit"
 Cohesion: 0.31
-Nodes (9): android_label(), android_names_its_version(), default_device_label(), detect(), linux_label(), linux_names_the_distribution_and_desktop(), the_host_name_stays_private(), windows_is_told_apart_by_build() (+1 more)
+Nodes (3): Entry, focused_share_takes_the_session_once_it_is_free(), Slots
 
-### Community 301 - "desktop/src/main.rs"
+### Community 347 - "fit/account.rs"
+Cohesion: 0.24
+Nodes (11): account_tabs_fit_a_phone(), account_tabs_fit_the_main_window(), fill(), FINGERPRINT, LINK, LONG, pairing(), the_connect_dialog_fits() (+3 more)
+
+### Community 348 - "SocketAddr"
 Cohesion: 0.36
 Nodes (5): Draft, Drafts, drafts_follow_server_identity_and_channel(), Key, select()
 
-### Community 303 - "Aero"
-Cohesion: 0.33
-Nodes (7): LOW_FUEL, my_car_makes_the_news_and_others_do_not(), news(), RaceCues, scene(), the_lights_count_down_and_go_out_once(), WORN_TIRES
+### Community 350 - "src/moderation.rs"
+Cohesion: 0.25
+Nodes (10): Action, Ban, DeleteMessage, Kick, ask(), excerpt(), excerpts_are_one_short_line(), find_peer() (+2 more)
 
-### Community 304 - "pick_files"
-Cohesion: 0.67
-Nodes (3): pick_files(), pick_file(), pick_files()
+### Community 351 - "AtomicU64"
+Cohesion: 0.31
+Nodes (10): MediaFrame, audio_clock_drives_real_mp4_playback(), caps_open_players_and_closes_on_request(), paused_player_shows_first_picture_then_seeks(), playback_available(), plays_video_paced_to_the_clock_until_the_end(), pull_frame(), rejects_unplayable_data_and_unknown_players() (+2 more)
 
-### Community 305 - "AndroidApp"
+### Community 352 - "impact.rs"
+Cohesion: 0.26
+Nodes (5): fast_cars_never_pass_through_each_other_or_a_barrier(), Lot, side_swipe_scrubs_speed_without_sticking_or_spinning(), sixteen_car_pile_up_against_the_wall_settles(), square_hits_push_straight_and_offset_hits_spin()
+
+### Community 353 - "music/download.rs"
+Cohesion: 0.32
+Nodes (7): cancel(), Downloads, enqueue(), finish(), Job, next(), show()
+
+### Community 354 - "Handle"
+Cohesion: 0.18
+Nodes (11): with, cache-workspace-crates, components, distribution, if-no-files-found, java-version, key, name (+3 more)
+
+### Community 355 - "web/assets.rs"
 Cohesion: 0.20
-Nodes (10): MfmInfo, audio_codec, duration_ms, has_audio, has_video, height, src_height, src_width (+2 more)
+Nodes (14): accepts_gzip(), ASSET_CACHE, asset_response(), asset_response_cached(), assets_are_revalidated_and_only_resent_when_changed(), CachedAsset, compressible_assets_serve_gzip_when_accepted(), content_type_for() (+6 more)
 
-### Community 307 - "WatchPartyAction"
-Cohesion: 0.39
-Nodes (5): ask(), done_text(), music_player_panel_controls_queue_playlists_and_history_e2e(), titles(), wait_panel()
+### Community 356 - "Mutex"
+Cohesion: 0.61
+Nodes (8): accepts_a_tauri_signature(), fixture(), read(), rejects_a_signature_for_another_file_name(), rejects_a_signature_from_another_key(), rejects_garbage(), rejects_tampered_data(), test_verifier()
 
-### Community 308 - "SessionId"
-Cohesion: 0.04
-Nodes (33): car(), driving_and_results_are_not_spectated(), field(), finished(), ME, moves_on_when_the_car_finishes_or_leaves(), racing(), Spectator (+25 more)
+### Community 357 - "Notify"
+Cohesion: 0.31
+Nodes (8): build_pipewire_capture(), build_windows_shims(), FFMPEG_D3D11_SOURCE, FFMPEG_SOURCES, find_ffmpeg_includes(), main(), WINDOWS_HEADERS, WINDOWS_SOURCES
 
-### Community 309 - "Image"
-Cohesion: 0.22
-Nodes (9): MffEncoderConfig, bitrate_kbps, encoder, fps, gop, height, low_latency, max_bitrate_kbps (+1 more)
-
-### Community 310 - "Object"
+### Community 358 - "RecvStream"
 Cohesion: 0.22
 Nodes (8): 1. Building `mumina-server` (Linux `x86_64` / `aarch64`), 2. First-Run Initialization & Invite URI, 3. Firewall Configuration (Single Port: `7474/udp`), 4. Running with systemd, 5. Backups & Restores, 6. Optional Docker Deployment, 7. Building Desktop Client Installers, Mumina Self-Hosting & Packaging Guide
 
-### Community 312 - "Prop"
-Cohesion: 0.25
-Nodes (8): RoamEmote, Crumb, Exclaim, Heart, Music, None, Question, Zzz
-
-### Community 313 - "Rgba8Pixel"
-Cohesion: 0.57
-Nodes (7): auto_install_is_inert_until_host_opts_in(), auto_install_without_bundle_or_downloads_stays_idle(), changing_models_during_install_checks_the_latest_selection(), controller_without_downloads(), real_bundled_weights_install_when_available(), tampered_bundled_weights_are_rejected_and_reported(), temp_dir()
-
-### Community 314 - "contact.rs"
-Cohesion: 0.12
-Nodes (21): bridge_axes(), bridge_lift(), crosses(), gate_distance(), gates_overlap(), HALF_SPAN, HALF_WIDTH, a_parked_car_leaves_a_leaning_fan_standing() (+13 more)
-
-### Community 315 - "android/camera.rs"
-Cohesion: 0.15
-Nodes (6): Bridge, parse_lenses(), call_string(), public_dir(), resources_dir(), resource_dirs()
-
-### Community 316 - "Reader"
-Cohesion: 0.20
-Nodes (4): poll_readable(), read_with_timeout(), Reader, WaylandClipboard
-
-### Community 317 - "tracks.rs"
+### Community 359 - "SendStream"
 Cohesion: 0.22
-Nodes (6): connecting_alone_leaves_no_trace(), only_offered_games_are_announced_and_served(), encrypted_library_survives_restart_and_enforces_identity(), GameStore, handle(), migrate()
+Nodes (9): arch, ffmpeg_asset_var, ffmpeg_sha_var, ort_native, ort_target, os, runner, target (+1 more)
 
-### Community 318 - "jobs"
-Cohesion: 0.10
-Nodes (20): concurrency, cancel-in-progress, group, jobs, package-android, package-bot-linux, publish-release, name (+12 more)
-
-### Community 319 - "desktop/build.rs"
-Cohesion: 0.38
-Nodes (5): generate_state_copies(), global_properties(), main(), MOVABLE_STATES, WINDOW_ONLY
-
-### Community 320 - "AuthFailure"
+### Community 360 - "mumina-games-server/src/draw.rs"
 Cohesion: 0.28
-Nodes (6): Accounts, Guesses, AuthFailure, .BOTS, Redemption, Login
+Nodes (9): package-bot-linux, if, name, runs-on, strategy, strategy, strategy, fail-fast (+1 more)
 
-### Community 323 - "CoopMove"
+### Community 361 - "AtomicU64"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, branches, branches, tags (+1 more)
+
+### Community 362 - "RoamAction"
+Cohesion: 0.20
+Nodes (9): RoamAction, Call, ClearItems, Pet, Place, Scatter, ROAM_ACT_COOLDOWN, ROAM_DT_SECS (+1 more)
+
+### Community 363 - "RoamEmote"
+Cohesion: 0.12
+Nodes (16): RoamChicken, RoamEmote, Crumb, Exclaim, Heart, Music, None, Question (+8 more)
+
+### Community 364 - "MediaReader"
+Cohesion: 0.50
+Nodes (3): MediaReader, R, Seek
+
+### Community 365 - "DrawWordListResponse"
+Cohesion: 0.25
+Nodes (5): BODY, PLANE_BGRA, PLANE_UV, PLANE_Y, VERTEX
+
+### Community 366 - "engine/playback.rs"
+Cohesion: 0.05
+Nodes (26): CueCommand, Play, Shutdown, CuePlayer, IDLE_CLOSE_GRACE, MIX_FRAME_MS, MIX_FRAME_SAMPLES, run_cue_player_thread() (+18 more)
+
+### Community 367 - "Livery"
 Cohesion: 0.29
-Nodes (7): RoamPose, Hop, Idle, Peck, Run, Sleep, Walk
+Nodes (7): Livery, CenterStripe, Checkered, SideFlash, Solid, TwinStripe, TwoTone
 
-### Community 326 - "AtomicU32"
-Cohesion: 0.47
-Nodes (5): ANDROID_NDK, ANDROID_NDK_ROOT, build_opus(), default_jobs(), build-apk.sh script
+### Community 368 - ".fill_covers"
+Cohesion: 0.24
+Nodes (4): cover(), fill_card(), keep_covers(), MusicWin
 
-### Community 327 - "ui_util.rs"
-Cohesion: 0.23
-Nodes (5): app_project_dirs(), channel_name(), string_model(), sync_model(), sync_model_prop_preserves_vec_model_identity()
+### Community 369 - "mumina-update/src/lib.rs"
+Cohesion: 0.26
+Nodes (5): VERSION_FILE, manifest_version_and_urls(), parse_manifest_version(), ReleaseSource, RELEASE_PUBKEY
 
-### Community 328 - "HeapProd"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 370 - "pine_bay"
+Cohesion: 0.10
+Nodes (34): problems(), a_far_view_makes_things_easier_to_grab(), at(), blank(), circuit_built_from_blank_with_the_tools_is_raced_for_a_lap(), clicking_a_road_spans_it_across_the_direction_of_travel(), crowd_brush_spaces_fans_and_fill_floods_one_region(), dragged_gate_is_one_edit_and_can_be_erased_in_the_middle() (+26 more)
 
-### Community 329 - "Item"
-Cohesion: 0.33
-Nodes (5): Downloads, Fixed, Known limitations, What's new, What to test
-
-### Community 331 - "Mutex"
+### Community 371 - "mixer/tests.rs"
 Cohesion: 0.40
-Nodes (4): Downloads, Known limitations, Quick start, What to test
+Nodes (6): encode_packets(), mixer_decodes_senders_with_different_frame_durations(), mixer_normalizes_loud_sender_toward_target(), mixer_preserves_stereo_separation_and_centers_mono(), mixer_resyncs_when_sender_sequence_restarts(), push_all()
 
-### Community 332 - "Receiver"
-Cohesion: 0.40
-Nodes (4): CARGO_INCREMENTAL, RUSTC_WRAPPER, SCCACHE_BASEDIRS, with-sccache.sh script
-
-### Community 336 - "R"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
-
-### Community 337 - "ExitCode"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
-
-### Community 338 - "JoinHandle"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
-
-### Community 339 - "Notify"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
-
-### Community 340 - "Reaction"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
-
-### Community 341 - "ReplyPreview"
+### Community 372 - "render"
 Cohesion: 0.33
 Nodes (4): DATA, HEIGHTS, LINE, Survey
 
-### Community 342 - "ChatPost"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 373 - "src/volume.rs"
+Cohesion: 0.27
+Nodes (9): ARRIVED, EASE, gain_is_perceptual(), glide_to(), level_to_gain(), MAX_STEP, volume_glides_without_jumps_and_arrives(), volume_pct_to_gain() (+1 more)
 
-### Community 343 - "DrawGameSummary"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 374 - "Sender"
+Cohesion: 0.29
+Nodes (7): publish-release, contents, if, name, needs, permissions, runs-on
 
-### Community 344 - "HistoryQuery"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 375 - "FilesPlace"
+Cohesion: 0.11
+Nodes (25): a_scan_keeps_the_folders_and_leaves_out_what_is_not_shared(), ClientController, folder_in(), folder_names_from_the_server_stay_below_downloads(), FolderUpload, local_dir(), LocalTree, MAX_FOLDER_UPLOAD (+17 more)
 
-### Community 345 - "Mention"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 378 - "F"
+Cohesion: 0.33
+Nodes (5): Downloads, Fixed, Known limitations, What's new, What to test
 
-### Community 346 - "MessageEdit"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 379 - "dialogs_and_pages"
+Cohesion: 0.27
+Nodes (7): a_phone_held_sideways_reaches_everything(), a_small_phone_reaches_everything(), an_upright_phone_reaches_everything(), dialogs_and_pages(), DOCK, phone(), Stage
 
-### Community 347 - "SocialEvent"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 380 - "session/main.rs"
+Cohesion: 0.40
+Nodes (4): Downloads, Known limitations, Quick start, What to test
 
-### Community 348 - "SocketAddr"
-Cohesion: 0.50
-Nodes (3): DATA, HEIGHTS, LINE
+### Community 381 - "ClientConfig"
+Cohesion: 0.40
+Nodes (4): CARGO_INCREMENTAL, RUSTC_WRAPPER, SCCACHE_BASEDIRS, with-sccache.sh script
 
-### Community 433 - "storage.js"
+### Community 382 - "device_label.rs"
+Cohesion: 0.36
+Nodes (9): android_label(), android_names_its_version(), default_device_label(), detect(), linux_label(), linux_names_the_distribution_and_desktop(), the_host_name_stays_private(), windows_is_told_apart_by_build() (+1 more)
+
+### Community 384 - "desktop/src/lib.rs"
 Cohesion: 0.31
-Nodes (10): bytesToHex(), exportSeedDownload(), hexToBytes(), idbGet(), idbSet(), loadOrCreateDeviceSeed(), loadPrefs(), openDb() (+2 more)
+Nodes (6): resources_dir(), resource_dirs(), resource_dirs(), run(), run_android(), run_client()
 
-### Community 561 - "requests.rs"
-Cohesion: 0.17
-Nodes (7): deliver(), event_message(), Accounts, Actor, check_may_invite(), refuse(), require_admin()
-
-### Community 569 - "MfmItem"
-Cohesion: 0.25
-Nodes (8): MfmItem, audio, audio_frames, height, pts_ms, video, video_len, width
-
-### Community 729 - "mumina-video/build.rs"
-Cohesion: 0.83
-Nodes (3): build_dxgi_capture(), find_ffmpeg_includes(), main()
-
-### Community 730 - "MffSrcFormat"
+### Community 385 - "P"
 Cohesion: 0.50
-Nodes (4): MffSrcFormat, MFF_SRC_BGRA, MFF_SRC_RGB24, MFF_SRC_RGBA
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 386 - "survey/interlagos.rs"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 387 - "Surface"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 388 - "MutexGuard"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 389 - "Bytes"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 390 - "survey/laguna_seca.rs"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 391 - "survey/monaco.rs"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 392 - "NetError"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 393 - "RecvStream"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 394 - "Connection"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 395 - "ChannelId"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 396 - "PublicKeyBytes"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 397 - "MediaDetails"
+Cohesion: 0.50
+Nodes (3): DATA, HEIGHTS, LINE
+
+### Community 544 - "mumina-bot/src/voice.rs"
+Cohesion: 0.15
+Nodes (5): MAX_SPEAK_LAG, RAMP_FRAMES, SPEAK_FRAME, SPEAK_FRAME_SAMPLES, STREAM_LOOKAHEAD_FRAMES
+
+### Community 568 - "vad_calibration.rs"
+Cohesion: 0.11
+Nodes (27): Calibration, finish(), install(), NOISE_SECS, SPEECH_SECS, start(), stop(), tick() (+19 more)
+
+### Community 569 - "call_string"
+Cohesion: 0.25
+Nodes (6): call_string(), call_with_string(), call_with_strings(), public_dir(), install_apk(), notify()
+
+### Community 571 - "chat/history.rs"
+Cohesion: 0.32
+Nodes (4): ChannelLog, message(), search_all(), search_pages_replace_local_window_then_prepend_only_matching_queries()
+
+### Community 804 - "VoiceRedundancyMode"
+Cohesion: 0.25
+Nodes (5): VoiceRedundancyMode, Auto, Double, Off, Single
+
+### Community 808 - "surface/tests.rs"
+Cohesion: 0.46
+Nodes (7): cut_rotate_and_resize_are_one_replayable_action(), magic_lasso_picks_only_the_drawing_it_loops_around(), paste_copies_pixels_undoes_and_replays(), replay_reproduces_identical_pixels(), stroke(), strokes_fill_and_undo_follow_protocol_rules(), transparent_paste_leaves_out_the_white_background()
+
+### Community 816 - "SharedString"
+Cohesion: 0.13
+Nodes (14): choose(), History, history_groups_typing(), range_toggle_and_reverse(), place_of(), Prompt, NewFolder, Rename (+6 more)
+
+### Community 817 - "sink/tests.rs"
+Cohesion: 0.52
+Nodes (4): chain_validation_drops_until_keyframe_and_ignores_stale_streams(), frame(), pull_wakes_when_a_frame_arrives(), rx()
+
+### Community 818 - "music_bot_e2e/main.rs"
+Cohesion: 0.09
+Nodes (16): opus_packet_channels(), audio_track_stream_decodes_real_stereo_mp3_and_opus_when_ffmpeg_exists(), stereo_bot_voice_preserves_left_right_separation_end_to_end(), music_bot_commands_caching_and_stereo_playback_e2e(), connect_human(), stereo_tone_wav(), temp_dir(), TestServer (+8 more)
+
+### Community 819 - "BotAudioMode"
+Cohesion: 0.24
+Nodes (6): BotAudioMode, MusicStereo, VoiceMono, SpeakerEncoder, Mono, Stereo
+
+### Community 820 - "systemd.rs"
+Cohesion: 0.47
+Nodes (3): is_active(), restart_count(), unhealthy()
+
+### Community 821 - "ogg.rs"
+Cohesion: 0.47
+Nodes (5): checksum(), mux(), PACKET_FRAMES, PACKETS_PER_PAGE, page()
+
+### Community 822 - "SpeakerWorker"
+Cohesion: 0.32
+Nodes (3): soft_limit_sample(), soft_limit_stereo(), SpeakerWorker
+
+### Community 823 - "library_tests.rs"
+Cohesion: 0.44
+Nodes (8): chat_attachments_are_listed_while_their_message_lives(), duplicate_uploads_with_same_content_are_listed_once(), files_of_deleted_channels_are_hidden_and_the_schema_migrates_once(), library_add_rename_remove_and_permissions(), listed(), listings_are_paged(), temp_dir(), upload()
+
+### Community 824 - "fit/moderation.rs"
+Cohesion: 0.33
+Nodes (6): admin_menus_fit_a_phone(), admin_menus_fit_a_phone_on_its_side(), admin_menus_fit_the_main_window(), admins_reach_everything(), NAME, peer_menu()
+
+### Community 825 - "mixer_network_tests.rs"
+Cohesion: 0.19
+Nodes (19): a_connection_that_always_runs_late_keeps_every_word(), a_sender_switching_between_the_longest_and_shortest_packets_is_harmless(), a_steady_connection_gets_little_delay_and_no_gaps(), bursts_from_an_old_client_lose_nothing(), clock_drift_both_directions_stays_bounded_and_click_free(), FRAME_MS, intermittent_spikes_every_25_seconds_are_covered_without_late_drops(), lost_packets_do_not_build_up_delay() (+11 more)
+
+### Community 826 - "SendAction"
+Cohesion: 0.40
+Nodes (5): SendAction, Files, Nothing, Text, WaitForUpload
+
+### Community 827 - "prompts.rs"
+Cohesion: 0.70
+Nodes (3): duplicate_titles(), duplicates_are_told_plainly(), duplicates_text()
+
+### Community 831 - "ListenerMsg"
+Cohesion: 0.25
+Nodes (5): ListenerMsg, Forget, Packet, run_listener(), VoiceListener
 
 ## Knowledge Gaps
-- **1271 isolated node(s):** `PushPacket`, `RemoveSender`, `SetSenderGain`, `SetSenderMuted`, `SetSenderNormalization` (+1266 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4174 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **458 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **1481 isolated node(s):** `ChannelsChanged`, `ChatDeleted`, `Disconnected`, `Error`, `PanelRequest` (+1476 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 5051 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **430 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `SessionId` connect `SessionId` to `music/window.rs`, `arena.rs`, `mumina-chicken/src/lib.rs`, `write_cbor_frame`, `mumina-protocol/src/lib.rs`, `FilesUi`, `chassis.rs`, `session.rs`, `Track`, `share_audio/linux.rs`, `ClientController`, `Element`, `ControlMessage`, `sfx_tests.rs`, `practice`, `src/coop.rs`, `racing/render.rs`, `src/controller.rs`, `ClientError`, `Client`, `moves.rs`, `Accounts`, `requests.rs`, `ArcadeMenu`, `controller/bot_panel.rs`, `src/mixer.rs`, `bot.rs`, `sink.rs`, `mumina_ffmpeg.cpp`, `duration`, `draw_input.rs`, `words.rs`, `format_cert_fingerprint`, `mumina-net/src/lib.rs`, `ClientController`, `voice_router.rs`, `instant`, `desktop/src/draw.rs`, `MusicPresenter`, `super`, `jpeg.rs`, `Px`, `sprite.rs`, `StorageKey`, `BotPanelResponse`, `share_audio_rx.rs`, `arc`, `src/mixer.rs`, `mic.rs`, `media_player/session.rs`, `VideoPull`, `mumina-client-core/src/lib.rs`, `music_bot_e2e.rs`, `SessionEvent`, `src/rubber.rs`, `shape`, `mumina-client-core/src/lib.rs`, `ShareAudioRx`, `mumina-session/src/bot_panel.rs`, `CameraPreview`, `ytdlp_channels.rs`, `cbor_bytes.rs`, `mumina-web-core/src/voice.rs`, `.look`, `VideoSink`, `mumina-server/src/watch_party.rs`, `Bot`, `battles.rs`, `channels.rs`, `BotAudioMode`, `package-desktop`, `Host<W>`, `smooth.rs`, `StreamKind`, `RoamSnapshot`, `message_aead_round_trip_and_aad_binding`, `Aero`, `WatchPartyAction`?**
-  _High betweenness centrality (0.111) - this node is a cross-community bridge._
+- **Why does `SessionId` connect `SessionId` to `web.rs`, `DrawGame`, `AttachmentMetaDto`, `BotPanelResponse`, `mumina-protocol/src/lib.rs`, `staging.rs`, `ordering`, `mumina-protocol/src/racing.rs`, `src/rubber.rs`, `ClientError`, `Hub`, `with`, `ArcadeMenu`, `Track`, `mumina-games-server/src/coop/mod.rs`, `hw/mod.rs`, `write_cbor_frame`, `cpal_io.rs`, `server.rs`, `src/controller.rs`, `ClientController`, `gen_circuits.py`, `controller/bot_panel.rs`, `Element`, `mumina-server/src/watch_party.rs`, `SoundClip`, `mumina-bot/src/voice.rs`, `keys.rs`, `sender/mod.rs`, `mumina-client-core/src/lib.rs`, `practice`, `ClientSession`, `extension.rs`, `mumina-protocol/src/lib.rs`, `ClientSnapshot`, `Bot`, `draw.rs`, `mumina-chicken/src/wire.rs`, `VideoPull`, `src/rooms.rs`, `MusicRequest`, `ServerError`, `music_bot_e2e/main.rs`, `mumina-session/src/bot_panel.rs`, `Car`, `duration`, `attach.rs`, `sink.rs`, `ListenerMsg`, `share_setup.rs`, `Cluck`, `Request`, `cbor_bytes.rs`, `snapshot.rs`, `bank.rs`, `ChatPost`, `fighter`, `MusicPresenter`, `splice.rs`, `src/moderation.rs`, `AccountRequest`, `RoamAction`, `RoamEmote`, `engine/playback.rs`, `Tool`, `DrawingSurface`, `mumina-games-client/src/lib.rs`, `controller/bot_panel.rs`, `recorder.rs`?**
+  _High betweenness centrality (0.068) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `SessionId` (e.g. with `ask()` and `wait_panel()`) actually correct?**
   _`SessionId` has 2 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `PushPacket`, `RemoveSender`, `SetSenderGain` to the rest of the system?**
-  _1271 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `music/window.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.030833682446585672 - nodes in this community are weakly interconnected._
-- **Why does `PublicKeyBytes` connect `racing/render.rs` to `music/window.rs`, `Kit`, `share_audio/linux.rs`, `ServerError`, `arena.rs`, `ClientError`, `StreamKind`, `mumina-chicken/src/lib.rs`, `interactions.rs`, `mumina-protocol/src/lib.rs`, `FilesUi`, `chassis.rs`, `Action`, `mumina-client-core/src/lib.rs`, `ControlMessage`, `practice`, `encode_cbor_frame`, `RoamSnapshot`, `message_aead_round_trip_and_aad_binding`, `ClientError`, `HatId`, `Accounts`, `requests.rs`, `ArcadeMenu`, `tracks.rs`, `mumina-audio/src/lib.rs`, `AuthFailure`, `encode_cbor_frame`, `store/tests.rs`, `Stat`, `duration`, `Role`, `mumina-net/src/lib.rs`, `AccountRequest`, `jvm.rs`, `mumina-chicken/src/lib.rs`, `Bot`, `store/library.rs`, `circuits/bathurst.rs`, `battles.rs`, `accounts/migrate.rs`?**
-  _High betweenness centrality (0.043) - this node is a cross-community bridge._
-- **Should `Kit` be split into smaller, more focused modules?**
-  _Cohesion score 0.03192775941304523 - nodes in this community are weakly interconnected._
-- **Why does `ClientError` connect `ClientError` to `ordering`, `style.rs`, `StreamKind`, `mumina-protocol/src/lib.rs`, `FilesUi`, `chassis.rs`, `session.rs`, `music/download.rs`, `mumina-client-core/src/lib.rs`, `Track`, `ClientController`, `ClientController`, `desktop/src/media.rs`, `shape`, `src/coop.rs`, `src/controller.rs`, `extension.rs`, `WatchPartyState`, `mumina-session/src/bot_panel.rs`, `src/mixer.rs`, `ClientController`, `Survey`, `bot.rs`, `mumina-audio/src/lib.rs`, `src/connect.rs`, `CameraPreview`, `duration`, `draw_input.rs`, `Reaction`, `format_cert_fingerprint`, `mumina-net/src/lib.rs`, `settings_ui.rs`, `instant`, `Bot`, `MusicCommand`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+- **What connects `ChannelsChanged`, `ChatDeleted`, `Disconnected` to the rest of the system?**
+  _1481 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `web.rs` be split into smaller, more focused modules?**
+  _Cohesion score 0.1354679802955665 - nodes in this community are weakly interconnected._
+- **Why does `ClientError` connect `ClientError` to `mumina-protocol/src/lib.rs`, `src/invite.rs`, `Track`, `hw/mod.rs`, `controller/sounds.rs`, `controller/files.rs`, `src/controller.rs`, `server.rs`, `ClientController`, `controller/bot_panel.rs`, `sender/mod.rs`, `mumina-client-core/src/lib.rs`, `clip/mod.rs`, `ClientSession`, `ClientSnapshot`, `VideoPull`, `Bot`, `mumina-chicken/src/wire.rs`, `Coop`, `DecodedPixelFormat`, `settings_ui/sounds.rs`, `SessionId`, `vad_calibration.rs`, `sink.rs`, `duration`, `share_setup.rs`, `settings/mod.rs`, `draw_input.rs`, `draw_word_lists.rs`, `BotError`, `ClientEngine`, `snapshot.rs`, `AuthErrorCode`, `NetError`, `src/connect.rs`, `media_player/session.rs`, `fighter`, `server/upload_test.rs`, `FilesPlace`, `ClientSettings`, `media_player/session.rs`, `Tool`, `mumina-protocol/src/files.rs`, `mumina-games-client/src/lib.rs`, `numpy`, `MdxCapture`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+- **Are the 7 inferred relationships involving `VideoError` (e.g. with `.next_frame()` and `.next_frame_reusing()`) actually correct?**
+  _`VideoError` has 7 INFERRED edges - model-reasoned connections that need verification._
+- **Should `Bot` be split into smaller, more focused modules?**
+  _Cohesion score 0.05737704918032787 - nodes in this community are weakly interconnected._

@@ -135,6 +135,27 @@ impl StorageKey {
             data,
         )
     }
+
+    /// Encrypt the name of a Shared Files folder, bound to the folder's id.
+    pub fn encrypt_folder_name(
+        &self,
+        folder_id: i64,
+        name: &str,
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&folder_name_aad(folder_id), name.as_bytes())
+    }
+    pub fn decrypt_folder_name(
+        &self,
+        folder_id: i64,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&folder_name_aad(folder_id), nonce, data)
+    }
+}
+
+fn folder_name_aad(folder_id: i64) -> Vec<u8> {
+    [b"mumina/folder/1".as_slice(), &folder_id.to_be_bytes()].concat()
 }
 
 fn draw_words_aad(list_id: u32, revision: u32, owner: &[u8; 32]) -> Vec<u8> {
@@ -161,6 +182,14 @@ mod tests {
         assert!(key.decrypt_track(&owner, "Lake", &nonce, &ct).is_err());
         assert!(key.decrypt_track(&[8; 32], "Dunes", &nonce, &ct).is_err());
         assert!(key.decrypt_emoji(&owner, "Dunes", &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn folder_name_aead_binds_the_folder() {
+        let key = StorageKey::generate();
+        let (nonce, ct) = key.encrypt_folder_name(7, "Albums").unwrap();
+        assert_eq!(key.decrypt_folder_name(7, &nonce, &ct).unwrap(), b"Albums");
+        assert!(key.decrypt_folder_name(8, &nonce, &ct).is_err());
     }
 
     #[test]

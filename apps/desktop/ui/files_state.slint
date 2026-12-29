@@ -1,44 +1,80 @@
-// View model of the Files window (Shared Files library), filled from `src/files/`.
+// View model of Files (the Shared Files library), filled from `src/files/`.
 
-/// One file in the grid or the list.
+import { Theme } from "theme.slint";
+
+/// One upload or download.
 export struct FileTransfer {
     key: int, label: string, detail: string, progress: float,
     active: bool, waiting: bool, paused: bool, failed: bool, saved: bool, openable: bool,
 }
 
+/// A file or a folder in the grid or the list.
 export struct FileTile {
-    selected: bool,
-    resolution: string,
-    duration: string,
-    modified: string,
+    // Media id, or the key of a folder's place.
     id: string,
-    name: string,
-    // Grid caption under the name ("2.4 MiB · Alice").
-    detail: string,
-    // 1 image, 2 video, 3 audio, 4 document, 5 archive, 6 other.
+    // 0 folder, 1 image, 2 video, 3 audio, 4 document, 5 archive, 6 other.
     kind: int,
+    // Folders: 0 folder, 1 channel, 2 what was posted in its chat.
+    place-kind: int,
+    name: string,
+    // The line under the name in the grid.
+    detail: string,
     type-label: string,
     size: string,
     uploader: string,
-    channel: string,
+    // The folder it is in: "#Music / Live".
+    location: string,
     date: string,
+    modified: string,
+    resolution: string,
+    duration: string,
     thumb: image,
     has-thumb: bool,
-    in-library: bool,
     in-chat: bool,
+    selected: bool,
 }
 
-/// One grid row (as many tiles as fit the width).
-export struct FileRow {
-    tiles: [FileTile],
+/// A folder in the side bar or in the Move dialog.
+export struct FileTreeRow {
+    key: string,
+    name: string,
+    kind: int,
+    depth: int,
+    files: int,
+    expandable: bool,
+    expanded: bool,
 }
 
-/// A category or folder in the left navigation.
-export struct FileNavItem {
-    id: int,
-    label: string,
+/// One step of the way from "All files" to the folder that is open.
+export struct FileCrumb { key: string, name: string }
+
+/// A type of file and how many of it are here.
+export struct FileType { id: int, label: string, count: int }
+
+/// What a menu, the bottom strip or the details are about: the selected files and folders, or
+/// one folder of the side bar.
+export struct FileSubject {
     count: int,
+    // The only one, or the one chosen last.
+    item: FileTile,
+    title: string,
+    detail: string,
+    // Media files play here, others can only be downloaded.
+    can-open: bool,
+    can-download: bool,
+    can-move: bool,
+    can-rename: bool,
+    can-delete: bool,
+    can-post: bool,
+    // Folders one can put something in.
+    can-fill: bool,
+    channel: string,
+    shared: string,
 }
+
+export enum FileAction { open, download, move, rename, delete, post, jump, party, copy-name, by-uploader, show-folder, new-folder, upload, upload-folder }
+export enum FilesMenu { none, items, place, more, sort }
+export enum FilesPrompt { none, rename, new-folder }
 
 export global FilesState {
     // Window chrome.
@@ -54,37 +90,89 @@ export global FilesState {
     in property <bool> can-play-for-everyone;
     in property <string> voice-channel-name;
 
-    // Navigation and filters.
-    in property <[FileNavItem]> categories;
-    in property <[FileNavItem]> folders;
+    // Where one is: "all", "mine", "opened", a channel ("c1"), its chat ("p1") or a folder ("f1").
+    in-out property <string> place: "all";
+    in property <string> place-name: "All files";
+    in property <[FileCrumb]> crumbs;
+    in property <[FileTreeRow]> tree;
+    in property <int> all-count;
+    in property <int> mine-count;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // Phones: the folder tree is open in place of the files.
+    in-out property <bool> nav-open;
+
+    // Search and filters.
+    in-out property <string> query;
+    in-out property <bool> search-open;
+    in property <[FileType]> types;
     // 0 all, 1 images, 2 videos, 3 audio, 4 documents, 5 archives, 6 other.
     in-out property <int> category;
-    // Channel id, or -1 for every channel.
-    in-out property <int> folder: -1;
-    in-out property <string> query;
+    in-out property <bool> show-bots;
     in property <[string]> sort-options;
     in-out property <int> sort-index;
-    in-out property <bool> show-bots;
-    in-out property <bool> library-only;
+
+    // What is here: folders first, then files.
+    in property <[FileTile]> items;
+    in property <int> folder-count;
+    // Files from several folders in one list: each says where it is.
+    in property <bool> flat;
+    in property <string> summary;
+    in property <string> empty-title;
+    in property <string> empty-text;
+    // 0 nothing to do about it, 1 upload something, 2 clear the search and filter.
+    in property <int> empty-action;
+    in property <int> cursor: -1;
+    // Counts up when the cursor should be scrolled into view.
+    in property <int> reveal;
+    in-out property <int> focus-request;
+
     // 0 grid, 1 list.
     in-out property <int> view-mode;
+    in-out property <int> tile-size: 148;
+    in-out property <bool> details-open: true;
+    in-out property <int> details-width: 260;
+    in-out property <int> size-width: 70;
+    in-out property <int> author-width: 100;
+    in-out property <int> date-width: 110;
 
-    // Content.
-    in property <[FileRow]> rows;
-    in property <[FileTile]> list;
-    in property <int> shown;
-    in property <string> summary;
-    in property <string> empty-text;
-    in-out property <string> selected-id;
+    // The selection (or the open folder, when nothing is selected).
+    in property <int> selection-count;
+    in property <FileSubject> subject;
+    // Small windows: the details lie over the files.
+    in-out property <bool> details-page;
 
-    // Details of the selected file.
-    in property <FileTile> sel;
-    in property <bool> has-selection;
-    in property <string> sel-where;
-    in property <image> sel-preview;
-    in property <bool> sel-has-preview;
-    in property <bool> sel-can-manage;
-    in property <bool> sel-can-publish;
+    // Context menus; `items` is about the selection or, from the side bar, one folder.
+    in-out property <FilesMenu> menu: FilesMenu.none;
+    in property <FileSubject> menu-subject;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+
+    // Dragging the selection onto a folder.
+    in-out property <bool> drag-active;
+    in-out property <string> drag-target;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    in property <FileTile> drag-item;
+    in property <int> drag-count;
+
+    // Dialogs.
+    in-out property <FilesPrompt> prompt: FilesPrompt.none;
+    in-out property <string> prompt-text;
+    in property <string> prompt-title;
+    in-out property <bool> move-open;
+    in property <string> move-title;
+    in property <[FileTreeRow]> move-tree;
+    in property <string> move-target;
+    in property <string> move-where;
+    in property <bool> move-ok;
+    in-out property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-button;
+    // Offered when folders with files in them are deleted.
+    in property <bool> confirm-asks-files;
+    in-out property <bool> confirm-files;
 
     // In-window Image Viewer (Lightbox).
     in-out property <bool> viewer-open;
@@ -123,66 +211,53 @@ export global FilesState {
     in property <string> upload-target;
     in property <[FileTransfer]> transfers;
     in-out property <bool> transfers-open;
-    in property <int> selection-count;
-    in property <string> selection-summary;
-    in property <bool> removable;
-    in-out property <bool> mine;
-    in-out property <bool> recent;
-    in-out property <bool> accessed;
-    in-out property <int> tile-size: 148;
-    in-out property <int> details-width: 260;
-    in-out property <int> size-width: 70;
-    in-out property <int> author-width: 100;
-    in-out property <int> date-width: 110;
-    in property <bool> can-back;
-    in property <bool> can-forward;
-    in property <int> cursor: -1;
-    in-out property <bool> menu;
-    in-out property <length> menu-x;
-    in-out property <length> menu-y;
-    in-out property <int> focus-request;
     in property <string> transfer-text;
+    in property <float> transfer-progress;
+    in property <bool> transferring;
     in-out property <string> error;
     in-out property <string> notice;
+    in property <bool> can-undo;
 
     // Speed limiters (KiB/s, 0 = unlimited), synced live with ClientSettings.
     in-out property <bool> limits-open;
     in-out property <float> upload-limit-kib;
     in-out property <float> download-limit-kib;
-    in property <string> limits-label: "Speed";
+    // Empty without limits.
+    in property <string> limits-label;
 
-    // Rename and remove dialogs.
-    in-out property <bool> rename-open;
-    in-out property <string> rename-text;
-    in-out property <bool> confirm-open;
-    in property <string> confirm-text;
-
+    callback go(string);
+    callback go-up();
+    callback fold(string);
+    callback history(int);
     callback filters-changed();
-    callback columns-changed(int);
+    callback clear-filters();
     callback sort-by-column(int);
-    callback select(string);
+    callback preferences();
+    // First item on screen, and how many.
+    callback viewport(int, int);
+    callback choose(string, bool, bool);
+    callback select-all();
+    // Open a file here, or a folder.
     callback open(string);
-    callback want-thumb(string);
-    callback viewport(int,int);
-    callback upload();
+    // On the selection, or on the menu's folder.
+    callback act(FileAction);
+    callback act-menu(FileAction);
+    // The menu of one folder of the side bar ("": of the open folder).
+    callback place-menu(string);
+    callback drag-begin(string);
+    pure callback can-drop(string) -> bool;
+    callback drag-drop();
+    callback prompt-accept();
+    callback move-pick(string);
+    callback move-fold(string);
+    callback move-accept();
+    callback confirm-accept();
+    callback undo();
     callback save-file(string);
     callback go-to-message(string);
     callback play-for-everyone(string);
-    callback post();
-    callback publish();
-    callback rename-start();
-    callback rename-commit();
-    callback remove-ask();
-    callback remove-confirm();
     callback refresh();
-    callback transfer-command(int,string);
-    callback choose(string,bool,bool);
-    callback navigate(int,bool);
-    callback select-all();
-    callback save-selection();
-    callback copy-text(string);
-    callback history(int);
-    callback preferences();
+    callback transfer-command(int, string);
     callback apply-speed-limits();
 
     // In-window viewer & player callbacks.
@@ -203,39 +278,48 @@ export global FilesState {
     // A page of the main window (`back`, `detach`) or its own window (`attach`).
     callback back();
     callback detach();
-    // Phone layout: the Show/Folders/Filters pane is open in place of the file list.
-    in-out property <bool> nav-open;
     callback attach();
 
+    public function open-menu(menu: FilesMenu, x: length, y: length) {
+        self.menu-x = x;
+        self.menu-y = y;
+        self.menu = menu;
+    }
+
+    public pure function searching() -> bool {
+        self.query != "" || self.category != 0
+    }
+
+    public pure function has-dialog() -> bool {
+        self.menu != FilesMenu.none || self.prompt != FilesPrompt.none || self.confirm-open
+            || self.move-open || self.limits-open || self.viewer-open || (self.player-open && self.player-is-video)
+    }
+
     // Esc / mouse back: close the top-most dialog, viewer or player, then the selection; false
-    // when nothing was open.
+    // when nothing was open. On phones Back then leads up through the folders.
     public function escape() -> bool {
-        if self.menu { self.menu = false; return true; }
+        if self.menu != FilesMenu.none { self.menu = FilesMenu.none; return true; }
+        if self.drag-active { self.drag-active = false; return true; }
+        if self.prompt != FilesPrompt.none { self.prompt = FilesPrompt.none; return true; }
+        if self.confirm-open { self.confirm-open = false; return true; }
+        if self.move-open { self.move-open = false; return true; }
+        if self.limits-open { self.limits-open = false; return true; }
+        if self.viewer-open { self.viewer-close(); return true; }
+        if self.player-open && (self.player-is-video || !Theme.touch) { self.player-close(); return true; }
+        if self.details-page {
+            self.details-page = false;
+            if Theme.touch { self.choose("", false, false); }
+            return true;
+        }
         if self.nav-open { self.nav-open = false; return true; }
-        if self.rename-open {
-            self.rename-open = false;
+        if self.selection-count > 0 { self.choose("", false, false); return true; }
+        if self.query != "" || self.search-open {
+            self.search-open = false;
+            self.query = "";
+            self.filters-changed();
             return true;
         }
-        if self.confirm-open {
-            self.confirm-open = false;
-            return true;
-        }
-        if self.limits-open {
-            self.limits-open = false;
-            return true;
-        }
-        if self.viewer-open {
-            self.viewer-close();
-            return true;
-        }
-        if self.player-open {
-            self.player-close();
-            return true;
-        }
-        if self.has-selection {
-            self.select("");
-            return true;
-        }
+        if Theme.touch && self.place != "all" { self.go-up(); return true; }
         false
     }
 }

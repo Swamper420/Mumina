@@ -11,9 +11,14 @@ struct Layout {
     sort: i32,
     tile: i32,
     details: i32,
+    #[serde(default = "yes")]
+    details_open: bool,
     size: i32,
     author: i32,
     date: i32,
+}
+fn yes() -> bool {
+    true
 }
 impl Layout {
     fn read(ui: &FilesUi) -> Self {
@@ -23,6 +28,7 @@ impl Layout {
             sort: fs.get_sort_index(),
             tile: fs.get_tile_size(),
             details: fs.get_details_width(),
+            details_open: fs.get_details_open(),
             size: fs.get_size_width(),
             author: fs.get_author_width(),
             date: fs.get_date_width(),
@@ -34,6 +40,7 @@ impl Layout {
         fs.set_sort_index(self.sort.clamp(0, 11));
         fs.set_tile_size(self.tile.clamp(100, 244));
         fs.set_details_width(self.details.clamp(210, 480));
+        fs.set_details_open(self.details_open);
         fs.set_size_width(self.size.clamp(58, 160));
         fs.set_author_width(self.author.clamp(60, 200));
         fs.set_date_width(self.date.clamp(80, 190));

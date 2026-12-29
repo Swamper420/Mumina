@@ -1,5 +1,5 @@
 //! Shared Files library client (`StreamKind::Files`): keeps the server's list of shared files
-//! current and sends add / rename / remove requests.
+//! and folders current and sends requests to change them.
 //!
 //! One reader task applies listing pages and change events in stream order, so the list it
 //! keeps is always consistent; callers read a snapshot with `SharedFiles::files` and watch
@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mumina_net::{quinn, read_cbor_frame, write_cbor_frame, write_stream_kind};
-use mumina_protocol::{FilesFrame, SharedFileDto, StreamKind};
+use mumina_protocol::{
+    FilesFrame, FilesPlace, FolderDto, FolderId, MAX_FILES_PER_MOVE, SharedFileDto, StreamKind,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -32,13 +34,23 @@ pub enum SharedFilesStatus {
     Failed(String),
 }
 
-type Pending = HashMap<u64, oneshot::Sender<Result<(), ClientError>>>;
+/// A finished request answers with the folder it made, if it made one.
+type Answer = Result<Option<FolderDto>, ClientError>;
+type Pending = HashMap<u64, oneshot::Sender<Answer>>;
+
+/// A `List` request in progress and what has arrived for it.
+#[derive(Default)]
+struct Pages {
+    request_id: u64,
+    folders: Vec<FolderDto>,
+    files: Vec<SharedFileDto>,
+}
 
 struct Inner {
     files: HashMap<String, SharedFileDto>,
+    folders: HashMap<FolderId, FolderDto>,
     status: SharedFilesStatus,
-    /// The `List` request in progress and the pages received so far.
-    listing: Option<(u64, Vec<SharedFileDto>)>,
+    listing: Option<Pages>,
     /// Change events that arrived during a listing (applied after it, in order).
     buffered: Vec<FilesFrame>,
 }
@@ -51,6 +63,9 @@ impl Inner {
             }
             FilesFrame::Removed { media_id } => {
                 self.files.remove(&media_id);
+            }
+            FilesFrame::FolderUpsert(folder) => {
+                self.folders.insert(folder.folder_id, folder);
             }
             _ => {}
         }
@@ -77,6 +92,7 @@ impl SharedFiles {
         let (tx, mut rx) = mpsc::channel::<FilesFrame>(32);
         let inner = Arc::new(Mutex::new(Inner {
             files: HashMap::new(),
+            folders: HashMap::new(),
             status: SharedFilesStatus::Loading,
             listing: None,
             buffered: Vec::new(),
@@ -149,6 +165,12 @@ impl SharedFiles {
         (st.status.clone(), files)
     }
 
+    /// Every folder, in no particular order.
+    #[must_use]
+    pub fn folders(&self) -> Vec<FolderDto> {
+        lock(&self.inner).folders.values().cloned().collect()
+    }
+
     /// One listed file.
     #[must_use]
     pub fn file(&self, media_id: &str) -> Option<SharedFileDto> {
@@ -202,10 +224,85 @@ impl SharedFiles {
         .await
     }
 
+    pub async fn create_folder(
+        &self,
+        place: FilesPlace,
+        name: String,
+    ) -> Result<FolderDto, ClientError> {
+        self.ask(|request_id| FilesFrame::CreateFolder {
+            request_id,
+            place,
+            name,
+        })
+        .await?
+        .ok_or_else(|| ClientError::Files("the server did not name the new folder".into()))
+    }
+
+    pub async fn rename_folder(
+        &self,
+        folder_id: FolderId,
+        name: String,
+    ) -> Result<(), ClientError> {
+        self.request(|request_id| FilesFrame::RenameFolder {
+            request_id,
+            folder_id,
+            name,
+        })
+        .await
+    }
+
+    pub async fn move_folder(
+        &self,
+        folder_id: FolderId,
+        to: FilesPlace,
+    ) -> Result<(), ClientError> {
+        self.request(|request_id| FilesFrame::MoveFolder {
+            request_id,
+            folder_id,
+            to,
+        })
+        .await
+    }
+
+    /// Delete a folder (see `FilesFrame::RemoveFolder` for what happens to its content).
+    pub async fn remove_folder(
+        &self,
+        folder_id: FolderId,
+        delete_files: bool,
+    ) -> Result<(), ClientError> {
+        self.request(|request_id| FilesFrame::RemoveFolder {
+            request_id,
+            folder_id,
+            delete_files,
+        })
+        .await
+    }
+
+    /// Move files, however many. Files that were only posted in chat join the library.
+    pub async fn move_files(
+        &self,
+        media_ids: Vec<String>,
+        to: FilesPlace,
+    ) -> Result<(), ClientError> {
+        for ids in media_ids.chunks(MAX_FILES_PER_MOVE) {
+            self.request(|request_id| FilesFrame::MoveFiles {
+                request_id,
+                media_ids: ids.to_vec(),
+                to,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn request(&self, make: impl FnOnce(u64) -> FilesFrame) -> Result<(), ClientError> {
+        self.ask(make).await.map(drop)
+    }
+
+    async fn ask(&self, make: impl FnOnce(u64) -> FilesFrame) -> Answer {
         match lock(&self.inner).status {
             SharedFilesStatus::Failed(ref reason) => {
-                return Err(ClientError::MediaError(reason.clone()));
+                return Err(ClientError::Files(reason.clone()));
             }
             SharedFilesStatus::Loading | SharedFilesStatus::Ready => {}
         }
@@ -221,7 +318,7 @@ impl SharedFiles {
             Ok(Err(_)) => Err(ClientError::ChannelClosed),
             Err(_) => {
                 lock(&self.pending).remove(&request_id);
-                Err(ClientError::MediaError(
+                Err(ClientError::Files(
                     "timed out waiting for the server".into(),
                 ))
             }
@@ -243,7 +340,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn start_listing(inner: &Mutex<Inner>, next_id: &AtomicU64, tx: &mpsc::Sender<FilesFrame>) {
     let request_id = next_id.fetch_add(1, Ordering::Relaxed);
-    lock(inner).listing = Some((request_id, Vec::new()));
+    lock(inner).listing = Some(Pages {
+        request_id,
+        ..Pages::default()
+    });
     // A full queue only delays the answer; the reader is never blocked on the writer.
     let tx = tx.clone();
     tokio::spawn(async move {
@@ -268,15 +368,21 @@ fn on_frame(
                 files,
                 done,
             } => {
-                if let Some((id, pages)) = st.listing.as_mut()
-                    && *id == request_id
+                if let Some(pages) = st.listing.as_mut()
+                    && pages.request_id == request_id
                 {
-                    pages.extend(files);
+                    pages.files.extend(files);
                     if done {
-                        let (_, pages) = st.listing.take().unwrap_or_default();
+                        let pages = st.listing.take().unwrap_or_default();
                         st.files = pages
+                            .files
                             .into_iter()
                             .map(|f| (f.meta.media_id.clone(), f))
+                            .collect();
+                        st.folders = pages
+                            .folders
+                            .into_iter()
+                            .map(|f| (f.folder_id, f))
                             .collect();
                         for event in std::mem::take(&mut st.buffered) {
                             st.apply(event);
@@ -286,7 +392,19 @@ fn on_frame(
                     }
                 }
             }
-            event @ (FilesFrame::Upsert(_) | FilesFrame::Removed { .. }) => {
+            FilesFrame::Folders {
+                request_id,
+                folders,
+            } => {
+                if let Some(pages) = st.listing.as_mut()
+                    && pages.request_id == request_id
+                {
+                    pages.folders.extend(folders);
+                }
+            }
+            event @ (FilesFrame::Upsert(_)
+            | FilesFrame::Removed { .. }
+            | FilesFrame::FolderUpsert(_)) => {
                 if st.listing.is_some() {
                     st.buffered.push(event);
                 } else {
@@ -301,7 +419,14 @@ fn on_frame(
             FilesFrame::Done { request_id } => {
                 drop(st);
                 if let Some(waiter) = lock(pending).remove(&request_id) {
-                    let _ = waiter.send(Ok(()));
+                    let _ = waiter.send(Ok(None));
+                }
+                return false;
+            }
+            FilesFrame::FolderCreated { request_id, folder } => {
+                drop(st);
+                if let Some(waiter) = lock(pending).remove(&request_id) {
+                    let _ = waiter.send(Ok(Some(folder)));
                 }
                 return false;
             }
@@ -309,7 +434,11 @@ fn on_frame(
                 request_id: Some(request_id),
                 message,
             } => {
-                if st.listing.as_ref().is_some_and(|(id, _)| *id == request_id) {
+                if st
+                    .listing
+                    .as_ref()
+                    .is_some_and(|pages| pages.request_id == request_id)
+                {
                     st.listing = None;
                     st.buffered.clear();
                     st.status = SharedFilesStatus::Failed(message);
@@ -317,7 +446,7 @@ fn on_frame(
                 } else {
                     drop(st);
                     if let Some(waiter) = lock(pending).remove(&request_id) {
-                        let _ = waiter.send(Err(ClientError::MediaError(message)));
+                        let _ = waiter.send(Err(ClientError::Files(message)));
                     }
                     return false;
                 }
@@ -329,7 +458,12 @@ fn on_frame(
             FilesFrame::List { .. }
             | FilesFrame::AddToLibrary { .. }
             | FilesFrame::Rename { .. }
-            | FilesFrame::Remove { .. } => {}
+            | FilesFrame::Remove { .. }
+            | FilesFrame::CreateFolder { .. }
+            | FilesFrame::RenameFolder { .. }
+            | FilesFrame::MoveFolder { .. }
+            | FilesFrame::RemoveFolder { .. }
+            | FilesFrame::MoveFiles { .. } => {}
         }
     }
     if changed {

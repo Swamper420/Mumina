@@ -1,430 +1,487 @@
-// Files window content: thumbnail grid and detail list. Both are virtualized, and a tile asks
-// for its thumbnail only once it exists, so only visible previews are downloaded.
+// What is in the open folder: folders first, then files, as a grid or a list. Only what is on
+// screen exists, and the pointer belongs to the area (not to the items, which come and go while it
+// scrolls), so a selection can be dragged onto a folder while the list scrolls under it.
 
-import { Grip } from "files_tools.slint";
 import { Theme } from "theme.slint";
-import { ListView, TipArea } from "widgets.slint";
-import { FilesState, FileTile } from "files_state.slint";
+import { AeroButton, ScrollArea, Tip, UiSound } from "widgets.slint";
+import { FileAction, FilesMenu, FilesState, FileTile } from "files_state.slint";
+import { Columns, FolderCard, ListRow, Tile } from "files_tile.slint";
+import { EdgeScroll, Grip } from "files_tools.slint";
 
-/// Icon and colour of a file kind (see `FileTile.kind`); kind 0 is a folder.
-export component KindIcon inherits Image {
-    in property <int> kind;
-    source: root.kind == 0 ? @image-url("icons/folder.svg")
-        : root.kind == 1 ? @image-url("icons/image.svg")
-        : root.kind == 2 ? @image-url("icons/video-file.svg")
-        : root.kind == 3 ? @image-url("icons/music.svg")
-        : root.kind == 4 ? @image-url("icons/document.svg")
-        : root.kind == 5 ? @image-url("icons/archive.svg")
-        : @image-url("icons/file.svg");
-    colorize: root.kind == 1 ? #82c4ff
-        : root.kind == 2 ? #c49bff
-        : root.kind == 3 ? #7fd88f
-        : root.kind == 4 ? #f0c060
-        : root.kind == 5 ? #e0a070
-        : Theme.text-secondary;
-}
-
-/// Small library / chat markers.
-component Badges inherits HorizontalLayout {
-    in property <FileTile> data;
-    spacing: 3px;
-    if root.data.in-library: Image {
-        source: @image-url("icons/folder.svg");
-        width: 10px;
-        height: 10px;
-        colorize: Theme.text-accent;
-    }
-    if root.data.in-chat: Image {
-        source: @image-url("icons/chat.svg");
-        width: 10px;
-        height: 10px;
-        colorize: Theme.text-secondary;
-    }
-}
-
-component Tile inherits Rectangle {
-    in property <FileTile> data;
-    property <bool> selected: root.data.selected;
-    // Rows are recycled while scrolling: ask again whenever the tile shows another file.
-    property <string> file-id: root.data.id;
-
-    function want() {
-        if (root.data.kind == 1 || root.data.kind == 2) && !root.data.has-thumb {
-            FilesState.want-thumb(root.data.id);
-        }
-    }
-    init => {
-        root.want();
-    }
-    changed file-id => {
-        root.want();
-    }
-
-    width: FilesState.tile-size * 1px;
-    height: FilesState.tile-size * 1px + 12px;
-    border-radius: 3px;
-    border-width: 1px;
-    border-color: root.selected ? Theme.row-selected-border : ta.has-hover ? Theme.row-hover-border : transparent;
-    background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
-
-    ta := TipArea {
-        tip: root.data.name + "\n" + root.data.type-label + " · " + root.data.size + " · " + root.data.uploader + "\n#" + root.data.channel + " · " + root.data.date;
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                FilesState.focus-request += 1;
-                FilesState.choose(root.data.id, e.modifiers.control, e.modifiers.shift);
-            }
-            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                FilesState.menu-x = self.absolute-position.x + self.mouse-x;
-                FilesState.menu-y = self.absolute-position.y + self.mouse-y;
-                if !root.selected { FilesState.choose(root.data.id, false, false); }
-                FilesState.menu = true;
-            }
-        }
-        double-clicked => {
-            FilesState.open(root.data.id);
-        }
-
-        VerticalLayout {
-            padding: 5px;
-            spacing: 4px;
-            Rectangle {
-                height: FilesState.tile-size * 1px - 44px;
-                border-radius: 2px;
-                background: #00000070;
-                border-width: 1px;
-                border-color: #ffffff10;
-                clip: true;
-                if root.data.has-thumb: Image {
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    source: root.data.thumb;
-                    image-fit: contain;
-                    image-rendering: smooth;
-                }
-                if !root.data.has-thumb: KindIcon {
-                    kind: root.data.kind;
-                    width: 34px;
-                    height: 34px;
-                }
-                if root.data.kind == 2 || root.data.kind == 3: Rectangle {
-                    x: parent.width - 25px;
-                    y: parent.height - 25px;
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 3px;
-                    border-width: 1px;
-                    border-color: #ffffff40;
-                    background: ta.has-hover ? #1c3450e8 : #000000b8;
-                    Image {
-                        width: 11px;
-                        height: 11px;
-                        source: @image-url("icons/play.svg");
-                        colorize: #ffffff;
-                    }
-                }
-                if root.data.duration != "" && (root.data.kind == 2 || root.data.kind == 3): Rectangle {
-                    x: 4px;
-                    y: parent.height - 22px;
-                    width: time.preferred-width + 8px;
-                    height: 18px;
-                    background: #000000cc;
-                    border-radius: 2px;
-                    time := Text { text: root.data.duration; color: #ffffff; font-size: Theme.font-size-small; }
-                }
-                Badges {
-                    x: 4px;
-                    y: 4px;
-                    data: root.data;
-                }
-            }
-            Text {
-                text: root.data.name;
-                color: Theme.text;
-                font-size: Theme.font-size;
-                horizontal-alignment: center;
-                overflow: elide;
-            }
-            Text {
-                text: root.data.detail;
-                color: Theme.text-muted;
-                font-size: 10px;
-                horizontal-alignment: center;
-                overflow: elide;
-            }
-        }
-    }
-}
-
-/// Thumbnail grid. Reports how many columns fit, so the rows can be rebuilt in Rust.
-export component FileGrid inherits Rectangle {
-    // Tile width + spacing; the list reserves room for its scrollbar.
-    property <int> cols: max(1, floor((root.width - 30px) / (FilesState.tile-size * 1px + 4px)));
-    init => {
-        FilesState.columns-changed(root.cols);
-    }
-    changed cols => {
-        FilesState.columns-changed(root.cols);
-    }
-    property <int> cursor: FilesState.cursor;
-    changed cursor => {
-        if root.cursor >= 0 {
-            grid.ensure-row-visible(floor(root.cursor / root.cols), ScrollBehavior.instant);
-        }
-    }
-    property <int> first-row: max(0, floor(-grid.content-y / (FilesState.tile-size * 1px + 20px)));
-    property <int> visible-rows: ceil(grid.visible-height / (FilesState.tile-size * 1px + 20px)) + 1;
-    changed first-row => { FilesState.viewport(root.first-row, root.visible-rows); }
-    changed visible-rows => { FilesState.viewport(root.first-row, root.visible-rows); }
-    property <length> zoom-accum: 0px;
-    grid := ListView {
-        ctrl-wheel(delta) => {
-            if abs(delta) >= 40px {
-                root.zoom-accum = 0px;
-            } else {
-                if (root.zoom-accum > 0px && delta < 0px) || (root.zoom-accum < 0px && delta > 0px) {
-                    root.zoom-accum = 0px;
-                }
-                root.zoom-accum += delta;
-            }
-            let ticks = abs(delta) >= 40px
-                ? (delta > 0px ? max(1, round(delta / 60px)) : min(-1, round(delta / 60px)))
-                : (root.zoom-accum >= 0px ? floor(root.zoom-accum / 40px) : ceil(root.zoom-accum / 40px));
-            if abs(delta) < 40px && ticks != 0 {
-                root.zoom-accum -= ticks * 40px;
-            }
-            if ticks != 0 {
-                let next = clamp(FilesState.tile-size + ticks * 16, 100, 244);
-                if next != FilesState.tile-size {
-                    FilesState.tile-size = next;
-                    FilesState.preferences();
-                }
-            }
-        }
-        for row in FilesState.rows: HorizontalLayout {
-            height: FilesState.tile-size * 1px + 20px;
-            padding-left: 8px;
-            padding-top: 6px;
-            spacing: 4px;
-            alignment: start;
-            for tile in row.tiles: Tile {
-                data: tile;
-            }
-        }
-    }
-}
-
-component Cell inherits Text {
-    color: Theme.text-secondary;
-    font-size: Theme.font-size-small;
+component Caption inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-caption;
+    font-weight: 700;
+    letter-spacing: 0.6px;
     vertical-alignment: center;
-    overflow: elide;
-}
-
-component ListRow inherits Rectangle {
-    in property <length> available;
-    in property <FileTile> data;
-    property <bool> selected: root.data.selected;
-    height: 26px;
-    background: root.selected ? Theme.row-selected-glass : ta.has-hover ? Theme.row-hover-accent : transparent;
-    border-width: root.selected || ta.has-hover ? 1px : 0px;
-    border-color: root.selected ? Theme.row-selected-border : Theme.row-hover-border;
-    ta := TipArea {
-        tip: root.data.name + "\n" + root.data.type-label + " · " + root.data.size + " · " + root.data.uploader + "\n#" + root.data.channel + " · " + root.data.date;
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                FilesState.focus-request += 1;
-                FilesState.choose(root.data.id, e.modifiers.control, e.modifiers.shift);
-            }
-            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                FilesState.menu-x = self.absolute-position.x + self.mouse-x;
-                FilesState.menu-y = self.absolute-position.y + self.mouse-y;
-                if !root.selected { FilesState.choose(root.data.id, false, false); }
-                FilesState.menu = true;
-            }
-        }
-        double-clicked => {
-            FilesState.open(root.data.id);
-        }
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 8px;
-            VerticalLayout {
-                alignment: center;
-                KindIcon {
-                    kind: root.data.kind;
-                    width: 14px;
-                    height: 14px;
-                }
-            }
-            Text {
-                text: root.data.name;
-                color: Theme.text;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-                min-width: 54px;
-            }
-            VerticalLayout {
-                alignment: center;
-                width: 26px;
-                Badges {
-                    data: root.data;
-                }
-            }
-            if root.available > 650px: Cell {
-                text: root.data.type-label;
-                width: 80px;
-            }
-            Rectangle { width: 6px; }
-            Cell {
-                text: root.data.size;
-                width: FilesState.size-width * 1px;
-                horizontal-alignment: right;
-            }
-            if root.available > 540px: Rectangle { width: 6px; }
-            if root.available > 540px: Cell {
-                text: root.data.uploader;
-                width: FilesState.author-width * 1px;
-            }
-            if root.available > 770px: Cell {
-                text: "#" + root.data.channel;
-                width: 100px;
-            }
-            if root.available > 860px: Cell { text: root.data.duration; width: 66px; }
-            if root.available > 980px: Cell { text: root.data.resolution; width: 94px; }
-            if root.available > 1100px: Cell { text: root.data.modified; width: 110px; }
-            if root.available > 385px: Rectangle { width: 6px; }
-            if root.available > 385px: Cell {
-                text: root.data.date;
-                width: FilesState.date-width * 1px;
-            }
-        }
-    }
 }
 
 component SortHeader inherits Rectangle {
     in property <string> label;
     in property <int> column;
-    in property <bool> align-right: false;
-    in property <bool> active-asc: false;
-    in property <bool> active-desc: false;
+    // Sort orders that go up and down in this column.
+    in property <int> up;
+    in property <int> down;
+    in property <bool> align-right;
+    property <bool> active: FilesState.sort-index == root.up || FilesState.sort-index == root.down;
     background: ta.has-hover ? Theme.row-hover-accent : transparent;
-    border-radius: 2px;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
+            UiSound.play(6);
             FilesState.sort-by-column(root.column);
         }
     }
     Text {
         width: parent.width;
         height: parent.height;
-        text: root.label + (root.active-asc ? " ▲" : root.active-desc ? " ▼" : "");
-        color: root.active-asc || root.active-desc ? Theme.text : Theme.text-secondary;
+        text: root.label + (FilesState.sort-index == root.up ? " ▲" : FilesState.sort-index == root.down ? " ▼" : "");
+        color: root.active ? Theme.text : Theme.text-secondary;
         font-size: Theme.font-size-small;
-        font-weight: root.active-asc || root.active-desc ? 700 : 400;
+        font-weight: root.active ? 700 : 400;
         vertical-alignment: center;
         horizontal-alignment: root.align-right ? right : left;
         overflow: elide;
     }
 }
 
-/// Detail list with one row per file.
-export component FileList inherits VerticalLayout {
-    // All rows and the header must hide the same columns, even with a scrollbar.
-    property <length> available: root.width - max(0px, (FilesState.size-width + FilesState.author-width + FilesState.date-width - 280) * 1px);
-    Rectangle {
+component ListHeader inherits Rectangle {
+    background: Theme.section-header;
+    border-width: 1px;
+    border-color: Theme.border-dark;
+    HorizontalLayout {
+        padding-left: 9px;
+        // Room for the list's scrollbar.
+        padding-right: 18px;
+        spacing: 8px;
+        Rectangle { width: 15px; }
+        SortHeader { label: "Name"; column: 0; up: 2; down: 3; horizontal-stretch: 1; min-width: 54px; }
+        Rectangle { width: 12px; }
+        if Columns.location: Caption { text: "Folder"; width: 130px; font-weight: 400; letter-spacing: 0px; font-size: Theme.font-size-small; color: Theme.text-secondary; }
+        if Columns.type: Caption { text: "Type"; width: 90px; font-weight: 400; letter-spacing: 0px; font-size: Theme.font-size-small; color: Theme.text-secondary; }
+        Grip { value <=> FilesState.size-width; low: 58; high: 160; reverse: true; }
+        SortHeader { label: "Size"; column: 1; up: 5; down: 4; align-right: true; width: FilesState.size-width * 1px; }
+        if Columns.author: Grip { value <=> FilesState.author-width; low: 60; high: 200; reverse: true; }
+        if Columns.author: Caption { text: "Shared by"; width: FilesState.author-width * 1px; font-weight: 400; letter-spacing: 0px; font-size: Theme.font-size-small; color: Theme.text-secondary; }
+        if Columns.duration: SortHeader { label: "Length"; column: 5; up: 11; down: 10; width: 60px; }
+        if Columns.resolution: SortHeader { label: "Pixels"; column: 4; up: 9; down: 8; width: 80px; }
+        if Columns.modified: SortHeader { label: "Modified"; column: 3; up: 7; down: 6; width: 110px; }
+        if Columns.date: Grip { value <=> FilesState.date-width; low: 80; high: 190; reverse: true; }
+        if Columns.date: SortHeader { label: "Added"; column: 2; up: 1; down: 0; width: FilesState.date-width * 1px; }
+    }
+}
+
+component Empty inherits VerticalLayout {
+    alignment: center;
+    spacing: 6px;
+    Text {
+        text: FilesState.empty-title;
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-title;
+        font-weight: 600;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: Theme.touch && FilesState.empty-action == 1 ? "What you upload is shared with everyone here." : FilesState.empty-text;
+        color: Theme.text-muted;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if FilesState.empty-action != 0: HorizontalLayout {
+        padding-top: 8px;
+        alignment: center;
+        spacing: 6px;
+        if FilesState.empty-action == 1: AeroButton {
+            icon: @image-url("icons/upload.svg");
+            text: "Upload files…";
+            enabled: FilesState.upload-target != "";
+            clicked => { FilesState.act(FileAction.upload); }
+        }
+        if FilesState.empty-action == 2: AeroButton {
+            icon: @image-url("icons/close.svg");
+            text: "Clear search and filter";
+            clicked => { FilesState.clear-filters(); }
+        }
+    }
+}
+
+export component FileItems inherits Rectangle {
+    property <bool> list: FilesState.view-mode == 1;
+    property <bool> header: root.list && !Theme.touch;
+    property <int> total: FilesState.items.length;
+    property <int> folders: min(FilesState.folder-count, root.total);
+    property <int> files: root.total - root.folders;
+
+    // ---- Geometry: places are computed, never measured ----
+    property <length> pad: root.list ? 0px : Theme.touch ? 8px : 10px;
+    property <length> gap: root.list ? 0px : 6px;
+    property <length> usable: max(1px, area.visible-width - 2 * root.pad);
+    property <length> row-height: Theme.touch ? 48px : 26px;
+    property <length> caption: root.list || root.folders == 0 ? 0px : Theme.touch ? 26px : 22px;
+
+    property <int> folder-cols: root.list ? 1 : max(1, floor((root.usable + root.gap) / ((Theme.touch ? 164px : 196px) + root.gap)));
+    property <length> folder-width: (root.usable - (root.folder-cols - 1) * root.gap) / root.folder-cols;
+    property <length> folder-height: root.list ? root.row-height : Theme.touch ? 56px : 46px;
+    property <length> folder-step: root.folder-height + root.gap;
+    property <int> folder-rows: ceil(root.folders / root.folder-cols);
+    property <length> folders-top: root.pad + root.caption;
+    property <length> folders-end: root.folders == 0 ? root.pad : root.folders-top + root.folder-rows * root.folder-step;
+
+    property <int> cols: root.list ? 1 : max(Theme.touch ? 2 : 1, floor((root.usable + root.gap) / (FilesState.tile-size * 1px + root.gap)));
+    property <length> tile-width: (root.usable - (root.cols - 1) * root.gap) / root.cols;
+    property <length> tile-height: root.list ? root.row-height : root.tile-width * 0.7 + (Theme.touch ? 56px : 48px);
+    property <length> tile-step: root.tile-height + root.gap;
+    property <int> tile-rows: ceil(root.files / root.cols);
+    property <length> files-top: root.folders-end + (root.caption > 0px ? root.caption + 4px : 0px);
+
+    property <length> content: root.files == 0 ? root.folders-end + root.pad : root.files-top + root.tile-rows * root.tile-step + root.pad;
+
+    pure function item-x(i: int) -> length {
+        i < root.folders
+            ? root.pad + Math.mod(i, root.folder-cols) * (root.folder-width + root.gap)
+            : root.pad + Math.mod(i - root.folders, root.cols) * (root.tile-width + root.gap)
+    }
+    pure function item-y(i: int) -> length {
+        i < root.folders
+            ? root.folders-top + floor(i / root.folder-cols) * root.folder-step
+            : root.files-top + floor((i - root.folders) / root.cols) * root.tile-step
+    }
+    /// The item at a place in the content, or -1.
+    pure function hit(x: length, y: length) -> int {
+        let in-folders = root.folders > 0 && y < root.folders-end;
+        let top = in-folders ? root.folders-top : root.files-top;
+        let step = in-folders ? root.folder-step : root.tile-step;
+        let columns = in-folders ? root.folder-cols : root.cols;
+        let width = in-folders ? root.folder-width : root.tile-width;
+        let col = floor((x - root.pad) / (width + root.gap));
+        let row = floor((y - top) / step);
+        let i = row * columns + col;
+        x < root.pad || y < top || col >= columns || i >= (in-folders ? root.folders : root.files)
+            || x - root.pad - col * (width + root.gap) > width || y - top - row * step > step - root.gap ? -1
+            : in-folders ? i : root.folders + i
+    }
+    // ---- Arrow keys. Ways: 0 left, 1 right, 2 up, 3 down, 4 first, 5 last, 6 a page up, 7 a page
+    // down ----
+    pure function from-folder(i: int, up: bool) -> int {
+        up ? (i >= root.folder-cols ? i - root.folder-cols : i)
+            : floor(i / root.folder-cols) + 1 < root.folder-rows ? min(root.folders - 1, i + root.folder-cols)
+            // Down into the files, about as far to the right.
+            : root.files == 0 ? i
+            : root.folders + min(root.files - 1, floor(Math.mod(i, root.folder-cols) * root.cols / root.folder-cols))
+    }
+    /// `at` counts from the first file.
+    pure function from-file(at: int, up: bool, rows: int) -> int {
+        !up ? (floor(at / root.cols) + 1 >= root.tile-rows ? root.folders + at : root.folders + min(root.files - 1, at + rows * root.cols))
+            : at >= root.cols ? root.folders + max(Math.mod(at, root.cols), at - rows * root.cols)
+            : root.folders == 0 ? at
+            : min(root.folders - 1, (root.folder-rows - 1) * root.folder-cols + floor(Math.mod(at, root.cols) * root.folder-cols / root.cols))
+    }
+    pure function neighbour(i: int, way: int) -> int {
+        way == 4 || i < 0 ? 0
+            : way == 5 ? root.total - 1
+            : way < 2 ? clamp(i + (way == 0 ? -1 : 1), 0, root.total - 1)
+            : i < root.folders ? root.from-folder(i, way == 2 || way == 6)
+            : root.from-file(i - root.folders, way == 2 || way == 6, way < 4 ? 1 : max(1, floor(area.visible-height / root.tile-step) - 1))
+    }
+    public function step(way: int, extend: bool) {
+        if root.total > 0 {
+            let next = root.neighbour(FilesState.cursor, way);
+            FilesState.choose(FilesState.items[next].id, false, extend);
+            root.reveal(next);
+        }
+    }
+    function scroll-to(y: length) {
+        area.content-y = -clamp(y, 0px, max(0px, root.content - area.visible-height));
+    }
+    function reveal(i: int) {
+        if i < 0 {
+            return;
+        }
+        let top = root.item-y(i);
+        let height = i < root.folders ? root.folder-height : root.tile-height;
+        if top - root.caption < -area.content-y {
+            // The first row brings its caption along.
+            root.scroll-to(top <= root.folders-top ? 0px : top - 8px);
+        } else if top + height > -area.content-y + area.visible-height {
+            root.scroll-to(top + height + 8px - area.visible-height);
+        }
+    }
+    property <int> reveals: FilesState.reveal;
+    changed reveals => { root.reveal(FilesState.cursor); }
+    property <string> place: FilesState.place;
+    changed place => { root.scroll-to(0px); }
+    property <string> query: FilesState.query;
+    changed query => { root.scroll-to(0px); }
+
+    // ---- What is on screen ----
+    property <int> folder-first: root.folder-cols * clamp(floor((-area.content-y - root.folders-top) / root.folder-step), 0, max(0, root.folder-rows - 1));
+    property <int> folder-shown: clamp((ceil(area.visible-height / root.folder-step) + 1) * root.folder-cols, 0, root.folders - root.folder-first);
+    property <int> file-first: root.cols * clamp(floor((-area.content-y - root.files-top) / root.tile-step), 0, max(0, root.tile-rows - 1));
+    property <int> file-shown: clamp((ceil(area.visible-height / root.tile-step) + 1) * root.cols, 0, root.files - root.file-first);
+    property <int> report-first: root.folders + root.file-first;
+    function report() {
+        if area.visible-height > 0px {
+            FilesState.viewport(root.report-first, root.file-shown);
+        }
+    }
+    changed report-first => { root.report(); }
+    changed file-shown => { root.report(); }
+    init => {
+        Columns.width = area.visible-width;
+        root.report();
+    }
+    property <length> shown-width: area.visible-width;
+    changed shown-width => { Columns.width = root.shown-width; }
+
+    // ---- Pointer ----
+    property <int> press-item: -1;
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> armed;
+    property <bool> moved;
+    // What is dragged now started here: the pointer stays ours until it is let go.
+    property <int> drop-item: !FilesState.drag-active || FilesState.drag-x < area.absolute-position.x
+            || FilesState.drag-x > area.absolute-position.x + area.visible-width
+            || FilesState.drag-y < area.absolute-position.y || FilesState.drag-y > area.absolute-position.y + area.visible-height
+        ? -1 : root.hit(FilesState.drag-x - area.absolute-position.x, FilesState.drag-y - area.absolute-position.y - area.content-y);
+    property <string> drop-key: root.drop-item >= 0 && root.drop-item < root.folders ? FilesState.items[root.drop-item].id : "";
+    property <string> last-drop;
+    changed drop-key => {
+        if root.drop-key != "" {
+            FilesState.drag-target = root.drop-key;
+        } else if FilesState.drag-target == root.last-drop {
+            FilesState.drag-target = "";
+        }
+        root.last-drop = root.drop-key;
+    }
+
+    function tap(item: FileTile) {
+        UiSound.play(6);
+        if FilesState.selection-count > 0 {
+            FilesState.choose(item.id, true, false);
+        } else if item.kind <= 3 {
+            FilesState.open(item.id);
+        } else {
+            FilesState.choose(item.id, false, false);
+            FilesState.details-page = true;
+        }
+    }
+    function menu-at(i: int, x: length, y: length) {
+        if i < 0 {
+            FilesState.choose("", false, false);
+            FilesState.open-menu(FilesMenu.place, x, y);
+            return;
+        }
+        if !FilesState.items[i].selected {
+            FilesState.choose(FilesState.items[i].id, false, false);
+        }
+        FilesState.place-menu("");
+        FilesState.open-menu(FilesMenu.items, x, y);
+    }
+
+    property <length> zoom-accum: 0px;
+    function zoom(delta: length) {
+        // Whole wheel clicks step at once, a touchpad adds up.
+        if abs(delta) >= 40px {
+            root.zoom-accum = 0px;
+        } else {
+            if (root.zoom-accum > 0px && delta < 0px) || (root.zoom-accum < 0px && delta > 0px) {
+                root.zoom-accum = 0px;
+            }
+            root.zoom-accum += delta;
+        }
+        let ticks = abs(delta) >= 40px
+            ? (delta > 0px ? max(1, round(delta / 60px)) : min(-1, round(delta / 60px)))
+            : (root.zoom-accum >= 0px ? floor(root.zoom-accum / 40px) : ceil(root.zoom-accum / 40px));
+        if abs(delta) < 40px && ticks != 0 {
+            root.zoom-accum -= ticks * 40px;
+        }
+        let next = clamp(FilesState.tile-size + ticks * 16, 100, 244);
+        if next != FilesState.tile-size {
+            FilesState.tile-size = next;
+            FilesState.preferences();
+        }
+    }
+
+    clip: true;
+    if root.header: ListHeader {
+        x: 0;
+        y: 0;
+        width: parent.width;
         height: 22px;
-        background: Theme.section-header;
-        border-width: 1px;
-        border-color: Theme.border-dark;
-        HorizontalLayout {
-            padding-left: 8px;
-            // Room for the list's scrollbar.
-            padding-right: 18px;
-            spacing: 8px;
-            Rectangle {
-                width: 14px;
+    }
+    area := ScrollArea {
+        x: 0;
+        y: root.header ? 22px : 0px;
+        width: parent.width;
+        height: parent.height - self.y;
+        content-height: max(1px, root.content);
+        ctrl-wheel(delta) => { if !root.list { root.zoom(delta); } }
+
+        // Stays in place while the items scroll under it, so a drag keeps its grab.
+        ta := TouchArea {
+            y: -area.content-y;
+            width: area.visible-width;
+            height: area.visible-height;
+            mouse-cursor: FilesState.drag-active ? (FilesState.drag-target != "" && FilesState.can-drop(FilesState.drag-target) ? copy : grabbing) : default;
+            property <int> under: self.has-hover && !FilesState.drag-active && !Theme.touch ? root.hit(self.mouse-x, self.mouse-y - area.content-y) : -1;
+            property <bool> held;
+            changed under => {
+                if self.under < 0 || self.pressed {
+                    Tip.hide();
+                } else {
+                    let item = FilesState.items[self.under];
+                    let top = self.absolute-position.y + root.item-y(self.under) + area.content-y;
+                    Tip.show(item.name + "\n" + item.type-label + (item.size != "" ? " · " + item.size : "")
+                        + (item.uploader != "" ? "\n" + (item.kind == 0 ? "Made by " : "Shared by ") + item.uploader + ", " + item.date : "")
+                        + (item.location != "" ? "\nIn " + item.location : ""),
+                        self.absolute-position.x + root.item-x(self.under) + (root.list ? 30px : 0px),
+                        top + (self.under < root.folders ? root.folder-height : root.tile-height) + 4px, top);
+                }
             }
-            SortHeader {
-                label: "Name";
-                column: 0;
-                active-asc: FilesState.sort-index == 2;
-                active-desc: FilesState.sort-index == 3;
-                horizontal-stretch: 1;
-                min-width: 54px;
+            pointer-event(e) => {
+                let i = root.hit(self.mouse-x, self.mouse-y - area.content-y);
+                if e.kind == PointerEventKind.down {
+                    Tip.hide();
+                    self.held = false;
+                    FilesState.focus-request += 1;
+                    if e.button == PointerEventButton.left {
+                        root.press-item = i;
+                        root.press-x = self.mouse-x;
+                        root.press-y = self.mouse-y;
+                        root.armed = i >= 0;
+                        root.moved = false;
+                        if !Theme.touch {
+                            // A selected item keeps the whole selection until it is clear that
+                            // this is a click and not the start of a drag.
+                            if i < 0 {
+                                if !e.modifiers.control && !e.modifiers.shift { FilesState.choose("", false, false); }
+                            } else if !FilesState.items[i].selected || e.modifiers.control || e.modifiers.shift {
+                                FilesState.choose(FilesState.items[i].id, e.modifiers.control, e.modifiers.shift);
+                                if e.modifiers.control || e.modifiers.shift { root.armed = false; }
+                            }
+                        }
+                    }
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if FilesState.drag-active {
+                        FilesState.drag-drop();
+                    } else if root.armed && !root.moved && !self.held && i == root.press-item {
+                        if Theme.touch {
+                            root.tap(FilesState.items[i]);
+                        } else {
+                            FilesState.choose(FilesState.items[i].id, false, false);
+                        }
+                    }
+                    root.armed = false;
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && !FilesState.drag-active {
+                    root.menu-at(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+                if e.kind == PointerEventKind.cancel {
+                    root.armed = false;
+                    FilesState.drag-active = false;
+                }
             }
-            Rectangle {
-                width: 26px;
+            moved => {
+                FilesState.drag-x = self.absolute-position.x + self.mouse-x;
+                FilesState.drag-y = self.absolute-position.y + self.mouse-y;
+                if root.armed && !root.moved && (abs(self.mouse-y - root.press-y) > 6px || abs(self.mouse-x - root.press-x) > 6px) {
+                    root.moved = true;
+                    if !Theme.touch {
+                        FilesState.drag-begin(FilesState.items[root.press-item].id);
+                    }
+                }
             }
-            if root.available > 650px: Cell {
-                text: "Type";
-                width: 80px;
+            double-clicked => {
+                let i = root.hit(self.mouse-x, self.mouse-y - area.content-y);
+                if i >= 0 && !root.moved && !Theme.touch {
+                    FilesState.open(FilesState.items[i].id);
+                }
             }
-            Grip { value <=> FilesState.size-width; low: 58; high: 160; reverse: true; }
-            SortHeader {
-                label: "Size";
-                column: 1;
-                align-right: true;
-                active-desc: FilesState.sort-index == 4;
-                active-asc: FilesState.sort-index == 5;
-                width: FilesState.size-width * 1px;
+            scroll-event(e) => {
+                if FilesState.drag-active {
+                    root.scroll-to(-area.content-y - e.delta-y * 1.6);
+                    return accept;
+                }
+                reject
             }
-            if root.available > 540px: Grip { value <=> FilesState.author-width; low: 60; high: 200; reverse: true; }
-            if root.available > 540px: Cell {
-                text: "Uploaded by";
-                width: FilesState.author-width * 1px;
+            // Touch: holding an item picks it, and then every tap adds to the selection.
+            Timer {
+                interval: 450ms;
+                running: Theme.touch && ta.pressed && root.armed && !root.moved && !ta.held;
+                triggered => {
+                    ta.held = true;
+                    UiSound.play(4);
+                    FilesState.choose(FilesState.items[root.press-item].id, true, false);
+                }
             }
-            if root.available > 770px: Cell {
-                text: "Folder";
-                width: 100px;
+
+            if root.caption > 0px && -area.content-y < root.folders-top: Caption {
+                x: root.pad + 2px;
+                y: root.pad + area.content-y - 3px;
+                height: root.caption;
+                text: FilesState.place == "all" && !FilesState.searching() ? "CHANNELS" : "FOLDERS";
             }
-            if root.available > 860px: SortHeader {
-                label: "Duration";
-                column: 5;
-                active-desc: FilesState.sort-index == 10;
-                active-asc: FilesState.sort-index == 11;
-                width: 66px;
+            if root.caption > 0px && root.files > 0: Caption {
+                x: root.pad + 2px;
+                y: root.files-top - root.caption + area.content-y - 3px;
+                height: root.caption;
+                text: FilesState.place == "all" && FilesState.sort-index == 0 && !FilesState.searching() ? "NEWEST FILES" : "FILES";
             }
-            if root.available > 980px: SortHeader {
-                label: "Resolution";
-                column: 4;
-                active-desc: FilesState.sort-index == 8;
-                active-asc: FilesState.sort-index == 9;
-                width: 94px;
+            if !root.list: Rectangle {
+                for n in root.folder-shown: FolderCard {
+                    property <int> index: root.folder-first + n;
+                    x: root.item-x(self.index);
+                    y: root.item-y(self.index) + area.content-y;
+                    width: root.folder-width;
+                    height: root.folder-height;
+                    data: FilesState.items[self.index];
+                    hovered: ta.under == self.index;
+                    dropping: root.drop-item == self.index && FilesState.can-drop(self.data.id);
+                    lifted: FilesState.drag-active && self.data.selected;
+                }
+                for n in root.file-shown: Tile {
+                    property <int> index: root.report-first + n;
+                    x: root.item-x(self.index);
+                    y: root.item-y(self.index) + area.content-y;
+                    width: root.tile-width;
+                    height: root.tile-height;
+                    data: FilesState.items[self.index];
+                    hovered: ta.under == self.index;
+                    lifted: FilesState.drag-active && self.data.selected;
+                }
             }
-            if root.available > 1100px: SortHeader {
-                label: "Modified";
-                column: 3;
-                active-desc: FilesState.sort-index == 6;
-                active-asc: FilesState.sort-index == 7;
-                width: 110px;
+            if root.list: Rectangle {
+                property <int> first: clamp(floor(-area.content-y / root.row-height), 0, max(0, root.total - 1));
+                for n in clamp(ceil(area.visible-height / root.row-height) + 1, 0, root.total - self.first): ListRow {
+                    property <int> index: parent.first + n;
+                    x: 0;
+                    y: root.item-y(self.index) + area.content-y;
+                    width: ta.width;
+                    height: root.row-height;
+                    data: FilesState.items[self.index];
+                    striped: Math.mod(self.index, 2) == 1;
+                    hovered: ta.under == self.index;
+                    dropping: root.drop-item == self.index && self.index < root.folders && FilesState.can-drop(self.data.id);
+                    lifted: FilesState.drag-active && self.data.selected;
+                }
             }
-            if root.available > 385px: Grip { value <=> FilesState.date-width; low: 80; high: 190; reverse: true; }
-            if root.available > 385px: SortHeader {
-                label: "Added";
-                column: 2;
-                active-desc: FilesState.sort-index == 0;
-                active-asc: FilesState.sort-index == 1;
-                width: FilesState.date-width * 1px;
+            if FilesState.empty-title != "": Empty {
+                x: 16px;
+                width: parent.width - 32px;
+                height: self.preferred-height;
+                y: root.folders == 0 ? max(12px, (area.visible-height - self.height) * 0.42)
+                    : root.folders-end + 24px + area.content-y;
             }
         }
     }
-    property <int> cursor: FilesState.cursor;
-    changed cursor => {
-        if root.cursor >= 0 {
-            list.ensure-row-visible(root.cursor, ScrollBehavior.instant);
-        }
-    }
-    list := ListView {
-        for tile in FilesState.list: ListRow {
-            available: root.available;
-            data: tile;
-        }
+    EdgeScroll {
+        active: FilesState.drag-active && FilesState.drag-x >= area.absolute-position.x && FilesState.drag-x <= area.absolute-position.x + area.width;
+        at: FilesState.drag-y - area.absolute-position.y;
+        span: area.visible-height;
+        scroll(by) => { root.scroll-to(-area.content-y + by); }
     }
 }

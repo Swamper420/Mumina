@@ -1,15 +1,58 @@
 //! Embedded static PWA asset serving, `/ca.crt`, `/ca.mobileconfig`, and `/setup` helper page.
 
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::LazyLock;
+
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
 use super::WebAppState;
 use super::ca::build_ios_mobileconfig;
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
+
+struct CachedAsset {
+    raw: &'static [u8],
+    etag: String,
+    gzip: Option<Vec<u8>>,
+    gzip_etag: Option<String>,
+}
+
+impl CachedAsset {
+    fn build(path: &str, raw: &'static [u8]) -> Self {
+        let hash = hex::encode(Sha256::digest(raw));
+        let etag = format!("\"{hash}\"");
+        let gzip = if is_compressible(path) {
+            let mut enc = GzEncoder::new(Vec::new(), Compression::best());
+            (enc.write_all(raw).is_ok())
+                .then(|| enc.finish().ok())
+                .flatten()
+                .filter(|gz| gz.len() < raw.len())
+        } else {
+            None
+        };
+        let gzip_etag = gzip.as_ref().map(|_| format!("\"{hash}-gz\""));
+        Self {
+            raw,
+            etag,
+            gzip,
+            gzip_etag,
+        }
+    }
+}
+
+static ASSET_CACHE: LazyLock<HashMap<&'static str, CachedAsset>> = LazyLock::new(|| {
+    EMBEDDED_ASSETS
+        .iter()
+        .map(|&(path, bytes)| (path, CachedAsset::build(path, bytes)))
+        .collect()
+});
 
 /// `GET /ca.crt`: downloads the auto-generated local Root CA in PEM format.
 pub(crate) async fn get_ca_crt(State(app): State<WebAppState>) -> Response {
@@ -126,15 +169,15 @@ pub async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
         raw_path
     };
 
-    if let Some((_, bytes)) = EMBEDDED_ASSETS.iter().find(|(k, _)| *k == lookup) {
-        return asset_response(lookup, bytes, &headers);
+    if let Some(asset) = ASSET_CACHE.get(lookup) {
+        return asset_response_cached(lookup, asset, &headers);
     }
 
     // SPA fallback to index.html for routes without a file extension.
     if !lookup.contains('.')
-        && let Some((_, bytes)) = EMBEDDED_ASSETS.iter().find(|(k, _)| *k == "index.html")
+        && let Some(asset) = ASSET_CACHE.get("index.html")
     {
-        return asset_response("index.html", bytes, &headers);
+        return asset_response_cached("index.html", asset, &headers);
     }
 
     if EMBEDDED_ASSETS.is_empty() {
@@ -148,31 +191,81 @@ pub async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
     (StatusCode::NOT_FOUND, "not found").into_response()
 }
 
+fn is_compressible(path: &str) -> bool {
+    path.ends_with(".html")
+        || path.ends_with(".js")
+        || path.ends_with(".mjs")
+        || path.ends_with(".css")
+        || path.ends_with(".wasm")
+        || path.ends_with(".webmanifest")
+        || path.ends_with(".json")
+        || path.ends_with(".svg")
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| {
+            let mut parts = item.split(';');
+            let coding = parts.next().map(str::trim).unwrap_or("");
+            if !coding.eq_ignore_ascii_case("gzip") {
+                return false;
+            }
+            for param in parts {
+                if let Some(q) = param.trim().strip_prefix("q=")
+                    && q.trim().parse::<f32>().ok() == Some(0.0)
+                {
+                    return false;
+                }
+            }
+            true
+        })
+}
+
 /// The modules, the worklet and the WASM only work with the ones from their own release, so the
 /// browser asks about each on every load. The `ETag` spares it the bytes when nothing changed.
-fn asset_response(path: &str, bytes: &'static [u8], request: &HeaderMap) -> Response {
-    let etag = format!("\"{}\"", hex::encode(Sha256::digest(bytes)));
+fn asset_response_cached(path: &str, asset: &CachedAsset, request: &HeaderMap) -> Response {
+    let use_gzip = asset.gzip.is_some() && accepts_gzip(request);
+    let etag = if use_gzip {
+        asset.gzip_etag.as_deref().unwrap_or(&asset.etag)
+    } else {
+        &asset.etag
+    };
     let known = request
         .get_all(header::IF_NONE_MATCH)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|tag| tag.trim().trim_start_matches("W/") == etag);
-    let (status, bytes) = if known {
-        (StatusCode::NOT_MODIFIED, b"".as_slice())
+    let (status, body) = if known {
+        (StatusCode::NOT_MODIFIED, Body::empty())
+    } else if use_gzip {
+        (
+            StatusCode::OK,
+            Body::from(asset.gzip.as_deref().unwrap_or(asset.raw).to_vec()),
+        )
     } else {
-        (StatusCode::OK, bytes)
+        (StatusCode::OK, Body::from(asset.raw))
     };
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type_for(path))
         .header(header::CACHE_CONTROL, "no-cache")
         .header(header::ETAG, etag);
+    if asset.gzip.is_some() {
+        builder = builder.header(header::VARY, "Accept-Encoding");
+    }
+    if use_gzip {
+        builder = builder.header(header::CONTENT_ENCODING, "gzip");
+    }
     if path == "sw.js" {
         builder = builder.header("Service-Worker-Allowed", "/");
     }
     builder
-        .body(Body::from(bytes))
+        .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -209,6 +302,13 @@ fn escape_html(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
+    fn asset_response(path: &str, bytes: &'static [u8], request: &HeaderMap) -> Response {
+        let cached = CachedAsset::build(path, bytes);
+        asset_response_cached(path, &cached, request)
+    }
 
     #[test]
     fn assets_are_revalidated_and_only_resent_when_changed() {
@@ -227,5 +327,40 @@ mod tests {
                 StatusCode::OK
             );
         }
+    }
+
+    #[tokio::test]
+    async fn compressible_assets_serve_gzip_when_accepted() {
+        const PAYLOAD: &[u8] =
+            b"function mumina() { return 'hello world hello world hello world hello world'; }";
+        let cached = CachedAsset::build("js/app.js", PAYLOAD);
+        assert!(cached.gzip.is_some());
+
+        let mut req = HeaderMap::new();
+        req.insert(header::ACCEPT_ENCODING, "br, gzip".parse().unwrap());
+        let resp = asset_response_cached("js/app.js", &cached, &req);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(resp.headers()[header::VARY], "Accept-Encoding");
+
+        let etag = resp.headers()[header::ETAG].clone();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(bytes.len() < PAYLOAD.len());
+        let mut decoded = Vec::new();
+        GzDecoder::new(bytes.as_ref())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, PAYLOAD);
+
+        req.insert(header::IF_NONE_MATCH, etag);
+        let not_mod = asset_response_cached("js/app.js", &cached, &req);
+        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+
+        let mut rejected = HeaderMap::new();
+        rejected.insert(header::ACCEPT_ENCODING, "gzip;q=0".parse().unwrap());
+        let plain = asset_response_cached("js/app.js", &cached, &rejected);
+        assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
     }
 }

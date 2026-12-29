@@ -1,0 +1,489 @@
+// The bars around the files: the way to the open folder and the search, what one can do here, and
+// the strip at the bottom about the selection.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, FlatIconButton, Icon, ProgressBar, TipArea, UiSound } from "widgets.slint";
+import { FileAction, FileCrumb, FilesMenu, FilesState, FileType } from "files_state.slint";
+import { KindIcon } from "files_tile.slint";
+
+/// One step of the way: opens that folder, and takes what is dropped on it.
+component Crumb inherits Rectangle {
+    in property <FileCrumb> data;
+    in property <bool> last;
+    in property <image> icon;
+    in property <length> longest: 170px;
+    property <bool> over: FilesState.drag-active && !root.last
+        && FilesState.drag-x >= self.absolute-position.x && FilesState.drag-x < self.absolute-position.x + self.width
+        && FilesState.drag-y >= self.absolute-position.y && FilesState.drag-y < self.absolute-position.y + self.height;
+    changed over => {
+        if root.over {
+            FilesState.drag-target = root.data.key;
+        } else if FilesState.drag-target == root.data.key {
+            FilesState.drag-target = "";
+        }
+    }
+    property <bool> dropping: root.over && FilesState.can-drop(root.data.key);
+    width: min(root.longest, content.preferred-width);
+    border-radius: Theme.radius-xs;
+    border-width: root.dropping ? 2px : 0px;
+    border-color: #6ec6ff;
+    background: root.dropping ? Theme.row-selected : ta.has-hover && !root.last ? Theme.btn-hover : transparent;
+    content := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: Theme.touch ? 15px : 13px;
+            tone: root.last ? Theme.text : Theme.text-secondary;
+        }
+        if root.data.name != "": Text {
+            text: root.data.name;
+            color: root.last ? Theme.text-bright : Theme.text-secondary;
+            font-size: Theme.font-size;
+            font-weight: root.last ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TipArea {
+        tip: root.data.name.character-count > 20 ? root.data.name : "";
+        mouse-cursor: root.last ? default : pointer;
+        clicked => {
+            if !root.last {
+                UiSound.play(6);
+                FilesState.go(root.data.key);
+            }
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.data.name;
+    accessible-action-default => { FilesState.go(root.data.key); }
+}
+
+/// Where one is, from "All files" down. When there is no room for the whole way, its middle is left
+/// out.
+component AddressBar inherits Rectangle {
+    property <int> count: FilesState.crumbs.length;
+    property <int> room: max(1, floor((root.width - 60px) / (Theme.touch ? 120px : 110px)));
+    property <int> skipped: max(0, root.count - 1 - root.room);
+    property <length> longest: max(60px, (root.width - 60px) / min(root.room, max(1, root.count - 1)) - 14px);
+    height: Theme.touch ? Theme.control-height : 24px;
+    border-width: 1px;
+    border-color: Theme.border-inset;
+    border-radius: Theme.radius-xs;
+    background: Theme.input;
+    min-width: 80px;
+    clip: true;
+    // Its place is given, so its size does not come from what is in it.
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding: 1px;
+        padding-left: 2px;
+        alignment: start;
+        Crumb {
+            data: { key: "all", name: root.count == 1 ? FilesState.place-name : "" };
+            icon: FilesState.place == "mine" ? @image-url("icons/person.svg")
+                : FilesState.place == "opened" ? @image-url("icons/history.svg")
+                : @image-url("icons/grid.svg");
+            last: root.count == 1;
+        }
+        if root.skipped > 0: Crumb {
+            data: { key: FilesState.crumbs[root.skipped].key, name: "…" };
+        }
+        for i in max(0, root.count - 1 - root.skipped): HorizontalLayout {
+            Icon {
+                source: @image-url("icons/chevron-right.svg");
+                size: 8px;
+                tone: Theme.text-muted;
+            }
+            Crumb {
+                data: FilesState.crumbs[root.skipped + 1 + i];
+                last: root.skipped + 2 + i == root.count;
+                longest: root.longest;
+            }
+        }
+    }
+}
+
+component SearchBox inherits Rectangle {
+    out property <bool> has-focus: box.has-focus;
+    callback done();
+    height: Theme.touch ? Theme.control-height : 24px;
+    box := AeroLineEdit {
+        width: parent.width;
+        height: parent.height;
+        placeholder: FilesState.crumbs.length > 1 ? "Search in " + FilesState.place-name : "Search files";
+        tip: "Also finds ext:mp4 from:Alice size:>100MB #Music\nand after:2026-01-01 before:2026-02-01";
+        text <=> FilesState.query;
+        edited => { FilesState.filters-changed(); }
+        accepted => { root.done(); }
+    }
+    if FilesState.query != "" || Theme.touch: FlatIconButton {
+        x: parent.width - self.width - 1px;
+        y: 1px;
+        width: Theme.touch ? 36px : 22px;
+        height: parent.height - 2px;
+        icon: @image-url("icons/close.svg");
+        icon-size: Theme.touch ? 12px : 9px;
+        tip: "Clear the search";
+        clicked => {
+            FilesState.query = "";
+            FilesState.search-open = false;
+            FilesState.filters-changed();
+        }
+    }
+    public function focus-input() {
+        box.focus-input();
+        box.select-all();
+    }
+}
+
+/// Shows only one kind of file.
+component TypeToggle inherits Rectangle {
+    in property <FileType> type;
+    property <bool> active: FilesState.category == root.type.id;
+    property <bool> usable: root.type.count > 0 || root.active;
+    width: Theme.touch ? 34px : 28px;
+    border-radius: Theme.radius-xs;
+    border-width: 1px;
+    border-color: root.active ? Theme.border-pressed : ta.has-hover && root.usable ? Theme.border-control : transparent;
+    background: root.active ? Theme.btn-active : ta.has-hover && root.usable ? Theme.btn-hover : transparent;
+    KindIcon {
+        kind: root.type.id;
+        width: Theme.touch ? 17px : 14px;
+        height: self.width;
+        opacity: root.usable ? 1 : 0.3;
+    }
+    ta := TipArea {
+        tip: root.active ? "Show everything again" : "Only " + root.type.label.to-lowercase() + " (" + root.type.count + ")";
+        mouse-cursor: root.usable ? pointer : default;
+        clicked => { root.toggle(); }
+    }
+    function toggle() {
+        if root.usable {
+            UiSound.play(root.active ? 5 : 4);
+            FilesState.category = root.active ? 0 : root.type.id;
+            FilesState.filters-changed();
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.type.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.toggle(); }
+}
+
+component Way inherits HorizontalLayout {
+    in property <bool> narrow;
+    in property <bool> search-row;
+    in property <int> focus-request;
+    out property <bool> searching: search.has-focus;
+    callback search-done();
+    spacing: Theme.touch ? 4px : 3px;
+    changed focus-request => { search.focus-input(); }
+    if !root.narrow: FlatIconButton {
+        icon: @image-url("icons/arrow-left.svg");
+        tip: "Back (Alt+Left)";
+        width: 26px;
+        height: 24px;
+        enabled: FilesState.can-back;
+        clicked => { FilesState.history(-1); }
+    }
+    if !root.narrow: FlatIconButton {
+        icon: @image-url("icons/arrow-right.svg");
+        tip: "Forward (Alt+Right)";
+        width: 26px;
+        height: 24px;
+        enabled: FilesState.can-forward;
+        clicked => { FilesState.history(1); }
+    }
+    if !root.search-row: FlatIconButton {
+        icon: @image-url("icons/arrow-up.svg");
+        tip: "Up one folder (Alt+Up)";
+        width: Theme.touch ? 36px : 26px;
+        height: Theme.touch ? Theme.control-height : 24px;
+        enabled: FilesState.place != "all";
+        clicked => { FilesState.go-up(); }
+    }
+    if !root.search-row: AddressBar { horizontal-stretch: 1; }
+    search := SearchBox {
+        visible: !root.narrow || root.search-row;
+        width: root.search-row ? root.width - 2 * 6px : root.narrow ? 0px : 210px;
+        done => { root.search-done(); }
+    }
+    if root.narrow && !root.search-row: FlatIconButton {
+        icon: @image-url("icons/search.svg");
+        tip: "Search";
+        clicked => {
+            FilesState.search-open = true;
+            search.focus-input();
+        }
+    }
+    if root.narrow && !root.search-row: FlatIconButton {
+        icon: @image-url("icons/list.svg");
+        tip: "All folders";
+        active: FilesState.nav-open;
+        clicked => { FilesState.nav-open = !FilesState.nav-open; }
+    }
+}
+
+component Tools inherits HorizontalLayout {
+    in property <bool> narrow;
+    in property <bool> has-details;
+    spacing: Theme.touch ? 4px : 5px;
+    AeroButton {
+        primary: true;
+        icon: @image-url("icons/upload.svg");
+        text: root.narrow ? "" : "Upload…";
+        enabled: FilesState.status == 1 && FilesState.upload-target != "";
+        tip: "Upload files to " + FilesState.upload-target + ". You can also drop files and folders here";
+        clicked => { FilesState.act(FileAction.upload); }
+    }
+    AeroButton {
+        icon: @image-url("icons/folder-plus.svg");
+        text: root.narrow ? "" : "New folder";
+        enabled: FilesState.status == 1 && FilesState.upload-target != "";
+        tip: "New folder in " + FilesState.upload-target + " (Ctrl+Shift+N)";
+        clicked => {
+            FilesState.place-menu(FilesState.place);
+            FilesState.act-menu(FileAction.new-folder);
+        }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    HorizontalLayout {
+        spacing: 1px;
+        for t in FilesState.types: TypeToggle { type: t; }
+    }
+    Rectangle { horizontal-stretch: root.narrow ? 1 : 0; width: root.narrow ? self.preferred-width : 4px; }
+    if !Theme.touch: VerticalLayout {
+        alignment: center;
+        AeroComboBox {
+            width: 138px;
+            horizontal-stretch: 0;
+            model: FilesState.sort-options;
+            current-index <=> FilesState.sort-index;
+            tip: "Sort order";
+            selected => { FilesState.filters-changed(); }
+        }
+    }
+    if !root.narrow: AeroButton {
+        icon: FilesState.view-mode == 0 ? @image-url("icons/list.svg") : @image-url("icons/grid.svg");
+        tip: FilesState.view-mode == 0 ? "Show as a list" : "Show as pictures (Ctrl+wheel changes their size)";
+        clicked => {
+            FilesState.view-mode = 1 - FilesState.view-mode;
+            FilesState.preferences();
+        }
+    }
+    if root.has-details: AeroButton {
+        icon: @image-url("icons/info.svg");
+        active: FilesState.details-open;
+        tip: FilesState.details-open ? "Hide the details" : "Show the details";
+        clicked => {
+            FilesState.details-open = !FilesState.details-open;
+            FilesState.preferences();
+        }
+    }
+    more := AeroButton {
+        icon: @image-url("icons/more.svg");
+        tip: "More";
+        clicked => {
+            FilesState.open-menu(FilesMenu.more, self.absolute-position.x + self.width - 230px, self.absolute-position.y + self.height + 2px);
+        }
+    }
+}
+
+/// The way here, history and search (`way`), and what one can do here (`tools`). Phones held
+/// sideways have both in one row.
+export component FilesToolbar inherits Rectangle {
+    in property <bool> narrow;
+    in property <bool> flat;
+    // The details have a place of their own next to the files.
+    in property <bool> has-details;
+    out property <bool> searching;
+    callback search-done();
+    property <length> bar-height: Theme.touch ? 44px : 34px;
+    property <bool> search-row: root.narrow && FilesState.search-open;
+    property <int> focus-search-request;
+    height: root.flat ? root.bar-height : 2 * root.bar-height;
+    background: Theme.toolbar;
+
+    public function focus-search() {
+        FilesState.search-open = true;
+        root.focus-search-request += 1;
+    }
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.inner-highlight;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border-dark;
+    }
+    way := Way {
+        x: 0;
+        y: 0;
+        width: root.flat && !root.search-row ? parent.width - 450px : parent.width;
+        height: root.bar-height;
+        padding: 6px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        narrow: root.narrow;
+        search-row: root.search-row;
+        focus-request: root.focus-search-request;
+        search-done => { root.search-done(); }
+    }
+    if !(root.flat && root.search-row): Tools {
+        x: root.flat ? parent.width - 450px : 0px;
+        y: root.flat ? 0px : root.bar-height;
+        width: root.flat ? 450px : parent.width;
+        height: root.bar-height;
+        padding: 6px;
+        padding-top: root.flat ? 5px : 3px;
+        padding-bottom: root.flat ? 5px : 7px;
+        narrow: root.narrow;
+        has-details: root.has-details;
+    }
+}
+
+/// The strip at the bottom: what is here, or what one can do with the selection. It never comes or
+/// goes, so nothing jumps when something is picked.
+export component SelectionStrip inherits Rectangle {
+    in property <bool> narrow;
+    property <bool> picked: FilesState.selection-count > 0;
+    height: Theme.touch ? 48px : 32px;
+    background: root.picked ? Theme.row-selected-glass : Theme.statusbar;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: root.picked ? Theme.row-hover-border : Theme.border-dark;
+    }
+    HorizontalLayout {
+        padding-left: root.picked ? 3px : 11px;
+        padding-right: 6px;
+        spacing: 5px;
+        if root.picked: VerticalLayout {
+            alignment: center;
+            FlatIconButton {
+                width: Theme.touch ? 36px : 24px;
+                height: Theme.touch ? 36px : 24px;
+                icon: @image-url("icons/close.svg");
+                icon-size: Theme.touch ? 12px : 9px;
+                tip: "Select nothing (Esc)";
+                clicked => { FilesState.choose("", false, false); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.picked ? FilesState.subject.title : FilesState.summary;
+                    color: root.picked ? Theme.text-bright : Theme.text-secondary;
+                    font-size: root.picked ? Theme.font-size : Theme.font-size-small;
+                    font-weight: root.picked ? 600 : 400;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.narrow ? "" : root.picked ? FilesState.subject.detail
+                        : FilesState.upload-target != "" && FilesState.status == 1 ? "Files dropped here go to " + FilesState.upload-target : "";
+                    color: root.picked ? Theme.text-secondary : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-alignment: root.picked ? left : right;
+                }
+            }
+        }
+        if FilesState.transfer-text != "" && !(root.picked && root.narrow): Rectangle {
+            width: transfers.preferred-width;
+            transfers := VerticalLayout {
+                alignment: center;
+                AeroButton {
+                    compact: !Theme.touch;
+                    text: FilesState.transfer-text;
+                    icon: @image-url("icons/download.svg");
+                    active: FilesState.transfers-open;
+                    tip: "Uploads and downloads";
+                    clicked => { FilesState.transfers-open = !FilesState.transfers-open; }
+                }
+            }
+            if FilesState.transferring: ProgressBar {
+                x: 2px;
+                y: parent.height - 5px;
+                width: parent.width - 4px;
+                height: 3px;
+                progress: FilesState.transfer-progress;
+                fill: Theme.border-accent;
+                track: Theme.input;
+            }
+        }
+        if root.picked && FilesState.subject.can-open: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                icon: FilesState.subject.item.kind == 0 ? @image-url("icons/folder.svg")
+                    : FilesState.subject.item.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
+                text: root.narrow ? "" : FilesState.subject.item.kind == 0 ? "Open" : FilesState.subject.item.kind == 1 ? "View" : "Play";
+                tip: "Open it here (Enter)";
+                clicked => { FilesState.act(FileAction.open); }
+            }
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                icon: @image-url("icons/download.svg");
+                text: root.narrow ? "" : "Download";
+                enabled: FilesState.subject.can-download;
+                tip: "Save to your Downloads folder";
+                clicked => { FilesState.act(FileAction.download); }
+            }
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                icon: @image-url("icons/folder-move.svg");
+                text: root.narrow ? "" : "Move…";
+                enabled: FilesState.subject.can-move;
+                tip: FilesState.subject.can-move ? "Move to another folder. You can also drag it there" : "Only the person who shared it, or an admin, can move it";
+                clicked => { FilesState.act(FileAction.move); }
+            }
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                danger: true;
+                icon: @image-url("icons/trash.svg");
+                text: root.narrow ? "" : "Delete";
+                enabled: FilesState.subject.can-delete;
+                tip: FilesState.subject.can-delete ? "Delete (Del)" : "Only the person who shared it, or an admin, can delete it";
+                clicked => { FilesState.act(FileAction.delete); }
+            }
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: !Theme.touch;
+                icon: @image-url("icons/more.svg");
+                tip: "More";
+                clicked => {
+                    FilesState.place-menu("");
+                    FilesState.open-menu(FilesMenu.items, self.absolute-position.x + self.width - 230px, self.absolute-position.y);
+                }
+            }
+        }
+    }
+}

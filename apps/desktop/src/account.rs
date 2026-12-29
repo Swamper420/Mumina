@@ -363,7 +363,6 @@ pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
     }
     st.set_connected(account.is_some());
     st.set_is_admin(access.as_ref().is_some_and(|a| a.admin));
-    st.set_moderation(snap.capabilities.moderation);
     let can_invite = access.as_ref().is_some_and(|a| a.invite);
     st.set_can_invite(can_invite);
     let ss = app.ui.global::<SettingsState>();

@@ -44,7 +44,11 @@ pub use chat::{
     ReplyPreview, ServerEmoji, SocialEvent,
 };
 pub use control::{ChannelInfo, ControlMessage, PeerInfo};
-pub use files::{FILES_LIST_PAGE, FilesFrame, SharedFileDto, can_manage_shared_file};
+pub use files::{
+    FILES_LIST_PAGE, FOLDERS_LIST_PAGE, FilesFrame, FilesPlace, FolderDto, FolderId,
+    MAX_FILES_PER_MOVE, MAX_FOLDER_DEPTH, MAX_FOLDER_NAME_CHARS, MAX_FOLDERS, SharedFileDto,
+    can_manage_folder, can_manage_shared_file, clean_folder_name,
+};
 pub use media::{
     AttachmentMetaDto, ChunkUploadAck, ChunkUploadHeader, ChunkedDownloadRequest,
     ChunkedDownloadResponse, ChunkedUploadInit, ChunkedUploadInitResponse,

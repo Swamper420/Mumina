@@ -473,19 +473,24 @@ impl ClientController {
         media_id: &str,
         observer: &crate::TransferObserver,
     ) -> Result<SavedMediaInfo, ClientError> {
-        let (session, downloads_dir) = {
-            let guard = self.state.read().await;
-            let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            (sess, guard.transfers.downloads_dir.clone())
-        };
+        let dir = self.state.read().await.transfers.downloads_dir.clone();
+        self.save_media_to(media_id, dir, observer).await
+    }
 
+    /// Download into `dir`, which exists.
+    pub(super) async fn save_media_to(
+        &self,
+        media_id: &str,
+        dir: std::path::PathBuf,
+        observer: &crate::TransferObserver,
+    ) -> Result<SavedMediaInfo, ClientError> {
+        let session = self.active_session().await;
+        let session = session.ok_or(ClientError::NotConnected)?;
         let obs = observer.with_default_limit(Arc::clone(&self.download_limit_bps));
-        let (meta, staging) = session
-            .download_media_staged(media_id, &downloads_dir, &obs)
-            .await?;
+        let (meta, staging) = session.download_media_staged(media_id, &dir, &obs).await?;
         let name = meta.filename.clone();
         let final_dest = tokio::task::spawn_blocking(move || {
-            super::chat_transfer::publish(staging, &downloads_dir, &name)
+            super::chat_transfer::publish(staging, &dir, &name)
         })
         .await
         .map_err(|e| ClientError::MediaError(e.to_string()))??;

@@ -25,6 +25,9 @@ use mumina_protocol::is_watch_party_mime;
 use mumina_session::guess_mime_from_filename;
 use tracing::{error, info, warn};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Longest utterance the echo mode repeats.
 const MAX_ECHO_SECONDS: usize = 15;
 
