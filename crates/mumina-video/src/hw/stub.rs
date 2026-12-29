@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use super::{DecodeTarget, DecodedPicture, EncodedPacket, H264EncoderConfig};
-use crate::{CapturedFrame, VideoError};
+use super::{DecodeTarget, DecodedPicture, EncodedPacket, H264EncoderConfig, LiveBitrate};
+use crate::{CapturedFrame, GpuSurface, VideoError};
 
 const REASON: &str = "this build of Mumina was compiled without FFmpeg (H.264) support";
 
@@ -21,8 +21,26 @@ impl H264Encoder {
         Err(VideoError::CodecUnavailable(REASON.to_string()))
     }
 
-    pub fn open_verified(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
+    pub fn open_verified(
+        name: &str,
+        config: &H264EncoderConfig,
+        _gpu: Option<&GpuSurface>,
+    ) -> Result<Self, VideoError> {
         Self::open(name, config)
+    }
+
+    #[must_use]
+    pub fn accepts(&self, _surface: &GpuSurface) -> bool {
+        false
+    }
+
+    #[must_use]
+    pub fn live_bitrate(&self) -> LiveBitrate {
+        LiveBitrate::Unsupported
+    }
+
+    pub fn set_bitrate_kbps(&mut self, _kbps: u32) -> Result<bool, VideoError> {
+        Ok(false)
     }
 
     #[must_use]
@@ -62,6 +80,8 @@ impl H264Decoder {
     }
 
     pub fn flush(&mut self) {}
+
+    pub fn recycle(&mut self, _data: Vec<u8>) {}
 
     pub fn decode(
         &mut self,
