@@ -217,6 +217,8 @@ pub(super) async fn handle_control_message(
             }
         }
         ControlMessage::StartScreenShare {
+            generation,
+            format_rev,
             width,
             height,
             fps,
@@ -232,6 +234,8 @@ pub(super) async fn handle_control_message(
                 guard.start_screen_share(
                     session_id,
                     ScreenShareRequest {
+                        generation,
+                        format_rev,
                         width,
                         height,
                         fps,

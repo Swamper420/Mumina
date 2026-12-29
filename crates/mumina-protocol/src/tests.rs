@@ -234,56 +234,31 @@ fn channel_crud_control_messages_round_trip() {
 }
 
 #[test]
-fn video_frame_and_tiles_round_trip() {
-    let tiles = vec![
-        VideoTile {
-            x: 0,
-            y: 0,
-            width: 64,
-            height: 64,
-            jpeg_payload: Bytes::from_static(&[0xff, 0xd8, 0x01, 0xff, 0xd9]),
-        },
-        VideoTile {
-            x: 128,
-            y: 64,
-            width: 64,
-            height: 64,
-            jpeg_payload: Bytes::from_static(&[0xff, 0xd8, 0x02, 0x03, 0xff, 0xd9]),
-        },
-    ];
-    let tile_payload = encode_jpeg_tiles(&tiles).expect("encode tiles");
-    let decoded_tiles = decode_jpeg_tiles(tile_payload.clone(), 1280, 720).expect("decode tiles");
-    assert_eq!(decoded_tiles, tiles);
-
-    // Out-of-bounds tile must be rejected.
-    assert!(decode_jpeg_tiles(tile_payload.clone(), 100, 100).is_err());
-
+fn video_frames_round_trip_and_retired_codecs_are_refused() {
     let frame = VideoFrame {
         version: PROTOCOL_VERSION,
-        codec: VideoCodec::JpegTiles,
+        codec: VideoCodec::H264,
         flags: VideoFlags::KEYFRAME,
         channel_id: 2,
         sender_id: 9,
+        generation: 0xDEAD_BEEF,
+        format_rev: 3,
         seq: 42,
-        width: 1280,
-        height: 720,
-        timestamp_ms: 12_345,
-        payload: tile_payload,
+        width: 3840,
+        height: 2160,
+        // Past what 32 bits of microseconds could hold.
+        timestamp_us: 7_200_000_123,
+        payload: Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x88]),
     };
     let encoded = frame.encode().expect("encode video frame");
+    assert_eq!(encoded.len(), frame.wire_len());
     assert_eq!(encoded.len(), VIDEO_FRAME_HEADER_LEN + frame.payload.len());
-    let decoded = VideoFrame::decode(encoded).expect("decode video frame");
-    assert_eq!(decoded, frame);
-    assert!(decoded.flags.contains(VideoFlags::KEYFRAME));
-
-    let h264 = VideoFrame {
-        codec: VideoCodec::H264,
-        payload: Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x88]),
-        ..frame
-    };
-    let decoded = VideoFrame::decode(h264.encode().expect("encode h264")).expect("decode");
-    assert_eq!(decoded.codec, VideoCodec::H264);
-    assert_eq!(VideoCodec::try_from(3).expect("codec 3"), VideoCodec::H264);
+    // Readers frame on a payload length at the end of the header.
+    assert_eq!(
+        encoded[VIDEO_FRAME_HEADER_LEN - 4..VIDEO_FRAME_HEADER_LEN],
+        6u32.to_be_bytes()
+    );
+    assert_eq!(VideoFrame::decode(encoded.clone()).expect("decode"), frame);
 
     let audio = VideoFrame {
         codec: VideoCodec::Opus,
@@ -296,7 +271,45 @@ fn video_frame_and_tiles_round_trip() {
     let decoded = VideoFrame::decode(audio.encode().expect("encode opus")).expect("decode");
     assert_eq!(decoded, audio);
     assert!(decoded.codec.is_audio() && !VideoCodec::H264.is_audio());
-    assert!(VideoCodec::try_from(5).is_err());
+
+    // 1 and 2 were JPEG and JPEG tiles.
+    for retired in [0u8, 1, 2, 5] {
+        let mut raw = encoded.to_vec();
+        raw[1] = retired;
+        assert!(matches!(
+            VideoFrame::decode(raw.into()),
+            Err(ProtocolError::UnknownVideoCodec(tag)) if tag == retired
+        ));
+    }
+    assert_eq!(VideoCodec::try_from(3).expect("codec 3"), VideoCodec::H264);
+    assert_eq!(VideoCodec::try_from(4).expect("codec 4"), VideoCodec::Opus);
+}
+
+#[test]
+fn a_video_frame_may_have_four_mebibytes_and_not_one_more() {
+    let frame = |len: usize| VideoFrame {
+        version: PROTOCOL_VERSION,
+        codec: VideoCodec::H264,
+        flags: VideoFlags::KEYFRAME,
+        channel_id: 1,
+        sender_id: 1,
+        generation: 1,
+        format_rev: 0,
+        seq: 0,
+        width: 16,
+        height: 16,
+        timestamp_us: 0,
+        payload: Bytes::from(vec![0u8; len]),
+    };
+    let largest = frame(MAX_VIDEO_FRAME_BYTES).encode().expect("largest");
+    assert!(VideoFrame::decode(largest.clone()).is_ok());
+    assert!(frame(MAX_VIDEO_FRAME_BYTES + 1).encode().is_err());
+    let mut header: [u8; VIDEO_FRAME_HEADER_LEN] = largest[..VIDEO_FRAME_HEADER_LEN]
+        .try_into()
+        .expect("header");
+    let len = (MAX_VIDEO_FRAME_BYTES as u32 + 1).to_be_bytes();
+    header[VIDEO_FRAME_HEADER_LEN - 4..].copy_from_slice(&len);
+    assert!(VideoFrameHeader::decode(&header).is_err());
 }
 
 #[test]
@@ -424,7 +437,9 @@ fn screen_share_control_messages_round_trip() {
     let info = ScreenShareInfo {
         session_id: 7,
         channel_id: 2,
-        codec: VideoCodec::JpegTiles,
+        codec: VideoCodec::H264,
+        generation: 11,
+        format_rev: 1,
         width: 1280,
         height: 720,
         fps: 15,
@@ -437,6 +452,8 @@ fn screen_share_control_messages_round_trip() {
     };
     let msgs = [
         ControlMessage::StartScreenShare {
+            generation: 11,
+            format_rev: 1,
             width: 1280,
             height: 720,
             fps: 15,
@@ -455,6 +472,7 @@ fn screen_share_control_messages_round_trip() {
             web_url: Some("https://chat.example.org:7443".to_string()),
             moderation: true,
             open_channels: false,
+            max_screen_share_bitrate_kbps: Some(20_000),
         }),
         ControlMessage::StopScreenShare,
         ControlMessage::StopPeerScreenShare { session_id: 7 },
@@ -473,8 +491,10 @@ fn screen_share_control_messages_round_trip() {
             presenter_session_id: 7,
         },
         ControlMessage::VideoUplinkReport {
+            generation: 11,
             queue_delay_ms: 120,
-            watcher_resyncs: 1,
+            delivered_bytes: 250_000,
+            sample_ms: 250,
         },
         ControlMessage::ScreenShareStarted(info.clone()),
         ControlMessage::ScreenShareUpdated(info),

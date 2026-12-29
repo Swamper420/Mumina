@@ -228,7 +228,7 @@ impl MediaDecoder {
             audio_codec: [0; 32],
         };
         let fmt: c_int = match config.format {
-            DecodedPixelFormat::I420 => 0,
+            DecodedPixelFormat::I420 | DecodedPixelFormat::Nv12 => 0,
             DecodedPixelFormat::Rgba => 1,
         };
         let audio_rate = config
@@ -299,7 +299,7 @@ impl MediaDecoder {
             audio_codec: [0; 32],
         };
         let fmt: c_int = match config.format {
-            DecodedPixelFormat::I420 => 0,
+            DecodedPixelFormat::I420 | DecodedPixelFormat::Nv12 => 0,
             DecodedPixelFormat::Rgba => 1,
         };
         let audio_rate = config

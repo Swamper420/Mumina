@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mumina_client_core::{
-    ClientController, ClientSnapshot, DecodedPixelFormat, VideoPull, VideoPullMode,
+    ClientController, ClientSnapshot, DecodeTarget, DecodedPixelFormat, VideoPull, VideoPullMode,
 };
 use slint::{Model, ModelRc, VecModel};
 use tokio::sync::watch;
 
 use crate::ShareTile;
 use crate::app::MainPresenter;
-use crate::pixels::{JpegCompositor, Rgba, rgba_from_bytes};
+use crate::pixels::{Rgba, rgba_from_bytes};
 
 /// Decode bound for remote screens (keeps 1440p/4K shares cheap to draw).
 const MAX_W: u16 = 1920;
@@ -190,13 +190,13 @@ fn show_frame(app: &MainPresenter, sid: u16, image: slint::Image) {
 }
 
 async fn pull_loop(ctrl: Arc<ClientController>, sid: u16, tx: watch::Sender<Option<Rgba>>) {
-    let mode = VideoPullMode::Decoded {
+    let mode = VideoPullMode::Decoded(DecodeTarget {
         format: DecodedPixelFormat::Rgba,
         max_width: MAX_W,
         max_height: MAX_H,
-    };
+        allow_gpu: false,
+    });
     let mut after = 0u64;
-    let mut jpeg = JpegCompositor::default();
     loop {
         match ctrl
             .pull_video(sid, mode, after, Duration::from_millis(500))
@@ -220,22 +220,7 @@ async fn pull_loop(ctrl: Arc<ClientController>, sid: u16, tx: watch::Sender<Opti
                     return;
                 }
             }
-            VideoPull::Encoded(frames) => {
-                let (changed, back) = tokio::task::spawn_blocking(move || {
-                    let mut changed = false;
-                    for f in &frames {
-                        changed |= jpeg.apply(f);
-                    }
-                    (changed.then(|| jpeg.snapshot()).flatten(), jpeg)
-                })
-                .await
-                .unwrap_or_else(|_| (None, JpegCompositor::default()));
-                jpeg = back;
-                if changed.is_some() && tx.send(changed).is_err() {
-                    return;
-                }
-            }
-            VideoPull::Empty => {
+            VideoPull::Encoded(_) | VideoPull::Empty => {
                 if tx.is_closed() {
                     return;
                 }

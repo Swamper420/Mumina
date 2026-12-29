@@ -22,7 +22,6 @@ use mumina_video::{DecodedPixelFormat, MediaDecoderConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
-use crate::video::sink::{PULL_KIND_DECODED, PULL_KIND_EMPTY, PULL_KIND_GONE};
 use session::PlayerShared;
 
 /// Players open at once; opening another closes the least recently used one.
@@ -95,35 +94,6 @@ pub enum MediaFramePull {
     Empty,
     /// Unknown or closed player.
     Gone,
-}
-
-impl MediaFramePull {
-    /// Same binary layout as a decoded `VideoPull` so the UI reuses its parser:
-    /// `[2, fmt, width:u16, height:u16, 0:u16, counter:u64, 0:u32, pts_ms:u32]` + pixels.
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        match self {
-            Self::Empty => vec![PULL_KIND_EMPTY],
-            Self::Gone => vec![PULL_KIND_GONE],
-            Self::Frame(f) => {
-                let mut out = Vec::with_capacity(24 + f.data.len());
-                out.push(PULL_KIND_DECODED);
-                out.push(match f.format {
-                    DecodedPixelFormat::I420 => 0,
-                    DecodedPixelFormat::Rgba => 1,
-                });
-                out.extend_from_slice(&f.width.to_be_bytes());
-                out.extend_from_slice(&f.height.to_be_bytes());
-                out.extend_from_slice(&0u16.to_be_bytes());
-                out.extend_from_slice(&f.counter.to_be_bytes());
-                out.extend_from_slice(&0u32.to_be_bytes());
-                let pts = u32::try_from(f.pts_ms).unwrap_or(u32::MAX);
-                out.extend_from_slice(&pts.to_be_bytes());
-                out.extend_from_slice(&f.data);
-                out
-            }
-        }
-    }
 }
 
 struct PlayerEntry {

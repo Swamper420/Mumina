@@ -99,12 +99,14 @@ impl KeyframeGate {
     }
 
     /// Send an uplink congestion report to the presenter (best effort).
-    pub fn send_report(&self, queue_delay_ms: u32, watcher_resyncs: u16) {
+    pub fn send_report(&self, generation: u32, queue_delay_ms: u32) {
         let _ = self
             .presenter_tx
             .try_send(ControlMessage::VideoUplinkReport {
+                generation,
                 queue_delay_ms,
-                watcher_resyncs,
+                delivered_bytes: 0,
+                sample_ms: UPLINK_REPORT_INTERVAL_MS as u32,
             });
     }
 
@@ -208,6 +210,7 @@ impl ActiveScreenShare {
 /// Everything the hot forwarding path needs for one received presenter frame.
 pub struct VideoForward {
     pub encoded: Bytes,
+    pub generation: u32,
     pub is_keyframe: bool,
     /// Screen-share sound: independently decodable, never gated on (or breaking) the video
     /// keyframe chain.
@@ -289,6 +292,7 @@ mod tests {
         };
         let mk = |kf: bool| VideoForward {
             encoded: Bytes::from_static(b"frame"),
+            generation: 1,
             is_keyframe: kf,
             is_audio: false,
             targets: vec![target.clone()],

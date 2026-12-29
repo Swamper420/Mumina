@@ -88,6 +88,7 @@ impl ScreenCapturer for DxgiScreenCapturer {
             height: self.monitor.height,
             is_primary: self.monitor.is_primary,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         }
     }
 
@@ -153,13 +154,13 @@ impl ScreenCapturer for DxgiScreenCapturer {
             )));
         }
         self.last_capture = Some(Instant::now());
-        Ok(Some(CapturedFrame {
-            width: w,
-            height: h,
-            stride: (w as usize) * 4,
-            format: PixelFormat::Bgra,
-            data: std::mem::take(storage),
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            w,
+            h,
+            (w as usize) * 4,
+            PixelFormat::Bgra,
+            std::mem::take(storage),
+        )))
     }
 }
 

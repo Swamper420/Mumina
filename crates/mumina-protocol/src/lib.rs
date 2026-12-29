@@ -12,6 +12,7 @@ mod chat;
 mod control;
 mod files;
 mod media;
+mod probe;
 pub mod search;
 mod video;
 mod voice;
@@ -50,10 +51,12 @@ pub use media::{
     MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES, MediaDetails, MediaDownloadRequest,
     MediaThumbnailResponse, UPLOAD_CANCELLED, UploadOptions, normalize_transfer_chunk_bytes,
 };
-pub use video::{
-    ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader, VideoTile,
-    decode_jpeg_tiles, encode_jpeg_tiles,
+pub use probe::{
+    MAX_PROBE_BYTES, MAX_PROBE_DURATION_MS, MAX_PROBE_RECORD_BYTES, PROBE_RECORD_HEADER_LEN,
+    PROBE_REPORT_INTERVAL_MS, PROBE_VERSION, ProbeRecordHeader, ProbeRecordKind, ProbeRefusal,
+    ProbeReply, ProbeStart,
 };
+pub use video::{ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader};
 pub use voice::{
     EncodedVoiceFrame, MAX_RED_ENTRIES, RedBundler, RedEntry, VOICE_BIND_ERR, VOICE_BIND_OK,
     VOICE_BIND_PAYLOAD_LEN, VoiceDatagram, VoiceFlags, decode_red_payload, encode_red_payload,
@@ -64,7 +67,8 @@ pub use watch_party::{
 };
 
 /// Current Mumina wire protocol version (v10 adds dedicated audio-only QUIC connections,
-/// packet-level audio redundancy (RED), and channel voice-quality feedback).
+/// packet-level audio redundancy (RED), channel voice-quality feedback, H.264-only screen sharing
+/// with generations and microsecond timestamps, a separate sound stream and upload tests).
 pub const PROTOCOL_VERSION: u8 = 10;
 
 pub const AVATAR_SIDE: u32 = 48;
@@ -76,18 +80,15 @@ pub const ALPN_PROTOCOL: &[u8] = b"mumina/1";
 /// Fixed binary header length (bytes) for unreliable voice datagrams.
 pub const VOICE_DATAGRAM_HEADER_LEN: usize = 18;
 
-/// Fixed binary header length (bytes) for video frames on `StreamKind::VideoTrack`.
-pub const VIDEO_FRAME_HEADER_LEN: usize = 23;
+/// Fixed binary header length (bytes) of a `VideoFrame`.
+pub const VIDEO_FRAME_HEADER_LEN: usize = 33;
 
 /// Maximum encoded payload length (bytes) for a single video frame.
-pub const MAX_VIDEO_FRAME_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+pub const MAX_VIDEO_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 
 /// QUIC application error code for an intentionally reset `VideoTrack` stream (congestion
 /// resync / uplink restart). Receivers must NOT treat it as the end of a screen share.
 pub const VIDEO_STREAM_RESTART_CODE: u32 = 0x5254;
-
-/// Maximum number of dirty tiles permitted in a single `VideoCodec::JpegTiles` frame.
-pub const MAX_VIDEO_TILES: usize = 1024;
 
 /// Maximum serialized length (bytes) for a single CBOR control/chat frame.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024; // 1 MiB
@@ -127,6 +128,8 @@ pub enum ProtocolError {
     VideoFrameTooLarge { size: usize },
     #[error("invalid video payload: {0}")]
     InvalidVideoPayload(String),
+    #[error("invalid probe record: {0}")]
+    InvalidProbeRecord(String),
     #[error("unsupported protocol version: {0} (expected {PROTOCOL_VERSION})")]
     UnsupportedVersion(u8),
     #[error("frame exceeds maximum size ({size} > {MAX_FRAME_BYTES})")]
@@ -162,13 +165,18 @@ pub enum StreamKind {
     TrackLibrary = 0x0E,
     /// Optional bidirectional pet-chicken stream (see `mumina_chicken::wire`).
     Coop = 0x0F,
-    /// Unidirectional media stream carrying screen-share video frames (Milestone 6).
+    /// Unidirectional media stream carrying screen-share pictures.
     VideoTrack = 0x10,
     /// Optional bidirectional Draw & Guess room (see `mumina_draw::wire`).
     DrawGame = 0x11,
     /// Bidirectional voice-connection binding handshake (`session_id` + `voice_token` -> ack byte)
     /// sent as the first stream on a dedicated audio-only QUIC connection.
     VoiceBind = 0x12,
+    /// Unidirectional stream with the sound of a screen share, apart from `VideoTrack` so that
+    /// large keyframes and restarts of the picture never hold it up.
+    ShareAudio = 0x13,
+    /// Bidirectional upload test before a screen share (see `ProbeStart`).
+    VideoProbe = 0x14,
 }
 
 impl StreamKind {
@@ -197,6 +205,8 @@ impl TryFrom<u8> for StreamKind {
             0x10 => Ok(Self::VideoTrack),
             0x11 => Ok(Self::DrawGame),
             0x12 => Ok(Self::VoiceBind),
+            0x13 => Ok(Self::ShareAudio),
+            0x14 => Ok(Self::VideoProbe),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
     }

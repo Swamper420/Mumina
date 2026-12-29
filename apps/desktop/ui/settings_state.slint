@@ -67,17 +67,8 @@ export struct SettingsData {
     telemetry-overlay: bool,
     upload-speed-limit: float,
     download-speed-limit: float,
-    share-resolution: int,
-    share-fps: float,
-    share-jpeg-quality: float,
-    share-tile-delta: bool,
-    share-codec: int,
     share-encoder: int,
     share-forced-encoder: string,
-    share-bitrate: float,
-    share-abr: bool,
-    share-keyframe: float,
-    share-low-latency: bool,
     share-audio: bool,
     hw-decode: bool,
     log-level: int,
@@ -90,7 +81,6 @@ export global SettingsState {
     in property <[string]> input-devices;
     in property <[string]> output-devices;
     in property <[string]> dpdfnet-models;
-    in property <[string]> resolutions;
     in property <[ModelRow]> models;
     in property <[BookmarkRow]> bookmarks;
     in property <string> identity-fingerprint;

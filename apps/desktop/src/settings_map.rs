@@ -2,22 +2,12 @@
 //! fixed option lists below (or the live device / model lists).
 
 use mumina_client_core::{
-    AudioDeviceInfo, AudioDeviceInventory, ClientSettings, CodecPreference, DenoiserBackend,
-    DeviceChoice, EncoderPreference, LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
+    AudioDeviceInfo, AudioDeviceInventory, ClientSettings, DenoiserBackend, DeviceChoice,
+    EncoderPreference, LinuxHotkeyMode, OpusFrameDurationMs, VoiceActivationMode,
     VoiceRedundancyMode,
 };
 
 use crate::SettingsData;
-
-/// Screen-share resolution presets (width, height, label).
-pub const RESOLUTIONS: [(u16, u16, &str); 6] = [
-    (854, 480, "480p (854x480)"),
-    (1280, 720, "720p (1280x720)"),
-    (1600, 900, "900p (1600x900)"),
-    (1920, 1080, "1080p (1920x1080)"),
-    (2560, 1440, "1440p (2560x1440)"),
-    (3840, 2160, "4K (3840x2160)"),
-];
 
 /// Selectable DPDFNet models (id, label).
 #[cfg(target_os = "android")]
@@ -118,22 +108,6 @@ pub fn remap_devices(
     );
 }
 
-fn resolution_index(w: u16, h: u16) -> i32 {
-    RESOLUTIONS
-        .iter()
-        .position(|(rw, rh, _)| *rw == w && *rh == h)
-        .or_else(|| {
-            // Unknown size: the closest preset by height.
-            RESOLUTIONS
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, (_, rh, _))| rh.abs_diff(h))
-                .map(|(i, _)| i)
-        })
-        .and_then(|i| i32::try_from(i).ok())
-        .unwrap_or(3)
-}
-
 fn clamp_u16(v: f32) -> u16 {
     // Saturating float -> int casts are exactly what a UI number box needs.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -223,21 +197,12 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         telemetry_overlay: s.show_telemetry_overlay,
         upload_speed_limit: f(s.upload_speed_limit_kib_s),
         download_speed_limit: f(s.download_speed_limit_kib_s),
-        share_resolution: resolution_index(s.screen_share_max_width, s.screen_share_max_height),
-        share_fps: f32::from(s.screen_share_fps),
-        share_jpeg_quality: f32::from(s.screen_share_jpeg_quality),
-        share_tile_delta: s.screen_share_tile_delta,
-        share_codec: i32::from(s.screen_share_codec == CodecPreference::Jpeg),
         share_encoder: match s.screen_share_encoder {
             EncoderPreference::Auto => 0,
             EncoderPreference::HardwareOnly => 1,
             EncoderPreference::SoftwareOnly => 2,
         },
         share_forced_encoder: s.screen_share_forced_encoder.clone().into(),
-        share_bitrate: f(s.screen_share_bitrate_kbps),
-        share_abr: s.screen_share_adaptive_bitrate,
-        share_keyframe: f32::from(s.screen_share_keyframe_interval_secs),
-        share_low_latency: s.screen_share_low_latency,
         share_audio: s.screen_share_audio,
         hw_decode: s.video_hardware_decode,
         log_level: LOG_LEVELS
@@ -328,33 +293,12 @@ pub fn from_data(
     s.show_telemetry_overlay = d.telemetry_overlay;
     s.upload_speed_limit_kib_s = clamp_u32(d.upload_speed_limit);
     s.download_speed_limit_kib_s = clamp_u32(d.download_speed_limit);
-    if let Some((w, h, _)) = usize::try_from(d.share_resolution)
-        .ok()
-        .and_then(|i| RESOLUTIONS.get(i))
-        && resolution_index(base.screen_share_max_width, base.screen_share_max_height)
-            != d.share_resolution
-    {
-        s.screen_share_max_width = *w;
-        s.screen_share_max_height = *h;
-    }
-    s.screen_share_fps = clamp_u8(d.share_fps);
-    s.screen_share_jpeg_quality = clamp_u8(d.share_jpeg_quality);
-    s.screen_share_tile_delta = d.share_tile_delta;
-    s.screen_share_codec = if d.share_codec == 1 {
-        CodecPreference::Jpeg
-    } else {
-        CodecPreference::H264
-    };
     s.screen_share_encoder = match d.share_encoder {
         1 => EncoderPreference::HardwareOnly,
         2 => EncoderPreference::SoftwareOnly,
         _ => EncoderPreference::Auto,
     };
     s.screen_share_forced_encoder = d.share_forced_encoder.trim().to_string();
-    s.screen_share_bitrate_kbps = clamp_u32(d.share_bitrate);
-    s.screen_share_adaptive_bitrate = d.share_abr;
-    s.screen_share_keyframe_interval_secs = clamp_u16(d.share_keyframe);
-    s.screen_share_low_latency = d.share_low_latency;
     s.screen_share_audio = d.share_audio;
     s.video_hardware_decode = d.hw_decode;
     if let Some(level) = usize::try_from(d.log_level)
@@ -432,18 +376,8 @@ pub fn apply_edits(
         show_telemetry_overlay,
         upload_speed_limit_kib_s,
         download_speed_limit_kib_s,
-        screen_share_max_width,
-        screen_share_max_height,
-        screen_share_fps,
-        screen_share_jpeg_quality,
-        screen_share_tile_delta,
-        screen_share_codec,
         screen_share_encoder,
         screen_share_forced_encoder,
-        screen_share_bitrate_kbps,
-        screen_share_adaptive_bitrate,
-        screen_share_keyframe_interval_secs,
-        screen_share_low_latency,
         screen_share_audio,
         video_hardware_decode,
         log_level
@@ -532,7 +466,7 @@ mod tests {
         let mut data = to_data(&base, &devices);
         data.classic_sounds = true;
         data.voice_mode = i32::from(base.voice_mode == VoiceActivationMode::PushToTalk);
-        data.share_resolution = 1;
+        data.share_encoder = 1;
         data.log_level = 4;
         data.opus_bitrate = 96.4;
         let s = from_data(&data, &base, &devices);
@@ -544,10 +478,7 @@ mod tests {
         assert!(!restored.classic_sounds);
         assert!(restored.sound_cues);
         assert_ne!(s.voice_mode, base.voice_mode);
-        assert_eq!(
-            (s.screen_share_max_width, s.screen_share_max_height),
-            (1280, 720)
-        );
+        assert_eq!(s.screen_share_encoder, EncoderPreference::HardwareOnly);
         assert_eq!(s.log_level, "trace");
         assert_eq!(s.opus_bitrate_kbps, 96);
     }

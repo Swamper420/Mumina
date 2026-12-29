@@ -40,6 +40,7 @@ impl ScreenCapturer for GrimCapturer {
             height: self.last_h,
             is_primary: true,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         }
     }
 
@@ -73,13 +74,13 @@ impl ScreenCapturer for GrimCapturer {
         self.last_w = w;
         self.last_h = h;
         self.last_capture = Some(Instant::now());
-        Ok(Some(CapturedFrame {
-            width: w,
-            height: h,
-            stride: (w as usize) * 3,
-            format: PixelFormat::Rgb24,
-            data: rgb,
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            w,
+            h,
+            (w as usize) * 3,
+            PixelFormat::Rgb24,
+            rgb,
+        )))
     }
 }
 

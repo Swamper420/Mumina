@@ -36,6 +36,7 @@ pub(super) fn list() -> Vec<ScreenSource> {
             is_primary: false,
             width: 0,
             height: 0,
+            refresh_hz: None,
         });
     }
     let mut sources = Vec::<ScreenSource>::new();
@@ -70,13 +71,13 @@ extern "C" fn deliver(ctx: *mut c_void, data: *const u8, width: u32, height: u32
     let data = unsafe { std::slice::from_raw_parts(data, stride * height as usize) }.to_vec();
     worker
         .frames
-        .send(CapturedFrame {
-            data,
+        .send(CapturedFrame::cpu(
             width,
             height,
             stride,
-            format: PixelFormat::Bgra,
-        })
+            PixelFormat::Bgra,
+            data,
+        ))
         .is_ok()
 }
 

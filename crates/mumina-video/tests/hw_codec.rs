@@ -8,8 +8,8 @@ use mumina_protocol::{VideoCodec, VideoFlags};
 use mumina_video::h264::{avc_codec_string, split_nal_units};
 use mumina_video::hw::{EncoderPreference, encoder_candidates, open_best_encoder};
 use mumina_video::{
-    CapturedFrame, CodecPreference, DecodedPixelFormat, H264Decoder, H264EncoderConfig,
-    PixelFormat, ScreenEncoder, ScreenEncoderConfig, codec_runtime_status,
+    CapturedFrame, DecodeTarget, DecodedPixelFormat, H264Decoder, H264EncoderConfig, PixelFormat,
+    ScreenEncoder, ScreenEncoderConfig, codec_runtime_status,
 };
 
 fn ffmpeg_available() -> bool {
@@ -46,18 +46,11 @@ fn pattern(w: u32, h: u32, t: u32) -> CapturedFrame {
             data[i + 3] = 255;
         }
     }
-    CapturedFrame {
-        width: w,
-        height: h,
-        stride: (w * 4) as usize,
-        format: PixelFormat::Bgra,
-        data,
-    }
+    CapturedFrame::cpu(w, h, (w * 4) as usize, PixelFormat::Bgra, data)
 }
 
 fn cfg(pref: EncoderPreference) -> ScreenEncoderConfig {
     ScreenEncoderConfig {
-        codec: CodecPreference::H264,
         encoder_preference: pref,
         forced_encoder: None,
         max_width: 1280,
@@ -66,18 +59,27 @@ fn cfg(pref: EncoderPreference) -> ScreenEncoderConfig {
         bitrate_kbps: 6000,
         keyframe_interval_secs: 4,
         low_latency: true,
-        jpeg_quality: 75,
-        tile_delta: true,
+    }
+}
+
+fn target(format: DecodedPixelFormat, max_width: u16, max_height: u16) -> DecodeTarget {
+    DecodeTarget {
+        format,
+        max_width,
+        max_height,
+        allow_gpu: false,
     }
 }
 
 fn round_trip(pref: EncoderPreference, prefer_hw_decode: bool) -> Option<String> {
-    let mut enc = ScreenEncoder::open(&cfg(pref), 1920, 1080);
+    let mut enc = match ScreenEncoder::open(&cfg(pref), 1920, 1080) {
+        Ok(enc) => enc,
+        Err(err) => {
+            eprintln!("no H.264 encoder for {pref:?}: {err}");
+            return None;
+        }
+    };
     let info = enc.info();
-    if info.codec != VideoCodec::H264 {
-        eprintln!("no H.264 encoder for {pref:?}: {:?}", info.fallback_reason);
-        return None;
-    }
     eprintln!(
         "encoder {} (hardware={}) for {pref:?}",
         info.encoder_name, info.hardware
@@ -91,7 +93,10 @@ fn round_trip(pref: EncoderPreference, prefer_hw_decode: bool) -> Option<String>
     for t in 0..90u32 {
         let src = pattern(1920, 1080, t);
         let force = t == 45;
-        for frame in enc.encode(&src, 1, t * 16, force).expect("encode") {
+        for frame in enc
+            .encode(&src, 1, u64::from(t) * 16_667, force)
+            .expect("encode")
+        {
             assert_eq!(frame.codec, VideoCodec::H264);
             assert_eq!((frame.width, frame.height), (1280, 720));
             if frames_out == 0 {
@@ -107,7 +112,7 @@ fn round_trip(pref: EncoderPreference, prefer_hw_decode: bool) -> Option<String>
             frames_out += 1;
             total_bytes += frame.payload.len();
             let pics = dec
-                .decode(&frame.payload, DecodedPixelFormat::I420, 1280, 720)
+                .decode(&frame.payload, &target(DecodedPixelFormat::I420, 1280, 720))
                 .expect("decode");
             for pic in pics {
                 assert_eq!((pic.width, pic.height), (1280, 720));
@@ -134,7 +139,7 @@ fn round_trip(pref: EncoderPreference, prefer_hw_decode: bool) -> Option<String>
     let mut rgba = Vec::new();
     for f in &kf {
         rgba.extend(
-            dec2.decode(&f.payload, DecodedPixelFormat::Rgba, 640, 640)
+            dec2.decode(&f.payload, &target(DecodedPixelFormat::Rgba, 640, 640))
                 .expect("decode rgba"),
         );
     }

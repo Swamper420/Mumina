@@ -2,7 +2,7 @@
 //!
 //! FFmpeg is never linked at build time (see `build.rs` and `csrc/mumina_ffmpeg.cpp`). If the
 //! shared libraries are missing at runtime, every constructor returns
-//! `VideoError::CodecUnavailable` and callers fall back to the pure-Rust JPEG tile codec.
+//! `VideoError::CodecUnavailable`, which callers show to the user.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -175,9 +175,12 @@ pub struct EncodedPacket {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecodedPixelFormat {
-    /// Planar Y, U, V (4:2:0, BT.709 limited range) — rendered by a WebGL shader.
+    /// Planar Y, U, V (4:2:0, BT.709 limited range).
     I420,
-    /// Packed 8-bit RGBA — for 2D canvas fallback.
+    /// Y plane, then interleaved U and V (4:2:0, BT.709 limited range). What hardware decoders
+    /// produce, so at native size it only takes a copy.
+    Nv12,
+    /// Packed 8-bit RGBA.
     Rgba,
 }
 
@@ -186,19 +189,33 @@ impl DecodedPixelFormat {
     pub const fn buffer_len(self, width: u16, height: u16) -> usize {
         let (w, h) = (width as usize, height as usize);
         match self {
-            Self::I420 => w * h * 3 / 2,
+            Self::I420 | Self::Nv12 => w * h * 3 / 2,
             Self::Rgba => w * h * 4,
         }
     }
 }
 
-/// A decoded, converted picture ready to hand to the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the viewer wants from the decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecodeTarget {
+    /// Layout of pictures in CPU memory.
+    pub format: DecodedPixelFormat,
+    /// Pictures in CPU memory are scaled down to fit this.
+    pub max_width: u16,
+    pub max_height: u16,
+    /// The viewer can draw a [`GpuSurface`](crate::GpuSurface). Those come at their native size.
+    pub allow_gpu: bool,
+}
+
+/// A decoded picture ready to hand to the UI.
+#[derive(Debug, Clone)]
 pub struct DecodedPicture {
     pub width: u16,
     pub height: u16,
     pub format: DecodedPixelFormat,
+    /// Pixels in CPU memory, tightly packed. Empty when the picture is a `surface`.
     pub data: Vec<u8>,
+    pub surface: Option<crate::GpuSurface>,
 }
 
 /// `(encoder name, error)` pairs for candidates that failed to open or verify.

@@ -30,8 +30,8 @@ impl DelayEstimator {
     }
 
     /// Record a frame and return its queueing delay estimate in milliseconds.
-    pub fn observe(&mut self, now_ms: u64, sender_timestamp_ms: u32) -> u32 {
-        let offset = now_ms as i64 - i64::from(sender_timestamp_ms);
+    pub fn observe(&mut self, now_ms: u64, sender_timestamp_ms: u64) -> u32 {
+        let offset = now_ms as i64 - sender_timestamp_ms as i64;
         if now_ms.saturating_sub(self.bucket_start_ms) >= HALF_WINDOW_MS {
             self.previous_min = (self.bucket_min != i64::MAX).then_some(self.bucket_min);
             self.bucket_start_ms = now_ms;
@@ -54,13 +54,13 @@ mod tests {
         let mut est = DelayEstimator::new();
         // Sender clock is 1_000_000 ms ahead: constant offsets must read as zero delay.
         for i in 0..50u64 {
-            let d = est.observe(i * 16, (1_000_000 + i * 16) as u32);
+            let d = est.observe(i * 16, 1_000_000 + i * 16);
             assert_eq!(d, 0);
         }
         // Queue builds by 10 ms per frame.
         let mut last = 0;
         for i in 50..100u64 {
-            last = est.observe(i * 16 + (i - 50) * 10, (1_000_000 + i * 16) as u32);
+            last = est.observe(i * 16 + (i - 50) * 10, 1_000_000 + i * 16);
         }
         assert!(last >= 480, "delay {last}");
     }

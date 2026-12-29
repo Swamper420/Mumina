@@ -147,29 +147,6 @@ fn caps_open_players_and_closes_on_request() {
     assert_eq!(hub.pull(last, 0, Duration::ZERO), MediaFramePull::Gone);
 }
 
-#[test]
-fn frame_pull_bytes_match_decoded_video_layout() {
-    let frame = MediaFramePull::Frame(MediaFrame {
-        counter: 7,
-        pts_ms: 1_234,
-        width: 4,
-        height: 2,
-        format: DecodedPixelFormat::I420,
-        data: vec![9; 12],
-    });
-    let bytes = frame.to_bytes();
-    assert_eq!(bytes.len(), 24 + 12);
-    assert_eq!(bytes[0], PULL_KIND_DECODED);
-    assert_eq!(u16::from_be_bytes([bytes[2], bytes[3]]), 4);
-    assert_eq!(u64::from_be_bytes(bytes[8..16].try_into().expect("u64")), 7);
-    assert_eq!(
-        u32::from_be_bytes(bytes[20..24].try_into().expect("u32")),
-        1_234
-    );
-    assert_eq!(MediaFramePull::Empty.to_bytes(), vec![PULL_KIND_EMPTY]);
-    assert_eq!(MediaFramePull::Gone.to_bytes(), vec![PULL_KIND_GONE]);
-}
-
 /// Real H.264 + AAC clip through the audio-master clock (muted), when both the `ffmpeg` CLI
 /// and an output device exist.
 #[test]

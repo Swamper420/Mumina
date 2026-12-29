@@ -1,6 +1,6 @@
 //! End-to-end screensharing integration tests over a real QUIC SFU `MuminaServer`:
-//! - JPEG fallback codec: keyframe + dirty-tile deltas, watcher counts, cleanup paths.
-//! - H.264 (FFmpeg, hardware or software): two simultaneous presenters, one watcher pulling
+//! - one presenter: keyframe and deltas, watcher counts, cleanup paths.
+//! - two simultaneous presenters, one watcher pulling
 //!   natively decoded pictures from both and another pulling encoded access units.
 
 use std::net::SocketAddr;
@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use super::support::{admin_request, invite_request, open_store};
 use mumina_client_core::{
-    ClientController, CodecPreference, ConnectRequest, ConnectResult, DecodedPixelFormat,
-    SyntheticScreenCapturer, VideoCodec, VideoPull, VideoPullMode,
+    ClientController, ConnectRequest, ConnectResult, DecodeTarget, DecodedPixelFormat, Quality,
+    Resolution, SyntheticScreenCapturer, VideoCodec, VideoPull, VideoPullMode,
 };
 use mumina_crypto::format_cert_fingerprint;
 use mumina_net::generate_self_signed_cert;
-use mumina_protocol::{VideoFlags, VideoFrame, decode_jpeg_tiles};
+use mumina_protocol::VideoFrame;
 use mumina_server::{MuminaServer, ServerConfig, ServerStore};
 use tokio::sync::watch;
 
@@ -130,7 +130,10 @@ async fn connect_client(
 }
 
 #[tokio::test]
-async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
+async fn a_share_starts_at_a_keyframe_counts_watchers_and_cleans_up() {
+    if !ffmpeg_available() {
+        return;
+    }
     let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
     let expected_fp = format_cert_fingerprint(&cert.fingerprint_sha256);
 
@@ -152,17 +155,6 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
     let _ = std::fs::remove_dir_all(&dir_b);
 
     let alice = ClientController::open_in_dir(&dir_a).expect("open alice");
-    let mut alice_settings = alice.settings().await;
-    alice_settings.screen_share_max_width = 320;
-    alice_settings.screen_share_max_height = 180;
-    alice_settings.screen_share_fps = 20;
-    alice_settings.screen_share_jpeg_quality = 75;
-    alice_settings.screen_share_tile_delta = true;
-    alice_settings.screen_share_codec = CodecPreference::Jpeg;
-    alice
-        .update_settings(alice_settings)
-        .await
-        .expect("update alice settings");
 
     let bob = ClientController::open_in_dir(&dir_b).expect("open bob");
 
@@ -228,30 +220,20 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
         .await
         .expect("bob watch alice");
 
-    // Bob receives a full JPEG keyframe first, then dirty-tile deltas.
+    // Bob receives a self-contained keyframe first, then the unbroken chain behind it.
     let frames = pull_encoded(&bob, alice_id, 4, Duration::from_secs(5)).await;
     assert!(frames.len() >= 2, "too few frames: {}", frames.len());
-    assert_eq!(frames[0].codec, VideoCodec::Jpeg);
-    assert!(frames[0].flags.contains(VideoFlags::KEYFRAME));
-    assert_eq!(&frames[0].payload[..2], &[0xFF, 0xD8]);
-    let mut saw_tile_delta = false;
+    assert!(frames[0].is_keyframe());
+    assert!(mumina_video::h264::avc_codec_string(&frames[0].payload).is_some());
+    assert_ne!(frames[0].generation, 0);
+    for pair in frames.windows(2) {
+        assert_eq!(pair[1].seq, pair[0].seq.wrapping_add(1));
+        assert!(pair[1].timestamp_us > pair[0].timestamp_us);
+    }
     for frame in &frames {
         assert_eq!(frame.sender_id, alice_id);
         assert_eq!((frame.width, frame.height), (320, 180));
-        if frame.codec == VideoCodec::JpegTiles {
-            let tiles = decode_jpeg_tiles(frame.payload.clone(), frame.width, frame.height)
-                .expect("valid tiles");
-            assert!(!tiles.is_empty());
-            for tile in tiles {
-                assert_eq!(&tile.jpeg_payload[..2], &[0xFF, 0xD8]);
-            }
-            saw_tile_delta = true;
-        }
     }
-    assert!(
-        saw_tile_delta,
-        "Bob did not receive a JpegTiles dirty-tile delta frame"
-    );
     assert!(
         bob.snapshot()
             .await
@@ -311,7 +293,7 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
     let preview = pull_encoded(&alice, alice_id, 1, Duration::from_secs(3)).await;
     assert!(!preview.is_empty(), "no local preview frame");
     assert_eq!(preview[0].sender_id, alice_id);
-    assert!(preview[0].flags.contains(VideoFlags::KEYFRAME));
+    assert!(preview[0].is_keyframe());
 
     wait_for_snapshot(&bob, Duration::from_secs(3), |s| {
         s.active_screen_shares
@@ -348,7 +330,7 @@ async fn end_to_end_jpeg_screen_share_keyframe_tiles_and_cleanup() {
     let _ = std::fs::remove_dir_all(&srv_dir);
 }
 
-fn ffmpeg_available() -> bool {
+pub(super) fn ffmpeg_available() -> bool {
     let status = mumina_video::codec_runtime_status();
     if !status.loaded {
         assert!(
@@ -368,11 +350,7 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
     }
     let server = start_server("h264").await;
     let h264 = |s: &mut mumina_client_core::ClientSettings| {
-        s.screen_share_codec = CodecPreference::H264;
-        s.screen_share_max_width = 640;
-        s.screen_share_max_height = 360;
-        s.screen_share_fps = 30;
-        s.screen_share_bitrate_kbps = 2_000;
+        s.set_screen_share_quality(Quality::new(Resolution::P360, 30));
     };
     let (alice, alice_id, dir_a) = connect_client(&server, "h264-alice", "Alice", h264).await;
     let (carol, carol_id, dir_c) = connect_client(&server, "h264-carol", "Carol", h264).await;
@@ -396,12 +374,7 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
         .await
         .expect("alice share");
     let enc = snap.local_share_encoder.expect("encoder info");
-    assert_eq!(
-        enc.codec,
-        VideoCodec::H264,
-        "fallback: {:?}",
-        enc.fallback_reason
-    );
+    assert_eq!(enc.codec, VideoCodec::H264);
     eprintln!(
         "Alice encoder: {} (hardware={})",
         enc.encoder_name, enc.hardware
@@ -429,11 +402,12 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
     bob.watch_screen_share(carol_id, true)
         .await
         .expect("watch carol");
-    let mode = VideoPullMode::Decoded {
+    let mode = VideoPullMode::Decoded(DecodeTarget {
         format: DecodedPixelFormat::I420,
         max_width: 640,
         max_height: 360,
-    };
+        allow_gpu: false,
+    });
     for presenter in [alice_id, carol_id] {
         let deadline = Instant::now() + Duration::from_secs(8);
         let mut after = 0u64;
@@ -448,8 +422,6 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
                     after = frame.counter;
                     assert_eq!((frame.picture.width, frame.picture.height), (640, 360));
                     assert_eq!(frame.picture.data.len(), 640 * 360 * 3 / 2);
-                    let body = VideoPull::Decoded(frame).to_bytes();
-                    assert_eq!(body[0], 2);
                     pictures += 1;
                 }
                 VideoPull::Empty | VideoPull::Encoded(_) => {}
@@ -468,7 +440,7 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
         .expect("dave watch");
     let frames = pull_encoded(&dave, alice_id, 10, Duration::from_secs(5)).await;
     assert!(frames.len() >= 10, "dave got {} frames", frames.len());
-    assert!(frames[0].flags.contains(VideoFlags::KEYFRAME));
+    assert!(frames[0].is_keyframe());
     let codec_string = mumina_video::h264::avc_codec_string(&frames[0].payload);
     assert!(codec_string.is_some(), "keyframe lacks SPS");
     for pair in frames.windows(2) {
@@ -509,11 +481,11 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
 
 #[tokio::test]
 async fn an_admin_stops_a_share_and_the_next_one_still_runs() {
+    if !ffmpeg_available() {
+        return;
+    }
     let server = start_server("admin-stop").await;
-    let jpeg = |s: &mut mumina_client_core::ClientSettings| {
-        s.screen_share_codec = CodecPreference::Jpeg;
-    };
-    let (ann, ann_id, dir_a) = connect_client(&server, "admin-stop-ann", "Ann", jpeg).await;
+    let (ann, ann_id, dir_a) = connect_client(&server, "admin-stop-ann", "Ann", |_| {}).await;
     let dir_r = temp_dir("admin-stop-root");
     let _ = std::fs::remove_dir_all(&dir_r);
     let root = ClientController::open_in_dir(&dir_r).expect("open root");

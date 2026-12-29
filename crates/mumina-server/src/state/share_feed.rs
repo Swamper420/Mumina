@@ -46,7 +46,9 @@ mod tests {
         let info = ScreenShareInfo {
             session_id: ANN,
             channel_id: 1,
-            codec: VideoCodec::Jpeg,
+            codec: VideoCodec::H264,
+            generation: 1,
+            format_rev: 0,
             width: 320,
             height: 180,
             fps: 10,

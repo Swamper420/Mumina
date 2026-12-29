@@ -242,6 +242,7 @@ pub fn list_windows_sources() -> Vec<ScreenSource> {
             height: m.height,
             is_primary: m.is_primary,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         })
         .collect()
 }
@@ -396,6 +397,7 @@ impl ScreenCapturer for Win32ScreenCapturer {
             height: self.monitor.height,
             is_primary: self.monitor.is_primary,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         }
     }
 
@@ -472,13 +474,13 @@ impl ScreenCapturer for Win32ScreenCapturer {
         }
 
         self.last_capture = Some(Instant::now());
-        Ok(Some(CapturedFrame {
-            width: self.monitor.width,
-            height: self.monitor.height,
-            stride: (self.monitor.width as usize) * 4,
-            format: PixelFormat::Bgra,
-            data: std::mem::take(storage),
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            self.monitor.width,
+            self.monitor.height,
+            (self.monitor.width as usize) * 4,
+            PixelFormat::Bgra,
+            std::mem::take(storage),
+        )))
     }
 }
 

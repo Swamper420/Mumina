@@ -148,7 +148,6 @@ fn the_main_window_fits() {
     share.set_share_audio(true);
     share.set_audio_apps(texts(&["All sound", "Firefox"]));
     share.set_audio_note("Your own voice is left out.".into());
-    share.set_codec_text("H.264 on the graphics card, about 12 Mbit/s.".into());
     share.set_sources(model((0..8).map(|_| ShareSource::default())));
     share.set_error("The portal closed before a screen was chosen.".into());
     let (started, raise) = flag();

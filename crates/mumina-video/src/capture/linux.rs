@@ -57,6 +57,7 @@ pub fn list_linux_sources() -> Vec<ScreenSource> {
             height: 0,
             is_primary: true,
             kind: ScreenSourceKind::Portal,
+            refresh_hz: None,
         });
         if has_command("grim") {
             sources.push(ScreenSource {
@@ -66,6 +67,7 @@ pub fn list_linux_sources() -> Vec<ScreenSource> {
                 height: 0,
                 is_primary: false,
                 kind: ScreenSourceKind::Monitor,
+                refresh_hz: None,
             });
         }
     }

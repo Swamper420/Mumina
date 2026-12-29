@@ -1,18 +1,21 @@
-//! Screen capture, hardware-accelerated H.264 encode/decode (runtime-loaded FFmpeg), and the
-//! pure-Rust tile-delta JPEG fallback codec.
+//! Screen capture and hardware-accelerated H.264 encode/decode (runtime-loaded FFmpeg, or
+//! MediaCodec on Android).
 //!
 //! Boundary invariant: this crate has ZERO networking (`quinn`), ZERO `tokio`, and ZERO GUI (Slint)
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;
-pub mod encoder;
+pub mod gpu;
 pub mod h264;
 pub mod hw;
-pub mod jpeg;
+mod jpeg;
 pub mod media;
 #[cfg(any(test, target_os = "android"))]
 pub mod phone_camera;
+mod scale;
 pub mod screen_encoder;
+
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -20,17 +23,15 @@ use thiserror::Error;
 pub use capture::{
     ScreenCapturer, SyntheticScreenCapturer, list_screen_sources, open_screen_capturer,
 };
-pub use encoder::{
-    EncodeOutcome, EncoderConfig, ScreenVideoEncoder, TILE_SIZE, VideoEncoderStats,
-    compute_scaled_dimensions,
-};
+pub use gpu::GpuSurface;
 pub use hw::{
-    CodecRuntimeStatus, DecodedPicture, DecodedPixelFormat, EncoderPreference, H264Decoder,
-    H264Encoder, H264EncoderConfig, codec_runtime_status, set_ffmpeg_search_dirs,
+    CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderPreference,
+    H264Decoder, H264Encoder, H264EncoderConfig, codec_runtime_status, set_ffmpeg_search_dirs,
 };
 pub use jpeg::JpegEncoder;
 pub use media::{MediaDecoder, MediaDecoderConfig, MediaInfo, MediaItem, media_playback_status};
-pub use screen_encoder::{CodecPreference, EncoderInfo, ScreenEncoder, ScreenEncoderConfig};
+pub use scale::compute_scaled_dimensions;
+pub use screen_encoder::{EncoderInfo, ScreenEncoder, ScreenEncoderConfig};
 
 #[derive(Debug, Error)]
 pub enum VideoError {
@@ -72,6 +73,9 @@ pub struct ScreenSource {
     pub height: u32,
     pub is_primary: bool,
     pub kind: ScreenSourceKind,
+    /// Highest refresh rate of the display in Hz, where the backend can tell.
+    #[serde(default)]
+    pub refresh_hz: Option<u16>,
 }
 
 /// Pixel layout of a captured raw frame.
@@ -92,14 +96,44 @@ impl PixelFormat {
     }
 }
 
-/// Raw uncompressed frame produced by a `ScreenCapturer`.
+/// Raw uncompressed frame produced by a `ScreenCapturer`, with the pointer already drawn in.
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {
     pub width: u32,
     pub height: u32,
     pub stride: usize,
     pub format: PixelFormat,
+    /// Pixels in CPU memory. Empty when the frame is a `surface`.
     pub data: Vec<u8>,
+    /// The frame as it still lies on the GPU, for encoders that take it from there.
+    pub surface: Option<GpuSurface>,
+    /// When the picture was taken off the screen.
+    pub captured_at: Instant,
+}
+
+impl CapturedFrame {
+    /// A frame in CPU memory, captured just now.
+    #[must_use]
+    pub fn cpu(width: u32, height: u32, stride: usize, format: PixelFormat, data: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            stride,
+            format,
+            data,
+            surface: None,
+            captured_at: Instant::now(),
+        }
+    }
+
+    /// A frame on the GPU, captured just now.
+    #[must_use]
+    pub fn gpu(width: u32, height: u32, surface: GpuSurface) -> Self {
+        Self {
+            surface: Some(surface),
+            ..Self::cpu(width, height, 0, PixelFormat::Bgra, Vec::new())
+        }
+    }
 }
 
 /// Desired capture dimensions and rate passed to `open_screen_capturer`.
@@ -108,6 +142,8 @@ pub struct CaptureConfig {
     pub max_width: u16,
     pub max_height: u16,
     pub fps: u8,
+    /// Hand out [`GpuSurface`] frames where the backend can. Only for encoders that take them.
+    pub allow_gpu: bool,
 }
 
 impl Default for CaptureConfig {
@@ -116,6 +152,7 @@ impl Default for CaptureConfig {
             max_width: 1280,
             max_height: 720,
             fps: 15,
+            allow_gpu: false,
         }
     }
 }

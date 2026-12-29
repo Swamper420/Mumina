@@ -7,10 +7,11 @@ use std::path::Path;
 use mumina_audio::{DeviceChoice, SoundCue, resolve_legacy_choice};
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{AccountId, MAX_DEVICE_LABEL_CHARS};
-use mumina_video::{CodecPreference, EncoderPreference};
+use mumina_video::EncoderPreference;
 use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
+use crate::share::{Quality, Resolution};
 
 /// Highest configurable file transfer speed limit (1 GiB/s in KiB/s; `0` = unlimited).
 pub const MAX_TRANSFER_SPEED_LIMIT_KIB_S: u32 = 1_048_576;
@@ -30,7 +31,7 @@ pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToT
 pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
 
 /// Current on-disk settings schema version.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -311,24 +312,12 @@ pub struct ClientSettings {
     pub download_speed_limit_kib_s: u32,
 
     // --- Screen Sharing ---
-    pub screen_share_max_width: u16,
-    pub screen_share_max_height: u16,
+    /// Last picked quality. Only a wish: what a share may use is decided when it is set up.
+    pub screen_share_resolution: Resolution,
     pub screen_share_fps: u8,
-    pub screen_share_jpeg_quality: u8,
-    pub screen_share_tile_delta: bool,
-    /// H.264 (hardware-first) or the legacy JPEG tile codec.
-    pub screen_share_codec: CodecPreference,
     pub screen_share_encoder: EncoderPreference,
     /// Exact FFmpeg encoder to try first (e.g. `h264_nvenc`); empty = automatic.
     pub screen_share_forced_encoder: String,
-    /// Target (maximum) H.264 bitrate.
-    pub screen_share_bitrate_kbps: u32,
-    /// Lower the bitrate automatically when the uplink or a watcher falls behind.
-    pub screen_share_adaptive_bitrate: bool,
-    /// Periodic IDR safety net; watchers also get on-demand keyframes when they join.
-    pub screen_share_keyframe_interval_secs: u16,
-    /// Fastest encoder presets (gameplay) instead of best compression.
-    pub screen_share_low_latency: bool,
     /// Share sound along with the screen (pre-ticks the box in the Share Screen dialog).
     pub screen_share_audio: bool,
     /// Linux: application last chosen to share sound from (PipeWire app key); empty = none.
@@ -406,18 +395,10 @@ impl Default for ClientSettings {
             show_telemetry_overlay: false,
             upload_speed_limit_kib_s: 0,
             download_speed_limit_kib_s: 0,
-            screen_share_max_width: 1920,
-            screen_share_max_height: 1080,
+            screen_share_resolution: Resolution::P1080,
             screen_share_fps: 60,
-            screen_share_jpeg_quality: 75,
-            screen_share_tile_delta: true,
-            screen_share_codec: CodecPreference::H264,
             screen_share_encoder: EncoderPreference::Auto,
             screen_share_forced_encoder: String::new(),
-            screen_share_bitrate_kbps: 8000,
-            screen_share_adaptive_bitrate: true,
-            screen_share_keyframe_interval_secs: 5,
-            screen_share_low_latency: true,
             screen_share_audio: true,
             screen_share_audio_app: String::new(),
             video_hardware_decode: true,
@@ -554,13 +535,9 @@ impl ClientSettings {
             .download_speed_limit_kib_s
             .min(MAX_TRANSFER_SPEED_LIMIT_KIB_S);
 
-        self.screen_share_max_width = self.screen_share_max_width.clamp(320, 3840) & !1;
-        self.screen_share_max_height = self.screen_share_max_height.clamp(240, 2160) & !1;
-        self.screen_share_fps = self.screen_share_fps.clamp(1, 120);
-        self.screen_share_jpeg_quality = self.screen_share_jpeg_quality.clamp(30, 95);
-        self.screen_share_bitrate_kbps = self.screen_share_bitrate_kbps.clamp(500, 80_000);
-        self.screen_share_keyframe_interval_secs =
-            self.screen_share_keyframe_interval_secs.clamp(1, 30);
+        if self.screen_share_quality().video_bps().is_none() {
+            self.set_screen_share_quality(Quality::new(Resolution::P1080, 60));
+        }
         self.screen_share_forced_encoder = self
             .screen_share_forced_encoder
             .trim()
@@ -581,6 +558,17 @@ impl ClientSettings {
             "error" | "warn" | "info" | "debug" | "trace" => lvl,
             _ => "info".to_string(),
         };
+    }
+
+    /// The quality picked for the last screen share.
+    #[must_use]
+    pub const fn screen_share_quality(&self) -> Quality {
+        Quality::new(self.screen_share_resolution, self.screen_share_fps)
+    }
+
+    pub const fn set_screen_share_quality(&mut self, quality: Quality) {
+        self.screen_share_resolution = quality.resolution;
+        self.screen_share_fps = quality.fps;
     }
 
     /// How loud `device_label` of `account` plays here. A device never touched plays the way
@@ -646,6 +634,9 @@ impl ClientSettings {
         }
         let raw = fs::read_to_string(path)?;
         let mut settings: Self = toml::from_str(&raw)?;
+        if settings.schema_version < 8 {
+            settings.set_screen_share_quality(quality_before_v8(&raw));
+        }
         // Protocol v10 prioritizes robustness: migrate untouched v5/v6 10 ms + tight jitter
         // defaults once to 20 ms frames and 35–240 ms adaptive jitter limits.
         if settings.schema_version < 7 {
@@ -670,6 +661,32 @@ impl ClientSettings {
         write_user_private(path, rendered.as_bytes())?;
         Ok(())
     }
+}
+
+/// The quality in a settings file from before schema 8, which had free sizes and frame rates (and
+/// bitrates and codecs that no longer exist). Anything but a pair of today's table is dropped.
+fn quality_before_v8(raw: &str) -> Quality {
+    #[derive(Deserialize)]
+    #[serde(default)]
+    struct Old {
+        screen_share_max_width: u16,
+        screen_share_max_height: u16,
+        screen_share_fps: u8,
+    }
+    impl Default for Old {
+        fn default() -> Self {
+            Self {
+                screen_share_max_width: 1920,
+                screen_share_max_height: 1080,
+                screen_share_fps: 60,
+            }
+        }
+    }
+    let old: Old = toml::from_str(raw).unwrap_or_default();
+    Resolution::from_size(old.screen_share_max_width, old.screen_share_max_height)
+        .map(|resolution| Quality::new(resolution, old.screen_share_fps))
+        .filter(|quality| quality.video_bps().is_some())
+        .unwrap_or(Quality::new(Resolution::P1080, 60))
 }
 
 fn clean_device_label(raw: &str) -> String {
@@ -816,6 +833,57 @@ mod tests {
         let old: ClientSettings =
             toml::from_str("nickname = \"Aino\"\njitter_target_ms = 60").unwrap();
         assert_eq!(old.device_label, default);
+    }
+
+    #[test]
+    fn share_settings_from_schema_7_keep_a_legal_pair_and_lose_the_manual_rates() {
+        let old = |width: u16, height: u16, fps: u8| {
+            let path = settings_path(&format!("share-{width}-{fps}"));
+            fs::write(
+                &path,
+                format!(
+                    "schema_version = 7\nopus_bitrate_kbps = 48\n\
+                     screen_share_max_width = {width}\nscreen_share_max_height = {height}\n\
+                     screen_share_fps = {fps}\nscreen_share_codec = \"jpeg\"\n\
+                     screen_share_jpeg_quality = 60\nscreen_share_bitrate_kbps = 70000\n\
+                     screen_share_adaptive_bitrate = false\nscreen_share_audio = false\n\
+                     screen_share_audio_app = \"mpv\"\n"
+                ),
+            )
+            .expect("write");
+            let loaded = ClientSettings::load_or_default(&path).expect("load");
+            loaded.save(&path).expect("save");
+            let saved = fs::read_to_string(&path).expect("read");
+            for gone in ["share_bitrate", "jpeg", "adaptive", "max_width", "codec"] {
+                assert!(!saved.contains(gone), "{gone} survived");
+            }
+            assert_eq!(
+                ClientSettings::load_or_default(&path).expect("again"),
+                loaded
+            );
+            loaded
+        };
+        let kept = old(2560, 1440, 30);
+        assert_eq!(
+            kept.screen_share_quality(),
+            Quality::new(Resolution::P1440, 30)
+        );
+        assert!(!kept.screen_share_audio);
+        assert_eq!(kept.screen_share_audio_app, "mpv");
+        assert_eq!(kept.opus_bitrate_kbps, 48, "voice is a separate matter");
+        let default = Quality::new(Resolution::P1080, 60);
+        assert_eq!(old(1600, 900, 60).screen_share_quality(), default);
+        assert_eq!(old(3840, 2160, 120).screen_share_quality(), default);
+
+        // A pair edited into the file by hand has to exist, too.
+        let path = settings_path("share-hand-edited");
+        fs::write(
+            &path,
+            "schema_version = 8\nscreen_share_resolution = \"p2160\"\nscreen_share_fps = 120\n",
+        )
+        .expect("write");
+        let loaded = ClientSettings::load_or_default(&path).expect("load");
+        assert_eq!(loaded.screen_share_quality(), default);
     }
 
     #[test]

@@ -84,12 +84,24 @@ impl VideoSinkHub {
         if let Some(sink) = self.get(received.frame.sender_id)
             && !sink.local
         {
-            if received.frame.codec.is_audio() {
-                // Sound never enters the video chain (no keyframes, no UI queue).
-                self.audio
-                    .push(received.frame.sender_id, received.frame.payload);
-            } else {
-                sink.on_frame(received.stream_id, received.arrived, received.frame);
+            sink.on_frame(received.stream_id, received.arrived, received.frame);
+        }
+    }
+
+    /// Route a sound packet of a watched presenter to its player.
+    pub fn push_remote_audio(&self, packet: VideoFrame) {
+        if self.get(packet.sender_id).is_some_and(|sink| !sink.local) {
+            self.audio.push(packet.sender_id, packet.payload);
+        }
+    }
+
+    /// The UI put picture `counter` of `presenter` on the screen.
+    pub fn report_presented(&self, presenter: SessionId, counter: u64) {
+        if let Some(sink) = self.get(presenter) {
+            let mut st = sink.lock();
+            if counter > st.last_presented {
+                st.last_presented = counter;
+                st.presented += 1;
             }
         }
     }

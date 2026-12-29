@@ -3,14 +3,10 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum VideoPullMode {
-    /// Raw wire frames (H.264 for WebCodecs, JPEG for `<canvas>`).
+    /// Raw wire frames, for consumers with a decoder of their own.
     Encoded,
-    /// Natively decoded pictures (H.264 only; JPEG frames are still returned encoded).
-    Decoded {
-        format: DecodedPixelFormat,
-        max_width: u16,
-        max_height: u16,
-    },
+    /// Natively decoded pictures.
+    Decoded(DecodeTarget),
 }
 
 /// Result of one UI pull.
@@ -24,62 +20,12 @@ pub enum VideoPull {
     Gone,
 }
 
-pub const PULL_KIND_EMPTY: u8 = 0;
-pub const PULL_KIND_ENCODED: u8 = 1;
-pub const PULL_KIND_DECODED: u8 = 2;
-pub const PULL_KIND_GONE: u8 = 3;
-
-impl VideoPull {
-    /// Binary body for the desktop UI (big-endian):
-    /// - empty/gone: `[kind]`
-    /// - encoded: `[1, 0, count:u16]` followed by `count` wire-format `VideoFrame`s
-    /// - decoded: `[2, fmt, width:u16, height:u16, 0:u16, counter:u64, seq:u32, ts:u32]` + pixels
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        match self {
-            Self::Empty => vec![PULL_KIND_EMPTY],
-            Self::Gone => vec![PULL_KIND_GONE],
-            Self::Encoded(frames) => {
-                let encoded: Vec<_> = frames.iter().filter_map(|f| f.encode().ok()).collect();
-                let total: usize = encoded.iter().map(bytes::Bytes::len).sum();
-                let mut out = Vec::with_capacity(4 + total);
-                out.push(PULL_KIND_ENCODED);
-                out.push(0);
-                out.extend_from_slice(
-                    &(encoded.len().min(usize::from(u16::MAX)) as u16).to_be_bytes(),
-                );
-                for e in encoded.iter().take(usize::from(u16::MAX)) {
-                    out.extend_from_slice(e);
-                }
-                out
-            }
-            Self::Decoded(frame) => {
-                let pic = &frame.picture;
-                let mut out = Vec::with_capacity(24 + pic.data.len());
-                out.push(PULL_KIND_DECODED);
-                out.push(match pic.format {
-                    DecodedPixelFormat::I420 => 0,
-                    DecodedPixelFormat::Rgba => 1,
-                });
-                out.extend_from_slice(&pic.width.to_be_bytes());
-                out.extend_from_slice(&pic.height.to_be_bytes());
-                out.extend_from_slice(&0u16.to_be_bytes());
-                out.extend_from_slice(&frame.counter.to_be_bytes());
-                out.extend_from_slice(&frame.seq.to_be_bytes());
-                out.extend_from_slice(&frame.timestamp_ms.to_be_bytes());
-                out.extend_from_slice(&pic.data);
-                out
-            }
-        }
-    }
-}
-
 /// A natively decoded picture plus the stream position it came from.
 #[derive(Debug)]
 pub struct DecodedFrame {
     pub counter: u64,
     pub seq: u32,
-    pub timestamp_ms: u32,
+    pub timestamp_us: u64,
     pub picture: DecodedPicture,
 }
 
@@ -91,7 +37,11 @@ pub struct VideoStreamTelemetry {
     pub codec: Option<VideoCodec>,
     pub width: u16,
     pub height: u16,
+    /// Pictures decoded (or handed out encoded) per second.
     pub fps: f32,
+    /// Pictures that the UI reported as drawn, per second.
+    #[serde(default)]
+    pub presented_fps: f32,
     pub kbps: f32,
     /// `vaapi`, `d3d11va`, `cuda`, `software`, or `browser` (WebCodecs in the UI).
     pub decoder: String,
@@ -102,6 +52,9 @@ pub struct VideoStreamTelemetry {
     /// Screen-share sound packets received / decoded so far (0 = presenter sends no sound).
     pub audio_packets: u64,
     pub audio_decoded: u64,
+    /// Why the stream does not play well on this device.
+    #[serde(default)]
+    pub problem: Option<crate::share::ViewerProblem>,
     /// The sound is reaching an output device.
     pub audio_playing: bool,
 }

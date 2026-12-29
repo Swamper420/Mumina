@@ -24,6 +24,8 @@ pub use framing::{
 /// QUIC stream priority tiers (higher values are scheduled first when a connection is congested).
 pub const STREAM_PRIORITY_CONTROL: i32 = 10;
 pub const STREAM_PRIORITY_CHAT: i32 = 0;
+/// Sound of a screen share: ahead of its pictures, behind control messages.
+pub const STREAM_PRIORITY_SHARE_AUDIO: i32 = 0;
 pub const STREAM_PRIORITY_VIDEO: i32 = -1;
 pub const STREAM_PRIORITY_BULK: i32 = -10;
 
@@ -592,14 +594,16 @@ mod tests {
             .expect("write kind");
         let frame = VideoFrame {
             version: PROTOCOL_VERSION,
-            codec: VideoCodec::Jpeg,
+            codec: VideoCodec::H264,
+            generation: 1,
+            format_rev: 0,
             flags: VideoFlags::KEYFRAME,
             channel_id: 1,
             sender_id: 0,
             seq: 1,
             width: 1280,
             height: 720,
-            timestamp_ms: 500,
+            timestamp_us: 500_000,
             payload: Bytes::from_static(&[0xff, 0xd8, 0xaa, 0xbb, 0xff, 0xd9]),
         };
         write_video_frame(&mut send, &frame)

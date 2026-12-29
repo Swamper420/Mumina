@@ -303,6 +303,8 @@ fn on_event(app: &Rc<MainPresenter>, event: ControllerEvent) {
             app.error(message);
         }
         ControllerEvent::Account(event) => crate::account::on_event(&app.model.account, event),
+        // The dialog does not use the setup yet.
+        ControllerEvent::ShareSetupChanged(_) => {}
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(&app.model.files),
         ControllerEvent::BotPanelsChanged => crate::music::on_changed(&app.model.music),
     }

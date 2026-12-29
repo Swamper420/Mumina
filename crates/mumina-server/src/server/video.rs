@@ -47,8 +47,8 @@ pub(super) async fn handle_video_track_stream(
             .ok()
             .and_then(|mut t| t.on_frame(forward.presenter_timestamp_ms));
         if let Some(queue_delay_ms) = report {
-            let watcher_resyncs = forward.watcher_resyncs.swap(0, Ordering::Relaxed);
-            forward.gate.send_report(queue_delay_ms, watcher_resyncs);
+            forward.watcher_resyncs.store(0, Ordering::Relaxed);
+            forward.gate.send_report(forward.generation, queue_delay_ms);
         }
     };
 

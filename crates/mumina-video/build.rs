@@ -6,7 +6,7 @@
 //! 2. `pkg-config` for `libavcodec`, `libavutil`, `libswscale` (development machines).
 //!
 //! FFmpeg is never linked: the shim `dlopen`s the libraries at runtime. When no headers are found
-//! the crate still builds and reports the hardware codec as unavailable (JPEG fallback), unless
+//! the crate still builds and reports the H.264 codec as unavailable, unless
 //! `MUMINA_REQUIRE_FFMPEG=1` is set, in which case the build fails loudly.
 
 use std::env;
@@ -41,7 +41,7 @@ fn main() {
                 "MUMINA_REQUIRE_FFMPEG=1 but FFmpeg headers (libavcodec, libavutil, libswscale) were not found; set MUMINA_FFMPEG_DIR or install FFmpeg development packages"
             );
             println!(
-                "cargo:warning=FFmpeg development headers not found; H.264 hardware video codec disabled (JPEG fallback only)"
+                "cargo:warning=FFmpeg development headers not found; H.264 disabled, this build cannot share or watch screens"
             );
             return;
         }

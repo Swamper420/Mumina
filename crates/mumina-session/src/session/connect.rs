@@ -15,8 +15,8 @@ use mumina_net::{
     write_voice_bind,
 };
 use mumina_protocol::{
-    ChatFrame, ControlMessage, PROTOCOL_VERSION, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
-    VOICE_BIND_OK, VOICE_DATAGRAM_HEADER_LEN,
+    ChatFrame, ControlMessage, PROTOCOL_VERSION, SessionId, StreamKind, VOICE_BIND_OK,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame,
 };
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 
@@ -177,6 +177,7 @@ impl ClientSession {
         // Generous: the consumer only routes frames to per-presenter sinks, and any drop here
         // breaks an H.264 chain (detected via seq gaps and repaired with a keyframe request).
         let (video_tx, video_rx) = mpsc::channel::<ReceivedVideoFrame>(256);
+        let (share_audio_tx, share_audio_rx) = mpsc::channel::<VideoFrame>(64);
 
         let writer_task = tokio::spawn(async move {
             while let Some(msg) = control_rx.recv().await {
@@ -268,12 +269,16 @@ impl ClientSession {
                         let _ = reader_events.send(SessionEvent::RequestVideoKeyframe).await;
                     }
                     Ok(Some(ControlMessage::VideoUplinkReport {
+                        generation,
                         queue_delay_ms,
-                        watcher_resyncs,
+                        delivered_bytes,
+                        sample_ms,
                     })) => {
                         let _ = reader_events.try_send(SessionEvent::VideoUplinkReport {
+                            generation,
                             queue_delay_ms,
-                            watcher_resyncs,
+                            delivered_bytes,
+                            sample_ms,
                         });
                     }
                     Ok(Some(ControlMessage::WatchPartyUpdated(party))) => {
@@ -593,19 +598,27 @@ impl ClientSession {
                 next_stream_id += 1;
                 let stream_id = next_stream_id;
                 let v_tx = video_tx.clone();
+                let a_tx = share_audio_tx.clone();
                 let v_counter = Arc::clone(&rx_video_counter);
                 tokio::spawn(async move {
                     let Ok(kind) = read_stream_kind(&mut recv).await else {
                         return;
                     };
-                    if kind != StreamKind::VideoTrack {
-                        return;
-                    }
+                    let sound = match kind {
+                        StreamKind::VideoTrack => false,
+                        StreamKind::ShareAudio => true,
+                        _ => return,
+                    };
                     while let Ok(Some(frame)) = read_video_frame(&mut recv).await {
-                        v_counter.fetch_add(
-                            (VIDEO_FRAME_HEADER_LEN + frame.payload.len()) as u64,
-                            Ordering::Relaxed,
-                        );
+                        v_counter.fetch_add(frame.wire_len() as u64, Ordering::Relaxed);
+                        if frame.codec.is_audio() != sound {
+                            return;
+                        }
+                        if sound {
+                            // A full queue loses one packet, a short gap in the sound.
+                            let _ = a_tx.try_send(frame);
+                            continue;
+                        }
                         let received = ReceivedVideoFrame {
                             stream_id,
                             arrived: Instant::now(),
@@ -659,6 +672,7 @@ impl ClientSession {
             event_rx: Mutex::new(event_rx),
             voice_rx: Mutex::new(voice_rx),
             video_rx: Mutex::new(video_rx),
+            share_audio_rx: Mutex::new(share_audio_rx),
             tasks: vec![
                 writer_task,
                 reader_task,

@@ -1,9 +1,9 @@
-//! Build without FFmpeg headers: every codec constructor reports `CodecUnavailable` so callers
-//! fall back to the JPEG tile codec. This is surfaced in the UI, never silently faked.
+//! Build without FFmpeg headers: every codec constructor reports `CodecUnavailable` which
+//! the UI shows. Nothing is silently faked.
 
 use std::path::PathBuf;
 
-use super::{DecodedPicture, DecodedPixelFormat, EncodedPacket, H264EncoderConfig};
+use super::{DecodeTarget, DecodedPicture, EncodedPacket, H264EncoderConfig};
 use crate::{CapturedFrame, VideoError};
 
 const REASON: &str = "this build of Mumina was compiled without FFmpeg (H.264) support";
@@ -66,9 +66,7 @@ impl H264Decoder {
     pub fn decode(
         &mut self,
         _access_unit: &[u8],
-        _format: DecodedPixelFormat,
-        _max_w: u16,
-        _max_h: u16,
+        _target: &DecodeTarget,
     ) -> Result<Vec<DecodedPicture>, VideoError> {
         Err(VideoError::CodecUnavailable(REASON.to_string()))
     }

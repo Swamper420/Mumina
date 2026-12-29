@@ -1,4 +1,5 @@
-//! Pure-Rust baseline JPEG (YCbCr 4:2:0) encoder for low-latency screen sharing.
+//! Pure-Rust baseline JPEG (YCbCr 4:2:0) encoder for still pictures such as chat thumbnails.
+//! Video never uses it.
 //!
 //! Uses ITU-T T.81 Annex K standard Huffman & quantization tables and the AAN fast 8x8 DCT.
 //! Zero `unsafe` code and zero external C/assembly dependencies.

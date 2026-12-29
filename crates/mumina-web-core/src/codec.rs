@@ -225,15 +225,17 @@ struct DecodedVideoHeader {
     flags: u8,
     channel_id: u16,
     sender_id: u16,
+    generation: u32,
+    format_rev: u16,
     seq: u32,
     width: u16,
     height: u16,
-    timestamp_ms: u32,
+    timestamp_us: u64,
     payload_len: u32,
     header_len: usize,
 }
 
-/// Decode the 23-byte `VideoFrameHeader` at the start of a `VideoTrack` frame.
+/// Decode the `VideoFrameHeader` at the start of a `VideoTrack` frame.
 #[wasm_bindgen]
 pub fn decode_video_frame_header(raw: &[u8]) -> Result<String, String> {
     if raw.len() < VIDEO_FRAME_HEADER_LEN {
@@ -250,10 +252,12 @@ pub fn decode_video_frame_header(raw: &[u8]) -> Result<String, String> {
         flags: hdr.flags.bits(),
         channel_id: hdr.channel_id,
         sender_id: hdr.sender_id,
+        generation: hdr.generation,
+        format_rev: hdr.format_rev,
         seq: hdr.seq,
         width: hdr.width,
         height: hdr.height,
-        timestamp_ms: hdr.timestamp_ms,
+        timestamp_us: hdr.timestamp_us,
         payload_len: hdr.payload_len,
         header_len: VIDEO_FRAME_HEADER_LEN,
     };

@@ -46,7 +46,6 @@ pub fn refresh(app: &Rc<MainPresenter>) {
 pub fn codec_name(codec: VideoCodec) -> &'static str {
     match codec {
         VideoCodec::H264 => "H.264",
-        VideoCodec::Jpeg | VideoCodec::JpegTiles => "JPEG",
         VideoCodec::Opus => "Opus",
     }
 }
@@ -232,9 +231,6 @@ fn share_rows(rows: &mut Vec<StatRow>, t: &VoiceTelemetry, snap: &ClientSnapshot
                 ),
                 if enc.hardware { GOOD } else { NORMAL },
             ));
-            if let Some(reason) = &enc.fallback_reason {
-                rows.push(row("Fallback", reason.clone(), WARN));
-            }
         }
         let mut sending = format!("{:.0} kbps", t.video_tx_kbps);
         if t.video_target_kbps > 0 {

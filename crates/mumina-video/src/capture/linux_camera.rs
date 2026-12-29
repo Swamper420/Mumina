@@ -34,6 +34,7 @@ pub(super) fn list() -> Vec<ScreenSource> {
             is_primary: false,
             width: 1280,
             height: 720,
+            refresh_hz: None,
         });
     }
     sources.sort_by(|a, b| a.id.cmp(&b.id));
@@ -125,13 +126,13 @@ impl ScreenCapturer for Camera {
             }
         };
         self.last = Instant::now();
-        Ok(Some(CapturedFrame {
+        Ok(Some(CapturedFrame::cpu(
+            1280,
+            720,
+            1280 * 3,
+            PixelFormat::Rgb24,
             data,
-            width: 1280,
-            height: 720,
-            stride: 1280 * 3,
-            format: PixelFormat::Rgb24,
-        }))
+        )))
     }
 }
 impl Drop for Camera {
@@ -155,6 +156,7 @@ fn pipeline_delivers_rgb_and_stops() {
             height: 720,
             is_primary: false,
             kind: ScreenSourceKind::Camera,
+            refresh_hz: None,
         },
         15,
     )

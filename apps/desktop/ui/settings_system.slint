@@ -89,36 +89,6 @@ export component ShareTab inherits VerticalLayout {
     if !Theme.touch: GroupBox {
         title: "Capture & Encoding";
         FieldRow {
-            label: "Max resolution";
-            SettingsComboBox {
-                model: SettingsState.resolutions;
-                current-index: SettingsState.draft.share-resolution;
-                selected(i) => {
-                    SettingsState.draft.share-resolution = i;
-                }
-            }
-        }
-        NumberRow {
-            label: "Frame rate";
-            value: SettingsState.draft.share-fps;
-            minimum: 1;
-            maximum: 60;
-            unit: "FPS";
-            changed(v) => {
-                SettingsState.draft.share-fps = v;
-            }
-        }
-        FieldRow {
-            label: "Codec";
-            SettingsComboBox {
-                model: ["H.264 (gameplay, motion)", "JPEG tiles (static desktops, no FFmpeg)"];
-                current-index: SettingsState.draft.share-codec;
-                selected(i) => {
-                    SettingsState.draft.share-codec = i;
-                }
-            }
-        }
-        if SettingsState.draft.share-codec == 0: FieldRow {
             label: "Encoder";
             SettingsComboBox {
                 model: ["Auto (GPU first, CPU fallback)", "GPU only", "CPU only"];
@@ -128,7 +98,7 @@ export component ShareTab inherits VerticalLayout {
                 }
             }
         }
-        if SettingsState.draft.share-codec == 0 && SettingsState.draft.advanced-mode: FieldRow {
+        if SettingsState.draft.advanced-mode: FieldRow {
             label: "Force FFmpeg encoder";
             tip: "Exact FFmpeg encoder name (e.g. h264_nvenc); empty = automatic";
             SettingsLineEdit {
@@ -138,59 +108,6 @@ export component ShareTab inherits VerticalLayout {
                 edited(t) => {
                     SettingsState.draft.share-forced-encoder = t;
                 }
-            }
-        }
-        if SettingsState.draft.share-codec == 0: NumberRow {
-            label: "Bitrate";
-            value: SettingsState.draft.share-bitrate;
-            minimum: 1000;
-            maximum: 40000;
-            step: 500;
-            unit: "kbps";
-            changed(v) => {
-                SettingsState.draft.share-bitrate = v;
-            }
-        }
-        if SettingsState.draft.share-codec == 0: SettingsCheckBox {
-            text: "Adaptive bitrate (back off when the uplink is congested)";
-            checked: SettingsState.draft.share-abr;
-            toggled(v) => {
-                SettingsState.draft.share-abr = v;
-            }
-        }
-        if SettingsState.draft.share-codec == 0: NumberRow {
-            label: "Keyframe interval";
-            value: SettingsState.draft.share-keyframe;
-            minimum: 1;
-            maximum: 30;
-            unit: "s";
-            changed(v) => {
-                SettingsState.draft.share-keyframe = v;
-            }
-        }
-        if SettingsState.draft.share-codec == 0: SettingsCheckBox {
-            text: "Low-latency encoder tuning";
-            checked: SettingsState.draft.share-low-latency;
-            toggled(v) => {
-                SettingsState.draft.share-low-latency = v;
-            }
-        }
-        if SettingsState.draft.share-codec == 1: NumberRow {
-            label: "JPEG quality";
-            value: SettingsState.draft.share-jpeg-quality;
-            minimum: 35;
-            maximum: 95;
-            step: 5;
-            unit: "";
-            changed(v) => {
-                SettingsState.draft.share-jpeg-quality = v;
-            }
-        }
-        if SettingsState.draft.share-codec == 1: SettingsCheckBox {
-            text: "Send only changed 64×64 tiles";
-            checked: SettingsState.draft.share-tile-delta;
-            toggled(v) => {
-                SettingsState.draft.share-tile-delta = v;
             }
         }
         SettingsCheckBox {

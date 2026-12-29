@@ -97,6 +97,8 @@ pub struct JoinChannelUpdate {
 /// Stream parameters a presenter announces with `StartScreenShare` (validated and clamped by
 /// [`ServerState::start_screen_share`]).
 pub struct ScreenShareRequest {
+    pub generation: u32,
+    pub format_rev: u16,
     pub width: u16,
     pub height: u16,
     pub fps: u8,
@@ -468,6 +470,8 @@ impl ServerState {
             .ok_or_else(|| "join a voice channel before starting screen sharing".to_string())?;
 
         let ScreenShareRequest {
+            generation,
+            format_rev,
             width,
             height,
             fps,
@@ -512,6 +516,8 @@ impl ServerState {
             session_id,
             channel_id,
             codec,
+            generation,
+            format_rev,
             width: width.clamp(16, 7680),
             height: height.clamp(16, 4320),
             fps: fps.clamp(1, 240),
@@ -673,7 +679,7 @@ impl ServerState {
         frame.sender_id = sender_session_id;
         let is_keyframe = frame.flags.contains(VideoFlags::KEYFRAME);
         let is_audio = frame.codec.is_audio();
-        let presenter_timestamp_ms = frame.timestamp_ms;
+        let presenter_timestamp_ms = (frame.timestamp_us / 1_000) as u32;
         let encoded = frame.encode().ok()?;
         let targets = share
             .watchers
@@ -686,6 +692,7 @@ impl ServerState {
             .collect();
         Some(VideoForward {
             encoded,
+            generation: share.info.generation,
             is_keyframe,
             is_audio,
             targets,

@@ -145,6 +145,7 @@ impl ScreenCapturer for SyntheticScreenCapturer {
             height: self.height,
             is_primary: false,
             kind: ScreenSourceKind::Synthetic,
+            refresh_hz: None,
         }
     }
 
@@ -191,12 +192,12 @@ impl ScreenCapturer for SyntheticScreenCapturer {
         self.frame_index += 1;
         self.last_emit = Some(Instant::now());
 
-        Ok(Some(CapturedFrame {
-            width: self.width,
-            height: self.height,
-            stride: w * 3,
-            format: PixelFormat::Rgb24,
-            data: self.buf.clone(),
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            self.width,
+            self.height,
+            w * 3,
+            PixelFormat::Rgb24,
+            self.buf.clone(),
+        )))
     }
 }

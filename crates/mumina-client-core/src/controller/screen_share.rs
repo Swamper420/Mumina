@@ -2,11 +2,11 @@
 //! the video pull API used by the desktop UI.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use mumina_audio::ShareAudioCapture;
-use mumina_protocol::{ScreenShareInfo, SessionId, VideoCodec};
+use mumina_protocol::{ScreenShareInfo, SessionId};
 use mumina_video::hw::{encoder_candidates, open_best_encoder};
 use mumina_video::{
     CaptureConfig, CodecRuntimeStatus, EncoderInfo, EncoderPreference, H264EncoderConfig,
@@ -21,6 +21,7 @@ use tracing::{info, warn};
 use super::share_audio::ShareAudioRequest;
 use super::{ClientController, ClientSnapshot, ControllerEvent, ControllerState};
 use crate::settings::ClientSettings;
+use crate::share::{LocalShareStatus, Quality};
 use crate::video::sender::{SharePipelineParams, spawn_share_pipeline};
 use crate::video::{SharePipeline, VideoPull, VideoPullMode, VideoSinkHub};
 use crate::{ClientError, ClientSession};
@@ -42,6 +43,7 @@ pub struct EncoderProbe {
 
 pub(super) struct ActiveLocalShare {
     pub info: ScreenShareInfo,
+    selected: Option<Quality>,
     pipeline: SharePipeline,
     monitor_task: Option<JoinHandle<()>>,
 }
@@ -64,10 +66,8 @@ impl ActiveLocalShare {
         }
     }
 
-    pub fn on_uplink_report(&self, queue_delay_ms: u32, watcher_resyncs: u16) {
-        self.pipeline
-            .control
-            .on_uplink_report(queue_delay_ms, watcher_resyncs);
+    pub fn on_uplink_report(&self, queue_delay_ms: u32) {
+        self.pipeline.control.on_uplink_report(queue_delay_ms);
     }
 
     pub fn last_encode_ms(&self) -> f32 {
@@ -87,10 +87,17 @@ impl ActiveLocalShare {
     }
 
     pub fn target_kbps(&self) -> u32 {
-        if self.info.codec == VideoCodec::H264 {
-            self.pipeline.control.target_kbps.load(Ordering::Relaxed)
-        } else {
-            0
+        self.pipeline.control.target_kbps.load(Ordering::Relaxed)
+    }
+
+    pub fn status(&self) -> LocalShareStatus {
+        LocalShareStatus {
+            selected: self.selected,
+            width: self.info.width,
+            height: self.info.height,
+            fps: self.info.fps,
+            video_kbps: self.target_kbps(),
+            reduced: None,
         }
     }
 
@@ -108,21 +115,27 @@ impl ActiveLocalShare {
     }
 }
 
-fn encoder_config_from_settings(settings: &ClientSettings) -> ScreenEncoderConfig {
+fn encoder_config(settings: &ClientSettings, quality: Quality) -> ScreenEncoderConfig {
+    let (max_width, max_height) = quality.resolution.size();
+    let kbps = quality.video_bps().unwrap_or_default() / 1_000;
     ScreenEncoderConfig {
-        codec: settings.screen_share_codec,
         encoder_preference: settings.screen_share_encoder,
         forced_encoder: Some(settings.screen_share_forced_encoder.clone())
             .filter(|s| !s.trim().is_empty()),
-        max_width: settings.screen_share_max_width,
-        max_height: settings.screen_share_max_height,
-        fps: settings.screen_share_fps,
-        bitrate_kbps: settings.screen_share_bitrate_kbps,
-        keyframe_interval_secs: settings.screen_share_keyframe_interval_secs,
-        low_latency: settings.screen_share_low_latency,
-        jpeg_quality: settings.screen_share_jpeg_quality,
-        tile_delta: settings.screen_share_tile_delta,
+        max_width,
+        max_height,
+        fps: quality.fps,
+        bitrate_kbps: u32::try_from(kbps).unwrap_or(u32::MAX),
+        keyframe_interval_secs: 2,
+        low_latency: true,
     }
+}
+
+/// Number of the next share of this process. Frames carry it, so leftovers of the share before
+/// are recognised.
+fn next_generation() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Ask the server to announce a share, or the change to one, and keep track of the answer due.
@@ -155,7 +168,7 @@ impl ClientController {
         Arc::clone(&self.video_hub)
     }
 
-    /// Wait for the next frames/picture of `presenter` (see [`VideoPull::to_bytes`]).
+    /// Wait for the next frames/picture of `presenter`.
     pub async fn pull_video(
         &self,
         presenter: SessionId,
@@ -220,10 +233,13 @@ impl ClientController {
         audio: ShareAudioRequest,
     ) -> Result<ClientSnapshot, ClientError> {
         let settings = self.settings().await;
+        let quality = settings.screen_share_quality();
+        let (max_width, max_height) = quality.resolution.size();
         let cap_cfg = CaptureConfig {
-            max_width: settings.screen_share_max_width,
-            max_height: settings.screen_share_max_height,
-            fps: settings.screen_share_fps,
+            max_width,
+            max_height,
+            fps: quality.fps,
+            allow_gpu: true,
         };
         let requested_id = source_id.clone();
         // Opening a capturer may show an interactive Wayland portal picker, so always run on a blocking thread.
@@ -296,38 +312,25 @@ impl ClientController {
         let source_name = override_source_name
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| src_info.name.clone());
+        let quality = settings.screen_share_quality();
+        let enc_cfg = encoder_config(&settings, quality);
         let (src_w, src_h) = if src_info.width > 0 && src_info.height > 0 {
             (src_info.width, src_info.height)
         } else {
-            (
-                u32::from(settings.screen_share_max_width),
-                u32::from(settings.screen_share_max_height),
-            )
+            (enc_cfg.max_width.into(), enc_cfg.max_height.into())
         };
 
         // Encoder probing touches GPU drivers (and may take ~100 ms): keep it off the runtime.
-        let mut enc_cfg = encoder_config_from_settings(&settings);
         let probe_cfg = enc_cfg.clone();
         let encoder =
             tokio::task::spawn_blocking(move || ScreenEncoder::open(&probe_cfg, src_w, src_h))
                 .await
-                .map_err(|e| ClientError::InvalidInput(format!("encoder init panicked: {e}")))?;
+                .map_err(|e| ClientError::InvalidInput(format!("encoder init panicked: {e}")))?
+                .map_err(|e| ClientError::Video(e.into()))?;
         let enc_info = encoder.info();
-        if enc_info.codec != VideoCodec::H264 {
-            // The pure-Rust JPEG codec cannot sustain gameplay frame rates.
-            enc_cfg.fps = enc_cfg.fps.min(30);
-        }
-        let (width, height) = compute_scaled_dimensions(
-            src_w,
-            src_h,
-            settings.screen_share_max_width,
-            settings.screen_share_max_height,
-        );
-        let bitrate_kbps = if enc_info.codec == VideoCodec::H264 {
-            enc_cfg.bitrate_kbps
-        } else {
-            0
-        };
+        let (width, height) =
+            compute_scaled_dimensions(src_w, src_h, enc_cfg.max_width, enc_cfg.max_height);
+        let generation = next_generation();
 
         let share_info = ScreenShareInfo {
             session_id: session.session_id(),
@@ -339,9 +342,11 @@ impl ClientController {
             source_name: source_name.clone(),
             watcher_count: 0,
             encoder_name: enc_info.encoder_name.clone(),
-            bitrate_kbps,
+            bitrate_kbps: enc_cfg.bitrate_kbps,
             has_audio: audio.is_some(),
-            codec_profile: (enc_info.codec == VideoCodec::H264).then(|| "avc1.42E01E".to_string()),
+            codec_profile: None,
+            generation,
+            format_rev: 0,
         };
         request_share(&self.state, &session, &share_info).await?;
         let video_sender = session.open_video_track_sender().await?;
@@ -355,26 +360,22 @@ impl ClientController {
             session: Arc::clone(&session),
             video_sender,
             hub: Arc::clone(&self.video_hub),
-            adaptive_bitrate: settings.screen_share_adaptive_bitrate,
+            generation,
             audio,
         })?;
         let monitor_task = self.spawn_share_monitor(&mut pipeline, share_info.clone());
 
-        let codec_notice = enc_info.fallback_reason.as_ref().map(|reason| {
-            format!("Hardware/software H.264 unavailable, sharing with the JPEG fallback codec ({reason})")
-        });
-        let notices: Vec<String> = codec_notice.into_iter().chain(audio_notice).collect();
-        let notice = (!notices.is_empty()).then(|| notices.join(" · "));
         let snapshot = {
             let mut guard = self.state.write().await;
             guard.screen.local_share = Some(ActiveLocalShare {
                 info: share_info,
+                selected: Some(quality),
                 pipeline,
                 monitor_task: Some(monitor_task),
             });
             guard.screen.local_video_preview = false;
             guard.screen.screen_share_error = None;
-            guard.screen.screen_share_notice = notice;
+            guard.screen.screen_share_notice = audio_notice;
             guard.build_snapshot().await
         };
 
@@ -394,13 +395,14 @@ impl ClientController {
         Ok(snapshot)
     }
 
-    /// Re-announce codec fallbacks and clean up when the pipeline ends on its own.
+    /// Announce format changes and clean up when the pipeline ends on its own.
     fn spawn_share_monitor(
         &self,
         pipeline: &mut SharePipeline,
         mut info: ScreenShareInfo,
     ) -> JoinHandle<()> {
-        let mut info_rx = pipeline.info_rx.take();
+        let mut format_rx = pipeline.format_rx.take();
+        let control = Arc::clone(&pipeline.control);
         let ended_rx = pipeline.ended_rx.take();
         let state = Arc::clone(&self.state);
         let events_tx = self.events_tx.clone();
@@ -415,7 +417,7 @@ impl ClientController {
             tokio::pin!(ended);
             loop {
                 let update = async {
-                    match info_rx.as_mut() {
+                    match format_rx.as_mut() {
                         Some(rx) => rx.recv().await,
                         None => std::future::pending().await,
                     }
@@ -423,14 +425,15 @@ impl ClientController {
                 tokio::select! {
                     () = &mut ended => break,
                     maybe = update => {
-                        let Some(enc) = maybe else {
-                            info_rx = None;
+                        let Some(format) = maybe else {
+                            format_rx = None;
                             continue;
                         };
-                        info.codec = enc.codec;
-                        info.encoder_name.clone_from(&enc.encoder_name);
-                        info.bitrate_kbps = 0;
-                        info.fps = info.fps.min(30);
+                        info.width = format.width;
+                        info.height = format.height;
+                        info.fps = format.fps;
+                        info.format_rev = format.format_rev;
+                        info.codec_profile = format.codec_profile;
                         let session = state.read().await.session.clone();
                         if let Some(sess) = session {
                             let _ = request_share(&state, &sess, &info).await;
@@ -440,7 +443,6 @@ impl ClientController {
                             if let Some(local) = guard.screen.local_share.as_mut() {
                                 local.info = info.clone();
                             }
-                            guard.screen.screen_share_notice = enc.fallback_reason.clone();
                             guard.build_snapshot().await
                         };
                         let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
@@ -459,8 +461,9 @@ impl ClientController {
                     local.shutdown();
                 }
                 guard.screen.local_video_preview = false;
-                guard.screen.screen_share_error =
-                    Some("Screen sharing stopped: the capture source ended".to_string());
+                let why = control.failure.lock().ok().and_then(|mut f| f.take());
+                let why = why.unwrap_or_else(|| "the capture source ended".to_string());
+                guard.screen.screen_share_error = Some(format!("Screen sharing stopped: {why}"));
                 (session, guard.build_snapshot().await)
             };
             if let Some(sess) = session {
@@ -541,6 +544,15 @@ impl ClientController {
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    /// Watch `presenter` anew after a problem on this side, with a fresh stream and decoder.
+    pub async fn retry_watching(
+        &self,
+        presenter: SessionId,
+    ) -> Result<ClientSnapshot, ClientError> {
+        self.watch_screen_share(presenter, false).await?;
+        self.watch_screen_share(presenter, true).await
     }
 
     /// Toggle the decoded local preview of our own outgoing screen share.

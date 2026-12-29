@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mumina_protocol::{SessionId, VideoCodec, VideoFlags, VideoFrame};
-use mumina_video::{DecodedPicture, DecodedPixelFormat, H264Decoder};
+use mumina_video::{DecodeTarget, DecodedPicture, DecodedPixelFormat, H264Decoder};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tracing::{debug, warn};
@@ -39,16 +39,9 @@ mod hub;
 pub use hub::VideoSinkHub;
 #[cfg(test)]
 mod tests;
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DecoderConfig {
-    format: DecodedPixelFormat,
-    max_width: u16,
-    max_height: u16,
-}
-
 struct DecoderHandle {
     tx: SyncSender<VideoFrame>,
-    config: Arc<Mutex<DecoderConfig>>,
+    config: Arc<Mutex<DecodeTarget>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -82,11 +75,14 @@ struct SinkState {
     frames_in: u64,
     bytes_in: u64,
     frames_out: u64,
+    presented: u64,
+    last_presented: u64,
     dropped: u64,
     keyframe_requests: u64,
     resyncs: u64,
     // snapshot of counters at the last telemetry sample
     sample_frames: u64,
+    sample_presented: u64,
     sample_bytes: u64,
 }
 
@@ -115,10 +111,13 @@ impl SinkState {
             frames_in: 0,
             bytes_in: 0,
             frames_out: 0,
+            presented: 0,
+            last_presented: 0,
             dropped: 0,
             keyframe_requests: 0,
             resyncs: 0,
             sample_frames: 0,
+            sample_presented: 0,
             sample_bytes: 0,
         }
     }
@@ -202,7 +201,7 @@ impl VideoSink {
 
         if !self.local {
             let now_ms = arrived.saturating_duration_since(self.epoch).as_millis() as u64;
-            st.delay_ms = st.delay.observe(now_ms, frame.timestamp_ms);
+            st.delay_ms = st.delay.observe(now_ms, frame.timestamp_us / 1_000);
             let cooled = st
                 .last_resync
                 .is_none_or(|t| t.elapsed() >= RESYNC_COOLDOWN);
@@ -240,8 +239,8 @@ impl VideoSink {
         st.width = frame.width;
         st.height = frame.height;
 
-        let decoded_mode = matches!(st.mode, Some(VideoPullMode::Decoded { .. }));
-        if decoded_mode && frame.codec == VideoCodec::H264 {
+        let decoded_mode = matches!(st.mode, Some(VideoPullMode::Decoded(_)));
+        if decoded_mode {
             let sent = st
                 .decoder
                 .as_ref()
@@ -275,7 +274,7 @@ impl VideoSink {
         self.notify.notify_waiters();
     }
 
-    fn on_decoded(&self, seq: u32, timestamp_ms: u32, picture: DecodedPicture, decoder: &str) {
+    fn on_decoded(&self, seq: u32, timestamp_us: u64, picture: DecodedPicture, decoder: &str) {
         let mut st = self.lock();
         st.picture_counter += 1;
         st.frames_out += 1;
@@ -283,7 +282,7 @@ impl VideoSink {
         st.latest = Some(Arc::new(DecodedFrame {
             counter: st.picture_counter,
             seq,
-            timestamp_ms,
+            timestamp_us,
             picture,
         }));
         drop(st);
@@ -319,15 +318,11 @@ impl VideoSink {
                     self.want_keyframe(st);
                 }
             }
-            VideoPullMode::Decoded {
-                format,
-                max_width,
-                max_height,
-            } => {
-                let cfg = DecoderConfig {
-                    format,
-                    max_width: max_width.clamp(16, 7680),
-                    max_height: max_height.clamp(16, 4320),
+            VideoPullMode::Decoded(target) => {
+                let cfg = DecodeTarget {
+                    max_width: target.max_width.clamp(16, 7680),
+                    max_height: target.max_height.clamp(16, 4320),
+                    ..target
                 };
                 if let Some(dec) = &st.decoder {
                     if let Ok(mut c) = dec.config.lock() {
@@ -341,14 +336,10 @@ impl VideoSink {
                         st.clear_queue();
                     }
                     let handle = spawn_decoder(Arc::downgrade(self), cfg, prefer_hw);
-                    // Feed any H.264 frames queued before the first decoded pull (they start at
-                    // a keyframe by construction of the chain check).
+                    // Feed any frames queued before the first decoded pull (they start at a
+                    // keyframe by construction of the chain check).
                     let mut fed_all = true;
-                    while let Some(f) = st.queue.front() {
-                        if f.codec != VideoCodec::H264 {
-                            break;
-                        }
-                        let f = st.queue.pop_front().expect("front checked");
+                    while let Some(f) = st.queue.pop_front() {
                         st.queue_bytes = st.queue_bytes.saturating_sub(f.payload.len());
                         if handle.tx.try_send(f).is_err() {
                             fed_all = false;
@@ -399,7 +390,7 @@ impl VideoSink {
                     let frames: Vec<_> = st.queue.drain(..).collect();
                     return VideoPull::Encoded(frames);
                 }
-                if matches!(mode, VideoPullMode::Decoded { .. })
+                if matches!(mode, VideoPullMode::Decoded(_))
                     && let Some(latest) = &st.latest
                     && latest.counter > after_counter
                 {
@@ -423,19 +414,20 @@ impl VideoSink {
         let mut st = self.lock();
         let frames = st.frames_out.saturating_sub(st.sample_frames);
         let bytes = st.bytes_in.saturating_sub(st.sample_bytes);
+        let presented = st.presented.saturating_sub(st.sample_presented);
         st.sample_frames = st.frames_out;
+        st.sample_presented = st.presented;
         st.sample_bytes = st.bytes_in;
         let dt = dt_secs.max(0.001);
         let decoder = match st.mode {
-            Some(VideoPullMode::Decoded { .. }) if st.codec == Some(VideoCodec::H264) => {
+            Some(VideoPullMode::Decoded(_)) => {
                 if st.decoder_name.is_empty() {
                     "starting".to_string()
                 } else {
                     st.decoder_name.clone()
                 }
             }
-            Some(_) if st.codec == Some(VideoCodec::H264) => "browser".to_string(),
-            Some(_) => "jpeg".to_string(),
+            Some(VideoPullMode::Encoded) => "browser".to_string(),
             None => "idle".to_string(),
         };
         VideoStreamTelemetry {
@@ -445,6 +437,7 @@ impl VideoSink {
             width: st.width,
             height: st.height,
             fps: frames as f32 / dt,
+            presented_fps: presented as f32 / dt,
             kbps: bytes as f32 * 8.0 / 1000.0 / dt,
             decoder,
             delay_ms: st.delay_ms,
@@ -456,7 +449,7 @@ impl VideoSink {
     }
 }
 
-fn spawn_decoder(sink: Weak<VideoSink>, cfg: DecoderConfig, prefer_hw: bool) -> DecoderHandle {
+fn spawn_decoder(sink: Weak<VideoSink>, cfg: DecodeTarget, prefer_hw: bool) -> DecoderHandle {
     let (tx, rx) = sync_channel::<VideoFrame>(DECODER_QUEUE_FRAMES);
     let config = Arc::new(Mutex::new(cfg));
     let stop = Arc::new(AtomicBool::new(false));
@@ -474,7 +467,7 @@ fn spawn_decoder(sink: Weak<VideoSink>, cfg: DecoderConfig, prefer_hw: bool) -> 
 fn decoder_thread(
     sink: &Weak<VideoSink>,
     rx: &Receiver<VideoFrame>,
-    config: &Mutex<DecoderConfig>,
+    config: &Mutex<DecodeTarget>,
     stop: &AtomicBool,
     prefer_hw: bool,
 ) {
@@ -510,19 +503,20 @@ fn decoder_thread(
         let Some(dec) = decoder.as_mut() else {
             continue;
         };
-        let cfg = config.lock().map(|c| *c).unwrap_or(DecoderConfig {
+        let cfg = config.lock().map(|c| *c).unwrap_or(DecodeTarget {
             format: DecodedPixelFormat::I420,
             max_width: 1920,
             max_height: 1080,
+            allow_gpu: false,
         });
-        match dec.decode(&frame.payload, cfg.format, cfg.max_width, cfg.max_height) {
+        match dec.decode(&frame.payload, &cfg) {
             Ok(pictures) => {
                 consecutive_failures = 0;
                 let name = dec
                     .hardware_name()
                     .unwrap_or_else(|| "software".to_string());
                 for pic in pictures {
-                    sink.on_decoded(frame.seq, frame.timestamp_ms, pic, &name);
+                    sink.on_decoded(frame.seq, frame.timestamp_us, pic, &name);
                 }
             }
             Err(err) => {

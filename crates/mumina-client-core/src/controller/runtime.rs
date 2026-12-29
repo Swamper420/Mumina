@@ -263,13 +263,10 @@ impl ClientController {
                             local.request_keyframe();
                         }
                     }
-                    SessionEvent::VideoUplinkReport {
-                        queue_delay_ms,
-                        watcher_resyncs,
-                    } => {
+                    SessionEvent::VideoUplinkReport { queue_delay_ms, .. } => {
                         let guard = state_ctrl.read().await;
                         if let Some(local) = &guard.screen.local_share {
-                            local.on_uplink_report(queue_delay_ms, watcher_resyncs);
+                            local.on_uplink_report(queue_delay_ms);
                         }
                     }
                     SessionEvent::ChannelCreated(_)
@@ -481,6 +478,13 @@ impl ClientController {
             // Frames for presenters we are not watching are ignored by the hub (no open sink).
             while let Some(received) = sess_vrx.recv_video_frame().await {
                 hub_rx.push_remote(received);
+            }
+        });
+        let sess_arx = Arc::clone(&session);
+        let hub_arx = Arc::clone(&video_hub);
+        let share_audio_rx_task = tokio::spawn(async move {
+            while let Some(packet) = sess_arx.recv_share_audio().await {
+                hub_arx.push_remote_audio(packet);
             }
         });
 
@@ -782,6 +786,7 @@ impl ClientController {
             ping_task,
             voice_rx_task,
             video_rx_task,
+            share_audio_rx_task,
             tick_task,
         ]
     }

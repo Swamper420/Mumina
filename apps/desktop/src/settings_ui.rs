@@ -10,7 +10,7 @@ use mumina_client_core::{
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::SettingsPresenter;
-use crate::settings_map::{DPDFNET_MODELS, RESOLUTIONS, device_labels, to_data, with_chosen};
+use crate::settings_map::{DPDFNET_MODELS, device_labels, to_data, with_chosen};
 use crate::view::meter_level;
 use crate::{ModelRow, SettingsState};
 
@@ -234,9 +234,6 @@ fn open(app: &Rc<SettingsPresenter>, tab: &str) {
     app.account_open(true);
     ss.set_calib_phase(0);
     ss.set_calib_text(SharedString::new());
-    ss.set_resolutions(strings(
-        RESOLUTIONS.iter().map(|(_, _, l)| (*l).to_string()),
-    ));
     ss.set_dpdfnet_models(strings(
         DPDFNET_MODELS.iter().map(|(_, l)| (*l).to_string()),
     ));
@@ -362,7 +359,7 @@ fn open_folder(dir: &std::path::Path) -> Result<(), String> {
 
 fn codec_text(s: &VideoCodecStatus) -> String {
     let mut out = if !s.runtime.compiled {
-        "FFmpeg shim not compiled into this build (JPEG tiles only).".to_string()
+        "This build has no video support: screens can be neither shared nor watched.".to_string()
     } else if s.runtime.loaded {
         format!(
             "FFmpeg {} loaded.",

@@ -14,7 +14,7 @@ use tracing::{debug, warn};
 use super::portal_request::{next_token, portal_call_and_wait};
 use super::{has_command, scrub_appimage_env};
 use crate::capture::ScreenCapturer;
-use crate::encoder::compute_scaled_dimensions;
+use crate::scale::compute_scaled_dimensions;
 use crate::{
     CaptureConfig, CapturedFrame, PixelFormat, ScreenSource, ScreenSourceKind, VideoError,
 };
@@ -272,6 +272,7 @@ impl ScreenCapturer for WaylandPortalCapturer {
             height: self.height,
             is_primary: true,
             kind: ScreenSourceKind::Portal,
+            refresh_hz: None,
         }
     }
 
@@ -313,13 +314,13 @@ impl ScreenCapturer for WaylandPortalCapturer {
                 "PipeWire video stream ended ({err}; gst-launch-1.0 {status}){detail}"
             )));
         }
-        Ok(Some(CapturedFrame {
-            width: self.width,
-            height: self.height,
+        Ok(Some(CapturedFrame::cpu(
+            self.width,
+            self.height,
             stride,
-            format: PixelFormat::Rgb24,
-            data: std::mem::take(storage),
-        }))
+            PixelFormat::Rgb24,
+            std::mem::take(storage),
+        )))
     }
 }
 

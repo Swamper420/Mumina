@@ -197,10 +197,6 @@ export component ShareDialog inherits ModalBackdrop {
                             text: "Using your custom setting (" + ShareDialogState.custom-quality + ") until you pick a preset.";
                             wrap: word-wrap;
                         }
-                        Muted {
-                            text: ShareDialogState.codec-text;
-                            wrap: word-wrap;
-                        }
 
                         Separator { }
 
@@ -252,7 +248,7 @@ export component ShareDialog inherits ModalBackdrop {
                 if !Theme.touch: AeroButton {
                     icon: @image-url("icons/settings.svg");
                     text: "More Settings...";
-                    tip: "Codec, bitrate, encoder and keyframe settings";
+                    tip: "Encoder settings";
                     enabled: !ShareDialogState.busy;
                     clicked => {
                         ShareDialogState.open = false;

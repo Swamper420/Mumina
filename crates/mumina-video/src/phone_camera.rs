@@ -76,6 +76,7 @@ pub fn list() -> Vec<ScreenSource> {
             height: 0,
             is_primary: false,
             kind: ScreenSourceKind::Camera,
+            refresh_hz: None,
         })
         .collect()
 }
@@ -194,13 +195,13 @@ impl ScreenCapturer for PhoneCamera {
         let layout = Layout::new(&self.lenses, self.bridge.display_rotation());
         compose(&layout, &self.lenses, &self.frames, storage)?;
         (self.source.width, self.source.height) = (layout.width, layout.height);
-        Ok(Some(CapturedFrame {
-            width: layout.width,
-            height: layout.height,
-            stride: layout.width as usize * 3,
-            format: PixelFormat::Rgb24,
-            data: std::mem::take(storage),
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            layout.width,
+            layout.height,
+            layout.width as usize * 3,
+            PixelFormat::Rgb24,
+            std::mem::take(storage),
+        )))
     }
 }
 

@@ -9,7 +9,4 @@ pub mod sink;
 
 pub use sender::{AbrController, AbrDecision, ShareControl, SharePipeline};
 pub use share_audio_rx::{ShareAudioRx, ShareAudioStats};
-pub use sink::{
-    PULL_KIND_DECODED, PULL_KIND_EMPTY, PULL_KIND_ENCODED, PULL_KIND_GONE, VideoPull,
-    VideoPullMode, VideoSinkHub, VideoStreamTelemetry,
-};
+pub use sink::{VideoPull, VideoPullMode, VideoSinkHub, VideoStreamTelemetry};

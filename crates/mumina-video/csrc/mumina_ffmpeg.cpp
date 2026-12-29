@@ -5,7 +5,7 @@
 //   MUMINA_FFMPEG_DIR), so every struct field access is layout-correct for that major ABI.
 // * FFmpeg is NEVER linked at build time: libavutil/libavcodec/libswscale are dlopen()ed /
 //   LoadLibrary()ed at runtime by exact major soname. If they are missing, the desktop app
-//   still starts and Mumina surfaces "hardware codec unavailable" + falls back to JPEG tiles.
+//   still starts and Mumina says that screen sharing is unavailable.
 // * Only plain C types cross the FFI boundary; all FFmpeg state is opaque to Rust.
 #define __STDC_CONSTANT_MACROS
 #include <cstdint>
@@ -960,7 +960,7 @@ extern "C" int mff_decoder_receive(MffDecoder *d, int *width, int *height, char 
 }
 
 // Output layouts for `mff_decoder_convert` (mirrors `DecodedPixelFormat` in Rust).
-enum MffOutFormat { MFF_OUT_I420 = 0, MFF_OUT_RGBA = 1 };
+enum MffOutFormat { MFF_OUT_I420 = 0, MFF_OUT_RGBA = 1, MFF_OUT_NV12 = 2 };
 
 // Scale/convert the last received picture into `out` (tightly packed). Returns bytes written.
 extern "C" int mff_decoder_convert(MffDecoder *d, uint8_t *out, int out_cap, int dst_w, int dst_h,
@@ -977,7 +977,9 @@ extern "C" int mff_decoder_convert(MffDecoder *d, uint8_t *out, int out_cap, int
         return -1;
     }
     AVFrame *f = d->ready;
-    AVPixelFormat dst_fmt = out_fmt == MFF_OUT_RGBA ? AV_PIX_FMT_RGBA : AV_PIX_FMT_YUV420P;
+    AVPixelFormat dst_fmt = out_fmt == MFF_OUT_RGBA   ? AV_PIX_FMT_RGBA
+                            : out_fmt == MFF_OUT_NV12 ? AV_PIX_FMT_NV12
+                                                      : AV_PIX_FMT_YUV420P;
     int key[5] = {f->width, f->height, f->format, dst_w * 65536 + dst_h, dst_fmt};
     if (!d->sws || std::memcmp(key, d->sws_key, sizeof(key)) != 0) {
         if (d->sws) {
@@ -1007,6 +1009,11 @@ extern "C" int mff_decoder_convert(MffDecoder *d, uint8_t *out, int out_cap, int
     if (out_fmt == MFF_OUT_RGBA) {
         planes[0] = out;
         strides[0] = dst_w * 4;
+    } else if (out_fmt == MFF_OUT_NV12) {
+        planes[0] = out;
+        planes[1] = out + dst_w * dst_h;
+        strides[0] = dst_w;
+        strides[1] = dst_w;
     } else {
         planes[0] = out;
         planes[1] = out + dst_w * dst_h;

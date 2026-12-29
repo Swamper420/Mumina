@@ -137,7 +137,10 @@ pub enum ControlMessage {
         self_muted: bool,
         self_deafened: bool,
     },
+    /// Announce a share, or with the `generation` of the running one a change to it.
     StartScreenShare {
+        generation: u32,
+        format_rev: u16,
         width: u16,
         height: u16,
         fps: u8,
@@ -168,12 +171,16 @@ pub enum ControlMessage {
     ResyncScreenShare {
         presenter_session_id: SessionId,
     },
-    /// Server -> presenter: uplink congestion feedback for adaptive bitrate.
-    /// `queue_delay_ms` is the server-observed one-way delay growth of the presenter's
-    /// VideoTrack stream relative to its best recent delay (no clock sync required).
+    /// Server -> presenter: how the uplink of share `generation` did over the last `sample_ms`.
+    /// `queue_delay_ms` is the server-observed one-way delay growth of the VideoTrack stream
+    /// relative to its best recent delay (no clock sync required). Trouble of a single watcher
+    /// is never part of this.
     VideoUplinkReport {
+        generation: u32,
         queue_delay_ms: u32,
-        watcher_resyncs: u16,
+        /// Share bytes (pictures and sound, headers included) that arrived in the sample.
+        delivered_bytes: u64,
+        sample_ms: u32,
     },
     ScreenShareStarted(ScreenShareInfo),
     ScreenShareUpdated(ScreenShareInfo),

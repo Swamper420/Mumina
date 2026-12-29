@@ -1,6 +1,6 @@
-//! Screen-share sound end to end over a real `MuminaServer`: the presenter interleaves stereo
-//! Opus packets with the picture on one track, the server relays them without keyframe gating,
-//! and a watcher decodes them on its own playback thread. Sound never reaches the video pull.
+//! Screen-share sound end to end over a real `MuminaServer`: the presenter sends stereo
+//! Opus packets on a stream of their own, the server relays them without keyframe gating, and a
+//! watcher decodes them on its own playback thread. Sound never reaches the video pull.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::support::{invite_request, open_store};
 use mumina_audio::share_audio::SyntheticShareAudio;
 use mumina_client_core::{
-    ClientController, ClientSnapshot, CodecPreference, ConnectRequest, ConnectResult,
-    SyntheticScreenCapturer, VideoCodec, VideoPull, VideoPullMode,
+    ClientController, ClientSnapshot, ConnectRequest, ConnectResult, SyntheticScreenCapturer,
+    VideoCodec, VideoPull, VideoPullMode,
 };
 use mumina_crypto::format_cert_fingerprint;
 use mumina_net::generate_self_signed_cert;
@@ -46,15 +46,6 @@ async fn connect(
     let dir = temp_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
     let controller = ClientController::open_in_dir(&dir).expect("open controller");
-    let mut settings = controller.settings().await;
-    // The JPEG codec needs no FFmpeg, so this test runs everywhere.
-    settings.screen_share_codec = CodecPreference::Jpeg;
-    settings.screen_share_max_width = 320;
-    settings.screen_share_max_height = 180;
-    controller
-        .update_settings(settings)
-        .await
-        .expect("settings");
     let ConnectResult::Connected { snapshot } = controller
         .connect(ConnectRequest {
             expected_fingerprint: Some(fingerprint.to_string()),
@@ -72,6 +63,9 @@ async fn connect(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn watcher_receives_and_decodes_shared_sound() {
+    if !super::screen_sharing::ffmpeg_available() {
+        return;
+    }
     let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
     let fingerprint = format_cert_fingerprint(&cert.fingerprint_sha256);
     let server_dir = temp_dir("server");

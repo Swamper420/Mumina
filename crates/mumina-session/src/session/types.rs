@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use mumina_net::{TofuPolicy, quinn, write_video_frame};
 use mumina_protocol::{
     AccountEvent, AccountId, AuthCredential, ChannelId, ChannelInfo, ChatMessageDto, PeerInfo,
-    PublicKeyBytes, Role, ScreenShareInfo, ServerCapabilities, SessionId, VIDEO_FRAME_HEADER_LEN,
-    VideoFrame, WatchPartyState,
+    PublicKeyBytes, Role, ScreenShareInfo, ServerCapabilities, SessionId, VideoFrame,
+    WatchPartyState,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -103,9 +103,12 @@ pub enum SessionEvent {
         channel_id: ChannelId,
     },
     RequestVideoKeyframe,
+    /// See `ControlMessage::VideoUplinkReport`.
     VideoUplinkReport {
+        generation: u32,
         queue_delay_ms: u32,
-        watcher_resyncs: u16,
+        delivered_bytes: u64,
+        sample_ms: u32,
     },
     /// A watch party started or changed (already applied to `ClientSession::watch_party`).
     WatchPartyUpdated(WatchPartyState),
@@ -176,7 +179,7 @@ pub struct ReceivedVideoFrame {
     pub frame: VideoFrame,
 }
 
-/// Unidirectional QUIC `StreamKind::VideoTrack` publisher handle.
+/// Publisher handle of a `StreamKind::VideoTrack` or `StreamKind::ShareAudio` stream.
 pub struct VideoTrackSender {
     pub(super) send: quinn::SendStream,
     pub(super) tx_video_bytes: Arc<AtomicU64>,
@@ -184,10 +187,20 @@ pub struct VideoTrackSender {
 
 impl VideoTrackSender {
     pub async fn send_frame(&mut self, frame: &VideoFrame) -> Result<(), ClientError> {
-        let total_bytes = (VIDEO_FRAME_HEADER_LEN + frame.payload.len()) as u64;
         write_video_frame(&mut self.send, frame).await?;
         self.tx_video_bytes
-            .fetch_add(total_bytes, Ordering::Relaxed);
+            .fetch_add(frame.wire_len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Write part of an encoded frame. For senders that pace a large frame over time.
+    pub async fn send_bytes(&mut self, part: &[u8]) -> Result<(), ClientError> {
+        self.send
+            .write_all(part)
+            .await
+            .map_err(mumina_net::NetError::from)?;
+        self.tx_video_bytes
+            .fetch_add(part.len() as u64, Ordering::Relaxed);
         Ok(())
     }
 

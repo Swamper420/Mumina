@@ -116,7 +116,7 @@ pub async fn recv_voice_datagram(conn: &quinn::Connection) -> Result<VoiceDatagr
     Ok(VoiceDatagram::decode(raw)?)
 }
 
-/// Encode and write a binary `VideoFrame` onto a `StreamKind::VideoTrack` QUIC stream.
+/// Encode and write a binary `VideoFrame` onto a `VideoTrack` or `ShareAudio` QUIC stream.
 pub async fn write_video_frame(
     send: &mut quinn::SendStream,
     frame: &VideoFrame,
@@ -126,7 +126,7 @@ pub async fn write_video_frame(
     Ok(())
 }
 
-/// Read and decode a binary `VideoFrame` from a `StreamKind::VideoTrack` QUIC stream.
+/// Read and decode a binary `VideoFrame` from a `VideoTrack` or `ShareAudio` QUIC stream.
 /// Returns `Ok(None)` on a clean EOF at a frame boundary.
 pub async fn read_video_frame(
     recv: &mut quinn::RecvStream,
@@ -142,18 +142,7 @@ pub async fn read_video_frame(
     let mut payload = vec![0u8; header.payload_len as usize];
     recv.read_exact(&mut payload).await?;
 
-    Ok(Some(VideoFrame {
-        version: header.version,
-        codec: header.codec,
-        flags: header.flags,
-        channel_id: header.channel_id,
-        sender_id: header.sender_id,
-        seq: header.seq,
-        width: header.width,
-        height: header.height,
-        timestamp_ms: header.timestamp_ms,
-        payload: Bytes::from(payload),
-    }))
+    Ok(Some(VideoFrame::from_parts(header, Bytes::from(payload))))
 }
 
 /// Bind a QUIC server endpoint on `addr` with the provided `ServerConfig`.

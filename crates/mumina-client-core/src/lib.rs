@@ -12,6 +12,7 @@ pub mod hotkeys;
 pub mod media_player;
 pub mod models;
 pub mod settings;
+pub mod share;
 pub mod sound_pack;
 pub mod vad_calibration;
 pub mod video;
@@ -75,9 +76,9 @@ pub use mumina_protocol::{
 #[cfg(target_os = "android")]
 pub use mumina_video::phone_camera;
 pub use mumina_video::{
-    CodecPreference, CodecRuntimeStatus, DecodedPixelFormat, EncoderInfo, EncoderPreference,
-    ScreenCapturer, ScreenSource, ScreenSourceKind, SyntheticScreenCapturer, media_playback_status,
-    set_ffmpeg_search_dirs,
+    CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderInfo,
+    EncoderPreference, GpuSurface, ScreenCapturer, ScreenSource, ScreenSourceKind,
+    SyntheticScreenCapturer, media_playback_status, set_ffmpeg_search_dirs,
 };
 pub use session::{
     AccountSnapshot, ChatHistoryPageRaw, ClientSession, ConnectParams, ReceivedVideoFrame,
@@ -88,6 +89,10 @@ pub use settings::{
     MAX_OPUS_BITRATE_KBPS, MAX_PEER_VOLUME_PCT, MAX_SOUND_VOLUME_PCT,
     MAX_TRANSFER_SPEED_LIMIT_KIB_S, OpusFrameDurationMs, PeerPreference, SETTINGS_SCHEMA_VERSION,
     ServerBookmark, SoundPref, VideoRenderMode, VoiceActivationMode, VoiceRedundancyMode,
+};
+pub use share::{
+    LocalShareStatus, Quality, QualityChoice, QualityLimit, ReducedBy, Resolution, ShareSetup,
+    SourceState, TestFailure, TestState, ViewerProblem,
 };
 pub use sound_pack::{
     InstalledPack, MAX_PACK_TEXT, SOUND_PACK_EXTENSION, SoundPack, clean_pack_text,

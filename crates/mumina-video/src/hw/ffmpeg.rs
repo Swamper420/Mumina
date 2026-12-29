@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::ptr;
 
 use super::{
-    DecodedPicture, DecodedPixelFormat, EncodedPacket, H264EncoderConfig, ensure_loaded,
-    is_hardware_encoder,
+    DecodeTarget, DecodedPicture, DecodedPixelFormat, EncodedPacket, H264EncoderConfig,
+    ensure_loaded, is_hardware_encoder,
 };
 use crate::{CapturedFrame, PixelFormat, VideoError};
 
@@ -205,13 +205,13 @@ impl H264Encoder {
         let mut enc = Self::open(name, config)?;
         let w = u32::from(config.width & !1);
         let h = u32::from(config.height & !1);
-        let probe = CapturedFrame {
-            width: w,
-            height: h,
-            stride: (w as usize) * 4,
-            format: PixelFormat::Bgra,
-            data: vec![0u8; (w as usize) * (h as usize) * 4],
-        };
+        let probe = CapturedFrame::cpu(
+            w,
+            h,
+            (w as usize) * 4,
+            PixelFormat::Bgra,
+            vec![0u8; (w as usize) * (h as usize) * 4],
+        );
         let mut sent = 0u32;
         let mut received = 0u32;
         let mut idr_count = 0u32;
@@ -396,15 +396,13 @@ impl H264Decoder {
         unsafe { mff_decoder_flush(self.raw) };
     }
 
-    /// Decode one Annex-B access unit and convert every finished picture to `format`, aspect-fit
-    /// into `(max_w, max_h)`. Returns the converted pictures (usually zero or one).
+    /// Decode one Annex-B access unit and convert every finished picture for `target`. Returns the converted pictures (usually zero or one).
     pub fn decode(
         &mut self,
         access_unit: &[u8],
-        format: DecodedPixelFormat,
-        max_w: u16,
-        max_h: u16,
+        target: &DecodeTarget,
     ) -> Result<Vec<DecodedPicture>, VideoError> {
+        let format = target.format;
         if access_unit.is_empty() || access_unit.len() > i32::MAX as usize {
             return Err(VideoError::InvalidFrame(
                 "empty or oversized access unit".into(),
@@ -442,12 +440,14 @@ impl H264Decoder {
             }
             let src_w = u16::try_from(w.clamp(2, 8192)).unwrap_or(8192);
             let src_h = u16::try_from(h.clamp(2, 8192)).unwrap_or(8192);
-            let (dst_w, dst_h) = super::fit_dimensions(src_w, src_h, max_w, max_h);
+            let (dst_w, dst_h) =
+                super::fit_dimensions(src_w, src_h, target.max_width, target.max_height);
             let len = format.buffer_len(dst_w, dst_h);
             let mut data = vec![0u8; len];
             let fmt_code: c_int = match format {
                 DecodedPixelFormat::I420 => 0,
                 DecodedPixelFormat::Rgba => 1,
+                DecodedPixelFormat::Nv12 => 2,
             };
             let mut err = ErrBuf::new();
             // SAFETY: `data` has exactly `len` bytes, which the shim validates against the
@@ -472,6 +472,7 @@ impl H264Decoder {
                 height: dst_h,
                 format,
                 data,
+                surface: None,
             });
         }
         Ok(pictures)

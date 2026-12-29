@@ -4,16 +4,20 @@
 use std::rc::Rc;
 
 use mumina_client_core::{
-    ClientSettings, CodecPreference, ScreenSource, ScreenSourceKind, ShareAudioMode,
-    ShareAudioRequest,
+    ClientSettings, Resolution, ScreenSource, ScreenSourceKind, ShareAudioMode, ShareAudioRequest,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::{ShareDialogState, ShareSource};
 
-/// Resolution presets offered by the dialog: (max width, max height), in `SegmentedButtons` order.
-const RESOLUTIONS: [(u16, u16); 4] = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
+/// Resolution presets offered by the dialog, in `SegmentedButtons` order.
+const RESOLUTIONS: [Resolution; 4] = [
+    Resolution::P720,
+    Resolution::P1080,
+    Resolution::P1440,
+    Resolution::P2160,
+];
 /// Frame-rate presets offered by the dialog.
 const FRAME_RATES: [u8; 3] = [15, 30, 60];
 
@@ -97,36 +101,14 @@ fn open_dialog(app: &Rc<MainPresenter>) {
         sd.set_share_audio(s.screen_share_audio);
         let res = RESOLUTIONS
             .iter()
-            .position(|&r| r == (s.screen_share_max_width, s.screen_share_max_height));
+            .position(|&r| r == s.screen_share_resolution);
         let fps = FRAME_RATES.iter().position(|&f| f == s.screen_share_fps);
         sd.set_resolution_index(res.map_or(-1, index));
         sd.set_fps_index(fps.map_or(-1, index));
-        sd.set_custom_quality(
-            format!(
-                "{}x{} @ {} fps",
-                s.screen_share_max_width, s.screen_share_max_height, s.screen_share_fps
-            )
-            .into(),
-        );
-        sd.set_codec_text(codec_text(s).into());
+        sd.set_custom_quality(s.screen_share_quality().label().into());
     }
     sd.set_open(true);
     load_sources(app);
-}
-
-fn codec_text(s: &ClientSettings) -> String {
-    match s.screen_share_codec {
-        CodecPreference::H264 => format!(
-            "Sent as H.264 at up to {} kbps{}, using a hardware encoder when one is available.",
-            s.screen_share_bitrate_kbps,
-            if s.screen_share_adaptive_bitrate {
-                " (lowered automatically on slow connections)"
-            } else {
-                ""
-            }
-        ),
-        CodecPreference::Jpeg => "Sent as JPEG tiles (only changed parts of the screen).".into(),
-    }
 }
 
 fn index(i: usize) -> i32 {
@@ -199,26 +181,18 @@ fn load_sources(app: &Rc<MainPresenter>) {
     );
 }
 
-/// Apply the dialog's quality presets to `s`; `None` keeps the custom value from Settings.
+/// Apply the dialog's quality presets to `s`; `None` keeps what is set.
 fn apply_quality(s: &mut ClientSettings, resolution: Option<usize>, fps: Option<usize>) -> bool {
-    let before = (
-        s.screen_share_max_width,
-        s.screen_share_max_height,
-        s.screen_share_fps,
-    );
-    if let Some(&(w, h)) = resolution.and_then(|i| RESOLUTIONS.get(i)) {
-        s.screen_share_max_width = w;
-        s.screen_share_max_height = h;
+    let before = s.screen_share_quality();
+    let mut quality = before;
+    if let Some(&r) = resolution.and_then(|i| RESOLUTIONS.get(i)) {
+        quality.resolution = r;
     }
     if let Some(&f) = fps.and_then(|i| FRAME_RATES.get(i)) {
-        s.screen_share_fps = f;
+        quality.fps = f;
     }
-    before
-        != (
-            s.screen_share_max_width,
-            s.screen_share_max_height,
-            s.screen_share_fps,
-        )
+    s.set_screen_share_quality(quality);
+    quality != before
 }
 
 fn start(app: &Rc<MainPresenter>) {
@@ -282,27 +256,22 @@ fn start(app: &Rc<MainPresenter>) {
 
 #[cfg(test)]
 mod tests {
+    use mumina_client_core::Quality;
+
     use super::*;
 
     #[test]
     fn presets_overwrite_only_what_was_picked() {
-        let mut s = ClientSettings {
-            screen_share_max_width: 1600,
-            screen_share_max_height: 900,
-            screen_share_fps: 60,
-            ..ClientSettings::default()
-        };
-        // Custom resolution kept, 60 fps already set: nothing to save.
+        let mut s = ClientSettings::default();
         assert!(!apply_quality(&mut s, None, Some(2)));
-        assert_eq!((s.screen_share_max_width, s.screen_share_fps), (1600, 60));
+        assert_eq!(
+            s.screen_share_quality(),
+            Quality::new(Resolution::P1080, 60)
+        );
         assert!(apply_quality(&mut s, Some(2), Some(0)));
         assert_eq!(
-            (
-                s.screen_share_max_width,
-                s.screen_share_max_height,
-                s.screen_share_fps
-            ),
-            (2560, 1440, 15)
+            s.screen_share_quality(),
+            Quality::new(Resolution::P1440, 15)
         );
     }
 
@@ -315,6 +284,7 @@ mod tests {
             height: 0,
             is_primary: false,
             kind: ScreenSourceKind::Portal,
+            refresh_hz: None,
         });
         assert_eq!(row.kind, 1);
         assert_eq!(row.detail.as_str(), "Pick a screen or window");

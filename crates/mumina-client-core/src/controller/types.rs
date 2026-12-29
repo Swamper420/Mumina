@@ -102,7 +102,10 @@ pub struct ClientSnapshot {
     /// Encoder actually used for our outgoing share (codec, implementation, hardware).
     #[serde(default)]
     pub local_share_encoder: Option<mumina_video::EncoderInfo>,
-    /// Non-fatal screen share information (e.g. codec fallback).
+    /// What our outgoing share currently sends, and why that is less than was picked.
+    #[serde(default)]
+    pub local_share_status: Option<crate::share::LocalShareStatus>,
+    /// Non-fatal screen share information (e.g. sharing without sound).
     #[serde(default)]
     pub screen_share_notice: Option<String>,
     #[serde(default)]
@@ -244,7 +247,7 @@ pub struct VoiceTelemetry {
     pub video_encode_ms: f32,
     #[serde(default)]
     pub video_fps: f32,
-    /// Current adaptive H.264 target bitrate of our outgoing share (0 = not sharing / JPEG).
+    /// Current adaptive H.264 target bitrate of our outgoing share (0 = not sharing).
     #[serde(default)]
     pub video_target_kbps: u32,
     /// Outgoing frames dropped locally because the uplink could not keep up.
@@ -326,6 +329,8 @@ pub enum ControllerEvent {
     ChatError {
         message: String,
     },
+    /// The setup of the next screen share changed.
+    ShareSetupChanged(Box<crate::share::ShareSetup>),
     /// The Shared Files list or its status changed (read it with `shared_files`).
     SharedFilesChanged,
     /// A bot panel was published, changed or removed (read them with `bot_panels`).

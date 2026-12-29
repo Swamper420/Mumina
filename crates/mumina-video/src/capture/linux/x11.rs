@@ -217,6 +217,7 @@ pub(super) fn list_x11_monitors() -> Vec<ScreenSource> {
             height: r.height,
             is_primary: r.is_primary,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         })
         .collect()
 }
@@ -292,6 +293,7 @@ impl ScreenCapturer for X11ScreenCapturer {
             height: self.region.height,
             is_primary: self.region.is_primary,
             kind: ScreenSourceKind::Monitor,
+            refresh_hz: None,
         }
     }
 
@@ -389,13 +391,13 @@ impl ScreenCapturer for X11ScreenCapturer {
         }
 
         self.last_capture = Some(Instant::now());
-        Ok(Some(CapturedFrame {
-            width: self.region.width,
-            height: self.region.height,
-            stride: w * 3,
-            format: PixelFormat::Rgb24,
-            data: std::mem::take(storage),
-        }))
+        Ok(Some(CapturedFrame::cpu(
+            self.region.width,
+            self.region.height,
+            w * 3,
+            PixelFormat::Rgb24,
+            std::mem::take(storage),
+        )))
     }
 }
 

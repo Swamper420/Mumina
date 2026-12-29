@@ -5,7 +5,7 @@ use mumina_protocol::PROTOCOL_VERSION;
 fn frame(seq: u32, key: bool) -> VideoFrame {
     VideoFrame {
         version: PROTOCOL_VERSION,
-        codec: VideoCodec::JpegTiles,
+        codec: VideoCodec::H264,
         flags: if key {
             VideoFlags::KEYFRAME
         } else {
@@ -13,10 +13,12 @@ fn frame(seq: u32, key: bool) -> VideoFrame {
         },
         channel_id: 1,
         sender_id: 7,
+        generation: 1,
+        format_rev: 0,
         seq,
         width: 64,
         height: 64,
-        timestamp_ms: seq * 16,
+        timestamp_us: u64::from(seq) * 16_667,
         payload: Bytes::from_static(b"x"),
     }
 }
@@ -94,7 +96,4 @@ async fn pull_wakes_when_a_frame_arrives() {
         .expect("woke")
         .expect("join");
     assert!(matches!(got, VideoPull::Encoded(ref f) if f.len() == 1));
-    let bytes = got.to_bytes();
-    assert_eq!(bytes[0], PULL_KIND_ENCODED);
-    assert_eq!(u16::from_be_bytes([bytes[2], bytes[3]]), 1);
 }

@@ -1,5 +1,5 @@
 //! Presenter side of screen-share sound: capture -> 40 ms stereo Opus packets on a dedicated
-//! OS thread -> the share's QUIC writer, which interleaves them with the video frames.
+//! OS thread -> the share's `ShareAudio` stream.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -28,6 +28,7 @@ pub(super) struct AudioTxParams {
     pub started: Instant,
     pub channel_id: ChannelId,
     pub local_session_id: SessionId,
+    pub generation: u32,
 }
 
 pub(super) fn spawn_share_audio(params: AudioTxParams) -> std::io::Result<()> {
@@ -45,6 +46,7 @@ fn run(params: AudioTxParams) {
         started,
         channel_id,
         local_session_id,
+        generation,
     } = params;
     let mut encoder = match ShareAudioEncoder::new() {
         Ok(e) => e,
@@ -85,10 +87,12 @@ fn run(params: AudioTxParams) {
                 flags: VideoFlags::NONE,
                 channel_id,
                 sender_id: local_session_id,
+                generation,
+                format_rev: 0,
                 seq,
                 width: SHARE_AUDIO_CHANNELS as u16,
                 height: 0,
-                timestamp_ms: started.elapsed().as_millis() as u32,
+                timestamp_us: started.elapsed().as_micros() as u64,
                 payload: Bytes::copy_from_slice(&packet[..len]),
             };
             seq = seq.wrapping_add(1);

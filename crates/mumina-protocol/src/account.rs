@@ -94,6 +94,8 @@ pub struct ServerCapabilities {
     pub moderation: bool,
     /// No account is an admin, so everyone may manage channels.
     pub open_channels: bool,
+    /// The most a screen share may send, in kbit/s, when the server sets a limit.
+    pub max_screen_share_bitrate_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

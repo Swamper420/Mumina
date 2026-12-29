@@ -186,6 +186,8 @@ async fn admins_stop_screen_shares_and_members_do_not() {
     let mut bo = server.join("Bo", Role::Member).await;
     join_voice(&mut ann).await;
     ann.send(ControlMessage::StartScreenShare {
+        generation: 1,
+        format_rev: 0,
         width: 640,
         height: 480,
         fps: 10,

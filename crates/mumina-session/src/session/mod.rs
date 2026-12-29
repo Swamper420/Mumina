@@ -5,12 +5,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use mumina_net::{STREAM_PRIORITY_VIDEO, quinn, send_voice_datagram, write_stream_kind};
+use mumina_net::{
+    STREAM_PRIORITY_SHARE_AUDIO, STREAM_PRIORITY_VIDEO, quinn, send_voice_datagram,
+    write_stream_kind,
+};
 use mumina_protocol::EncodedVoiceFrame;
 use mumina_protocol::{
     AccountId, AccountRequest, ChannelId, ChannelInfo, ChatFrame, ControlMessage, PROTOCOL_VERSION,
     PeerInfo, Role, ScreenShareInfo, ServerCapabilities, SessionId, StreamKind,
-    VOICE_DATAGRAM_HEADER_LEN, VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
+    VOICE_DATAGRAM_HEADER_LEN, VideoFrame, VoiceDatagram, WatchPartyAction, WatchPartyQueueRequest,
 };
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio::task::JoinHandle;
@@ -66,6 +69,7 @@ pub struct ClientSession {
     event_rx: Mutex<mpsc::Receiver<SessionEvent>>,
     voice_rx: Mutex<mpsc::Receiver<ReceivedVoiceDatagram>>,
     video_rx: Mutex<mpsc::Receiver<ReceivedVideoFrame>>,
+    share_audio_rx: Mutex<mpsc::Receiver<VideoFrame>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -268,6 +272,8 @@ impl ClientSession {
     pub async fn start_screen_share(&self, info: &ScreenShareInfo) -> Result<(), ClientError> {
         self.control_tx
             .send(ControlMessage::StartScreenShare {
+                generation: info.generation,
+                format_rev: info.format_rev,
                 width: info.width,
                 height: info.height,
                 fps: info.fps,
@@ -320,15 +326,30 @@ impl ClientSession {
     }
 
     /// Open a client->server unidirectional `StreamKind::VideoTrack` stream for publishing frames.
+    /// Video must never starve voice/control/chat streams on a congested uplink.
     pub async fn open_video_track_sender(&self) -> Result<VideoTrackSender, ClientError> {
+        self.open_share_stream(StreamKind::VideoTrack, STREAM_PRIORITY_VIDEO)
+            .await
+    }
+
+    /// Open the `StreamKind::ShareAudio` stream for the sound of our screen share.
+    pub async fn open_share_audio_sender(&self) -> Result<VideoTrackSender, ClientError> {
+        self.open_share_stream(StreamKind::ShareAudio, STREAM_PRIORITY_SHARE_AUDIO)
+            .await
+    }
+
+    async fn open_share_stream(
+        &self,
+        kind: StreamKind,
+        priority: i32,
+    ) -> Result<VideoTrackSender, ClientError> {
         let mut send = self
             .conn
             .open_uni()
             .await
             .map_err(mumina_net::NetError::from)?;
-        // Video must never starve voice/control/chat streams on a congested uplink.
-        let _ = send.set_priority(STREAM_PRIORITY_VIDEO);
-        write_stream_kind(&mut send, StreamKind::VideoTrack).await?;
+        let _ = send.set_priority(priority);
+        write_stream_kind(&mut send, kind).await?;
         Ok(VideoTrackSender {
             send,
             tx_video_bytes: Arc::clone(&self.tx_video_bytes),
@@ -546,6 +567,11 @@ impl ClientSession {
 
     pub async fn recv_video_frame(&self) -> Option<ReceivedVideoFrame> {
         self.video_rx.lock().await.recv().await
+    }
+
+    /// Next packet of screen-share sound from any watched presenter.
+    pub async fn recv_share_audio(&self) -> Option<VideoFrame> {
+        self.share_audio_rx.lock().await.recv().await
     }
 
     pub async fn recv_event(&self) -> Option<SessionEvent> {

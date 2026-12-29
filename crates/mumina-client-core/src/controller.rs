@@ -36,6 +36,7 @@ mod mic;
 mod model_install;
 mod screen_share;
 mod share_audio;
+mod share_setup;
 mod sounds;
 mod watch_party;
 
@@ -492,6 +493,11 @@ impl ControllerState {
                 .local_share
                 .as_ref()
                 .and_then(ActiveLocalShare::encoder_info),
+            local_share_status: self
+                .screen
+                .local_share
+                .as_ref()
+                .map(ActiveLocalShare::status),
             screen_share_notice: self.screen.screen_share_notice.clone(),
             local_video_preview: self.screen.local_video_preview,
             screen_share_error: self.screen.screen_share_error.clone(),

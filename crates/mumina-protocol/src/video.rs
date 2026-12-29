@@ -1,28 +1,26 @@
-//! Screen-share video frame codecs, headers, JPEG tile codec, and metadata.
+//! Screen-share frame codecs, headers, and metadata.
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelId, MAX_VIDEO_FRAME_BYTES, MAX_VIDEO_TILES, PROTOCOL_VERSION, ProtocolError, SessionId,
+    ChannelId, MAX_VIDEO_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError, SessionId,
     VIDEO_FRAME_HEADER_LEN,
 };
 
-/// Video payload encoding used on `StreamKind::VideoTrack`.
+/// Payload encoding used on `StreamKind::VideoTrack` and `StreamKind::ShareAudio`.
+///
+/// Tags 1 and 2 were the JPEG codecs before v10. They are retired and must never be reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum VideoCodec {
-    /// Full-frame baseline JPEG.
-    Jpeg = 1,
-    /// Binary-packed dirty 64x64 JPEG tile deltas against the previous frame.
-    JpegTiles = 2,
     /// One H.264 Annex-B access unit per frame (no B-frames). Keyframes are IDR access units
     /// that always carry SPS + PPS so any watcher can start decoding from them.
     H264 = 3,
-    /// Screen-share sound (protocol v4): one 48 kHz Opus packet per frame, `width` = channel
-    /// count, `height` = 0. Independently decodable, so relays forward it without keyframe
-    /// gating; it never reaches the video decoder.
+    /// Screen-share sound: one 48 kHz Opus packet per frame, `width` = channel count,
+    /// `height` = 0. Only travels on `StreamKind::ShareAudio`, and every packet decodes on its
+    /// own.
     Opus = 4,
 }
 
@@ -44,8 +42,6 @@ impl TryFrom<u8> for VideoCodec {
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
-            1 => Ok(Self::Jpeg),
-            2 => Ok(Self::JpegTiles),
             3 => Ok(Self::H264),
             4 => Ok(Self::Opus),
             other => Err(ProtocolError::UnknownVideoCodec(other)),
@@ -85,7 +81,8 @@ impl VideoFlags {
     }
 }
 
-/// Parsed 23-byte binary header of a `VideoFrame` on `StreamKind::VideoTrack`.
+/// Parsed fixed-size binary header of a `VideoFrame`. The payload length stays last, so stream
+/// readers can frame on it without knowing the other fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoFrameHeader {
     pub version: u8,
@@ -93,10 +90,16 @@ pub struct VideoFrameHeader {
     pub flags: VideoFlags,
     pub channel_id: ChannelId,
     pub sender_id: SessionId,
+    /// Which share of this presenter the frame belongs to (see [`ScreenShareInfo::generation`]).
+    pub generation: u32,
+    /// Which picture format of that share (see [`ScreenShareInfo::format_rev`]).
+    pub format_rev: u16,
     pub seq: u32,
     pub width: u16,
     pub height: u16,
-    pub timestamp_ms: u32,
+    /// Presentation time in microseconds on the clock that the pictures and the sound of one
+    /// generation share.
+    pub timestamp_us: u64,
     pub payload_len: u32,
 }
 
@@ -111,10 +114,12 @@ impl VideoFrameHeader {
         let flags = VideoFlags::from_bits(slice.get_u8());
         let channel_id = slice.get_u16();
         let sender_id = slice.get_u16();
+        let generation = slice.get_u32();
+        let format_rev = slice.get_u16();
         let seq = slice.get_u32();
         let width = slice.get_u16();
         let height = slice.get_u16();
-        let timestamp_ms = slice.get_u32();
+        let timestamp_us = slice.get_u64();
         let payload_len = slice.get_u32();
 
         if payload_len as usize > MAX_VIDEO_FRAME_BYTES {
@@ -129,10 +134,12 @@ impl VideoFrameHeader {
             flags,
             channel_id,
             sender_id,
+            generation,
+            format_rev,
             seq,
             width,
             height,
-            timestamp_ms,
+            timestamp_us,
             payload_len,
         })
     }
@@ -146,14 +153,25 @@ pub struct VideoFrame {
     pub flags: VideoFlags,
     pub channel_id: ChannelId,
     pub sender_id: SessionId,
+    /// Which share of this presenter the frame belongs to (see [`ScreenShareInfo::generation`]).
+    pub generation: u32,
+    /// Which picture format of that share (see [`ScreenShareInfo::format_rev`]).
+    pub format_rev: u16,
     pub seq: u32,
     pub width: u16,
     pub height: u16,
-    pub timestamp_ms: u32,
+    /// Presentation time in microseconds on the clock that the pictures and the sound of one
+    /// generation share.
+    pub timestamp_us: u64,
     pub payload: Bytes,
 }
 
 impl VideoFrame {
+    #[must_use]
+    pub const fn is_keyframe(&self) -> bool {
+        self.flags.contains(VideoFlags::KEYFRAME)
+    }
+
     pub fn encode(&self) -> Result<Bytes, ProtocolError> {
         if self.payload.len() > MAX_VIDEO_FRAME_BYTES {
             return Err(ProtocolError::VideoFrameTooLarge {
@@ -166,10 +184,12 @@ impl VideoFrame {
         buf.put_u8(self.flags.bits());
         buf.put_u16(self.channel_id);
         buf.put_u16(self.sender_id);
+        buf.put_u32(self.generation);
+        buf.put_u16(self.format_rev);
         buf.put_u32(self.seq);
         buf.put_u16(self.width);
         buf.put_u16(self.height);
-        buf.put_u32(self.timestamp_ms);
+        buf.put_u64(self.timestamp_us);
         buf.put_u32(self.payload.len() as u32);
         buf.put_slice(&self.payload);
         Ok(buf.freeze())
@@ -191,122 +211,33 @@ impl VideoFrame {
                 raw.len()
             )));
         }
-        Ok(Self {
+        Ok(Self::from_parts(header, raw))
+    }
+
+    /// Join a header with the `payload_len` bytes that followed it.
+    #[must_use]
+    pub fn from_parts(header: VideoFrameHeader, payload: Bytes) -> Self {
+        Self {
             version: header.version,
             codec: header.codec,
             flags: header.flags,
             channel_id: header.channel_id,
             sender_id: header.sender_id,
+            generation: header.generation,
+            format_rev: header.format_rev,
             seq: header.seq,
             width: header.width,
             height: header.height,
-            timestamp_ms: header.timestamp_ms,
-            payload: raw,
-        })
+            timestamp_us: header.timestamp_us,
+            payload,
+        }
     }
-}
 
-/// A single dirty JPEG tile inside a `VideoCodec::JpegTiles` payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoTile {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-    pub jpeg_payload: Bytes,
-}
-
-/// Pack dirty JPEG tiles into the wire payload for `VideoCodec::JpegTiles`.
-pub fn encode_jpeg_tiles(tiles: &[VideoTile]) -> Result<Bytes, ProtocolError> {
-    if tiles.len() > MAX_VIDEO_TILES {
-        return Err(ProtocolError::InvalidVideoPayload(format!(
-            "too many tiles: {} > {MAX_VIDEO_TILES}",
-            tiles.len()
-        )));
+    /// Bytes this frame takes on the wire.
+    #[must_use]
+    pub fn wire_len(&self) -> usize {
+        VIDEO_FRAME_HEADER_LEN + self.payload.len()
     }
-    let total_bytes: usize = 2 + tiles
-        .iter()
-        .map(|t| 12 + t.jpeg_payload.len())
-        .sum::<usize>();
-    if total_bytes > MAX_VIDEO_FRAME_BYTES {
-        return Err(ProtocolError::VideoFrameTooLarge { size: total_bytes });
-    }
-    let mut buf = BytesMut::with_capacity(total_bytes);
-    buf.put_u16(tiles.len() as u16);
-    for tile in tiles {
-        buf.put_u16(tile.x);
-        buf.put_u16(tile.y);
-        buf.put_u16(tile.width);
-        buf.put_u16(tile.height);
-        buf.put_u32(tile.jpeg_payload.len() as u32);
-        buf.put_slice(&tile.jpeg_payload);
-    }
-    Ok(buf.freeze())
-}
-
-/// Unpack and bounds-validate dirty JPEG tiles from a `VideoCodec::JpegTiles` payload.
-pub fn decode_jpeg_tiles(
-    mut payload: Bytes,
-    frame_width: u16,
-    frame_height: u16,
-) -> Result<Vec<VideoTile>, ProtocolError> {
-    if payload.len() < 2 {
-        return Err(ProtocolError::InvalidVideoPayload(
-            "tile payload shorter than 2-byte count".to_string(),
-        ));
-    }
-    let count = usize::from(payload.get_u16());
-    if count > MAX_VIDEO_TILES {
-        return Err(ProtocolError::InvalidVideoPayload(format!(
-            "tile count {count} exceeds limit {MAX_VIDEO_TILES}"
-        )));
-    }
-    let mut tiles = Vec::with_capacity(count);
-    for idx in 0..count {
-        if payload.len() < 12 {
-            return Err(ProtocolError::InvalidVideoPayload(format!(
-                "truncated tile header at index {idx}"
-            )));
-        }
-        let x = payload.get_u16();
-        let y = payload.get_u16();
-        let width = payload.get_u16();
-        let height = payload.get_u16();
-        let len = payload.get_u32() as usize;
-        if width == 0 || height == 0 {
-            return Err(ProtocolError::InvalidVideoPayload(format!(
-                "zero-sized tile at index {idx}"
-            )));
-        }
-        if u32::from(x) + u32::from(width) > u32::from(frame_width)
-            || u32::from(y) + u32::from(height) > u32::from(frame_height)
-        {
-            return Err(ProtocolError::InvalidVideoPayload(format!(
-                "tile {idx} ({x},{y} {width}x{height}) out of frame bounds ({frame_width}x{frame_height})"
-            )));
-        }
-        if payload.len() < len {
-            return Err(ProtocolError::InvalidVideoPayload(format!(
-                "truncated tile payload at index {idx}: need {len}, have {}",
-                payload.len()
-            )));
-        }
-        let jpeg_payload = payload.split_to(len);
-        tiles.push(VideoTile {
-            x,
-            y,
-            width,
-            height,
-            jpeg_payload,
-        });
-    }
-    if !payload.is_empty() {
-        return Err(ProtocolError::InvalidVideoPayload(format!(
-            "unexpected trailing bytes in tile payload: {}",
-            payload.len()
-        )));
-    }
-    Ok(tiles)
 }
 
 /// Active screen share metadata announced over `StreamKind::Control`.
@@ -315,23 +246,29 @@ pub struct ScreenShareInfo {
     pub session_id: SessionId,
     pub channel_id: ChannelId,
     pub codec: VideoCodec,
+    /// Picked by the presenter for each share it starts. Frames, reports and updates carry it, so
+    /// leftovers of an earlier share are recognised in whatever order the streams arrive.
+    pub generation: u32,
+    /// Goes up by one whenever the picture size or frame rate of the running share changes. The
+    /// first frame of a revision is a keyframe with its own parameter sets.
+    pub format_rev: u16,
     pub width: u16,
     pub height: u16,
     pub fps: u8,
     pub source_name: String,
     #[serde(default)]
     pub watcher_count: u16,
-    /// Encoder implementation label (e.g. `h264_nvenc`, `h264_vaapi`, `jpeg`), informational.
+    /// Encoder implementation label (e.g. `h264_nvenc`, `h264_vaapi`), informational.
     #[serde(default)]
     pub encoder_name: String,
-    /// Target bitrate announced by the presenter (0 = unknown / quality-based codec).
+    /// Target bitrate announced by the presenter (0 = unknown).
     #[serde(default)]
     pub bitrate_kbps: u32,
-    /// The presenter also sends sound (`VideoCodec::Opus` frames on the same track).
+    /// The presenter also sends sound on a `StreamKind::ShareAudio` stream.
     #[serde(default)]
     pub has_audio: bool,
-    /// Optional RFC 6381 codec profile string (e.g. `avc1.42E01E`, `avc1.640028`) for WebCodecs
-    /// `VideoDecoder` configuration on browser/iOS watchers.
+    /// RFC 6381 codec string read from the actual SPS (e.g. `avc1.640033`), once known, for
+    /// WebCodecs `VideoDecoder` configuration and decoder capability checks.
     #[serde(default)]
     pub codec_profile: Option<String>,
 }
