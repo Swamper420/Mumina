@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Arc;
 
 /// A picture in GPU memory. Cheap to clone.
@@ -14,6 +14,9 @@ use std::sync::Arc;
 pub enum GpuSurface {
     #[cfg(target_os = "linux")]
     DmaBuf(Arc<DmaBuf>),
+    /// A BGRA texture. Captured pictures and decoded ones look the same.
+    #[cfg(target_os = "windows")]
+    D3d11(Arc<crate::d3d11::D3d11Texture>),
 }
 
 /// One plane of a [`DmaBuf`].
