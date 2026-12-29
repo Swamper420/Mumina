@@ -4,6 +4,7 @@
 // * `mumina_ffmpeg_encoder.cpp`: H.264 encoder sessions.
 // * `mumina_ffmpeg_decoder.cpp`: H.264 decoder sessions.
 // * `mumina_ffmpeg_vaapi.cpp`: changing the bitrate of a running VA-API encoder.
+// * `mumina_ffmpeg_dmabuf.cpp`: VA-API pictures as DMA-BUFs.
 #pragma once
 
 #ifndef __STDC_CONSTANT_MACROS

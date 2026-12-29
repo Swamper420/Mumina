@@ -43,6 +43,13 @@ unsafe extern "C" {
         errlen: c_int,
     ) -> c_int;
     fn mff_decoder_flush(d: *mut RawDecoder);
+    #[cfg(target_os = "linux")]
+    fn mff_decoder_export(
+        d: *mut RawDecoder,
+        out: *mut super::dmabuf::MffDmaBuf,
+        err: *mut c_char,
+        errlen: c_int,
+    ) -> c_int;
 }
 
 /// Picture buffers kept for reuse.
@@ -169,14 +176,7 @@ impl H264Decoder {
             if target.allow_gpu
                 && let Some(surface) = self.export(src_w, src_h)
             {
-                pictures.push(DecodedPicture {
-                    width: src_w,
-                    height: src_h,
-                    format: target.format,
-                    data: Vec::new(),
-                    surface: Some(surface),
-                    timestamp_us: None,
-                });
+                pictures.push(surface);
                 continue;
             }
             pictures.push(self.download(src_w, src_h, target)?);
@@ -184,18 +184,40 @@ impl H264Decoder {
         Ok(pictures)
     }
 
-    /// The picture just received, still on the GPU. `None` if this one has to go through CPU
-    /// memory.
+    /// The picture just received, left where it is on the GPU. `None` if this one has to go
+    /// through CPU memory.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn export(&mut self, width: u16, height: u16) -> Option<DecodedPicture> {
+        Some(DecodedPicture {
+            width,
+            height,
+            format: DecodedPixelFormat::Nv12,
+            data: Vec::new(),
+            surface: Some(self.surface(width, height)?),
+            timestamp_us: None,
+        })
+    }
+
     #[cfg(target_os = "windows")]
-    fn export(&mut self, width: u16, height: u16) -> Option<GpuSurface> {
-        // SAFETY: live handle.
+    fn surface(&mut self, width: u16, height: u16) -> Option<GpuSurface> {
+        // SAFETY: live handle, always the same one.
         unsafe { self.exporter.export(self.raw, width, height) }
     }
 
-    /// The picture just received, still on the GPU. `None` if this one has to go through CPU
-    /// memory.
-    #[cfg(not(target_os = "windows"))]
-    fn export(&mut self, _width: u16, _height: u16) -> Option<GpuSurface> {
+    #[cfg(target_os = "linux")]
+    fn surface(&self, _width: u16, _height: u16) -> Option<GpuSurface> {
+        let mut err = ErrBuf::new();
+        let buffer = super::dmabuf::describe(|out| {
+            // SAFETY: live handle, a description to fill in and an error buffer.
+            unsafe { mff_decoder_export(self.raw, out, err.ptr(), ERR_LEN as c_int) }
+        })
+        .inspect_err(|_| tracing::debug!(error = err.message(), "keeping to CPU pictures"))
+        .ok()??;
+        Some(GpuSurface::DmaBuf(std::sync::Arc::new(buffer)))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn export(&self, _width: u16, _height: u16) -> Option<DecodedPicture> {
         None
     }
 

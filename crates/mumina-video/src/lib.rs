@@ -8,6 +8,8 @@ pub mod capture;
 #[cfg(target_os = "windows")]
 pub mod d3d11;
 pub mod encode_trial;
+#[cfg(target_os = "linux")]
+mod gl;
 pub mod gpu;
 pub mod h264;
 pub mod hw;

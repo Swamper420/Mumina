@@ -59,6 +59,10 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+/// Source format of [`mff_encoder_send`] besides the ones of [`PixelFormat`].
+#[cfg(target_os = "linux")]
+const SRC_NV12: c_int = 3;
+
 const fn src_format_code(fmt: PixelFormat) -> c_int {
     match fmt {
         PixelFormat::Rgb24 => 0,
@@ -75,6 +79,8 @@ pub struct H264Encoder {
     /// The device whose textures it takes.
     #[cfg(target_os = "windows")]
     device: Option<crate::d3d11::ComRef>,
+    #[cfg(target_os = "linux")]
+    gpu: super::gpu_input::GpuInput,
 }
 
 // SAFETY: the encoder handle is exclusively owned and only used through `&mut self`; FFmpeg
@@ -87,7 +93,8 @@ impl H264Encoder {
         Self::open_on(name, config, None)
     }
 
-    /// With `gpu`, open it for pictures of that kind, or fail.
+    /// `gpu` is a picture of the kind that will be encoded, for encoders that have to be opened on
+    /// the device it is on.
     fn open_on(
         name: &str,
         config: &H264EncoderConfig,
@@ -117,17 +124,12 @@ impl H264Encoder {
         let mut err = ErrBuf::new();
         // SAFETY: `raw_cfg` and `c_name` outlive the call; error buffer length is correct.
         let raw = match gpu {
-            None => unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) },
             #[cfg(target_os = "windows")]
             Some(GpuSurface::D3d11(texture)) => unsafe {
                 super::d3d11::open_encoder(&raw_cfg, texture, &mut err)
             },
-            #[allow(unreachable_patterns)] // no other variant on some systems
-            Some(_) => {
-                return Err(VideoError::CodecUnavailable(format!(
-                    "{name} takes no pictures from the GPU"
-                )));
-            }
+            // Elsewhere the encoder finds out with the first picture.
+            _ => unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) },
         };
         if raw.is_null() {
             return Err(VideoError::CodecUnavailable(err.message()));
@@ -138,6 +140,8 @@ impl H264Encoder {
             config: *config,
             #[cfg(target_os = "windows")]
             device: gpu.map(|GpuSurface::D3d11(texture)| texture.device().clone()),
+            #[cfg(target_os = "linux")]
+            gpu: super::gpu_input::GpuInput::default(),
         })
     }
 
@@ -147,8 +151,8 @@ impl H264Encoder {
     /// stream: watchers who join late (or resync after loss) wait for one, and some encoders
     /// answer a forced keyframe with a plain I-frame that a fresh decoder cannot start from.
     ///
-    /// `gpu` is a picture of the kind that will be encoded, for encoders that must be opened on
-    /// the device it lives on. An encoder that can't take it fails to open.
+    /// `gpu` is a picture of the kind that will be encoded. An encoder that can't take it where it
+    /// is fails here.
     pub fn open_verified(
         name: &str,
         config: &H264EncoderConfig,
@@ -158,13 +162,16 @@ impl H264Encoder {
         let mut enc = Self::open_on(name, config, gpu)?;
         let w = u32::from(config.width & !1);
         let h = u32::from(config.height & !1);
-        let probe = CapturedFrame::cpu(
-            w,
-            h,
-            (w as usize) * 4,
-            PixelFormat::Bgra,
-            vec![0u8; (w as usize) * (h as usize) * 4],
-        );
+        let probe = match gpu {
+            Some(surface) => CapturedFrame::gpu(w, h, surface.clone()),
+            None => CapturedFrame::cpu(
+                w,
+                h,
+                (w as usize) * 4,
+                PixelFormat::Bgra,
+                vec![0u8; (w as usize) * (h as usize) * 4],
+            ),
+        };
         let mut sent = 0u32;
         let mut received = 0u32;
         let mut idr_count = 0u32;
@@ -232,7 +239,9 @@ impl H264Encoder {
                 .device
                 .as_ref()
                 .is_some_and(|device| device.as_ptr() == texture.raw_device()),
-            #[allow(unreachable_patterns)] // no other variant on some systems
+            #[cfg(target_os = "linux")]
+            GpuSurface::DmaBuf(_) => self.gpu.usable(),
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             _ => false,
         }
     }
@@ -285,6 +294,11 @@ impl H264Encoder {
             unsafe { super::d3d11::send(self.raw, texture, force_idr) }?;
             return self.drain();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(GpuSurface::DmaBuf(picture)) = &frame.surface {
+            self.send_gpu(picture, force_idr)?;
+            return self.drain();
+        }
         let bpp = frame.format.bytes_per_pixel();
         let needed = frame.stride.saturating_mul(frame.height as usize);
         if frame.width == 0
@@ -297,16 +311,39 @@ impl H264Encoder {
                 "captured frame buffer does not match its dimensions".into(),
             ));
         }
+        // SAFETY: `frame.data` covers `stride * height` bytes (checked above).
+        unsafe {
+            self.send(
+                &frame.data,
+                (frame.width, frame.height),
+                frame.stride,
+                src_format_code(frame.format),
+                force_idr,
+            )?;
+        }
+        self.drain()
+    }
+
+    /// # Safety
+    /// `data` must cover a picture of `size` with rows of `stride` bytes in `format`.
+    unsafe fn send(
+        &mut self,
+        data: &[u8],
+        (width, height): (u32, u32),
+        stride: usize,
+        format: c_int,
+        force_idr: bool,
+    ) -> Result<(), VideoError> {
         let mut err = ErrBuf::new();
-        // SAFETY: `frame.data` covers `stride * height` bytes (checked above); handle is live.
+        // SAFETY: as promised by the caller; the handle is live.
         let rc = unsafe {
             mff_encoder_send(
                 self.raw,
-                frame.data.as_ptr(),
-                frame.width as c_int,
-                frame.height as c_int,
-                frame.stride as c_int,
-                src_format_code(frame.format),
+                data.as_ptr(),
+                width as c_int,
+                height as c_int,
+                stride as c_int,
+                format,
                 c_int::from(force_idr),
                 err.ptr(),
                 ERR_LEN as c_int,
@@ -315,7 +352,30 @@ impl H264Encoder {
         if rc < 0 {
             return Err(VideoError::EncodeFailed(err.message()));
         }
-        self.drain()
+        Ok(())
+    }
+
+    /// Scale and convert on the GPU: into the encoder's own memory if it shares that, else through
+    /// a small copy in CPU memory.
+    #[cfg(target_os = "linux")]
+    fn send_gpu(
+        &mut self,
+        picture: &crate::gpu::DmaBuf,
+        force_idr: bool,
+    ) -> Result<(), VideoError> {
+        let (width, height) = (
+            u32::from(self.config.width & !1),
+            u32::from(self.config.height & !1),
+        );
+        if self.gpu.draw_into(self.raw, picture, force_idr)? {
+            return Ok(());
+        }
+        let mut nv12 = self.gpu.read_nv12(picture, width, height)?;
+        // SAFETY: `read_nv12` returns a full picture of this size without padding.
+        let sent =
+            unsafe { self.send(&nv12, (width, height), width as usize, SRC_NV12, force_idr) };
+        self.gpu.recycle(&mut nv12);
+        sent
     }
 
     fn drain(&mut self) -> Result<Vec<EncodedPacket>, VideoError> {

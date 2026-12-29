@@ -54,6 +54,15 @@ pub(crate) fn ensure_loaded() -> Result<&'static str, VideoError> {
     }
 }
 
+/// Device file of the GPU that VA-API encodes and decodes on, e.g. `/dev/dri/renderD128`.
+#[cfg(target_os = "linux")]
+pub(crate) fn render_node() -> Option<String> {
+    #[cfg(mumina_ffmpeg)]
+    return imp::dmabuf::render_node();
+    #[cfg(not(mumina_ffmpeg))]
+    None
+}
+
 /// Load state of the FFmpeg runtime, shown in Settings and diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodecRuntimeStatus {
