@@ -9,13 +9,12 @@ use mumina_video::{
     CaptureConfig, EncoderInfo, ScreenCapturer, ScreenEncoder, ScreenSource, ScreenSourceKind,
     compute_scaled_dimensions, list_screen_sources, open_screen_capturer,
 };
-use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::info;
 
 use super::share_audio::ShareAudioRequest;
 use super::share_desk::KnownUpload;
-use super::{ClientController, ClientSnapshot, ControllerEvent, ControllerState};
+use super::{ClientController, ClientSnapshot, ControllerEvent};
 use crate::settings::ClientSettings;
 use crate::share::LocalShareStatus;
 use crate::share::device::EncoderChoice;
@@ -125,22 +124,6 @@ pub(super) fn encoder_choice(settings: &ClientSettings) -> EncoderChoice {
 fn next_generation() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Ask the server to announce a share, or the change to one, and keep track of the answer due.
-pub(super) async fn request_share(
-    state: &RwLock<ControllerState>,
-    session: &ClientSession,
-    share: &ScreenShareInfo,
-) -> Result<(), ClientError> {
-    // Counted first, because the answer may be handled before the request returns.
-    state.write().await.screen.unannounced_shares += 1;
-    let sent = session.start_screen_share(share).await;
-    if sent.is_err() {
-        let waiting = &mut state.write().await.screen.unannounced_shares;
-        *waiting = waiting.saturating_sub(1);
-    }
-    sent
 }
 
 /// Everything decided before a share starts.
@@ -305,6 +288,7 @@ impl ClientController {
             self.video_hub.close_sink(session.session_id());
             guard.screen.screen_share_error = None;
             guard.screen.screen_share_notice = None;
+            guard.screen.last_refusal = None;
         }
 
         let source = capturer.source_info();
@@ -349,7 +333,7 @@ impl ClientController {
             format_rev: 0,
         };
         let video_sender = session.open_video_track_sender().await?;
-        request_share(&self.state, &session, &share_info).await?;
+        session.start_screen_share(&share_info).await?;
 
         let started = spawn_share_pipeline(SharePipelineParams {
             capturer,
@@ -386,6 +370,8 @@ impl ClientController {
             guard.screen.local_video_preview = false;
             guard.screen.screen_share_error = None;
             guard.screen.screen_share_notice = notice;
+            // The answer may have come before the share was set up here.
+            guard.end_refused_share();
             guard.build_snapshot().await
         };
 

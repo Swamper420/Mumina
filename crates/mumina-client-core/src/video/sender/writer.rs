@@ -33,6 +33,8 @@ pub(super) async fn write_video(
     control: &ShareControl,
     session: &ClientSession,
 ) {
+    // Numbers what is sent, so that a gap always means that the server left something out.
+    let mut seq = 0u32;
     loop {
         let next = tokio::select! {
             biased;
@@ -47,10 +49,12 @@ pub(super) async fn write_video(
             Some(next) if too_late(&next, control) => {
                 control.queue.clear();
                 control.on_late_picture(1);
+                // What follows refers to this picture.
+                wait_for_keyframe(control).await;
                 Written::Done
             }
-            Some(next) => tokio::select! {
-                written = write_picture(&mut sender, &next.frame, control) => written,
+            Some(mut next) => tokio::select! {
+                written = write_picture(&mut sender, &mut next.frame, &mut seq, control) => written,
                 () = control.restart_uplink.notified() => Written::Broken,
             },
         };
@@ -101,9 +105,11 @@ fn too_late(next: &Outgoing, control: &ShareControl) -> bool {
 
 async fn write_picture(
     sender: &mut VideoTrackSender,
-    frame: &VideoFrame,
+    frame: &mut VideoFrame,
+    seq: &mut u32,
     control: &ShareControl,
 ) -> Written {
+    frame.seq = *seq;
     let encoded = match frame.encode() {
         Ok(encoded) => encoded,
         Err(err) => {
@@ -124,6 +130,7 @@ async fn write_picture(
         control.wrote_video(part as u64);
         rest = later;
     }
+    *seq = seq.wrapping_add(1);
     control.frames_sent.fetch_add(1, Ordering::Relaxed);
     Written::Done
 }
