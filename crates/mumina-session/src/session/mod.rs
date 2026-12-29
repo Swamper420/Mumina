@@ -24,6 +24,7 @@ use crate::watch_party::{LiveWatchParty, WatchPartyRegistry, WatchPartyView};
 mod chat;
 mod connect;
 mod media;
+mod probe;
 mod types;
 
 pub use types::{
