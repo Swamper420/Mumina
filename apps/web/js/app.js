@@ -12,7 +12,7 @@ import { adminUi } from './admin.js';
 import { panelsUi } from './panels.js';
 import { chatUi } from './chat.js';
 import { channelsUi } from './channels.js';
-import { VideoViewer } from './video.js';
+import { sharesUi } from './shares.js';
 import { VoiceEngine } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,7 +25,6 @@ const state = {
   prefs: loadPrefs(),
   transport: null,
   voice: null,
-  video: null,
   ctrlStream: null,
   chatStream: null,
   filesStream: null,
@@ -51,8 +50,6 @@ const state = {
   invites: [],
   accounts: [], // every member, for admins
   reqSeq: 1,
-  watchingPresenter: null,
-  watchingParty: null, // channel whose watch party is open in the player
   partyTimes: new Map(), // channel id -> performance.now() of its last update
 };
 
@@ -60,6 +57,7 @@ const ui = { state, $, mkBtn, esc, wasm, showGlobalError };
 const admin = adminUi({ ...ui, sendControl });
 const { requestFilesList, renderFiles, handleFilesFrame, handleBotPanelFrame } = panelsUi(ui);
 const chat = chatUi({ ...ui, admin });
+const shares = sharesUi({ ...ui, sendControl });
 const channels = channelsUi({
   ...ui, sendControl, admin,
   openChat(id) {
@@ -162,10 +160,10 @@ async function connectWithCredential(credential) {
   $('conn-led').className = 'led amber';
   $('transport-badge').textContent = 'Connecting…';
 
-  state.video = new VideoViewer(wasm, $('screen-canvas'), $('party-video'));
   const transport = new MuminaTransport({
     onVoice: (raw) => transport === state.transport && state.voice?.onIncomingDatagram(raw),
-    onVideo: (raw) => transport === state.transport && state.video?.onVideoFrame(raw),
+    onVideo: (raw) => transport === state.transport && shares.onVideo(raw),
+    onShareAudio: (raw) => transport === state.transport && shares.onSound(raw),
     onMediaToken: (tok) => {
       if (state.transport !== transport) return;
       state.mediaToken = tok;
@@ -256,7 +254,7 @@ async function handleControlMessage(msg, pendingCredential) {
     renderAccount();
 
     channels.renderChannels();
-    renderSharesAndParties();
+    shares.render();
     const transport = state.transport;
     await channels.publishVoiceState();
     if (transport !== state.transport) return;
@@ -298,24 +296,19 @@ async function handleControlMessage(msg, pendingCredential) {
   } else if (msg.ScreenShareStarted || msg.ScreenShareUpdated) {
     const info = msg.ScreenShareStarted || msg.ScreenShareUpdated;
     state.shares = [...state.shares.filter((s) => s.session_id !== info.session_id), info];
-    renderSharesAndParties();
+    shares.render();
   } else if (msg.ScreenShareStopped) {
     state.shares = state.shares.filter((s) => s.session_id !== msg.ScreenShareStopped.session_id);
-    if (state.watchingPresenter === msg.ScreenShareStopped.session_id) {
-      closeVideoStage();
-    }
-    renderSharesAndParties();
+    shares.shareStopped(msg.ScreenShareStopped.session_id);
   } else if (msg.WatchPartyUpdated) {
     const p = msg.WatchPartyUpdated;
     state.parties = [...state.parties.filter((x) => x.channel_id !== p.channel_id), p];
     state.partyTimes.set(p.channel_id, performance.now());
-    renderSharesAndParties();
-    if (state.watchingParty === p.channel_id) showParty(p);
+    shares.partyUpdated(p);
   } else if (msg.WatchPartyEnded) {
     const id = msg.WatchPartyEnded.channel_id;
     state.parties = state.parties.filter((x) => x.channel_id !== id);
-    if (state.watchingParty === id) closeVideoStage();
-    renderSharesAndParties();
+    shares.partyEnded(id);
   } else if (msg.AccountEvent) {
     handleAccountEvent(msg.AccountEvent);
   } else if (msg.CapabilitiesUpdated) {
@@ -372,9 +365,7 @@ function handleDisconnected(reason) {
   $('invite-output').classList.add('hidden');
   state.files = [];
   state.botPanels.clear();
-  state.watchingPresenter = null;
-  closeVideoStage();
-  state.video.resetParty();
+  shares.disconnected();
   for (const id of ['music-panels', 'files-list', 'devices-list', 'invites-list', 'members-list', 'pairing-output', 'invite-output']) {
     $(id).replaceChildren();
   }
@@ -393,70 +384,6 @@ function handleDisconnected(reason) {
   $('voice-bar').classList.add('hidden');
   $('auth-view').classList.remove('hidden');
   if (reason) showAuthError(reason);
-}
-
-// --- Screen Shares & Watch Parties ---
-
-function renderSharesAndParties() {
-  const panel = $('shares-panel');
-  const list = $('shares-list');
-  list.innerHTML = '';
-  const hasAny = state.shares.length > 0 || state.parties.length > 0;
-  panel.classList.toggle('hidden', !hasAny);
-
-  for (const sh of state.shares) {
-    const peer = state.peers.find((p) => p.session_id === sh.session_id);
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<span class="grow">${esc(peer?.display_name || `Session ${sh.session_id}`)} — ${esc(sh.source_name || 'Screen')} (${sh.width}×${sh.height})</span>`;
-    row.append(
-      mkBtn('Watch', 'small primary', async () => {
-        state.watchingParty = null;
-        $('party-video').pause();
-        state.watchingPresenter = sh.session_id;
-        state.video.resetScreen();
-        state.video.setCodecProfile(sh.codec_profile);
-        $('video-stage').classList.remove('hidden');
-        $('screen-canvas').classList.remove('hidden');
-        $('party-video').classList.add('hidden');
-        $('video-stage-title').textContent = `Watching ${peer?.display_name || 'Screen Share'}`;
-        await sendControl({ WatchScreenShare: { presenter_session_id: sh.session_id, watch: true } });
-      }),
-    );
-    list.append(row);
-  }
-
-  for (const party of state.parties) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<span class="grow">Watch Party: ${esc(party.media.filename)}</span>`;
-    row.append(
-      mkBtn('Open Player', 'small primary', () => {
-        $('video-stage').classList.remove('hidden');
-        $('screen-canvas').classList.add('hidden');
-        $('party-video').classList.remove('hidden');
-        state.watchingParty = party.channel_id;
-        showParty(party);
-      }),
-    );
-    list.append(row);
-  }
-}
-
-function showParty(party) {
-  $('video-stage-title').textContent = `Watch Party: ${party.media.filename}`;
-  state.video.syncWatchParty(party, state.mediaToken, state.partyTimes.get(party.channel_id));
-}
-
-async function closeVideoStage() {
-  state.watchingParty = null;
-  $('party-video').pause();
-  $('video-stage').classList.add('hidden');
-  if (state.watchingPresenter != null) {
-    await sendControl({ WatchScreenShare: { presenter_session_id: state.watchingPresenter, watch: false } });
-    state.watchingPresenter = null;
-  }
-  state.video?.resetScreen();
 }
 
 // --- Account & Devices (invites and members: admin.js) ---
@@ -582,7 +509,7 @@ function wireUiEvents() {
   admin.wire();
 
   $('btn-refresh-files').onclick = () => requestFilesList();
-  $('btn-close-video').onclick = () => closeVideoStage();
+  shares.wire();
 
   $('btn-save-display-name').onclick = () =>
     sendControl({ Account: { SetDisplayName: { display_name: $('in-new-display-name').value.trim() } } });

@@ -235,7 +235,7 @@ struct DecodedVideoHeader {
     header_len: usize,
 }
 
-/// Decode the `VideoFrameHeader` at the start of a `VideoTrack` frame.
+/// Decode the `VideoFrameHeader` at the start of a `VideoTrack` or `ShareAudio` frame.
 #[wasm_bindgen]
 pub fn decode_video_frame_header(raw: &[u8]) -> Result<String, String> {
     if raw.len() < VIDEO_FRAME_HEADER_LEN {

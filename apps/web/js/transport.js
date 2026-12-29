@@ -9,6 +9,7 @@ export const STREAM_KIND = {
   MediaUploadChunked: 0x07,
   MediaDownloadChunked: 0x08,
   VideoTrack: 0x10,
+  ShareAudio: 0x13,
   BotPanel: 0x0a,
 };
 
@@ -19,6 +20,7 @@ const TAG_STREAM_CLOSE = 0x04;
 const TAG_VIDEO_FRAME = 0x05;
 const TAG_MEDIA_TOKEN = 0x06;
 const TAG_CERT_FINGERPRINT = 0x07;
+const TAG_SHARE_AUDIO = 0x08;
 const WT_UNI_TAG_MEDIA_TOKEN = 0xfe;
 
 /**
@@ -60,15 +62,16 @@ export class FrameReader {
   }
 }
 
-/** Whole screen-share frames, header included (see `VideoFrameHeader` in mumina-protocol). */
+/** Whole screen-share pictures or sound packets, header included (`VideoFrameHeader` in mumina-protocol). */
 export function videoFrameReader(onFrame) {
-  return new FrameReader(onFrame, { headerLen: 23, maxLen: 2 * 1024 * 1024, keepHeader: true });
+  return new FrameReader(onFrame, { headerLen: 33, maxLen: 4 * 1024 * 1024, keepHeader: true });
 }
 
 export class MuminaTransport {
-  constructor({ onVoice, onVideo, onMediaToken, onClose }) {
+  constructor({ onVoice, onVideo, onShareAudio, onMediaToken, onClose }) {
     this.onVoice = onVoice;
     this.onVideo = onVideo;
+    this.onShareAudio = onShareAudio;
     this.onMediaToken = onMediaToken;
     this.onClose = onClose;
     this.mode = 'offline';
@@ -223,6 +226,8 @@ export class MuminaTransport {
       s?.onEnd?.();
     } else if (tag === TAG_VIDEO_FRAME) {
       this.onVideo?.(data.subarray(1));
+    } else if (tag === TAG_SHARE_AUDIO) {
+      this.onShareAudio?.(data.subarray(1));
     } else if (tag === TAG_MEDIA_TOKEN) {
       const token = new TextDecoder().decode(data.subarray(1));
       this.onMediaToken?.(token);
@@ -257,7 +262,10 @@ export class MuminaTransport {
     const r = stream.getReader();
     let tag = null;
     const chunks = [];
-    const video = videoFrameReader((frame) => this.onVideo?.(frame));
+    const frames = videoFrameReader((frame) => {
+      if (tag === STREAM_KIND.ShareAudio) this.onShareAudio?.(frame);
+      else this.onVideo?.(frame);
+    });
     try {
       while (true) {
         const { value, done } = await r.read();
@@ -271,8 +279,8 @@ export class MuminaTransport {
         const slice = offset ? value.subarray(offset) : value;
         if (tag === WT_UNI_TAG_MEDIA_TOKEN) {
           chunks.push(slice);
-        } else if (tag === STREAM_KIND.VideoTrack) {
-          video.push(slice);
+        } else if (tag === STREAM_KIND.VideoTrack || tag === STREAM_KIND.ShareAudio) {
+          frames.push(slice);
         }
       }
       if (tag === WT_UNI_TAG_MEDIA_TOKEN) {
