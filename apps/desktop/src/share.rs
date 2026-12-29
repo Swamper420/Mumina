@@ -357,14 +357,17 @@ fn show_audio(app: &MainPresenter, audio: ShareAudioOptions, saved_app: &str) {
     let sd = app.ui.global::<ShareDialogState>();
     // Chosen since the dialog opened, or else for the last share.
     let now = audio_app(app).unwrap_or_else(|| saved_app.to_string());
-    let mut ids = vec![None];
-    let mut labels = vec![SharedString::from("Choose an app…")];
+    let picker = audio.support.mode == ShareAudioMode::SystemOrApplication;
+    let mut ids = vec![picker.then(String::new)];
+    let mut labels = vec![SharedString::from("All sound (except Mumina)")];
     for a in audio.apps {
         ids.push(Some(a.id));
         labels.push(a.name.into());
     }
     let selected = ids.iter().position(|id| id.as_deref() == Some(&*now));
-    sd.set_requires_app(audio.support.mode == ShareAudioMode::Application);
+    if !picker {
+        labels.clear();
+    }
     sd.set_audio_apps(ModelRc::new(VecModel::from(labels)));
     sd.set_audio_app_index(dialog::index(selected.or(Some(0))));
     sd.set_audio_supported(audio.support.available);

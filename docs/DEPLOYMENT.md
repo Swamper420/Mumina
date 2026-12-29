@@ -339,9 +339,9 @@ linked**, and the build needs only its headers:
 - **Linux GPU encode/decode** needs the VA-API driver for your GPU (`intel-media-driver` or
   `mesa-va-drivers`) or the NVIDIA driver (NVENC/NVDEC). Windows needs only the normal GPU driver.
 
-- **Screen-share sound:** Windows 10 2004+ needs nothing extra. On Linux, sharing an app's sound
-  needs the PipeWire command-line tools `pw-record`, `pw-dump` and `pw-link` (package
-  `pipewire` on Arch, `pipewire-bin` on Debian/Ubuntu).
+- **Screen-share sound** works on Windows 10 2004+ and on Linux with a running PipeWire
+  server and `libpipewire-0.3.so.0`. Linux can also isolate one playing app. Both platforms
+  exclude Mumina’s own playback by default.
 
 > **Protocol upgrades:** when a release bumps the wire protocol version, upgrade `mumina-server`,
 > bots, and clients together; mismatched versions are rejected on connect.

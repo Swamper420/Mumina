@@ -3,7 +3,7 @@
 
 use mumina_audio::{
     ShareAudioApp, ShareAudioCapture, ShareAudioMode, ShareAudioSource, ShareAudioSupport,
-    list_share_audio_apps, open_share_audio, share_audio_support,
+    open_share_audio, share_audio::share_audio_options, share_audio_support,
 };
 use mumina_protocol::SessionId;
 use serde::{Deserialize, Serialize};
@@ -35,12 +35,7 @@ impl ClientController {
     /// Platform support plus, on Linux, the applications that are playing sound right now.
     pub async fn share_audio_options(&self) -> ShareAudioOptions {
         tokio::task::spawn_blocking(|| {
-            let support = share_audio_support();
-            let apps = if support.available && support.mode == ShareAudioMode::Application {
-                list_share_audio_apps()
-            } else {
-                Vec::new()
-            };
+            let (support, apps) = share_audio_options();
             ShareAudioOptions { support, apps }
         })
         .await
@@ -104,10 +99,10 @@ impl ClientController {
             }
             let source = match support.mode {
                 ShareAudioMode::SystemExceptSelf => ShareAudioSource::SystemExceptSelf,
-                ShareAudioMode::Application => {
+                ShareAudioMode::SystemOrApplication => {
                     match req.app_id.filter(|id| !id.trim().is_empty()) {
                         Some(id) => ShareAudioSource::Application { id },
-                        None => return Err("no application was chosen to share sound from".into()),
+                        None => ShareAudioSource::SystemExceptSelf,
                     }
                 }
             };
@@ -126,7 +121,7 @@ impl ClientController {
 
     /// Remember the dialog's sound choice so the next share starts the same way.
     pub(super) async fn remember_share_audio_choice(&self, req: &ShareAudioRequest) {
-        let app = req.app_id.as_deref().filter(|a| !a.trim().is_empty());
+        let app = req.app_id.as_deref();
         if let Err(err) = self
             .edit_settings(|settings| {
                 settings.screen_share_audio = req.enabled;

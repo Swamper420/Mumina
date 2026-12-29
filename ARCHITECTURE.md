@@ -372,11 +372,11 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
 ### 6.4.1 Screen-Share Sound (see `docs/adr/0005-screen-share-audio.md`)
 - **Capture (`mumina-audio::share_audio`):**
   - Windows: WASAPI *process loopback* (`ActivateAudioInterfaceAsync("VAD\Process_Loopback")`) in **exclude** mode on Mumina's own process tree, so viewers hear all system sound except Mumina (no voice echo). The C++ shim lives in `crates/mumina-audio/csrc/mumina_loopback.cpp`; it needs Windows 10 2004 or newer.
-  - Linux: one chosen application. `pw-record` opens an unconnected 48 kHz stereo capture node, and a linker thread watches `pw-dump` once per second and `pw-link`s every output stream of the chosen app (keyed by `application.process.binary`) to it. Mumina's own streams are never offered. Needs `pw-record`, `pw-dump` and `pw-link` (PipeWire tools) on `PATH`.
+  - Linux uses a runtime-loaded PipeWire registry and stream. Non-lingering links follow all foreign playback streams or a selected application. Node and client metadata identify the owning process. A lock-free stereo ring and nonblocking eventfd carry samples from the real-time callback to the encoder thread.
   - `SyntheticShareAudio` (a tone) serves headless tests.
 - **Send (`mumina-client-core::video::share_audio_tx`):** a dedicated `mumina-share-audio-enc` OS thread encodes 40 ms stereo Opus (`Application::Audio`, 128 kbps) and queues packets for the share's sound task, which has a `ShareAudio` stream of its own. A packet that finds no room in the budget within 120 ms is dropped and counted.
 - **Receive (`share_audio_rx`):** one `mumina-share-audio-play` OS thread per watched presenter decodes and feeds its own RT-safe `MediaAudioOutput` stream. A 60 ms cushion follows each underrun, and queued audio beyond 300 ms is skipped. `AvSync` compares when pictures and sound with the same timestamp are shown and heard, and adds silence or skips packets when they are more than 45 ms apart. Per-presenter volume (0–200 %) and mute live in the viewer tile; deafen silences shared sound too.
-- **Settings:** `screen_share_audio` (default on) and `screen_share_audio_app` (last Linux app). If capture cannot open, the share starts without sound and the UI shows a notice.
+- **Settings:** `screen_share_audio` (default on) and `screen_share_audio_app` (last Linux app, empty for all sound except Mumina). If capture cannot open, the share starts without sound and the UI shows a notice.
 
 ### 6.5 Bot Voice & Stereo Music I/O (`mumina-bot`, see `docs/adr/0006-stereo-bot-audio-and-music-bot.md`)
 - **No audio devices:** bots have none, so `cpal` is never opened.

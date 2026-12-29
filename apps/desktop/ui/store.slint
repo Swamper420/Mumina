@@ -530,8 +530,6 @@ export global ShareDialogState {
 
     // --- Sound ---
     in-out property <bool> share-audio: true;
-    in property <bool> requires-app;
-    in property <bool> needs-choice: !camera && share-audio && audio-supported && requires-app && audio-app-index <= 0;
     in property <bool> audio-supported;
     in property <string> audio-note;
     in property <[string]> audio-apps;
@@ -539,7 +537,7 @@ export global ShareDialogState {
 
     // The setup allows the share.
     in property <bool> can-start;
-    out property <bool> start-enabled: !busy && !loading && (camera ? sources.length > 0 : can-start && !needs-choice);
+    out property <bool> start-enabled: !busy && !loading && (camera ? sources.length > 0 : can-start);
 
     callback closed();
     callback refresh();

@@ -143,10 +143,10 @@ fn the_main_window_fits() {
     let share = ui.global::<ShareDialogState>();
     share.set_open(true);
     share.set_loading(false);
-    share.set_requires_app(false);
     share.set_audio_supported(true);
     share.set_share_audio(true);
-    share.set_audio_apps(texts(&["All sound", "Firefox"]));
+    share.set_audio_apps(texts(&["All sound (except Mumina)", "Firefox"]));
+    share.set_audio_app_index(0);
     share.set_audio_note("Your own voice is left out.".into());
     share.set_sources(model((0..8).map(|i| ShareSource {
         name: format!("Monitor {}", i + 1).into(),

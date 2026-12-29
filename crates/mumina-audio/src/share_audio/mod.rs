@@ -3,9 +3,7 @@
 //!
 //! - **Windows**: WASAPI process loopback of the whole system *excluding* Mumina's process tree
 //!   (Windows 10 2004+, `csrc/mumina_loopback.cpp`).
-//! - **Linux**: one chosen application's PipeWire output streams, linked into a private
-//!   `pw-record` capture node (`linux.rs`). PipeWire has no "everything except me" mode, so the
-//!   user picks the app; this keeps other people's voices out of the share.
+//! - **Linux**: native PipeWire links for one application or all foreign playback streams.
 //!
 //! Capture runs on a dedicated OS thread owned by the caller (never a `cpal` callback); Opus
 //! encode/decode run on dedicated OS threads too.
@@ -17,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AudioError;
 
-#[cfg(target_os = "linux")]
+#[cfg(mumina_pipewire)]
 mod linux;
 #[cfg(all(target_os = "windows", mumina_loopback))]
 mod windows;
@@ -42,8 +40,8 @@ pub const SHARE_AUDIO_MAX_DECODE_LEN: usize = 5760 * SHARE_AUDIO_CHANNELS;
 pub enum ShareAudioMode {
     /// Everything the system plays except Mumina itself (Windows).
     SystemExceptSelf,
-    /// One user-chosen application (Linux / PipeWire).
-    Application,
+    /// Native PipeWire supports all foreign output or a single application.
+    SystemOrApplication,
 }
 
 /// Whether share audio can be captured here, shown next to the "Share audio" checkbox.
@@ -51,7 +49,7 @@ pub enum ShareAudioMode {
 pub struct ShareAudioSupport {
     pub mode: ShareAudioMode,
     pub available: bool,
-    /// Why it is unavailable (missing tools, unsupported OS build).
+    /// Why it is unavailable (missing library, server or unsupported OS build).
     pub reason: Option<String>,
 }
 
@@ -87,9 +85,9 @@ pub trait ShareAudioCapture: Send {
 
 #[must_use]
 pub fn share_audio_support() -> ShareAudioSupport {
-    #[cfg(target_os = "linux")]
+    #[cfg(mumina_pipewire)]
     {
-        linux::support()
+        linux::options().0
     }
     #[cfg(all(target_os = "windows", mumina_loopback))]
     {
@@ -99,7 +97,7 @@ pub fn share_audio_support() -> ShareAudioSupport {
             reason: None,
         }
     }
-    #[cfg(not(any(target_os = "linux", all(target_os = "windows", mumina_loopback))))]
+    #[cfg(not(any(mumina_pipewire, all(target_os = "windows", mumina_loopback))))]
     {
         ShareAudioSupport {
             mode: ShareAudioMode::SystemExceptSelf,
@@ -109,28 +107,45 @@ pub fn share_audio_support() -> ShareAudioSupport {
     }
 }
 
+/// Probe support and enumerate apps in one bounded registry visit.
+#[must_use]
+pub fn share_audio_options() -> (ShareAudioSupport, Vec<ShareAudioApp>) {
+    #[cfg(mumina_pipewire)]
+    {
+        linux::options()
+    }
+    #[cfg(not(mumina_pipewire))]
+    {
+        (share_audio_support(), Vec::new())
+    }
+}
+
 /// Applications currently playing sound (empty where capture is not per-application).
 #[must_use]
 pub fn list_share_audio_apps() -> Vec<ShareAudioApp> {
-    #[cfg(target_os = "linux")]
+    #[cfg(mumina_pipewire)]
     {
-        linux::list_apps()
+        linux::options().1
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(mumina_pipewire))]
     {
         Vec::new()
     }
 }
 
-/// Start capturing `source`. Blocking (may spawn helper processes / activate WASAPI): call it
+/// Start capturing `source`. Blocking (connects to PipeWire or activates WASAPI): call it
 /// off the async runtime.
 pub fn open_share_audio(
     source: &ShareAudioSource,
 ) -> Result<Box<dyn ShareAudioCapture>, AudioError> {
     match source {
         ShareAudioSource::Synthetic => Ok(Box::new(SyntheticShareAudio::new())),
-        #[cfg(target_os = "linux")]
-        ShareAudioSource::Application { id } => Ok(Box::new(linux::AppCapture::open(id)?)),
+        #[cfg(mumina_pipewire)]
+        ShareAudioSource::Application { id } if !id.trim().is_empty() => {
+            linux::Capture::open(Some(id))
+        }
+        #[cfg(mumina_pipewire)]
+        ShareAudioSource::SystemExceptSelf => linux::Capture::open(None),
         #[cfg(all(target_os = "windows", mumina_loopback))]
         ShareAudioSource::SystemExceptSelf => Ok(Box::new(windows::LoopbackCapture::open()?)),
         #[allow(unreachable_patterns)] // Justification: which arms exist depends on the target.

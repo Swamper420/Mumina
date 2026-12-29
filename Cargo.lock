@@ -3703,6 +3703,7 @@ dependencies = [
  "mumina-protocol",
  "opus2",
  "ort",
+ "pkg-config",
  "ringbuf",
  "rustfft",
  "serde",

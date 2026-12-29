@@ -155,21 +155,21 @@ fn camera_and_application_sound_selection() {
     );
     dialog.set_open(true);
     dialog.set_audio_supported(true);
-    dialog.set_requires_app(true);
+    dialog.set_can_start(true);
     dialog.set_audio_apps(
         Rc::new(VecModel::from(vec![
-            "Choose an app…".into(),
+            "All sound (except Mumina)".into(),
             "Browser".into(),
         ]))
         .into(),
     );
     dialog.set_source_index(0);
-    assert!(dialog.get_needs_choice());
+    assert!(dialog.get_start_enabled());
     dialog.set_audio_app_index(1);
-    assert!(!dialog.get_needs_choice());
+    assert!(dialog.get_start_enabled());
     dialog.set_audio_app_index(0);
     dialog.set_share_audio(false);
-    assert!(!dialog.get_needs_choice());
+    assert!(dialog.get_start_enabled());
     dialog.set_share_audio(true);
     ui.show().unwrap();
     window.set_size(PhysicalSize::new(920, 600));
@@ -177,7 +177,7 @@ fn camera_and_application_sound_selection() {
     window.take_snapshot().unwrap();
     dialog.set_source_index(1);
     assert!(dialog.get_camera());
-    assert!(!dialog.get_needs_choice());
+    assert!(dialog.get_start_enabled());
     ui.global::<Theme>().set_touch(true);
     dialog.set_camera_only(true);
     window.set_size(PhysicalSize::new(360, 640));

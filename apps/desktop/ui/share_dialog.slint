@@ -198,12 +198,12 @@ component Sound inherits VerticalLayout {
         tab-stop: true;
         enabled: ShareDialogState.audio-supported && !ShareDialogState.busy;
         checked <=> ShareDialogState.share-audio;
-        tip: ShareDialogState.requires-app ? "Choose one app to share its sound" : "Share all sound except Mumina";
+        tip: "Share all sound except Mumina";
         toggled(on) => {
             ShareDialogState.set-sound(on);
         }
     }
-    if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 1: FieldRow {
+    if ShareDialogState.share-audio && ShareDialogState.audio-supported && ShareDialogState.audio-apps.length > 0: FieldRow {
         label: "Sound from";
         label-width: 80px;
         AeroComboBox {
@@ -211,16 +211,11 @@ component Sound inherits VerticalLayout {
             enabled: !ShareDialogState.busy;
             model: ShareDialogState.audio-apps;
             current-index <=> ShareDialogState.audio-app-index;
-            tip: "Only the selected app’s sound will be shared";
+            tip: "Share all sound except Mumina, or select one app";
         }
     }
     if ShareDialogState.audio-note != "": Muted {
         text: ShareDialogState.audio-note;
-    }
-    if ShareDialogState.requires-app && ShareDialogState.audio-supported && ShareDialogState.share-audio: Muted {
-        text: ShareDialogState.audio-apps.length <= 1
-            ? "No apps playing audio. Play sound in the app and click Refresh, or turn off Share sound."
-            : "Choose the app playing the sound you want to share. If it’s missing, play audio in it and click Refresh.";
     }
 }
 
