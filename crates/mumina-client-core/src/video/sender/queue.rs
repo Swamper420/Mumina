@@ -10,6 +10,8 @@ use tokio::sync::Notify;
 pub(super) struct Outgoing {
     pub frame: VideoFrame,
     pub captured_at: Instant,
+    /// Time the connection had held up writes in all, when this was queued.
+    pub blocked_before: Duration,
 }
 
 #[derive(Default)]
@@ -135,6 +137,7 @@ mod tests {
                 payload: Bytes::from(vec![0; bytes]),
             },
             captured_at,
+            blocked_before: Duration::ZERO,
         }
     }
 

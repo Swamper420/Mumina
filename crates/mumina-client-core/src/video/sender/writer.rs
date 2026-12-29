@@ -54,7 +54,7 @@ pub(super) async fn write_video(
                 Written::Done
             }
             Some(mut next) => tokio::select! {
-                written = write_picture(&mut sender, &mut next.frame, &mut seq, control) => written,
+                written = write_picture(&mut sender, &mut next, &mut seq, control) => written,
                 () = control.restart_uplink.notified() => Written::Broken,
             },
         };
@@ -105,10 +105,11 @@ fn too_late(next: &Outgoing, control: &ShareControl) -> bool {
 
 async fn write_picture(
     sender: &mut VideoTrackSender,
-    frame: &mut VideoFrame,
+    next: &mut Outgoing,
     seq: &mut u32,
     control: &ShareControl,
 ) -> Written {
+    let frame = &mut next.frame;
     frame.seq = *seq;
     let encoded = match frame.encode() {
         Ok(encoded) => encoded,
@@ -123,7 +124,10 @@ async fn write_picture(
         let part = rest.len().min(control.pacer().chunk());
         take_turn(control, Traffic::Video, part as u64).await;
         let (now, later) = rest.split_at(part);
-        if let Err(err) = sender.send_bytes(now).await {
+        let begun = Instant::now();
+        let sent = sender.send_bytes(now).await;
+        control.was_blocked(begun.elapsed());
+        if let Err(err) = sent {
             debug!(error = %err, "video track write failed");
             return Written::Broken;
         }
@@ -131,6 +135,7 @@ async fn write_picture(
         rest = later;
     }
     *seq = seq.wrapping_add(1);
+    control.picture_left(next.captured_at, next.blocked_before);
     control.frames_sent.fetch_add(1, Ordering::Relaxed);
     Written::Done
 }

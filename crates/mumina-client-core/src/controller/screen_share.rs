@@ -23,6 +23,8 @@ use crate::video::SharePipeline;
 use crate::video::sender::{ShareBudget, SharePipelineParams, output_box, spawn_share_pipeline};
 use crate::{ClientError, ClientSession};
 
+/// Works without a screen. It is not in the list of sources.
+const TEST_SOURCE: &str = "synthetic:test";
 /// What cameras send. There is no choice for them, the connection only lowers it.
 const CAMERA_QUALITY: Quality = Quality::new(Resolution::P1080, 30);
 
@@ -183,6 +185,17 @@ impl ClientController {
 
     /// The source with this id, or the one that is used without an id.
     pub(super) async fn find_source(&self, id: Option<String>) -> Option<ScreenSource> {
+        if id.as_deref() == Some(TEST_SOURCE) {
+            return Some(ScreenSource {
+                id: TEST_SOURCE.into(),
+                name: "Test picture".into(),
+                width: 0,
+                height: 0,
+                is_primary: false,
+                kind: ScreenSourceKind::Synthetic,
+                refresh_hz: None,
+            });
+        }
         let sources = self.list_screen_sources().await;
         match id {
             Some(id) => sources.into_iter().find(|source| source.id == id),

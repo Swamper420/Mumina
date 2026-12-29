@@ -10,6 +10,7 @@ use mumina_video::EncoderInfo;
 use tokio::sync::Notify;
 use tracing::{info, warn};
 
+use super::own_delay::OwnDelay;
 use super::queue::SendQueue;
 use crate::share::adapt::{Adaptation, LinkSample, Orders};
 use crate::share::pacer::Pacer;
@@ -99,6 +100,9 @@ pub struct ShareControl {
     pacer: Mutex<Pacer>,
     adapt: Mutex<Adaptation>,
     delivery: Mutex<Delivery>,
+    own_delay: Mutex<OwnDelay>,
+    /// Time that the connection held up writes.
+    blocked_us: AtomicU64,
     /// Last report, and what had been sent by then.
     heard: Mutex<(Instant, u64)>,
     video_bytes: AtomicU64,
@@ -139,6 +143,8 @@ impl ShareControl {
             pacer: Mutex::new(Pacer::new(budget.cap_bps, reserve, now)),
             adapt: Mutex::new(Adaptation::new(budget.quality, sound, budget.cap_bps)),
             delivery: Mutex::default(),
+            own_delay: Mutex::default(),
+            blocked_us: AtomicU64::new(0),
             heard: Mutex::new((now, 0)),
             video_bytes: AtomicU64::new(0),
             fixed_video_bps: bitrate_override()
@@ -205,6 +211,23 @@ impl ShareControl {
         self.queue.wrote(bytes);
     }
 
+    pub(super) fn blocked(&self) -> Duration {
+        Duration::from_micros(self.blocked_us.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn was_blocked(&self, time: Duration) {
+        let us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        self.blocked_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// All of the picture is with the transport.
+    pub(super) fn picture_left(&self, captured_at: Instant, blocked_before: Duration) {
+        let now = Instant::now();
+        let blocked = self.blocked().saturating_sub(blocked_before);
+        let waited = now.saturating_duration_since(captured_at);
+        lock(&self.own_delay).on_picture(waited.saturating_sub(blocked), now);
+    }
+
     /// The server's view of our upload.
     pub fn on_uplink_report(&self, generation: u32, queue_delay_ms: u32, delivered_bytes: u64) {
         if generation != self.generation {
@@ -215,7 +238,7 @@ impl ShareControl {
         let delivered_bps = lock(&self.delivery).on_total(delivered_bytes, now);
         self.on_link(
             LinkSample {
-                delay_ms: queue_delay_ms,
+                delay_ms: queue_delay_ms.saturating_sub(lock(&self.own_delay).added_ms()),
                 delivered_bps,
             },
             now,

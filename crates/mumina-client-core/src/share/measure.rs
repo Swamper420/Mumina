@@ -35,6 +35,8 @@ const BACK_OFF_PCT: u64 = 94;
 const LONGEST_DRAIN: Duration = Duration::from_millis(1_200);
 /// Everything has to be over by then. The server's own limit is a little later.
 pub const DEADLINE: Duration = Duration::from_millis(9_500);
+/// A first report earlier than this says little.
+const SHORTEST_INTERVAL_US: u64 = 120_000;
 /// A window for the result.
 const WINDOW_US: u64 = 1_000_000;
 
@@ -63,8 +65,15 @@ pub enum Offer {
 #[derive(Debug)]
 enum Phase {
     Climb,
-    Drain { since: Duration, next_bps: u64 },
-    Hold { seen: Vec<Arrived>, late: u32 },
+    /// `arrived` is what got through, or `None` while the overload is still being evaluated.
+    Drain {
+        since: Duration,
+        arrived: Option<u64>,
+    },
+    Hold {
+        seen: Vec<Arrived>,
+        late: u32,
+    },
     Done(Result<u64, TestFailure>),
 }
 
@@ -77,6 +86,8 @@ pub struct Measurement {
     step_since: Duration,
     dirty: u32,
     last: Option<Arrived>,
+    /// Arrival rate between the reports of this step.
+    rates: Vec<u64>,
     /// Times the sender could not write for long during a hold.
     stalls: u32,
     /// Bytes a hold may still use.
@@ -98,6 +109,7 @@ impl Measurement {
             step_since: Duration::ZERO,
             dirty: 0,
             last: None,
+            rates: Vec::new(),
             stalls: 0,
             bytes_left: max_bytes,
         }
@@ -138,6 +150,7 @@ impl Measurement {
         self.step_since = now;
         self.dirty = 0;
         self.last = None;
+        self.rates.clear();
         self.stalls = 0;
     }
 
@@ -149,13 +162,16 @@ impl Measurement {
     pub fn on_time(&mut self, now: Duration, sent_bytes: u64, total_arrived: u64) {
         match &self.phase {
             Phase::Done(_) => {}
-            Phase::Drain { since, next_bps } => {
-                let (since, next_bps) = (*since, *next_bps);
+            Phase::Drain { since, arrived } => {
+                let (since, arrived) = (*since, *arrived);
                 let waited = now.saturating_sub(since);
                 let empty = total_arrived >= sent_bytes && waited >= Duration::from_millis(150);
                 if !empty && waited < LONGEST_DRAIN {
                     return;
                 }
+                // At the moment a link overloads, a single report is far off in either direction.
+                let arrived = arrived.unwrap_or_else(|| middle(&mut self.rates));
+                let next_bps = arrived.min(self.bps) * BACK_OFF_PCT / 100;
                 let bytes = next_bps / 8 * HOLD.as_millis() as u64 / 1_000;
                 if now + SHORTEST_HOLD > DEADLINE
                     || sent_bytes + bytes > self.bytes_left
@@ -194,6 +210,10 @@ impl Measurement {
             .last
             .replace(report)
             .map(|last| between(&last, &report));
+        let from_start = || rate(report.step_bytes, report.step_elapsed_us);
+        if report.step_elapsed_us >= SHORTEST_INTERVAL_US {
+            self.rates.push(lately.unwrap_or_else(from_start));
+        }
         let bps = self.bps;
         let queue = report.median_delay_us > QUEUE_US;
         match &mut self.phase {
@@ -205,7 +225,7 @@ impl Measurement {
                 if queue || arrived * 100 < bps * 90 {
                     self.dirty += 1;
                     if self.dirty >= DIRTY_REPORTS {
-                        self.back_off(lately.unwrap_or(arrived).min(arrived), now);
+                        self.back_off(None, now);
                     }
                     return;
                 }
@@ -228,13 +248,13 @@ impl Measurement {
                 *late = if queue { *late + 1 } else { 0 };
                 if *late >= LATE_REPORTS || self.stalls > 2 {
                     let arrived = seen.first().map_or(0, |first| between(first, &report));
-                    self.back_off(arrived.max(bps / 2), now);
+                    self.back_off(Some(arrived.max(bps / 2)), now);
                 } else if report.step_elapsed_us >= HOLD.as_micros() as u64 * 95 / 100 {
                     match conclude(seen, bps, self.stalls) {
                         Some(result) => self.finish(Ok(result)),
                         None => {
                             let arrived = seen.first().map_or(0, |first| between(first, &report));
-                            self.back_off(arrived, now);
+                            self.back_off(Some(arrived), now);
                         }
                     }
                 }
@@ -243,13 +263,17 @@ impl Measurement {
         }
     }
 
-    fn back_off(&mut self, arrived: u64, now: Duration) {
-        let next_bps = arrived.min(self.bps) * BACK_OFF_PCT / 100;
+    fn back_off(&mut self, arrived: Option<u64>, now: Duration) {
         self.phase = Phase::Drain {
             since: now,
-            next_bps,
+            arrived,
         };
     }
+}
+
+fn middle(rates: &mut [u64]) -> u64 {
+    rates.sort_unstable();
+    rates.get(rates.len() / 2).copied().unwrap_or_default()
 }
 
 fn rate(bytes: u64, over_us: u64) -> u64 {
