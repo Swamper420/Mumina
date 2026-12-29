@@ -10,11 +10,7 @@ use crate::INTERNAL_SAMPLE_RATE_HZ;
 pub(super) const MIX_MS: usize = 5;
 pub(super) const MIX_FRAMES: usize = INTERNAL_SAMPLE_RATE_HZ as usize * MIX_MS / 1000;
 
-/// Allowance for the mixer thread waking up late.
-#[cfg(target_os = "linux")]
-const START_SLACK_MS: usize = 10;
-/// Timed waits can overshoot by a whole 15.6 ms timer tick on Windows.
-#[cfg(not(target_os = "linux"))]
+/// Allowance for the mixer thread waking up late: one timer tick on Windows.
 const START_SLACK_MS: usize = 16;
 const SLACK_STEP_MS: usize = 5;
 const MAX_SLACK_MS: usize = 60;
@@ -29,26 +25,34 @@ pub(super) struct PlaybackBuffer {
 }
 
 impl PlaybackBuffer {
+    pub fn depth_ms(&self, frames: usize) -> u32 {
+        (frames * 1000 / self.rate) as u32
+    }
+
     /// `buffer_ms` is the user's buffer setting: a larger one holds more from the start.
     pub fn new(device_rate: u32, callback_frames: usize, buffer_ms: u16) -> Self {
         let rate = device_rate as usize;
+        let slack_ms = usize::from(buffer_ms).clamp(START_SLACK_MS, MAX_SLACK_MS);
         Self {
             callback: callback_frames.max(512),
             mix: rate * MIX_MS / 1000,
-            slack: rate * START_SLACK_MS.max(usize::from(buffer_ms.min(60))) / 1000,
+            slack: rate * slack_ms / 1000,
             rate,
         }
     }
 
-    /// Below this, right after a callback, the next one could run dry: mix without waiting for
-    /// the schedule.
-    pub const fn low(&self) -> usize {
-        self.slack
+    /// Below this the device could run dry before the next scheduled step: see [`MixClock::due`].
+    ///
+    /// [`MixClock::due`]: super::mix_clock::MixClock::due
+    pub fn low(&self) -> usize {
+        // A device whose clock runs fast keeps the ring at this level, so it has to last for a
+        // whole callback without the mixer thread waking up.
+        self.slack.max(self.callback)
     }
 
     /// At or above this nothing more is mixed. It holds one callback, the step that may be just
     /// about to be mixed, and the slack.
-    pub const fn target(&self) -> usize {
+    pub fn target(&self) -> usize {
         self.callback + self.mix + self.slack
     }
 
@@ -64,52 +68,64 @@ impl PlaybackBuffer {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use super::super::mix_clock::simulation::{self, Timing};
     use super::*;
 
-    /// Steps through a second of device callbacks with a mixer that wakes up to `late_ms` late.
-    fn gaps(buffer: &mut PlaybackBuffer, callback: usize, late_ms: usize, learn: bool) -> usize {
-        let step = buffer.rate / 1000;
-        let mut queued = buffer.target();
-        let (mut next_mix, mut wake, mut gaps) = (0, 0, 0);
-        for ms in 0..10_000 {
-            if ms * step / callback != (ms + 1) * step / callback {
-                if queued < callback {
-                    gaps += 1;
-                    if learn {
-                        queued += buffer.grow();
-                    }
-                }
-                queued = queued.saturating_sub(callback);
-            }
-            if ms < wake {
-                continue;
-            }
-            while ms >= next_mix || queued < buffer.low() {
-                if queued < buffer.target() {
-                    queued += buffer.mix;
-                }
-                next_mix = next_mix.max(ms) + MIX_MS;
-            }
-            wake = if ms % 97 == 0 { ms + late_ms } else { ms + 1 };
+    /// Interruptions per ten seconds of a minute of playback.
+    fn gaps(buffer: &mut PlaybackBuffer, callback: usize, timing: Timing) -> Vec<u32> {
+        simulation::gaps(timing, MIX_FRAMES, callback, |ran_dry| {
+            let silence = if ran_dry { buffer.grow() } else { 0 };
+            (buffer.low(), buffer.target(), silence)
+        })
+    }
+
+    const fn timing(tick_us: u64, stall_ms: u64) -> Timing {
+        Timing {
+            tick: Duration::from_micros(tick_us),
+            stall: Duration::from_millis(stall_ms),
         }
-        gaps
     }
 
     #[test]
     fn a_punctual_mixer_never_runs_dry() {
         for callback in [128, 480, 512, 1024, 2048] {
             let mut buffer = PlaybackBuffer::new(48_000, callback, 10);
-            assert_eq!(gaps(&mut buffer, callback, 1, false), 0, "{callback}");
+            assert_eq!(
+                gaps(&mut buffer, callback, timing(0, 0)),
+                [0; 6],
+                "{callback}"
+            );
+        }
+    }
+
+    /// v9.1.0 and v9.2.0 mixed one step per wake-up when they fell behind, so on Windows they
+    /// never caught up and crackled all the time.
+    #[test]
+    fn the_coarse_windows_timer_does_not_crackle() {
+        for callback in [480, 960, 1056] {
+            let mut buffer = PlaybackBuffer::new(48_000, callback, 10);
+            let gaps = gaps(&mut buffer, callback, timing(15_625, 0));
+            assert!(gaps[0] <= 2, "{callback}: {gaps:?}");
+            assert_eq!(gaps[1..], [0; 5], "{callback}");
         }
     }
 
     #[test]
     fn a_struggling_computer_gets_a_larger_buffer_and_then_no_gaps() {
-        let mut buffer = PlaybackBuffer::new(48_000, 512, 10);
-        let lean = buffer.target();
-        assert!(gaps(&mut buffer, 512, 30, true) > 0);
-        assert!(buffer.target() > lean);
-        assert_eq!(gaps(&mut buffer, 512, 30, false), 0);
+        for callback in [192, 512, 960] {
+            for stall in [12, 25, 40] {
+                let mut buffer = PlaybackBuffer::new(48_000, callback, 10);
+                let lean = buffer.target();
+                let gaps = gaps(&mut buffer, callback, timing(0, stall));
+                // Each one taught it to hold more.
+                let total = gaps.iter().sum::<u32>();
+                assert!(total <= 7, "{callback}, {stall}: {gaps:?}");
+                assert_eq!(gaps[3..], [0; 3], "{callback}, {stall}");
+                assert_eq!(buffer.target() > lean, total > 0);
+            }
+        }
     }
 
     #[test]

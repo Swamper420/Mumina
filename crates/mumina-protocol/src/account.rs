@@ -88,6 +88,12 @@ pub struct ServerCapabilities {
     pub member_invites: bool,
     /// Base URL of the web client, when the server hosts one.
     pub web_url: Option<String>,
+    /// Knows the admin requests added after v9.2: [`AccountRequest::SetMuted`],
+    /// [`AccountRequest::RenameAccount`], [`AccountRequest::SignOutAccount`] and
+    /// `ControlMessage::StopPeerScreenShare`. An older server drops a client that sends one.
+    pub moderation: bool,
+    /// No account is an admin, so everyone may manage channels.
+    pub open_channels: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +117,12 @@ pub struct AccountInfo {
     pub disabled: bool,
     pub device_count: u32,
     pub online: bool,
+    /// Muted by an admin, on every device and until an admin undoes it.
+    #[serde(default)]
+    pub muted: bool,
+    /// When one of its devices last came or went. `0` when it has none.
+    #[serde(default)]
+    pub last_seen_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,7 +173,7 @@ pub enum AccountRequest {
     RevokeInvite {
         invite_id: String,
     },
-    /// Admin only, like the two below.
+    /// Admin only, like everything below.
     ListAccounts,
     SetRole {
         account_id: AccountId,
@@ -170,6 +182,22 @@ pub enum AccountRequest {
     SetDisabled {
         account_id: AccountId,
         disabled: bool,
+    },
+    /// Mute or unmute an account at the SFU, online or not. Only for servers with
+    /// [`ServerCapabilities::moderation`], like the two below.
+    SetMuted {
+        account_id: AccountId,
+        muted: bool,
+    },
+    /// Change the display name of somebody else.
+    RenameAccount {
+        account_id: AccountId,
+        display_name: String,
+    },
+    /// Remove every device of somebody else, e.g. after a phone was stolen. A recovery invite
+    /// lets them back in.
+    SignOutAccount {
+        account_id: AccountId,
     },
 }
 

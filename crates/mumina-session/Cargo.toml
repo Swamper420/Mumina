@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+tempfile = "3.27"
 bytes.workspace = true
 mumina-crypto.workspace = true
 mumina-net.workspace = true

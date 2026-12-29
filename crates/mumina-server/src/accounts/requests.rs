@@ -240,6 +240,48 @@ impl Accounts {
                 );
                 self.refresh(Change::Account).await;
             }
+            AccountRequest::SetMuted { account_id, muted } => {
+                self.act(actor, move |conn, me, now| {
+                    require_admin(me)?;
+                    db::set_muted(conn, &account_id, muted, now)
+                })
+                .await?;
+                info!(
+                    session_id = actor.session_id,
+                    muted, "account muted or unmuted"
+                );
+                self.refresh(Change::Account).await;
+            }
+            AccountRequest::RenameAccount {
+                account_id,
+                display_name,
+            } => {
+                self.act(actor, move |conn, me, _| {
+                    require_admin(me)?;
+                    db::set_display_name(conn, &account_id, &display_name)
+                })
+                .await?;
+                info!(session_id = actor.session_id, "account renamed");
+                self.refresh(Change::Account).await;
+            }
+            AccountRequest::SignOutAccount { account_id } => {
+                let devices = self
+                    .act(actor, move |conn, me, now| {
+                        require_admin(me)?;
+                        if account_id == me.id {
+                            return refuse("Remove your own devices one by one instead.");
+                        }
+                        db::sign_out(conn, &account_id, now)
+                    })
+                    .await?;
+                // One of the devices may have shown its holder a code.
+                self.guesses().pairings.cancel(&account_id);
+                info!(
+                    session_id = actor.session_id,
+                    devices, "account signed out everywhere"
+                );
+                self.refresh(Change::Account).await;
+            }
         }
         Ok(())
     }

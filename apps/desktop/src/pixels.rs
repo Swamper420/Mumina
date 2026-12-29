@@ -14,6 +14,35 @@ pub type Rgba = SharedPixelBuffer<Rgba8Pixel>;
 pub const FULL_IMAGE_W: u32 = 2560;
 pub const FULL_IMAGE_H: u32 = 1600;
 
+const MIB: u64 = 1024 * 1024;
+
+/// What a source picture may cost to decode, checked before its pixels are allocated.
+#[derive(Clone, Copy)]
+struct SourceLimits {
+    side: u32,
+    alloc: u64,
+    /// Let FFmpeg try formats the Rust decoders don't know (AVIF). It has no such limits.
+    container: bool,
+}
+
+/// Previews load by themselves while scrolling.
+const INLINE: SourceLimits = SourceLimits {
+    side: 8192,
+    alloc: 96 * MIB,
+    container: false,
+};
+
+/// Pictures someone opens: long screenshots, panoramas and big camera photos still fit.
+const VIEWER: SourceLimits = SourceLimits {
+    side: 32_768,
+    alloc: if cfg!(target_os = "android") {
+        192 * MIB
+    } else {
+        512 * MIB
+    },
+    container: true,
+};
+
 /// Download a media blob and decode it into an RGBA pixel buffer fitted to `max_w`x`max_h`.
 pub async fn download_decoded(
     ctrl: &ClientController,
@@ -33,7 +62,9 @@ pub async fn download_decoded(
 /// Copy tightly packed RGBA bytes into a pixel buffer (`None` if the size does not add up).
 #[must_use]
 pub fn rgba_from_bytes(data: &[u8], width: u32, height: u32) -> Option<Rgba> {
-    let expected = (width as usize) * (height as usize) * 4;
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
     if width == 0 || height == 0 || data.len() < expected {
         return None;
     }
@@ -47,21 +78,51 @@ pub fn rgba_from_bytes(data: &[u8], width: u32, height: u32) -> Option<Rgba> {
 /// Decode an image file (PNG/JPEG/GIF first frame/WebP/BMP, plus AVIF via FFmpeg) and fit it
 /// into `max_w`x`max_h`.
 pub fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Rgba, String> {
-    let rust_err = match ImageReader::new(std::io::Cursor::new(bytes))
+    decode_bounded(bytes, max_w, max_h, VIEWER)
+}
+
+/// Inline originals have no unbounded container decoder fallback.
+pub async fn download_inline(
+    ctrl: &ClientController,
+    id: &str,
+    max_w: u32,
+    max_h: u32,
+) -> Result<Rgba, String> {
+    let media = ctrl
+        .download_media_bytes(id)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || decode_bounded(&media.bytes, max_w, max_h, INLINE))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn decode_bounded(
+    bytes: &[u8],
+    max_w: u32,
+    max_h: u32,
+    source: SourceLimits,
+) -> Result<Rgba, String> {
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.decode().map_err(|e| e.to_string()))
-    {
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(source.side);
+    limits.max_image_height = Some(source.side);
+    limits.max_alloc = Some(source.alloc);
+    reader.limits(limits);
+    let rust_err = match reader.decode() {
         Ok(mut img) => {
             let (w, h) = img.dimensions();
             if w > max_w || h > max_h {
                 img = img.resize(max_w, max_h, FilterType::Triangle);
             }
-            let rgba = img.to_rgba8();
+            let rgba = img.into_rgba8();
             let (w, h) = rgba.dimensions();
             return rgba_from_bytes(rgba.as_raw(), w, h).ok_or_else(|| "empty image".to_string());
         }
-        Err(e) => e,
+        Err(image::ImageError::Unsupported(e)) if source.container => e.to_string(),
+        Err(e) => return Err(e.to_string()),
     };
 
     // Fallback to FFmpeg (handles AVIF and other container-backed still images).
@@ -198,6 +259,25 @@ mod tests {
         let px = snap.as_slice();
         assert!(px[0].r < 20, "left half stays dark");
         assert!(px[100].r > 200, "right half was painted by the tile");
+    }
+
+    #[test]
+    fn long_screenshots_open_in_the_viewer_but_not_inline() {
+        let long = jpeg(64, 12_000, [1, 2, 3]);
+        let opened = decode_image(&long, 2560, 1600).expect("viewer");
+        assert_eq!(opened.height(), 1600);
+        assert!(decode_bounded(&long, 480, 360, INLINE).is_err());
+    }
+
+    #[test]
+    fn source_limits_apply_even_for_tiny_outputs() {
+        let wide = jpeg(VIEWER.side + 1, 1, [1, 2, 3]);
+        assert!(decode_image(&wide, 32, 32).is_err());
+        let small_budget = SourceLimits {
+            alloc: 1000,
+            ..VIEWER
+        };
+        assert!(decode_bounded(&jpeg(64, 64, [1, 2, 3]), 32, 32, small_budget).is_err());
     }
 
     #[test]

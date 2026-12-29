@@ -240,15 +240,16 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let ctrl = ClientController::open_in_dir(&cli_dir).expect("open client");
     let mut settings = ctrl.settings().await;
     settings.reconnect_max_backoff_secs = 2;
+    settings.max_datagram_bytes = 512;
     ctrl.update_settings(settings).await.expect("save settings");
 
     let mut events = ctrl.subscribe_events();
     let res = ctrl
         .connect(ConnectRequest {
-            expected_fingerprint: Some(expected_fp),
-            save_bookmark: false,
+            expected_fingerprint: Some(expected_fp.clone()),
+            save_bookmark: true,
             bookmark_label: None,
-            ..invite_request(&store, addr, "ReconnUser").await
+            ..super::support::admin_request(&store, addr, "ReconnUser").await
         })
         .await
         .expect("connect");
@@ -257,6 +258,28 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let joined = ctrl.join_channel(Some(1)).await.expect("join ch 1");
     assert_eq!(joined.current_channel_id, Some(1));
 
+    // Increasing a persisted limit cannot renegotiate an existing session.
+    let err = ctrl
+        .edit_settings(|s| {
+            s.max_datagram_bytes = 1200;
+            s.opus_bitrate_kbps = 128;
+            s.opus_frame_duration = mumina_client_core::OpusFrameDurationMs::Ms40;
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("reconnect"));
+
+    // Exercise a server-initiated channel move, without a second local join.
+    ctrl.move_peer(joined.session_id.unwrap(), Some(2))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while ctrl.snapshot().await.current_channel_id != Some(2) {
+            let _ = events.recv().await;
+        }
+    })
+    .await
+    .expect("admin move to channel 2");
     ctrl.set_deafen(true).await.expect("deafen before outage");
 
     // Shut down server1 to simulate outage.
@@ -287,12 +310,12 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let (shutdown2_tx, shutdown2_rx) = watch::channel(false);
     let handle2 = tokio::spawn(async move { server2.run(shutdown2_rx).await });
 
-    // Wait for automatic reconnect and channel 1 re-join.
+    // The last authoritative channel wins over the previous local selection.
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let snap = ctrl.snapshot().await;
             if matches!(snap.connection, ConnectionState::Connected { .. })
-                && snap.current_channel_id == Some(1)
+                && snap.current_channel_id == Some(2)
                 && snap.self_muted
                 && snap.self_deafened
                 && snap.peers.iter().any(|peer| {
@@ -307,14 +330,48 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
         }
     })
     .await
-    .expect("client auto-reconnected and rejoined channel 1");
-
-    ctrl.disconnect().await;
+    .expect("client auto-reconnected and rejoined channel 2");
     let _ = shutdown2_tx.send(true);
     handle2
         .await
         .expect("server2 join")
         .expect("server2 shutdown");
+
+    let new_cert = generate_self_signed_cert(vec!["localhost".to_owned()]).unwrap();
+    let new_pin = format_cert_fingerprint(&new_cert.fingerprint_sha256);
+    let mut cfg3 = ServerConfig::default_with_data_dir(srv_dir.clone());
+    cfg3.listen_addr = addr;
+    let server3 = MuminaServer::bind(cfg3, new_cert.cert_der, new_cert.key_pkcs8_der).unwrap();
+    let (shutdown3_tx, shutdown3_rx) = watch::channel(false);
+    let handle3 = tokio::spawn(server3.run(shutdown3_rx));
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Ok(ControllerEvent::CertificateChanged {
+                expected, actual, ..
+            }) = events.recv().await
+            {
+                assert_eq!(expected, expected_fp);
+                assert_eq!(actual, new_pin);
+                break;
+            }
+        }
+    })
+    .await
+    .expect("automatic reconnect surfaces certificate change");
+    assert_eq!(
+        ctrl.snapshot().await.connection,
+        ConnectionState::Disconnected
+    );
+    assert!(
+        ctrl.settings()
+            .await
+            .bookmarks
+            .iter()
+            .any(|b| b.pinned_fingerprint.as_ref() == Some(&expected_fp))
+    );
+    ctrl.disconnect().await;
+    let _ = shutdown3_tx.send(true);
+    handle3.await.unwrap().unwrap();
 
     let _ = std::fs::remove_dir_all(&srv_dir);
     let _ = std::fs::remove_dir_all(&cli_dir);

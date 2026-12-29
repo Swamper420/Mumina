@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use mumina_protocol::{
     AccountEvent, AccountId, AccountInfo, ControlMessage, DeviceInfo, InviteInfo, PublicKeyBytes,
-    SessionId,
+    ServerCapabilities, SessionId,
 };
 use tokio::sync::{RwLock, mpsc};
 use tracing::{info, warn};
@@ -43,6 +43,8 @@ pub(crate) struct Accounts {
     games: Arc<Games>,
     allow_bots: bool,
     allow_member_invites: bool,
+    /// What the server offers whoever its admins are.
+    offered: ServerCapabilities,
     guesses: Mutex<Guesses>,
     /// Held from reading the database until what it said is sent, so that an older list never
     /// arrives after a newer one.
@@ -101,7 +103,7 @@ enum Audience {
     Only(SessionId),
 }
 
-type Delivery = (mpsc::Sender<ControlMessage>, ControlMessage);
+type Delivery = (crate::state::ControlTarget, ControlMessage);
 
 impl Accounts {
     pub(crate) fn new(
@@ -111,7 +113,14 @@ impl Accounts {
         parties: Arc<crate::watch_party::WatchPartyHub>,
         games: Arc<Games>,
     ) -> Self {
+        let offered = ServerCapabilities {
+            member_invites: config.allow_member_invites,
+            web_url: config.effective_web_url(),
+            moderation: true,
+            ..games.offered()
+        };
         Self {
+            offered,
             store,
             state,
             parties,
@@ -120,6 +129,14 @@ impl Accounts {
             allow_member_invites: config.allow_member_invites,
             guesses: Mutex::default(),
             order: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// What to tell clients about this server while it has an enabled admin, or has none.
+    pub(crate) fn capabilities(&self, has_admin: bool) -> ServerCapabilities {
+        ServerCapabilities {
+            open_channels: !has_admin,
+            ..self.offered.clone()
         }
     }
 
@@ -229,9 +246,12 @@ impl Accounts {
         for (session_id, name) in applied.renamed {
             self.games.renamed(session_id, &name).await;
         }
-        for message in applied.messages {
+        let capabilities = applied
+            .has_admin
+            .map(|has_admin| ControlMessage::CapabilitiesUpdated(self.capabilities(has_admin)));
+        for message in applied.messages.into_iter().chain(capabilities) {
             for tx in &applied.control_targets {
-                deliver(tx, message.clone()).await;
+                tx.send(message.clone());
             }
         }
         self.send_lists(&lists, audience).await;
@@ -261,7 +281,7 @@ impl Accounts {
             out
         };
         for (tx, message) in deliveries {
-            deliver(&tx, message).await;
+            tx.send(message);
         }
     }
 
@@ -277,7 +297,7 @@ impl Accounts {
         let peer = &session.peer;
         let only = matches!(audience, Audience::Only(_));
         let all_allowed = matches!(audience, Audience::Allowed);
-        let mut push = |event| out.push((session.control_tx.clone(), event_message(event)));
+        let mut push = |event| out.push((session.control_target(), event_message(event)));
         if let Some(devices) = lists.devices.get(&peer.account_id)
             && (all_allowed || session.asked.devices)
         {

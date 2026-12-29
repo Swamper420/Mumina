@@ -1,5 +1,9 @@
 //! In-memory SFU session table, channel roster, and media-blind voice & video forwarding.
 
+mod outbox;
+mod share_feed;
+pub use outbox::{ChatTarget, ControlTarget};
+pub(crate) use outbox::{Typing, send_bulk};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -30,7 +34,7 @@ pub struct ActiveSession {
     pub(crate) asked: AskedLists,
     pub conn: PeerConn,
     pub control_tx: mpsc::Sender<ControlMessage>,
-    pub chat_tx: Option<mpsc::Sender<ChatFrame>>,
+    pub chat_tx: Option<ChatTarget>,
 }
 
 pub struct SessionRegistration {
@@ -38,7 +42,8 @@ pub struct SessionRegistration {
     pub channels: Vec<ChannelInfo>,
     pub all_peers: Vec<PeerInfo>,
     pub active_screen_shares: Vec<ScreenShareInfo>,
-    pub existing_txs: Vec<mpsc::Sender<ControlMessage>>,
+    pub existing_txs: Vec<ControlTarget>,
+    pub has_admin: bool,
 }
 
 /// A newly created watcher -> presenter forwarding stream that the caller must spawn a
@@ -52,11 +57,11 @@ pub struct WatchSubscription {
 pub struct WatchChange {
     pub subscription: Option<WatchSubscription>,
     pub updated_shares: Vec<ScreenShareInfo>,
-    pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    pub control_targets: Vec<ControlTarget>,
 }
 
 pub struct SessionRemoval {
-    pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    pub control_targets: Vec<ControlTarget>,
     pub stopped_share: Option<(SessionId, ChannelId)>,
     pub updated_shares: Vec<ScreenShareInfo>,
 }
@@ -64,13 +69,13 @@ pub struct SessionRemoval {
 pub struct ChannelRemoval {
     pub evicted: Vec<PeerInfo>,
     pub stopped_shares: Vec<(SessionId, ChannelId)>,
-    pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    pub control_targets: Vec<ControlTarget>,
 }
 
 pub struct JoinChannelUpdate {
     pub peer: PeerInfo,
     pub stopped_share: Option<(SessionId, ChannelId)>,
-    pub control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    pub control_targets: Vec<ControlTarget>,
 }
 
 /// Stream parameters a presenter announces with `StartScreenShare` (validated and clamped by
@@ -132,12 +137,12 @@ impl ServerState {
         self.max_users > 0 && self.sessions.len() >= usize::from(self.max_users)
     }
 
-    pub fn add_channel(&mut self, channel: ChannelInfo) -> Vec<mpsc::Sender<ControlMessage>> {
+    pub fn add_channel(&mut self, channel: ChannelInfo) -> Vec<ControlTarget> {
         self.channels.push(channel);
         self.all_control_txs()
     }
 
-    pub fn update_channel(&mut self, channel: ChannelInfo) -> Vec<mpsc::Sender<ControlMessage>> {
+    pub fn update_channel(&mut self, channel: ChannelInfo) -> Vec<ControlTarget> {
         if let Some(existing) = self.channels.iter_mut().find(|c| c.id == channel.id) {
             *existing = channel;
         }
@@ -212,7 +217,7 @@ impl ServerState {
             channel_id: None,
             self_muted: false,
             self_deafened: false,
-            server_muted: false,
+            server_muted: account.muted,
             is_admin: account.role == Role::Admin,
             screen_sharing: false,
             is_bot: account.role == Role::Bot,
@@ -221,7 +226,7 @@ impl ServerState {
         let existing_txs: Vec<_> = self
             .sessions
             .values()
-            .map(|s| s.control_tx.clone())
+            .map(ActiveSession::control_target)
             .collect();
 
         self.sessions.insert(
@@ -252,6 +257,8 @@ impl ServerState {
             all_peers,
             active_screen_shares,
             existing_txs,
+            // The first admin counts at once. `apply_accounts` tells the others.
+            has_admin: self.has_admin || account.role == Role::Admin,
         })
     }
 
@@ -295,7 +302,7 @@ impl ServerState {
         session_id: SessionId,
         self_muted: bool,
         self_deafened: bool,
-    ) -> Option<(PeerInfo, Vec<mpsc::Sender<ControlMessage>>)> {
+    ) -> Option<(PeerInfo, Vec<ControlTarget>)> {
         let session = self.sessions.get_mut(&session_id)?;
         session.peer.self_muted = self_muted;
         session.peer.self_deafened = self_deafened;
@@ -311,7 +318,7 @@ impl ServerState {
         &mut self,
         session_id: SessionId,
         request: ScreenShareRequest,
-    ) -> Result<(ScreenShareInfo, PeerInfo, Vec<mpsc::Sender<ControlMessage>>), String> {
+    ) -> Result<(ScreenShareInfo, PeerInfo, Vec<ControlTarget>), String> {
         let (channel_id, presenter_tx) = self
             .sessions
             .get(&session_id)
@@ -377,6 +384,8 @@ impl ServerState {
         let share = match self.screen_shares.remove(&session_id) {
             Some(mut prev) if prev.info.channel_id == channel_id => {
                 prev.info = info;
+                // It may come with a new video stream, and the one before ends any moment now.
+                prev.feed = None;
                 for slot in prev.watchers.values() {
                     slot.needs_keyframe.store(true, Ordering::Release);
                 }
@@ -407,11 +416,7 @@ impl ServerState {
     pub fn stop_screen_share(
         &mut self,
         session_id: SessionId,
-    ) -> Option<(
-        ChannelId,
-        Option<PeerInfo>,
-        Vec<mpsc::Sender<ControlMessage>>,
-    )> {
+    ) -> Option<(ChannelId, Option<PeerInfo>, Vec<ControlTarget>)> {
         let removed = self.screen_shares.remove(&session_id)?;
         let updated_peer = if let Some(session) = self.sessions.get_mut(&session_id) {
             session.peer.screen_sharing = false;
@@ -611,10 +616,10 @@ impl ServerState {
         Some((encoded, targets))
     }
 
-    pub(crate) fn all_control_txs(&self) -> Vec<mpsc::Sender<ControlMessage>> {
+    pub(crate) fn all_control_txs(&self) -> Vec<ControlTarget> {
         self.sessions
             .values()
-            .map(|s| s.control_tx.clone())
+            .map(ActiveSession::control_target)
             .collect()
     }
 
@@ -623,16 +628,18 @@ impl ServerState {
         self.channels.iter().any(|c| c.id == channel_id)
     }
 
-    pub fn attach_chat_stream(
+    pub(crate) fn attach_chat_stream(
         &mut self,
         session_id: SessionId,
         chat_tx: mpsc::Sender<ChatFrame>,
-    ) -> bool {
-        let Some(session) = self.sessions.get_mut(&session_id) else {
-            return false;
-        };
-        session.chat_tx = Some(chat_tx);
-        true
+        typing: Arc<Typing>,
+    ) -> Option<PeerConn> {
+        let session = self.sessions.get_mut(&session_id)?;
+        if session.chat_tx.is_some() {
+            return None;
+        }
+        session.chat_tx = Some(ChatTarget::new(session.conn.clone(), chat_tx, typing));
+        Some(session.conn.clone())
     }
 
     pub fn detach_chat_stream(&mut self, session_id: SessionId) {
@@ -642,7 +649,7 @@ impl ServerState {
     }
 
     #[must_use]
-    pub fn all_chat_txs(&self) -> Vec<mpsc::Sender<ChatFrame>> {
+    pub fn all_chat_txs(&self) -> Vec<ChatTarget> {
         self.sessions
             .values()
             .filter_map(|s| s.chat_tx.clone())
@@ -651,7 +658,7 @@ impl ServerState {
 
     /// The chat streams of everybody else, not counting other devices of the same account.
     #[must_use]
-    pub fn chat_txs_of_others(&self, account: AccountId) -> Vec<mpsc::Sender<ChatFrame>> {
+    pub fn chat_txs_of_others(&self, account: AccountId) -> Vec<ChatTarget> {
         self.sessions
             .values()
             .filter(|s| s.peer.account_id != account)
@@ -660,7 +667,7 @@ impl ServerState {
     }
 
     #[must_use]
-    pub fn chat_txs_of(&self, account: AccountId) -> Vec<mpsc::Sender<ChatFrame>> {
+    pub fn chat_txs_of(&self, account: AccountId) -> Vec<ChatTarget> {
         self.sessions
             .values()
             .filter(|s| s.peer.account_id == account)
@@ -668,25 +675,9 @@ impl ServerState {
             .collect()
     }
 
-    pub fn reorder_channels(
-        &mut self,
-        channels: Vec<ChannelInfo>,
-    ) -> Vec<mpsc::Sender<ControlMessage>> {
+    pub fn reorder_channels(&mut self, channels: Vec<ChannelInfo>) -> Vec<ControlTarget> {
         self.channels = channels;
         self.all_control_txs()
-    }
-
-    pub fn set_server_muted(
-        &mut self,
-        target_session_id: SessionId,
-        muted: bool,
-    ) -> Option<(PeerInfo, Vec<mpsc::Sender<ControlMessage>>)> {
-        let peer = {
-            let session = self.sessions.get_mut(&target_session_id)?;
-            session.peer.server_muted = muted;
-            session.peer.clone()
-        };
-        Some((peer, self.all_control_txs()))
     }
 
     pub fn kick_target(

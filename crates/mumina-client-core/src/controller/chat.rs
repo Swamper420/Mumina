@@ -2,17 +2,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use mumina_audio::SoundCue;
-use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{AccountId, AttachmentMetaDto, ChannelId, SessionId};
 
 use super::{ClientController, ClientSnapshot, ControllerEvent};
 use crate::ClientError;
 use crate::chat::{
     ChatHistoryPageView, DownloadedMedia, LocalFileInspection, SavedMediaInfo,
-    inspect_local_file as core_inspect_local_file, to_chat_message_view, unique_destination_path,
+    inspect_local_file as core_inspect_local_file, to_chat_message_view,
 };
 use crate::session::ClientSession;
 
@@ -34,46 +32,19 @@ impl ClientController {
             )));
         }
 
-        session.join_channel(channel_id).await?;
-
         let snapshot = {
             let mut guard = self.state.write().await;
-            let prev_channel = guard.voice.current_channel_id;
-            if prev_channel != channel_id {
-                guard.stop_local_screen_share();
+            if !guard
+                .session
+                .as_ref()
+                .is_some_and(|s| Arc::ptr_eq(s, &session))
+            {
+                return Err(ClientError::NotConnected);
             }
-            guard.voice.current_channel_id = channel_id;
-            if let Some(target) = &mut guard.reconnect_target {
-                target.last_channel_id = channel_id;
-            }
-            match channel_id {
-                Some(cid) => {
-                    // A standalone mic test has no voice sender, even if a
-                    // roster event already updated current_channel_id.
-                    if guard.voice.loopback_task.is_some() {
-                        guard.stop_audio();
-                    }
-                    if let Some(audio) = &guard.voice.audio {
-                        guard
-                            .voice
-                            .active_channel_atomic
-                            .store(cid, Ordering::Release);
-                        audio.clear_mixer();
-                    } else {
-                        Self::start_audio_locked(&mut guard, Arc::clone(&session));
-                    }
-                    if prev_channel != Some(cid) {
-                        guard.play_cue(SoundCue::JoinChannel);
-                    }
-                }
-                None => {
-                    guard.stop_audio();
-                    guard.voice.audio_error = None;
-                    if prev_channel.is_some() {
-                        guard.play_cue(SoundCue::LeaveChannel);
-                    }
-                }
-            }
+            session.join_channel(channel_id).await?;
+            let now = std::time::Instant::now();
+            guard.voice.pending_joins.requested(channel_id, now);
+            Self::transition_voice(&mut guard, &session, channel_id, true).await;
             guard.build_snapshot().await
         };
 
@@ -81,6 +52,46 @@ impl ClientController {
             .events_tx
             .send(ControllerEvent::StateChanged(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    /// Handle a local join and an authoritative roster move identically, except
+    /// that only an explicit join can start transmitting from outside voice.
+    pub(super) async fn transition_voice(
+        guard: &mut super::ControllerState,
+        session: &Arc<ClientSession>,
+        next: Option<ChannelId>,
+        local: bool,
+    ) {
+        let prev = guard.voice.current_channel_id;
+        if prev == next
+            && !(local
+                && next.is_some()
+                && (guard.voice.loopback_task.is_some() || guard.voice.audio.is_none()))
+        {
+            return;
+        }
+        guard.voice.current_channel_id = next;
+        if let Some(target) = &mut guard.reconnect_target {
+            target.last_channel_id = next;
+        }
+        guard.stop_local_screen_share();
+        guard.drop_party_player_outside(next);
+        if next.is_some() {
+            if !local && prev.is_none() {
+                guard.voice.self_muted = true;
+                let _ = session
+                    .set_voice_state(true, guard.voice.self_deafened)
+                    .await;
+            }
+            // Revokes the previous route, including frames still queued on its
+            // sender, and starts a fresh mixer and generation.
+            Self::follow_channel_locked(guard, Arc::clone(session));
+            guard.play_cue(SoundCue::JoinChannel);
+        } else {
+            guard.stop_audio();
+            guard.voice.audio_error = None;
+            guard.play_cue(SoundCue::LeaveChannel);
+        }
     }
 
     pub async fn create_channel(
@@ -241,6 +252,15 @@ impl ClientController {
             .await
     }
 
+    /// End the screen share of a peer (admins only).
+    pub async fn stop_peer_screen_share(&self, session_id: SessionId) -> Result<(), ClientError> {
+        self.active_session_and_pubkey()
+            .await?
+            .0
+            .stop_peer_screen_share(session_id)
+            .await
+    }
+
     pub async fn kick_peer(
         &self,
         session_id: SessionId,
@@ -304,17 +324,11 @@ impl ClientController {
         identity: &str,
         post: mumina_protocol::ChatPost,
     ) -> Result<i64, ClientError> {
-        let session = self.active_session_and_pubkey().await?.0;
-        let account = session.account();
-        let ours = [account.account_id, account.device_pubkey]
-            .iter()
-            .any(|key| format_pubkey_fingerprint(key) == identity);
-        if session.server_cert_fingerprint() != server || !ours {
-            return Err(ClientError::InvalidInput(
-                "The active server or identity changed".into(),
-            ));
-        }
-        session.send_post(post).await
+        self.chat_upload_batch(server, identity)
+            .await?
+            .session
+            .send_post(post)
+            .await
     }
     pub async fn send_post(&self, post: mumina_protocol::ChatPost) -> Result<i64, ClientError> {
         self.active_session_and_pubkey()
@@ -465,17 +479,16 @@ impl ClientController {
             (sess, guard.transfers.downloads_dir.clone())
         };
 
-        tokio::fs::create_dir_all(&downloads_dir).await?;
-        let tmp_dest = downloads_dir.join(format!(".{media_id}.download.{}", std::process::id()));
         let obs = observer.with_default_limit(Arc::clone(&self.download_limit_bps));
-        let meta = session
-            .download_media_to_path_with_progress(media_id, &tmp_dest, &obs)
+        let (meta, staging) = session
+            .download_media_staged(media_id, &downloads_dir, &obs)
             .await?;
-        let final_dest = unique_destination_path(&downloads_dir, &meta.filename);
-        if let Err(err) = tokio::fs::rename(&tmp_dest, &final_dest).await {
-            let _ = tokio::fs::remove_file(&tmp_dest).await;
-            return Err(ClientError::Io(err));
-        }
+        let name = meta.filename.clone();
+        let final_dest = tokio::task::spawn_blocking(move || {
+            super::chat_transfer::publish(staging, &downloads_dir, &name)
+        })
+        .await
+        .map_err(|e| ClientError::MediaError(e.to_string()))??;
 
         Ok(SavedMediaInfo {
             media_id: meta.media_id,

@@ -1,7 +1,7 @@
 // Settings → Members & Invites: invite people, and for admins the accounts of the server.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
 import { AccountRow, AccountState, InviteRow } from "account_state.slint";
 import { CopyRow } from "settings_account.slint";
 
@@ -9,7 +9,7 @@ component InviteBox inherits GroupBox {
     title: "Invite Someone";
     if AccountState.is-admin: FieldRow {
         label: "Joins as";
-        tip: "Admins can invite, ban and move people. Bots get a BOT badge.";
+        tip: "Admins can invite, mute, move, kick and ban people. Bots get a BOT badge.";
         AeroComboBox {
             model: AccountState.invite-roles;
             current-index <=> AccountState.invite-role;
@@ -116,6 +116,80 @@ component InviteView inherits HorizontalLayout {
     }
 }
 
+/// Everything an admin can do to one member, in lines short enough for a phone.
+component MemberActions inherits VerticalLayout {
+    in property <AccountRow> data;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    spacing: 6px;
+    if AccountState.moderation: HorizontalLayout {
+        spacing: 6px;
+        AeroLineEdit {
+            horizontal-stretch: 1;
+            text <=> AccountState.rename-draft;
+            placeholder: "Display name";
+            accepted => {
+                AccountState.rename(root.data.id);
+            }
+        }
+        AeroButton {
+            text: "Rename";
+            enabled: AccountState.rename-draft != "" && AccountState.rename-draft != root.data.name;
+            clicked => {
+                AccountState.rename(root.data.id);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        if AccountState.moderation: AeroButton {
+            compact: true;
+            text: root.data.muted ? "Unmute" : "Mute";
+            tip: root.data.muted ? "Let everyone hear them again" : "Nobody hears them, on any of their devices, until an admin unmutes them";
+            clicked => {
+                AccountState.set-muted(root.data.id, !root.data.muted);
+            }
+        }
+        if !root.data.bot && !root.data.disabled: AeroButton {
+            compact: true;
+            text: root.data.admin ? "Remove Admin..." : "Make Admin...";
+            clicked => {
+                AccountState.ask-set-admin(root.data.id, !root.data.admin);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        if !root.data.disabled: AeroButton {
+            compact: true;
+            text: "Recover...";
+            tip: "Make a link that lets this person back into their account after losing every device";
+            clicked => {
+                AccountState.ask-recover(root.data.id);
+            }
+        }
+        if AccountState.moderation && !root.data.disabled: AeroButton {
+            compact: true;
+            danger: true;
+            text: "Sign Out...";
+            tip: "Remove all their devices, for example after a phone was stolen";
+            clicked => {
+                AccountState.ask-sign-out(root.data.id);
+            }
+        }
+        AeroButton {
+            compact: true;
+            danger: !root.data.disabled;
+            text: root.data.disabled ? "Unban..." : "Ban...";
+            clicked => {
+                AccountState.ask-set-disabled(root.data.id, !root.data.disabled);
+            }
+        }
+    }
+}
+
 component AccountView inherits VerticalLayout {
     in property <AccountRow> data;
     spacing: 4px;
@@ -149,37 +223,29 @@ component AccountView inherits VerticalLayout {
             text: "BOT";
             tone: Theme.accent-bot;
         }
+        if root.data.muted: Tag {
+            text: "MUTED";
+            tone: Theme.led-danger;
+        }
         if root.data.disabled: Tag {
             text: "BANNED";
             tone: Theme.led-danger;
         }
+        if !root.data.is-self: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                compact: true;
+                text: "Manage";
+                active: AccountState.managed == root.data.id;
+                clicked => {
+                    AccountState.rename-draft = root.data.name;
+                    AccountState.managed = AccountState.managed == root.data.id ? "" : root.data.id;
+                }
+            }
+        }
     }
-    if !root.data.is-self: HorizontalLayout {
-        spacing: 6px;
-        alignment: end;
-        if !root.data.bot && !root.data.disabled: AeroButton {
-            compact: true;
-            text: root.data.admin ? "Remove Admin..." : "Make Admin...";
-            clicked => {
-                AccountState.ask-set-admin(root.data.id, !root.data.admin);
-            }
-        }
-        if !root.data.disabled: AeroButton {
-            compact: true;
-            text: "Recover...";
-            tip: "Make a link that lets this person back into their account after losing every device";
-            clicked => {
-                AccountState.ask-recover(root.data.id);
-            }
-        }
-        AeroButton {
-            compact: true;
-            danger: !root.data.disabled;
-            text: root.data.disabled ? "Unban..." : "Ban...";
-            clicked => {
-                AccountState.ask-set-disabled(root.data.id, !root.data.disabled);
-            }
-        }
+    if !root.data.is-self && AccountState.managed == root.data.id: MemberActions {
+        data: root.data;
     }
 }
 
@@ -208,7 +274,7 @@ export component MembersTab inherits VerticalLayout {
         }
     }
     if AccountState.is-admin: GroupBox {
-        title: "Members";
+        title: AccountState.accounts.length > 0 ? "Members (" + AccountState.accounts.length + ")" : "Members";
         if AccountState.accounts.length == 0: Muted {
             text: AccountState.accounts-loading ? "Loading members..." : "The member list is not available.";
         }

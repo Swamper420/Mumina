@@ -291,6 +291,25 @@ fn run(app: &Rc<MainPresenter>, attempt: Attempt, expected: Option<String>) {
     });
 }
 
+pub fn certificate_changed(
+    app: &Rc<MainPresenter>,
+    address: String,
+    expected: &str,
+    actual: String,
+) {
+    open_with_address(app, &address);
+    ask_about_certificate(
+        app,
+        Attempt {
+            address,
+            credential: ConnectCredential::Enrolled,
+            label: None,
+        },
+        actual,
+        Some(expected),
+    );
+}
+
 fn ask_about_certificate(
     app: &MainPresenter,
     attempt: Attempt,

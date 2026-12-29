@@ -64,10 +64,44 @@ pub fn sha256_bytes(data: &[u8]) -> Vec<u8> {
     Sha256::digest(data).to_vec()
 }
 
+/// Hash one browser File slice at a time without retaining its bytes in linear memory.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct UploadHasher(Sha256);
+
+#[wasm_bindgen]
+impl UploadHasher {
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    #[must_use]
+    pub fn finish(self) -> Vec<u8> {
+        self.0.finalize().to_vec()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use mumina_crypto::verify_auth_challenge;
+
+    #[test]
+    fn sliced_upload_digest_matches_one_shot() {
+        let bytes = vec![0x42; 131_079];
+        let mut hasher = UploadHasher::new();
+        for slice in bytes.chunks(65_536) {
+            hasher.update(slice);
+        }
+        assert_eq!(hasher.finish(), sha256_bytes(&bytes));
+        assert_eq!(UploadHasher::new().finish(), sha256_bytes(&[]));
+    }
 
     #[test]
     fn identity_roundtrip_and_challenge_signature() {

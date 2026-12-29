@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
-import { PageId, Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow } from "store.slint";
+import { PageId, Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, MoveTarget } from "store.slint";
 import { ConnectKind, ConnectState } from "connect_state.slint";
 import { ConnectDialog } from "connect_dialog.slint";
 import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
@@ -13,13 +13,14 @@ import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChannelDialog, ContextMenuLayer, EditHistoryDialog } from "dialogs.slint";
+import { ModerationDialog, ModerationState } from "moderation.slint";
 import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
-export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound }
+export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -61,7 +62,7 @@ export component AppWindow inherits Window {
     // A page (music, files) over the window: Esc closes its top-most dialog, else goes
     // back. Context menus and window dialogs close first.
     function page-escape() -> bool {
-        if Store.page == PageId.none || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open {
+        if Store.page == PageId.none || MenuState.kind != 0 || MediaState.lightbox-open || MediaState.player-open || SettingsState.open || ConnectState.open || ModerationState.open {
             return false;
         }
         if Store.page == PageId.music && !MusicState.escape() {
@@ -77,6 +78,10 @@ export component AppWindow inherits Window {
     function close-overlay() -> bool {
         if MenuState.kind != 0 {
             MenuState.kind = 0;
+            return true;
+        }
+        if ModerationState.open {
+            ModerationState.open = false;
             return true;
         }
         if MediaState.lightbox-open {
@@ -328,6 +333,11 @@ export component AppWindow inherits Window {
                         }
                         // Hidden (not removed, so `chat` stays addressable) while the stage is expanded.
                         chat := ChatPane {
+                            unobscured: Store.page == PageId.none && !Store.share-fullscreen
+                                && !ConnectState.open && !SettingsState.open && !MediaState.player-open
+                                && !MediaState.lightbox-open && ChannelDialogState.mode == 0
+                                && !EditHistoryState.open && !ShareDialogState.open && !ModerationState.open
+                                && (!Theme.touch || (Store.mobile-pane == 1 && !root.party-visible));
                             narrow: Theme.touch;
                             vertical-stretch: 1;
                             visible: !(Store.stage-expanded && !Store.share-fullscreen && Store.connected && (Store.shares.length > 0 || Store.local-sharing));
@@ -417,6 +427,7 @@ export component AppWindow inherits Window {
                 if MediaState.lightbox-open { MediaState.close-lightbox(); }
                 if ChannelDialogState.mode != 0 { ChannelDialogState.mode = 0; }
                 if EditHistoryState.open { EditHistoryState.close(); }
+                if ModerationState.open { ModerationState.open = false; }
                 if ShareDialogState.open { ShareDialogState.open = false; }
             }
         }
@@ -434,6 +445,7 @@ export component AppWindow inherits Window {
             if SettingsState.open: SettingsDialog { }
             if MediaState.player-open: PlayerDialog { }
             if MediaState.lightbox-open: Lightbox { }
+            if ModerationState.open: ModerationDialog { }
         }
 
         // Frameless window resize handles (hidden while maximized).

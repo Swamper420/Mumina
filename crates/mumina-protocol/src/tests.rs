@@ -452,8 +452,11 @@ fn screen_share_control_messages_round_trip() {
             chickens: true,
             member_invites: true,
             web_url: Some("https://chat.example.org:7443".to_string()),
+            moderation: true,
+            open_channels: false,
         }),
         ControlMessage::StopScreenShare,
+        ControlMessage::StopPeerScreenShare { session_id: 7 },
         ControlMessage::WatchScreenShare {
             presenter_session_id: 7,
             watch: true,

@@ -196,6 +196,11 @@ html, body {
   border-top: 1px solid #1a2736;
   font-size: 12px;
 }
+.peer-row > .row { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.member-row + .member-row { border-top: 1px solid #1a2736; padding-top: 8px; }
+.member-row .grow, .invite-link { overflow-wrap: anywhere; }
+select.narrow { width: auto; padding: 3px 6px; font-size: 12px; }
+.server-muted { flex-basis: 100%; color: #ff9c9c; font-size: 12px; }
 .peer-vol { width: 84px; accent-color: var(--accent-hi); }
 
 /* Voice Bar */
@@ -210,6 +215,10 @@ html, body {
   flex-wrap: wrap;
 }
 .ptt-btn {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   flex: 1;
   min-width: 110px;
   padding: 9px 12px;
@@ -218,6 +227,8 @@ html, body {
 
 /* Chat */
 .chat-wrap { display: flex; flex-direction: column; height: 100%; }
+.chat-outbox { max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
+.chat-outbox .row { padding: 4px; background: #192b40; }
 .chat-list {
   flex: 1;
   overflow-y: auto;
@@ -257,6 +268,20 @@ html, body {
   margin-bottom: 10px;
 }
 .video-stage canvas, .video-stage video { width: 100%; max-height: 40vh; display: block; object-fit: contain; }
+
+/* Dialog */
+dialog {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog.panel h2 { text-transform: none; }
+@media (min-width: 700px) { dialog.panel { margin: auto; } }
+dialog > .btn { width: 100%; margin-top: 12px; }
 
 /* Bottom Touch Dock */
 .dock {

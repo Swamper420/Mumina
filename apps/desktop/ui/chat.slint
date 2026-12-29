@@ -18,6 +18,17 @@ export component ChatPane inherits Rectangle {
     border-color: Theme.border-dark;
 
     property <bool> stick: true;
+    in property <bool> unobscured;
+    // A row ID, rather than just a boolean, also changes on append and initial load.
+    property <string> visible-tail: root.unobscured && root.visible && Store.connected && Store.focused
+        && root.stick && list.at-bottom && list.visible-height > 0px
+        && !Store.showing-pins && !Store.context-window && !Store.remote-results
+        && Store.search-query == "" && Store.messages.length > 0
+        ? Store.messages[Store.messages.length - 1].id : "";
+    changed visible-tail => {
+        Store.tail-visible = root.visible-tail != "";
+        if root.visible-tail != "" { Store.chat-at-bottom(root.visible-tail); }
+    }
     property <int> soft-req: Store.scroll-request;
     property <int> row-req: Store.scroll-to-row;
 
@@ -236,8 +247,8 @@ export component ChatPane inherits Rectangle {
                 }
                 AeroButton {
                     compact: true;
-                    text: "Search all";
-                    tip: "Search all messages on the server";
+                    text: Store.remote-results ? "Older hits" : "Search all";
+                    tip: Store.remote-results ? "Load older search results" : "Search all messages on the server";
                     enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
                     clicked => {
                         Store.load-all();
@@ -347,7 +358,7 @@ export component ChatPane inherits Rectangle {
                     }
                     AeroButton {
                         compact: true;
-                        text: "All";
+                        text: Store.remote-results ? "Older" : "All";
                         enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
                         clicked => {
                             Store.load-all();
@@ -478,7 +489,7 @@ export component ChatPane inherits Rectangle {
                     }
                 }
             }
-            if !root.stick && Store.messages.length > 0: Rectangle {
+            if (!root.stick && Store.messages.length > 0) || (Store.new-messages > 0 && root.visible-tail == ""): Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height - 10px;
                 width: jump-row.preferred-width;
@@ -506,7 +517,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Jump to latest";
+                        text: Store.new-messages > 0 ? Store.new-messages + (Store.new-messages == 1 ? " new message" : " new messages") : "Jump to latest";
                         color: Theme.text;
                         font-size: Theme.font-size-small;
                         vertical-alignment: center;
@@ -518,7 +529,13 @@ export component ChatPane inherits Rectangle {
                         root.prepend-id = "";
                         root.stick = true;
                         list.scroll-to-bottom();
-                        Store.chat-at-bottom();
+                        Store.clear-unread-divider();
+                        if Store.showing-pins || Store.context-window || Store.remote-results || Store.search-query != "" {
+                            Store.search-query = "";
+                            Store.search-filter = false;
+                            Store.latest();
+                            Store.search-changed();
+                        }
                     }
                 }
             }
@@ -546,13 +563,14 @@ export component ChatPane inherits Rectangle {
                 if Store.pending-posts > 0 || Store.delivery-failed: HorizontalLayout {
                     spacing: 6px;
                     Text {
-                        text: Store.delivery-failed ? "Delivery unconfirmed" : "Sending…";
+                        text: Store.delivery-failed ? Store.failed-post-label : "Sending…";
+                        overflow: elide;
                         color: Store.delivery-failed ? Theme.led-warn : Theme.text-secondary;
                         font-size: Theme.font-size-small;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    if Store.delivery-failed: AeroButton { compact: true; text: "Retry"; clicked => { Store.retry-post(); } }
+                    if Store.delivery-failed: AeroButton { compact: true; text: "Retry"; enabled: !Store.uploading; clicked => { Store.retry-post(); } }
                     if Store.delivery-failed: AeroButton { compact: true; text: "Dismiss"; clicked => { Store.discard-post(); } }
                 }
                 if Store.reply-label != "": HorizontalLayout {

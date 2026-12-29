@@ -1,6 +1,25 @@
 //! Editing and sending messages, typing indicators and read receipts.
 use super::*;
 
+/// What Send does with the current composer.
+#[derive(Debug, PartialEq, Eq)]
+enum SendAction {
+    Nothing,
+    Text,
+    Files,
+    /// One upload per conversation at a time. Text still goes out meanwhile.
+    WaitForUpload,
+}
+
+fn send_action(empty: bool, files: bool, uploading: bool) -> SendAction {
+    match (files, uploading, empty) {
+        (true, true, _) => SendAction::WaitForUpload,
+        (true, false, _) => SendAction::Files,
+        (false, _, false) => SendAction::Text,
+        (false, _, true) => SendAction::Nothing,
+    }
+}
+
 pub(super) fn send_message(app: &Rc<ChatPresenter>) {
     let store = app.store();
     let body = store.get_composer().trim().to_string();
@@ -20,16 +39,23 @@ pub(super) fn send_message(app: &Rc<ChatPresenter>) {
         app.spawn_try(async move { ctrl.edit_with_mentions(id, body, tags).await });
         return;
     }
-    if body.is_empty() && !has_attachment {
-        return;
+    match send_action(body.is_empty(), has_attachment, store.get_uploading()) {
+        SendAction::Nothing => return,
+        SendAction::WaitForUpload => {
+            app.notice("Wait for the current upload to finish before sending more files.");
+            return;
+        }
+        SendAction::Text | SendAction::Files => {}
     }
-    let Some(msg) = delivery::prepare(app, channel, body.clone()) else {
+    let Some(msg) = delivery::prepare(app, channel, body) else {
         return;
     };
     if has_attachment {
         app.sound(mumina_client_core::SoundCue::ChatImageSend);
         mentions::clear(app);
-        app.send_attached(channel, body, msg);
+        stop_local_typing(app);
+        store.set_composer(SharedString::new());
+        app.send_attached(msg);
         return;
     }
     app.sound(mumina_client_core::SoundCue::ChatSend);
@@ -219,35 +245,87 @@ pub(super) fn sync_typing_text(app: &ChatPresenter) {
     app.store().set_typing_text(text.into());
 }
 
+impl ChatState {
+    fn begin_read(&mut self, channel: u16, id: i64) -> bool {
+        if id <= self.last_read_id.get(&channel).copied().unwrap_or_default()
+            || self
+                .pending_read
+                .get(&channel)
+                .is_some_and(|pending| *pending >= id)
+        {
+            return false;
+        }
+        self.pending_read.insert(channel, id);
+        true
+    }
+
+    fn finish_read(&mut self, channel: u16, id: i64) {
+        if self
+            .pending_read
+            .get(&channel)
+            .is_some_and(|pending| *pending <= id)
+        {
+            self.pending_read.remove(&channel);
+        }
+    }
+
+    fn confirm_read(&mut self, state: ChannelReadState) -> bool {
+        let ch = state.channel_id;
+        let id = state.last_read_message_id;
+        if self.last_read_id.get(&ch).is_some_and(|prev| *prev > id) {
+            return false;
+        }
+        self.finish_read(ch, id);
+        // Later states can count messages that arrived while an earlier one was being
+        // acknowledged. Only the first says where reading stopped last time.
+        let first = self.last_read_id.insert(ch, id).is_none();
+        self.unread.insert(ch, state.unread_count);
+        self.unread_mentions.insert(ch, state.mention_count);
+        if first
+            && self.selected == Some(ch)
+            && state.unread_count > 0
+            && self.unread_divider_after.is_none()
+        {
+            self.unread_divider_after = Some(id);
+            return true;
+        }
+        false
+    }
+
+    /// Whether a new message from someone else is news, rather than read as it appears.
+    pub(super) fn counts_as_unread(&self, channel: u16, id: i64, tail_visible: bool) -> bool {
+        let on_screen =
+            tail_visible && self.selected == Some(channel) && self.live_tail(channel).is_some();
+        !on_screen
+            && self
+                .last_read_id
+                .get(&channel)
+                .is_none_or(|read| *read < id)
+    }
+
+    pub(super) fn selected_unread(&self) -> i32 {
+        self.selected.map_or(0, |ch| {
+            i32::try_from(self.unread_for(ch)).unwrap_or(i32::MAX)
+        })
+    }
+
+    fn live_tail(&self, channel: u16) -> Option<i64> {
+        self.logs
+            .get(&channel)
+            .filter(|log| log.live() && log.loaded)
+            .and_then(|log| log.messages.last())
+            .map(|m| m.id)
+    }
+}
+
 pub(super) fn on_read_state(app: &Rc<ChatPresenter>, states: Vec<ChannelReadState>) {
     let mut need_render = false;
     {
         let mut st = app.conversation_mut();
-        for s in states {
-            st.chat
-                .last_read_id
-                .insert(s.channel_id, s.last_read_message_id);
-            if st.chat.selected == Some(s.channel_id) {
-                if s.unread_count > 0 && st.chat.unread_divider_after.is_none() {
-                    st.chat.unread_divider_after = Some(s.last_read_message_id);
-                    need_render = true;
-                }
-                st.chat.unread.remove(&s.channel_id);
-                st.chat.unread_mentions.remove(&s.channel_id);
-            } else if s.unread_count > 0 {
-                st.chat.unread.insert(s.channel_id, s.unread_count);
-                if s.mention_count > 0 {
-                    st.chat
-                        .unread_mentions
-                        .insert(s.channel_id, s.mention_count);
-                } else {
-                    st.chat.unread_mentions.remove(&s.channel_id);
-                }
-            } else {
-                st.chat.unread.remove(&s.channel_id);
-                st.chat.unread_mentions.remove(&s.channel_id);
-            }
+        for state in states {
+            need_render |= st.chat.confirm_read(state);
         }
+        app.store().set_new_messages(st.chat.selected_unread());
     }
     app.rebuild_tree();
     if need_render {
@@ -255,86 +333,195 @@ pub(super) fn on_read_state(app: &Rc<ChatPresenter>, states: Vec<ChannelReadStat
     }
 }
 
-pub(super) fn send_mark_read(app: &Rc<ChatPresenter>, channel_id: u16, last_read_message_id: i64) {
-    let should_send = {
-        let mut st = app.conversation_mut();
-        let prev = st.chat.last_read_id.get(&channel_id).copied().unwrap_or(0);
-        if last_read_message_id > prev {
-            st.chat
-                .last_read_id
-                .insert(channel_id, last_read_message_id);
-            true
-        } else {
-            false
-        }
-    };
-    if should_send {
-        let ctrl = app.ctrl();
-        app.spawn(
-            async move {
-                ctrl.mark_channel_read(channel_id, last_read_message_id)
-                    .await
-            },
-            |_, _| {},
-        );
+fn send_mark_read(app: &Rc<ChatPresenter>, channel: u16, id: i64) {
+    if !app.conversation_mut().chat.begin_read(channel, id) {
+        return;
     }
-}
-
-pub(super) fn mark_channel_read(app: &Rc<ChatPresenter>, channel_id: u16) {
-    let latest_id = {
-        let mut st = app.conversation_mut();
-        st.chat.unread.remove(&channel_id);
-        st.chat.unread_mentions.remove(&channel_id);
-        if st.chat.selected == Some(channel_id) {
-            st.chat.unread_divider_after = None;
-        }
-        st.chat
-            .logs
-            .get(&channel_id)
-            .and_then(|l| l.messages.last())
-            .map(|m| m.id)
-    };
-    app.rebuild_tree();
-    if app.conversation().chat.selected == Some(channel_id) {
-        render(app);
-    }
+    let epoch = app.conversation().chat.epoch;
     let ctrl = app.ctrl();
     app.spawn(
-        async move {
-            let target = match latest_id {
-                Some(id) => Some(id),
-                None => ctrl
-                    .fetch_chat_history(channel_id, None, 1)
-                    .await
-                    .ok()
-                    .and_then(|p| p.messages.last().map(|m| m.id)),
-            };
-            if let Some(id) = target {
-                let _ = ctrl.mark_channel_read(channel_id, id).await;
+        async move { ctrl.mark_channel_read(channel, id).await },
+        move |app, result| {
+            let mut st = app.conversation_mut();
+            // The stream write only queues the request. ReadState confirms the cursor.
+            if st.chat.epoch == epoch && result.is_err() {
+                st.chat.finish_read(channel, id);
             }
         },
-        |_, _| {},
     );
 }
 
-pub(super) fn on_chat_at_bottom(app: &Rc<ChatPresenter>) {
-    let info = {
-        let mut st = app.conversation_mut();
-        let Some(ch) = st.chat.selected else {
-            return;
-        };
-        st.chat.unread.remove(&ch);
-        st.chat.unread_mentions.remove(&ch);
-        st.chat.unread_divider_after = None;
-        st.chat
-            .logs
-            .get(&ch)
-            .and_then(|l| l.messages.last())
-            .map(|m| (ch, m.id))
-    };
-    if let Some((ch, latest_id)) = info {
-        send_mark_read(app, ch, latest_id);
+/// The reader is done with the "new messages" line.
+pub(super) fn clear_unread_divider(app: &Rc<ChatPresenter>) {
+    let shown = app
+        .conversation_mut()
+        .chat
+        .unread_divider_after
+        .take()
+        .is_some();
+    if shown {
         render(app);
-        app.rebuild_tree();
+    }
+}
+
+/// Explicit sidebar action, including while viewing pins, search or old messages.
+pub(super) fn mark_channel_read(app: &Rc<ChatPresenter>, channel: u16) {
+    let selected = app.conversation().chat.selected == Some(channel);
+    if selected {
+        clear_unread_divider(app);
+    }
+    let latest = app.conversation().chat.live_tail(channel);
+    if let Some(id) = latest {
+        send_mark_read(app, channel, id);
+        return;
+    }
+    let epoch = app.conversation().chat.epoch;
+    let ctrl = app.ctrl();
+    app.spawn(
+        async move { ctrl.fetch_chat_history(channel, None, 1).await },
+        move |app, result| {
+            if app.conversation().chat.epoch == epoch
+                && let Ok(page) = result
+                && let Some(message) = page.messages.last()
+            {
+                send_mark_read(app, channel, message.id);
+            }
+        },
+    );
+}
+
+/// Slint emits the last displayed ID only while focused, visible and following the tail.
+pub(super) fn on_chat_at_bottom(app: &Rc<ChatPresenter>, id: i64) {
+    let Some(channel) = app.conversation().chat.selected else {
+        return;
+    };
+    let store = app.store();
+    if store.get_focused()
+        && store.get_search_query().is_empty()
+        && app.conversation().chat.live_tail(channel) == Some(id)
+    {
+        send_mark_read(app, channel, id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::rows::tests::message;
+
+    #[test]
+    fn only_confirmation_advances_the_read_cursor() {
+        let mut chat = ChatState::default();
+        assert!(chat.begin_read(1, 5));
+        assert!(!chat.begin_read(1, 5));
+        chat.finish_read(1, 5); // failed stream write
+        assert!(chat.begin_read(1, 5));
+        assert!(chat.begin_read(1, 9));
+        chat.finish_read(1, 5);
+        assert_eq!(chat.pending_read.get(&1), Some(&9));
+        assert!(chat.last_read_id.is_empty());
+        chat.confirm_read(ChannelReadState {
+            channel_id: 1,
+            last_read_message_id: 10,
+            unread_count: 0,
+            mention_count: 0,
+        });
+        assert!(chat.pending_read.is_empty());
+        assert!(!chat.begin_read(1, 9));
+        assert_eq!(chat.last_read_id.get(&1), Some(&10));
+    }
+
+    #[test]
+    fn text_goes_out_during_an_upload_but_more_files_wait() {
+        assert_eq!(send_action(false, false, true), SendAction::Text);
+        assert_eq!(send_action(true, false, true), SendAction::Nothing);
+        assert_eq!(send_action(false, true, true), SendAction::WaitForUpload);
+        assert_eq!(send_action(true, true, false), SendAction::Files);
+        assert_eq!(send_action(true, false, false), SendAction::Nothing);
+    }
+
+    fn read_state(id: i64, unread: u32) -> ChannelReadState {
+        ChannelReadState {
+            channel_id: 1,
+            last_read_message_id: id,
+            unread_count: unread,
+            mention_count: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_first_read_state_places_the_divider() {
+        let mut chat = ChatState {
+            selected: Some(1),
+            ..Default::default()
+        };
+        assert!(chat.confirm_read(read_state(4, 2)));
+        assert_eq!(chat.unread_divider_after, Some(4));
+
+        // Message 6 was stored before our acknowledgement of 5 reached the server.
+        chat.unread_divider_after = None;
+        assert!(!chat.confirm_read(read_state(5, 1)));
+        assert_eq!(chat.unread_divider_after, None);
+        assert_eq!(chat.selected_unread(), 1);
+    }
+
+    #[test]
+    fn only_messages_shown_at_the_live_tail_skip_the_unread_count() {
+        let mut chat = ChatState {
+            selected: Some(1),
+            ..Default::default()
+        };
+        // Nothing loaded yet: there is no tail to see.
+        assert!(chat.counts_as_unread(1, 9, true));
+        let log = chat.logs.entry(1).or_default();
+        log.loaded = true;
+        log.messages.push(message(8, 1, 0));
+        assert!(!chat.counts_as_unread(1, 9, true));
+        // Unfocused, scrolled up or covered.
+        assert!(chat.counts_as_unread(1, 9, false));
+        assert!(chat.counts_as_unread(2, 9, true));
+        chat.logs.entry(1).or_default().pins = true;
+        assert!(chat.counts_as_unread(1, 9, true));
+        // Another device already read it.
+        chat.last_read_id.insert(1, 9);
+        assert!(!chat.counts_as_unread(1, 9, false));
+    }
+
+    #[test]
+    fn pinned_and_search_windows_keep_unread_mentions_until_device_acknowledgement() {
+        let mut chat = ChatState {
+            selected: Some(1),
+            ..Default::default()
+        };
+        let mut log = ChannelLog {
+            pins: true,
+            loaded: true,
+            ..Default::default()
+        };
+        assert!(!log.live());
+        log.pins = false;
+        log.context = Some(3);
+        assert!(!log.live());
+        log.context = None;
+        log.remote_search = Some("old".into());
+        assert!(!log.live());
+        log.remote_search = None;
+        assert!(log.live());
+        chat.confirm_read(ChannelReadState {
+            channel_id: 1,
+            last_read_message_id: 4,
+            unread_count: 2,
+            mention_count: 1,
+        });
+        assert_eq!(chat.selected_unread(), 2);
+        assert_eq!(chat.unread_mentions_for(1), 1);
+        chat.confirm_read(ChannelReadState {
+            channel_id: 1,
+            last_read_message_id: 6,
+            unread_count: 0,
+            mention_count: 0,
+        });
+        assert_eq!(chat.selected_unread(), 0);
+        assert_eq!(chat.unread_mentions_for(1), 0);
     }
 }

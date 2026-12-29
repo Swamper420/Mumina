@@ -363,6 +363,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ashpd"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33a3c86f3fd70c0ffa500ed189abfa90b5a52398a45d5dc372fcc38ebeb7a645"
+dependencies = [
+ "enumflags2",
+ "futures-channel",
+ "futures-util",
+ "rand 0.9.5",
+ "serde",
+ "serde_repr",
+ "tokio",
+ "url",
+ "zbus",
+]
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3669,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3677,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3697,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -3724,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3732,12 +3749,14 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
+ "ashpd",
  "base64 0.23.1",
  "bytes",
  "ciborium",
  "directories",
+ "futures-util",
  "hex",
  "mumina-audio",
  "mumina-crypto",
@@ -3750,6 +3769,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "toml",
  "tracing",
@@ -3758,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3770,7 +3790,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3808,7 +3828,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3816,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -3828,7 +3848,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -3845,7 +3865,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -3864,7 +3884,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -3883,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -3893,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3908,7 +3928,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3918,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3926,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3964,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3973,6 +3993,7 @@ dependencies = [
  "rustls",
  "serde",
  "sha2",
+ "tempfile",
  "thiserror 2.0.27",
  "tokio",
  "toml",
@@ -3981,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4001,7 +4022,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4017,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6806,6 +6827,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
+ "tracing",
  "windows-link 0.101.0",
 ]
 
@@ -7207,6 +7229,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -8445,6 +8468,7 @@ dependencies = [
  "rustix 1.1.7",
  "serde",
  "serde_repr",
+ "tokio",
  "tracing",
  "uds_windows",
  "uuid",
@@ -8650,6 +8674,7 @@ dependencies = [
  "endi",
  "enumflags2",
  "serde",
+ "url",
  "winnow",
  "zcheapstr",
  "zvariant_derive",

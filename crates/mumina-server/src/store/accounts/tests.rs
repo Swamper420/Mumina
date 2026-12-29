@@ -652,3 +652,59 @@ async fn a_v8_store_opens_with_its_messages_and_owners() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_mute_and_a_sign_out_reach_the_whole_account() {
+    let conn = database();
+    join(&conn, &ADMIN, 1, "root");
+    let ann = join(&conn, &MEMBER, 2, "ann").id;
+    pair_device(&conn, &ann, &[3; 32], "Phone", true, NOW + 7).expect("pair");
+    set_muted(&conn, &ann, true, NOW).expect("mute");
+    assert!(
+        log_in(&conn, &[3; 32], true, NOW + 7)
+            .expect("log in")
+            .account
+            .muted
+    );
+    let listed = list_accounts(&conn).expect("list");
+    assert_eq!(
+        (listed[0].muted, listed[0].last_seen_ms),
+        (true, (NOW + 7) as u64)
+    );
+    assert!(!listed[1].muted);
+    set_muted(&conn, &ann, false, NOW).expect("unmute");
+    assert!(
+        !log_in(&conn, &[2; 32], true, NOW)
+            .expect("log in")
+            .account
+            .muted
+    );
+    assert!(set_muted(&conn, &[9; 32], true, NOW).is_err());
+
+    let (_, token) = create_invite(&conn, &MEMBER, Some(&ann), 1, Some(DAY), NOW).expect("invite");
+    assert_eq!(sign_out(&conn, &ann, NOW).expect("sign out"), 2);
+    assert_eq!(sign_out(&conn, &ann, NOW).expect("again"), 0);
+    assert!(sign_out(&conn, &[9; 32], NOW).is_err());
+    for device in [2, 3] {
+        assert_refused(
+            log_in(&conn, &[device; 32], true, NOW),
+            AuthErrorCode::NotEnrolled,
+        );
+    }
+    assert_refused(
+        redeem(&conn, &token, 9, "thief", NOW),
+        AuthErrorCode::InvalidInvite,
+    );
+}
+
+#[test]
+fn a_database_from_before_mutes_gets_the_column() {
+    let conn = database();
+    let ann = join(&conn, &MEMBER, 1, "ann").id;
+    conn.execute_batch("ALTER TABLE accounts DROP COLUMN muted_at_ms;")
+        .expect("back to v9.2");
+    for _ in 0..2 {
+        create_tables(&conn).expect("upgrade");
+    }
+    assert!(!account(&conn, &ann).expect("read").expect("account").muted);
+}

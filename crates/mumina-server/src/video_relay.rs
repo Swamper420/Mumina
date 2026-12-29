@@ -183,6 +183,8 @@ pub struct ActiveScreenShare {
     pub gate: Arc<KeyframeGate>,
     pub uplink: Arc<Mutex<UplinkDelayTracker>>,
     pub watcher_resyncs: Arc<AtomicU16>,
+    /// The video stream that the frames come from.
+    pub feed: Option<u64>,
 }
 
 impl ActiveScreenShare {
@@ -194,6 +196,7 @@ impl ActiveScreenShare {
             gate: Arc::new(KeyframeGate::new(presenter_tx)),
             uplink: Arc::new(Mutex::new(UplinkDelayTracker::new())),
             watcher_resyncs: Arc::new(AtomicU16::new(0)),
+            feed: None,
         }
     }
 

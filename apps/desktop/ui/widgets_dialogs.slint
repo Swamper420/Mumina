@@ -114,6 +114,7 @@ export component ConfirmDialog inherits ModalBackdrop {
                 wrap: word-wrap;
                 vertical-stretch: 1;
             }
+            @children
             HorizontalLayout {
                 spacing: 6px;
                 Rectangle {
@@ -209,7 +210,8 @@ export component ContextMenuLayerBase inherits Rectangle {
         x: clamp(root.anchor-x, 4px, max(4px, root.width - self.width - 4px));
         y: clamp(root.anchor-y, 4px, max(4px, root.height - self.height - 4px));
         width: root.menu-width;
-        height: body.preferred-height;
+        // A menu taller than the window scrolls.
+        height: min(body.preferred-height, root.height - 8px);
         background: Theme.popup-bg;
         border-width: 1px;
         border-color: Theme.border-control;
@@ -219,10 +221,14 @@ export component ContextMenuLayerBase inherits Rectangle {
         TouchArea {
             scroll-event(e) => { accept }
         }
-        body := VerticalLayout {
-            padding: 3px;
-            spacing: 1px;
-            @children
+        Flickable {
+            content-height: body.preferred-height;
+            interactive: self.content-height > self.height;
+            body := VerticalLayout {
+                padding: 3px;
+                spacing: 1px;
+                @children
+            }
         }
     }
 }

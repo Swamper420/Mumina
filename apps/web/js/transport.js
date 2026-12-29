@@ -4,11 +4,11 @@
 export const STREAM_KIND = {
   Control: 0x01,
   Chat: 0x02,
-  MediaThumbnail: 0x05,
-  MediaUploadChunked: 0x06,
-  MediaDownloadChunked: 0x07,
-  VideoTrack: 0x08,
-  Files: 0x09,
+  Files: 0x05,
+  MediaThumbnail: 0x06,
+  MediaUploadChunked: 0x07,
+  MediaDownloadChunked: 0x08,
+  VideoTrack: 0x10,
   BotPanel: 0x0a,
 };
 
@@ -21,31 +21,48 @@ const TAG_MEDIA_TOKEN = 0x06;
 const TAG_CERT_FINGERPRINT = 0x07;
 const WT_UNI_TAG_MEDIA_TOKEN = 0xfe;
 
-/** Accumulates length-prefixed CBOR frames from arbitrary byte chunks. */
+/**
+ * Cuts arbitrary byte chunks into frames. A frame header ends with the payload length (u32 BE).
+ * By default that length is the whole header, as for CBOR frames, and only the payload is passed on.
+ */
 export class FrameReader {
-  constructor(onPayload) {
+  constructor(onPayload, { headerLen = 4, maxLen = 1024 * 1024, keepHeader = false } = {}) {
     this.onPayload = onPayload;
-    this.buf = new Uint8Array(0);
+    this.maxLen = maxLen;
+    this.keepHeader = keepHeader;
+    this.header = new Uint8Array(headerLen);
+    this.buf = this.header;
+    this.used = 0;
   }
 
   push(chunk) {
-    const next = new Uint8Array(this.buf.length + chunk.length);
-    next.set(this.buf);
-    next.set(chunk, this.buf.length);
-    this.buf = next;
-
-    while (this.buf.length >= 4) {
-      const len =
-        ((this.buf[0] << 24) >>> 0) |
-        (this.buf[1] << 16) |
-        (this.buf[2] << 8) |
-        this.buf[3];
-      if (this.buf.length < 4 + len) break;
-      const payload = this.buf.slice(4, 4 + len);
-      this.buf = this.buf.slice(4 + len);
-      this.onPayload(payload);
+    let offset = 0;
+    while (offset < chunk.length) {
+      const count = Math.min(chunk.length - offset, this.buf.length - this.used);
+      this.buf.set(chunk.subarray(offset, offset + count), this.used);
+      offset += count;
+      this.used += count;
+      if (this.used < this.buf.length) return;
+      this.used = 0;
+      if (this.buf === this.header) {
+        const len = new DataView(this.header.buffer).getUint32(this.header.length - 4);
+        if (!len || len > this.maxLen) throw new Error('Invalid frame size');
+        const kept = this.keepHeader ? this.header.length : 0;
+        this.buf = new Uint8Array(kept + len);
+        this.buf.set(this.header.subarray(0, kept));
+        this.used = kept;
+      } else {
+        const payload = this.buf;
+        this.buf = this.header;
+        this.onPayload(payload);
+      }
     }
   }
+}
+
+/** Whole screen-share frames, header included (see `VideoFrameHeader` in mumina-protocol). */
+export function videoFrameReader(onFrame) {
+  return new FrameReader(onFrame, { headerLen: 23, maxLen: 2 * 1024 * 1024, keepHeader: true });
 }
 
 export class MuminaTransport {
@@ -114,9 +131,11 @@ export class MuminaTransport {
             if (done) break;
             if (value) onData(value);
           }
-        } finally {
-          onEnd?.();
+        } catch (error) {
+          onEnd?.(error);
+          return;
         }
+        onEnd?.();
       })();
       return {
         send: (bytes) => writer.write(bytes),
@@ -124,6 +143,7 @@ export class MuminaTransport {
       };
     }
 
+    if (this.ws?.readyState !== WebSocket.OPEN) throw new Error('Connection closed');
     const id = this.nextStreamId++;
     this.wsStreams.set(id, { onData, onEnd });
     const open = new Uint8Array(6);
@@ -134,7 +154,9 @@ export class MuminaTransport {
 
     return {
       send: async (bytes) => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        if (this.ws?.readyState !== WebSocket.OPEN || !this.wsStreams.has(id)) {
+          throw new Error('Stream closed');
+        }
         const msg = new Uint8Array(5 + bytes.length);
         msg[0] = TAG_STREAM_DATA;
         new DataView(msg.buffer).setUint32(1, id, false);
@@ -187,7 +209,13 @@ export class MuminaTransport {
       this.onVoice?.(data.subarray(1));
     } else if (tag === TAG_STREAM_DATA && data.length >= 5) {
       const id = new DataView(data.buffer, data.byteOffset, 5).getUint32(1, false);
-      this.wsStreams.get(id)?.onData(data.subarray(5));
+      const stream = this.wsStreams.get(id);
+      try {
+        stream?.onData(data.subarray(5));
+      } catch (error) {
+        this.wsStreams.delete(id);
+        stream?.onEnd?.(error);
+      }
     } else if (tag === TAG_STREAM_CLOSE && data.length >= 5) {
       const id = new DataView(data.buffer, data.byteOffset, 5).getUint32(1, false);
       const s = this.wsStreams.get(id);
@@ -229,6 +257,7 @@ export class MuminaTransport {
     const r = stream.getReader();
     let tag = null;
     const chunks = [];
+    const video = videoFrameReader((frame) => this.onVideo?.(frame));
     try {
       while (true) {
         const { value, done } = await r.read();
@@ -242,8 +271,8 @@ export class MuminaTransport {
         const slice = offset ? value.subarray(offset) : value;
         if (tag === WT_UNI_TAG_MEDIA_TOKEN) {
           chunks.push(slice);
-        } else if (tag === STREAM_KIND.VideoTrack && slice.length) {
-          this.onVideo?.(slice);
+        } else if (tag === STREAM_KIND.VideoTrack) {
+          video.push(slice);
         }
       }
       if (tag === WT_UNI_TAG_MEDIA_TOKEN) {
@@ -253,7 +282,9 @@ export class MuminaTransport {
         for (const c of chunks) { merged.set(c, pos); pos += c.length; }
         this.onMediaToken?.(new TextDecoder().decode(merged));
       }
-    } catch {}
+    } catch {
+      r.cancel().catch(() => {});
+    }
   }
 }
 

@@ -174,7 +174,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 - Keep changes tightly scoped to one task.
 - Prefer real unit + loopback integration tests over mocks for `mumina-protocol`, `mumina-crypto`, `mumina-net`, `mumina-server`, and `mumina-client-core`.
 - Treat compiler warnings as errors (`-D warnings`). Never silence warnings with blanket `#[allow(...)]` unless accompanied by a brief justification comment.
-- **Keep `target/` lean (< 10 GiB):** Cargo never garbage-collects old artifacts in `target/debug/{deps,incremental}`. `[profile.dev]` strips third-party DWARF info (`debug = false`) and uses `line-tables-only` for workspace crates, and `.git/hooks/post-commit` auto-cleans `target/` if it exceeds 10 GiB. After workspace version bumps or cross-target builds, run `cargo clean` if `target/` has grown stale.
+- **Keep `target/` lean (< 10 GiB):** Cargo never garbage-collects old artifacts in `target/debug/{deps,incremental}`. `[profile.dev]` strips third-party DWARF info (`debug = false`) and uses `line-tables-only` for workspace crates, and the local post-commit hook reports excess usage. Run `cargo clean` for stale artifacts only when all builds, tests and clients using that target directory are idle. Never delete artifacts from a background commit hook.
 - **Pre-release pinned dependency check:** Before cutting a release, run `python3 scripts/check_pinned_deps.py` (uses a 7-day cooldown by default; pass `--apply` to download, SHA-256-verify, and bump pinned FFmpeg, ONNX Runtime, AppImage tooling, and `@tauri-apps/cli` versions in `.github/workflows/release.yml` and `apps/android/build-ffmpeg.sh`).
 
 ---
@@ -196,7 +196,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v9.2.0` (`PROTOCOL_VERSION = 9`). All 5 phases of [docs/V9_PLAN.md](./docs/V9_PLAN.md) are implemented.
+- **Current release:** `v9.3.0` (`PROTOCOL_VERSION = 9`). All 5 phases of [docs/V9_PLAN.md](./docs/V9_PLAN.md) are implemented.
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

@@ -158,8 +158,26 @@ impl ClientSession {
         dest_path: &Path,
         observer: &crate::media_transfer::TransferObserver,
     ) -> Result<AttachmentMetaDto, ClientError> {
-        crate::media_transfer::download_to_path_chunked(&self.conn, media_id, dest_path, observer)
+        let dir = dest_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let (meta, path) = self.download_media_staged(media_id, dir, observer).await?;
+        let dest = dest_path.to_owned();
+        tokio::task::spawn_blocking(move || path.persist(dest).map_err(|e| e.error))
             .await
+            .map_err(|e| ClientError::MediaError(e.to_string()))??;
+        Ok(meta)
+    }
+
+    /// The caller chooses how to publish the verified file, e.g. without replacing an existing download.
+    pub async fn download_media_staged(
+        &self,
+        media_id: &str,
+        dir: &Path,
+        observer: &crate::media_transfer::TransferObserver,
+    ) -> Result<(AttachmentMetaDto, tempfile::TempPath), ClientError> {
+        crate::media_transfer::download_to_path_chunked(&self.conn, media_id, dir, observer).await
     }
 
     pub async fn open_remote_media_reader(

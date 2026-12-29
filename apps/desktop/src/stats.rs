@@ -146,6 +146,25 @@ fn link_and_voice(t: &VoiceTelemetry) -> Vec<StatRow> {
         row("Noise suppression", "idle", NORMAL)
     });
     rows.push(row(
+        "Too large / send errors",
+        format!("{} / {}", t.oversized_voice, t.failed_voice),
+        if t.oversized_voice + t.failed_voice > 0 {
+            WARN
+        } else {
+            NORMAL
+        },
+    ));
+    rows.push(row(
+        "Local queue drops",
+        t.voice_queue_drops.to_string(),
+        NORMAL,
+    ));
+    rows.push(row(
+        "Playback / underruns",
+        format!("{} ms / {}", t.playback_depth_ms, t.playback_underruns),
+        NORMAL,
+    ));
+    rows.push(row(
         "Concealed / late frames",
         format!("{} / {}", t.plc_frames, t.late_dropped),
         NORMAL,

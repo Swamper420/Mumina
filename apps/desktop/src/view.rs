@@ -11,7 +11,9 @@ use mumina_client_core::{
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
-use crate::{ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, TreeRow};
+use crate::{
+    ChannelDialogState, EditHistoryState, MenuState, ModerationState, ShareDialogState, TreeRow,
+};
 use slint::ComponentHandle;
 
 /// Map a dBFS level onto a 0..1 meter fill (-70 dBFS = empty).
@@ -74,10 +76,13 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
         .into(),
     );
     store.set_online_count(i32::try_from(snap.peers.len()).unwrap_or(i32::MAX));
-    store.set_is_admin(
+    store.set_is_admin(snap.is_admin());
+    store.set_can_manage_channels(snap.can_manage_channels());
+    store.set_moderation(snap.capabilities.moderation);
+    store.set_server_muted(
         snap.peers
             .iter()
-            .any(|p| Some(p.session_id) == snap.session_id && p.is_admin),
+            .any(|p| Some(p.session_id) == snap.session_id && p.server_muted),
     );
 
     if was_connected && !connected {
@@ -143,6 +148,7 @@ fn on_disconnected(app: &Rc<MainPresenter>) {
     app.ui.global::<MenuState>().set_kind(0);
     app.ui.global::<ChannelDialogState>().set_mode(0);
     app.ui.global::<EditHistoryState>().set_open(false);
+    app.ui.global::<ModerationState>().set_open(false);
     app.ui.global::<ShareDialogState>().set_open(false);
     let store = app.store();
     store.set_mobile_pane(0);

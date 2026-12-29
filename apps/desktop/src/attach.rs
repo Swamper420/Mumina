@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use crate::app::MainPresenter;
-use crate::chat::{Thumb, format_bytes};
+use crate::chat::{delivery, format_bytes};
 use crate::staged::{self, Pending, Source};
 use crate::{MediaState, pixels};
 
@@ -42,9 +42,9 @@ pub fn install(app: &Rc<MainPresenter>) {
     let a = Rc::clone(app);
     store.on_open_media(move |media_id, kind| open_media_by_id(&a, media_id.as_str(), kind));
     let a = Rc::clone(app);
-    store.on_want_video_thumb(move |id| {
-        a.model.chat.conversation_mut().chat.video_thumbs.want(&id);
-        pump_video_thumbs(&a);
+    store.on_want_chat_thumb(move |id| {
+        a.model.chat.conversation_mut().chat.thumbs.want(&id);
+        pump_thumbs(&a);
     });
     let a = Rc::clone(app);
     store.on_save_attachment(move |row| {
@@ -127,14 +127,21 @@ fn open_media_by_id(app: &Rc<MainPresenter>, media_id: &str, kind: i32) {
 }
 
 fn pick_file(app: &Rc<MainPresenter>) {
-    app.spawn(crate::dialogs::pick_files("Attach files"), |app, paths| {
-        for path in paths
-            .into_iter()
-            .take(mumina_protocol::MAX_MESSAGE_ATTACHMENTS)
-        {
-            attach_path(app, path);
-        }
-    });
+    let key = app.model.chat.conversation().chat.draft_key().cloned();
+    app.spawn(
+        crate::dialogs::pick_files("Attach files"),
+        move |app, paths| {
+            if app.model.chat.conversation().chat.draft_key() != key.as_ref() {
+                return;
+            }
+            for path in paths
+                .into_iter()
+                .take(mumina_protocol::MAX_MESSAGE_ATTACHMENTS)
+            {
+                attach_path(app, path);
+            }
+        },
+    );
 }
 
 /// Stage a local file (from the picker, a drop, or the clipboard).
@@ -143,9 +150,11 @@ pub fn attach_path(app: &Rc<MainPresenter>, path: PathBuf) {
         return;
     }
     let ctrl = app.ctrl();
+    let key = app.model.chat.conversation().chat.draft_key().cloned();
     app.spawn(
         async move { ctrl.inspect_local_file(path).await },
-        |app, res| match res {
+        move |app, res| match res {
+            _ if app.model.chat.conversation().chat.draft_key() != key.as_ref() => {}
             Ok(info) => staged::add(
                 app,
                 Pending::file(
@@ -161,10 +170,12 @@ pub fn attach_path(app: &Rc<MainPresenter>, path: PathBuf) {
 }
 
 fn paste(app: &Rc<MainPresenter>) {
+    let key = app.model.chat.conversation().chat.draft_key().cloned();
     let read = crate::clipboard::reader(app);
     app.spawn(
         async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
-        |app, found| match found {
+        move |app, found| match found {
+            _ if app.model.chat.conversation().chat.draft_key() != key.as_ref() => {}
             Some(ClipboardAttachment::FilePath { path }) => {
                 // The text paste may have inserted the path or URI as well; drop it again.
                 let store = app.store();
@@ -190,23 +201,25 @@ fn paste(app: &Rc<MainPresenter>) {
     );
 }
 
-/// Upload all staged attachments, then post them with `body`.
-pub fn send_with_attachment(
-    app: &Rc<MainPresenter>,
-    channel: u16,
-    body: String,
-    message: crate::chat::delivery::Outgoing,
-) {
-    let pending = staged::take(app);
+/// Keep the submitted draft separate from anything typed while uploading.
+/// Retry starts at the first unfinished file, retaining the original post ID.
+pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outgoing) {
+    let channel = message.key.channel;
+    if message.remaining.is_empty() {
+        message.remaining = staged::take(app).into();
+    }
+    let pending = &message.remaining;
     if pending.is_empty() {
         return;
     }
     let count = pending.len();
     let total_bytes: u64 = pending.iter().map(|p| p.size).sum();
     let first_name = pending[0].name.clone();
-    let store = app.store();
-    store.set_uploading(true);
-    store.set_upload_text(
+    let key = message.key.clone();
+    let id = message.post.client_id;
+    delivery::upload_started(
+        &app.model.chat,
+        &message,
         if count == 1 {
             format!("Uploading {first_name} ({})...", format_bytes(total_bytes))
         } else {
@@ -214,9 +227,7 @@ pub fn send_with_attachment(
         }
         .into(),
     );
-    store.set_composer(SharedString::new());
     let ctrl = app.ctrl();
-    let restore = body.clone();
     let (prog_tx, mut prog_rx) = watch::channel::<Option<(usize, String, TransferProgress)>>(None);
     let weak_app = Rc::downgrade(app);
     let _ = slint::spawn_local(async move {
@@ -253,53 +264,63 @@ pub fn send_with_attachment(
                     format!("{prefix}Downloading {upload_name} ({pct}%)")
                 }
             };
-            app.store().set_upload_text(text.into());
+            delivery::upload_progress(&app.model.chat, &key, id, text.into());
         }
     });
     app.spawn(
         async move {
-            let mut uploaded_ids = Vec::with_capacity(pending.len());
-            for (idx, item) in pending.into_iter().enumerate() {
-                let item_name = item.name.clone();
-                let tx = prog_tx.clone();
-                let observer = TransferObserver {
-                    control: None,
-                    speed_limit_bps: None,
-                    on_progress: Some(Arc::new(move |p| {
-                        let _ = tx.send(Some((idx, item_name.clone(), p)));
-                    })),
-                };
-                let meta = match item.source {
-                    Source::File(path) => {
-                        ctrl.upload_media_file_with_progress(
-                            channel,
-                            &path,
-                            Some(item.mime),
-                            &observer,
-                        )
-                        .await?
-                        .meta
-                    }
-                    Source::Bytes(bytes) => {
-                        ctrl.upload_media_bytes(channel, item.name, item.mime, bytes)
-                            .await?
-                    }
-                };
-                uploaded_ids.push(meta.media_id);
+            let result = async {
+                let batch = ctrl
+                    .chat_upload_batch(message.key.server, &message.key.identity)
+                    .await?;
+                while let Some(item) = message.remaining.front() {
+                    let idx = count - message.remaining.len();
+                    let item_name = item.name.clone();
+                    let tx = prog_tx.clone();
+                    let observer = TransferObserver {
+                        control: None,
+                        speed_limit_bps: None,
+                        on_progress: Some(Arc::new(move |p| {
+                            let _ = tx.send(Some((idx, item_name.clone(), p)));
+                        })),
+                    };
+                    let meta = match &item.source {
+                        Source::File(path) => {
+                            batch
+                                .upload_media_file_with_progress(
+                                    channel,
+                                    path,
+                                    Some(item.mime.clone()),
+                                    &observer,
+                                )
+                                .await?
+                                .meta
+                        }
+                        Source::Bytes(bytes) => {
+                            batch
+                                .upload_media_bytes(
+                                    channel,
+                                    item.name.clone(),
+                                    item.mime.clone(),
+                                    bytes.clone(),
+                                )
+                                .await?
+                        }
+                    };
+                    message.uploaded(meta.media_id);
+                }
+                Ok::<_, mumina_client_core::ClientError>(())
             }
-            Ok::<_, mumina_client_core::ClientError>(message.with_attachments(uploaded_ids))
+            .await;
+            (message, result)
         },
-        move |app, res| {
-            let store = app.store();
-            store.set_uploading(false);
-            store.set_upload_text(SharedString::new());
+        move |app, (post, res)| {
+            delivery::upload_finished(&app.model.chat, &post);
             staged::sync(app);
             match res {
-                Ok(post) => crate::chat::delivery::submit(&app.model.chat, post),
+                Ok(()) => delivery::submit(&app.model.chat, post),
                 Err(e) => {
-                    if store.get_composer().is_empty() {
-                        store.set_composer(restore.into());
-                    }
+                    delivery::failed(&app.model.chat, post);
                     app.error(format!("Upload failed: {e}"));
                 }
             }
@@ -307,78 +328,64 @@ pub fn send_with_attachment(
     );
 }
 
-/// Download and decode an inline preview once per media id.
-pub fn load_thumb(app: &Rc<MainPresenter>, att: AttachmentMetaDto) {
-    {
-        let mut st = app.model.chat.conversation_mut();
-        if st.chat.thumbs.contains_key(&att.media_id) {
-            return;
-        }
-        st.chat.thumbs.insert(att.media_id.clone(), Thumb::Loading);
-    }
-    let ctrl = app.ctrl();
-    let id = att.media_id.clone();
-    app.spawn(
-        async move { download_decoded(&ctrl, &att.media_id, THUMB_W, THUMB_H).await },
-        move |app, res| {
-            let thumb = match res {
-                Ok(buf) => Thumb::Ready {
-                    width: buf.width(),
-                    height: buf.height(),
-                    image: slint::Image::from_rgba8(buf),
-                },
-                Err(e) => {
-                    tracing::debug!("preview of {id} failed: {e}");
-                    Thumb::Failed
-                }
-            };
-            app.model
-                .chat
-                .conversation_mut()
-                .chat
-                .thumbs
-                .insert(id, thumb);
-            crate::chat::render(&app.model.chat);
-        },
-    );
-}
-
-fn pump_video_thumbs(app: &Rc<MainPresenter>) {
+/// Virtualized chat rows share one three-slot queue, scoped to the current
+/// connection. Old completions cannot repopulate the cache after a session change.
+fn pump_thumbs(app: &Rc<MainPresenter>) {
+    const DECODED_BUDGET: u64 = 24 * 1024 * 1024;
     loop {
-        let Some(id) = app.model.chat.conversation_mut().chat.video_thumbs.next() else {
-            return;
+        let (id, kind, epoch, server) = {
+            let mut st = app.model.chat.conversation_mut();
+            let Some(id) = st.chat.thumbs.next() else {
+                return;
+            };
+            let Some(kind) = st.chat.thumb_kind(&id) else {
+                st.chat.thumbs.cancel(&id);
+                continue;
+            };
+            let server = st
+                .snap
+                .as_deref()
+                .map(crate::thumb_cache::server_key)
+                .unwrap_or_default();
+            (id, kind, st.chat.epoch, server)
         };
         let ctrl = app.ctrl();
         let media_id = id.clone();
-        let server = app
-            .model
-            .st
-            .borrow()
-            .snap
-            .as_deref()
-            .map(crate::thumb_cache::server_key)
-            .unwrap_or_default();
         app.spawn(
-            async move { crate::thumb_cache::preview(&ctrl, &server, &media_id, 320, 240).await },
+            async move {
+                // Older servers and servers without FFmpeg may lack image previews.
+                let (w, h) = if kind == 1 {
+                    (THUMB_W, THUMB_H)
+                } else {
+                    (320, 240)
+                };
+                match crate::thumb_cache::preview(&ctrl, &server, &media_id, w, h).await {
+                    Err(_) if kind == 1 => pixels::download_inline(&ctrl, &media_id, w, h).await,
+                    other => other,
+                }
+            },
             move |app, result| {
+                let chat = &app.model.chat;
+                if chat.conversation().chat.epoch != epoch {
+                    return;
+                }
                 let image = match result {
                     Ok(buf) => Some(slint::Image::from_rgba8(buf)),
                     Err(error) => {
-                        tracing::debug!("video preview of {id} failed: {error}");
+                        tracing::debug!("preview of {id} failed: {error}");
                         None
                     }
                 };
-                let ready = image.is_some();
-                app.model
-                    .chat
-                    .conversation_mut()
-                    .chat
-                    .video_thumbs
-                    .done(&id, image);
-                if ready {
-                    crate::chat::render(&app.model.chat);
+                let evicted =
+                    chat.conversation_mut()
+                        .chat
+                        .thumbs
+                        .finish(&id, image, DECODED_BUDGET);
+                for old in evicted {
+                    crate::chat::update_thumb(chat, &old);
                 }
-                pump_video_thumbs(app);
+                crate::chat::update_thumb(chat, &id);
+                pump_thumbs(app);
             },
         );
     }

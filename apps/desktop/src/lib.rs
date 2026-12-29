@@ -35,6 +35,7 @@ mod links;
 mod logging;
 mod media;
 mod media_pump;
+mod moderation;
 mod music;
 mod notify;
 mod pages;

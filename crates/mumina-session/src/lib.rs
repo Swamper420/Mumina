@@ -95,6 +95,8 @@ pub enum ClientError {
     Video(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("not connected to a server")]
     NotConnected,
+    #[error("the server has to be updated before it can do that")]
+    ServerTooOld,
     #[error("connection attempt cancelled")]
     Cancelled,
     #[error("invalid parameter: {0}")]

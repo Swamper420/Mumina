@@ -135,6 +135,13 @@ impl ClientSession {
             .map_err(|_| ClientError::ChannelClosed)
     }
 
+    /// End the screen share of a peer. An older server would drop us for asking.
+    pub async fn stop_peer_screen_share(&self, session_id: SessionId) -> Result<(), ClientError> {
+        self.require_moderation()?;
+        self.send_control(ControlMessage::StopPeerScreenShare { session_id })
+            .await
+    }
+
     pub async fn kick_peer(
         &self,
         session_id: SessionId,

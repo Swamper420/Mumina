@@ -1,9 +1,9 @@
 //! Configuration types, lock-free shared state, and command handles for `AudioEngine`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, PoisonError};
 
 use mumina_protocol::SessionId;
 
@@ -12,6 +12,7 @@ use crate::devices::{DeviceChoice, DeviceMatch};
 use crate::jitter::{JitterBufferConfig, JitterPacket};
 use crate::normalizer::NormalizerConfig;
 use crate::opus_codec::OpusConfig;
+use crate::pipeline::EncodedVoiceFrame;
 use crate::{DenoiserStatus, INTERNAL_SAMPLE_RATE_HZ, MixerTelemetry};
 
 /// Configuration for client-side noise suppression inside `AudioEngine`.
@@ -38,6 +39,14 @@ impl Default for DenoiserEngineConfig {
     }
 }
 
+/// Held by the workers of the running engine. A replacement waits here until the engine before it
+/// has closed its devices, because some devices can only be opened once.
+#[derive(Debug, Default)]
+pub struct DeviceTurns {
+    pub(super) input: std::sync::Mutex<()>,
+    pub(super) output: std::sync::Mutex<()>,
+}
+
 /// Configuration used to start `AudioEngine` capture & playback threads.
 #[derive(Debug, Clone)]
 pub struct AudioEngineConfig {
@@ -48,6 +57,8 @@ pub struct AudioEngineConfig {
     /// While above zero, nothing the microphone hears is sent or tested: the user is recording
     /// a sound for themselves. Shared so it outlives a restart of the engine.
     pub capture_holds: Arc<AtomicU32>,
+    /// Shared by the engines that replace each other.
+    pub device_turns: Arc<DeviceTurns>,
     /// None for normal capture, Some(false) for silent monitoring,
     /// Some(true) for audible loopback. Neither test sends voice.
     pub mic_test_playback: Option<bool>,
@@ -80,6 +91,7 @@ impl Default for AudioEngineConfig {
             initially_muted: false,
             initially_deafened: false,
             capture_holds: Arc::default(),
+            device_turns: Arc::default(),
             mic_test_playback: None,
             input_device: None,
             output_device: None,
@@ -149,7 +161,15 @@ pub(super) enum PlaybackCommand {
 }
 
 pub(super) struct SharedAudioState {
+    /// Where the capture thread sends voice from now on, after a change of channel.
+    pub(super) new_uplink: std::sync::Mutex<Option<SyncSender<EncodedVoiceFrame>>>,
     pub(super) stop: AtomicBool,
+    pub(super) startup_error: std::sync::OnceLock<String>,
+    pub(super) startup_changed: AtomicBool,
+    pub(super) listen_only: AtomicBool,
+    pub(super) queue_drops: AtomicU32,
+    pub(super) underruns: AtomicU32,
+    pub(super) playback_depth_ms: AtomicU32,
     pub(super) muted: AtomicBool,
     pub(super) deafened: AtomicBool,
     pub(super) capture_holds: Arc<AtomicU32>,
@@ -188,7 +208,14 @@ pub(super) struct SharedAudioState {
 impl SharedAudioState {
     pub(super) fn from_config(cfg: &AudioEngineConfig) -> Self {
         Self {
+            new_uplink: std::sync::Mutex::new(None),
             stop: AtomicBool::new(false),
+            startup_error: Default::default(),
+            startup_changed: AtomicBool::new(false),
+            listen_only: AtomicBool::new(false),
+            queue_drops: AtomicU32::new(0),
+            underruns: AtomicU32::new(0),
+            playback_depth_ms: AtomicU32::new(0),
             muted: AtomicBool::new(cfg.initially_muted),
             deafened: AtomicBool::new(cfg.initially_deafened),
             capture_holds: Arc::clone(&cfg.capture_holds),
@@ -225,9 +252,35 @@ impl SharedAudioState {
         }
     }
 
+    /// Unmuting is the consent that a microphone missing at the start waits for.
+    pub(super) fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+        if !muted {
+            self.listen_only.store(false, Ordering::Release);
+        }
+    }
+
+    pub(super) fn take_new_uplink(&self) -> Option<SyncSender<EncodedVoiceFrame>> {
+        self.new_uplink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Wait until the engine before this one has closed its device. `None` if this one was
+    /// replaced in the meantime.
+    pub(super) fn wait_turn<'a>(
+        &self,
+        turn: &'a std::sync::Mutex<()>,
+    ) -> Option<std::sync::MutexGuard<'a, ()>> {
+        let turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        (!self.stop.load(Ordering::Acquire)).then_some(turn)
+    }
+
     /// Muted, deafened, or recording a sound for themselves.
     pub(super) fn is_input_blocked(&self) -> bool {
         self.muted.load(Ordering::Relaxed)
+            || self.listen_only.load(Ordering::Acquire)
             || self.deafened.load(Ordering::Relaxed)
             || self.capture_holds.load(Ordering::Acquire) > 0
     }
@@ -297,5 +350,46 @@ impl AudioCueHandle {
             self.playback_tx.try_send(PlaybackCommand::PlayCue(cue)),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_replaced_engine_never_opens_a_device_after_the_one_before_it() {
+        let turns = Arc::new(DeviceTurns::default());
+        let running = turns.input.lock().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let wait = |name: &'static str| {
+            let shared = Arc::new(SharedAudioState::from_config(&AudioEngineConfig::default()));
+            let (turns, tx, worker) = (Arc::clone(&turns), tx.clone(), Arc::clone(&shared));
+            let thread = thread::spawn(move || {
+                let turn = worker.wait_turn(&turns.input);
+                tx.send((name, turn.is_some())).unwrap();
+            });
+            (shared, thread)
+        };
+        let (replaced, first) = wait("replaced");
+        let (_current, second) = wait("current");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "the device is still in use"
+        );
+        replaced.stop.store(true, Ordering::Release);
+        drop(running);
+
+        let mut opened: Vec<_> = (0..2)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        opened.sort_unstable();
+        assert_eq!(opened, [("current", true), ("replaced", false)]);
+        first.join().unwrap();
+        second.join().unwrap();
     }
 }

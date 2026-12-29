@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::support::{invite_request, open_store};
+use super::support::{admin_request, invite_request, open_store};
 use mumina_client_core::{
     ClientController, CodecPreference, ConnectRequest, ConnectResult, DecodedPixelFormat,
     SyntheticScreenCapturer, VideoCodec, VideoPull, VideoPullMode,
@@ -504,5 +504,73 @@ async fn h264_two_presenters_native_decode_and_encoded_watchers() {
     let _ = server.handle.await;
     for d in [dir_a, dir_b, dir_c, dir_d, server.dir] {
         let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[tokio::test]
+async fn an_admin_stops_a_share_and_the_next_one_still_runs() {
+    let server = start_server("admin-stop").await;
+    let jpeg = |s: &mut mumina_client_core::ClientSettings| {
+        s.screen_share_codec = CodecPreference::Jpeg;
+    };
+    let (ann, ann_id, dir_a) = connect_client(&server, "admin-stop-ann", "Ann", jpeg).await;
+    let dir_r = temp_dir("admin-stop-root");
+    let _ = std::fs::remove_dir_all(&dir_r);
+    let root = ClientController::open_in_dir(&dir_r).expect("open root");
+    root.connect(ConnectRequest {
+        expected_fingerprint: Some(server.fingerprint.clone()),
+        ..admin_request(&server.store, server.addr, "Root").await
+    })
+    .await
+    .expect("connect root");
+    assert!(root.snapshot().await.can_manage_channels());
+    let wait = Duration::from_secs(5);
+    wait_for_snapshot(&ann, wait, |s| !s.can_manage_channels()).await;
+
+    let channel = ann.snapshot().await.channels[0].id;
+    ann.join_channel(Some(channel)).await.expect("join");
+    wait_for_snapshot(&ann, wait, |s| s.current_channel_id == Some(channel)).await;
+    let share = || {
+        ann.start_screen_share_with_capturer(
+            Box::new(SyntheticScreenCapturer::new(320, 180, 10)),
+            Some("Ann's screen".to_string()),
+        )
+    };
+    let shared = |s: &mumina_client_core::ClientSnapshot| {
+        s.active_screen_shares
+            .iter()
+            .any(|share| share.session_id == ann_id)
+    };
+    share().await.expect("share");
+    wait_for_snapshot(&root, wait, shared).await;
+    wait_for_snapshot(&ann, wait, shared).await;
+    root.stop_peer_screen_share(ann_id).await.expect("stop");
+    wait_for_snapshot(&ann, wait, |s| {
+        s.local_screen_sharing.is_none()
+            && s.screen_share_error
+                .as_ref()
+                .is_some_and(|e| e.contains("admin"))
+    })
+    .await;
+    wait_for_snapshot(&root, wait, |s| !shared(s)).await;
+
+    // The answer to our own stop must not end the share that follows it at once.
+    share().await.expect("share again");
+    wait_for_snapshot(&ann, wait, shared).await;
+    ann.stop_screen_share().await.expect("own stop");
+    share().await.expect("a third time");
+    wait_for_snapshot(&root, wait, shared).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = ann.snapshot().await;
+    assert!(now.local_screen_sharing.is_some(), "{now:?}");
+    assert!(now.screen_share_error.is_none());
+
+    for client in [&ann, &root] {
+        client.disconnect().await;
+    }
+    let _ = server.shutdown_tx.send(true);
+    let _ = server.handle.await;
+    for dir in [dir_a, dir_r, server.dir] {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

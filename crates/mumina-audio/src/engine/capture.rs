@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::Stream;
-use ringbuf::traits::{Consumer, Split};
+use ringbuf::traits::{Consumer, Observer, Split};
 use ringbuf::{HeapCons, HeapRb};
 
 use crate::devices::{DeviceMatch, Direction};
@@ -27,6 +27,9 @@ use super::config::{
 };
 use super::cpal_io::{build_capture_stream, pick_input_config};
 use super::recovery::{DeviceWatch, Step, StreamHealth, open_device};
+
+/// The longest that sound stays inside the device, the canceller, the denoiser and the encoder.
+const PIPELINE_MS: u32 = 60;
 
 /// First-order 48 kHz IIR high-pass filter (DC + rumble removal).
 struct OnePoleHpf {
@@ -144,6 +147,7 @@ pub(super) fn build_denoiser(cfg: &DenoiserEngineConfig) -> (Box<dyn Denoiser>, 
 struct Input {
     _stream: Stream,
     cons: HeapCons<f32>,
+    rate: u32,
     resampler: LinearCubicResampler,
     health: Arc<StreamHealth>,
     fit: DeviceMatch,
@@ -165,6 +169,7 @@ impl Input {
             Ok(Self {
                 _stream: stream,
                 cons,
+                rate: device_rate,
                 resampler: LinearCubicResampler::new(device_rate, INTERNAL_SAMPLE_RATE_HZ),
                 health,
                 fit: DeviceMatch::Exact,
@@ -172,6 +177,30 @@ impl Input {
         })?;
         input.fit = fit;
         Ok(input)
+    }
+
+    /// How much was recorded but not looked at yet.
+    fn queued_ms(&self) -> usize {
+        self.cons.occupied_len() * 1000 / self.rate.max(1) as usize
+    }
+}
+
+/// Voice may start without a microphone. If one turns up later, it must not go live by itself.
+struct FirstOpen {
+    pending: bool,
+}
+
+impl FirstOpen {
+    fn opened(&mut self) {
+        self.pending = false;
+    }
+
+    /// Called from the thread that would send, so even a recovery before the controller's next
+    /// tick stays silent.
+    fn failed(&mut self, shared: &SharedAudioState) {
+        if std::mem::take(&mut self.pending) {
+            shared.listen_only.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -204,20 +233,27 @@ pub(super) fn run_capture_thread(
     shared: Arc<SharedAudioState>,
     encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
     loopback_tx: SyncSender<PlaybackCommand>,
-    ready_tx: SyncSender<Result<(), AudioError>>,
 ) {
-    let setup = Input::open(&config).and_then(|i| Ok((i, build_processor(&config, &shared)?)));
-    let (first, processor) = match setup {
-        Ok(parts) => parts,
+    let processor = match build_processor(&config, &shared) {
+        Ok(processor) => processor,
         Err(err) => {
-            let _ = ready_tx.send(Err(err));
+            let _ = shared.startup_error.set(err.to_string());
+            shared
+                .listen_only
+                .store(encoded_tx.is_some(), Ordering::Release);
+            shared.startup_changed.store(true, Ordering::Release);
             return;
         }
     };
+    shared.startup_changed.store(true, Ordering::Release);
+    // Declared before the stream, so that it is let go of after the device has closed.
+    let Some(_turn) = shared.wait_turn(&config.device_turns.input) else {
+        return;
+    };
     let mut watch = DeviceWatch::new(Direction::Input, config.input_device.clone());
-    watch.opened(Instant::now(), &first.health, first.fit);
-    shared.input_state.set(DeviceState::of(first.fit));
-    let _ = ready_tx.send(Ok(()));
+    let mut first_open = FirstOpen {
+        pending: encoded_tx.is_some(),
+    };
 
     let frame_samples = processor.frame_samples();
     let mut voice = VoiceSender {
@@ -225,17 +261,23 @@ pub(super) fn run_capture_thread(
         hpf: OnePoleHpf::new(config.high_pass_filter_hz),
         frame_ms: config.opus_config.frame_duration.ms().max(1),
         ptt_hold_remaining_ms: 0,
+        hold_back_ms: 0,
         shared: Arc::clone(&shared),
         encoded_tx,
         loopback_tx,
     };
-    let mut input = Some(first);
+    let mut input: Option<Input> = None;
     let mut canceller: Option<LiveEchoCanceller> = None;
     let mut raw_buf = Vec::<f32>::with_capacity(2048);
     let mut fresh = Vec::<f32>::with_capacity(8192);
     let mut pcm_48k = Vec::<f32>::with_capacity(frame_samples * 4);
 
     while !shared.stop.load(Ordering::Acquire) {
+        if let Some(encoded_tx) = shared.take_new_uplink() {
+            let queued_ms = input.as_ref().map_or(0, Input::queued_ms)
+                + pcm_48k.len() * 1000 / INTERNAL_SAMPLE_RATE_HZ as usize;
+            voice.switch_uplink(encoded_tx, queued_ms as u32);
+        }
         match watch.step(Instant::now()) {
             Step::Keep => {}
             Step::Lost => {
@@ -251,10 +293,12 @@ pub(super) fn run_capture_thread(
                         watch.opened(Instant::now(), &opened.health, opened.fit);
                         shared.input_state.set(DeviceState::of(opened.fit));
                         input = Some(opened);
+                        first_open.opened();
                         // Another microphone, another echo path.
                         canceller = None;
                     }
                     Err(_) => {
+                        first_open.failed(&shared);
                         watch.open_failed(Instant::now());
                         shared.input_state.set(DeviceState::Missing);
                         shared.clear_input_levels();
@@ -311,12 +355,20 @@ struct VoiceSender {
     hpf: OnePoleHpf,
     frame_ms: u32,
     ptt_hold_remaining_ms: u32,
+    /// How much longer the sound may be from before a change of channel.
+    hold_back_ms: u32,
     shared: Arc<SharedAudioState>,
     encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
     loopback_tx: SyncSender<PlaybackCommand>,
 }
 
 impl VoiceSender {
+    /// Voice goes to `encoded_tx` once `queued_ms` and all that is still on its way are through.
+    fn switch_uplink(&mut self, encoded_tx: SyncSender<EncodedVoiceFrame>, queued_ms: u32) {
+        self.encoded_tx = Some(encoded_tx);
+        self.hold_back_ms = queued_ms + PIPELINE_MS;
+    }
+
     fn apply_changed_params(&mut self) {
         let shared = &self.shared;
         if shared.vad_dirty.swap(false, Ordering::AcqRel) {
@@ -367,6 +419,8 @@ impl VoiceSender {
 
     fn send(&mut self, frame: &mut [f32]) {
         self.apply_changed_params();
+        let held_back = self.hold_back_ms > 0;
+        self.hold_back_ms = self.hold_back_ms.saturating_sub(self.frame_ms);
         self.hpf.process_in_place(frame);
         let muted = self.shared.is_input_blocked();
         let loopback = self.shared.loopback_enabled.load(Ordering::Acquire);
@@ -393,8 +447,11 @@ impl VoiceSender {
                     },
                 });
             }
-        } else if let Some(tx) = &self.encoded_tx {
-            let _ = tx.try_send(encoded);
+        } else if !held_back
+            && let Some(tx) = &self.encoded_tx
+            && tx.try_send(encoded).is_err()
+        {
+            self.shared.queue_drops.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -419,5 +476,76 @@ impl VoiceSender {
         shared
             .local_speaking
             .store(outcome.speaking && !muted, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{self, Receiver};
+
+    use super::*;
+
+    #[test]
+    fn only_a_microphone_missing_from_the_start_waits_for_an_unmute() {
+        let shared = SharedAudioState::from_config(&AudioEngineConfig::default());
+        let mut live = FirstOpen { pending: true };
+        live.failed(&shared);
+        assert!(shared.is_input_blocked());
+        live.opened();
+        assert!(shared.is_input_blocked(), "it came back by itself");
+        shared.set_muted(false);
+        assert!(!shared.is_input_blocked());
+        live.failed(&shared);
+        assert!(!shared.is_input_blocked(), "the user already unmuted");
+
+        // Losing one that worked, or a microphone test: neither needs consent again.
+        for (mut first, opened) in [
+            (FirstOpen { pending: true }, true),
+            (FirstOpen { pending: false }, false),
+        ] {
+            let shared = SharedAudioState::from_config(&AudioEngineConfig::default());
+            if opened {
+                first.opened();
+            }
+            first.failed(&shared);
+            assert!(!shared.is_input_blocked());
+        }
+    }
+
+    #[test]
+    fn nothing_said_before_a_change_of_channel_is_sent_after_it() {
+        let config = AudioEngineConfig {
+            ptt_mode: true,
+            ..Default::default()
+        };
+        let shared = Arc::new(SharedAudioState::from_config(&config));
+        shared.ptt_pressed.store(true, Ordering::Relaxed);
+        let (old_tx, old_rx) = mpsc::sync_channel(64);
+        let (loopback_tx, _loopback_rx) = mpsc::sync_channel(1);
+        let mut voice = VoiceSender {
+            processor: build_processor(&config, &shared).unwrap(),
+            hpf: OnePoleHpf::new(0),
+            frame_ms: config.opus_config.frame_duration.ms(),
+            ptt_hold_remaining_ms: 0,
+            hold_back_ms: 0,
+            shared,
+            encoded_tx: Some(old_tx),
+            loopback_tx,
+        };
+        let frame = vec![0.1_f32; voice.processor.frame_samples()];
+        let send = |voice: &mut VoiceSender| voice.send(&mut frame.clone());
+        let received = |rx: &Receiver<EncodedVoiceFrame>| rx.try_iter().count() as u32;
+        send(&mut voice);
+        assert_eq!(received(&old_rx), 1);
+
+        let (new_tx, new_rx) = mpsc::sync_channel(64);
+        voice.switch_uplink(new_tx, 20);
+        let held = (20 + PIPELINE_MS).div_ceil(voice.frame_ms);
+        for _ in 0..held {
+            send(&mut voice);
+        }
+        assert_eq!((received(&old_rx), received(&new_rx)), (0, 0));
+        send(&mut voice);
+        assert_eq!(received(&new_rx), 1, "speech goes on without a new start");
     }
 }

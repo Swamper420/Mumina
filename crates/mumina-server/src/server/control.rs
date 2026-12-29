@@ -4,10 +4,43 @@ use mumina_protocol::{ControlMessage, SessionId};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-use crate::state::ScreenShareRequest;
+use crate::games::Games;
+use crate::state::{JoinChannelUpdate, ScreenShareRequest};
 
+use super::broadcast_control;
 use super::video::spawn_watcher_stream;
-use super::{broadcast_control, disconnect};
+
+/// Tell everyone that a peer changed channels.
+pub(super) async fn announce_move(update: JoinChannelUpdate, games: &Games) {
+    let targets = &update.control_targets;
+    if let Some((session_id, channel_id)) = update.stopped_share {
+        let stopped = ControlMessage::ScreenShareStopped {
+            session_id,
+            channel_id,
+        };
+        broadcast_control(targets, stopped).await;
+    }
+    let (session_id, channel_id) = (update.peer.session_id, update.peer.channel_id);
+    broadcast_control(targets, ControlMessage::PeerUpdated(update.peer)).await;
+    games.moved(session_id, channel_id).await;
+}
+
+/// End the screen share of `session_id` and tell everyone. `false` when there is none.
+pub(super) async fn stop_screen_share(session_id: SessionId, shared: &super::Shared) -> bool {
+    let stopped = shared.state.write().await.stop_screen_share(session_id);
+    let Some((channel_id, peer, targets)) = stopped else {
+        return false;
+    };
+    if let Some(peer) = peer {
+        broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
+    }
+    let stopped = ControlMessage::ScreenShareStopped {
+        session_id,
+        channel_id,
+    };
+    broadcast_control(&targets, stopped).await;
+    true
+}
 
 pub(super) async fn handle_control_message(
     msg: ControlMessage,
@@ -28,23 +61,8 @@ pub(super) async fn handle_control_message(
             let update = parties
                 .membership(state, |s| s.join_channel(session_id, channel_id))
                 .await;
-            if let Some(upd) = update {
-                if let Some((sid, cid)) = upd.stopped_share {
-                    broadcast_control(
-                        &upd.control_targets,
-                        ControlMessage::ScreenShareStopped {
-                            session_id: sid,
-                            channel_id: cid,
-                        },
-                    )
-                    .await;
-                }
-                broadcast_control(
-                    &upd.control_targets,
-                    ControlMessage::PeerUpdated(upd.peer.clone()),
-                )
-                .await;
-                games.moved(session_id, upd.peer.channel_id).await;
+            if let Some(update) = update {
+                announce_move(update, games).await;
             }
         }
         ControlMessage::CreateChannel { name, description } => {
@@ -124,104 +142,15 @@ pub(super) async fn handle_control_message(
                 }
             }
         }
-        ControlMessage::ServerMutePeer {
-            session_id: target_id,
-            muted,
-        } => {
-            let is_admin = state.read().await.is_admin(session_id);
-            if !is_admin {
+        ControlMessage::ServerMutePeer { .. }
+        | ControlMessage::MovePeer { .. }
+        | ControlMessage::KickPeer { .. }
+        | ControlMessage::StopPeerScreenShare { .. } => {
+            if let Err(message) =
+                super::moderation::handle(msg, session_id, shared, control_tx).await
+            {
                 let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Only server admins can server-mute peers".to_string(),
-                    })
-                    .await;
-                return true;
-            }
-            let updated = state.write().await.set_server_muted(target_id, muted);
-            if let Some((peer, targets)) = updated {
-                broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
-            } else {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Target peer is not connected".to_string(),
-                    })
-                    .await;
-            }
-        }
-        ControlMessage::MovePeer {
-            session_id: target_id,
-            channel_id,
-        } => {
-            let is_admin = state.read().await.is_admin(session_id);
-            if !is_admin {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Only server admins can move peers".to_string(),
-                    })
-                    .await;
-                return true;
-            }
-            let update = parties
-                .membership(state, |s| s.join_channel(target_id, channel_id))
-                .await;
-            if let Some(upd) = update {
-                if let Some((sid, cid)) = upd.stopped_share {
-                    broadcast_control(
-                        &upd.control_targets,
-                        ControlMessage::ScreenShareStopped {
-                            session_id: sid,
-                            channel_id: cid,
-                        },
-                    )
-                    .await;
-                }
-                broadcast_control(
-                    &upd.control_targets,
-                    ControlMessage::PeerUpdated(upd.peer.clone()),
-                )
-                .await;
-                games.moved(target_id, upd.peer.channel_id).await;
-            } else {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Target peer or channel not found".to_string(),
-                    })
-                    .await;
-            }
-        }
-        ControlMessage::KickPeer {
-            session_id: target_id,
-            reason,
-        } => {
-            let is_admin = state.read().await.is_admin(session_id);
-            if !is_admin {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Only server admins can kick peers".to_string(),
-                    })
-                    .await;
-                return true;
-            }
-            if target_id == session_id {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "You cannot kick yourself".to_string(),
-                    })
-                    .await;
-                return true;
-            }
-            let target = state.read().await.kick_target(target_id);
-            if let Some((target_conn, target_tx)) = target {
-                let msg = reason
-                    .map(|r| r.trim().to_string())
-                    .filter(|r| !r.is_empty())
-                    .unwrap_or_else(|| "Kicked by server administrator".to_string());
-                disconnect(target_conn, &target_tx, &msg);
-            } else {
-                let _ = control_tx
-                    .send(ControlMessage::ControlError {
-                        message: "Target peer is not connected".to_string(),
-                    })
+                    .send(ControlMessage::ControlError { message })
                     .await;
             }
         }
@@ -328,23 +257,7 @@ pub(super) async fn handle_control_message(
             }
         }
         ControlMessage::StopScreenShare => {
-            let stopped = {
-                let mut guard = state.write().await;
-                guard.stop_screen_share(session_id)
-            };
-            if let Some((channel_id, updated_peer, targets)) = stopped {
-                if let Some(peer) = updated_peer {
-                    broadcast_control(&targets, ControlMessage::PeerUpdated(peer)).await;
-                }
-                broadcast_control(
-                    &targets,
-                    ControlMessage::ScreenShareStopped {
-                        session_id,
-                        channel_id,
-                    },
-                )
-                .await;
-            }
+            stop_screen_share(session_id, shared).await;
         }
         ControlMessage::WatchScreenShare {
             presenter_session_id,

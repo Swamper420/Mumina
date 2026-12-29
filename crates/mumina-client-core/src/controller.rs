@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use directories::UserDirs;
-use mumina_audio::{AudioDeviceInventory, AudioEngine, DeviceState, SoundCue, list_audio_devices};
+use mumina_audio::{
+    AudioDeviceInventory, AudioEngine, DeviceState, DeviceTurns, SoundCue, list_audio_devices,
+};
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{ChannelId, PeerInfo, SessionId};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
@@ -38,7 +40,10 @@ mod watch_party;
 
 mod audio_settings;
 mod chat;
+mod chat_transfer;
+pub use chat_transfer::ChatUploadBatch;
 mod connect;
+mod pending_joins;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -78,12 +83,16 @@ struct ReconnectTarget {
 
 struct VoiceRuntime {
     audio: Option<AudioEngine>,
+    device_turns: Arc<DeviceTurns>,
     hotkey: Box<dyn HotkeyBackend>,
     manual_ptt: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
     self_muted: bool,
     self_deafened: bool,
+    /// The microphone was missing and muted us, and the server hasn't been told.
+    mute_untold: bool,
     current_channel_id: Option<ChannelId>,
+    pending_joins: pending_joins::PendingJoins,
     audio_error: Option<String>,
     /// The microphone and the speakers as last told to the UI.
     device_states: (DeviceState, DeviceState),
@@ -98,6 +107,9 @@ struct VoiceRuntime {
 
 struct ScreenShareRuntime {
     local_share: Option<ActiveLocalShare>,
+    /// Shares started here that the server has not announced yet. Until it has, a stop it
+    /// announces is about an earlier share, not the current one.
+    unannounced_shares: u32,
     watching: BTreeSet<SessionId>,
     local_video_preview: bool,
     screen_share_error: Option<String>,
@@ -202,6 +214,7 @@ impl ControllerState {
     fn reset_video_receive(&mut self) {
         self.leave_watch_party();
         self.screen.watching.clear();
+        self.screen.unannounced_shares = 0;
         self.screen.video_hub.close_all();
         self.screen.video_hub.set_session(None);
     }
@@ -224,6 +237,12 @@ impl ControllerState {
         Arc::clone(&self.voice.active_channel_atomic)
     }
 
+    /// The connection is over, or a new one begins: nothing is on its way to the server.
+    fn forget_voice_requests(&mut self) {
+        self.voice.pending_joins = Default::default();
+        self.voice.mute_untold = false;
+    }
+
     fn stop_audio(&mut self) {
         self.voice.active_channel_atomic.store(0, Ordering::Release);
         if self.voice.current_channel_id.is_none() || self.reconnect_target.is_none() {
@@ -233,8 +252,13 @@ impl ControllerState {
             handle.abort();
         }
         self.cue_router.set_audio_handle(None);
-        if let Some(mut audio) = self.voice.audio.take() {
-            audio.stop();
+        if let Some(audio) = self.voice.audio.take() {
+            audio.request_stop();
+            if audio.listen_only() && !self.voice.self_muted {
+                self.voice.self_muted = true;
+                self.voice.mute_untold = true;
+            }
+            tokio::task::spawn_blocking(move || drop(audio));
         }
         self.voice.loopback_active = false;
         self.voice.local_speaking = false;
@@ -530,12 +554,15 @@ impl ClientController {
         let state = ControllerState {
             voice: VoiceRuntime {
                 audio: None,
+                device_turns: Arc::default(),
                 hotkey,
                 manual_ptt: Arc::clone(&manual_ptt),
                 active_channel_atomic: Arc::new(AtomicU16::new(0)),
                 self_muted: false,
                 self_deafened: false,
+                mute_untold: false,
                 current_channel_id: None,
+                pending_joins: Default::default(),
                 audio_error: None,
                 device_states: Default::default(),
                 devices,
@@ -548,6 +575,7 @@ impl ClientController {
             },
             screen: ScreenShareRuntime {
                 local_share: None,
+                unannounced_shares: 0,
                 watching: BTreeSet::new(),
                 local_video_preview: false,
                 screen_share_error: None,

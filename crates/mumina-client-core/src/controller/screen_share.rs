@@ -14,15 +14,16 @@ use mumina_video::{
     compute_scaled_dimensions, list_screen_sources, open_screen_capturer,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use super::share_audio::ShareAudioRequest;
-use super::{ClientController, ClientSnapshot, ControllerEvent};
-use crate::ClientError;
+use super::{ClientController, ClientSnapshot, ControllerEvent, ControllerState};
 use crate::settings::ClientSettings;
 use crate::video::sender::{SharePipelineParams, spawn_share_pipeline};
 use crate::video::{SharePipeline, VideoPull, VideoPullMode, VideoSinkHub};
+use crate::{ClientError, ClientSession};
 
 /// Result of probing every H.264 encoder on this machine (Settings -> Screen Share).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +123,22 @@ fn encoder_config_from_settings(settings: &ClientSettings) -> ScreenEncoderConfi
         jpeg_quality: settings.screen_share_jpeg_quality,
         tile_delta: settings.screen_share_tile_delta,
     }
+}
+
+/// Ask the server to announce a share, or the change to one, and keep track of the answer due.
+async fn request_share(
+    state: &RwLock<ControllerState>,
+    session: &ClientSession,
+    share: &ScreenShareInfo,
+) -> Result<(), ClientError> {
+    // Counted first, because the answer may be handled before the request returns.
+    state.write().await.screen.unannounced_shares += 1;
+    let sent = session.start_screen_share(share).await;
+    if sent.is_err() {
+        let waiting = &mut state.write().await.screen.unannounced_shares;
+        *waiting = waiting.saturating_sub(1);
+    }
+    sent
 }
 
 impl ClientController {
@@ -326,7 +343,7 @@ impl ClientController {
             has_audio: audio.is_some(),
             codec_profile: (enc_info.codec == VideoCodec::H264).then(|| "avc1.42E01E".to_string()),
         };
-        session.start_screen_share(&share_info).await?;
+        request_share(&self.state, &session, &share_info).await?;
         let video_sender = session.open_video_track_sender().await?;
 
         let mut pipeline = spawn_share_pipeline(SharePipelineParams {
@@ -416,7 +433,7 @@ impl ClientController {
                         info.fps = info.fps.min(30);
                         let session = state.read().await.session.clone();
                         if let Some(sess) = session {
-                            let _ = sess.start_screen_share(&info).await;
+                            let _ = request_share(&state, &sess, &info).await;
                         }
                         let snap = {
                             let mut guard = state.write().await;

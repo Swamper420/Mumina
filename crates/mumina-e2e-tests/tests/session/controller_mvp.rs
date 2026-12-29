@@ -648,3 +648,51 @@ async fn peer_audio_preferences_persist_across_restarts_and_reconnects() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+#[tokio::test]
+async fn joining_again_at_once_is_not_taken_for_a_move_by_an_admin() {
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let expected_fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let dir = temp_dir("rejoin");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let addr = server.local_addr().expect("local_addr");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(server.run(shutdown_rx));
+
+    let ctrl = ClientController::open_in_dir(&dir.join("client")).expect("open client");
+    let res = ctrl
+        .connect(ConnectRequest {
+            expected_fingerprint: Some(expected_fp),
+            ..invite_request(&store, addr, "Hasty").await
+        })
+        .await
+        .expect("connect");
+    assert!(matches!(res, ConnectResult::Connected { .. }));
+
+    // The answers to all of these arrive after the last request.
+    ctrl.set_mute(true).await.expect("mute");
+    ctrl.set_mute(false).await.expect("unmute");
+    for channel in [Some(1), None, Some(2), Some(1)] {
+        ctrl.join_channel(channel).await.expect("join");
+    }
+    for _ in 0..50 {
+        let snap = ctrl.snapshot().await;
+        assert_eq!(snap.current_channel_id, Some(1));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Without a microphone it is listen-only, which mutes too.
+    let snap = ctrl.snapshot().await;
+    assert!(!snap.self_muted || snap.audio_error.is_some());
+
+    ctrl.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server clean shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}

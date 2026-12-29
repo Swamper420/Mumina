@@ -25,6 +25,7 @@ export struct AccountRow {
     bot: bool,
     disabled: bool,
     online: bool,
+    muted: bool,
     is-self: bool,
 }
 
@@ -75,6 +76,11 @@ export global AccountState {
     in property <bool> invites-loading;
     in property <[AccountRow]> accounts;
     in property <bool> accounts-loading;
+    // The server can mute, rename and sign out members.
+    in property <bool> moderation;
+    // The member whose actions are shown, and the name typed for them.
+    in-out property <string> managed;
+    in-out property <string> rename-draft;
 
     // --- Confirmation of the last asked action ---
     in property <bool> confirm-open;
@@ -95,6 +101,9 @@ export global AccountState {
     callback ask-set-admin(string, bool);
     callback ask-set-disabled(string, bool);
     callback ask-recover(string);
+    callback ask-sign-out(string);
+    callback set-muted(string, bool);
+    callback rename(string);
     callback confirm();
     callback cancel-confirm();
 }

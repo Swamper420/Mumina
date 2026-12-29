@@ -13,6 +13,7 @@ const MAX_QUEUED: usize = 64;
 pub struct Thumbs {
     ready: HashMap<String, slint::Image>,
     order: VecDeque<String>,
+    decoded_bytes: u64,
     failed: HashSet<String>,
     queued: VecDeque<String>,
     in_flight: HashSet<String>,
@@ -55,23 +56,51 @@ impl Thumbs {
         Some(id)
     }
 
-    pub fn done(&mut self, id: &str, image: Option<slint::Image>) {
+    pub fn cancel(&mut self, id: &str) {
         self.in_flight.remove(id);
-        match image {
-            Some(image) => {
-                self.ready.insert(id.to_string(), image);
-                self.order.push_back(id.to_string());
-                while self.order.len() > MAX_READY {
-                    if let Some(old) = self.order.pop_front() {
-                        self.ready.remove(&old);
-                    }
+    }
+
+    pub fn failed(&self, id: &str) -> bool {
+        self.failed.contains(id)
+    }
+
+    pub fn done(&mut self, id: &str, image: Option<slint::Image>) {
+        self.finish(id, image, u64::MAX);
+    }
+
+    /// Return evicted IDs so callers can also release images held by their row model.
+    pub fn finish(&mut self, id: &str, image: Option<slint::Image>, budget: u64) -> Vec<String> {
+        self.in_flight.remove(id);
+        let mut evicted = Vec::new();
+        if let Some(image) = image {
+            self.decoded_bytes += bytes(&image);
+            if let Some(prev) = self.ready.insert(id.to_string(), image) {
+                self.decoded_bytes -= bytes(&prev);
+                self.order.retain(|key| key != id);
+            }
+            self.order.push_back(id.to_string());
+            while self.order.len() > MAX_READY || self.decoded_bytes > budget {
+                let Some(old) = self.order.pop_front() else {
+                    break;
+                };
+                if let Some(prev) = self.ready.remove(&old) {
+                    self.decoded_bytes -= bytes(&prev);
+                    evicted.push(old);
                 }
             }
-            None => {
-                self.failed.insert(id.to_string());
+        } else {
+            if self.failed.len() >= MAX_READY {
+                self.failed.clear();
             }
+            self.failed.insert(id.to_string());
         }
+        evicted
     }
+}
+
+fn bytes(image: &slint::Image) -> u64 {
+    let size = image.size();
+    u64::from(size.width) * u64::from(size.height) * 4
 }
 
 #[cfg(test)]
@@ -99,6 +128,20 @@ mod tests {
         t.want("f3");
         assert_eq!(t.next().as_deref(), Some("f0"));
         assert_eq!(t.next(), None);
+    }
+
+    #[test]
+    fn evictions_account_for_decoded_rgba_and_return_row_keys() {
+        let mut thumbs = Thumbs::default();
+        let image = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(4, 4));
+        for key in ["a", "b"] {
+            assert!(thumbs.finish(key, Some(image.clone()), 128).is_empty());
+        }
+        assert_eq!(thumbs.finish("c", Some(image), 128), ["a"]);
+        assert_eq!(thumbs.decoded_bytes, 128);
+        assert!(thumbs.get("a").is_none());
+        assert!(thumbs.get("b").is_some());
+        assert!(thumbs.get("c").is_some());
     }
 
     #[test]

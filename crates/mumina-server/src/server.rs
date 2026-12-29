@@ -11,8 +11,8 @@ use mumina_net::{
     bind_server_endpoint, build_server_config, quinn, read_stream_kind, recv_voice_datagram,
 };
 use mumina_protocol::{
-    AuthErrorCode, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, ServerCapabilities, SessionId,
-    StreamKind, VoiceDatagram,
+    AuthErrorCode, ControlMessage, PROTOCOL_VERSION, PublicKeyBytes, SessionId, StreamKind,
+    VoiceDatagram,
 };
 use tokio::sync::{RwLock, mpsc, watch};
 use tracing::{debug, info, warn};
@@ -239,7 +239,11 @@ async fn handle_connection(incoming: quinn::Incoming, shared: Shared) -> Result<
     let device = active.device;
     let control_tx = active.control_tx;
 
-    let writer_task = tokio::spawn(write_control(ctrl_send, active.control_rx));
+    let writer_task = tokio::spawn(write_control(
+        ctrl_send,
+        active.control_rx,
+        peer_conn.clone(),
+    ));
     let stream_accept_task = tokio::spawn(accept_streams(conn.clone(), session_id, shared.clone()));
     let uni_accept_task = tokio::spawn(accept_uni_streams(
         conn.clone(),
@@ -316,11 +320,7 @@ pub(crate) async fn authenticate_and_register(
         peers: reg.all_peers,
         active_screen_shares: reg.active_screen_shares,
         active_watch_parties,
-        capabilities: ServerCapabilities {
-            member_invites: shared.config.allow_member_invites,
-            web_url: shared.config.effective_web_url(),
-            ..shared.games.offered()
-        },
+        capabilities: shared.accounts.capabilities(reg.has_admin),
     };
     if let Err(err) = ctrl_send.write_cbor_frame(&auth_ok).await {
         end_session(session_id, shared).await;
@@ -451,10 +451,12 @@ async fn authenticate(
 pub(crate) async fn write_control(
     mut send: PeerSend,
     mut messages: mpsc::Receiver<ControlMessage>,
+    conn: PeerConn,
 ) {
     while let Some(msg) = messages.recv().await {
-        if send.write_cbor_frame(&msg).await.is_err() {
-            break;
+        if send.write_frame_or_stall(&msg).await.is_err() {
+            conn.close(b"control write failed, reconnect to resync");
+            return;
         }
     }
     send.finish().await;
@@ -669,11 +671,11 @@ async fn reject_auth(
 }
 
 pub(crate) async fn broadcast_control(
-    targets: &[mpsc::Sender<ControlMessage>],
+    targets: &[crate::state::ControlTarget],
     msg: ControlMessage,
 ) {
     for tx in targets {
-        let _ = tx.send(msg.clone()).await;
+        tx.send(msg.clone());
     }
 }
 
@@ -682,6 +684,8 @@ use chat::handle_chat_stream;
 
 mod control;
 mod media_streams;
+mod moderation;
+mod search;
 mod video;
 use media_streams::{handle_media_download_chunked_stream, handle_media_upload_chunked_stream};
 use video::handle_video_track_stream;

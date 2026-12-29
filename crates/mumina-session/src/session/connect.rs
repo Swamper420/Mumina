@@ -366,9 +366,11 @@ impl ClientSession {
         let pending_edit_history: Arc<Mutex<PendingEditHistoryMap>> =
             Arc::new(Mutex::new(HashMap::new()));
 
+        let writer_conn = conn.clone();
         let chat_writer_task = tokio::spawn(async move {
             while let Some(frame) = chat_rx.recv().await {
                 if write_cbor_frame(&mut chat_send, &frame).await.is_err() {
+                    writer_conn.close(0u32.into(), b"chat write failed");
                     break;
                 }
             }
@@ -385,6 +387,7 @@ impl ClientSession {
         // the peer will receive live chat broadcasts as soon as `connect()` returns.
         let (chat_ready_tx, chat_ready_rx) = tokio::sync::oneshot::channel::<()>();
         let mut chat_ready_tx = Some(chat_ready_tx);
+        let reader_conn = conn.clone();
         let chat_reader_task = tokio::spawn(async move {
             while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut chat_recv).await {
                 if let Some(tx) = chat_ready_tx.take() {
@@ -490,6 +493,9 @@ impl ClientSession {
                 }
             }
 
+            // Chat has no independent resume handshake. Trigger the normal
+            // disconnect path instead of leaving a half-connected client.
+            reader_conn.close(0u32.into(), b"chat stream ended");
             receipts.lock().await.clear();
             let mut pending = chat_pending.lock().await;
             for (_, waiter) in pending.drain() {
@@ -503,6 +509,8 @@ impl ClientSession {
 
         let dgram_conn = conn.clone();
         let rx_voice_bytes = Arc::new(AtomicU64::new(0));
+        let dropped_voice = Arc::new(AtomicU64::new(0));
+        let dropped = Arc::clone(&dropped_voice);
         let rx_counter = Arc::clone(&rx_voice_bytes);
         let dgram_task = tokio::spawn(async move {
             while let Ok(dgram) = recv_voice_datagram(&dgram_conn).await {
@@ -511,7 +519,7 @@ impl ClientSession {
                     Ordering::Relaxed,
                 );
                 if voice_tx.try_send(dgram).is_err() {
-                    // Drop excess voice frames if consumer lags rather than blocking QUIC RX.
+                    dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
         });
@@ -552,7 +560,9 @@ impl ClientSession {
             }
         });
 
-        let _ = chat_ready_rx.await;
+        chat_ready_rx
+            .await
+            .map_err(|_| ClientError::ChannelClosed)?;
 
         Ok(Self {
             media_probe: options.media_probe,
@@ -578,6 +588,9 @@ impl ClientSession {
             pending_edit_history,
             pending_pings,
             voice_generation: AtomicU32::new(0),
+            dropped_voice,
+            oversized_voice: AtomicU64::new(0),
+            failed_voice: AtomicU64::new(0),
             tx_voice_bytes: AtomicU64::new(0),
             rx_voice_bytes,
             tx_video_bytes,

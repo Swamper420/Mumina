@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::support::{invite_credential, open_store};
+use super::support::{invite_credential, invite_token, open_store};
 use mumina_audio::{
-    BypassDenoiser, CaptureProcessor, INTERNAL_SAMPLE_RATE_HZ, JitterBufferConfig, JitterPacket,
-    OpusConfig, OpusEncoder, VadGate, VoiceMixer, compute_rms_db,
+    BypassDenoiser, CaptureProcessor, EncodedVoiceFrame, INTERNAL_SAMPLE_RATE_HZ,
+    JitterBufferConfig, JitterPacket, OpusConfig, OpusEncoder, VadGate, VoiceMixer, compute_rms_db,
 };
-use mumina_client_core::{ClientEngine, ClientError, ConnectParams, SessionEvent};
+use mumina_client_core::{
+    ClientEngine, ClientError, ClientSession, ConnectParams, InviteKind, Role, SessionEvent,
+};
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::{AuthCredential, AuthErrorCode, VoiceFlags};
 use mumina_server::{MuminaServer, ServerConfig};
@@ -244,4 +246,113 @@ async fn two_client_quic_sfu_voice_loopback() {
 
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+/// Say `word` in `channel` for a while: datagrams may get lost.
+async fn say(speaker: &ClientSession, channel: u16, word: &'static [u8]) {
+    for seq in 0..10 {
+        let frame = EncodedVoiceFrame {
+            flags: VoiceFlags::NONE,
+            seq,
+            timestamp: seq * 960,
+            opus_payload: word.to_vec().into(),
+        };
+        speaker
+            .send_voice_frame(channel, frame)
+            .expect("send voice");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The words that arrive until nothing has for a while, each only once in a row.
+async fn hear(listener: &ClientSession) -> Vec<Vec<u8>> {
+    let mut words: Vec<Vec<u8>> = Vec::new();
+    while let Ok(Some(dgram)) =
+        tokio::time::timeout(Duration::from_millis(400), listener.recv_voice_datagram()).await
+    {
+        words.push(dgram.opus_payload.to_vec());
+        words.dedup();
+    }
+    words
+}
+
+#[tokio::test]
+async fn a_moved_talker_is_heard_only_in_the_new_channel() {
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("self-signed cert");
+    let expected_sha256 = cert.fingerprint_sha256;
+    let dir = temp_client_dir("moved");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg = ServerConfig::default_with_data_dir(dir.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server_addr = server.local_addr().expect("server local_addr");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(server.run(shutdown_rx));
+
+    let mut sessions = Vec::new();
+    for (name, role, channel) in [
+        ("admin", Role::Admin, None),
+        ("talker", Role::Member, Some(1)),
+        ("before", Role::Member, Some(1)),
+        ("after", Role::Member, Some(2)),
+    ] {
+        let credential = AuthCredential::RedeemInvite {
+            token: invite_token(&store, InviteKind::NewAccount { role }).await,
+            username: name.to_string(),
+            display_name: name.to_string(),
+            device_label: "Test".to_string(),
+        };
+        let session = ClientEngine::open_in_dir(&dir.join(name))
+            .expect("open engine")
+            .connect(ConnectParams {
+                server_addr,
+                server_name: "localhost".to_string(),
+                credential,
+                tofu_policy: Arc::new(PinnedFingerprintPolicy { expected_sha256 }),
+            })
+            .await
+            .expect("connect");
+        session.join_channel(channel).await.expect("join");
+        in_channel(&session, channel).await;
+        sessions.push(session);
+    }
+    let [admin, talker, before, after] = &sessions[..] else {
+        unreachable!("four signed in");
+    };
+
+    say(talker, 1, b"hello").await;
+    assert_eq!(hear(before).await, [b"hello"]);
+
+    admin
+        .move_peer(talker.session_id(), Some(2))
+        .await
+        .expect("move the talker");
+    in_channel(talker, Some(2)).await;
+    // What was still queued for the old channel, then speech for the new one.
+    say(talker, 1, b"late").await;
+    talker.restart_voice_stream();
+    say(talker, 2, b"moved").await;
+    assert_eq!(hear(after).await, [b"moved"]);
+    assert!(hear(before).await.is_empty());
+
+    for session in sessions {
+        session.disconnect().await;
+    }
+    let _ = shutdown_tx.send(true);
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server clean shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn in_channel(session: &ClientSession, channel: Option<u16>) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while session.current_channel().await != channel {
+            session.recv_event().await.expect("session ended");
+        }
+    })
+    .await
+    .expect("the server confirms the channel");
 }

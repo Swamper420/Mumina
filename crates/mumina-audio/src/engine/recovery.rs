@@ -12,6 +12,7 @@ use crate::AudioError;
 use crate::devices::{
     DeviceChoice, DeviceMatch, Direction, best_match, select_device, system_default,
 };
+use crate::thread_priority::{Urgency, raise};
 
 /// A device that has not called back for this long is as good as gone. Bluetooth headsets can take
 /// a few seconds to change their mode.
@@ -35,7 +36,10 @@ pub(crate) struct StreamHealth {
 
 impl StreamHealth {
     pub fn called(&self) {
-        self.callbacks.fetch_add(1, Ordering::Relaxed);
+        if self.callbacks.fetch_add(1, Ordering::Relaxed) == 0 {
+            // `cpal` leaves this to us.
+            raise(Urgency::Callback);
+        }
     }
 
     /// The device asked for more than was queued.

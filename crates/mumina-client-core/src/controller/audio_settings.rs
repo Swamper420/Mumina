@@ -165,6 +165,19 @@ impl ClientController {
             let prev = guard.engine.settings().clone();
             let mut next = prev.clone();
             edit(&mut next);
+            let needed = next.nominal_voice_bytes();
+            if needed > next.max_datagram_bytes.clamp(512, 1450) {
+                return Err(ClientError::InvalidInput(format!(
+                    "Voice needs {needed} bytes per packet. Increase the datagram limit or lower the bitrate or frame duration."
+                )));
+            }
+            if let Some(session) = &guard.session
+                && needed > session.max_datagram_bytes()
+            {
+                return Err(ClientError::InvalidInput(format!(
+                    "Voice needs {needed} bytes per packet. Apply the larger datagram limit first and reconnect before changing the encoder."
+                )));
+            }
             let rebind = prev.linux_hotkey_mode != next.linux_hotkey_mode
                 || prev.ptt_hotkey != next.ptt_hotkey;
             if rebind && crate::normalize_keybind(&next.ptt_hotkey).is_none() {
@@ -481,10 +494,55 @@ impl ClientController {
         }
     }
 
+    /// Send voice to the channel in `guard` from now on. An engine that already runs for another
+    /// channel of this session keeps its devices and denoiser open, so that the first words after
+    /// the change aren't lost.
+    pub(super) fn follow_channel_locked(guard: &mut ControllerState, session: Arc<ClientSession>) {
+        // What is queued for the old channel goes nowhere.
+        guard
+            .voice
+            .active_channel_atomic
+            .store(0, Ordering::Release);
+        let (encoded_tx, encoded_rx) = std::sync::mpsc::sync_channel::<EncodedVoiceFrame>(128);
+        // A standalone microphone test has no voice sender to redirect.
+        let switched = guard.voice.loopback_task.is_none()
+            && guard
+                .voice
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.switch_channel(encoded_tx));
+        if switched {
+            Self::start_voice_sender(guard, session, encoded_rx);
+        } else {
+            Self::start_audio_locked(guard, session);
+        }
+    }
+
+    /// Give the frames of `encoded_rx` their own route and stream generation.
+    fn start_voice_sender(
+        guard: &mut ControllerState,
+        session: Arc<ClientSession>,
+        encoded_rx: std::sync::mpsc::Receiver<EncodedVoiceFrame>,
+    ) {
+        let active_channel = guard.start_voice_route();
+        let generation = session.restart_voice_stream();
+        let _ = std::thread::Builder::new()
+            .name("mumina-voice-tx".to_string())
+            .spawn(move || {
+                while let Ok(frame) = encoded_rx.recv() {
+                    let cid = active_channel.load(Ordering::Acquire);
+                    if cid != 0 {
+                        let _ = session.send_voice_in_generation(cid, frame, generation);
+                    }
+                }
+            });
+    }
+
     pub(super) fn start_audio_locked(guard: &mut ControllerState, session: Arc<ClientSession>) {
-        let cfg = audio_config(guard);
+        let mut cfg = audio_config(guard);
         let testing = cfg.mic_test_playback.is_some();
         guard.stop_audio();
+        cfg.initially_muted = guard.voice.self_muted;
         let (encoded_tx, encoded_rx) = std::sync::mpsc::sync_channel::<EncodedVoiceFrame>(128);
 
         match AudioEngine::start(cfg, encoded_tx) {
@@ -501,19 +559,7 @@ impl ClientController {
                 guard.voice.audio = Some(audio);
                 guard.voice.audio_error = None;
 
-                let active_channel = guard.start_voice_route();
-                let generation = session.restart_voice_stream();
-                let tx_session = session;
-                let _ = std::thread::Builder::new()
-                    .name("mumina-voice-tx".to_string())
-                    .spawn(move || {
-                        while let Ok(frame) = encoded_rx.recv() {
-                            let cid = active_channel.load(Ordering::Acquire);
-                            if cid != 0 {
-                                let _ = tx_session.send_voice_in_generation(cid, frame, generation);
-                            }
-                        }
-                    });
+                Self::start_voice_sender(guard, session, encoded_rx);
             }
             Err(err) => {
                 warn!(error = %err, "failed to start live audio engine");
@@ -572,6 +618,7 @@ pub(super) fn audio_config(guard: &ControllerState) -> AudioEngineConfig {
         initially_muted: guard.voice.self_muted,
         initially_deafened: guard.voice.self_deafened,
         capture_holds: Arc::clone(&guard.cue_router.capture_holds),
+        device_turns: Arc::clone(&guard.voice.device_turns),
         mic_test_playback: guard
             .voice
             .loopback_active

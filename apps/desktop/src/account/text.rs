@@ -167,19 +167,21 @@ pub fn account_row(a: &AccountInfo, own: Option<&AccountId>) -> AccountRow {
         1 => "1 device".to_string(),
         n => format!("{n} devices"),
     };
+    let presence = match (a.online, a.last_seen_ms) {
+        (true, _) => "online".to_string(),
+        (false, 0) => "offline".to_string(),
+        (false, at) => format!("last seen {}", time(at)),
+    };
     AccountRow {
         id: row_id(&a.account_id).into(),
         name: a.display_name.clone().into(),
         username: a.username.clone().into(),
-        detail: format!(
-            "{devices} · {}",
-            if a.online { "online" } else { "offline" }
-        )
-        .into(),
+        detail: format!("{devices} · {presence}").into(),
         admin: a.role == Role::Admin,
         bot: a.role == Role::Bot,
         disabled: a.disabled,
         online: a.online,
+        muted: a.muted,
         is_self: own == Some(&a.account_id),
     }
 }
@@ -206,6 +208,10 @@ pub enum Action {
         disabled: bool,
     },
     Recover {
+        account_id: AccountId,
+        username: String,
+    },
+    SignOut {
         account_id: AccountId,
         username: String,
     },
@@ -277,6 +283,14 @@ impl Action {
                 "Unban",
                 false,
             ),
+            Self::SignOut { username, .. } => ask(
+                "Sign Out Member",
+                format!(
+                    "Every device of @{username} is removed and disconnected at once, and invites they made stop working. They need a link from Recover to come back. Their messages stay."
+                ),
+                "Sign Out",
+                true,
+            ),
             Self::Recover { username, .. } => ask(
                 "Recover Account",
                 format!(
@@ -306,6 +320,7 @@ impl Action {
                 account_id,
                 disabled,
             },
+            Self::SignOut { account_id, .. } => AccountRequest::SignOutAccount { account_id },
             Self::Recover { account_id, .. } => AccountRequest::CreateInvite {
                 kind: InviteKind::RecoverAccount { account_id },
                 max_uses: 1,
@@ -329,6 +344,8 @@ mod tests {
             disabled: false,
             device_count: 1,
             online: false,
+            muted: false,
+            last_seen_ms: 0,
         }
     }
 
@@ -394,6 +411,12 @@ mod tests {
             "Recovery link for @anna"
         );
         assert!(account_row(&accounts[0], Some(&[1; 32])).is_self);
+        assert_eq!(account_row(&accounts[1], None).detail, "1 device · offline");
+        accounts[1].last_seen_ms = 1_800_000_000_000;
+        accounts[1].muted = true;
+        let row = account_row(&accounts[1], None);
+        assert!(row.detail.contains("last seen 20"), "{}", row.detail);
+        assert!(row.muted && !row.is_self);
     }
 
     #[test]

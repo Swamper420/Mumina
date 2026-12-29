@@ -192,6 +192,10 @@ export global Store {
     in property <string> status-tip;
     in property <int> online-count;
     in property <bool> is-admin;
+    // Admins, and everyone while the server has none.
+    in property <bool> can-manage-channels;
+    // The server knows the admin requests that came with v9.3.
+    in property <bool> moderation;
 
     // --- Channel tree ---
     in property <[TreeRow]> tree;
@@ -204,6 +208,8 @@ export global Store {
     // --- Voice dock ---
     in property <bool> self-muted;
     in property <bool> self-deafened;
+    // An admin muted this account for everyone.
+    in property <bool> server-muted;
     in property <bool> echo-cancellation;
     in property <bool> local-speaking;
     in property <float> input-level;
@@ -319,7 +325,11 @@ export global Store {
     callback reorder-channel(int, int);
     callback server-mute-peer(int, bool);
     callback move-peer(int, int);
-    callback kick-peer(int);
+    callback stop-peer-share(int);
+    // These ask first (`ModerationState`).
+    callback ask-kick(int);
+    callback ask-ban(int);
+    callback ask-delete-message(int);
     callback open-peer-menu(int, length, length);
     callback open-channel-menu(int, length, length);
     callback install-update();
@@ -372,7 +382,12 @@ export global Store {
     callback composer-edited(string);
     callback open-edit-history(int);
     callback mark-channel-read(int);
-    callback chat-at-bottom();
+    in property <string> failed-post-label;
+    in property <int> new-messages;
+    callback chat-at-bottom(string);
+    // The newest message is on screen in the focused window. Set by `ChatPane`.
+    in-out property <bool> tail-visible;
+    callback clear-unread-divider();
     in property <int> pending-posts;
     in property <bool> delivery-failed;
     callback retry-post();
@@ -386,7 +401,7 @@ export global Store {
     callback delete-message(int);
     callback open-attachment(int);
     callback open-media(string, int);
-    callback want-video-thumb(string);
+    callback want-chat-thumb(string);
     callback save-attachment(int);
     callback save-media(string);
     callback toggle-collapse(int);
@@ -424,8 +439,14 @@ export global EditHistoryState {
     callback close();
 }
 
+/// A channel to move a peer to, or -1 for the lobby.
+export struct MoveTarget {
+    channel-id: int,
+    name: string,
+}
+
 export global MenuState {
-    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 the Arcade
+    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 the Arcade, 5 where to move the peer
     in-out property <int> kind;
     in-out property <length> x;
     in-out property <length> y;
@@ -438,6 +459,10 @@ export global MenuState {
     in property <bool> sharing;
     in property <bool> watching;
     in property <string> username;
+    // Another device of the account signed in here.
+    in property <bool> own-account;
+    in property <[MoveTarget]> move-targets;
+    // Of the channel, or the one the peer is in (-1 = none).
     in property <int> channel-id;
     in property <bool> channel-joined;
     in property <bool> channel-default;

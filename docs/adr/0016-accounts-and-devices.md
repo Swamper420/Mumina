@@ -15,6 +15,10 @@ password for everyone, and a leaked password let anyone in.
   already signed in. No e-mail, no OAuth, no open registration.
 - **Several sessions at once.** Every connected device is its own roster entry with its own voice. What
   is stored belongs to the account.
+- **Moderation acts on the account** (added after v9.2). Muting is stored with the account, so
+  reconnecting or switching devices does not end it. Signing somebody out removes their devices but
+  keeps the account. New requests are announced in `ServerCapabilities`, so newer clients still work
+  with older v9 servers.
 - **An operator can always get back in.** `mumina-server invite create` works on the database next to
   the running server, and can recover an account.
 - **v8 servers keep their people and history.** An old public key becomes the account ID, so associated

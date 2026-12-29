@@ -610,7 +610,7 @@ pub fn social_event(app: &Rc<ChatPresenter>, event: SocialEvent) {
                 return;
             }
             drop(st);
-            render(app);
+            rows::refresh(app, &[message_id]);
         }
         SocialEvent::Typing {
             channel_id,

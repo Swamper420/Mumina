@@ -18,8 +18,11 @@ use ringbuf::traits::{Observer, Producer, Split};
 use crate::INTERNAL_SAMPLE_RATE_HZ;
 use crate::cues::{CueMixer, CueSound};
 use crate::devices::{DeviceChoice, Direction, select_device};
-use crate::engine::{PlaybackWatermarks, StreamHealth, build_playback_stream, pick_output_config};
+use crate::engine::{
+    MixClock, PlaybackWatermarks, StreamHealth, build_playback_stream, pick_output_config,
+};
 use crate::resampler::StereoResampler;
+use crate::thread_priority::{Urgency, raise};
 
 /// Keep the output stream warm this long after the last cue finishes so consecutive clicks
 /// play instantaneously without reopening the OS audio stream.
@@ -152,13 +155,13 @@ impl ActiveStream {
 }
 
 fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
+    raise(Urgency::Mixer);
     let mut cues = CueMixer::new();
     let mut active_stream: Option<ActiveStream> = None;
     let mut volume_pct: u16 = 100;
     let mut mixed_48k = vec![0.0_f32; MIX_FRAME_SAMPLES * 2];
     let mut resampled_out = Vec::<f32>::with_capacity(MIX_FRAME_SAMPLES * 4);
-    let frame_duration = Duration::from_millis(MIX_FRAME_MS as u64);
-    let mut next_mix_at = Instant::now();
+    let mut clock = MixClock::new(Duration::from_millis(MIX_FRAME_MS as u64), Instant::now());
     let mut idle_since: Option<Instant> = None;
 
     loop {
@@ -181,7 +184,7 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
                     if let Some(stream) = ActiveStream::open(output_device.as_ref()) {
                         active_stream = Some(stream);
                         cues.play(cue);
-                        next_mix_at = Instant::now();
+                        clock.restart(Instant::now());
                         idle_since = None;
                     }
                 }
@@ -220,34 +223,21 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
         };
 
         let now = Instant::now();
-        let occupied = stream.prod.occupied_len();
-        if now >= next_mix_at || occupied < stream.watermarks.low {
-            if occupied < stream.watermarks.target {
-                mixed_48k.fill(0.0);
-                if cues.is_active() {
-                    let gain = (f32::from(volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
-                    cues.mix_into_stereo(&mut mixed_48k, gain);
-                    idle_since = None;
-                } else if idle_since.is_none() {
-                    idle_since = Some(now);
-                }
-
-                resampled_out.clear();
-                stream.resampler.process(&mixed_48k, &mut resampled_out);
-                let fit = (stream.prod.vacant_len() / 2).min(resampled_out.len() / 2) * 2;
-                let _ = stream.prod.push_slice(&resampled_out[..fit]);
-
-                if occupied < stream.watermarks.low {
-                    next_mix_at = now + frame_duration;
-                } else {
-                    next_mix_at += frame_duration;
-                    if now.saturating_duration_since(next_mix_at) > frame_duration * 2 {
-                        next_mix_at = now + frame_duration;
-                    }
-                }
-            } else {
-                next_mix_at = now + frame_duration;
+        let PlaybackWatermarks { low, target } = stream.watermarks;
+        while clock.due(now, stream.prod.occupied_len(), low, target) {
+            mixed_48k.fill(0.0);
+            if cues.is_active() {
+                let gain = (f32::from(volume_pct.min(200)) / 100.0).clamp(0.0, 2.0);
+                cues.mix_into_stereo(&mut mixed_48k, gain);
+                idle_since = None;
+            } else if idle_since.is_none() {
+                idle_since = Some(now);
             }
+
+            resampled_out.clear();
+            stream.resampler.process(&mixed_48k, &mut resampled_out);
+            let fit = (stream.prod.vacant_len() / 2).min(resampled_out.len() / 2) * 2;
+            let _ = stream.prod.push_slice(&resampled_out[..fit]);
         }
 
         // After the idle grace window expires with no active cues, release the audio stream cleanly.
@@ -262,31 +252,26 @@ fn run_cue_player_thread(rx: mpsc::Receiver<CueCommand>) {
             continue;
         }
 
-        let wait = next_mix_at
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(4));
-        if !wait.is_zero() {
-            match rx.recv_timeout(wait) {
-                Ok(CueCommand::Play {
-                    cue,
-                    output_device,
-                    output_volume_pct,
-                }) => {
-                    volume_pct = output_volume_pct;
-                    let device_changed = active_stream
-                        .as_ref()
-                        .is_some_and(|s| s.device != output_device);
-                    if device_changed {
-                        active_stream = ActiveStream::open(output_device.as_ref());
-                    }
-                    if active_stream.is_some() {
-                        cues.play(cue);
-                        idle_since = None;
-                    }
+        match clock.wait(&rx) {
+            Ok(CueCommand::Play {
+                cue,
+                output_device,
+                output_volume_pct,
+            }) => {
+                volume_pct = output_volume_pct;
+                let device_changed = active_stream
+                    .as_ref()
+                    .is_some_and(|s| s.device != output_device);
+                if device_changed {
+                    active_stream = ActiveStream::open(output_device.as_ref());
                 }
-                Ok(CueCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
-                Err(RecvTimeoutError::Timeout) => {}
+                if active_stream.is_some() {
+                    cues.play(cue);
+                    idle_since = None;
+                }
             }
+            Ok(CueCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }

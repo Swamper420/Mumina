@@ -46,6 +46,7 @@ impl AccountAdmin {
                     .into(),
             ));
         }
+        db::add_columns(&conn)?;
         Ok(Self { conn })
     }
 
@@ -96,6 +97,24 @@ impl AccountAdmin {
     pub fn set_role(&self, username: &str, role: Role) -> Result<(), ServerError> {
         let account = self.find(username)?;
         db::set_role(&self.conn, &account.id, role, unix_now_ms())
+    }
+
+    /// Ban an account, or let it back in.
+    ///
+    /// # Errors
+    /// No such account, it is the only admin, or database failure.
+    pub fn set_banned(&self, username: &str, banned: bool) -> Result<(), ServerError> {
+        let account = self.find(username)?;
+        db::set_disabled(&self.conn, &account.id, banned, unix_now_ms())
+    }
+
+    /// Remove every device of an account. Returns how many there were.
+    ///
+    /// # Errors
+    /// No such account, or database failure.
+    pub fn sign_out(&self, username: &str) -> Result<usize, ServerError> {
+        let account = self.find(username)?;
+        db::sign_out(&self.conn, &account.id, unix_now_ms())
     }
 
     fn find(&self, username: &str) -> Result<db::Account, ServerError> {

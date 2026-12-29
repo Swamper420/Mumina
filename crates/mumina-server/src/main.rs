@@ -1,5 +1,7 @@
 //! Mumina self-hosted Linux VoIP & persistent messaging server binary.
 
+mod storage;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,6 +36,8 @@ enum Command {
         #[arg(long, default_value = "localhost")]
         san: Vec<String>,
     },
+    /// Show media quota, staging and unlisted files without modifying the server.
+    Storage(ConfigArg),
     /// Run the Mumina QUIC SFU server.
     Run {
         #[arg(long, default_value = "./data/mumina-server.toml")]
@@ -42,7 +46,7 @@ enum Command {
     /// Create, list and revoke invites. The server may be running.
     #[command(subcommand)]
     Invite(InviteCommand),
-    /// List accounts and change their roles. The server may be running.
+    /// List accounts, change their roles, ban them or sign them out. The server may be running.
     #[command(subcommand)]
     Account(AccountCommand),
 }
@@ -103,6 +107,25 @@ enum AccountCommand {
         username: String,
         #[arg(value_enum)]
         role: RoleArg,
+    },
+    /// Disconnect an account and keep it out. Its messages stay.
+    Ban {
+        #[command(flatten)]
+        config: ConfigArg,
+        username: String,
+    },
+    /// Let a banned account back in.
+    Unban {
+        #[command(flatten)]
+        config: ConfigArg,
+        username: String,
+    },
+    /// Remove every device of an account, e.g. after one was stolen. `invite create --recover`
+    /// lets them back in.
+    SignOut {
+        #[command(flatten)]
+        config: ConfigArg,
+        username: String,
     },
 }
 
@@ -181,6 +204,7 @@ async fn run(config: &Path) -> Result<(), ServerError> {
 fn manage(command: Command) -> Result<(), ServerError> {
     match command {
         Command::Run { .. } => Ok(()),
+        Command::Storage(args) => storage::report(&ServerConfig::load(&args.config)?),
         Command::Init { data_dir, san } => init(&data_dir, san),
         Command::Invite(InviteCommand::Create {
             config,
@@ -228,12 +252,13 @@ fn manage(command: Command) -> Result<(), ServerError> {
             }
             for account in accounts {
                 println!(
-                    "{:<32}  {:<6}  {} device(s)  {}{}",
+                    "{:<32}  {:<6}  {} device(s)  {}{}{}",
                     account.username,
                     role_name(account.role),
                     account.device_count,
                     account.display_name,
-                    if account.disabled { "  (disabled)" } else { "" },
+                    if account.disabled { "  (banned)" } else { "" },
+                    if account.muted { "  (muted)" } else { "" },
                 );
             }
             Ok(())
@@ -246,6 +271,21 @@ fn manage(command: Command) -> Result<(), ServerError> {
             let role = Role::from(role);
             open(&config)?.1.set_role(&username, role)?;
             println!("The role of {username} is now {}.", role_name(role));
+            Ok(())
+        }
+        Command::Account(AccountCommand::Ban { config, username }) => {
+            open(&config)?.1.set_banned(&username, true)?;
+            println!("{username} is banned.");
+            Ok(())
+        }
+        Command::Account(AccountCommand::Unban { config, username }) => {
+            open(&config)?.1.set_banned(&username, false)?;
+            println!("{username} can connect again.");
+            Ok(())
+        }
+        Command::Account(AccountCommand::SignOut { config, username }) => {
+            let devices = open(&config)?.1.sign_out(&username)?;
+            println!("Removed {devices} device(s) of {username}.");
             Ok(())
         }
     }
@@ -373,6 +413,9 @@ mod tests {
         assert!(parse("mumina-server invite create --recover ann --role admin").is_err());
         assert!(parse("mumina-server invite revoke 0a1b2c3d").is_ok());
         assert!(parse("mumina-server account set-role ann admin").is_ok());
+        assert!(parse("mumina-server account ban ann").is_ok());
+        assert!(parse("mumina-server account unban ann").is_ok());
+        assert!(parse("mumina-server account sign-out ann").is_ok());
     }
 
     #[test]

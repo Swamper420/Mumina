@@ -57,12 +57,25 @@ impl ControllerState {
         let name =
             |choice: &Option<mumina_audio::DeviceChoice>| choice.as_ref().map(|c| c.name.clone());
         let (input, output) = (name(&settings.input_device), name(&settings.output_device));
-        DeviceMessages::new(audio.device_states(), (input.as_deref(), output.as_deref()))
+        let mut messages =
+            DeviceMessages::new(audio.device_states(), (input.as_deref(), output.as_deref()));
+        if let Some(error) = audio.startup_error() {
+            messages.error = Some(error.to_owned());
+        } else if audio.listen_only() {
+            let reason = messages.error.as_deref().unwrap_or("Microphone available.");
+            messages.error = Some(format!("{reason} Listen only. Unmute to speak."));
+        }
+        messages
     }
 
     /// Whether a device was lost, found or replaced since the last [`Self::device_change_told`].
     pub(super) fn device_changed(&self) -> bool {
         self.current_device_states() != self.voice.device_states
+            || self
+                .voice
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.startup_changed() || (a.listen_only() && !self.voice.self_muted))
     }
 
     pub(super) fn device_change_told(&mut self) {

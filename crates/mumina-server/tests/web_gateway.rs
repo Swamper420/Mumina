@@ -289,6 +289,26 @@ async fn web_gateway_auth_chat_voice_and_http_range_media() {
     assert!(ranged.contains("content-range: bytes 10-19/36"), "{ranged}");
     assert!(ranged.ends_with("ABCDEFGHIJ"), "{ranged}");
 
+    // A member's file must not become a page of the app's origin, whole or in ranges.
+    let whole = raw_http_get(
+        web_addr,
+        &format!("/api/media/{}?token={media_token}", meta.media_id),
+        "",
+    )
+    .await;
+    assert!(whole.starts_with("HTTP/1.1 200 OK"), "{whole}");
+    for resp in [&whole, &ranged] {
+        assert!(resp.contains("x-content-type-options: nosniff"), "{resp}");
+        assert!(
+            resp.contains("content-security-policy: sandbox; default-src 'none'"),
+            "{resp}"
+        );
+        assert!(
+            resp.contains("content-disposition: attachment; filename=\"clip.txt\""),
+            "{resp}"
+        );
+    }
+
     // 5. Voice datagram forwarding between two WebSocket sessions (verifying audio-blind SFU).
     // Join default channel on session 1, create a pairing code, connect session 2 with it.
     let join = ControlMessage::JoinChannel {

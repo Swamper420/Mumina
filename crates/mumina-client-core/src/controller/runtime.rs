@@ -83,27 +83,18 @@ impl ClientController {
                 match evt {
                     SessionEvent::PeerJoined(peer) => {
                         let mut guard = state_ctrl.write().await;
+                        if !guard
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| Arc::ptr_eq(s, &sess_ctrl))
+                        {
+                            break;
+                        }
                         let peer_sid = peer.session_id;
                         let peer_ch = peer.channel_id;
                         let channel_join_cue = peer_join_channel_cue(&peer);
                         guard.hydrate_peer_preferences(&[peer]);
-                        let next_channel = if peer_sid == sess_ctrl.session_id() {
-                            let prev_channel = guard.voice.current_channel_id;
-                            let next = sess_ctrl.current_channel().await;
-                            guard.voice.current_channel_id = next;
-                            guard.drop_party_player_outside(next);
-                            if prev_channel.is_some() && next.is_none() {
-                                if let Some(target) = &mut guard.reconnect_target {
-                                    target.last_channel_id = None;
-                                }
-                                guard.stop_local_screen_share();
-                                guard.stop_audio();
-                                guard.voice.audio_error = None;
-                            }
-                            next
-                        } else {
-                            guard.voice.current_channel_id
-                        };
+                        let next_channel = guard.voice.current_channel_id;
                         if peer_sid != sess_ctrl.session_id() && !guard.voice.self_deafened {
                             if next_channel.is_some() && peer_ch == next_channel {
                                 guard.play_cue(channel_join_cue);
@@ -117,23 +108,28 @@ impl ClientController {
                     }
                     SessionEvent::PeerUpdated(peer) => {
                         let mut guard = state_ctrl.write().await;
+                        if !guard
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| Arc::ptr_eq(s, &sess_ctrl))
+                        {
+                            break;
+                        }
                         let prev_peer_ch = guard
                             .social
                             .peer_channels
                             .insert(peer.session_id, peer.channel_id)
                             .flatten();
-                        let prev_channel = guard.voice.current_channel_id;
-                        let next_channel = sess_ctrl.current_channel().await;
-                        guard.voice.current_channel_id = next_channel;
-                        guard.drop_party_player_outside(next_channel);
-                        if prev_channel.is_some() && next_channel.is_none() {
-                            if let Some(target) = &mut guard.reconnect_target {
-                                target.last_channel_id = None;
-                            }
-                            guard.stop_local_screen_share();
-                            guard.stop_audio();
-                            guard.voice.audio_error = None;
+                        if peer.session_id == sess_ctrl.session_id()
+                            && guard
+                                .voice
+                                .pending_joins
+                                .settled_by(peer.channel_id, Instant::now())
+                        {
+                            let next = peer.channel_id;
+                            Self::transition_voice(&mut guard, &sess_ctrl, next, false).await;
                         }
+                        let next_channel = guard.voice.current_channel_id;
                         if peer.session_id != sess_ctrl.session_id()
                             && !guard.voice.self_deafened
                             && prev_peer_ch != peer.channel_id
@@ -173,7 +169,11 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
                     SessionEvent::ScreenShareStarted(info) => {
-                        let guard = state_ctrl.read().await;
+                        let mut guard = state_ctrl.write().await;
+                        if info.session_id == sess_ctrl.session_id() {
+                            let waiting = &mut guard.screen.unannounced_shares;
+                            *waiting = waiting.saturating_sub(1);
+                        }
                         if !guard.voice.self_deafened
                             && guard.voice.current_channel_id == Some(info.channel_id)
                         {
@@ -201,6 +201,15 @@ impl ClientController {
                         }
                         if guard.screen.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
+                        }
+                        // Our own stop and a channel change have ended the share here already.
+                        if session_id == sess_ctrl.session_id()
+                            && guard.screen.unannounced_shares == 0
+                            && guard.stop_local_screen_share()
+                        {
+                            guard.screen.screen_share_notice = None;
+                            guard.screen.screen_share_error =
+                                Some("An admin stopped your screen share.".to_string());
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -288,6 +297,7 @@ impl ClientController {
                         }
                         if guard.voice.current_channel_id == Some(channel_id) {
                             guard.voice.current_channel_id = None;
+                            guard.voice.pending_joins = Default::default();
                             guard.stop_local_screen_share();
                             guard.stop_audio();
                             guard.voice.audio_error = None;
@@ -297,6 +307,8 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
                     SessionEvent::ControlError { message } => {
+                        // A refused share is never announced.
+                        state_ctrl.write().await.screen.unannounced_shares = 0;
                         let _ = tx_ctrl.send(ControllerEvent::ChatError { message });
                     }
                     SessionEvent::Pong { rtt, .. } => {
@@ -389,6 +401,7 @@ impl ClientController {
                                 guard.announce(SoundCue::Disconnect);
                             }
                             guard.voice.current_channel_id = None;
+                            guard.forget_voice_requests();
                             guard.connected_endpoint = None;
                             guard.rtt_ms = None;
                             if let Some(target) = guard.reconnect_target.clone() {
@@ -438,7 +451,13 @@ impl ClientController {
         let voice_rx_task = tokio::spawn(async move {
             while let Some(dgram) = sess_rx.recv_voice_datagram().await {
                 let guard = state_rx.read().await;
-                if let Some(audio) = &guard.voice.audio {
+                if guard.voice.current_channel_id == Some(dgram.channel_id)
+                    && guard
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(s, &sess_rx))
+                    && let Some(audio) = &guard.voice.audio
+                {
                     audio.push_remote_packet(
                         dgram.sender_id,
                         JitterPacket {
@@ -471,6 +490,9 @@ impl ClientController {
         let tick_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(15));
             let mut tick_count: u32 = 0;
+            let mut last_hotkey = state_tick.read().await.voice.hotkey.status();
+            let mut warned_size = false;
+            let mut warned_transport = false;
             let mut prev_bw_at = Instant::now();
             let mut prev_tx_bytes: u64 = 0;
             let mut prev_rx_bytes: u64 = 0;
@@ -489,6 +511,23 @@ impl ClientController {
                 tick_count = tick_count.wrapping_add(1);
 
                 let net_stats = sess_tick.network_stats();
+                // One notice per cause per connection. Stats retain the totals.
+                if !warned_size && net_stats.oversized_voice > 0 {
+                    warned_size = true;
+                    let _ = tx_tick.send(ControllerEvent::VoiceWarning {
+                        message: "Voice packets are too large. Lower the bitrate or frame \
+                                  duration in Audio settings."
+                            .into(),
+                    });
+                }
+                if !warned_transport && net_stats.failed_voice > 0 {
+                    warned_transport = true;
+                    let _ = tx_tick.send(ControllerEvent::VoiceWarning {
+                        message:
+                            "Voice packets could not be sent. Check the connection and Live Stats."
+                                .into(),
+                    });
+                }
                 let (
                     local_speaking,
                     input_level_db,
@@ -502,7 +541,7 @@ impl ClientController {
                     video_encode_ms,
                     total_vframes,
                     last_telemetry_arc,
-                    changed,
+                    mut changed,
                 ) = {
                     let guard = state_tick.read().await;
                     if !guard
@@ -535,7 +574,8 @@ impl ClientController {
                         let mixer = audio.mixer_telemetry();
                         let edge = ls != guard.voice.local_speaking
                             || ss != guard.voice.speaking_senders
-                            || guard.device_changed();
+                            || guard.device_changed()
+                            || guard.voice.mute_untold;
                         (
                             ls,
                             lvl,
@@ -552,8 +592,9 @@ impl ClientController {
                             edge,
                         )
                     } else {
-                        let edge =
-                            guard.voice.local_speaking || !guard.voice.speaking_senders.is_empty();
+                        let edge = guard.voice.local_speaking
+                            || !guard.voice.speaking_senders.is_empty()
+                            || guard.voice.mute_untold;
                         (
                             false,
                             -100.0,
@@ -572,6 +613,11 @@ impl ClientController {
                     }
                 };
 
+                if tick_count.is_multiple_of(60) {
+                    let status = state_tick.read().await.voice.hotkey.status();
+                    changed |= status != last_hotkey;
+                    last_hotkey = status;
+                }
                 let now = Instant::now();
                 let dt_secs = now.duration_since(prev_bw_at).as_secs_f32();
                 if dt_secs >= 0.25 {
@@ -604,6 +650,24 @@ impl ClientController {
 
                 if changed {
                     let mut guard = state_tick.write().await;
+                    if !guard
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(s, &sess_tick))
+                    {
+                        break;
+                    }
+                    if !guard.voice.self_muted
+                        && guard.voice.audio.as_ref().is_some_and(|a| a.listen_only())
+                    {
+                        guard.voice.self_muted = true;
+                        guard.voice.mute_untold = true;
+                    }
+                    if std::mem::take(&mut guard.voice.mute_untold) {
+                        let _ = sess_tick
+                            .set_voice_state(guard.voice.self_muted, guard.voice.self_deafened)
+                            .await;
+                    }
                     guard.voice.local_speaking = local_speaking;
                     guard.voice.speaking_senders.clone_from(&speaking_senders);
                     guard.device_change_told();
@@ -615,7 +679,25 @@ impl ClientController {
                 if changed || tick_count.is_multiple_of(4) {
                     let active_talkers = u16::from(local_speaking)
                         + u16::try_from(speaking_senders.len()).unwrap_or(0);
+                    let (drops, playback_depth_ms, playback_underruns) = state_tick
+                        .read()
+                        .await
+                        .voice
+                        .audio
+                        .as_ref()
+                        .map_or((0, 0, 0), |a| {
+                            (
+                                a.queue_drops(),
+                                a.playback_depth_ms(),
+                                a.playback_underruns(),
+                            )
+                        });
                     let telemetry = VoiceTelemetry {
+                        oversized_voice: net_stats.oversized_voice,
+                        failed_voice: net_stats.failed_voice,
+                        voice_queue_drops: net_stats.dropped_voice + u64::from(drops),
+                        playback_depth_ms,
+                        playback_underruns,
                         local_speaking,
                         input_level_db,
                         input_peak_db,

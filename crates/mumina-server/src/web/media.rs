@@ -48,6 +48,22 @@ pub struct TokenQuery {
     pub token: Option<String>,
 }
 
+/// Applied to every stored file. Members choose the bytes and the MIME type, and the response comes
+/// from the origin that holds the device key, so it must never run as a page of that origin. The
+/// allowances are for the plain viewer a browser builds around a media file opened in its own tab.
+const MEDIA_CSP: &str =
+    "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'";
+
+/// Types a browser may show in place. Everything else (HTML, SVG, PDF, text) is downloaded.
+fn shows_inline(mime: &str) -> bool {
+    mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp"
+        )
+}
+
 fn extract_bearer<'a>(headers: &'a HeaderMap, query: &'a TokenQuery) -> Option<&'a str> {
     if let Some(auth) = headers
         .get(header::AUTHORIZATION)
@@ -81,6 +97,11 @@ pub(crate) async fn get_media(
     let total_len = blob.meta.byte_len;
     let mime = blob.meta.mime_type.clone();
     let filename = sanitize_header_filename(&blob.meta.filename);
+    let disposition = if shows_inline(&mime) {
+        "inline"
+    } else {
+        "attachment"
+    };
 
     let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (status, start, length) = match range_header {
@@ -114,9 +135,11 @@ pub(crate) async fn get_media(
         .header(header::CONTENT_LENGTH, actual_len.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, max-age=3600")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, MEDIA_CSP)
         .header(
             header::CONTENT_DISPOSITION,
-            format!("inline; filename=\"{filename}\""),
+            format!("{disposition}; filename=\"{filename}\""),
         );
 
     if status == StatusCode::PARTIAL_CONTENT && actual_len > 0 {
@@ -205,7 +228,24 @@ fn sanitize_header_filename(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_byte_range;
+    use super::{parse_byte_range, shows_inline};
+
+    #[test]
+    fn only_media_types_show_inline() {
+        for mime in ["video/mp4", "audio/flac", "image/png", "image/jpeg"] {
+            assert!(shows_inline(mime), "{mime}");
+        }
+        for mime in [
+            "text/html",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "application/pdf",
+            "text/plain",
+            "application/octet-stream",
+        ] {
+            assert!(!shows_inline(mime), "{mime}");
+        }
+    }
 
     #[test]
     fn byte_range_parsing() {

@@ -373,6 +373,17 @@ impl Default for ClientSettings {
 }
 
 impl ClientSettings {
+    /// Nominal payload plus wire header. VBR peaks are counted at send time.
+    pub(crate) fn nominal_voice_bytes(&self) -> u16 {
+        let ms = match self.opus_frame_duration {
+            OpusFrameDurationMs::Ms10 => 10,
+            OpusFrameDurationMs::Ms20 => 20,
+            OpusFrameDurationMs::Ms40 => 40,
+        };
+        (self.opus_bitrate_kbps.clamp(16, MAX_OPUS_BITRATE_KBPS) * ms).div_ceil(8)
+            + mumina_protocol::VOICE_DATAGRAM_HEADER_LEN as u16
+    }
+
     /// Playback level normalization parameters for the voice mixer (sanitized).
     #[must_use]
     pub fn normalizer_config(&self) -> mumina_audio::NormalizerConfig {
@@ -477,7 +488,9 @@ impl ClientSettings {
         self.jitter_max_ms = self.jitter_max_ms.clamp(self.jitter_min_ms, 500);
 
         self.quic_keepalive_secs = self.quic_keepalive_secs.clamp(2, 60);
-        self.max_datagram_bytes = self.max_datagram_bytes.clamp(512, 1450);
+        self.max_datagram_bytes = self
+            .max_datagram_bytes
+            .clamp(self.nominal_voice_bytes().max(512), 1450);
         self.reconnect_max_backoff_secs = self.reconnect_max_backoff_secs.clamp(2, 120);
         self.upload_speed_limit_kib_s = self
             .upload_speed_limit_kib_s
@@ -743,6 +756,25 @@ mod tests {
         let old: ClientSettings =
             toml::from_str("nickname = \"Aino\"\njitter_target_ms = 60").unwrap();
         assert_eq!(old.device_label, default);
+    }
+
+    #[test]
+    fn nominal_voice_packet_includes_header_and_repairs_old_limits() {
+        let mut settings = ClientSettings {
+            max_datagram_bytes: 512,
+            opus_bitrate_kbps: 128,
+            ..Default::default()
+        };
+        for (frame, bytes) in [
+            (OpusFrameDurationMs::Ms10, 178),
+            (OpusFrameDurationMs::Ms20, 338),
+            (OpusFrameDurationMs::Ms40, 658),
+        ] {
+            settings.opus_frame_duration = frame;
+            settings.sanitize();
+            assert_eq!(settings.nominal_voice_bytes(), bytes);
+            assert_eq!(settings.max_datagram_bytes, bytes.max(512));
+        }
     }
 
     #[test]

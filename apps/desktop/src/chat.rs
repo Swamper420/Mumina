@@ -13,11 +13,13 @@ use crate::app::ChatPresenter;
 
 mod composer;
 pub(crate) mod delivery;
+mod drafts;
+pub(crate) use drafts::Key as DraftKey;
 mod emoji;
 mod timeline;
 use composer::{
-    cancel_edit, mark_channel_read, on_chat_at_bottom, on_composer_edited, on_read_state,
-    on_typing, send_mark_read, send_message, start_edit, stop_local_typing, sync_typing_text,
+    cancel_edit, clear_unread_divider, mark_channel_read, on_chat_at_bottom, on_composer_edited,
+    on_read_state, on_typing, send_message, start_edit, stop_local_typing, sync_typing_text,
 };
 use timeline::{fetch_page, load_older, merge};
 pub use timeline::{on_deleted, on_message, on_updated};
@@ -30,9 +32,9 @@ mod rows;
 mod search;
 #[cfg(feature = "games")]
 pub use rows::invite_body;
+pub(crate) use rows::update_thumb;
 pub use rows::{attachment_kind, format_bytes, format_time, render, strip_invite};
 pub use search::jump_to_message;
-use search::search_changed;
 
 #[derive(Default)]
 pub struct ChatModel {
@@ -58,10 +60,6 @@ impl ChatPresenter {
 
 /// History page size.
 const PAGE: u16 = 50;
-/// Page size while loading the full history for search.
-const PAGE_ALL: u16 = 100;
-/// Stop "load all" after this many messages.
-const LOAD_ALL_CAP: usize = 20_000;
 /// Consecutive messages of one sender within this window share a header.
 const GROUP_MS: i64 = 5 * 60 * 1000;
 
@@ -70,6 +68,7 @@ struct ChannelLog {
     pins: bool,
     context: Option<i64>,
     remote_search: Option<String>,
+    pending_search: Option<String>,
     generation: u64,
     messages: Vec<ChatMessageView>,
     has_more: bool,
@@ -77,21 +76,18 @@ struct ChannelLog {
     loading: bool,
 }
 
-/// Inline image preview state, keyed by media id.
-pub enum Thumb {
-    Loading,
-    Ready {
-        image: slint::Image,
-        width: u32,
-        height: u32,
-    },
-    Failed,
+impl ChannelLog {
+    fn live(&self) -> bool {
+        !self.pins && self.context.is_none() && self.remote_search.is_none()
+    }
 }
 
 #[derive(Default)]
 pub struct ChatState {
     pub avatars: HashMap<String, slint::Image>,
     delivery: delivery::Delivery,
+    drafts: drafts::Drafts,
+    pub epoch: u64,
     emoji: emoji::Catalog,
     /// Identities behind the `@name` suggestions shown, in order.
     mention_choices: Vec<mumina_protocol::Mention>,
@@ -103,13 +99,14 @@ pub struct ChatState {
     unread: HashMap<u16, u32>,
     unread_mentions: HashMap<u16, u32>,
     last_read_id: HashMap<u16, i64>,
+    pending_read: HashMap<u16, i64>,
     pub unread_divider_after: Option<i64>,
     typing: HashMap<u16, Vec<(AccountId, String, Instant)>>,
     typing_expiry_timer: Option<Timer>,
     local_typing: Option<(u16, Instant)>,
     local_typing_timer: Option<Timer>,
-    pub thumbs: HashMap<String, Thumb>,
-    pub video_thumbs: crate::thumbs::Thumbs,
+    pub thumbs: crate::thumbs::Thumbs,
+    thumb_rows: HashMap<String, Vec<usize>>,
     /// Image previews the user collapsed (kept for the app session).
     pub collapsed: HashSet<String>,
     /// Rendered row index -> message id.
@@ -146,7 +143,12 @@ impl ChatState {
     pub fn message(&self, id: i64) -> Option<&ChatMessageView> {
         self.selected
             .and_then(|ch| self.logs.get(&ch))
-            .and_then(|log| log.messages.iter().find(|m| m.id == id))
+            .and_then(|log| {
+                log.messages
+                    .binary_search_by_key(&id, |m| m.id)
+                    .ok()
+                    .map(|idx| &log.messages[idx])
+            })
     }
 
     pub fn attachment_by_id(
@@ -164,7 +166,25 @@ impl ChatState {
             })
     }
 
+    pub(crate) fn thumb_kind(&self, id: &str) -> Option<i32> {
+        let index = *self.thumb_rows.get(id)?.first()?;
+        let att = self
+            .message(*self.row_ids.get(index)?)?
+            .attachments
+            .first()?;
+        Some(attachment_kind(&att.mime_type, att.byte_len))
+    }
+
+    pub(crate) fn draft_key(&self) -> Option<&DraftKey> {
+        self.drafts.active.as_ref()
+    }
+
     fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.thumbs = Default::default();
+        self.thumb_rows.clear();
+        self.collapsed.clear();
+        self.pending_read.clear();
         self.emoji.stop_timer();
         self.emoji = Default::default();
         self.delivery.tags.clear();
@@ -237,15 +257,25 @@ pub fn install(app: &Rc<ChatPresenter>) {
         }
     });
     let a = Rc::clone(app);
-    store.on_chat_at_bottom(move || on_chat_at_bottom(&a));
+    store.on_clear_unread_divider(move || clear_unread_divider(&a));
+    let a = Rc::clone(app);
+    store.on_chat_at_bottom(move |id| {
+        if let Ok(id) = id.parse() {
+            on_chat_at_bottom(&a, id);
+        }
+    });
 }
 
 /// Keep selection, bot badges and game state in step with the roster.
 pub fn on_snapshot(app: &Rc<ChatPresenter>, snap: &ClientSnapshot, was_connected: bool) {
     let connected = crate::view::is_connected(snap);
     let store = app.store();
-    if !connected {
-        if was_connected {
+    let changed = app.conversation().chat.draft_key().is_some_and(|key| {
+        Some(key.server) != snap.server_fingerprint || key.identity != snap.identity_fingerprint
+    });
+    if !connected || changed {
+        if was_connected || changed {
+            drafts::select(app, None);
             app.conversation_mut().chat.clear();
             emoji::sync(app);
             store.set_emoji_status("".into());
@@ -262,7 +292,9 @@ pub fn on_snapshot(app: &Rc<ChatPresenter>, snap: &ClientSnapshot, was_connected
             render(app);
         }
         store.set_can_watch_together(false);
-        return;
+        if !connected {
+            return;
+        }
     }
     let bots: HashSet<String> = snap
         .peers
@@ -327,14 +359,18 @@ pub fn set_games(app: &Rc<ChatPresenter>, games: HashSet<u32>) {
 }
 
 pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
-    social::take_reply(app);
     stop_local_typing(app);
-    let (needs_load, mark_id) = {
+    let key = app
+        .conversation()
+        .snap
+        .as_deref()
+        .and_then(|s| DraftKey::new(s, id));
+    drafts::select(app, key);
+    let needs_load = {
         let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         let switched = chat.selected != Some(id);
         if switched {
-            chat.delivery.tags.clear();
             app.store().set_reaction_target("".into());
             app.store().set_emoji_picker_open(false);
             app.store()
@@ -354,8 +390,7 @@ pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
             };
         }
         chat.selected = Some(id);
-        chat.unread.remove(&id);
-        chat.unread_mentions.remove(&id);
+
         let log = chat.logs.entry(id).or_default();
         if log.pins || log.remote_search.is_some() || log.context.is_some() {
             *log = ChannelLog {
@@ -363,15 +398,9 @@ pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
                 ..Default::default()
             };
         }
-        let latest = if log.loaded {
-            log.messages.last().map(|m| m.id)
-        } else {
-            None
-        };
-        (!log.loaded && !log.loading, latest)
+        !log.loaded && !log.loading
     };
     let store = app.store();
-    store.set_editing_index(-1);
     store.set_search_query(SharedString::new());
     store.set_search_count(0);
     sync_typing_text(app);
@@ -381,9 +410,6 @@ pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
         update_header(app, &snap);
         #[cfg(feature = "games")]
         app.channel_changed(&snap);
-    }
-    if let Some(latest_id) = mark_id {
-        send_mark_read(app, id, latest_id);
     }
     request_row(app, -2);
     if needs_load {

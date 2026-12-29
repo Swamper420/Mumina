@@ -60,25 +60,6 @@ pub fn install(app: &Rc<MainPresenter>) {
     let a = Rc::clone(app);
     store.on_reorder_channel(move |ch, delta| reorder_channel(&a, ch, delta));
     let a = Rc::clone(app);
-    store.on_server_mute_peer(move |sid, muted| {
-        let Ok(sid) = u16::try_from(sid) else { return };
-        let ctrl = a.ctrl();
-        a.spawn_try(async move { ctrl.server_mute_peer(sid, muted).await });
-    });
-    let a = Rc::clone(app);
-    store.on_move_peer(move |sid, ch| {
-        let Ok(sid) = u16::try_from(sid) else { return };
-        let target = if ch < 0 { None } else { u16::try_from(ch).ok() };
-        let ctrl = a.ctrl();
-        a.spawn_try(async move { ctrl.move_peer(sid, target).await });
-    });
-    let a = Rc::clone(app);
-    store.on_kick_peer(move |sid| {
-        let Ok(sid) = u16::try_from(sid) else { return };
-        let ctrl = a.ctrl();
-        a.spawn_try(async move { ctrl.kick_peer(sid, None).await });
-    });
-    let a = Rc::clone(app);
     app.ui
         .global::<MenuState>()
         .on_set_volume(move |volume, muted| {
@@ -115,6 +96,13 @@ fn open_peer_menu(app: &Rc<MainPresenter>, sid: i32, x: f32, y: f32) {
     m.set_sharing(peer.screen_sharing);
     m.set_watching(snap.watching_session_ids.contains(&peer.session_id));
     m.set_username(peer.username.clone().into());
+    m.set_own_account(
+        snap.account
+            .as_ref()
+            .is_some_and(|a| a.account_id == peer.pubkey),
+    );
+    m.set_channel_id(peer.channel_id.map_or(-1, i32::from));
+    m.set_move_targets(crate::moderation::move_targets(&snap, peer));
     m.set_x(x);
     m.set_y(y);
     m.set_kind(1);
@@ -138,7 +126,7 @@ fn open_channel_menu(app: &Rc<MainPresenter>, ch: i32, x: f32, y: f32) {
         m.set_can_move_up(idx > 0);
         m.set_can_move_down(idx + 1 < snap.channels.len());
         m.set_kind(2);
-    } else {
+    } else if snap.can_manage_channels() {
         m.set_channel_id(-1);
         m.set_kind(3);
     }

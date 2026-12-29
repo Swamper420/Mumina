@@ -17,11 +17,11 @@ use crate::support::{Client, Server, redeem};
 const MEMBER: InviteKind = InviteKind::NewAccount { role: Role::Member };
 const ADMIN: InviteKind = InviteKind::NewAccount { role: Role::Admin };
 
-async fn start(tag: &str) -> Server {
+pub async fn start(tag: &str) -> Server {
     Server::start(tag, |_| {}).await
 }
 
-async fn clean_up(server: Server) {
+pub async fn clean_up(server: Server) {
     let dir = server.stop().await;
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -65,7 +65,7 @@ fn pair(code: &str) -> AuthCredential {
 }
 
 /// Add a new, connected device to the account of `owner`.
-async fn add_device(server: &Server, owner: &mut Client) -> Client {
+pub async fn add_device(server: &Server, owner: &mut Client) -> Client {
     let code = pairing_code(owner).await;
     let device = IdentityKeypair::generate();
     server.sign_in(&device, pair(&code)).await.expect("pair")
@@ -213,7 +213,7 @@ async fn a_full_server_does_not_use_up_the_invite() {
     panic!("the place never became free");
 }
 
-fn spoken(channel_id: u16, seq: u32) -> VoiceDatagram {
+pub fn spoken(channel_id: u16, seq: u32) -> VoiceDatagram {
     VoiceDatagram {
         generation: 0,
         version: PROTOCOL_VERSION,

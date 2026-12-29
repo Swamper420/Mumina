@@ -2,8 +2,9 @@
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
+use sha2::{Digest, Sha256};
 
 use super::WebAppState;
 use super::ca::build_ios_mobileconfig;
@@ -117,7 +118,7 @@ li{{margin:4px 0}}
 }
 
 /// Fallback handler serving embedded PWA files from `apps/web/dist/` (or `index.html` for SPA paths).
-pub async fn serve_static(uri: Uri) -> Response {
+pub async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
     let lookup = if raw_path.is_empty() {
         "index.html"
@@ -126,14 +127,14 @@ pub async fn serve_static(uri: Uri) -> Response {
     };
 
     if let Some((_, bytes)) = EMBEDDED_ASSETS.iter().find(|(k, _)| *k == lookup) {
-        return asset_response(lookup, bytes);
+        return asset_response(lookup, bytes, &headers);
     }
 
     // SPA fallback to index.html for routes without a file extension.
     if !lookup.contains('.')
         && let Some((_, bytes)) = EMBEDDED_ASSETS.iter().find(|(k, _)| *k == "index.html")
     {
-        return asset_response("index.html", bytes);
+        return asset_response("index.html", bytes, &headers);
     }
 
     if EMBEDDED_ASSETS.is_empty() {
@@ -147,17 +148,26 @@ pub async fn serve_static(uri: Uri) -> Response {
     (StatusCode::NOT_FOUND, "not found").into_response()
 }
 
-fn asset_response(path: &str, bytes: &'static [u8]) -> Response {
-    let mime = content_type_for(path);
-    let cache = if path == "sw.js" || path == "index.html" || path == "manifest.webmanifest" {
-        "no-cache"
+/// The modules, the worklet and the WASM only work with the ones from their own release, so the
+/// browser asks about each on every load. The `ETag` spares it the bytes when nothing changed.
+fn asset_response(path: &str, bytes: &'static [u8], request: &HeaderMap) -> Response {
+    let etag = format!("\"{}\"", hex::encode(Sha256::digest(bytes)));
+    let known = request
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|tag| tag.trim().trim_start_matches("W/") == etag);
+    let (status, bytes) = if known {
+        (StatusCode::NOT_MODIFIED, b"".as_slice())
     } else {
-        "public, max-age=3600"
+        (StatusCode::OK, bytes)
     };
     let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, cache);
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type_for(path))
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::ETAG, etag);
     if path == "sw.js" {
         builder = builder.header("Service-Worker-Allowed", "/");
     }
@@ -194,4 +204,28 @@ fn escape_html(input: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assets_are_revalidated_and_only_resent_when_changed() {
+        for path in ["index.html", "js/voice.js", "pkg/mumina_web_core_bg.wasm"] {
+            let first = asset_response(path, b"one", &HeaderMap::new());
+            assert_eq!(first.status(), StatusCode::OK);
+            assert_eq!(first.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+
+            let mut request = HeaderMap::new();
+            request.insert(header::IF_NONE_MATCH, first.headers()[header::ETAG].clone());
+            let same = asset_response(path, b"one", &request);
+            assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(same.headers()[header::CACHE_CONTROL], "no-cache");
+            assert_eq!(
+                asset_response(path, b"two", &request).status(),
+                StatusCode::OK
+            );
+        }
+    }
 }

@@ -262,6 +262,7 @@ pub(crate) fn redeem_invite(
                 display_name: clean_display_name(&request.display_name, username),
                 role: *role,
                 disabled: false,
+                muted: false,
             };
             tx.execute(
                 "INSERT INTO accounts (account_id, username, display_name, role, created_at_ms)

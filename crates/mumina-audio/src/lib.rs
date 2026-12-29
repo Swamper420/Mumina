@@ -34,6 +34,8 @@ pub mod resampler;
 pub mod share_audio;
 #[cfg(feature = "opus")]
 mod splice;
+#[cfg(feature = "devices")]
+mod thread_priority;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -54,7 +56,7 @@ pub use devices::{list_audio_devices, resolve_legacy_choice};
 pub use dpdfnet::{DpdfNetConfig, DpdfNetDenoiser, VorbisStftProcessor, make_vorbis_window};
 #[cfg(feature = "devices")]
 pub use engine::{
-    AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DeviceState,
+    AudioCueHandle, AudioEngine, AudioEngineConfig, DenoiserEngineConfig, DeviceState, DeviceTurns,
     LiveAudioParams, play_cue_oneshot,
 };
 pub use jitter::{JitterBuffer, JitterBufferConfig, JitterPacket, JitterPop, JitterStats};

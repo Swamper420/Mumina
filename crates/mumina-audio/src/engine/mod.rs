@@ -10,23 +10,26 @@
 mod capture;
 mod config;
 mod cpal_io;
+mod mix_clock;
 mod playback;
 mod playback_buffer;
 mod recovery;
 
 pub use config::{
-    AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, DeviceState, LiveAudioParams,
+    AudioCueHandle, AudioEngineConfig, DenoiserEngineConfig, DeviceState, DeviceTurns,
+    LiveAudioParams,
 };
 pub(crate) use cpal_io::{
     PlaybackWatermarks, build_capture_stream, build_playback_stream, pick_input_config,
     pick_output_config,
 };
+pub(crate) use mix_clock::MixClock;
 pub use playback::play_cue_oneshot;
 pub(crate) use recovery::{StreamHealth, is_fatal};
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use mumina_protocol::SessionId;
@@ -49,7 +52,8 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Open `cpal` input and output devices and start capture + playback OS worker threads.
+    /// Start capture and playback independently. Device opens and model loading
+    /// happen on the workers. Inspect device_states and startup_error for failures.
     pub fn start(
         config: AudioEngineConfig,
         encoded_tx: SyncSender<EncodedVoiceFrame>,
@@ -68,8 +72,6 @@ impl AudioEngine {
         encoded_tx: Option<SyncSender<EncodedVoiceFrame>>,
     ) -> Result<Self, AudioError> {
         let shared = Arc::new(SharedAudioState::from_config(&config));
-        let (cap_ready_tx, cap_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
-        let (play_ready_tx, play_ready_rx) = mpsc::sync_channel::<Result<(), AudioError>>(1);
         let (playback_tx, playback_rx) = mpsc::sync_channel::<PlaybackCommand>(512);
 
         let cap_shared = Arc::clone(&shared);
@@ -78,61 +80,21 @@ impl AudioEngine {
         let capture_thread = thread::Builder::new()
             .name("mumina-audio-capture".to_string())
             .spawn(move || {
-                run_capture_thread(
-                    cap_cfg,
-                    cap_shared,
-                    encoded_tx,
-                    cap_loopback_tx,
-                    cap_ready_tx,
-                );
+                run_capture_thread(cap_cfg, cap_shared, encoded_tx, cap_loopback_tx);
             })
             .map_err(|e| AudioError::DeviceError(format!("spawn capture thread: {e}")))?;
-
-        match cap_ready_rx.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                shared.stop.store(true, Ordering::Release);
-                let _ = capture_thread.join();
-                return Err(err);
-            }
-            Err(_) => {
-                shared.stop.store(true, Ordering::Release);
-                let _ = capture_thread.join();
-                return Err(AudioError::DeviceError(
-                    "capture thread exited unexpectedly during init".to_string(),
-                ));
-            }
-        }
 
         let play_shared = Arc::clone(&shared);
         let play_cfg = config;
         let playback_thread = thread::Builder::new()
             .name("mumina-audio-playback".to_string())
             .spawn(move || {
-                run_playback_thread(play_cfg, play_shared, playback_rx, play_ready_tx);
+                run_playback_thread(play_cfg, play_shared, playback_rx);
             })
             .map_err(|e| {
                 shared.stop.store(true, Ordering::Release);
                 AudioError::DeviceError(format!("spawn playback thread: {e}"))
             })?;
-
-        match play_ready_rx.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                shared.stop.store(true, Ordering::Release);
-                let _ = capture_thread.join();
-                let _ = playback_thread.join();
-                return Err(err);
-            }
-            Err(_) => {
-                shared.stop.store(true, Ordering::Release);
-                let _ = capture_thread.join();
-                let _ = playback_thread.join();
-                return Err(AudioError::DeviceError(
-                    "playback thread exited unexpectedly during init".to_string(),
-                ));
-            }
-        }
 
         Ok(Self {
             shared,
@@ -143,8 +105,12 @@ impl AudioEngine {
     }
 
     pub fn push_remote_packet(&self, sender_id: SessionId, packet: JitterPacket) {
-        if let Some(tx) = &self.playback_tx {
-            let _ = tx.try_send(PlaybackCommand::PushPacket { sender_id, packet });
+        if let Some(tx) = &self.playback_tx
+            && tx
+                .try_send(PlaybackCommand::PushPacket { sender_id, packet })
+                .is_err()
+        {
+            self.shared.queue_drops.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -173,10 +139,34 @@ impl AudioEngine {
         }
     }
 
-    pub fn clear_mixer(&self) {
-        if let Some(tx) = &self.playback_tx {
-            let _ = tx.try_send(PlaybackCommand::Clear);
+    /// Follow the user into another channel with the devices and the denoiser still open. Voice
+    /// goes to `encoded_tx` from now on, and nothing recorded or received before is sent there or
+    /// played. Returns false if the engine isn't up, so that the caller has to start a new one.
+    #[must_use]
+    pub fn switch_channel(&self, encoded_tx: SyncSender<EncodedVoiceFrame>) -> bool {
+        let is_up = |thread: &Option<JoinHandle<()>>| {
+            thread.as_ref().is_some_and(|thread| !thread.is_finished())
+        };
+        if self.startup_error().is_some()
+            || !is_up(&self.capture_thread)
+            || !is_up(&self.playback_thread)
+        {
+            return false;
         }
+        // Packets of the old channel are ahead of this in the queue.
+        if self
+            .playback_tx
+            .as_ref()
+            .is_none_or(|tx| tx.try_send(PlaybackCommand::Clear).is_err())
+        {
+            return false;
+        }
+        *self
+            .shared
+            .new_uplink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(encoded_tx);
+        true
     }
 
     /// Return a lightweight handle for non-blocking cue playback into this engine's output stream.
@@ -188,7 +178,7 @@ impl AudioEngine {
     }
 
     pub fn set_muted(&self, muted: bool) {
-        self.shared.muted.store(muted, Ordering::Relaxed);
+        self.shared.set_muted(muted);
     }
 
     pub fn set_deafened(&self, deafened: bool) {
@@ -338,8 +328,35 @@ impl AudioEngine {
             .unwrap_or_default()
     }
 
-    pub fn stop(&mut self) {
+    pub fn startup_changed(&self) -> bool {
+        self.shared.startup_changed.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn startup_error(&self) -> Option<&str> {
+        self.shared.startup_error.get().map(String::as_str)
+    }
+
+    pub fn listen_only(&self) -> bool {
+        self.shared.listen_only.load(Ordering::Acquire)
+    }
+
+    pub fn queue_drops(&self) -> u32 {
+        self.shared.queue_drops.load(Ordering::Relaxed)
+    }
+    pub fn playback_underruns(&self) -> u32 {
+        self.shared.underruns.load(Ordering::Relaxed)
+    }
+    pub fn playback_depth_ms(&self) -> u32 {
+        self.shared.playback_depth_ms.load(Ordering::Relaxed)
+    }
+
+    /// Immediately silence retired workers. Their owner can join them off the controller thread.
+    pub fn request_stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
+    }
+
+    pub fn stop(&mut self) {
+        self.request_stop();
         self.playback_tx.take();
         if let Some(handle) = self.capture_thread.take() {
             let _ = handle.join();

@@ -193,7 +193,7 @@ component PeerRowView inherits Rectangle {
         if root.data.server-muted: Tag {
             text: "SM";
             tone: Theme.led-danger;
-            tip: "Muted by the server";
+            tip: "Muted for everyone by an admin";
         }
         if root.data.self-muted: Tag {
             text: "M";
@@ -423,7 +423,7 @@ export component Sidebar inherits Rectangle {
         }
         SectionHeader {
             title: Store.connected ? "Channels (" + Store.online-count + " online)" : "Channels";
-            if Store.connected: VerticalLayout {
+            if Store.connected && Store.can-manage-channels: VerticalLayout {
                 alignment: center;
                 AeroButton {
                     compact: true;
@@ -441,7 +441,7 @@ export component Sidebar inherits Rectangle {
             background: Theme.glass-tree;
             TouchArea {
                 pointer-event(e) => {
-                    if Store.connected && e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                    if Store.connected && Store.can-manage-channels && e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                         Store.open-channel-menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
                 }
@@ -545,6 +545,12 @@ export component Sidebar inherits Rectangle {
                     TipArea {
                         tip: Store.input-tip;
                     }
+                }
+                if Store.server-muted: Text {
+                    text: "An admin muted you. Nobody hears you.";
+                    color: Theme.text-danger;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
                 }
                 if Store.audio-error != "": Text {
                     text: Store.audio-error;

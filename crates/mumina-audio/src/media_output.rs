@@ -17,6 +17,7 @@ use crate::AudioError;
 use crate::devices::{DeviceChoice, Direction, select_device};
 use crate::echo_reference::Tap;
 use crate::engine::{is_fatal, pick_output_config};
+use crate::thread_priority::{Urgency, raise};
 
 /// Seconds of decoded audio the ring can hold ahead of the playhead.
 const RING_SECONDS: usize = 2;
@@ -201,6 +202,7 @@ struct Filler {
     shared: Arc<MediaAudioShared>,
     channels: usize,
     echo_tap: Tap,
+    raised: bool,
 }
 
 impl Filler {
@@ -215,10 +217,14 @@ impl Filler {
             shared,
             channels,
             echo_tap,
+            raised: false,
         }
     }
 
     fn run<T: Copy>(&mut self, data: &mut [T], convert: impl Fn(f32) -> T) {
+        if !std::mem::replace(&mut self.raised, true) {
+            raise(Urgency::Callback);
+        }
         let paused = self.shared.paused.load(Ordering::Acquire);
         let gain = f32::from_bits(self.shared.volume_bits.load(Ordering::Relaxed));
         let mut played = 0u64;

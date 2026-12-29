@@ -94,12 +94,17 @@ export function hexToBytes(hex) {
 
 export function loadPrefs() {
   try {
-    return JSON.parse(localStorage.getItem('mumina-prefs') || '{}');
+    const prefs = JSON.parse(localStorage.getItem('mumina-prefs') || '{}');
+    return prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : {};
   } catch {
     return {};
   }
 }
 
 export function savePrefs(prefs) {
-  localStorage.setItem('mumina-prefs', JSON.stringify(prefs));
+  try {
+    localStorage.setItem('mumina-prefs', JSON.stringify(prefs));
+  } catch {
+    // The active tab still retains mute, deafen and gain choices in private browsing.
+  }
 }

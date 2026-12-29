@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
@@ -41,6 +42,8 @@ pub const TAG_CERT_FINGERPRINT: u8 = 0x07;
 /// Outbound voice queue depth: 8 frames × 10 ms = 80 ms (160 ms of 20 ms frames) before dropping stale voice.
 const MAX_VOICE_QUEUE_FRAMES: usize = 8;
 const DUPLEX_BUF_BYTES: usize = 64 * 1024;
+/// How long a peer has to take the close message and hang up itself.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_STREAMS: usize = 64;
 
 pub(crate) async fn ws_upgrade(
@@ -74,32 +77,37 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
     let (close_tx, mut close_rx) = mpsc::channel::<String>(2);
 
     // Single writer task draining reliable frames, voice datagrams, and close signals onto WS.
-    let writer_task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                reason = close_rx.recv() => {
-                    let _ = ws_sink.send(Message::Close(None)).await;
-                    debug!(?reason, "closing web WS session");
+    let mut writer_task = tokio::spawn(async move {
+        let pump = async {
+            loop {
+                let message = tokio::select! {
+                    biased;
+                    voice = voice_rx.recv() => {
+                        let Some(dgram) = voice else { break };
+                        let mut buf = BytesMut::with_capacity(1 + dgram.len());
+                        buf.put_u8(TAG_VOICE);
+                        buf.put_slice(&dgram);
+                        buf.freeze()
+                    }
+                    frame = ws_out_rx.recv() => {
+                        let Some(bytes) = frame else { break };
+                        bytes
+                    }
+                };
+                if ws_sink.send(Message::Binary(message)).await.is_err() {
                     break;
                 }
-                voice = voice_rx.recv() => {
-                    let Some(dgram) = voice else { break };
-                    let mut buf = BytesMut::with_capacity(1 + dgram.len());
-                    buf.put_u8(TAG_VOICE);
-                    buf.put_slice(&dgram);
-                    if ws_sink.send(Message::Binary(buf.freeze())).await.is_err() {
-                        break;
-                    }
-                }
-                frame = ws_out_rx.recv() => {
-                    let Some(bytes) = frame else { break };
-                    if ws_sink.send(Message::Binary(bytes)).await.is_err() {
-                        break;
-                    }
-                }
             }
-        }
+        };
+        // A close must also reach a writer that is stuck sending to a dead peer.
+        let reason = tokio::select! {
+            biased;
+            reason = close_rx.recv() => reason,
+            () = pump => return,
+        };
+        debug!(?reason, "closing web WS session");
+        let goodbye = ws_sink.send(Message::Close(None));
+        let _ = tokio::time::timeout(CLOSE_GRACE, goodbye).await;
     });
 
     // Bridge server->watcher video subscriptions onto `TAG_VIDEO_FRAME` WS frames.
@@ -240,8 +248,25 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
     tok_msg.put_slice(media_token.as_bytes());
     let _ = ws_out_tx.send(tok_msg.freeze()).await;
 
-    let ctrl_writer = tokio::spawn(write_control(ctrl_send, active.control_rx));
-    run_control_loop(ctrl_recv, session_id, &app.shared, &control_tx).await;
+    let ctrl_writer = tokio::spawn(write_control(
+        ctrl_send,
+        active.control_rx,
+        peer_conn.clone(),
+    ));
+    let control = run_control_loop(ctrl_recv, session_id, &app.shared, &control_tx);
+    tokio::pin!(control);
+    tokio::select! {
+        () = &mut control => {}
+        _ = &mut writer_task => {
+            // Without a writer the session is over. A peer that is gone never hangs up, so end
+            // the control stream here.
+            if tokio::time::timeout(CLOSE_GRACE, &mut control).await.is_err() {
+                reader_task.abort();
+                streams.lock().await.clear();
+                control.await;
+            }
+        }
+    }
 
     app.media_tokens.revoke(&media_token);
     ctrl_writer.abort();

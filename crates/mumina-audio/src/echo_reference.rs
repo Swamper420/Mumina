@@ -27,16 +27,35 @@ pub(crate) struct Tap(HeapProd<f32>);
 impl Tap {
     pub fn open(device_rate: u32) -> Self {
         let (tap, source) = pair(device_rate);
-        SOURCES
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(source);
+        let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+        register(&mut sources, source);
         tap
     }
 
     #[inline]
     pub fn play(&mut self, left: f32, right: f32) {
         let _ = self.0.try_push(0.5 * (left + right));
+    }
+}
+
+fn register(sources: &mut Vec<Source>, source: Source) {
+    // Registration is off the callback thread. No reader runs while AEC is disabled.
+    let now = Instant::now();
+    sources.retain(|s| {
+        s.cons.write_is_held()
+            || (s.is_playing(now) && (!s.cons.is_empty() || !s.pending.is_empty()))
+    });
+    sources.push(source);
+}
+
+#[test]
+fn closed_streams_do_not_accumulate_without_a_reader() {
+    let mut sources = vec![];
+    for _ in 0..500 {
+        let (mut tap, source) = pair(48000);
+        register(&mut sources, source);
+        tap.play(1., 1.);
+        assert_eq!(sources.len(), 1);
     }
 }
 
@@ -98,7 +117,7 @@ pub(crate) fn read(now: Instant, out: &mut Vec<f32>) -> bool {
 }
 
 fn mix(sources: &mut Vec<Source>, now: Instant, out: &mut Vec<f32>) -> bool {
-    sources.retain(|s| s.cons.write_is_held() || !s.cons.is_empty());
+    sources.retain(|s| s.cons.write_is_held() || !s.cons.is_empty() || !s.pending.is_empty());
     for source in sources.iter_mut() {
         source.receive(now);
         if !source.is_playing(now) {

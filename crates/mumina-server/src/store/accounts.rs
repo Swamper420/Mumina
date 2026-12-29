@@ -38,7 +38,8 @@ pub(super) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
              display_name TEXT NOT NULL,
              role INTEGER NOT NULL,
              created_at_ms INTEGER NOT NULL,
-             disabled_at_ms INTEGER
+             disabled_at_ms INTEGER,
+             muted_at_ms INTEGER
          );
          CREATE TABLE IF NOT EXISTS account_devices (
              device_pubkey BLOB PRIMARY KEY,
@@ -62,7 +63,21 @@ pub(super) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
              revoked_at_ms INTEGER,
              created_at_ms INTEGER NOT NULL
          );",
-    )
+    )?;
+    add_columns(conn)
+}
+
+/// Columns that databases from before v9.3 lack.
+pub(crate) fn add_columns(conn: &Connection) -> rusqlite::Result<()> {
+    let has_muted: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'muted_at_ms')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_muted {
+        conn.execute_batch("ALTER TABLE accounts ADD COLUMN muted_at_ms INTEGER;")?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +87,7 @@ pub(crate) struct Account {
     pub(crate) display_name: String,
     pub(crate) role: Role,
     pub(crate) disabled: bool,
+    pub(crate) muted: bool,
 }
 
 /// A device that proved which account it belongs to.
@@ -193,7 +209,8 @@ pub(crate) fn clean_device_label(raw: &str) -> String {
     }
 }
 
-const ACCOUNT_COLUMNS: &str = "account_id, username, display_name, role, disabled_at_ms";
+const ACCOUNT_COLUMNS: &str =
+    "account_id, username, display_name, role, disabled_at_ms, muted_at_ms";
 
 fn read_account(row: &Row<'_>) -> rusqlite::Result<Account> {
     Ok(Account {
@@ -202,6 +219,7 @@ fn read_account(row: &Row<'_>) -> rusqlite::Result<Account> {
         display_name: row.get(2)?,
         role: role_from_db(row.get(3)?),
         disabled: row.get::<_, Option<i64>>(4)?.is_some(),
+        muted: row.get::<_, Option<i64>>(5)?.is_some(),
     })
 }
 
@@ -475,7 +493,10 @@ pub(crate) fn list_accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountIn
         "SELECT a.account_id, a.username, a.display_name, a.role, a.created_at_ms,
                 a.disabled_at_ms,
                 (SELECT COUNT(*) FROM account_devices d
-                  WHERE d.account_id = a.account_id AND d.revoked_at_ms IS NULL)
+                  WHERE d.account_id = a.account_id AND d.revoked_at_ms IS NULL),
+                a.muted_at_ms,
+                (SELECT MAX(last_seen_ms) FROM account_devices d
+                  WHERE d.account_id = a.account_id)
          FROM accounts a ORDER BY a.username",
     )?
     .query_map([], |r| {
@@ -488,6 +509,8 @@ pub(crate) fn list_accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountIn
             disabled: r.get::<_, Option<i64>>(5)?.is_some(),
             device_count: r.get(6)?,
             online: false,
+            muted: r.get::<_, Option<i64>>(7)?.is_some(),
+            last_seen_ms: millis(r.get::<_, Option<i64>>(8)?.unwrap_or(0)),
         })
     })?
     .collect()
@@ -557,6 +580,40 @@ pub(crate) fn set_disabled(
     found(changed, "account")?;
     tx.commit()?;
     Ok(())
+}
+
+/// Mute an account on all its devices, or let it be heard again.
+pub(crate) fn set_muted(
+    conn: &Connection,
+    target: &AccountId,
+    muted: bool,
+    now_ms: i64,
+) -> Result<(), ServerError> {
+    let changed = conn.execute(
+        "UPDATE accounts SET muted_at_ms = CASE WHEN ?2 THEN COALESCE(muted_at_ms, ?3) END
+         WHERE account_id = ?1",
+        params![target, muted, now_ms],
+    )?;
+    found(changed, "account")
+}
+
+/// Remove every device of an account and revoke the invites made with them. Returns how many
+/// devices there were.
+pub(crate) fn sign_out(
+    conn: &Connection,
+    target: &AccountId,
+    now_ms: i64,
+) -> Result<usize, ServerError> {
+    let tx = immediate(conn)?;
+    found(usize::from(account(&tx, target)?.is_some()), "account")?;
+    let devices = tx.execute(
+        "UPDATE account_devices SET revoked_at_ms = ?2
+         WHERE account_id = ?1 AND revoked_at_ms IS NULL",
+        params![target, now_ms],
+    )?;
+    revoke_invites_of_account(&tx, target, now_ms)?;
+    tx.commit()?;
+    Ok(devices)
 }
 
 /// Usernames of everyone who can be mentioned.

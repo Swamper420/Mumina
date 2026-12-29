@@ -48,12 +48,12 @@ pub use clipboard::{
     read_clipboard_attachment,
 };
 pub use controller::{
-    BotPanelView, BotPanelsView, ClientController, ClientSnapshot, ConnectCredential,
-    ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe, InviteSecret, InviteUri,
-    MicTake, ModelAutoInstallState, ModelInstallSource, PeerView, SOUND_MAX, SavedSounds,
-    SessionSignal, ShareAudioOptions, ShareAudioRequest, SharedFileView, SharedFilesView,
-    SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry, install_cue_synth,
-    join_address, panel_request_timeout, parse_invite_uri, split_address,
+    BotPanelView, BotPanelsView, ChatUploadBatch, ClientController, ClientSnapshot,
+    ConnectCredential, ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe,
+    InviteSecret, InviteUri, MicTake, ModelAutoInstallState, ModelInstallSource, PeerView,
+    SOUND_MAX, SavedSounds, SessionSignal, ShareAudioOptions, ShareAudioRequest, SharedFileView,
+    SharedFilesView, SoundRecording, SoundView, SoundsView, VideoCodecStatus, VoiceTelemetry,
+    install_cue_synth, join_address, panel_request_timeout, parse_invite_uri, split_address,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
 pub use files::{SharedFiles, SharedFilesStatus};

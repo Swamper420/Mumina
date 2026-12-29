@@ -1,7 +1,7 @@
 //! Connection, TOFU verification, disconnect, and automatic reconnect loop.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mumina_audio::SoundCue;
 use mumina_crypto::{IdentityKeypair, format_cert_fingerprint, parse_cert_fingerprint};
@@ -163,6 +163,7 @@ impl ClientController {
             guard.connected_endpoint = Some(addr_display);
             guard.session = Some(Arc::clone(&session));
             guard.voice.current_channel_id = None;
+            guard.forget_voice_requests();
             guard.voice.self_muted = false;
             guard.voice.self_deafened = false;
             self.video_hub.audio.set_deafened(false);
@@ -265,6 +266,7 @@ impl ClientController {
                 guard.play_cue(SoundCue::Disconnect);
             }
             guard.voice.current_channel_id = None;
+            guard.forget_voice_requests();
             guard.connected_endpoint = None;
             guard.voice.self_muted = false;
             guard.voice.self_deafened = false;
@@ -517,6 +519,11 @@ pub(super) async fn run_reconnect_loop(
                     guard.connected_endpoint = Some(addr_display);
                     guard.session = Some(Arc::clone(&session));
                     guard.voice.current_channel_id = rejoined_channel;
+                    guard.forget_voice_requests();
+                    if rejoined_channel.is_some() {
+                        let now = Instant::now();
+                        guard.voice.pending_joins.requested(rejoined_channel, now);
+                    }
                     guard.rtt_ms = None;
                     guard.voice.audio_error = None;
                     guard.server_requires_update = false;
@@ -548,10 +555,25 @@ pub(super) async fn run_reconnect_loop(
                 return;
             }
             Ok(
-                ConnectAttemptOutcome::TofuPrompt { .. }
-                | ConnectAttemptOutcome::TofuMismatch { .. },
+                ConnectAttemptOutcome::TofuPrompt {
+                    fingerprint: actual,
+                }
+                | ConnectAttemptOutcome::TofuMismatch { actual, .. },
             ) => {
-                debug!("reconnect aborted due to server certificate change");
+                let mut guard = state.write().await;
+                if guard.session.is_some() || guard.reconnect_target.is_none() {
+                    return;
+                }
+                guard.give_up_reconnecting();
+                guard.reconnect_task = None;
+                guard.engine.set_connection(ConnectionState::Disconnected);
+                let snap = guard.build_snapshot().await;
+                let _ = events_tx.send(ControllerEvent::StateChanged(Box::new(snap)));
+                let _ = events_tx.send(ControllerEvent::CertificateChanged {
+                    address: addr_display,
+                    expected: format_cert_fingerprint(&active_target.pinned_fingerprint),
+                    actual,
+                });
                 return;
             }
             Err(err) => {

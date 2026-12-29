@@ -9,8 +9,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 mod account;
+mod chat;
 #[cfg(feature = "games")]
 mod games;
+mod moderation;
 mod readme;
 
 struct Headless(Rc<MinimalSoftwareWindow>);

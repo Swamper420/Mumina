@@ -9,15 +9,38 @@ use std::time::Duration;
 use bytes::Bytes;
 use mumina_net::{quinn, read_cbor_frame, read_stream_kind, write_cbor_frame, write_stream_kind};
 #[cfg(feature = "web")]
-use mumina_protocol::{MAX_FRAME_BYTES, decode_cbor_payload, encode_cbor_frame};
-use mumina_protocol::{ProtocolError, StreamKind, UPLOAD_CANCELLED};
+use mumina_protocol::{MAX_FRAME_BYTES, decode_cbor_payload};
+use mumina_protocol::{ProtocolError, StreamKind, UPLOAD_CANCELLED, encode_cbor_frame};
 use serde::{Serialize, de::DeserializeOwned};
 #[cfg(feature = "web")]
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 #[cfg(feature = "web")]
 use tokio::sync::mpsc;
 
 use crate::video_relay::VIDEO_STREAM_RESTART_CODE;
+
+/// How long a peer may take no bytes at all before its connection is given up.
+const WRITE_STALL: Duration = Duration::from_secs(15);
+/// The longest one frame may take, so that a peer trickling bytes cannot hold a writer. The
+/// largest frame (1 MiB) needs about 9 KB/s.
+const FRAME_LIMIT: Duration = Duration::from_secs(120);
+
+/// Write `frame` in pieces, each within `stall` and all of them within `total`.
+async fn write_paced<W: AsyncWrite + Unpin>(
+    out: &mut W,
+    frame: &[u8],
+    stall: Duration,
+    total: Duration,
+) -> std::io::Result<()> {
+    let write = async {
+        for piece in frame.chunks(16 * 1024) {
+            tokio::time::timeout(stall, out.write_all(piece)).await??;
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    tokio::time::timeout(total, write).await?
+}
 
 /// Handle for a web-gateway peer (WebSocket or WebTransport).
 #[cfg(feature = "web")]
@@ -203,6 +226,18 @@ impl PeerSend {
         }
     }
 
+    /// Write one frame from a session's writer task. Fails when the peer stops taking bytes, so
+    /// the caller can close the connection.
+    pub async fn write_frame_or_stall<T: Serialize>(&mut self, value: &T) -> Result<(), String> {
+        let frame = encode_cbor_frame(value).map_err(|e| e.to_string())?;
+        match self {
+            Self::Quic(send) => write_paced(send, &frame, WRITE_STALL, FRAME_LIMIT).await,
+            #[cfg(feature = "web")]
+            Self::Duplex(w) => write_paced(w, &frame, WRITE_STALL, FRAME_LIMIT).await,
+        }
+        .map_err(|e| e.to_string())
+    }
+
     pub async fn finish(&mut self) {
         match self {
             Self::Quic(send) => {
@@ -371,4 +406,51 @@ async fn read_cbor_from_async<R: AsyncReadExt + Unpin, T: DeserializeOwned>(
         .map_err(|e| StreamReadError::Other(e.to_string()))?;
     let value = decode_cbor_payload(&payload).map_err(StreamReadError::Protocol)?;
     Ok(Some(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(30);
+
+    /// Reads `step` bytes every `pause` until the writer is gone. Returns how many arrived.
+    async fn read_slowly(mut from: tokio::io::DuplexStream, step: usize, pause: Duration) -> usize {
+        let mut buf = vec![0u8; step];
+        let mut read = 0;
+        loop {
+            tokio::time::sleep(pause).await;
+            match tokio::io::AsyncReadExt::read(&mut from, &mut buf).await {
+                Ok(0) | Err(_) => return read,
+                Ok(n) => read += n,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_reader_gets_the_whole_frame_and_a_stalled_one_is_given_up() {
+        let frame = vec![7u8; 128 * 1024];
+        // Longer than the stall limit in total, but always moving.
+        let (mut near, far) = tokio::io::duplex(16 * 1024);
+        let reader = tokio::spawn(read_slowly(far, 16 * 1024, Duration::from_millis(100)));
+        write_paced(&mut near, &frame, Duration::from_millis(600), LONG)
+            .await
+            .expect("a slow peer keeps its connection");
+        drop(near);
+        assert_eq!(reader.await.unwrap(), frame.len());
+
+        let (mut near, _far) = tokio::io::duplex(16 * 1024);
+        let stalled = write_paced(&mut near, &frame, Duration::from_millis(50), LONG).await;
+        assert_eq!(stalled.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn trickled_bytes_do_not_hold_a_writer_forever() {
+        let (mut near, far) = tokio::io::duplex(1024);
+        let reader = tokio::spawn(read_slowly(far, 1, Duration::from_millis(5)));
+        let limit = Duration::from_millis(200);
+        let result = write_paced(&mut near, &vec![7u8; 128 * 1024], LONG, limit).await;
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        reader.abort();
+    }
 }

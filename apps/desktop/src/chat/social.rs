@@ -142,7 +142,11 @@ pub fn pin_changed(app: &Rc<ChatPresenter>, ch: u16, id: i64, pinned: bool) {
         }
         log.pins
     };
-    if refresh { pins(app) } else { render(app) }
+    if refresh {
+        pins(app)
+    } else {
+        rows::refresh(app, &[id])
+    }
 }
 
 pub fn avatar_changed(app: &Rc<ChatPresenter>, fp: String, rgba: &[u8]) {

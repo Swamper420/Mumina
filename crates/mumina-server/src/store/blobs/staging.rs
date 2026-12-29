@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ const MAX_STAGED_UPLOADS: usize = 32;
 
 /// One in-progress or paused resumable chunked upload.
 struct StagedUpload {
+    _reservation: Reservation,
     options: mumina_protocol::UploadOptions,
     blob_id: String,
     uploader_pubkey: PublicKeyBytes,
@@ -50,9 +52,27 @@ struct StagedUpload {
     in_use: bool,
 }
 
+#[derive(Default)]
+struct Reserved {
+    count: AtomicUsize,
+    bytes: AtomicU64,
+}
+
+// This guard follows the upload even while it is out of the map for
+// encryption, disk I/O or commit. Discard, TTL eviction and errors free it.
+pub(in crate::store) struct Reservation(Arc<Reserved>, u64);
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.0.bytes.fetch_sub(self.1, Ordering::Relaxed);
+        self.0.count.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Manages active and resumable chunked upload sessions in `media/.uploads/`.
 pub(in crate::store) struct UploadManager {
     staging_dir: PathBuf,
+    reserved: Arc<Reserved>,
     uploads: Mutex<HashMap<String, StagedUpload>>,
 }
 
@@ -71,8 +91,45 @@ impl UploadManager {
         }
         Ok(Self {
             staging_dir,
+            reserved: Arc::default(),
             uploads: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub(in crate::store) fn check_quota(
+        &self,
+        used: u64,
+        requested: u64,
+        limit: u64,
+    ) -> Result<(), String> {
+        let reserved = self.reserved.bytes.load(Ordering::Relaxed);
+        if requested > limit.saturating_sub(used).saturating_sub(reserved) {
+            return Err(format!(
+                "server media storage quota exceeded ({used} stored + {reserved} reserved + {requested} requested > {limit})"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The caller holds the SQLite lock across the quota check and reservation.
+    pub(in crate::store) fn reserve(
+        &self,
+        used: u64,
+        requested: u64,
+        limit: u64,
+    ) -> Result<Reservation, String> {
+        self.check_quota(used, requested, limit)?;
+        if self.reserved.count.load(Ordering::Relaxed) >= MAX_STAGED_UPLOADS {
+            return Err("too many concurrent uploads on server; try again shortly".into());
+        }
+        self.reserved.count.fetch_add(1, Ordering::Relaxed);
+        self.reserved.bytes.fetch_add(requested, Ordering::Relaxed);
+        Ok(Reservation(self.reserved.clone(), requested))
+    }
+
+    pub(in crate::store) fn part_path(&self, id: &str, bytes: u64) -> PathBuf {
+        // The read-only CLI can inspect reservations without opening the store.
+        self.staging_dir.join(format!("{id}.{bytes}.enc.part"))
     }
 
     fn evict_stale_locked(map: &mut HashMap<String, StagedUpload>) {
@@ -193,40 +250,31 @@ impl ServerStore {
             }
 
             // 3. Check quota and open a fresh staged upload.
-            {
+            let reservation = {
                 let conn = inner
                     .conn
                     .lock()
                     .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
                 let used = total_unique_storage_bytes(&conn)?;
-                if used.saturating_add(req.byte_len) > inner.max_media_storage_bytes {
-                    return Ok(ChunkedUploadInitResponse::Err {
-                        reason: format!(
-                            "server media storage quota exceeded ({used} + {} > {})",
-                            req.byte_len, inner.max_media_storage_bytes
-                        ),
-                    });
+                match inner
+                    .uploads
+                    .reserve(used, req.byte_len, inner.max_media_storage_bytes)
+                {
+                    Ok(guard) => guard,
+                    Err(reason) => return Ok(ChunkedUploadInitResponse::Err { reason }),
                 }
-            }
-
-            if uploads.len() >= MAX_STAGED_UPLOADS {
-                return Ok(ChunkedUploadInitResponse::Err {
-                    reason: "too many concurrent uploads on server; try again shortly".into(),
-                });
-            }
+            };
 
             let upload_id = generate_media_id();
             let dek = StorageKey::generate();
             let file_nonce_prefix: [u8; 15] = random_bytes();
-            let part_path = inner
-                .uploads
-                .staging_dir
-                .join(format!("{upload_id}.enc.part"));
+            let part_path = inner.uploads.part_path(&upload_id, req.byte_len);
             File::create(&part_path)?;
 
             uploads.insert(
                 upload_id.clone(),
                 StagedUpload {
+                    _reservation: reservation,
                     options: req.options,
                     blob_id: upload_id.clone(),
                     uploader_pubkey,
@@ -429,5 +477,61 @@ impl ServerStore {
             }
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_expired_upload_gives_its_reservation_back() {
+        let dir = std::env::temp_dir().join(format!("mumina-staging-ttl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = ServerStore::open(&dir, 100, 100).unwrap();
+        let request = ChunkedUploadInit {
+            options: Default::default(),
+            channel_id: 1,
+            filename: "sample.bin".into(),
+            mime_type: "application/octet-stream".into(),
+            byte_len: 60,
+            content_sha256: [0; 32],
+            chunk_size: 65536,
+            resume_upload_id: None,
+        };
+        let first = store.init_chunked_upload([1; 32], request.clone()).await;
+        let ChunkedUploadInitResponse::Ready { upload_id, .. } = first.unwrap() else {
+            panic!("the first upload fits");
+        };
+        store.release_chunked_upload(upload_id.clone(), false).await;
+        let refused = store.init_chunked_upload([2; 32], request.clone()).await;
+        assert!(matches!(
+            refused.unwrap(),
+            ChunkedUploadInitResponse::Err { .. }
+        ));
+
+        let part = {
+            let mut uploads = store.inner.uploads.uploads.lock().unwrap();
+            let staged = uploads.get_mut(&upload_id).unwrap();
+            staged.last_activity = Instant::now()
+                .checked_sub(STAGED_UPLOAD_TTL + Duration::from_secs(1))
+                .unwrap();
+            staged.part_path.clone()
+        };
+        let second = store.init_chunked_upload([2; 32], request).await;
+        assert!(matches!(
+            second.unwrap(),
+            ChunkedUploadInitResponse::Ready { .. }
+        ));
+        assert!(!part.exists());
+        assert_eq!(
+            store.inner.uploads.reserved.count.load(Ordering::Relaxed),
+            1
+        );
+        assert_eq!(
+            store.inner.uploads.reserved.bytes.load(Ordering::Relaxed),
+            60
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

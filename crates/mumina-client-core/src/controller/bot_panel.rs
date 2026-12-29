@@ -19,7 +19,6 @@ use crate::bot_panel::{
     BotPanels, BotPanelsStatus, LivePanel, PANEL_REQUEST_TIMEOUT, PANEL_SLOW_REQUEST_TIMEOUT,
 };
 use crate::bot_song::SavedBotSong;
-use crate::chat::unique_destination_path;
 use crate::session::ClientSession;
 use crate::{ClientError, TransferObserver};
 
@@ -148,11 +147,13 @@ impl ClientController {
                 return Err(err);
             }
         };
-        let dest = unique_destination_path(&downloads_dir, &info.file_name);
-        if let Err(err) = tokio::fs::rename(&tmp, &dest).await {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(ClientError::Io(err));
-        }
+        let name = info.file_name.clone();
+        let dest = tokio::task::spawn_blocking(move || {
+            let staging = tempfile::TempPath::try_from_path(tmp)?;
+            super::chat_transfer::publish(staging, &downloads_dir, &name)
+        })
+        .await
+        .map_err(|e| ClientError::MediaError(e.to_string()))??;
         Ok(SavedBotSong {
             file_name: dest.file_name().map_or_else(
                 || info.file_name.clone(),

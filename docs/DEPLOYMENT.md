@@ -74,9 +74,24 @@ sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-serve
 sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-server.toml --recover <username>
 sudo -u mumina mumina-server account list --config /var/lib/mumina/mumina-server.toml
 sudo -u mumina mumina-server account set-role --config /var/lib/mumina/mumina-server.toml <username> admin
+sudo -u mumina mumina-server account ban --config /var/lib/mumina/mumina-server.toml <username>
+sudo -u mumina mumina-server account unban --config /var/lib/mumina/mumina-server.toml <username>
+sudo -u mumina mumina-server account sign-out --config /var/lib/mumina/mumina-server.toml <username>
 ```
 
+`ban` keeps somebody out until `unban`. `sign-out` removes all their devices and the invites they made, for example after a phone was stolen; let them back in with `invite create --recover`. A running server applies both within about two seconds.
+
 `--recover` lets somebody who lost all their devices back into their account. `--role admin` or `--role bot` makes other kinds of accounts, and `--max-uses` and `--expires` change the limits. Set `public_host` in the config to leave out `--host`.
+
+To inspect storage while the server runs, use the read-only command below.
+
+```bash
+sudo -u mumina mumina-server storage --config /var/lib/mumina/mumina-server.toml
+```
+
+Available quota subtracts unique stored content and the full declared sizes of active and resumable uploads. Staging shows the encrypted bytes written so far, including authentication tags. Linux also reports free space on the media filesystem. These are separate measurements and can change during a transfer. Cancelled uploads release their reservations. Interrupted uploads remain resumable for 30 minutes and expire on the next upload attempt or restart.
+
+Unlisted attachments have no visible chat or library link. The unlisted byte count includes only content with no listed copy. Bots and pending posts can still need those files. The command leaves them in place.
 
 See [`deploy/mumina-server.toml.example`](../deploy/mumina-server.toml.example) for all configuration options (`max_users`, `max_upload_bytes`, `max_media_storage_bytes`, `allow_member_invites`, and optional `tls_cert_path` / `tls_key_path`).
 

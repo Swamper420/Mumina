@@ -91,6 +91,7 @@
     <!-- Page: Channels & Voice -->
     <section id="page-channels">
       <div id="channels-list"></div>
+      <button id="btn-new-channel" class="btn small hidden" style="margin-bottom:10px">New Channel</button>
       <div id="shares-panel" class="panel hidden">
         <h2>Live Screen Shares &amp; Watch Parties</h2>
         <div id="shares-list" class="col"></div>
@@ -105,6 +106,8 @@
         <button id="btn-chat-pins" class="btn small">Pins</button>
       </div>
       <div id="chat-messages" class="chat-list"></div>
+      <button id="btn-chat-latest" class="btn small hidden">Jump to latest</button>
+      <div id="chat-outbox" class="chat-outbox" aria-live="polite"></div>
       <div id="reply-bar" class="row hidden" style="padding:4px 0">
         <span id="reply-preview" class="dim grow"></span>
         <button id="btn-cancel-reply" class="btn small">×</button>
@@ -160,11 +163,26 @@
 
       <div id="invites-panel" class="panel col hidden">
         <div class="row">
-          <h2 class="grow" style="margin:0">Invites &amp; Members</h2>
-          <button id="btn-create-invite" class="btn small primary">New Member Invite</button>
+          <h2 class="grow" style="margin:0">Invites</h2>
+          <select id="sel-invite-role" class="narrow hidden" aria-label="Joins as">
+            <option value="Member">Member</option>
+            <option value="Admin">Admin</option>
+            <option value="Bot">Bot</option>
+          </select>
+          <select id="sel-invite-uses" class="narrow hidden" aria-label="Can be used">
+            <option value="1">Once</option>
+            <option value="5">5 times</option>
+            <option value="25">25 times</option>
+          </select>
+          <button id="btn-create-invite" class="btn small primary">New Invite</button>
         </div>
         <div id="invite-output" class="banner hidden"></div>
         <div id="invites-list" class="col"></div>
+      </div>
+
+      <div id="members-panel" class="panel col hidden">
+        <h2 id="members-title">Members</h2>
+        <div id="members-list" class="col"></div>
       </div>
 
       <div class="panel col">
@@ -181,6 +199,7 @@
 
   <!-- Active Voice Controls Bar -->
   <div id="voice-bar" class="voice-bar hidden">
+    <div id="server-muted" class="server-muted hidden">An admin muted you. Nobody hears you.</div>
     <span id="voice-led" class="led"></span>
     <span id="voice-channel-label" class="dim">Not in voice</span>
     <button id="btn-ptt" class="btn ptt-btn hidden">Hold to Talk</button>
@@ -198,6 +217,13 @@
     <button data-page="account">Account</button>
   </nav>
 </div>
+
+<!-- Questions and admin actions -->
+<dialog id="sheet" class="panel" aria-labelledby="sheet-title">
+  <h2 id="sheet-title"></h2>
+  <div id="sheet-body" class="col"></div>
+  <button id="btn-sheet-close" class="btn">Cancel</button>
+</dialog>
 
 <script type="module" src="/js/app.js"></script>
 </body>

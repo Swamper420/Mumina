@@ -8,7 +8,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use mumina_client_core::{ChatMessageView, MediaCompatibility, check_media_compatibility};
 use slint::Model;
 
-use super::{ChatState, GROUP_MS, Thumb};
+use super::{ChatState, GROUP_MS};
 use crate::app::ChatPresenter;
 use crate::{ChatRow, ExtraAttachment};
 
@@ -20,58 +20,189 @@ pub fn render(app: &Rc<ChatPresenter>) {
     let rows = {
         let mut st = app.conversation_mut();
         let chat = &mut st.chat;
-        let empty = Vec::new();
         let active = chat.selected.and_then(|ch| chat.logs.get(&ch));
+        store.set_new_messages(chat.selected_unread());
+        store.set_loading_history(active.is_some_and(|log| log.loading));
         store.set_showing_pins(active.is_some_and(|l| l.pins));
         store.set_context_window(active.is_some_and(|l| l.context.is_some()));
         store.set_remote_results(active.is_some_and(|l| l.remote_search.is_some()));
-        let (messages, has_more) = chat
-            .selected
-            .and_then(|ch| chat.logs.get(&ch))
-            .map_or((&empty, false), |log| (&log.messages, log.has_more));
-        let hits: HashSet<i64> = chat.hits.iter().copied().collect();
-        let current = chat.hits.get(chat.hit_index).copied();
-        let mut ids = Vec::with_capacity(messages.len());
-        let mut rows = Vec::with_capacity(messages.len());
-        let mut prev: Option<&ChatMessageView> = None;
-        let mut wanted_thumbs = Vec::new();
-        let divider_after = chat.unread_divider_after;
-        let mut divider_placed = false;
-        for m in messages {
-            if filter && !hits.contains(&m.id) {
-                continue;
-            }
-            let unread_divider =
-                !divider_placed && divider_after.is_some_and(|after| m.id > after && !m.is_own);
-            if unread_divider {
-                divider_placed = true;
-            }
-            let header = prev.is_none_or(|p| {
-                p.sender_pubkey_fingerprint != m.sender_pubkey_fingerprint
-                    || m.created_at_unix_ms - p.created_at_unix_ms > GROUP_MS
-            });
-            let mut row = message_row(chat, m, header || unread_divider);
-            row.unread_divider = unread_divider;
-            row.hit = hits.contains(&m.id);
-            row.current_hit = current == Some(m.id) || chat.highlighted == Some(m.id);
-            if row.att_kind == 1 && row.thumb_state == 0 && !row.collapsed {
-                wanted_thumbs.push((m.attachments.first().cloned(), m.id));
-            }
-            ids.push(m.id);
-            rows.push(row);
-            prev = Some(m);
-        }
-        chat.row_ids = ids;
-        store.set_has_more(has_more);
-        drop(st);
-        for (att, _) in wanted_thumbs {
-            if let Some(att) = att {
-                app.load_thumb(att);
-            }
-        }
-        rows
+        store.set_has_more(active.is_some_and(|l| l.has_more));
+        build_rows(chat, filter)
     };
     apply_rows(app, rows);
+}
+
+/// Every row of the selected channel (only the search hits with `filter`), with the row and
+/// thumbnail indices to match.
+fn build_rows(chat: &mut ChatState, filter: bool) -> Vec<ChatRow> {
+    let empty = Vec::new();
+    let messages = chat
+        .selected
+        .and_then(|ch| chat.logs.get(&ch))
+        .map_or(&empty, |log| &log.messages);
+    let hits: HashSet<i64> = chat.hits.iter().copied().collect();
+    let current = chat.hits.get(chat.hit_index).copied();
+    let mut ids = Vec::with_capacity(messages.len());
+    let mut rows = Vec::with_capacity(messages.len());
+    let mut prev: Option<&ChatMessageView> = None;
+    let mut thumb_rows = std::collections::HashMap::<String, Vec<usize>>::new();
+    let divider_after = chat.unread_divider_after;
+    let mut divider_placed = false;
+    for m in messages {
+        if filter && !hits.contains(&m.id) {
+            continue;
+        }
+        let unread_divider =
+            !divider_placed && divider_after.is_some_and(|after| m.id > after && !m.is_own);
+        if unread_divider {
+            divider_placed = true;
+        }
+        let header = starts_group(prev, m);
+        let mut row = message_row(chat, m, header || unread_divider);
+        row.unread_divider = unread_divider;
+        row.hit = hits.contains(&m.id);
+        row.current_hit = current == Some(m.id) || chat.highlighted == Some(m.id);
+        if matches!(row.att_kind, 1 | 2) {
+            thumb_rows
+                .entry(row.att_media_id.to_string())
+                .or_default()
+                .push(rows.len());
+        }
+        ids.push(m.id);
+        rows.push(row);
+        prev = Some(m);
+    }
+    chat.row_ids = ids;
+    chat.thumb_rows = thumb_rows;
+    rows
+}
+
+fn starts_group(prev: Option<&ChatMessageView>, msg: &ChatMessageView) -> bool {
+    prev.is_none_or(|prev| {
+        prev.sender_pubkey != msg.sender_pubkey
+            || msg
+                .created_at_unix_ms
+                .saturating_sub(prev.created_at_unix_ms)
+                > GROUP_MS
+    })
+}
+
+/// The common live path needs only the new message and its preceding grouping boundary.
+pub(super) fn append(app: &ChatPresenter, msg: &ChatMessageView) -> bool {
+    let row = append_row(
+        &mut app.conversation_mut().chat,
+        msg,
+        app.model.rows.row_count(),
+    );
+    let Some(row) = row else {
+        return false;
+    };
+    app.model.rows.push(row);
+    true
+}
+
+/// The row of `msg`, already last in its log, or `None` if the `shown` rows don't match the log.
+fn append_row(chat: &mut ChatState, msg: &ChatMessageView, shown: usize) -> Option<ChatRow> {
+    let log = chat.logs.get(&msg.channel_id)?;
+    let idx = chat.row_ids.len();
+    if log.messages.len() != idx + 1 || shown != idx {
+        return None;
+    }
+    let prev = idx.checked_sub(1).map(|i| &log.messages[i]);
+    let mut row = message_row(chat, msg, starts_group(prev, msg));
+    if matches!(row.att_kind, 1 | 2) {
+        chat.thumb_rows
+            .entry(row.att_media_id.to_string())
+            .or_default()
+            .push(idx);
+    }
+    row.current_hit = chat.highlighted == Some(msg.id);
+    chat.row_ids.push(msg.id);
+    Some(row)
+}
+
+/// Edits, replies, pins and reactions preserve the message order and attachments.
+/// Rebuild the full model only for a changed search/filter or attachment index.
+pub(super) fn refresh(app: &Rc<ChatPresenter>, ids: &[i64]) {
+    if !app.store().get_search_query().is_empty() {
+        render(app);
+        return;
+    }
+    let changes = {
+        let st = app.conversation();
+        let chat = &st.chat;
+        let Some(log) = chat.selected.and_then(|id| chat.logs.get(&id)) else {
+            return;
+        };
+        let mut changes = Vec::new();
+        for id in ids {
+            let Ok(index) = chat.row_ids.binary_search(id) else {
+                continue;
+            };
+            let Some(msg) = log.messages.get(index).filter(|msg| msg.id == *id) else {
+                drop(st);
+                render(app);
+                return;
+            };
+            let Some(old) = app.model.rows.row_data(index) else {
+                continue;
+            };
+            let prev = index.checked_sub(1).map(|i| &log.messages[i]);
+            let mut row = message_row(chat, msg, old.unread_divider || starts_group(prev, msg));
+            if row.att_media_id != old.att_media_id {
+                drop(st);
+                render(app);
+                return;
+            }
+            row.current_hit = old.current_hit;
+            row.unread_divider = old.unread_divider;
+            changes.push((index, row));
+        }
+        changes
+    };
+    for (index, row) in changes {
+        app.model.rows.set_row_data(index, row);
+    }
+}
+
+fn set_thumb(row: &mut ChatRow, thumbs: &crate::thumbs::Thumbs) {
+    if let Some(image) = thumbs.get(&row.att_media_id) {
+        let size = image.size();
+        row.thumb_state = 2;
+        row.thumb_width = i32::try_from(size.width).unwrap_or(0);
+        row.thumb_height = i32::try_from(size.height).unwrap_or(0);
+        row.thumb = image;
+    } else {
+        row.thumb_state = if thumbs.failed(&row.att_media_id) {
+            3
+        } else if row.att_kind == 1 {
+            // Pictures keep room for themselves, so history doesn't jump as they load.
+            1
+        } else {
+            0
+        };
+        row.thumb_width = 0;
+        row.thumb_height = 0;
+        row.thumb = slint::Image::default();
+    }
+}
+
+pub(crate) fn update_thumb(app: &ChatPresenter, id: &str) {
+    let indices = app
+        .conversation()
+        .chat
+        .thumb_rows
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
+    for index in indices {
+        if let Some(mut row) = app.model.rows.row_data(index)
+            && row.att_media_id == id
+        {
+            set_thumb(&mut row, &app.conversation().chat.thumbs);
+            app.model.rows.set_row_data(index, row);
+        }
+    }
 }
 
 fn apply_rows(app: &ChatPresenter, rows: Vec<ChatRow>) {
@@ -197,30 +328,8 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
             row.att_warning = reason.into();
         }
         row.collapsed = chat.collapsed.contains(&att.media_id);
-        if row.att_kind == 1 {
-            match chat.thumbs.get(&att.media_id) {
-                None => row.thumb_state = 0,
-                Some(Thumb::Loading) => row.thumb_state = 1,
-                Some(Thumb::Ready {
-                    image,
-                    width,
-                    height,
-                }) => {
-                    row.thumb_state = 2;
-                    row.thumb = image.clone();
-                    row.thumb_width = i32::try_from(*width).unwrap_or(0);
-                    row.thumb_height = i32::try_from(*height).unwrap_or(0);
-                }
-                Some(Thumb::Failed) => row.thumb_state = 3,
-            }
-        } else if row.att_kind == 2
-            && let Some(image) = chat.video_thumbs.get(&att.media_id)
-        {
-            let size = image.size();
-            row.thumb_state = 2;
-            row.thumb_width = i32::try_from(size.width).unwrap_or(0);
-            row.thumb_height = i32::try_from(size.height).unwrap_or(0);
-            row.thumb = image;
+        if matches!(row.att_kind, 1 | 2) {
+            set_thumb(&mut row, &chat.thumbs);
         }
     }
     if !deleted && m.attachments.len() > 1 {
@@ -315,8 +424,85 @@ pub fn strip_invite(body: &str) -> Option<(String, u32)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    pub(in crate::chat) fn message(id: i64, sender: u8, at_ms: i64) -> ChatMessageView {
+        ChatMessageView {
+            id,
+            sender_pubkey: [sender; 32],
+            mentioned: false,
+            mentions: vec![],
+            reactions: vec![],
+            reply: None,
+            pinned: false,
+            channel_id: 1,
+            sender_pubkey_fingerprint: String::new(),
+            sender_nickname: String::new(),
+            is_own: false,
+            created_at_unix_ms: at_ms,
+            edited_at_unix_ms: None,
+            deleted_at_unix_ms: None,
+            body: format!("message {id}"),
+            attachments: vec![],
+        }
+    }
+
+    #[test]
+    fn appending_groups_messages_like_a_full_render() {
+        let mut chat = ChatState {
+            selected: Some(1),
+            ..Default::default()
+        };
+        let mut appended = Vec::new();
+        for (id, sender, at_ms) in [
+            (1, 1, 0),
+            (2, 1, GROUP_MS),
+            (3, 2, GROUP_MS),
+            (4, 2, 2 * GROUP_MS + 1),
+        ] {
+            let msg = message(id, sender, at_ms);
+            chat.logs.entry(1).or_default().messages.push(msg.clone());
+            appended.push(append_row(&mut chat, &msg, appended.len()).expect("rows match the log"));
+        }
+        let key = |rows: &[ChatRow]| {
+            rows.iter()
+                .map(|r| (r.id.to_string(), r.header))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            appended.iter().map(|r| r.header).collect::<Vec<_>>(),
+            [true, false, true, true]
+        );
+        assert_eq!(chat.row_ids, [1, 2, 3, 4]);
+        let rendered = build_rows(&mut chat, false);
+        assert_eq!(key(&appended), key(&rendered));
+
+        // Rows that lag behind the log need the full render.
+        let msg = message(5, 2, 2 * GROUP_MS + 2);
+        chat.logs.entry(1).or_default().messages.push(msg.clone());
+        assert!(append_row(&mut chat, &msg, 3).is_none());
+    }
+
+    #[test]
+    fn pictures_reserve_room_until_they_load_or_fail() {
+        let mut thumbs = crate::thumbs::Thumbs::default();
+        let state = |kind, thumbs: &crate::thumbs::Thumbs| {
+            let mut row = ChatRow {
+                att_kind: kind,
+                att_media_id: "a".into(),
+                ..ChatRow::default()
+            };
+            set_thumb(&mut row, thumbs);
+            row.thumb_state
+        };
+        assert_eq!(state(1, &thumbs), 1);
+        assert_eq!(state(2, &thumbs), 0);
+        thumbs.done("a", None);
+        assert_eq!(state(1, &thumbs), 3);
+        thumbs.done("a", Some(slint::Image::default()));
+        assert_eq!(state(1, &thumbs), 2);
+    }
 
     #[test]
     fn invite_round_trip() {

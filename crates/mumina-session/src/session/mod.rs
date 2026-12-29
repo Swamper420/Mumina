@@ -54,6 +54,9 @@ pub struct ClientSession {
     pending_edit_history: Arc<Mutex<PendingEditHistoryMap>>,
     pending_pings: Arc<Mutex<HashMap<u64, Instant>>>,
     voice_generation: AtomicU32,
+    oversized_voice: AtomicU64,
+    failed_voice: AtomicU64,
+    dropped_voice: Arc<AtomicU64>,
     tx_voice_bytes: AtomicU64,
     rx_voice_bytes: Arc<AtomicU64>,
     tx_video_bytes: Arc<AtomicU64>,
@@ -227,8 +230,28 @@ impl ClientSession {
     }
 
     /// Manage our account, devices and invites. Answers arrive as `SessionEvent::Account`.
+    ///
+    /// # Errors
+    /// The connection is closed, or the server is too old to know the request.
     pub async fn account_request(&self, request: AccountRequest) -> Result<(), ClientError> {
+        if matches!(
+            request,
+            AccountRequest::SetMuted { .. }
+                | AccountRequest::RenameAccount { .. }
+                | AccountRequest::SignOutAccount { .. }
+        ) {
+            self.require_moderation()?;
+        }
         self.send_control(ControlMessage::Account(request)).await
+    }
+
+    /// A server that does not know a request drops the connection instead of refusing.
+    fn require_moderation(&self) -> Result<(), ClientError> {
+        if self.capabilities().moderation {
+            Ok(())
+        } else {
+            Err(ClientError::ServerTooOld)
+        }
     }
 
     pub(super) async fn send_control(&self, msg: ControlMessage) -> Result<(), ClientError> {
@@ -396,6 +419,10 @@ impl ClientSession {
             .wrapping_add(1)
     }
 
+    pub fn max_datagram_bytes(&self) -> u16 {
+        self.max_datagram_bytes
+    }
+
     pub fn send_voice_in_generation(
         &self,
         channel_id: ChannelId,
@@ -403,10 +430,19 @@ impl ClientSession {
         generation: u32,
     ) -> Result<(), ClientError> {
         let total_bytes = VOICE_DATAGRAM_HEADER_LEN + frame.opus_payload.len();
-        if total_bytes > usize::from(self.max_datagram_bytes) {
+        if total_bytes > usize::from(self.max_datagram_bytes)
+            || self
+                .conn
+                .max_datagram_size()
+                .is_some_and(|max| total_bytes > max)
+        {
+            self.oversized_voice.fetch_add(1, Ordering::Relaxed);
             return Err(ClientError::InvalidInput(format!(
-                "voice datagram ({total_bytes} B) exceeds configured max_datagram_bytes ({} B)",
-                self.max_datagram_bytes
+                "voice datagram ({total_bytes} B) exceeds the datagram limit ({} B)",
+                self.conn
+                    .max_datagram_size()
+                    .unwrap_or(usize::MAX)
+                    .min(usize::from(self.max_datagram_bytes))
             )));
         }
         let dgram = VoiceDatagram {
@@ -419,7 +455,12 @@ impl ClientSession {
             timestamp: frame.timestamp,
             opus_payload: frame.opus_payload,
         };
-        send_voice_datagram(&self.conn, &dgram)?;
+        send_voice_datagram(&self.conn, &dgram).inspect_err(|_| {
+            // Frames still queued when the connection ends are no fault worth a warning.
+            if self.conn.close_reason().is_none() {
+                self.failed_voice.fetch_add(1, Ordering::Relaxed);
+            }
+        })?;
         self.tx_voice_bytes
             .fetch_add(total_bytes as u64, Ordering::Relaxed);
         Ok(())
@@ -432,6 +473,9 @@ impl ClientSession {
             quic_rtt_ms: self.conn.rtt().as_millis() as u32,
             quic_lost_packets: stats.path.lost_packets,
             quic_sent_packets: stats.path.sent_packets,
+            oversized_voice: self.oversized_voice.load(Ordering::Relaxed),
+            failed_voice: self.failed_voice.load(Ordering::Relaxed),
+            dropped_voice: self.dropped_voice.load(Ordering::Relaxed),
             voice_tx_bytes: self.tx_voice_bytes.load(Ordering::Relaxed),
             voice_rx_bytes: self.rx_voice_bytes.load(Ordering::Relaxed),
             video_tx_bytes: self.tx_video_bytes.load(Ordering::Relaxed),

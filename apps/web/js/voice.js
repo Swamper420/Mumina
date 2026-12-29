@@ -41,7 +41,7 @@ export class PcmQueue {
 }
 
 export class VoiceEngine {
-  constructor(wasm, transport, onSpeakingChange) {
+  constructor(wasm, transport, onSpeakingChange, prefs = {}) {
     this.wasm = wasm;
     this.transport = transport;
     this.onSpeakingChange = onSpeakingChange;
@@ -53,11 +53,15 @@ export class VoiceEngine {
     this.mixer = new wasm.WebJitterMixer();
 
     this.channelId = null;
-    this.selfMuted = false;
-    this.selfDeafened = false;
-    this.usePtt = false;
+    this.selfMuted = !!prefs.selfMuted;
+    this.selfDeafened = !!prefs.selfDeafened;
+    this.usePtt = !!prefs.usePtt;
     this.pttActive = false;
     this.generation = 1;
+    this.captureEpoch = 0;
+    this.capturing = false;
+    this.pendingLeaves = 0; // own Leave requests the server has not echoed yet
+    this.speaking = new Set();
     this.seq = 0;
     this.timestamp = 0;
     this.wakeLock = null;
@@ -73,21 +77,24 @@ export class VoiceEngine {
   }
 
   async start(channelId) {
-    this.channelId = channelId;
-    this.generation = (this.generation + 1) >>> 0;
-    this.seq = 0;
-    this.timestamp = 0;
+    if (this.channelId !== null) {
+      this.move(channelId);
+      return true;
+    }
+    const generation = ++this.generation;
 
     if (!this.ctx) {
       this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
       await this.ctx.audioWorklet.addModule('/js/worklet.js');
     }
+    if (generation !== this.generation) return false;
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
 
+    if (generation !== this.generation) return false;
     if (!this.stream) {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -97,6 +104,12 @@ export class VoiceEngine {
         },
         video: false,
       });
+      if (generation !== this.generation) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      this.stream = stream;
+      this.syncCapture();
     }
 
     if (!this.worklet) {
@@ -108,16 +121,66 @@ export class VoiceEngine {
       });
       src.connect(this.worklet);
       this.worklet.connect(this.ctx.destination);
-      this.worklet.port.onmessage = (ev) => this._onCaptureFrame(ev.data);
+      this.worklet.port.onmessage = ({ data }) => {
+        if (data.epoch === this.captureEpoch) this._onCaptureFrame(data.pcm);
+      };
     }
 
-    await this._initOpusEncoder();
+    await this._initOpusEncoder(generation);
+    if (generation !== this.generation) return false;
+    this.move(channelId);
     this._startPlaybackLoop();
-    await this._acquireWakeLock();
+    this._acquireWakeLock(this.ctx);
+    return true;
+  }
+
+  syncCapture() {
+    const enabled = this.channelId !== null && !this.selfMuted && !this.selfDeafened &&
+      (!this.usePtt || this.pttActive);
+    for (const track of this.stream?.getAudioTracks() || []) track.enabled = enabled;
+    this.captureEpoch++;
+    this.worklet?.port.postMessage({ epoch: this.captureEpoch, enabled, flush: this.selfDeafened });
+    const stopped = this.capturing && !enabled && this.channelId !== null;
+    this.capturing = enabled;
+    if (stopped) this._endTalkspurt();
+  }
+
+  /** Close a talkspurt with one silent frame, or listeners conceal the gap as packet loss. */
+  _endTalkspurt() {
+    const silence = new Float32Array(TICK_SAMPLES);
+    if (this.dsp.process_frame(silence, false, true) !== 0) this._encode(silence, 1);
+  }
+
+  move(channelId) {
+    this.generation++;
+    this.seq = 0;
+    this.timestamp = 0;
+    this.pttActive = false;
+    this.channelId = channelId;
+    this.syncCapture();
+    this.worklet?.port.postMessage({ flush: true });
+    this.resetPlayback();
+  }
+
+  resetPlayback() {
+    for (const entry of this.opusDecoders.values()) {
+      try { entry.dec.close(); } catch {}
+    }
+    this.opusDecoders.clear();
+    this.mixer.free();
+    this.mixer = new this.wasm.WebJitterMixer();
+    this._updateSpeaking([]);
+  }
+
+  removePeer(id) {
+    this.mixer.remove_peer(id);
+    try { this.opusDecoders.get(id)?.dec.close(); } catch {}
+    this.opusDecoders.delete(id);
+    this._updateSpeaking(this.mixer.speaking_senders());
   }
 
   async stop() {
-    this.channelId = null;
+    this.move(null);
     if (this.playTimer) {
       clearInterval(this.playTimer);
       this.playTimer = null;
@@ -127,6 +190,7 @@ export class VoiceEngine {
       this.stream = null;
     }
     if (this.worklet) {
+      this.worklet.port.onmessage = null;
       this.worklet.disconnect();
       this.worklet = null;
     }
@@ -134,10 +198,9 @@ export class VoiceEngine {
       try { this.opusEncoder.close(); } catch {}
       this.opusEncoder = null;
     }
-    for (const entry of this.opusDecoders.values()) {
-      try { entry.dec.close(); } catch {}
-    }
-    this.opusDecoders.clear();
+    this.pendingEncodedFlags = [];
+    this.ctx?.close().catch(() => {});
+    this.ctx = null;
     await this._releaseWakeLock();
   }
 
@@ -166,7 +229,7 @@ export class VoiceEngine {
     } catch {}
   }
 
-  async _initOpusEncoder() {
+  async _initOpusEncoder(generation) {
     if (typeof globalThis.AudioEncoder !== 'function') {
       console.warn('WebCodecs AudioEncoder not available in this browser.');
       return;
@@ -179,13 +242,15 @@ export class VoiceEngine {
       opus: { frameDuration: 20000, application: 'voip' },
     };
     const sup = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
-    if (!sup.supported) return;
-    this.opusEncoder = new AudioEncoder({
+    if (!sup.supported || generation !== this.generation) return;
+    const encoder = new AudioEncoder({
       output: (chunk) => {
-        if (this.channelId === null) return;
+        if (this.opusEncoder !== encoder) return;
+        const frame = this.pendingEncodedFlags.shift();
+        if (this.channelId === null || frame?.epoch !== this.captureEpoch) return;
         const opus = new Uint8Array(chunk.byteLength);
         chunk.copyTo(opus);
-        const flags = this.pendingEncodedFlags.shift() ?? 0;
+        const flags = frame.flags;
         const dgram = this.wasm.encode_voice_datagram(
           this.channelId,
           this.generation,
@@ -199,17 +264,21 @@ export class VoiceEngine {
       },
       error: (err) => console.warn('Opus AudioEncoder error:', err),
     });
-    this.opusEncoder.configure(cfg);
+    this.opusEncoder = encoder;
+    encoder.configure(cfg);
   }
 
   _onCaptureFrame(pcm) {
-    if (this.channelId === null || this.selfMuted || this.selfDeafened) return;
+    if (this.channelId === null || this.selfMuted || this.selfDeafened || (this.usePtt && !this.pttActive)) return;
     const flagsMask = this.dsp.process_frame(pcm, this.pttActive, this.usePtt);
     if (flagsMask === 0) return;
 
-    const wireFlags = (flagsMask & 2) ? 1 : 0; // VoiceFlags::END_OF_STREAM = 1
+    this._encode(pcm, (flagsMask & 2) ? 1 : 0); // VoiceFlags::END_OF_STREAM = 1
+  }
+
+  _encode(pcm, wireFlags) {
     if (this.opusEncoder && this.opusEncoder.state === 'configured') {
-      this.pendingEncodedFlags.push(wireFlags);
+      this.pendingEncodedFlags.push({ flags: wireFlags, epoch: this.captureEpoch });
       const audioData = new AudioData({
         format: 'f32-planar',
         sampleRate: 48000,
@@ -223,13 +292,19 @@ export class VoiceEngine {
     }
   }
 
+  _updateSpeaking(ids) {
+    if (ids.length === this.speaking.size && ids.every((id) => this.speaking.has(id))) return;
+    const previous = this.speaking;
+    this.speaking = new Set(ids);
+    this.onSpeakingChange?.(this.speaking, previous);
+  }
+
   _startPlaybackLoop() {
     if (this.playTimer) clearInterval(this.playTimer);
     this.playTimer = setInterval(() => {
       if (this.channelId === null || this.selfDeafened) return;
       const popped = JSON.parse(this.mixer.pop_tick_json());
-      const speaking = Array.from(this.mixer.speaking_senders());
-      this.onSpeakingChange?.(speaking);
+      this._updateSpeaking(this.mixer.speaking_senders());
 
       for (const item of popped) {
         if (item.kind === 'packet' && item.opus_b64) {
@@ -283,18 +358,21 @@ export class VoiceEngine {
     }
   }
 
-  async _acquireWakeLock() {
+  async _acquireWakeLock(ctx) {
     if ('wakeLock' in navigator) {
       try {
-        this.wakeLock = await navigator.wakeLock.request('screen');
+        const lock = await navigator.wakeLock.request('screen');
+        if (this.ctx === ctx) this.wakeLock = lock;
+        else await lock.release();
       } catch {}
     }
   }
 
   async _releaseWakeLock() {
     if (this.wakeLock) {
-      try { await this.wakeLock.release(); } catch {}
+      const lock = this.wakeLock;
       this.wakeLock = null;
+      try { await lock.release(); } catch {}
     }
   }
 }

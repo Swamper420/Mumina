@@ -329,32 +329,38 @@ pub fn inspect_local_file(
 /// Pick a collision-free destination path inside `dir` for `filename`.
 #[must_use]
 pub fn unique_destination_path(dir: &Path, filename: &str) -> PathBuf {
-    let safe = sanitize_download_filename(filename);
-    let candidate = dir.join(&safe);
-    if !candidate.exists() {
-        return candidate;
-    }
+    destination_candidates(dir, filename)
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join("attachment-download"))
+}
 
+pub(crate) fn destination_candidates<'a>(
+    dir: &'a Path,
+    filename: &'a str,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    let safe = sanitize_download_filename(filename);
     let path_obj = Path::new(&safe);
     let stem = path_obj
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("attachment");
-    let ext = path_obj.extension().and_then(|s| s.to_str());
+    let stem = stem.to_owned();
+    let ext = path_obj
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_owned);
+    let fallback = dir.join(format!("{stem}-download"));
 
-    for idx in 1..=9999 {
-        let name = match ext {
-            Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
-            _ => format!("{stem} ({idx})"),
-        };
-        let next = dir.join(name);
-        if !next.exists() {
-            return next;
-        }
-    }
-
-    dir.join(format!("{stem}-download"))
+    std::iter::once(dir.join(&safe))
+        .chain((1..=9999).map(move |idx| {
+            let name = match ext.as_deref() {
+                Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
+                _ => format!("{stem} ({idx})"),
+            };
+            dir.join(name)
+        }))
+        .chain(std::iter::once(fallback))
 }
 
 /// Decode a still image (such as AVIF) via the bundled FFmpeg `MediaDecoder`, fitting it into

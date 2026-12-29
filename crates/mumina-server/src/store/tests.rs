@@ -354,3 +354,165 @@ async fn channel_crud_and_persistence() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn simultaneous_reservations_release_on_cancel_and_failed_commit() {
+    use mumina_protocol::{ChunkUploadAck, ChunkedUploadInit, ChunkedUploadInitResponse as Init};
+    let dir = temp_dir("reservations");
+    let _ = fs::remove_dir_all(&dir);
+    let store = ServerStore::open(&dir, 100, 100).unwrap();
+    let req = ChunkedUploadInit {
+        options: Default::default(),
+        channel_id: 1,
+        filename: "sample.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        byte_len: 60,
+        content_sha256: [0; 32],
+        chunk_size: 65536,
+        resume_upload_id: None,
+    };
+    let (a, b) = tokio::join!(
+        store.init_chunked_upload([1; 32], req.clone()),
+        store.init_chunked_upload([2; 32], req.clone())
+    );
+    let upload_id = match (a.unwrap(), b.unwrap()) {
+        (Init::Ready { upload_id, .. }, Init::Err { reason })
+        | (Init::Err { reason }, Init::Ready { upload_id, .. }) => {
+            assert!(reason.contains("quota"));
+            upload_id
+        }
+        pair => panic!("expected one reservation, got {pair:?}"),
+    };
+    store.release_chunked_upload(upload_id.clone(), false).await;
+    store.check_media_quota(40).await.unwrap();
+    assert!(store.check_media_quota(41).await.is_err());
+    store.release_chunked_upload(upload_id, true).await;
+    store.check_media_quota(100).await.unwrap();
+    let Init::Ready { upload_id, .. } = store.init_chunked_upload([3; 32], req).await.unwrap()
+    else {
+        panic!()
+    };
+    let payload = vec![0; 60];
+    let ack = store
+        .append_upload_chunk(upload_id, 0, Sha256::digest(&payload).into(), payload)
+        .await
+        .unwrap();
+    assert!(matches!(ack, ChunkUploadAck::Err { .. }));
+    store.check_media_quota(100).await.unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn search_matches_tokens_across_all_attachment_positions_and_hydrates_hits() {
+    use mumina_protocol::{
+        ChatPost, ChunkUploadAck, ChunkedUploadInit, ChunkedUploadInitResponse as Init,
+        HistoryQuery,
+    };
+    let dir = temp_dir("search");
+    let _ = fs::remove_dir_all(&dir);
+    let store = ServerStore::open(&dir, 100, 100).unwrap();
+    let user = [1; 32];
+    let parent = store
+        .insert_message(1, user, "Alice".into(), "Original".into(), None)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for (i, name) in ["Sunflower", "Telescope"].into_iter().enumerate() {
+        let payload = vec![i as u8; 32];
+        let hash = Sha256::digest(&payload).into();
+        let req = ChunkedUploadInit {
+            options: Default::default(),
+            channel_id: 1,
+            filename: format!("{name}.bin"),
+            mime_type: "application/octet-stream".into(),
+            byte_len: 32,
+            content_sha256: hash,
+            chunk_size: 65536,
+            resume_upload_id: None,
+        };
+        let Init::Ready { upload_id, .. } = store.init_chunked_upload(user, req).await.unwrap()
+        else {
+            panic!()
+        };
+        let ChunkUploadAck::Complete(meta) = store
+            .append_upload_chunk(upload_id, 0, hash, payload)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        ids.push(meta.media_id);
+    }
+    let post = ChatPost {
+        channel_id: 1,
+        client_id: mumina_crypto::new_message_id(),
+        reply_to: Some(parent.id),
+        body: "Fantastic".into(),
+        attachment_ids: ids,
+        mentions: vec![],
+    };
+    let (_, msg) = store
+        .commit_post(user, "Alice".into(), post, vec![])
+        .await
+        .unwrap();
+    let search = HistoryQuery::Search {
+        query: "fantastic ALICE sunflowre telescope".into(),
+        before: None,
+    };
+    let (rows, more) = store.history_page(1, search.clone(), 32).await.unwrap();
+    assert!(!more);
+    assert_eq!(rows, vec![msg.unwrap()]);
+    store.delete_message(rows[0].id, user, false).await.unwrap();
+    assert!(
+        store
+            .history_page(1, search, 32)
+            .await
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn search_pages_reach_every_hit_across_batches_and_skip_deleted_ones() {
+    use mumina_protocol::HistoryQuery;
+    let dir = temp_dir("search-pages");
+    let _ = fs::remove_dir_all(&dir);
+    let store = ServerStore::open(&dir, 100, 100).unwrap();
+    let user = [1; 32];
+    let mut hits = Vec::new();
+    for i in 0..260 {
+        let hit = i % 3 == 0;
+        let body = if hit { "Telescope" } else { "Something else" };
+        let message = store
+            .insert_message(1, user, "Alice".into(), body.into(), None)
+            .await
+            .unwrap();
+        if hit {
+            hits.push(message.id);
+        }
+    }
+    let deleted = hits.remove(40);
+    store.delete_message(deleted, user, false).await.unwrap();
+
+    let mut found = Vec::new();
+    let mut before = None;
+    loop {
+        let query = HistoryQuery::Search {
+            query: "telescope".into(),
+            before,
+        };
+        let (page, more) = store.history_page(1, query, 32).await.unwrap();
+        let ids: Vec<i64> = page.iter().map(|m| m.id).collect();
+        assert!(ids.is_sorted());
+        before = ids.first().copied();
+        found.splice(0..0, ids);
+        assert_eq!(more, found.len() < hits.len());
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(found, hits);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -339,6 +339,28 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     assert_eq!(saved.byte_len, media_bytes.len() as u64);
     let saved_disk = std::fs::read(&saved.path).expect("read saved download");
     assert_eq!(saved_disk, media_bytes);
+    let control = mumina_client_core::TransferControl::new();
+    control.pause();
+    let observer = mumina_client_core::TransferObserver {
+        control: Some(control.clone()),
+        ..Default::default()
+    };
+    let (copy, other, cancelled) = tokio::join!(
+        bob.save_media_to_downloads(&att.media_id),
+        async {
+            let result = bob.save_media_to_downloads(&att.media_id).await;
+            control.cancel();
+            result
+        },
+        bob.save_media_to_downloads_with_progress(&att.media_id, &observer)
+    );
+    let (copy, other) = (copy.unwrap(), other.unwrap());
+    assert!(cancelled.is_err());
+    assert_ne!(copy.path, other.path);
+    for file in [copy.path, other.path] {
+        assert_ne!(file, saved.path);
+        assert_eq!(std::fs::read(file).unwrap(), media_bytes);
+    }
 
     // 5. Oversized upload rejection (> max_upload_bytes) leaves session healthy
     let oversized = vec![0x42u8; 300 * 1024];
@@ -804,6 +826,36 @@ async fn admin_moderation_mute_move_and_kick() {
     })
     .await;
 
+    // Admin deletes Bob's message. Bob cannot do that to hers.
+    bob.send_chat_message(1, "spam".into(), None).await.unwrap();
+    alice
+        .send_chat_message(1, "rules".into(), None)
+        .await
+        .unwrap();
+    let mut posted = Vec::new();
+    while posted.len() < 2 {
+        posted.push(
+            next_event_matching(&mut rx_b, |ev| match ev {
+                ControllerEvent::ChatMessage(m) => Some((m.id, m.is_own)),
+                _ => None,
+            })
+            .await,
+        );
+    }
+    let id_of = |own| posted.iter().find(|m| m.1 == own).expect("message").0;
+    bob.delete_chat_message(id_of(false)).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::ChatError { message } if message.contains("permission") => Some(()),
+        _ => None,
+    })
+    .await;
+    alice.delete_chat_message(id_of(true)).await.unwrap();
+    next_event_matching(&mut rx_b, |ev| match ev {
+        ControllerEvent::ChatMessageDeleted(gone) if gone.message_id == id_of(true) => Some(()),
+        _ => None,
+    })
+    .await;
+
     // Admin moves Bob into channel 2.
     alice.move_peer(bob_sid, Some(2)).await.unwrap();
     next_event_matching(&mut rx_b, |ev| match ev {
@@ -811,6 +863,11 @@ async fn admin_moderation_mute_move_and_kick() {
         _ => None,
     })
     .await;
+
+    assert!(
+        bob.snapshot().await.self_muted,
+        "a move from outside voice must never open the microphone"
+    );
 
     // Admin kicks Bob; Bob receives kick notice and disconnects without auto-reconnecting.
     alice
@@ -837,4 +894,78 @@ async fn admin_moderation_mute_move_and_kick() {
     let _ = std::fs::remove_dir_all(&srv_dir);
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[tokio::test]
+async fn an_upload_batch_never_continues_on_another_server() {
+    let dir = temp_dir("batch-client");
+    let _ = std::fs::remove_dir_all(&dir);
+    let alice = ClientController::open_in_dir(&dir).expect("open alice");
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let mut servers = Vec::new();
+    let mut requests = Vec::new();
+    for name in ["batch-first", "batch-second"] {
+        let srv_dir = temp_dir(name);
+        let _ = std::fs::remove_dir_all(&srv_dir);
+        let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
+        let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
+        cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        let store = open_store(&cfg);
+        let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+        let addr = server.local_addr().expect("addr");
+        requests.push(ConnectRequest {
+            expected_fingerprint: Some(format_cert_fingerprint(&cert.fingerprint_sha256)),
+            ..invite_request(&store, addr, "Alice").await
+        });
+        servers.push((srv_dir, tokio::spawn(server.run(shutdown_rx.clone()))));
+    }
+    let second = requests.pop().expect("second request");
+    let first = requests.pop().expect("first request");
+
+    assert!(matches!(
+        alice.connect(first).await.expect("connect first"),
+        ConnectResult::Connected { .. }
+    ));
+    let snapshot = alice.snapshot().await;
+    let server = snapshot.server_fingerprint.expect("fingerprint");
+    let identity = snapshot.identity_fingerprint;
+    let batch = alice
+        .chat_upload_batch(server, &identity)
+        .await
+        .expect("batch");
+    let upload = |name: &str| {
+        batch.upload_media_bytes(1, name.into(), "image/png".into(), name.as_bytes().to_vec())
+    };
+    let sent = upload("one.png").await.expect("first file");
+
+    // The user switches servers between two files. Channel 1 exists there as well.
+    assert!(matches!(
+        alice.connect(second).await.expect("connect second"),
+        ConnectResult::Connected { .. }
+    ));
+    assert!(upload("two.png").await.is_err());
+    assert!(alice.chat_upload_batch(server, &identity).await.is_err());
+    let post = mumina_protocol::ChatPost {
+        client_id: mumina_client_core::new_message_id(),
+        channel_id: 1,
+        body: "caption".into(),
+        attachment_ids: vec![sent.media_id],
+        reply_to: None,
+        mentions: vec![],
+    };
+    assert!(alice.send_post_to(server, &identity, post).await.is_err());
+    let history = alice
+        .fetch_chat_history(1, None, 10)
+        .await
+        .expect("history");
+    assert!(history.messages.is_empty());
+
+    alice.disconnect().await;
+    let _ = shutdown_tx.send(true);
+    for (srv_dir, handle) in servers {
+        let _ = handle.await;
+        let _ = std::fs::remove_dir_all(&srv_dir);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

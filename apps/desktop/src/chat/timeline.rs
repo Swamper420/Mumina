@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) fn fetch_page(app: &Rc<ChatPresenter>, channel: u16, before: Option<i64>, older: bool) {
+    let epoch = app.conversation().chat.epoch;
     let generation;
     let pins;
     {
@@ -30,6 +31,9 @@ pub(super) fn fetch_page(app: &Rc<ChatPresenter>, channel: u16, before: Option<i
         move |app, res| {
             let added = {
                 let mut st = app.conversation_mut();
+                if st.chat.epoch != epoch {
+                    return;
+                }
                 let log = st.chat.logs.entry(channel).or_default();
                 if log.generation != generation {
                     return;
@@ -44,29 +48,19 @@ pub(super) fn fetch_page(app: &Rc<ChatPresenter>, channel: u16, before: Option<i
                     Err(e) => Err(e.to_string()),
                 }
             };
+            if app.conversation().chat.selected != Some(channel) {
+                return;
+            }
             app.store().set_loading_history(false);
             match added {
-                Ok(_n) => {
-                    let latest_id = {
-                        let st = app.conversation();
-                        if st.chat.selected == Some(channel) && !older && !pins {
-                            st.chat
-                                .logs
-                                .get(&channel)
-                                .and_then(|l| l.messages.last())
-                                .map(|m| m.id)
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(latest_id) = latest_id {
-                        send_mark_read(app, channel, latest_id);
-                    }
-                    if app.conversation().chat.selected == Some(channel) {
+                Ok(_) => {
+                    if app.store().get_search_query().is_empty() {
                         render(app);
                         if !older {
                             request_row(app, -2);
                         }
+                    } else {
+                        search::search_changed(app);
                     }
                 }
                 Err(e) => app.error(format!("Could not load chat history: {e}")),
@@ -78,9 +72,18 @@ pub(super) fn fetch_page(app: &Rc<ChatPresenter>, channel: u16, before: Option<i
 /// Merge `incoming` into `messages` (sorted by id, deduplicated). Returns how many were new.
 pub(super) fn merge(messages: &mut Vec<ChatMessageView>, incoming: Vec<ChatMessageView>) -> usize {
     let before = messages.len();
-    let known: HashSet<i64> = messages.iter().map(|m| m.id).collect();
-    messages.extend(incoming.into_iter().filter(|m| !known.contains(&m.id)));
-    messages.sort_by_key(|m| m.id);
+    // Server pages are ascending, usually strictly before the current window.
+    if incoming
+        .last()
+        .zip(messages.first())
+        .is_some_and(|(new, old)| new.id < old.id)
+    {
+        messages.splice(..0, incoming);
+    } else {
+        messages.extend(incoming);
+        messages.sort_by_key(|m| m.id);
+        messages.dedup_by_key(|m| m.id);
+    }
     messages.len() - before
 }
 
@@ -105,75 +108,88 @@ pub fn on_message(app: &Rc<ChatPresenter>, msg: ChatMessageView) {
     if own && app.store().get_showing_pins() && app.conversation().chat.selected == Some(channel) {
         history::latest(app);
     }
-    let selected = {
+    let tail_visible = {
+        let store = app.store();
+        store.get_tail_visible() && store.get_focused() && store.get_search_query().is_empty()
+    };
+    let (selected, changed, appended) = {
         let mut st = app.conversation_mut();
-        // Clear sender's typing indicator when their message arrives.
-        if let Some(list) = st.chat.typing.get_mut(&channel) {
+        let chat = &mut st.chat;
+        if let Some(list) = chat.typing.get_mut(&channel) {
             list.retain(|(pk, _, _)| *pk != msg.sender_pubkey);
         }
-        let selected = st.chat.selected == Some(channel);
-        if let Some(log) = st.chat.logs.get_mut(&channel)
-            && !log.pins
-            && log.loaded
-            && log.context.is_none()
-            && log.remote_search.is_none()
-        {
-            merge(&mut log.messages, vec![msg.clone()]);
+        let selected = chat.selected == Some(channel);
+        let unread = !own && chat.counts_as_unread(channel, msg.id, tail_visible);
+        let mut appended = false;
+        let mut changed = false;
+        if let Some(log) = chat.logs.get_mut(&channel).filter(|log| log.live()) {
+            // Keep arrivals during the initial fetch too. The history merge deduplicates them.
+            if log.messages.last().is_none_or(|last| last.id < msg.id) {
+                log.messages.push(msg.clone());
+                appended = true;
+            } else {
+                let Err(pos) = log.messages.binary_search_by_key(&msg.id, |m| m.id) else {
+                    return;
+                };
+                log.messages.insert(pos, msg.clone());
+            }
+            changed = log.loaded;
         }
-        if !selected && !own {
-            *st.chat.unread.entry(channel).or_insert(0) += 1;
+        if unread {
+            *chat.unread.entry(channel).or_default() += 1;
             if msg.mentioned {
-                *st.chat.unread_mentions.entry(channel).or_insert(0) += 1;
+                *chat.unread_mentions.entry(channel).or_default() += 1;
             }
         }
-        selected
+        app.store().set_new_messages(chat.selected_unread());
+        (selected, changed, appended)
     };
     sync_typing_text(app);
     app.notify(&msg, selected);
-    if selected {
-        if !own && app.store().get_focused() {
-            send_mark_read(app, channel, msg.id);
+    if selected && changed {
+        if !app.store().get_search_query().is_empty() {
+            search::search_changed(app);
+        } else if !appended || !rows::append(app, &msg) {
+            render(app);
         }
-        render(app);
         if own {
             request_row(app, -2);
         } else {
             let store = app.store();
             store.set_scroll_request(store.get_scroll_request().wrapping_add(1));
         }
-    } else {
-        app.rebuild_tree();
     }
+    app.rebuild_tree();
 }
 
 pub fn on_updated(app: &Rc<ChatPresenter>, msg: ChatMessageView) {
-    let selected = {
+    let mut changed = Vec::new();
+    {
         let mut st = app.conversation_mut();
         let selected = st.chat.selected == Some(msg.channel_id);
-        if let Some(log) = st.chat.logs.get_mut(&msg.channel_id) {
-            for reply in log
-                .messages
-                .iter_mut()
-                .filter_map(|m| m.reply.as_mut())
-                .filter(|r| r.id == msg.id)
-            {
-                reply.excerpt = Some(msg.body.chars().take(120).collect());
-            }
-        }
-        if st.chat.reply_to == Some(msg.id) {
+        if selected && st.chat.reply_to == Some(msg.id) {
             app.store()
                 .set_reply_label(social::label(&msg.sender_nickname, &msg.body).into());
         }
-        if let Some(log) = st.chat.logs.get_mut(&msg.channel_id)
-            && let Some(slot) = log.messages.iter_mut().find(|m| m.id == msg.id)
-        {
-            *slot = msg;
+        let Some(log) = st.chat.logs.get_mut(&msg.channel_id) else {
+            return;
+        };
+        let excerpt: String = msg.body.chars().take(120).collect();
+        for row in &mut log.messages {
+            if let Some(reply) = row.reply.as_mut().filter(|r| r.id == msg.id) {
+                reply.excerpt = Some(excerpt.clone());
+                changed.push(row.id);
+            }
         }
-        selected
-    };
-    if selected {
-        render(app);
+        if let Ok(index) = log.messages.binary_search_by_key(&msg.id, |m| m.id) {
+            changed.push(msg.id);
+            log.messages[index] = msg;
+        }
+        if !selected {
+            return;
+        }
     }
+    rows::refresh(app, &changed);
 }
 
 pub fn on_deleted(app: &Rc<ChatPresenter>, ev: &ChatMessageDeletedEvent) {
@@ -210,6 +226,9 @@ pub fn on_deleted(app: &Rc<ChatPresenter>, ev: &ChatMessageDeletedEvent) {
         }
         if st.chat.editing == Some(ev.message_id) {
             st.chat.editing = None;
+            st.chat.delivery.tags.clear();
+            app.store().set_editing_index(-1);
+            app.store().set_composer(SharedString::new());
         }
         selected
     };

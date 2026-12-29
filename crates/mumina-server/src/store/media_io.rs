@@ -35,13 +35,10 @@ impl ServerStore {
                 .lock()
                 .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
             let used_u64 = blobs::total_unique_storage_bytes(&conn)?;
-            if used_u64.saturating_add(byte_len) > inner.max_media_storage_bytes {
-                return Err(ServerError::Store(format!(
-                    "server media storage quota exceeded ({used_u64} + {byte_len} > {})",
-                    inner.max_media_storage_bytes
-                )));
-            }
-            Ok(())
+            inner
+                .uploads
+                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes)
+                .map_err(ServerError::Store)
         })
         .await
         .map_err(|e| ServerError::Store(format!("quota check task failed: {e}")))?
@@ -142,11 +139,25 @@ impl ServerStore {
                 return Ok(meta);
             }
 
+            let _reservation = {
+                let conn = inner
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+                inner
+                    .uploads
+                    .reserve(
+                        blobs::total_unique_storage_bytes(&conn)?,
+                        expected_byte_len,
+                        inner.max_media_storage_bytes,
+                    )
+                    .map_err(ServerError::Store)?
+            };
             let media_id = generate_media_id();
             let dek = StorageKey::generate();
             let file_nonce_prefix: [u8; 15] = random_bytes();
 
-            let tmp_path = inner.media_dir.join(format!("{media_id}.enc.tmp"));
+            let tmp_path = inner.uploads.part_path(&media_id, expected_byte_len);
             let final_path = inner.media_dir.join(format!("{media_id}.enc"));
 
             let write_res = (|| -> Result<(), ServerError> {

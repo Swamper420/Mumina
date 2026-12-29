@@ -135,7 +135,11 @@ async fn handle_wt_incoming(
         let _ = uni.finish().await;
     }
 
-    let ctrl_writer = tokio::spawn(write_control(ctrl_send, active.control_rx));
+    let ctrl_writer = tokio::spawn(write_control(
+        ctrl_send,
+        active.control_rx,
+        peer_conn.clone(),
+    ));
 
     // Close watcher.
     let close_conn = conn.clone();

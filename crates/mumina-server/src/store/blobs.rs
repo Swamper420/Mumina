@@ -341,13 +341,10 @@ impl ServerStore {
                 return Ok(());
             }
             let used_u64 = total_unique_storage_bytes(&conn)?;
-            if used_u64.saturating_add(byte_len) > inner.max_media_storage_bytes {
-                return Err(ServerError::Store(format!(
-                    "server media storage quota exceeded ({used_u64} + {byte_len} > {})",
-                    inner.max_media_storage_bytes
-                )));
-            }
-            Ok(())
+            inner
+                .uploads
+                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes)
+                .map_err(ServerError::Store)
         })
         .await
         .map_err(|e| ServerError::Store(format!("quota check task failed: {e}")))?

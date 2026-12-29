@@ -1,5 +1,5 @@
 // Mumina PWA Service Worker: caches static shell assets, bypasses API/WS/WT/CA routes.
-const CACHE = 'mumina-pwa-v9-2';
+const CACHE = 'mumina-pwa-v9-5';
 const SHELL = [
   '/',
   '/index.html',
@@ -7,6 +7,11 @@ const SHELL = [
   '/manifest.webmanifest',
   '/icon.svg',
   '/js/app.js',
+  '/js/admin.js',
+  '/js/chat.js',
+  '/js/panels.js',
+  '/js/channels.js',
+  '/js/delivery.js',
   '/js/storage.js',
   '/js/transport.js',
   '/js/voice.js',
@@ -16,7 +21,9 @@ const SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL).catch(() => {})),
+    caches.open(CACHE).then((cache) =>
+      cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))).catch(() => {}),
+    ),
   );
   self.skipWaiting();
 });

@@ -2,6 +2,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::state::send_bulk;
 use mumina_protocol::{AccountId, ChannelId, ChatFrame, Mention, SocialEvent};
 
 /// Everyone who is online, once each however many devices they use.
@@ -18,9 +19,9 @@ fn roster(state: &ServerState) -> Vec<Mention> {
         .collect()
 }
 
-async fn broadcast_chat(targets: &[mpsc::Sender<ChatFrame>], msg: ChatFrame) {
+async fn broadcast_chat(targets: &[crate::state::ChatTarget], msg: ChatFrame) {
     for tx in targets {
-        let _ = tx.send(msg.clone()).await;
+        tx.send(msg.clone());
     }
 }
 
@@ -33,17 +34,25 @@ pub(crate) async fn handle_chat_stream(
     store: ServerStore,
 ) {
     let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
-    {
-        let mut guard = state.write().await;
-        if !guard.attach_chat_stream(session_id, chat_tx.clone()) {
-            return;
-        }
-    }
-
+    let typing = Arc::new(crate::state::Typing::default());
+    let Some(conn) =
+        state
+            .write()
+            .await
+            .attach_chat_stream(session_id, chat_tx.clone(), typing.clone())
+    else {
+        return;
+    };
     let writer_task = tokio::spawn(async move {
-        while let Some(frame) = chat_rx.recv().await {
-            if send.write_cbor_frame(&frame).await.is_err() {
-                break;
+        loop {
+            let frame = tokio::select! {
+                biased;
+                frame = chat_rx.recv() => match frame { Some(frame) => frame, None => break },
+                event = typing.recv() => event,
+            };
+            if send.write_frame_or_stall(&frame).await.is_err() {
+                conn.close(b"chat write failed, reconnect to resync");
+                return;
             }
         }
         send.finish().await;
@@ -52,11 +61,7 @@ pub(crate) async fn handle_chat_stream(
     match store.avatars().await {
         Ok(avatars) => {
             for (pubkey, rgba) in avatars {
-                if chat_tx
-                    .send(ChatFrame::AvatarChanged { pubkey, rgba })
-                    .await
-                    .is_err()
-                {
+                if !send_bulk(&chat_tx, ChatFrame::AvatarChanged { pubkey, rgba }).await {
                     break;
                 }
             }
@@ -100,6 +105,8 @@ pub(crate) async fn handle_chat_stream(
                 .await;
         }
     }
+    let (search_tx, search_rx) = mpsc::channel(1);
+    let search_task = tokio::spawn(search::run(store.clone(), chat_tx.clone(), search_rx));
     let mut typing_channel: Option<ChannelId> = None;
     let mut typing_nickname = String::new();
     while let Ok(Some(frame)) = recv.read_cbor_frame::<ChatFrame>().await {
@@ -193,11 +200,8 @@ pub(crate) async fn handle_chat_stream(
             ChatFrame::FetchEmojis { names } => match store.emojis_by_names(names).await {
                 Ok(emojis) => {
                     for emoji in emojis {
-                        if chat_tx
-                            .send(ChatFrame::Social(SocialEvent::Emoji(emoji)))
-                            .await
-                            .is_err()
-                        {
+                        let frame = ChatFrame::Social(SocialEvent::Emoji(emoji));
+                        if !send_bulk(&chat_tx, frame).await {
                             break;
                         }
                     }
@@ -412,25 +416,22 @@ pub(crate) async fn handle_chat_stream(
                         .await;
                     continue;
                 }
-                match store.history_page(channel_id, query, limit).await {
-                    Ok((messages, has_more)) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::HistoryPage {
-                                request_id,
-                                channel_id,
-                                messages,
-                                has_more,
-                            })
-                            .await;
+                let request = search::HistoryRequest {
+                    request_id,
+                    channel_id,
+                    query,
+                    limit,
+                };
+                if matches!(request.query, mumina_protocol::HistoryQuery::Search { .. }) {
+                    if search_tx.send(request).await.is_err() {
+                        break;
                     }
-                    Err(err) => {
-                        let _ = chat_tx
-                            .send(ChatFrame::Error {
-                                request_id: Some(request_id),
-                                message: err.to_string(),
-                            })
-                            .await;
-                    }
+                } else if chat_tx
+                    .send(request.reply(&store, || false).await)
+                    .await
+                    .is_err()
+                {
+                    break;
                 }
             }
             other => {
@@ -457,6 +458,7 @@ pub(crate) async fn handle_chat_stream(
         .await;
     }
     state.write().await.detach_chat_stream(session_id);
+    search_task.abort();
     writer_task.abort();
 }
 

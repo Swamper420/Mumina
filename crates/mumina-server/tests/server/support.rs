@@ -18,7 +18,8 @@ use mumina_server::{MuminaServer, ServerConfig, ServerError, ServerStore};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-const WAIT: Duration = Duration::from_secs(10);
+/// Longer than the server takes to give up on a peer that stopped reading.
+const WAIT: Duration = Duration::from_secs(40);
 
 pub struct Server {
     pub dir: PathBuf,

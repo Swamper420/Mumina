@@ -235,6 +235,7 @@ pub fn install(app: &Rc<MainPresenter>) {
     #[cfg(target_os = "android")]
     crate::android::attach(app);
     crate::intents::install(app);
+    crate::moderation::install(app);
     crate::share::install(app);
     crate::chat::install(&app.model.chat);
     crate::attach::install(app);
@@ -274,6 +275,12 @@ fn start_event_pump(app: &Rc<MainPresenter>) {
 
 fn on_event(app: &Rc<MainPresenter>, event: ControllerEvent) {
     match event {
+        ControllerEvent::VoiceWarning { message } => app.error(message),
+        ControllerEvent::CertificateChanged {
+            address,
+            expected,
+            actual,
+        } => crate::connect::certificate_changed(app, address, &expected, actual),
         ControllerEvent::StateChanged(snap) => crate::view::apply_snapshot(app, *snap),
         ControllerEvent::VoiceTelemetry(t) => crate::view::apply_telemetry(app, t),
         ControllerEvent::ChatMessage(msg) => crate::chat::on_message(&app.model.chat, msg),
@@ -309,10 +316,16 @@ impl ChatPresenter {
         }
     }
 
-    pub fn load_thumb(&self, media: mumina_client_core::AttachmentMetaDto) {
-        if let Some(main) = self.main.upgrade() {
-            crate::attach::load_thumb(&main, media);
-        }
+    pub fn replace_pending(
+        &self,
+        files: Vec<crate::staged::Pending>,
+    ) -> Vec<crate::staged::Pending> {
+        let Some(main) = self.main.upgrade() else {
+            return Vec::new();
+        };
+        let old = std::mem::replace(&mut main.model.st.borrow_mut().media.pending, files);
+        crate::staged::sync(&main);
+        old
     }
 
     pub fn has_pending(&self) -> bool {
@@ -321,14 +334,9 @@ impl ChatPresenter {
             .is_some_and(|main| crate::staged::has_pending(&main.model.st.borrow()))
     }
 
-    pub fn send_attached(
-        &self,
-        channel: u16,
-        body: String,
-        message: crate::chat::delivery::Outgoing,
-    ) {
+    pub fn send_attached(&self, message: crate::chat::delivery::Outgoing) {
         if let Some(main) = self.main.upgrade() {
-            crate::attach::send_with_attachment(&main, channel, body, message);
+            crate::attach::send_with_attachment(&main, message);
         }
     }
 

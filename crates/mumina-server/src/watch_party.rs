@@ -125,7 +125,7 @@ impl ActiveWatchParty {
 // events. Reserve queue space before taking either lock. No send awaits a peer
 // while holding a lock, and slow receivers cannot cause an unbounded backlog.
 pub(crate) struct Batch {
-    targets: Vec<mpsc::Sender<ControlMessage>>,
+    targets: Vec<crate::state::ControlTarget>,
     events: Vec<ControlMessage>,
 }
 

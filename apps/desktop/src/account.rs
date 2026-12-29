@@ -118,6 +118,23 @@ pub fn install(app: &Rc<AccountInvitesPresenter>) {
         ask(&a, action);
     });
     let a = Rc::clone(app);
+    st.on_ask_sign_out(move |id| {
+        let action = find_account(&a, &id).map(|(account_id, username)| Action::SignOut {
+            account_id,
+            username,
+        });
+        ask(&a, action);
+    });
+    let a = Rc::clone(app);
+    st.on_set_muted(move |id, muted| {
+        if let Some((account_id, _)) = find_account(&a, &id) {
+            state(&a).set_error(SharedString::new());
+            request(&a, AccountRequest::SetMuted { account_id, muted });
+        }
+    });
+    let a = Rc::clone(app);
+    st.on_rename(move |id| rename(&a, &id));
+    let a = Rc::clone(app);
     st.on_confirm(move || {
         let action = a.model.borrow_mut().asked.take();
         let st = state(&a);
@@ -196,6 +213,22 @@ fn save_display_name(app: &Rc<AccountInvitesPresenter>) {
     }
 }
 
+fn rename(app: &Rc<AccountInvitesPresenter>, id: &str) {
+    let st = state(app);
+    let display_name = text::clip(&st.get_rename_draft(), MAX_DISPLAY_NAME_CHARS);
+    if let Some((account_id, _)) = find_account(app, id).filter(|_| !display_name.is_empty()) {
+        st.set_rename_draft(display_name.clone().into());
+        st.set_error(SharedString::new());
+        request(
+            app,
+            AccountRequest::RenameAccount {
+                account_id,
+                display_name,
+            },
+        );
+    }
+}
+
 fn invite_form(st: &AccountState<'_>) -> Result<AccountRequest, &'static str> {
     let role = if st.get_is_admin() {
         st.get_invite_role()
@@ -264,6 +297,7 @@ pub fn opened(app: &Rc<AccountInvitesPresenter>) {
 /// Settings closed: a new invite link goes away for good, a pairing code stays valid.
 pub fn closed(app: &Rc<AccountInvitesPresenter>) {
     app.model.borrow_mut().open = false;
+    state(app).set_managed(SharedString::new());
     pairing::pause(app);
     forget_invite_link(app);
     cancel_question(app);
@@ -329,6 +363,7 @@ pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
     }
     st.set_connected(account.is_some());
     st.set_is_admin(access.as_ref().is_some_and(|a| a.admin));
+    st.set_moderation(snap.capabilities.moderation);
     let can_invite = access.as_ref().is_some_and(|a| a.invite);
     st.set_can_invite(can_invite);
     let ss = app.ui.global::<SettingsState>();
@@ -363,6 +398,7 @@ fn forget_everything(app: &AccountInvitesPresenter) {
     st.set_devices(ModelRc::default());
     st.set_invites(ModelRc::default());
     st.set_accounts(ModelRc::default());
+    st.set_managed(SharedString::new());
 }
 
 pub fn on_event(app: &Rc<AccountInvitesPresenter>, event: AccountEvent) {

@@ -19,12 +19,17 @@ pub(super) async fn handle_video_track_stream(
     session_id: SessionId,
     state: Arc<RwLock<ServerState>>,
 ) {
+    let stream = u64::from(recv.id());
+    let mut feeding = false;
     let restarted = loop {
         let frame = match read_video_frame(&mut recv).await {
             Ok(Some(frame)) => frame,
             Ok(None) => break false,
             Err(err) => break is_video_restart(&err),
         };
+        if !feeding {
+            feeding = state.write().await.feed_screen_share(session_id, stream);
+        }
         let forward = {
             let guard = state.read().await;
             guard.collect_video_forward_targets(session_id, frame)
@@ -56,7 +61,7 @@ pub(super) async fn handle_video_track_stream(
     // If the presenter's video track closed without an explicit StopScreenShare, clean up.
     let stopped = {
         let mut guard = state.write().await;
-        guard.stop_screen_share(session_id)
+        guard.screen_share_feed_ended(session_id, stream)
     };
     if let Some((channel_id, updated_peer, targets)) = stopped {
         if let Some(peer) = updated_peer {

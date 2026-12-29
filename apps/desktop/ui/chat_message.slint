@@ -168,23 +168,23 @@ export component MessageRow inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
     property <bool> video-ready: root.data.att-kind == 2 && root.data.thumb-state == 2;
-    // Virtualized rows only request video previews when they are instantiated or reused.
-    property <string> video-preview-id: root.data.att-kind == 2 && root.data.thumb-state == 0 ? root.data.att-media-id : "";
-    function want-video-thumb() {
-        if root.video-preview-id != "" {
-            Store.want-video-thumb(root.video-preview-id);
+    // Virtualized rows only request previews when they are instantiated or reused.
+    property <string> preview-id: !root.data.collapsed && ((root.data.att-kind == 1 && root.data.thumb-state == 1) || (root.data.att-kind == 2 && root.data.thumb-state == 0)) ? root.data.att-media-id : "";
+    function want-chat-thumb() {
+        if root.preview-id != "" {
+            Store.want-chat-thumb(root.preview-id);
         }
     }
     property <string> first-row-id: root.index == 0 ? root.data.id : "";
     callback first-row-visible(string);
     init => {
         if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
-        root.want-video-thumb();
+        root.want-chat-thumb();
     }
     changed first-row-id => {
         if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
     }
-    changed video-preview-id => { root.want-video-thumb(); }
+    changed preview-id => { root.want-chat-thumb(); }
     background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover || root.touch-selected ? Theme.row-hover : root.data.mentioned ? Theme.row-hover-accent : transparent;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
@@ -492,6 +492,9 @@ export component MessageRow inherits Rectangle {
                 border-color: Theme.border-subtle;
                 background: Theme.glass-card;
                 Muted {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
                     text: "Loading " + root.data.att-name + "...";
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -634,14 +637,18 @@ export component MessageRow inherits Rectangle {
                         Store.start-edit(root.index);
                     }
                 }
-                if root.data.own: AeroButton {
+                if root.data.own || Store.is-admin: AeroButton {
                     compact: true;
                     icon: @image-url("icons/trash.svg");
-                    tip: "Delete";
+                    tip: root.data.own ? "Delete" : "Delete as an admin";
                     danger: true;
                     clicked => {
                         Store.touch-row = "";
-                        Store.delete-message(root.index);
+                        if root.data.own {
+                            Store.delete-message(root.index);
+                        } else {
+                            Store.ask-delete-message(root.index);
+                        }
                     }
                 }
             }
@@ -691,12 +698,16 @@ export component MessageRow inherits Rectangle {
                     Store.start-edit(root.index);
                 }
             }
-            if root.data.own: AeroButton {
+            if root.data.own || Store.is-admin: AeroButton {
                 compact: true;
                 icon: @image-url("icons/trash.svg");
-                tip: "Delete message";
+                tip: root.data.own ? "Delete message" : "Delete message as an admin";
                 clicked => {
-                    Store.delete-message(root.index);
+                    if root.data.own {
+                        Store.delete-message(root.index);
+                    } else {
+                        Store.ask-delete-message(root.index);
+                    }
                 }
             }
         }

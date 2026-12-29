@@ -101,7 +101,8 @@ pub enum ControlMessage {
     ChannelsReordered {
         channels: Vec<ChannelInfo>,
     },
-    /// Admin -> server: mute or unmute a peer at the SFU.
+    /// Admin -> server: mute or unmute the account of a peer at the SFU. It stays that way when
+    /// they reconnect.
     ServerMutePeer {
         session_id: SessionId,
         muted: bool,
@@ -115,6 +116,11 @@ pub enum ControlMessage {
     MovePeer {
         session_id: SessionId,
         channel_id: Option<ChannelId>,
+    },
+    /// Admin -> server: end the screen share of a peer. Only for servers with
+    /// [`ServerCapabilities::moderation`].
+    StopPeerScreenShare {
+        session_id: SessionId,
     },
     /// Server -> kicked peer: sent right before closing the connection.
     Kicked {

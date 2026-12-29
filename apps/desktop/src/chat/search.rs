@@ -9,7 +9,16 @@ use super::*;
 pub(super) fn search_changed(app: &Rc<ChatPresenter>) {
     let query = app.store().get_search_query().to_string();
     let reset = {
-        let st = app.conversation();
+        let mut st = app.conversation_mut();
+        if let Some(ch) = st.chat.selected
+            && let Some(log) = st.chat.logs.get_mut(&ch)
+            && log.pending_search.as_ref().is_some_and(|q| q != &query)
+        {
+            log.pending_search = None;
+            log.loading = false;
+            log.generation += 1;
+            app.store().set_loading_history(false);
+        }
         st.chat
             .selected
             .and_then(|id| st.chat.logs.get(&id))
@@ -55,7 +64,7 @@ pub(super) fn search_step(app: &Rc<ChatPresenter>, delta: i32) {
     jump_to_hit(app);
 }
 
-fn jump_to_hit(app: &Rc<ChatPresenter>) {
+pub(super) fn jump_to_hit(app: &Rc<ChatPresenter>) {
     let (row, index) = {
         let st = app.conversation();
         let chat = &st.chat;
@@ -78,16 +87,22 @@ pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64
     window.set_minimized(false);
     crate::window::focus_native(window);
 
+    stop_local_typing(app);
+    let key = app
+        .conversation()
+        .snap
+        .as_deref()
+        .and_then(|s| DraftKey::new(s, channel_id));
+    drafts::select(app, key);
+    let epoch = app.conversation().chat.epoch;
     let (already_loaded, generation, can_load_more) = {
         let mut st = app.conversation_mut();
         let chat = &mut st.chat;
         if chat.selected != Some(channel_id) {
-            chat.reply_to = None;
-            app.store().set_reply_label("".into());
-            chat.editing = None;
+            chat.unread_divider_after = None;
         }
         chat.selected = Some(channel_id);
-        chat.unread.remove(&channel_id);
+
         chat.hits.clear();
         chat.hit_index = 0;
         chat.highlighted = Some(message_id);
@@ -101,6 +116,7 @@ pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64
             || log.context.is_some()
             || log.remote_search.is_some();
         log.generation += 1;
+        log.pending_search = None;
         log.loading = false;
         if !found && more {
             log.loading = true;
@@ -109,7 +125,6 @@ pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64
     };
 
     let store = app.store();
-    store.set_editing_index(-1);
     store.set_search_filter(false);
     store.set_search_query(SharedString::new());
     store.set_search_count(0);
@@ -160,6 +175,9 @@ pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64
         move |app, res| {
             {
                 let mut st = app.conversation_mut();
+                if st.chat.epoch != epoch {
+                    return;
+                }
                 let log = st.chat.logs.entry(channel_id).or_default();
                 if log.generation != generation {
                     return;
@@ -175,6 +193,9 @@ pub fn jump_to_message(app: &Rc<ChatPresenter>, channel_id: u16, message_id: i64
                     log.messages.clone_from(&page.messages);
                     log.context = log.messages.last().map(|m| m.id);
                 }
+            }
+            if app.conversation().chat.selected != Some(channel_id) {
+                return;
             }
             app.store().set_loading_history(false);
             match res {

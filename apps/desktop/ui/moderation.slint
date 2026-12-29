@@ -1,0 +1,106 @@
+// What admins can do to people who are online: their part of the peer context menu, and the
+// question asked first (`src/moderation.rs`). Members who are offline: `settings_members.slint`.
+
+import { AeroLineEdit, ConfirmDialog, ContextMenuItem, Separator } from "widgets.slint";
+import { MenuState, Store } from "store.slint";
+
+export global ModerationState {
+    in-out property <bool> open;
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm-text;
+    // Kicking takes an optional reason.
+    in property <bool> ask-reason;
+    in-out property <string> reason;
+    callback confirm();
+}
+
+export component ModerationDialog inherits ConfirmDialog {
+    title: ModerationState.title;
+    body: ModerationState.body;
+    confirm-text: ModerationState.confirm-text;
+    confirm => {
+        ModerationState.confirm();
+    }
+    cancel => {
+        ModerationState.open = false;
+    }
+    if ModerationState.ask-reason: AeroLineEdit {
+        init => {
+            self.focus-input();
+        }
+        text <=> ModerationState.reason;
+        placeholder: "Reason, shown to them (optional)";
+        accepted => {
+            ModerationState.confirm();
+        }
+    }
+}
+
+export component AdminMenu inherits VerticalLayout {
+    spacing: 1px;
+    Separator { }
+    ContextMenuItem {
+        text: MenuState.server-muted ? "Unmute for everyone" : "Mute for everyone";
+        clicked => {
+            MenuState.kind = 0;
+            Store.server-mute-peer(MenuState.session-id, !MenuState.server-muted);
+        }
+    }
+    if Store.current-channel >= 0 && Store.current-channel != MenuState.channel-id: ContextMenuItem {
+        text: "Move to my channel";
+        clicked => {
+            MenuState.kind = 0;
+            Store.move-peer(MenuState.session-id, Store.current-channel);
+        }
+    }
+    if MenuState.move-targets.length > 0: ContextMenuItem {
+        text: "Move to...";
+        clicked => {
+            MenuState.kind = 5;
+        }
+    }
+    if MenuState.sharing && Store.moderation: ContextMenuItem {
+        text: "Stop their screen share";
+        clicked => {
+            MenuState.kind = 0;
+            Store.stop-peer-share(MenuState.session-id);
+        }
+    }
+    ContextMenuItem {
+        text: "Kick...";
+        danger: true;
+        clicked => {
+            MenuState.kind = 0;
+            Store.ask-kick(MenuState.session-id);
+        }
+    }
+    // The other devices of one's own account.
+    if !MenuState.own-account: ContextMenuItem {
+        text: "Ban...";
+        danger: true;
+        clicked => {
+            MenuState.kind = 0;
+            Store.ask-ban(MenuState.session-id);
+        }
+    }
+    ContextMenuItem {
+        text: "Manage members...";
+        clicked => {
+            MenuState.kind = 0;
+            Store.open-settings("members");
+        }
+    }
+}
+
+/// The channels a peer can be moved to.
+export component MoveMenu inherits VerticalLayout {
+    spacing: 1px;
+    for target in MenuState.move-targets: ContextMenuItem {
+        text: target.name;
+        clicked => {
+            MenuState.kind = 0;
+            Store.move-peer(MenuState.session-id, target.channel-id);
+        }
+    }
+}

@@ -22,6 +22,7 @@ pub(super) fn newer(app: &Rc<ChatPresenter>) {
     let Some(ch) = app.conversation().chat.selected else {
         return;
     };
+    let epoch = app.conversation().chat.epoch;
     let (after, generation) = {
         let mut st = app.conversation_mut();
         let log = st.chat.logs.entry(ch).or_default();
@@ -42,6 +43,9 @@ pub(super) fn newer(app: &Rc<ChatPresenter>) {
         move |app, res| {
             {
                 let mut st = app.conversation_mut();
+                if st.chat.epoch != epoch {
+                    return;
+                }
                 let log = st.chat.logs.entry(ch).or_default();
                 if log.generation != generation {
                     return;
@@ -51,6 +55,9 @@ pub(super) fn newer(app: &Rc<ChatPresenter>) {
                     log.context = page.messages.last().filter(|_| page.has_more).map(|m| m.id);
                     merge(&mut log.messages, page.messages.clone());
                 }
+            }
+            if app.conversation().chat.selected != Some(ch) {
+                return;
             }
             app.store().set_loading_history(false);
             if let Err(e) = res {
@@ -68,13 +75,15 @@ pub(super) fn search_all(app: &Rc<ChatPresenter>) {
     let Some(ch) = app.conversation().chat.selected else {
         return;
     };
-    let (generation, mut before) = {
+    let epoch = app.conversation().chat.epoch;
+    let (generation, before) = {
         let mut st = app.conversation_mut();
         let log = st.chat.logs.entry(ch).or_default();
         if log.loading {
             return;
         }
         log.loading = true;
+        log.pending_search = Some(query.clone());
         log.generation += 1;
         (
             log.generation,
@@ -89,56 +98,121 @@ pub(super) fn search_all(app: &Rc<ChatPresenter>) {
     let term = query.clone();
     app.spawn(
         async move {
-            let mut all = vec![];
-            loop {
-                let page = ctrl
-                    .query_chat_history(
-                        ch,
-                        HistoryQuery::Search {
-                            query: term.clone(),
-                            before,
-                        },
-                        PAGE_ALL,
-                    )
-                    .await?;
-                before = page.messages.first().map(|m| m.id);
-                all.extend(page.messages);
-                if !page.has_more || all.len() >= LOAD_ALL_CAP {
-                    return Ok::<_, mumina_client_core::ClientError>((all, page.has_more));
-                }
-            }
+            // One page per click. A superseded search cannot start a second request.
+            ctrl.query_chat_history(
+                ch,
+                HistoryQuery::Search {
+                    query: term,
+                    before,
+                },
+                32,
+            )
+            .await
         },
         move |app, res| {
-            app.store().set_loading_history(false);
-            {
+            let count = {
                 let mut st = app.conversation_mut();
-                let selected = st.chat.selected;
-                let log = st.chat.logs.entry(ch).or_default();
+                let chat = &mut st.chat;
+                if chat.epoch != epoch {
+                    return;
+                }
+                let log = chat.logs.entry(ch).or_default();
                 if log.generation != generation {
                     return;
                 }
                 log.loading = false;
-                if selected != Some(ch) || app.store().get_search_query() != query {
+                log.pending_search = None;
+                if chat.selected != Some(ch) {
                     return;
                 }
-                if let Ok((messages, more)) = &res {
-                    if log.remote_search.is_none() {
-                        log.messages.clear();
-                    }
-                    log.pins = false;
-                    log.remote_search = Some(query);
-                    log.context = None;
-                    log.loaded = true;
-                    log.has_more = *more;
-                    merge(&mut log.messages, messages.clone());
+                app.store().set_loading_history(false);
+                if app.store().get_search_query() != query {
+                    return;
                 }
-            }
-            if let Err(e) = res {
-                app.error(e.to_string());
-                return;
-            }
+                let page = match res {
+                    Ok(page) => page,
+                    Err(e) => {
+                        drop(st);
+                        app.error(e.to_string());
+                        return;
+                    }
+                };
+                let added = log.search_page(query, page.messages, page.has_more);
+                // The server already matched each row. Highlight the newest hit on this page.
+                chat.hits = log.messages.iter().map(|m| m.id).collect();
+                chat.hit_index = added.saturating_sub(1);
+                chat.hits.len()
+            };
             app.store().set_search_filter(true);
-            search_changed(app);
+            app.store()
+                .set_search_count(i32::try_from(count).unwrap_or(i32::MAX));
+            render(app);
+            search::jump_to_hit(app);
         },
     );
+}
+
+impl ChannelLog {
+    /// The first remote page replaces the local window. Only subsequent requests
+    /// for the same query are allowed to extend that window.
+    fn search_page(&mut self, query: String, messages: Vec<ChatMessageView>, more: bool) -> usize {
+        if self.remote_search.as_ref() != Some(&query) {
+            self.messages.clear();
+        }
+        self.pins = false;
+        self.remote_search = Some(query);
+        self.context = None;
+        self.loaded = true;
+        let added = merge(&mut self.messages, messages);
+        self.has_more = more && added > 0;
+        added
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: i64) -> ChatMessageView {
+        ChatMessageView {
+            id,
+            sender_pubkey: [0; 32],
+            mentioned: false,
+            mentions: vec![],
+            reactions: vec![],
+            reply: None,
+            pinned: false,
+            channel_id: 1,
+            sender_pubkey_fingerprint: String::new(),
+            sender_nickname: String::new(),
+            is_own: false,
+            created_at_unix_ms: 0,
+            edited_at_unix_ms: None,
+            deleted_at_unix_ms: None,
+            body: format!("message {id}"),
+            attachments: vec![],
+        }
+    }
+
+    #[test]
+    fn search_pages_replace_local_window_then_prepend_only_matching_queries() {
+        let mut log = ChannelLog {
+            messages: vec![message(9)],
+            ..Default::default()
+        };
+        assert_eq!(
+            log.search_page("a".into(), vec![message(5), message(7)], true),
+            2
+        );
+        assert!(log.has_more && !log.live());
+        assert_eq!(log.messages.first().unwrap().id, 5);
+        assert_eq!(log.search_page("a".into(), vec![message(3)], false), 1);
+        assert!(!log.has_more);
+        assert_eq!(
+            log.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            [3, 5, 7]
+        );
+        assert_eq!(log.search_page("b".into(), vec![], false), 0);
+        assert!(log.messages.is_empty());
+    }
 }

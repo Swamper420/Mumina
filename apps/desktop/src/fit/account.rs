@@ -42,8 +42,9 @@ fn fill(ui: &AppWindow) {
         id: i.to_string().into(),
         name: LONG.into(),
         username: "maximiliana.featherstonehaugh-wo".into(),
-        detail: "3 devices · online".into(),
+        detail: "3 devices · last seen 2026-12-24 18:05".into(),
         admin: true,
+        muted: true,
         online: i == 0,
         is_self: i == 0,
         ..AccountRow::default()
@@ -95,6 +96,9 @@ fn the_tabs_fit(touch: bool, (width, height): (u32, u32), x: (i32, i32), y: (i32
     screen.shot("settings-members", width, height);
     let (banned, raise) = flag();
     account.on_ask_set_disabled(move |_, _| raise());
+    account.set_moderation(true);
+    account.set_managed("3".into());
+    account.set_rename_draft(LONG.into());
     screen.scroll_down(middle.0, middle.1);
     screen.shot("settings-members-end", width, height);
     assert!(screen.reaches(&banned, x, y), "ban an account");

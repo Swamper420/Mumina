@@ -30,9 +30,11 @@ pub(super) struct Kicked {
 pub(super) struct Applied {
     pub(super) kicked: Vec<Kicked>,
     pub(super) renamed: Vec<(SessionId, String)>,
+    /// Set when the server got its first enabled admin, or lost its last one.
+    pub(super) has_admin: Option<bool>,
     /// For everyone in `control_targets`.
     pub(super) messages: Vec<ControlMessage>,
-    pub(super) control_targets: Vec<mpsc::Sender<ControlMessage>>,
+    pub(super) control_targets: Vec<crate::state::ControlTarget>,
 }
 
 impl ServerState {
@@ -44,7 +46,11 @@ impl ServerState {
         allow_bots: bool,
     ) -> Applied {
         let mut applied = Applied::default();
-        self.has_admin = snapshot.has_admin();
+        let has_admin = snapshot.has_admin();
+        if self.has_admin != has_admin {
+            self.has_admin = has_admin;
+            applied.has_admin = Some(has_admin);
+        }
         for id in sessions {
             let Some(session) = self.sessions.get_mut(id) else {
                 continue;
@@ -82,6 +88,7 @@ impl ServerState {
                 device_label: label.clone(),
                 is_admin: account.role == Role::Admin,
                 is_bot: account.role == Role::Bot,
+                server_muted: account.muted,
                 ..session.peer.clone()
             };
             if peer == session.peer {
@@ -94,7 +101,7 @@ impl ServerState {
             }
             applied.messages.push(ControlMessage::PeerUpdated(peer));
         }
-        if !applied.messages.is_empty() {
+        if !applied.messages.is_empty() || applied.has_admin.is_some() {
             applied.control_targets = self.all_control_txs();
         }
         applied

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,10 +14,12 @@ use crate::cues::{CueMixer, CueSound};
 use crate::devices::{DeviceChoice, DeviceMatch, Direction, select_device};
 use crate::mixer::VoiceMixer;
 use crate::resampler::StereoResampler;
+use crate::thread_priority::{Urgency, raise};
 use crate::{AudioError, INTERNAL_SAMPLE_RATE_HZ};
 
 use super::config::{AudioEngineConfig, DeviceState, PlaybackCommand, SharedAudioState};
 use super::cpal_io::{build_playback_stream, callback_frames, pick_output_config};
+use super::mix_clock::MixClock;
 use super::playback_buffer::{MIX_FRAMES, MIX_MS, PlaybackBuffer};
 use super::recovery::{DeviceWatch, Step, StreamHealth, open_device};
 
@@ -162,6 +164,11 @@ impl Output {
         Ok(output)
     }
 
+    /// Frames the device has not taken yet.
+    fn queued(&self) -> usize {
+        self.prod.occupied_len() / 2
+    }
+
     fn push_silence(&mut self, frames: usize) {
         for _ in 0..frames.min(self.prod.vacant_len() / 2) * 2 {
             let _ = self.prod.try_push(0.0);
@@ -220,27 +227,19 @@ pub(super) fn run_playback_thread(
     config: AudioEngineConfig,
     shared: Arc<SharedAudioState>,
     playback_rx: Receiver<PlaybackCommand>,
-    ready_tx: SyncSender<Result<(), AudioError>>,
 ) {
-    let first = match Output::open(&config) {
-        Ok(output) => output,
-        Err(err) => {
-            let _ = ready_tx.send(Err(err));
-            return;
-        }
+    // Declared before the stream, so that it is let go of after the device has closed.
+    let Some(_turn) = shared.wait_turn(&config.device_turns.output) else {
+        return;
     };
+    raise(Urgency::Mixer);
     let mut watch = DeviceWatch::new(Direction::Output, config.output_device.clone());
-    watch.opened(Instant::now(), &first.health, first.fit);
-    shared.output_state.set(DeviceState::of(first.fit));
-    let _ = ready_tx.send(Ok(()));
-
-    let mut output = Some(first);
+    let mut output: Option<Output> = None;
     let mut mixer = VoiceMixer::new(MIX_FRAMES, config.jitter_config, config.soft_limiter);
     mixer.set_normalizer(config.normalizer);
     let mut cues = CueMixer::new();
     let mut mixed_48k = vec![0.0_f32; MIX_FRAMES * 2];
-    let mix_duration = Duration::from_millis(MIX_MS as u64);
-    let mut next_mix_at = Instant::now() + mix_duration;
+    let mut clock = MixClock::new(Duration::from_millis(MIX_MS as u64), Instant::now());
 
     while !shared.stop.load(Ordering::Acquire) {
         loop {
@@ -271,57 +270,50 @@ pub(super) fn run_playback_thread(
                         shared.output_state.set(DeviceState::Missing);
                     }
                 }
-                next_mix_at = Instant::now();
+                clock.restart(Instant::now());
             }
         }
 
         if let Some(output) = &mut output
-            && output.health.take_gaps() > 0
+            && let gaps @ 1.. = output.health.take_gaps()
         {
+            shared.underruns.fetch_add(gaps, Ordering::Relaxed);
             let missing = output.buffer.grow();
             output.push_silence(missing);
         }
 
-        let now = Instant::now();
         // Without a device the voice is still mixed on schedule and thrown away, so that it is up
         // to date when sound returns and the speaking indicators keep working.
-        let (occupied, low, target) = output.as_ref().map_or((0, 0, 1), |o| {
-            (o.prod.occupied_len() / 2, o.buffer.low(), o.buffer.target())
-        });
-        // Mix on schedule, or early if a slightly fast hardware DAC clock drained the
-        // ring buffer too far, so the RT callback never underruns.
-        if now >= next_mix_at || occupied < low {
-            if occupied < target {
-                if mix_step(&mut mixer, &mut cues, &shared, &mut mixed_48k)
-                    && let Some(output) = &mut output
-                {
-                    output.push(&mixed_48k);
-                }
-                publish_telemetry(&mixer, &shared);
-
-                if occupied < low {
-                    next_mix_at = now + mix_duration;
-                } else {
-                    next_mix_at += mix_duration;
-                    // Cap catch-up after an OS scheduling stall so we never burst-drain the jitter buffer.
-                    if now.saturating_duration_since(next_mix_at) > mix_duration * 2 {
-                        next_mix_at = now + mix_duration;
-                    }
-                }
-            } else {
-                next_mix_at = now + mix_duration;
+        let levels = |output: &Option<Output>| {
+            output.as_ref().map_or((0, 0, 1), |o| {
+                (o.queued(), o.buffer.low(), o.buffer.target())
+            })
+        };
+        let now = Instant::now();
+        let (mut queued, low, target) = levels(&output);
+        shared.playback_depth_ms.store(
+            output.as_ref().map_or(0, |o| o.buffer.depth_ms(queued)),
+            Ordering::Relaxed,
+        );
+        let mut mixed = false;
+        while clock.due(now, queued, low, target) {
+            if !mix_step(&mut mixer, &mut cues, &shared, &mut mixed_48k) {
+                break;
             }
+            if let Some(output) = &mut output {
+                output.push(&mixed_48k);
+            }
+            queued = levels(&output).0;
+            mixed = true;
+        }
+        if mixed {
+            publish_telemetry(&mixer, &shared);
         }
 
-        let wait = next_mix_at
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(5));
-        if !wait.is_zero() {
-            match playback_rx.recv_timeout(wait) {
-                Ok(cmd) => handle_playback_cmd(&mut mixer, &mut cues, cmd),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
+        match clock.wait(&playback_rx) {
+            Ok(cmd) => handle_playback_cmd(&mut mixer, &mut cues, cmd),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }

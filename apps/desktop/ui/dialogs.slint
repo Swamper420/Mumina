@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, ModalBackdrop, ScrollView, Separator } from "widgets.slint";
 import { ChannelDialogState, EditHistoryState, MenuState, Store } from "store.slint";
 import { ArcadeMenu } from "arcade.slint";
+import { AdminMenu, MoveMenu } from "moderation.slint";
 
 export component ChannelDialog inherits ModalBackdrop {
     dismiss => {
@@ -217,36 +218,8 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.copy-text("@" + MenuState.username);
         }
     }
-    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: Separator { }
-    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
-        text: MenuState.server-muted ? "Server unmute" : "Server mute";
-        clicked => {
-            MenuState.kind = 0;
-            Store.server-mute-peer(MenuState.session-id, !MenuState.server-muted);
-        }
-    }
-    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin && Store.current-channel >= 0: ContextMenuItem {
-        text: "Move to my channel";
-        clicked => {
-            MenuState.kind = 0;
-            Store.move-peer(MenuState.session-id, Store.current-channel);
-        }
-    }
-    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
-        text: "Move to lobby";
-        clicked => {
-            MenuState.kind = 0;
-            Store.move-peer(MenuState.session-id, -1);
-        }
-    }
-    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: ContextMenuItem {
-        text: "Kick";
-        danger: true;
-        clicked => {
-            MenuState.kind = 0;
-            Store.kick-peer(MenuState.session-id);
-        }
-    }
+    if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: AdminMenu { }
+    if MenuState.kind == 5: MoveMenu { }
     if MenuState.kind == 2: ContextMenuItem {
         text: MenuState.channel-joined ? "Leave voice" : "Join voice";
         sound: 0;
@@ -273,14 +246,14 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.mark-channel-read(MenuState.channel-id);
         }
     }
-    if MenuState.kind == 2: ContextMenuItem {
+    if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
         text: "Edit channel...";
         clicked => {
             MenuState.kind = 0;
             Store.open-channel-dialog(2, MenuState.channel-id);
         }
     }
-    if MenuState.kind == 2: ContextMenuItem {
+    if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
         text: "Move up";
         enabled: MenuState.can-move-up;
         clicked => {
@@ -288,7 +261,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.reorder-channel(MenuState.channel-id, -1);
         }
     }
-    if MenuState.kind == 2: ContextMenuItem {
+    if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
         text: "Move down";
         enabled: MenuState.can-move-down;
         clicked => {
@@ -296,7 +269,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.reorder-channel(MenuState.channel-id, 1);
         }
     }
-    if MenuState.kind == 2: ContextMenuItem {
+    if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
         text: "Delete channel...";
         danger: true;
         enabled: !MenuState.channel-default;
@@ -305,8 +278,8 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.open-channel-dialog(3, MenuState.channel-id);
         }
     }
-    if MenuState.kind == 2 || MenuState.kind == 3: Separator { }
-    if MenuState.kind == 2 || MenuState.kind == 3: ContextMenuItem {
+    if MenuState.kind == 2 && Store.can-manage-channels: Separator { }
+    if (MenuState.kind == 2 || MenuState.kind == 3) && Store.can-manage-channels: ContextMenuItem {
         text: "Create channel...";
         clicked => {
             MenuState.kind = 0;

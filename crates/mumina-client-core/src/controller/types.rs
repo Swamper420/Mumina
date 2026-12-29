@@ -2,7 +2,8 @@
 
 use mumina_audio::{AudioDeviceInventory, DenoiserStatus};
 use mumina_protocol::{
-    AccountEvent, AccountId, ChannelId, ChannelInfo, ScreenShareInfo, ServerCapabilities, SessionId,
+    AccountEvent, AccountId, ChannelId, ChannelInfo, Role, ScreenShareInfo, ServerCapabilities,
+    SessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +130,23 @@ pub enum ModelInstallSource {
     Download,
 }
 
+impl ClientSnapshot {
+    /// Signed in with an admin account.
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.account.as_ref().is_some_and(|a| a.role == Role::Admin)
+    }
+
+    /// May create, edit, reorder and delete channels. A server from before v9.3 does not say
+    /// when everyone may, so there it is left to the server to refuse.
+    #[must_use]
+    pub fn can_manage_channels(&self) -> bool {
+        self.is_admin()
+            || (self.account.is_some()
+                && (self.capabilities.open_channels || !self.capabilities.moderation))
+    }
+}
+
 /// Background auto-install state of the selected DPDFNet model, surfaced to the UI.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -196,6 +214,17 @@ pub struct VoiceTelemetry {
     pub plc_frames: u64,
     pub late_dropped: u64,
     #[serde(default)]
+    pub oversized_voice: u64,
+    #[serde(default)]
+    pub failed_voice: u64,
+    #[serde(default)]
+    pub voice_queue_drops: u64,
+    #[serde(default)]
+    pub playback_depth_ms: u32,
+    #[serde(default)]
+    pub playback_underruns: u32,
+
+    #[serde(default)]
     pub video_tx_kbps: f32,
     #[serde(default)]
     pub video_rx_kbps: f32,
@@ -232,6 +261,12 @@ impl Default for VoiceTelemetry {
             active_talkers: 0,
             plc_frames: 0,
             late_dropped: 0,
+            oversized_voice: 0,
+            failed_voice: 0,
+            voice_queue_drops: 0,
+            playback_depth_ms: 0,
+            playback_underruns: 0,
+
             video_tx_kbps: 0.0,
             video_rx_kbps: 0.0,
             video_encode_ms: 0.0,
@@ -247,6 +282,14 @@ impl Default for VoiceTelemetry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum ControllerEvent {
+    VoiceWarning {
+        message: String,
+    },
+    CertificateChanged {
+        address: String,
+        expected: String,
+        actual: String,
+    },
     StateChanged(Box<ClientSnapshot>),
     VoiceTelemetry(VoiceTelemetry),
     ChatMessage(ChatMessageView),

@@ -126,14 +126,25 @@ export class VideoViewer {
     }
   }
 
-  syncWatchParty(party, mediaToken) {
-    if (!party || !party.media_id || !mediaToken) return;
-    const src = `/api/media/${encodeURIComponent(party.media_id)}?token=${encodeURIComponent(mediaToken)}`;
-    if (this.partyVideo.dataset.mediaId !== party.media_id) {
-      this.partyVideo.dataset.mediaId = party.media_id;
+  /** Forget the loaded media. Its URL carries a token that ends with the session. */
+  resetParty() {
+    this.partyVideo.pause();
+    this.partyVideo.removeAttribute('src');
+    delete this.partyVideo.dataset.mediaId;
+    this.partyVideo.load();
+  }
+
+  /** `receivedAt` is the `performance.now()` at which `party` arrived. */
+  syncWatchParty(party, mediaToken, receivedAt = performance.now()) {
+    const mediaId = party?.media?.media_id;
+    if (!mediaId || !mediaToken) return;
+    const src = `/api/media/${encodeURIComponent(mediaId)}?token=${encodeURIComponent(mediaToken)}`;
+    if (this.partyVideo.dataset.mediaId !== mediaId) {
+      this.partyVideo.dataset.mediaId = mediaId;
       this.partyVideo.src = src;
     }
-    const targetSec = (party.position_ms || 0) / 1000;
+    const elapsed = party.playing ? performance.now() - receivedAt : 0;
+    const targetSec = ((party.position_ms || 0) + elapsed) / 1000;
     if (Math.abs(this.partyVideo.currentTime - targetSec) > 1.2) {
       this.partyVideo.currentTime = targetSec;
     }
