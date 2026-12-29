@@ -6,10 +6,12 @@ use crate::{
     CaptureConfig, CapturedFrame, PixelFormat, ScreenSource, ScreenSourceKind, VideoError,
 };
 
+pub mod cursor;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod linux_camera;
+pub mod pace;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -34,6 +36,15 @@ pub trait ScreenCapturer: Send {
     ) -> Result<Option<CapturedFrame>, VideoError> {
         self.next_frame(timeout)
     }
+
+    /// Highest rate this backend really delivers at the current size, if it knows.
+    fn max_fps(&self) -> Option<u8> {
+        None
+    }
+
+    /// Whether frames may be [`GpuSurface`](crate::GpuSurface)s. Turned off when nobody can take
+    /// them from the GPU after all; the source stays open and goes on with frames in CPU memory.
+    fn set_gpu_frames(&mut self, _allow: bool) {}
 }
 
 /// Enumerate available screen capture sources on the current operating system.

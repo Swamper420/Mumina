@@ -3,6 +3,7 @@
 // * `mumina_ffmpeg.cpp`: finding and loading the FFmpeg libraries.
 // * `mumina_ffmpeg_encoder.cpp`: H.264 encoder sessions.
 // * `mumina_ffmpeg_decoder.cpp`: H.264 decoder sessions.
+// * `mumina_ffmpeg_vaapi.cpp`: changing the bitrate of a running VA-API encoder.
 #pragma once
 
 #ifndef __STDC_CONSTANT_MACROS
@@ -19,6 +20,7 @@ extern "C" {
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_drm.h>
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
 #if __has_include(<libswresample/version_major.h>)
@@ -53,7 +55,14 @@ extern "C" {
     X(av_dict_set)                                                                       \
     X(av_dict_free)                                                                      \
     X(av_strerror)                                                                       \
-    X(av_log_set_level)
+    X(av_log_set_level)                                                                  \
+    X(av_buffer_create)                                                                  \
+    X(av_frame_ref)                                                                      \
+    X(av_hwframe_map)                                                                    \
+    X(av_hwdevice_ctx_alloc)                                                             \
+    X(av_hwdevice_ctx_init)                                                              \
+    X(av_hwdevice_ctx_create_derived)                                                    \
+    X(av_hwframe_ctx_create_derived)
 
 #define MFF_AVCODEC(X)                                                                   \
     X(avcodec_version)                                                                   \
@@ -75,8 +84,9 @@ extern "C" {
 
 #define MFF_SWSCALE(X)                                                                   \
     X(swscale_version)                                                                   \
-    X(sws_getContext)                                                                    \
-    X(sws_scale)                                                                         \
+    X(sws_alloc_context)                                                                 \
+    X(sws_init_context)                                                                  \
+    X(sws_scale_frame)                                                                   \
     X(sws_freeContext)                                                                   \
     X(sws_setColorspaceDetails)                                                          \
     X(sws_getCoefficients)
@@ -97,4 +107,91 @@ void av_err(char *err, int errlen, const char *what, int code);
 // DRM render node for VA-API, or nullptr when VA-API cannot be used safely on this system.
 const char *vaapi_render_node();
 bool qsv_runtime_safe();
+#endif
+
+// ---------------------------------------------------------------------------------------
+// CPU scaling and colour conversion
+// ---------------------------------------------------------------------------------------
+
+// swscale over a few threads. RGB counts as full range, YUV as limited BT.709 unless the source
+// frame says otherwise.
+struct MffScaler {
+    SwsContext *sws = nullptr;
+    int key[8] = {0};
+};
+void scaler_free(MffScaler *s);
+// `src` and `dst` must be reference-counted (see `wrap_pixels`). Returns 0 or a negative error.
+int scaler_run(MffScaler *s, AVFrame *dst, const AVFrame *src, char *err, int errlen);
+// Make `f` refer to `size` bytes that the caller keeps alive while it uses the frame.
+int wrap_pixels(AVFrame *f, const uint8_t *data, size_t size);
+
+// ---------------------------------------------------------------------------------------
+// Encoder
+// ---------------------------------------------------------------------------------------
+
+struct MffEncoderConfig {
+    const char *encoder;
+    int32_t width;
+    int32_t height;
+    int32_t fps;
+    int32_t bitrate_kbps;
+    int32_t vbv_kbit;
+    int32_t max_frame_bytes;
+    int32_t level;
+    int32_t gop;
+    int32_t low_latency;
+};
+
+// What a new bitrate does to a running encoder (mirrors `LiveBitrate` in Rust).
+enum MffLiveBitrate { MFF_LIVE_UNSUPPORTED = 0, MFF_LIVE_SEAMLESS = 1, MFF_LIVE_KEYFRAME = 2 };
+
+struct MffVaapiRate;
+
+struct MffEncoder {
+    AVCodecContext *ctx = nullptr;
+    AVBufferRef *hw_device = nullptr;
+    AVBufferRef *hw_frames = nullptr;
+    AVFrame *src_frame = nullptr; // borrows the caller's pixels during a send
+    AVFrame *sw_frame = nullptr;
+    AVFrame *hw_frame = nullptr;
+    AVPacket *pkt = nullptr;
+    MffScaler scaler;
+    AVPixelFormat sw_fmt = AV_PIX_FMT_NV12;
+    bool use_hw_frames = false;
+    bool pkt_held = false;
+    int64_t next_pts = 0;
+    MffLiveBitrate live = MFF_LIVE_UNSUPPORTED;
+    MffVaapiRate *vaapi_rate = nullptr;
+};
+
+// Stamp a finished picture in the encoder's own pixel format and hand it to FFmpeg.
+int encoder_submit(MffEncoder *e, AVFrame *picture, int force_idr, char *err, int errlen);
+
+// ---------------------------------------------------------------------------------------
+// Decoder
+// ---------------------------------------------------------------------------------------
+
+struct MffDecoder {
+    AVCodecContext *ctx = nullptr;
+    AVBufferRef *hw_device = nullptr;
+    AVPixelFormat hw_fmt = AV_PIX_FMT_NONE;
+    AVFrame *frame = nullptr;
+    AVFrame *sw_frame = nullptr;
+    AVFrame *dst_frame = nullptr; // borrows the caller's output buffer
+    AVPacket *pkt = nullptr;
+    MffScaler scaler;
+    char hw_name[32] = {0};
+    bool hw_failed = false;
+};
+
+#ifndef _WIN32
+// ---------------------------------------------------------------------------------------
+// VA-API rate control (mumina_ffmpeg_vaapi.cpp)
+// ---------------------------------------------------------------------------------------
+
+// Attach to the VA display of a fresh device, before an encoder uses it. Null if this build or
+// driver does not allow it. Detach after the last reference to the device is gone.
+MffVaapiRate *vaapi_rate_attach(AVBufferRef *hw_device);
+void vaapi_rate_set(MffVaapiRate *r, int64_t bits_per_second, int64_t vbv_bits);
+void vaapi_rate_detach(MffVaapiRate *r);
 #endif
