@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use mumina_client_core::{ClientSnapshot, VideoCodec, VoiceTelemetry};
+use mumina_client_core::{ClientSnapshot, ReducedBy, VideoCodec, VoiceTelemetry};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::StatRow;
@@ -221,6 +221,13 @@ fn share_rows(rows: &mut Vec<StatRow>, t: &VoiceTelemetry, snap: &ClientSnapshot
             ),
             NORMAL,
         ));
+        if let Some(reduced) = snap.local_share_status.as_ref().and_then(|s| s.reduced) {
+            let by = match reduced {
+                ReducedBy::Network => "network",
+                ReducedBy::Encoder => "encoder",
+            };
+            rows.push(row("Reduced by", by, WARN));
+        }
         if let Some(enc) = &snap.local_share_encoder {
             rows.push(row(
                 "Encoder",
@@ -304,9 +311,19 @@ fn share_rows(rows: &mut Vec<StatRow>, t: &VoiceTelemetry, snap: &ClientSnapshot
             continue;
         };
         rows.push(row(
-            "Frame rate",
+            "Decoded",
             format!("{:.1} / {} fps", s.fps, info.fps),
             NORMAL,
+        ));
+        rows.push(row(
+            "Shown",
+            format!("{:.1} fps", s.presented_fps),
+            // The window leaves pictures out.
+            if s.presented_fps < s.fps * 0.8 && s.fps > 5.0 {
+                WARN
+            } else {
+                NORMAL
+            },
         ));
         rows.push(row("Bitrate", format!("{:.0} kbps", s.kbps), NORMAL));
         if !s.decoder.is_empty() {
@@ -327,6 +344,9 @@ fn share_rows(rows: &mut Vec<StatRow>, t: &VoiceTelemetry, snap: &ClientSnapshot
             format!("{} ms", s.delay_ms),
             tone_above(delay, 150.0, 400.0),
         ));
+        if let Some(skew) = s.audio_skew_ms {
+            rows.push(row("Sound offset", format!("{skew} ms"), NORMAL));
+        }
         rows.push(row(
             "Dropped frames",
             s.dropped_frames.to_string(),

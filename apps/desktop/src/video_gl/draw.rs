@@ -13,6 +13,8 @@ pub enum Sampled {
         luma: glow::Texture,
         chroma: glow::Texture,
         size: (u32, u32),
+        /// Of `luma`.
+        texture_size: (u32, u32),
     },
     /// A `TEXTURE_2D` that already holds RGB. Its alpha is ignored.
     Rgb {
@@ -140,8 +142,14 @@ impl Draw {
     pub fn draw(&self, gl: &Gl, from: Sampled, to: &OutputTexture) -> Result<(), String> {
         let flat = glow::TEXTURE_2D;
         let (program, target, textures, size, whole) = match from {
-            Sampled::Nv12 { luma, chroma, size } => {
-                (&self.nv12, flat, [Some(luma), Some(chroma)], size, size)
+            Sampled::Nv12 {
+                luma,
+                chroma,
+                size,
+                texture_size,
+            } => {
+                let textures = [Some(luma), Some(chroma)];
+                (&self.nv12, flat, textures, size, texture_size)
             }
             Sampled::Rgb {
                 texture,

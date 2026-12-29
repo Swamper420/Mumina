@@ -8,6 +8,7 @@ use std::ffi::{CStr, c_int, c_void};
 use glow::HasContext;
 use mumina_client_core::GpuSurface;
 
+use super::context::function;
 use super::{Draw, Gl, Importer, OutputTexture, ProcLoader, Sampled, compare, output};
 
 type Handle = *mut c_void;
@@ -97,14 +98,12 @@ impl D3d11Importer {
         // SAFETY: the signatures of the extension's specification.
         let interop = unsafe {
             Interop {
-                open_device: std::mem::transmute::<*const c_void, _>(find(c"wglDXOpenDeviceNV")?),
-                close_device: std::mem::transmute::<*const c_void, _>(find(c"wglDXCloseDeviceNV")?),
-                register: std::mem::transmute::<*const c_void, _>(find(c"wglDXRegisterObjectNV")?),
-                unregister: std::mem::transmute::<*const c_void, _>(find(
-                    c"wglDXUnregisterObjectNV",
-                )?),
-                lock: std::mem::transmute::<*const c_void, _>(find(c"wglDXLockObjectsNV")?),
-                unlock: std::mem::transmute::<*const c_void, _>(find(c"wglDXUnlockObjectsNV")?),
+                open_device: function(find(c"wglDXOpenDeviceNV")?),
+                close_device: function(find(c"wglDXCloseDeviceNV")?),
+                register: function(find(c"wglDXRegisterObjectNV")?),
+                unregister: function(find(c"wglDXUnregisterObjectNV")?),
+                lock: function(find(c"wglDXLockObjectsNV")?),
+                unlock: function(find(c"wglDXUnlockObjectsNV")?),
             }
         };
         Ok(Self {

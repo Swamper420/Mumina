@@ -7,6 +7,17 @@ use glow::HasContext;
 /// Looks up an OpenGL (or EGL) function.
 pub type ProcLoader<'a> = &'a dyn Fn(&CStr) -> *const c_void;
 
+/// A function that a library or driver handed out as a pointer.
+///
+/// # Safety
+/// `F` is a function pointer type with the signature that belongs to `found`, which is not null.
+#[cfg(any(target_os = "linux", windows))]
+pub(super) unsafe fn function<F: Copy>(found: *const c_void) -> F {
+    const { assert!(size_of::<F>() == size_of::<*const c_void>()) };
+    // SAFETY: of the same size, and the caller names the right type.
+    unsafe { std::mem::transmute_copy(&found) }
+}
+
 /// A current OpenGL ES 3.0 or OpenGL 3.2 context, or a newer one.
 pub struct Gl {
     api: glow::Context,

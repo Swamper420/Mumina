@@ -1,133 +1,77 @@
-//! Screen-share viewers: one puller task per watched presenter (and the local preview) feeds the
-//! newest RGBA picture to the UI thread through a `watch` channel, so slow frames are skipped.
+//! Watching screen shares: which streams the stage shows, their names and problems, and which one
+//! is in the spotlight. The pictures themselves go through [`Viewers`].
 
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
 
-use mumina_client_core::{
-    ClientController, ClientSnapshot, DecodeTarget, DecodedPixelFormat, VideoPull, VideoPullMode,
-};
-use slint::{Model, ModelRc, VecModel};
-use tokio::sync::watch;
+use mumina_client_core::{ClientSnapshot, VideoStreamTelemetry};
+use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::ShareTile;
 use crate::app::MainPresenter;
-use crate::pixels::{Rgba, rgba_from_bytes};
 
-/// Decode bound for remote screens (keeps 1440p/4K shares cheap to draw).
-const MAX_W: u16 = 1920;
-const MAX_H: u16 = 1080;
+mod pull;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+mod viewers;
 
-struct Viewer {
-    task: tokio::task::JoinHandle<()>,
-    frame: Option<slint::Image>,
-}
+pub use viewers::Viewers;
 
 #[derive(Default)]
 pub struct VideoUi {
-    viewers: HashMap<u16, Viewer>,
-    tiles: Option<Rc<VecModel<ShareTile>>>,
     /// Spotlighted presenter (session id); `None` shows every tile in a grid.
     focus: Option<u16>,
+    /// Keeps its tile while it is watched anew.
+    retrying: Option<u16>,
 }
 
-impl VideoUi {
-    pub fn stop_all(&mut self) {
-        for (_, v) in self.viewers.drain() {
-            v.task.abort();
+pub fn install(app: &Rc<MainPresenter>) {
+    let store = app.store();
+    let viewers = &app.model.viewers;
+    store.set_shares(ModelRc::from(viewers.tiles()));
+    let sized = Rc::clone(viewers);
+    store.on_share_tile_sized(move |sid, width, height| {
+        if let Ok(sid) = u16::try_from(sid) {
+            sized.resized(sid, (pixels(width), pixels(height)));
         }
-    }
+    });
+    let a = Rc::clone(app);
+    store.on_retry_watching(move |sid| {
+        if let Ok(sid) = u16::try_from(sid) {
+            retry(&a, sid);
+        }
+    });
+
+    viewers.attach(app.ui.window());
+    let ui = app.ui.as_weak();
+    viewers.listen(move || {
+        if let Some(ui) = ui.upgrade() {
+            ui.window().request_redraw();
+        }
+    });
 }
 
-/// Start/stop viewers and rebuild the tile list for the snapshot.
+fn pixels(length: f32) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // A size on the screen.
+    let whole = length.round().max(0.0) as u32;
+    whole
+}
+
+/// Start/stop viewers and update the tiles for the snapshot.
 pub fn sync(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     let connected = crate::view::is_connected(snap);
-    let own = snap.session_id;
-    let mut wanted: Vec<(u16, bool)> = Vec::new();
-    if connected {
-        if snap.local_video_preview
-            && snap.local_screen_sharing.is_some()
-            && let Some(own) = own
-        {
-            wanted.push((own, true));
-        }
-        for sid in &snap.watching_session_ids {
-            if snap
-                .active_screen_shares
-                .iter()
-                .any(|s| s.session_id == *sid)
-            {
-                wanted.push((*sid, false));
-            }
-        }
-    }
-
-    let to_start: Vec<u16> = {
-        let mut st = app.model.st.borrow_mut();
-        let video = &mut st.video;
-        video.viewers.retain(|sid, v| {
-            let keep = wanted.iter().any(|(w, _)| w == sid);
-            if !keep {
-                v.task.abort();
-            }
-            keep
-        });
-        wanted
-            .iter()
-            .map(|(sid, _)| *sid)
-            .filter(|sid| !video.viewers.contains_key(sid))
-            .collect()
+    let retrying = app.model.st.borrow().video.retrying;
+    let rows = if connected {
+        tiles(snap, retrying)
+    } else {
+        Vec::new()
     };
-    for sid in to_start {
-        start_viewer(app, sid);
-    }
+    let empty = rows.is_empty();
+    app.model.viewers.sync(rows);
 
-    let tiles: Vec<ShareTile> = wanted
-        .iter()
-        .map(|(sid, local)| {
-            let info = if *local {
-                snap.local_screen_sharing.as_ref()
-            } else {
-                snap.active_screen_shares
-                    .iter()
-                    .find(|s| s.session_id == *sid)
-            };
-            let peer = snap.peers.iter().find(|p| p.session_id == *sid);
-            let name = peer.map_or_else(
-                || format!("Session {sid}"),
-                |p| crate::view::peer_name(snap, p),
-            );
-            let frame = app
-                .model
-                .st
-                .borrow()
-                .video
-                .viewers
-                .get(sid)
-                .and_then(|v| v.frame.clone());
-            ShareTile {
-                session_id: i32::from(*sid),
-                name: if *local { "You".to_string() } else { name }.into(),
-                source: info.map_or("", |i| i.source_name.as_str()).into(),
-                has_frame: frame.is_some(),
-                frame: frame.unwrap_or_default(),
-                local: *local,
-                has_audio: info.is_some_and(|i| i.has_audio),
-                audio_volume: peer.map_or(100, |p| i32::from(p.screen_share_volume_pct)),
-                audio_muted: peer.is_some_and(|p| p.screen_share_muted),
-            }
-        })
-        .collect();
-    let empty = tiles.is_empty();
-    let model = Rc::new(VecModel::from(tiles));
     let store = app.store();
-    store.set_shares(ModelRc::from(Rc::clone(&model)));
     let local = snap.local_screen_sharing.as_ref().filter(|_| connected);
     store.set_local_share_source(local.map_or("", |i| i.source_name.as_str()).into());
     store.set_local_share_watchers(local.map_or(0, |i| i32::from(i.watcher_count)));
-    app.model.st.borrow_mut().video.tiles = Some(model);
     let focus = app.model.st.borrow().video.focus;
     set_focus(app, focus);
     if empty {
@@ -135,14 +79,55 @@ pub fn sync(app: &Rc<MainPresenter>, snap: &ClientSnapshot) {
     }
 }
 
+/// What the stage shows: our own preview first, then everyone we watch.
+fn tiles(snap: &ClientSnapshot, retrying: Option<u16>) -> Vec<ShareTile> {
+    let mut rows = Vec::new();
+    if snap.local_video_preview
+        && let Some(info) = &snap.local_screen_sharing
+        && let Some(own) = snap.session_id
+    {
+        rows.push(ShareTile {
+            session_id: i32::from(own),
+            name: "You".into(),
+            source: info.source_name.as_str().into(),
+            local: true,
+            has_audio: info.has_audio,
+            audio_volume: 100,
+            ..ShareTile::default()
+        });
+    }
+    let mut watched = snap.watching_session_ids.clone();
+    watched.extend(retrying.filter(|sid| !watched.contains(sid)));
+    for sid in watched {
+        let Some(info) = snap
+            .active_screen_shares
+            .iter()
+            .find(|s| s.session_id == sid)
+        else {
+            continue;
+        };
+        let peer = snap.peers.iter().find(|p| p.session_id == sid);
+        let name = peer.map_or_else(
+            || format!("Session {sid}"),
+            |p| crate::view::peer_name(snap, p),
+        );
+        rows.push(ShareTile {
+            session_id: i32::from(sid),
+            name: name.into(),
+            source: info.source_name.as_str().into(),
+            has_audio: info.has_audio,
+            audio_volume: peer.map_or(100, |p| i32::from(p.screen_share_volume_pct)),
+            audio_muted: peer.is_some_and(|p| p.screen_share_muted),
+            ..ShareTile::default()
+        });
+    }
+    rows
+}
+
 /// Spotlight presenter `sid` (or show the grid for `None` / a presenter that is gone).
 pub fn set_focus(app: &MainPresenter, sid: Option<u16>) {
-    let index = {
-        let st = app.model.st.borrow();
-        st.video.tiles.as_ref().and_then(|tiles| {
-            sid.and_then(|sid| tiles.iter().position(|t| t.session_id == i32::from(sid)))
-        })
-    };
+    let tiles = app.model.viewers.tiles();
+    let index = sid.and_then(|sid| tiles.iter().position(|t| t.session_id == i32::from(sid)));
     let sid = sid.filter(|_| index.is_some());
     app.model.st.borrow_mut().video.focus = sid;
     let store = app.store();
@@ -150,88 +135,47 @@ pub fn set_focus(app: &MainPresenter, sid: Option<u16>) {
     store.set_share_focus_index(index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
 }
 
-fn start_viewer(app: &Rc<MainPresenter>, sid: u16) {
-    let (tx, rx) = watch::channel::<Option<Rgba>>(None);
-    let task = app.rt.spawn(pull_loop(app.ctrl(), sid, tx));
-    app.model
-        .st
-        .borrow_mut()
-        .video
-        .viewers
-        .insert(sid, Viewer { task, frame: None });
-    let weak = Rc::downgrade(app);
-    crate::media_pump::spawn_rgba_watch(rx, move |img| {
-        if let Some(app) = weak.upgrade() {
-            show_frame(&app, sid, img);
-        }
-    });
+/// Watch `sid` anew. Its tile stays where it is.
+fn retry(app: &Rc<MainPresenter>, sid: u16) {
+    app.model.st.borrow_mut().video.retrying = Some(sid);
+    app.model.viewers.set_problem(sid, "");
+    let ctrl = app.ctrl();
+    app.spawn(
+        async move { ctrl.retry_watching(sid).await },
+        |app, watched| {
+            app.model.st.borrow_mut().video.retrying = None;
+            match watched {
+                Ok(snap) => app.apply_snapshot(snap),
+                Err(why) => {
+                    app.error(why.to_string());
+                    app.refresh();
+                }
+            }
+        },
+    );
 }
 
-fn show_frame(app: &MainPresenter, sid: u16, image: slint::Image) {
-    let model = {
-        let mut st = app.model.st.borrow_mut();
-        let Some(v) = st.video.viewers.get_mut(&sid) else {
-            return;
-        };
-        v.frame = Some(image.clone());
-        st.video.tiles.clone()
+/// Tell why a stream does not play well.
+pub fn on_telemetry(app: &MainPresenter, streams: &[VideoStreamTelemetry]) {
+    let Some(snap) = app.current() else { return };
+    if app.model.st.borrow().video.retrying.is_some() {
+        return;
+    }
+    for stream in streams.iter().filter(|s| !s.local_preview) {
+        app.model
+            .viewers
+            .set_problem(stream.presenter_session_id, &problem(stream, &snap));
+    }
+}
+
+fn problem(stream: &VideoStreamTelemetry, snap: &ClientSnapshot) -> String {
+    let Some(problem) = &stream.problem else {
+        return String::new();
     };
-    let Some(model) = model else { return };
-    for i in 0..model.row_count() {
-        if let Some(mut tile) = model.row_data(i)
-            && tile.session_id == i32::from(sid)
-        {
-            tile.frame = image;
-            tile.has_frame = true;
-            model.set_row_data(i, tile);
-            break;
-        }
-    }
-}
-
-async fn pull_loop(ctrl: Arc<ClientController>, sid: u16, tx: watch::Sender<Option<Rgba>>) {
-    let mode = VideoPullMode::Decoded(DecodeTarget {
-        format: DecodedPixelFormat::Rgba,
-        max_width: MAX_W,
-        max_height: MAX_H,
-        allow_gpu: false,
-    });
-    let mut after = 0u64;
-    loop {
-        match ctrl
-            .pull_video(sid, mode, after, Duration::from_millis(500))
-            .await
-        {
-            VideoPull::Decoded(frame) => {
-                after = frame.counter;
-                let p = &frame.picture;
-                if p.format != DecodedPixelFormat::Rgba {
-                    continue;
-                }
-                let picture = Arc::clone(&frame);
-                let buf = tokio::task::spawn_blocking(move || {
-                    let p = &picture.picture;
-                    rgba_from_bytes(&p.data, u32::from(p.width), u32::from(p.height))
-                })
-                .await
-                .ok()
-                .flatten();
-                if buf.is_some() && tx.send(buf).is_err() {
-                    return;
-                }
-            }
-            VideoPull::Encoded(_) | VideoPull::Empty => {
-                if tx.is_closed() {
-                    return;
-                }
-            }
-            VideoPull::Gone => {
-                // The sink opens a moment after the watch request; retry until stopped.
-                if tx.is_closed() {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        }
-    }
+    let info = snap
+        .active_screen_shares
+        .iter()
+        .find(|s| s.session_id == stream.presenter_session_id);
+    let (height, fps) = info.map_or((stream.height, 0), |i| (i.height, i.fps));
+    problem.message(height, fps)
 }

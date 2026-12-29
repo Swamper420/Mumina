@@ -172,6 +172,7 @@ pub struct Main {
     pub settings: Rc<SettingsPresenter>,
     pub music: Rc<MusicPresenter>,
     pub files: Rc<FilesPresenter>,
+    pub viewers: Rc<crate::video::Viewers>,
     #[cfg(feature = "games")]
     pub arcade: Rc<ArcadeMenu>,
 }
@@ -207,6 +208,7 @@ impl MainPresenter {
                 account: AccountInvitesPresenter::bind(&context, Default::default()),
                 music: MusicPresenter::bind(&context, Default::default()),
                 files: FilesPresenter::bind(&context, Default::default()),
+                viewers: crate::video::Viewers::new(context.ctrl.video_hub(), context.rt.clone()),
                 #[cfg(feature = "games")]
                 arcade: ArcadeMenu::bind(&context, crate::arcade::Arcade::new(&context.ctrl)),
             };
@@ -217,7 +219,7 @@ impl MainPresenter {
     /// Stop background work before the runtime shuts down.
     pub fn shutdown(&self) {
         crate::clipboard::shutdown(self);
-        self.model.st.borrow_mut().video.stop_all();
+        self.model.viewers.stop_all();
         crate::media::close_all(self);
         crate::files::close(&self.model.files);
         crate::music::close(&self.model.music);
@@ -237,6 +239,7 @@ pub fn install(app: &Rc<MainPresenter>) {
     crate::intents::install(app);
     crate::moderation::install(app);
     crate::share::install(app);
+    crate::video::install(app);
     crate::chat::install(&app.model.chat);
     crate::attach::install(app);
     crate::connect::install(app);
@@ -303,8 +306,7 @@ fn on_event(app: &Rc<MainPresenter>, event: ControllerEvent) {
             app.error(message);
         }
         ControllerEvent::Account(event) => crate::account::on_event(&app.model.account, event),
-        // The dialog does not use the setup yet.
-        ControllerEvent::ShareSetupChanged(_) => {}
+        ControllerEvent::ShareSetupChanged(setup) => crate::share::on_setup(app, *setup),
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(&app.model.files),
         ControllerEvent::BotPanelsChanged => crate::music::on_changed(&app.model.music),
     }

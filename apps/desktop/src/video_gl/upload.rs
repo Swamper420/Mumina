@@ -82,6 +82,7 @@ impl Upload {
             luma: planes.luma,
             chroma: planes.chroma,
             size,
+            texture_size: size,
         })
     }
 

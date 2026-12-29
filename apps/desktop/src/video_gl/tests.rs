@@ -290,6 +290,33 @@ fn unused_rows_and_columns_of_a_texture_are_not_drawn() {
 }
 
 #[test]
+fn a_decoder_can_leave_rows_that_only_fill_up_blocks() {
+    let context = offscreen!();
+    let mut video = video();
+    let feed = feed();
+    video.add(1, Arc::clone(&feed));
+    // The bars, and 18 green rows below.
+    let plain = bars(480, 270);
+    let (luma, chroma) = plain.split_at(480 * 270);
+    let green: Vec<u8> = [42, 26].repeat(240 * 9);
+    let pixels = [luma, &[173; 480 * 18], chroma, &green].concat();
+    let gl = &video.live.as_ref().unwrap().gl;
+    let Some(GpuSurface::DmaBuf(whole)) = context.dma_buf(gl, &pixels, (480, 288)) else {
+        eprintln!("skipped: the driver exports no DMA-BUF");
+        return;
+    };
+    let mut cropped = Arc::try_unwrap(whole).unwrap();
+    cropped.crop = Some((0, 0, 480, 270));
+    let surface = GpuSurface::DmaBuf(Arc::new(cropped));
+    feed.put_surface(shown(1, (480, 270)), surface);
+    assert_eq!(video.render().len(), 1);
+    assert_bars(&video, 1, (480, 270), 3);
+    let (w, h, pixels) = read(&video, 1);
+    let last_row = &pixels[(w * (h - 1) * 4) as usize..];
+    assert!(last_row[..3].iter().all(|&v| v < 4), "{:?}", &last_row[..3]);
+}
+
+#[test]
 fn a_wrong_picture_is_noticed() {
     let _context = offscreen!();
     let mut video = video();
@@ -331,6 +358,8 @@ fn a_surface_that_cannot_be_drawn_switches_its_viewer_to_bytes() {
         modifier: 0,
         fds: Vec::new(),
         planes: Vec::new(),
+        crop: None,
+        pointer: None,
         release: None,
     }));
     bad.put_surface(shown(1, (64, 64)), broken);

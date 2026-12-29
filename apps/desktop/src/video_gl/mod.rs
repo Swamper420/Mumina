@@ -192,6 +192,13 @@ impl VideoGl {
         }
     }
 
+    /// Whether [`Self::render`] would do something.
+    #[must_use]
+    pub fn has_work(&self) -> bool {
+        self.live.is_some()
+            && (!self.removed.is_empty() || self.viewers.values().any(|v| v.feed.has_work()))
+    }
+
     /// The window has a new OpenGL context, and it is current.
     pub fn setup(&mut self, load: ProcLoader<'_>) {
         self.teardown();
@@ -250,12 +257,12 @@ impl VideoGl {
 
     /// Draw what is new since the last call. The context is current, and Slint draws next.
     pub fn render(&mut self) -> Vec<Drawn> {
+        if !self.has_work() {
+            return Vec::new();
+        }
         let Some(live) = &mut self.live else {
             return Vec::new();
         };
-        if self.removed.is_empty() && !self.viewers.values().any(|v| v.feed.has_work()) {
-            return Vec::new();
-        }
         let kept = context::SavedState::take(&live.gl);
         for mut viewer in self.removed.drain(..) {
             viewer.free(&live.gl);

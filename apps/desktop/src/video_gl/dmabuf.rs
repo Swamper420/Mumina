@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use glow::HasContext;
 use mumina_client_core::GpuSurface;
 
+use super::context::function;
 use super::draw::TEXTURE_EXTERNAL_OES;
 use super::{Draw, Gl, Importer, OutputTexture, Sampled, output};
 
@@ -90,7 +91,7 @@ impl Egl {
                     if found.is_null() {
                         return Err(format!("EGL lacks {:?}", $name));
                     }
-                    std::mem::transmute(found)
+                    function(found)
                 }};
             }
             let current_context: unsafe extern "C" fn() -> EglPtr =
@@ -122,7 +123,7 @@ impl Egl {
                     if found.is_null() {
                         return Err(format!("EGL lacks {:?}", $name));
                     }
-                    std::mem::transmute(found)
+                    function(found)
                 }};
             }
             Ok(Self {
@@ -275,12 +276,18 @@ impl DmaBufImporter {
         gl: &Gl,
         shaders: &Draw,
         layer: &Layer<'_>,
+        size: (u32, u32),
     ) -> Result<(Sampled, [Option<glow::Texture>; 2]), String> {
-        let size = layer.size;
+        let texture_size = layer.size;
         if !self.whole {
             match self.planes(gl, layer) {
                 Ok((luma, chroma)) => {
-                    let sampled = Sampled::Nv12 { luma, chroma, size };
+                    let sampled = Sampled::Nv12 {
+                        luma,
+                        chroma,
+                        size,
+                        texture_size,
+                    };
                     return Ok((sampled, [Some(luma), Some(chroma)]));
                 }
                 Err(why) if !shaders.has_external() => return Err(why),
@@ -293,7 +300,7 @@ impl DmaBufImporter {
             Sampled::External {
                 texture,
                 size,
-                texture_size: size,
+                texture_size,
             },
             [Some(texture), None],
         ))
@@ -362,10 +369,16 @@ impl Importer for DmaBufImporter {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let size = (buffer.width, buffer.height);
+        // Decoders cut off the rows and columns that only fill up blocks.
+        let (left, top, width, height) = buffer.visible();
+        if (left, top) != (0, 0) || buffer.pointer.is_some() {
+            return Err("not a plain decoded picture".into());
+        }
+        let size = (width, height);
+        let texture_size = (buffer.width, buffer.height);
         let layer = Layer {
             fourcc: buffer.fourcc,
-            size,
+            size: texture_size,
             planes: &planes,
             modifier: buffer.modifier,
             hints: if buffer.fourcc == NV12 {
@@ -375,14 +388,14 @@ impl Importer for DmaBufImporter {
             },
         };
         let (sampled, textures) = if buffer.fourcc == NV12 {
-            self.nv12(gl, shaders, &layer)?
+            self.nv12(gl, shaders, &layer, size)?
         } else if RGB.contains(&buffer.fourcc) {
             let texture = self.texture(gl, glow::TEXTURE_2D, &layer)?;
             (
                 Sampled::Rgb {
                     texture,
                     size,
-                    texture_size: size,
+                    texture_size,
                 },
                 [Some(texture), None],
             )
@@ -399,10 +412,23 @@ impl Importer for DmaBufImporter {
     }
 
     fn destroy(&mut self, _gl: &Gl) {
+        self.stop();
+    }
+}
+
+impl DmaBufImporter {
+    fn stop(&mut self) {
         self.in_use = None;
         if let Some(keeper) = self.keeper.take() {
             let _ = keeper.join();
         }
+    }
+}
+
+/// The window may go without saying so. The keeper needs the display, which goes with it.
+impl Drop for DmaBufImporter {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

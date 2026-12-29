@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, Meter, Splitter, TooltipLayer, Tip, UiSound, ResizeEdges } from "widgets.slint";
-import { PageId, Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, MoveTarget } from "store.slint";
+import { PageId, Store, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, MoveTarget } from "store.slint";
 import { ConnectKind, ConnectState } from "connect_state.slint";
 import { ConnectDialog } from "connect_dialog.slint";
 import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
@@ -20,7 +20,7 @@ import { ShareDialog } from "share_dialog.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileRow, FileNavItem } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicPlaylistRow, MusicBar } from "music.slint";
-export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
+export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileRow, FileNavItem, MusicWindow, MusicState, MusicRow, MusicPlaylistRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -50,6 +50,16 @@ export component AppWindow inherits Window {
     property <length> inset-right: Theme.touch ? root.safe-area-insets.right : 0px;
     property <length> inset-bottom: !Theme.touch ? 0px : root.virtual-keyboard-size.height > 0px ? max(root.safe-area-insets.bottom, root.height - root.virtual-keyboard-position.y) : root.safe-area-insets.bottom;
     property <length> edge: Store.maximized || Theme.touch ? 0px : 1px;
+
+    // The dialog can close in many ways, and the source and the test end with it.
+    property <bool> share-dialog-open: ShareDialogState.open;
+    changed share-dialog-open => {
+        if !root.share-dialog-open {
+            ShareDialogState.closed();
+            // Its focused control is gone, and without focus no key arrives.
+            keys.focus();
+        }
+    }
 
     public function before-chat-prepend(id: string, count: int) {
         chat.before-prepend(id, count);
@@ -109,7 +119,7 @@ export component AppWindow inherits Window {
             return true;
         }
         if ShareDialogState.open {
-            ShareDialogState.open = false;
+            if !ShareDialogState.busy { ShareDialogState.open = false; }
             return true;
         }
         if EditHistoryState.open {
@@ -287,6 +297,24 @@ export component AppWindow inherits Window {
                             tip: "Download, verify the Minisign signature, disconnect cleanly, and restart Mumina";
                             clicked => {
                                 Store.install-update();
+                            }
+                        }
+                    }
+                }
+                if Store.connected && Store.share-error != "" && !Store.share-fullscreen: Banner {
+                    text: Store.share-error;
+                    tone: Theme.text-danger;
+                    close => {
+                        Store.dismiss-share-error();
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        AeroButton {
+                            compact: true;
+                            text: "Test Again...";
+                            tip: "Test the connection and share again";
+                            clicked => {
+                                Store.retest-share();
                             }
                         }
                     }

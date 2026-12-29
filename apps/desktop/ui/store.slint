@@ -139,6 +139,8 @@ export struct ShareTile {
     has-audio: bool,
     audio-volume: int,
     audio-muted: bool,
+    // Why it does not play well on this device, "" when it does.
+    problem: string,
 }
 
 /// One line of the Live Stats panel: a section heading, or a label/value pair.
@@ -158,6 +160,12 @@ export struct ShareSource {
     kind: int,
     primary: bool,
 }
+
+/// How far the Share Screen dialog knows the connection.
+export enum ShareTest { needed, running, ready, failed }
+
+/// State of the source chosen in the Share Screen dialog. `picking`: the desktop has to ask.
+export enum ShareSourceState { none, picking, checking, ready, failed }
 
 export struct BookmarkRow {
     id: string,
@@ -284,6 +292,9 @@ export global Store {
     in property <bool> share-fullscreen;
     in property <string> local-share-source;
     in property <int> local-share-watchers;
+    // Size and frame rate that are sent now, and why that is less than chosen ("" = it is not).
+    in property <string> local-share-format;
+    in property <string> local-share-reduced;
 
     // --- Window callbacks ---
     callback drag-window();
@@ -321,6 +332,13 @@ export global Store {
     callback request-keyframe(int);
     callback focus-share(int);
     callback set-share-fullscreen(bool);
+    /// A tile (session id) has this width and height on the screen, in physical pixels.
+    callback share-tile-sized(int, float, float);
+    /// Watch a presenter (session id) anew after a problem on this device.
+    callback retry-watching(int);
+    /// The reason why our share ended was read, or the connection should be tested again.
+    callback dismiss-share-error();
+    callback retest-share();
     callback open-channel-dialog(int, int);
     callback reorder-channel(int, int);
     callback server-mute-peer(int, bool);
@@ -471,27 +489,66 @@ export global MenuState {
     callback set-volume(float, bool);
 }
 
+/// Filled in by `src/share/dialog.rs` from the setup in the core.
 export global ShareDialogState {
     in-out property <bool> open;
-    in property <[ShareSource]> sources;
-    in-out property <int> source-index;
-    // Quality presets (see `src/share.rs`); -1 = a custom value from Settings (`custom-quality`).
-    in-out property <int> resolution-index: 1;
-    in-out property <int> fps-index: 2;
-    in property <string> custom-quality;
+    // Sources and sound are being looked up.
     in property <bool> loading;
+    // The share is starting.
     in property <bool> busy;
     in-out property <string> error;
-    in-out property <bool> share-audio: true;
+
+    // --- Source ---
+    in property <[ShareSource]> sources;
+    in property <int> source-index: -1;
+    in property <ShareSourceState> source-state;
+    in property <string> source-text;
+    // "" = nothing to press.
+    in property <string> source-button;
     in property <bool> camera-only;
     in property <bool> camera: camera-only || (source-index >= 0 && source-index < sources.length && sources[source-index].kind == 3);
+
+    // --- Connection ---
+    in property <ShareTest> test;
+    in property <float> test-progress; // 0..1
+    in property <string> test-text;
+    in property <string> test-detail;
+    in property <string> test-button;
+    // The button waits, e.g. because a test ran a moment ago.
+    in property <bool> test-blocked;
+
+    // --- Quality, hidden until both of the above are ready ---
+    in property <bool> quality-shown;
+    in property <[string]> resolutions;
+    in-out property <int> resolution-index;
+    in property <[string]> frame-rates;
+    in-out property <int> frame-rate-index;
+    in property <string> output-size;
+    in property <string> limit-text;
+    in property <bool> fits-without-sound;
+    in property <string> details;
+
+    // --- Sound ---
+    in-out property <bool> share-audio: true;
     in property <bool> requires-app;
     in property <bool> needs-choice: !camera && share-audio && audio-supported && requires-app && audio-app-index <= 0;
     in property <bool> audio-supported;
     in property <string> audio-note;
     in property <[string]> audio-apps;
     in-out property <int> audio-app-index;
+
+    // The setup allows the share.
+    in property <bool> can-start;
+    out property <bool> start-enabled: !busy && !loading && (camera ? sources.length > 0 : can-start && !needs-choice);
+
+    callback closed();
     callback refresh();
+    callback select-source(int);
+    callback source-pressed();
+    callback test-pressed();
+    callback select-resolution(int);
+    callback select-frame-rate(int);
+    callback set-sound(bool);
     callback start();
 }
 

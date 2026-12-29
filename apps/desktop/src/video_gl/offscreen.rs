@@ -133,6 +133,8 @@ impl Offscreen {
             modifier: y.modifier,
             planes: vec![plane(0, &y), plane(1, &uv)],
             fds: vec![y.fd, uv.fd],
+            crop: None,
+            pointer: None,
             release: None,
         })))
     }
