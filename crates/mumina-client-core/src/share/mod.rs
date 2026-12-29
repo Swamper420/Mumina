@@ -1,6 +1,12 @@
-//! Screen-share quality: the table of qualities, and the setup that decides which are offered.
+//! Screen-share quality: the table of qualities, the setup that decides which are offered, and
+//! what keeps a running share within its budget.
 
+pub mod adapt;
+pub mod measure;
+pub mod pacer;
 pub mod quality;
+mod results;
+mod route;
 pub mod setup;
 
 pub use quality::{Quality, Resolution};
