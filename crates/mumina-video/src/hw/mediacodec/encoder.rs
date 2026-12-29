@@ -11,13 +11,14 @@ use super::catalog::{self, Acceleration, COLOR_PLANAR, COLOR_SEMI_PLANAR, CodecI
 use super::codec::{Codec, CodecError, Dequeued};
 use super::yuv::{InputLayout, RgbToYuv};
 use crate::h264::{ParameterSetCache, contains_idr};
-use crate::hw::{EncodedPacket, H264EncoderConfig};
-use crate::{CapturedFrame, PixelFormat, VideoError};
+use crate::hw::{EncodedPacket, H264EncoderConfig, LiveBitrate};
+use crate::{CapturedFrame, GpuSurface, PixelFormat, VideoError};
 
 /// Candidate name when the codec list can't be read: whatever the system prefers.
 const SYSTEM_CHOICE: &str = "mediacodec";
 /// Without a free input buffer for this long the encoder counts as hung.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(1);
+const KEYFRAME_RETRY: Duration = Duration::from_millis(500);
 /// After this many frames that didn't come out in time the encoder is known to work ahead, and
 /// nobody waits for it any more.
 const PATIENCE: u32 = 8;
@@ -78,6 +79,7 @@ pub struct H264Encoder {
     last_timestamp_us: Option<u64>,
     /// A keyframe was asked for and hasn't come out yet.
     keyframe_wanted: bool,
+    keyframe_asked: Option<Instant>,
     slow_frames: u32,
 }
 
@@ -100,7 +102,7 @@ impl H264Encoder {
     /// Open the MediaCodec encoder `name`.
     pub fn open(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
         let (width, height) = (config.width & !1, config.height & !1);
-        let info = catalog::query(true, width, height)
+        let info = catalog::query(true, width.into(), height.into())
             .and_then(|list| list.into_iter().find(|c| c.name == name));
         if info.is_none() && name != SYSTEM_CHOICE && !encoder_names(true).contains(&name) {
             // A forced name from the settings, or one this device doesn't have.
@@ -155,7 +157,7 @@ impl H264Encoder {
             }
             // A profile needs its level next to it.
             let best = info.and_then(|i| i.encoder_profile());
-            let level = catalog::level_for(width, height, f32::from(fps));
+            let level = config.level().and_then(catalog::android_level);
             if let (Some((profile, max)), Some(level)) = (best, level)
                 && level <= max
             {
@@ -174,7 +176,12 @@ impl H264Encoder {
             stride: stride.max(usize::from(width)),
             slice_height: slice_height.max(usize::from(height)),
         };
-        debug!(encoder = name, ?attempt, ?layout, "configured H.264 encoder");
+        debug!(
+            encoder = name,
+            ?attempt,
+            ?layout,
+            "configured H.264 encoder"
+        );
         Ok(Self {
             codec,
             name: name.to_string(),
@@ -189,16 +196,25 @@ impl H264Encoder {
             started: Instant::now(),
             last_timestamp_us: None,
             keyframe_wanted: false,
+            keyframe_asked: None,
             slow_frames: 0,
         })
     }
 
     /// Open and prove that the encoder works: it has to put out a picture and answer a keyframe
     /// request in mid-stream, or viewers who join late never see anything.
-    pub fn open_verified(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
+    /// Cameras deliver pictures in main memory, so `_gpu` is always `None` in practice.
+    pub fn open_verified(
+        name: &str,
+        config: &H264EncoderConfig,
+        _gpu: Option<&GpuSurface>,
+    ) -> Result<Self, VideoError> {
         const PROBE_FRAMES: u32 = 24;
         let mut encoder = Self::open(name, config)?;
-        let (w, h) = (usize::from(config.width & !1), usize::from(config.height & !1));
+        let (w, h) = (
+            usize::from(config.width & !1),
+            usize::from(config.height & !1),
+        );
         let probe = CapturedFrame::cpu(
             w as u32,
             h as u32,
@@ -248,6 +264,17 @@ impl H264Encoder {
     #[must_use]
     pub const fn config(&self) -> &H264EncoderConfig {
         &self.config
+    }
+
+    /// Whether pictures in this GPU memory can be encoded without a copy.
+    #[must_use]
+    pub const fn accepts(&self, _surface: &GpuSurface) -> bool {
+        false
+    }
+
+    #[must_use]
+    pub const fn live_bitrate(&self) -> LiveBitrate {
+        LiveBitrate::Seamless
     }
 
     /// Change the bitrate of the running encoder. `Ok(false)` if it has to be reopened for that.
@@ -305,7 +332,8 @@ impl H264Encoder {
         let filled = self.converter.fill(frame, size, self.layout, buffer);
         if let Err(err) = filled {
             // The buffer has to go back, or the encoder runs out of them.
-            self.codec.queue(index, 0, self.last_timestamp_us.unwrap_or(0))?;
+            self.codec
+                .queue(index, 0, self.last_timestamp_us.unwrap_or(0))?;
             return Err(err.into());
         }
         // Rate control needs the real distance between pictures, and strictly rising times.
@@ -318,7 +346,13 @@ impl H264Encoder {
             .map_or(captured, |last| captured.max(last + 1_000));
         self.last_timestamp_us = Some(timestamp_us);
         self.keyframe_wanted |= force_idr;
-        if self.keyframe_wanted {
+        // One request is enough for encoders that work a few pictures ahead. Ask again if it got
+        // lost.
+        let due = self
+            .keyframe_asked
+            .is_none_or(|asked| asked.elapsed() > KEYFRAME_RETRY);
+        if force_idr || (self.keyframe_wanted && due) {
+            self.keyframe_asked = Some(Instant::now());
             self.codec.set_parameter("request-sync", 0)?;
         }
         self.codec
@@ -373,7 +407,7 @@ impl H264Encoder {
                 let data = self.codec.read(&packet)?;
                 if packet.is_config() {
                     // SPS and PPS come once, ahead of the first picture.
-                    self.params.observe(&data);
+                    let _ = self.params.normalise_access_unit(&data);
                 } else {
                     wait = Duration::ZERO;
                     newest = Some(packet.timestamp_us);

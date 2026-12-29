@@ -6,7 +6,7 @@ use mumina_client_core::mediacodec::CodecBridge;
 
 pub(super) struct Bridge;
 impl CodecBridge for Bridge {
-    fn codecs(&self, encoders: bool, width: u16, height: u16) -> Option<String> {
+    fn codecs(&self, encoders: bool, width: u32, height: u32) -> Option<String> {
         jvm::with_activity(|env, activity| {
             let list = env
                 .call_method(
@@ -15,8 +15,8 @@ impl CodecBridge for Bridge {
                     jni_sig!("(ZII)Ljava/lang/String;"),
                     &[
                         JValue::Bool(encoders),
-                        JValue::Int(width.into()),
-                        JValue::Int(height.into()),
+                        JValue::Int(width.cast_signed()),
+                        JValue::Int(height.cast_signed()),
                     ],
                 )?
                 .l()?;

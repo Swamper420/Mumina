@@ -10,10 +10,10 @@ use super::catalog::{Acceleration, CodecInfo, MIME};
 use super::codec::{Codec, CodecError, Dequeued};
 use super::frame::Output;
 use super::health::{Heat, Pacer};
-use super::sps::StreamFormat;
 use super::thermal;
 use crate::VideoError;
 use crate::hw::{DecodeTarget, DecodedPicture};
+use crate::sps::SpsInfo;
 
 /// Longest wait for the decoder to take more input before it counts as hung.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -26,7 +26,7 @@ pub struct Session {
     // The codec goes first: it renders into `output` until it is stopped.
     codec: Codec,
     output: Output,
-    pub format: StreamFormat,
+    pub format: SpsInfo,
     /// SPS and PPS it was configured with.
     pub params: (Vec<u8>, Vec<u8>),
     name: String,
@@ -55,7 +55,7 @@ fn annexb(unit: &[u8]) -> Vec<u8> {
 impl Session {
     pub fn open(
         info: Option<&CodecInfo>,
-        format: StreamFormat,
+        format: SpsInfo,
         params: (Vec<u8>, Vec<u8>),
         fps: Option<f32>,
         gpu: bool,
@@ -73,13 +73,16 @@ impl Session {
         let mut codec = Codec::create(info.map(|i| i.name.as_str()), false).map_err(failed)?;
         let mut config = MediaFormat::new();
         config.set_str("mime", MIME);
-        config.set_i32("width", i32::from(format.width));
-        config.set_i32("height", i32::from(format.height));
+        config.set_i32("width", format.width.cast_signed());
+        config.set_i32("height", format.height.cast_signed());
         config.set_buffer("csd-0", &annexb(&params.0));
         config.set_buffer("csd-1", &annexb(&params.1));
         // Keyframes compress to well below this. The wire allows up to 4 MiB.
-        let pixels = i32::from(format.width) * i32::from(format.height);
-        config.set_i32("max-input-size", pixels.clamp(512 << 10, 4 << 20));
+        let pixels = format.width.saturating_mul(format.height);
+        config.set_i32(
+            "max-input-size",
+            pixels.clamp(512 << 10, 4 << 20).cast_signed(),
+        );
         config.set_i32("priority", 0); // real time
         if let Some(fps) = fps {
             config.set_i32("frame-rate", fps.round() as i32);
@@ -229,7 +232,12 @@ impl Session {
         if !self.awaiting_picture {
             return Ok(());
         }
-        let deadline = Instant::now() + if newest.is_some() { HANDOVER } else { Duration::ZERO };
+        let deadline = Instant::now()
+            + if newest.is_some() {
+                HANDOVER
+            } else {
+                Duration::ZERO
+            };
         loop {
             if let Some(picture) = self.output.take(&self.format, target)? {
                 self.awaiting_picture = false;

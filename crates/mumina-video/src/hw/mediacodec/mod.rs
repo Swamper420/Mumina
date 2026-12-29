@@ -10,7 +10,6 @@
 pub mod catalog;
 pub mod health;
 pub mod slots;
-pub mod sps;
 pub mod yuv;
 
 #[cfg(target_os = "android")]

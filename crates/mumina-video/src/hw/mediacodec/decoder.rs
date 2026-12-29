@@ -11,10 +11,10 @@ use super::catalog::{self, Acceleration, CodecInfo};
 use super::health::KeepUp;
 use super::session::Session;
 use super::slots::Slots;
-use super::sps::{self, StreamFormat};
 use crate::VideoError;
 use crate::h264::{NAL_IDR, NAL_PPS, NAL_SPS, nal_type, split_nal_units};
 use crate::hw::{DecodeTarget, DecodedPicture, imp};
+use crate::sps::SpsInfo;
 
 static SLOTS: Mutex<Slots> = Mutex::new(Slots::new());
 /// Sessions this device turned out to run at once, when that is less than its codec claims.
@@ -38,7 +38,7 @@ pub fn set_suspended(suspended: bool) {
 enum Backend {
     MediaCodec(Box<Session>),
     /// Software decoding with the bundled FFmpeg.
-    Ffmpeg(Box<imp::H264Decoder>, StreamFormat),
+    Ffmpeg(Box<imp::H264Decoder>, SpsInfo),
 }
 
 /// Why no decoder is open for the stream described by an SPS.
@@ -125,6 +125,13 @@ impl H264Decoder {
         }
     }
 
+    /// Take back the buffer of a shown CPU picture.
+    pub fn recycle(&mut self, data: Vec<u8>) {
+        if let Some(Backend::Ffmpeg(decoder, _)) = &mut self.backend {
+            decoder.recycle(data);
+        }
+    }
+
     #[must_use]
     pub fn has_pending(&self) -> bool {
         matches!(&self.backend, Some(Backend::MediaCodec(s)) if s.has_pending())
@@ -158,7 +165,12 @@ impl H264Decoder {
         self.track_time(timestamp_us);
         self.give_way(target);
         let units = split_nal_units(access_unit);
-        let find = |kind| units.iter().find(|u| nal_type(u) == kind).map(|u| u.to_vec());
+        let find = |kind| {
+            units
+                .iter()
+                .find(|u| nal_type(u) == kind)
+                .map(|u| u.to_vec())
+        };
         let keyframe = units.iter().any(|u| nal_type(u) == NAL_IDR);
         if keyframe && let (Some(sps), Some(pps)) = (find(NAL_SPS), find(NAL_PPS)) {
             self.prepare(sps, pps, target)?;
@@ -307,7 +319,7 @@ impl H264Decoder {
         }
         let keep = match &self.backend {
             Some(Backend::MediaCodec(s)) => same_stream(&s.params.0) && s.params.1 == pps,
-            Some(Backend::Ffmpeg(_, format)) => sps::parse(&sps).as_ref() == Some(format),
+            Some(Backend::Ffmpeg(_, format)) => SpsInfo::parse(&sps).as_ref() == Some(format),
             None => false,
         };
         if keep && !could_use_hardware(self.hardware_busy) {
@@ -316,7 +328,7 @@ impl H264Decoder {
         self.refusal = None;
         self.close();
         self.sps.clone_from(&sps);
-        let format = sps::parse(&sps)
+        let format = SpsInfo::parse(&sps)
             .ok_or_else(|| VideoError::DecodeFailed("damaged stream parameters".into()))?;
         match self.open_backend(format, (sps.clone(), pps), target) {
             Ok(backend) => {
@@ -343,14 +355,13 @@ impl H264Decoder {
 
     fn open_backend(
         &mut self,
-        format: StreamFormat,
+        format: SpsInfo,
         params: (Vec<u8>, Vec<u8>),
         target: &DecodeTarget,
     ) -> Result<Backend, VideoError> {
-        let measured = self
+        let fps = self
             .interval_known
             .then(|| 1.0 / self.interval.as_secs_f32());
-        let fps = format.fps.or(measured);
         let mut unsupported = None;
         let candidates: Vec<Option<CodecInfo>> =
             match catalog::query(false, format.width, format.height) {

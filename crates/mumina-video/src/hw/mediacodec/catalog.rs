@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use super::sps::StreamFormat;
+use crate::sps::{SpsInfo, required_level};
 
 pub const MIME: &str = "video/avc";
 
@@ -19,7 +19,6 @@ pub const PROFILE_BASELINE: u32 = 1;
 pub const PROFILE_MAIN: u32 = 2;
 pub const PROFILE_HIGH: u32 = 8;
 const PROFILE_CONSTRAINED_BASELINE: u32 = 0x1_0000;
-const PROFILE_CONSTRAINED_HIGH: u32 = 0x8_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Acceleration {
@@ -50,7 +49,7 @@ pub struct CodecInfo {
 /// Asks the platform about codecs. Runs on codec and settings threads, never on the UI thread.
 pub trait CodecBridge: Sync {
     /// One line per `video/avc` codec, see [`parse`]. `None` if the list can't be read.
-    fn codecs(&self, encoders: bool, width: u16, height: u16) -> Option<String>;
+    fn codecs(&self, encoders: bool, width: u32, height: u32) -> Option<String>;
 }
 
 static BRIDGE: OnceLock<&'static dyn CodecBridge> = OnceLock::new();
@@ -62,7 +61,7 @@ pub fn install(bridge: &'static dyn CodecBridge) {
 
 /// Codecs for `width` × `height`. `None` when the device can't be asked.
 #[must_use]
-pub fn query(encoders: bool, width: u16, height: u16) -> Option<Vec<CodecInfo>> {
+pub fn query(encoders: bool, width: u32, height: u32) -> Option<Vec<CodecInfo>> {
     let text = BRIDGE.get()?.codecs(encoders, width, height)?;
     Some(parse(&text)).filter(|codecs| !codecs.is_empty())
 }
@@ -117,60 +116,47 @@ fn is_google_software(name: &str) -> bool {
         .any(|p| name.starts_with(p))
 }
 
-/// `(level_idc, Android constant, macroblocks per second, macroblocks per frame)`, H.264 table A-1.
-type Level = (u8, u32, u32, u32);
-
-const LEVELS: [Level; 19] = [
-    (10, 0x1, 1_485, 99),
-    (11, 0x4, 3_000, 396),
-    (12, 0x8, 6_000, 396),
-    (13, 0x10, 11_880, 396),
-    (20, 0x20, 11_880, 396),
-    (21, 0x40, 19_800, 792),
-    (22, 0x80, 20_250, 1_620),
-    (30, 0x100, 40_500, 1_620),
-    (31, 0x200, 108_000, 3_600),
-    (32, 0x400, 216_000, 5_120),
-    (40, 0x800, 245_760, 8_192),
-    (41, 0x1000, 245_760, 8_192),
-    (42, 0x2000, 522_240, 8_704),
-    (50, 0x4000, 589_824, 22_080),
-    (51, 0x8000, 983_040, 36_864),
-    (52, 0x1_0000, 2_073_600, 36_864),
-    (60, 0x2_0000, 4_177_920, 139_264),
-    (61, 0x4_0000, 8_355_840, 139_264),
-    (62, 0x8_0000, 16_711_680, 139_264),
+/// `(level_idc, Android constant)`.
+const LEVELS: [(u8, u32); 19] = [
+    (10, 0x1),
+    (11, 0x4),
+    (12, 0x8),
+    (13, 0x10),
+    (20, 0x20),
+    (21, 0x40),
+    (22, 0x80),
+    (30, 0x100),
+    (31, 0x200),
+    (32, 0x400),
+    (40, 0x800),
+    (41, 0x1000),
+    (42, 0x2000),
+    (50, 0x4000),
+    (51, 0x8000),
+    (52, 0x1_0000),
+    (60, 0x2_0000),
+    (61, 0x4_0000),
+    (62, 0x8_0000),
 ];
 
-/// Android constant of the lowest level that carries the format, for encoders.
+/// Android's constant for a `level_idc`.
 #[must_use]
-pub fn level_for(width: u16, height: u16, fps: f32) -> Option<u32> {
-    LEVELS
-        .iter()
-        .find(|l| level_fits(l, width, height, fps))
-        .map(|l| l.1)
-}
-
-fn level_fits(level: &Level, width: u16, height: u16, fps: f32) -> bool {
-    let frame = u32::from(width).div_ceil(16) * u32::from(height).div_ceil(16);
-    frame <= level.3 && frame as f32 * fps <= level.2 as f32
+pub fn android_level(level_idc: u8) -> Option<u32> {
+    LEVELS.iter().find(|l| l.0 == level_idc).map(|l| l.1)
 }
 
 impl CodecInfo {
     /// Highest level the codec takes for the stream's profile.
-    fn max_level(&self, stream: &StreamFormat) -> Option<u32> {
-        // Constrained streams are a subset of the full profile, and baseline without its rarely
-        // used extras is a subset of the higher profiles.
+    fn max_level(&self, stream: &SpsInfo) -> Option<u32> {
+        // No encoder in use writes the baseline extras that the higher profiles lack.
         let accepted: &[u32] = match stream.profile_idc {
-            66 if stream.constraints & 0x40 != 0 => &[
+            66 => &[
                 PROFILE_BASELINE,
                 PROFILE_CONSTRAINED_BASELINE,
                 PROFILE_MAIN,
                 PROFILE_HIGH,
             ],
-            66 => &[PROFILE_BASELINE],
             77 => &[PROFILE_MAIN, PROFILE_HIGH],
-            100 if stream.constraints & 0x0C == 0x0C => &[PROFILE_HIGH, PROFILE_CONSTRAINED_HIGH],
             100 => &[PROFILE_HIGH],
             _ => &[],
         };
@@ -181,7 +167,7 @@ impl CodecInfo {
             .max()
     }
 
-    fn reject_reason(&self, stream: &StreamFormat, fps: Option<f32>) -> Option<String> {
+    fn reject_reason(&self, stream: &SpsInfo, fps: Option<f32>) -> Option<String> {
         let (w, h) = (stream.width, stream.height);
         let Some(max_level) = self.max_level(stream) else {
             return Some(format!("H.264 profile {}", stream.profile_idc));
@@ -195,12 +181,12 @@ impl CodecInfo {
         }
         // Encoders often announce a higher level than the stream needs. What it really takes
         // decides.
-        let declared = LEVELS.iter().find(|l| l.0 == stream.level_idc);
-        let needed_fits = LEVELS
-            .iter()
-            .filter(|l| l.1 <= max_level)
-            .any(|l| level_fits(l, w, h, rate));
-        if declared.is_none_or(|l| l.1 > max_level) && !needed_fits {
+        let fits = |level: Option<u8>| {
+            level
+                .and_then(android_level)
+                .is_some_and(|level| level <= max_level)
+        };
+        if !fits(Some(stream.level_idc)) && !fits(required_level(w, h, rate.ceil() as u32, 0)) {
             return Some(format!(
                 "{w} × {h} at H.264 level {:.1}",
                 f32::from(stream.level_idc) / 10.0
@@ -213,7 +199,7 @@ impl CodecInfo {
 /// Decoders worth trying for `stream`, best first, or why there is none.
 pub fn choose_decoders(
     codecs: Vec<CodecInfo>,
-    stream: &StreamFormat,
+    stream: &SpsInfo,
     fps: Option<f32>,
 ) -> Result<Vec<CodecInfo>, String> {
     let mut reason = None;
@@ -240,7 +226,6 @@ pub fn choose_decoders(
 
 #[cfg(test)]
 mod tests {
-    use super::super::sps::BT709_LIMITED;
     use super::*;
 
     const LIST: &str = "\
@@ -250,15 +235,14 @@ c2.qti.avc.decoder.low_latency\t1\t4\t1\t0\t1\t240\t21\t1:65536,2:65536,8:65536
 c2.qti.avc.decoder.secure\t1\t2\t0\t0\t1\t240\t21\t8:65536
 broken line";
 
-    fn stream(profile: u8, level: u8, width: u16, height: u16) -> StreamFormat {
-        StreamFormat {
+    fn stream(profile: u8, level: u8, width: u32, height: u32) -> SpsInfo {
+        SpsInfo {
             profile_idc: profile,
-            constraints: 0,
             level_idc: level,
             width,
             height,
-            fps: None,
-            color: BT709_LIMITED,
+            bt709_limited: true,
+            no_reordering: true,
         }
     }
 
@@ -303,7 +287,7 @@ broken line";
                 profiles: vec![(PROFILE_HIGH, 0x2000)], // level 4.2
             }]
         };
-        let why = |codecs, s: StreamFormat, fps| choose_decoders(codecs, &s, fps).unwrap_err();
+        let why = |codecs, s: SpsInfo, fps| choose_decoders(codecs, &s, fps).unwrap_err();
         let qhd = stream(100, 52, 2560, 1440);
         let hd = stream(100, 42, 1920, 1080);
         assert!(why(phone(120.0, false), qhd, Some(120.0)).contains("2560 × 1440"));
@@ -314,13 +298,5 @@ broken line";
         // A stream that announces level 5.2 but only needs 4.2 plays.
         let modest = stream(100, 52, 1920, 1080);
         assert!(choose_decoders(phone(60.0, true), &modest, Some(60.0)).is_ok());
-    }
-
-    #[test]
-    fn levels_cover_the_presets() {
-        assert_eq!(level_for(1920, 1080, 60.0), Some(0x2000));
-        assert_eq!(level_for(2560, 1440, 120.0), Some(0x1_0000));
-        assert_eq!(level_for(3840, 2160, 60.0), Some(0x1_0000));
-        assert_eq!(level_for(480, 640, 30.0), Some(0x100));
     }
 }

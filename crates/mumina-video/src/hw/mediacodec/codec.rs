@@ -15,8 +15,8 @@ use ndk_sys as ffi;
 
 use super::catalog::MIME;
 
-const KEY_FRAME: u32 = ffi::AMEDIACODEC_BUFFER_FLAG_KEY_FRAME as u32;
-const CODEC_CONFIG: u32 = ffi::AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG as u32;
+const KEY_FRAME: u32 = ffi::AMEDIACODEC_BUFFER_FLAG_KEY_FRAME;
+const CODEC_CONFIG: u32 = ffi::AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG;
 
 /// A failed codec call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,8 +157,7 @@ impl Codec {
     /// Index of a free input buffer.
     pub fn dequeue_input(&mut self, wait: Duration) -> Result<Option<usize>> {
         // SAFETY: live codec.
-        let index =
-            unsafe { ffi::AMediaCodec_dequeueInputBuffer(self.raw.as_ptr(), micros(wait)) };
+        let index = unsafe { ffi::AMediaCodec_dequeueInputBuffer(self.raw.as_ptr(), micros(wait)) };
         match index {
             0.. => Ok(Some(index as usize)),
             -1 => Ok(None),

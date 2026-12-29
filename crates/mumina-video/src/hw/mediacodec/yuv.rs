@@ -2,7 +2,6 @@
 //! shows) and fill encoder input buffers. Row strides, slice heights and chroma interleaving
 //! differ per device and are taken from the codec, never assumed.
 
-use super::sps::ColorInfo;
 use crate::hw::DecodedPixelFormat;
 use crate::{CapturedFrame, VideoError};
 
@@ -88,7 +87,6 @@ pub struct YuvPicture<'a> {
     pub y: Plane<'a>,
     pub u: Plane<'a>,
     pub v: Plane<'a>,
-    pub color: ColorInfo,
 }
 
 impl YuvPicture<'_> {
@@ -126,50 +124,34 @@ impl YuvPicture<'_> {
         }
         let (y_in, uv_in) = yuv.split_at(luma);
         let (u_in, v_in) = uv_in.split_at(chroma);
-        Ok(self.color.i420_to_rgba(y_in, u_in, v_in, ow))
+        Ok(i420_to_rgba(y_in, u_in, v_in, ow))
     }
 }
 
-impl ColorInfo {
-    /// `(luma offset, luma, R from V, G from U, G from V, B from U)`, scaled by 256.
-    #[must_use]
-    pub const fn to_rgb(self) -> (i32, i32, i32, i32, i32, i32) {
-        match (self.bt601, self.full_range) {
-            (false, false) => (16, 298, 459, 55, 136, 541),
-            (false, true) => (0, 256, 403, 48, 120, 475),
-            (true, false) => (16, 298, 409, 100, 208, 516),
-            (true, true) => (0, 256, 359, 88, 183, 454),
-        }
-    }
-
-    fn i420_to_rgba(self, y: &[u8], u: &[u8], v: &[u8], width: usize) -> Vec<u8> {
-        let (offset, luma, rv, gu, gv, bu) = self.to_rgb();
-        let mut out = vec![255u8; y.len() * 4];
-        let clamp = |n: i32| (n >> 8).clamp(0, 255) as u8;
-        for (row, (line, ys)) in out
-            .chunks_exact_mut(width * 4)
-            .zip(y.chunks_exact(width))
-            .enumerate()
-        {
-            let c = row / 2 * (width / 2);
-            for (((pixels, ys), &u), &v) in line
-                .chunks_exact_mut(8)
-                .zip(ys.chunks_exact(2))
-                .zip(&u[c..])
-                .zip(&v[c..])
-            {
-                let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
-                let (r, g, b) = (rv * v + 128, 128 - gu * u - gv * v, bu * u + 128);
-                for (px, &y) in pixels.chunks_exact_mut(4).zip(ys) {
-                    let l = luma * (i32::from(y) - offset);
-                    px[0] = clamp(l + r);
-                    px[1] = clamp(l + g);
-                    px[2] = clamp(l + b);
-                }
+/// BT.709 in limited range, as in every stream Mumina sends.
+fn i420_to_rgba(y: &[u8], u: &[u8], v: &[u8], width: usize) -> Vec<u8> {
+    let mut out = vec![255u8; y.len() * 4];
+    let clamp = |n: i32| (n >> 8).clamp(0, 255) as u8;
+    for (row, (line, ys)) in out
+        .chunks_exact_mut(width * 4)
+        .zip(y.chunks_exact(width))
+        .enumerate()
+    {
+        let c = row / 2 * (width / 2);
+        let (pixels, _) = line.as_chunks_mut::<8>();
+        let (luma, _) = ys.as_chunks::<2>();
+        for (((pixels, ys), &u), &v) in pixels.iter_mut().zip(luma).zip(&u[c..]).zip(&v[c..]) {
+            let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
+            let (r, g, b) = (459 * v + 128, 128 - 55 * u - 136 * v, 541 * u + 128);
+            for (px, &y) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(ys) {
+                let l = 298 * (i32::from(y) - 16);
+                px[0] = clamp(l + r);
+                px[1] = clamp(l + g);
+                px[2] = clamp(l + b);
             }
         }
-        out
     }
+    out
 }
 
 /// How an encoder wants its input buffer filled.
@@ -294,7 +276,6 @@ impl RgbToYuv {
 mod tests {
     use super::*;
     use crate::PixelFormat;
-    use crate::hw::mediacodec::sps::BT709_LIMITED;
 
     /// Four coloured quarters, so rotation, mirroring and mixed up planes show.
     fn quarters(w: usize, h: usize, format: PixelFormat, pad: usize) -> CapturedFrame {
@@ -340,7 +321,6 @@ mod tests {
             y: plane(0, layout.stride, 1),
             u: plane(chroma, stride, step),
             v: plane(chroma + v, stride, step),
-            color: BT709_LIMITED,
         };
         for (ow, oh) in [(w, h), (w / 2, h / 2), (w / 2 + 2, h / 4)] {
             let (pw, ph) = (ow as u16, oh as u16);
@@ -359,8 +339,11 @@ mod tests {
             let i420 = pic.convert(DecodedPixelFormat::I420, pw, ph).unwrap();
             let (l, c) = (ow * oh, ow * oh / 4);
             assert_eq!(nv12[..l], i420[..l]);
-            assert!((0..c).all(|i| nv12[l + 2 * i] == i420[l + i]
-                && nv12[l + 2 * i + 1] == i420[l + c + i]));
+            assert!(
+                (0..c)
+                    .all(|i| nv12[l + 2 * i] == i420[l + i]
+                        && nv12[l + 2 * i + 1] == i420[l + c + i])
+            );
         }
     }
 
@@ -410,7 +393,6 @@ mod tests {
             y: short,
             u: short,
             v: short,
-            color: BT709_LIMITED,
         };
         assert!(pic.convert(DecodedPixelFormat::Rgba, 64, 48).is_err());
     }

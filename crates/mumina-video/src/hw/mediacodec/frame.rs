@@ -13,9 +13,9 @@ use ndk::hardware_buffer::HardwareBufferUsage;
 use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use ndk::native_window::NativeWindow;
 
-use super::sps::{ColorInfo, StreamFormat};
 use super::yuv::{Plane, YuvPicture};
 use crate::hw::{DecodeTarget, DecodedPicture, fit_dimensions};
+use crate::sps::SpsInfo;
 use crate::{GpuSurface, VideoError};
 
 /// Pictures the app may hold at once: shown, waiting to be shown, and one being drawn. The decoder
@@ -42,9 +42,10 @@ pub struct HardwareFrame {
     /// Visible size.
     pub width: u32,
     pub height: u32,
-    /// Left, top, right and bottom of the visible part in texture coordinates.
-    pub visible: [f32; 4],
-    pub color: ColorInfo,
+    /// First visible column and row of the buffer.
+    pub offset: (u32, u32),
+    /// The whole buffer. Decoders pad to whole macroblocks and more.
+    pub buffer_size: (u32, u32),
 }
 
 // SAFETY: see `Shared`. The image is only read until drop.
@@ -73,8 +74,8 @@ impl std::fmt::Debug for HardwareFrame {
         f.debug_struct("HardwareFrame")
             .field("width", &self.width)
             .field("height", &self.height)
-            .field("visible", &self.visible)
-            .field("color", &self.color)
+            .field("offset", &self.offset)
+            .field("buffer_size", &self.buffer_size)
             .finish_non_exhaustive()
     }
 }
@@ -97,12 +98,9 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn new(format: &StreamFormat, gpu: bool) -> Result<Self, VideoError> {
+    pub fn new(format: &SpsInfo, gpu: bool) -> Result<Self, VideoError> {
         let (image_format, usage) = if gpu {
-            (
-                ImageFormat::PRIVATE,
-                HardwareBufferUsage::GPU_SAMPLED_IMAGE,
-            )
+            (ImageFormat::PRIVATE, HardwareBufferUsage::GPU_SAMPLED_IMAGE)
         } else {
             (
                 ImageFormat::YUV_420_888,
@@ -110,8 +108,8 @@ impl Output {
             )
         };
         let reader = ImageReader::new_with_usage(
-            i32::from(format.width),
-            i32::from(format.height),
+            format.width.cast_signed(),
+            format.height.cast_signed(),
             image_format,
             usage,
             MAX_IMAGES as i32,
@@ -142,7 +140,7 @@ impl Output {
     /// The newest rendered picture, if it has arrived.
     pub fn take(
         &self,
-        format: &StreamFormat,
+        format: &SpsInfo,
         target: &DecodeTarget,
     ) -> Result<Option<DecodedPicture>, VideoError> {
         let failed = |e| VideoError::DecodeFailed(format!("cannot read the decoded picture: {e}"));
@@ -163,7 +161,7 @@ impl Output {
         Ok(Some(picture))
     }
 
-    fn surface(&self, image: Image, format: &StreamFormat) -> Result<DecodedPicture, VideoError> {
+    fn surface(&self, image: Image, format: &SpsInfo) -> Result<DecodedPicture, VideoError> {
         let desc = image
             .hardware_buffer()
             .map_err(|e| VideoError::DecodeFailed(format!("no hardware buffer: {e}")))?
@@ -176,8 +174,8 @@ impl Output {
             shared: Arc::clone(&self.shared),
             width: area.width as u32,
             height: area.height as u32,
-            visible: area.texture_rect(desc.width as usize, desc.height as usize),
-            color: format.color,
+            offset: (area.left as u32, area.top as u32),
+            buffer_size: (desc.width, desc.height),
         };
         Ok(DecodedPicture {
             width: area.width as u16,
@@ -190,7 +188,7 @@ impl Output {
     }
 }
 
-/// The part of a buffer that is picture. Decoders pad to whole macroblocks and more.
+/// The part of a buffer that is picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Area {
     left: usize,
@@ -199,28 +197,8 @@ struct Area {
     height: usize,
 }
 
-impl Area {
-    /// Texture coordinates. At a padded edge half a chroma sample is left out, so filtering never
-    /// pulls in the padding.
-    fn texture_rect(&self, buffer_w: usize, buffer_h: usize) -> [f32; 4] {
-        let axis = |start: usize, len: usize, whole: usize| {
-            let (mut a, mut b) = (start as f32, (start + len) as f32);
-            if start > 0 {
-                a += 1.0;
-            }
-            if start + len < whole {
-                b -= 1.0;
-            }
-            (a / whole as f32, b / whole as f32)
-        };
-        let (u0, u1) = axis(self.left, self.width, buffer_w.max(1));
-        let (v0, v1) = axis(self.top, self.height, buffer_h.max(1));
-        [u0, v0, u1, v1]
-    }
-}
-
-fn visible_area(image: &Image, format: &StreamFormat, (bw, bh): (usize, usize)) -> Area {
-    let (sw, sh) = (usize::from(format.width), usize::from(format.height));
+fn visible_area(image: &Image, format: &SpsInfo, (bw, bh): (usize, usize)) -> Area {
+    let (sw, sh) = (format.width as usize, format.height as usize);
     let crop = image.crop_rect().ok().and_then(|c| {
         let left = usize::try_from(c.left).ok()?;
         let top = usize::try_from(c.top).ok()?;
@@ -253,7 +231,7 @@ fn visible_area(image: &Image, format: &StreamFormat, (bw, bh): (usize, usize)) 
 
 fn cpu_picture(
     image: &Image,
-    format: &StreamFormat,
+    format: &SpsInfo,
     target: &DecodeTarget,
 ) -> Result<DecodedPicture, VideoError> {
     let read = || -> ndk::media_error::Result<_> {
@@ -293,7 +271,6 @@ fn cpu_picture(
         y: plane(0, 0),
         u: plane(1, 1),
         v: plane(2, 1),
-        color: format.color,
     }
     .convert(target.format, width, height)?;
     Ok(DecodedPicture {
