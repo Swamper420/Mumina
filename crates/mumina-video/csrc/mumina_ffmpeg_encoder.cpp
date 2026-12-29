@@ -2,7 +2,8 @@
 #include "mumina_ffmpeg_internal.h"
 
 // Source pixel layouts understood by the encoder (mirrors `PixelFormat` in Rust).
-enum MffSrcFormat { MFF_SRC_RGB24 = 0, MFF_SRC_RGBA = 1, MFF_SRC_BGRA = 2 };
+// NV12 is what the GPU path reads back: both planes in one piece, rows without padding.
+enum MffSrcFormat { MFF_SRC_RGB24 = 0, MFF_SRC_RGBA = 1, MFF_SRC_BGRA = 2, MFF_SRC_NV12 = 3 };
 
 static AVPixelFormat src_pix_fmt(int fmt) {
     switch (fmt) {
@@ -12,6 +13,8 @@ static AVPixelFormat src_pix_fmt(int fmt) {
         return AV_PIX_FMT_RGBA;
     case MFF_SRC_BGRA:
         return AV_PIX_FMT_BGRA;
+    case MFF_SRC_NV12:
+        return AV_PIX_FMT_NV12;
     default:
         return AV_PIX_FMT_NONE;
     }
@@ -308,7 +311,7 @@ int encoder_submit(MffEncoder *e, AVFrame *picture, int force_idr, char *err, in
     return 0;
 }
 
-// Convert and scale one packed RGB(A) picture into `sw_frame`.
+// Convert and scale one picture into `sw_frame`.
 static int convert_pixels(MffEncoder *e, const uint8_t *src, int src_w, int src_h, int src_stride,
                           int src_fmt, char *err, int errlen) {
     AVPixelFormat in_fmt = src_pix_fmt(src_fmt);
@@ -327,7 +330,13 @@ static int convert_pixels(MffEncoder *e, const uint8_t *src, int src_w, int src_
     in->height = src_h;
     in->data[0] = const_cast<uint8_t *>(src);
     in->linesize[0] = src_stride;
-    ret = wrap_pixels(in, src, static_cast<size_t>(src_stride) * src_h);
+    size_t size = static_cast<size_t>(src_stride) * src_h;
+    if (in_fmt == AV_PIX_FMT_NV12) {
+        in->data[1] = in->data[0] + size;
+        in->linesize[1] = src_stride;
+        size += size / 2;
+    }
+    ret = wrap_pixels(in, src, size);
     if (ret >= 0) {
         ret = scaler_run(&e->scaler, e->sw_frame, in, err, errlen);
     } else {
@@ -337,7 +346,7 @@ static int convert_pixels(MffEncoder *e, const uint8_t *src, int src_w, int src_
     return ret;
 }
 
-// Convert + scale one packed RGB(A) frame and submit it. Returns 0 on success, negative on
+// Convert + scale one frame and submit it. Returns 0 on success, negative on
 // error (message in `err`).
 extern "C" int mff_encoder_send(MffEncoder *e, const uint8_t *src, int src_w, int src_h,
                                 int src_stride, int src_fmt, int force_idr, char *err,
