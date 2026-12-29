@@ -5,7 +5,11 @@
 #![allow(unsafe_code)]
 
 mod decoder;
+#[cfg(target_os = "linux")]
+pub(super) mod dmabuf;
 mod encoder;
+#[cfg(target_os = "linux")]
+mod gpu_input;
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::PathBuf;

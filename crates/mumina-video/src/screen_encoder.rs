@@ -72,6 +72,8 @@ pub struct ScreenEncoder {
     /// Pictures on the GPU can't be encoded there, so they take the way through CPU memory.
     gpu_failed: bool,
     staging: Vec<u8>,
+    /// Pictures in a row that could not be copied from the GPU either.
+    unreadable_frames: u32,
 }
 
 impl ScreenEncoder {
@@ -109,6 +111,7 @@ impl ScreenEncoder {
             silent_frames: 0,
             gpu_failed: false,
             staging: Vec::new(),
+            unreadable_frames: 0,
         };
         this.open_any(&base, None)?;
         Ok(this)
@@ -308,21 +311,24 @@ impl ScreenEncoder {
     }
 
     /// Let the encoder take `surface` where it lies. `false` if it has to go through CPU memory.
-    fn attach_gpu(&mut self, surface: &GpuSurface) -> bool {
+    fn attach_gpu(&mut self, surface: &GpuSurface) -> Result<bool, VideoError> {
         if self.gpu_failed {
-            return false;
+            return Ok(false);
         }
         if self.encoder.as_ref().is_some_and(|e| e.accepts(surface)) {
-            return true;
+            return Ok(true);
         }
         let cfg = self.base;
         let opened = self.open_any(&cfg, Some(surface));
         if opened.is_ok() && self.encoder.as_ref().is_some_and(|e| e.accepts(surface)) {
-            return true;
+            return Ok(true);
         }
         warn!("no encoder takes pictures from the GPU; copying them");
         self.gpu_failed = true;
-        false
+        if self.encoder.is_none() {
+            self.open_any(&cfg, None)?;
+        }
+        Ok(false)
     }
 
     /// Encode one captured frame into zero or more wire frames. Sender and generation are left
@@ -362,10 +368,13 @@ impl ScreenEncoder {
     ) -> Result<Vec<EncodedPacket>, VideoError> {
         let mut copy = None;
         if let Some(surface) = &frame.surface
-            && !self.attach_gpu(surface)
+            && !self.attach_gpu(surface)?
         {
             let mut pixels = std::mem::take(&mut self.staging);
-            surface.read_bgra(&mut pixels)?;
+            if let Err(err) = surface.read_bgra(&mut pixels) {
+                return self.skip_unreadable(err);
+            }
+            self.unreadable_frames = 0;
             copy = Some(CapturedFrame {
                 captured_at: frame.captured_at,
                 ..CapturedFrame::cpu(
@@ -393,6 +402,18 @@ impl ScreenEncoder {
         self.need_idr = false;
         self.watch_output(&packets)?;
         Ok(packets)
+    }
+
+    /// The capturer has not switched to CPU memory yet (see [`Self::gpu_frames_useful`]). Give it
+    /// a second.
+    fn skip_unreadable(&mut self, err: VideoError) -> Result<Vec<EncodedPacket>, VideoError> {
+        self.unreadable_frames += 1;
+        if self.unreadable_frames > u32::from(self.base.fps) {
+            return Err(err);
+        }
+        debug!(error = %err, "skipping a picture that is stuck on the GPU");
+        self.need_idr = true;
+        Ok(Vec::new())
     }
 
     /// An encoder that swallows frames or produces ones too large to send has failed too.

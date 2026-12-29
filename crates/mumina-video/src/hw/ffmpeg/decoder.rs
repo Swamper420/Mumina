@@ -43,6 +43,13 @@ unsafe extern "C" {
         errlen: c_int,
     ) -> c_int;
     fn mff_decoder_flush(d: *mut RawDecoder);
+    #[cfg(target_os = "linux")]
+    fn mff_decoder_export(
+        d: *mut RawDecoder,
+        out: *mut super::dmabuf::MffDmaBuf,
+        err: *mut c_char,
+        errlen: c_int,
+    ) -> c_int;
 }
 
 /// Picture buffers kept for reuse.
@@ -162,9 +169,40 @@ impl H264Decoder {
             }
             let src_w = u16::try_from(w.clamp(2, 8192)).unwrap_or(8192);
             let src_h = u16::try_from(h.clamp(2, 8192)).unwrap_or(8192);
+            if target.allow_gpu
+                && let Some(surface) = self.export(src_w, src_h)
+            {
+                pictures.push(surface);
+                continue;
+            }
             pictures.push(self.download(src_w, src_h, target)?);
         }
         Ok(pictures)
+    }
+
+    /// The picture just received, left where it is on the GPU. `None` if the decoder can't share it.
+    #[cfg(target_os = "linux")]
+    fn export(&self, width: u16, height: u16) -> Option<DecodedPicture> {
+        let mut err = ErrBuf::new();
+        let buffer = super::dmabuf::describe(|out| {
+            // SAFETY: live handle, a description to fill in and an error buffer.
+            unsafe { mff_decoder_export(self.raw, out, err.ptr(), ERR_LEN as c_int) }
+        })
+        .inspect_err(|_| tracing::debug!(error = err.message(), "keeping to CPU pictures"))
+        .ok()??;
+        Some(DecodedPicture {
+            width,
+            height,
+            format: DecodedPixelFormat::Nv12,
+            data: Vec::new(),
+            surface: Some(crate::GpuSurface::DmaBuf(std::sync::Arc::new(buffer))),
+            timestamp_us: None,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn export(&self, _width: u16, _height: u16) -> Option<DecodedPicture> {
+        None
     }
 
     /// The picture just received, in CPU memory.
