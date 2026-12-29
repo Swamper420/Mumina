@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use mumina_crypto::cert_fingerprint_sha256;
 use mumina_protocol::{
     MAX_FRAME_BYTES, ProtocolError, SessionId, StreamKind, VIDEO_FRAME_HEADER_LEN,
@@ -140,18 +140,75 @@ pub async fn write_video_frame(
 pub async fn read_video_frame(
     recv: &mut quinn::RecvStream,
 ) -> Result<Option<VideoFrame>, NetError> {
-    let mut header_buf = [0u8; VIDEO_FRAME_HEADER_LEN];
-    match recv.read_exact(&mut header_buf).await {
-        Ok(()) => {}
-        Err(quinn::ReadExactError::FinishedEarly(0)) => return Ok(None),
-        Err(e) => return Err(NetError::ReadExact(e)),
-    }
-
-    let header = VideoFrameHeader::decode(&header_buf)?;
+    let Some(header) = read_video_header(recv).await? else {
+        return Ok(None);
+    };
     let mut payload = vec![0u8; header.payload_len as usize];
     recv.read_exact(&mut payload).await?;
 
     Ok(Some(VideoFrame::from_parts(header, Bytes::from(payload))))
+}
+
+/// Read only the header of the next `VideoFrame`, to judge it before taking its payload with
+/// [`read_video_payload`] or throwing it away with [`skip_video_payload`].
+pub async fn read_video_header(
+    recv: &mut quinn::RecvStream,
+) -> Result<Option<VideoFrameHeader>, NetError> {
+    let mut raw = [0u8; VIDEO_FRAME_HEADER_LEN];
+    match recv.read_exact(&mut raw).await {
+        Ok(()) => Ok(Some(VideoFrameHeader::decode(&raw)?)),
+        Err(quinn::ReadExactError::FinishedEarly(0)) => Ok(None),
+        Err(e) => Err(NetError::ReadExact(e)),
+    }
+}
+
+/// Read the payload behind `header` and return the whole frame, encoded with `header` as it is
+/// now. `arrived` hears of every piece as it comes in.
+pub async fn read_video_payload(
+    recv: &mut quinn::RecvStream,
+    header: &VideoFrameHeader,
+    mut arrived: impl FnMut(usize),
+) -> Result<Bytes, NetError> {
+    let len = header.payload_len as usize;
+    let mut frame = BytesMut::with_capacity(VIDEO_FRAME_HEADER_LEN + len);
+    frame.extend_from_slice(&header.encode());
+    drain_payload(recv, len, |piece| {
+        frame.extend_from_slice(piece);
+        arrived(piece.len());
+    })
+    .await?;
+    Ok(frame.freeze())
+}
+
+/// Throw away the payload behind `header` as it arrives. `arrived` hears of every piece.
+pub async fn skip_video_payload(
+    recv: &mut quinn::RecvStream,
+    header: &VideoFrameHeader,
+    mut arrived: impl FnMut(usize),
+) -> Result<(), NetError> {
+    drain_payload(recv, header.payload_len as usize, |piece| {
+        arrived(piece.len())
+    })
+    .await
+}
+
+async fn drain_payload(
+    recv: &mut quinn::RecvStream,
+    len: usize,
+    mut take: impl FnMut(&[u8]),
+) -> Result<(), NetError> {
+    let mut left = len;
+    while left > 0 {
+        match recv.read_chunk(left, true).await {
+            Ok(Some(chunk)) => {
+                take(&chunk.bytes);
+                left -= chunk.bytes.len();
+            }
+            Ok(None) => return Err(quinn::ReadExactError::FinishedEarly(len - left).into()),
+            Err(e) => return Err(quinn::ReadExactError::ReadError(e).into()),
+        }
+    }
+    Ok(())
 }
 
 /// Bind a QUIC server endpoint on `addr` with the provided `ServerConfig`.

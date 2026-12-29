@@ -104,6 +104,25 @@ pub struct VideoFrameHeader {
 }
 
 impl VideoFrameHeader {
+    #[must_use]
+    pub fn encode(&self) -> [u8; VIDEO_FRAME_HEADER_LEN] {
+        let mut raw = [0u8; VIDEO_FRAME_HEADER_LEN];
+        let mut buf = &mut raw[..];
+        buf.put_u8(self.version);
+        buf.put_u8(self.codec.as_u8());
+        buf.put_u8(self.flags.bits());
+        buf.put_u16(self.channel_id);
+        buf.put_u16(self.sender_id);
+        buf.put_u32(self.generation);
+        buf.put_u16(self.format_rev);
+        buf.put_u32(self.seq);
+        buf.put_u16(self.width);
+        buf.put_u16(self.height);
+        buf.put_u64(self.timestamp_us);
+        buf.put_u32(self.payload_len);
+        raw
+    }
+
     pub fn decode(raw: &[u8; VIDEO_FRAME_HEADER_LEN]) -> Result<Self, ProtocolError> {
         let mut slice = &raw[..];
         let version = slice.get_u8();
@@ -179,18 +198,7 @@ impl VideoFrame {
             });
         }
         let mut buf = BytesMut::with_capacity(VIDEO_FRAME_HEADER_LEN + self.payload.len());
-        buf.put_u8(self.version);
-        buf.put_u8(self.codec.as_u8());
-        buf.put_u8(self.flags.bits());
-        buf.put_u16(self.channel_id);
-        buf.put_u16(self.sender_id);
-        buf.put_u32(self.generation);
-        buf.put_u16(self.format_rev);
-        buf.put_u32(self.seq);
-        buf.put_u16(self.width);
-        buf.put_u16(self.height);
-        buf.put_u64(self.timestamp_us);
-        buf.put_u32(self.payload.len() as u32);
+        buf.put_slice(&self.header().encode());
         buf.put_slice(&self.payload);
         Ok(buf.freeze())
     }
@@ -212,6 +220,24 @@ impl VideoFrame {
             )));
         }
         Ok(Self::from_parts(header, raw))
+    }
+
+    #[must_use]
+    pub fn header(&self) -> VideoFrameHeader {
+        VideoFrameHeader {
+            version: self.version,
+            codec: self.codec,
+            flags: self.flags,
+            channel_id: self.channel_id,
+            sender_id: self.sender_id,
+            generation: self.generation,
+            format_rev: self.format_rev,
+            seq: self.seq,
+            width: self.width,
+            height: self.height,
+            timestamp_us: self.timestamp_us,
+            payload_len: self.payload.len() as u32,
+        }
     }
 
     /// Join a header with the `payload_len` bytes that followed it.
