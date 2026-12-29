@@ -1,6 +1,7 @@
 //! Screen-share media plumbing kept out of the controller: receive sinks with native decoding,
 //! and the local capture -> encode -> uplink pipeline with adaptive bitrate.
 
+mod av_sync;
 mod delay;
 pub mod sender;
 mod share_audio_rx;

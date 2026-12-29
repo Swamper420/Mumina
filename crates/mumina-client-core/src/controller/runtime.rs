@@ -172,8 +172,7 @@ impl ClientController {
                     SessionEvent::ScreenShareStarted(info) => {
                         let mut guard = state_ctrl.write().await;
                         if info.session_id == sess_ctrl.session_id() {
-                            let waiting = &mut guard.screen.unannounced_shares;
-                            *waiting = waiting.saturating_sub(1);
+                            guard.screen.announced_share = Some(info.generation);
                         }
                         if !guard.voice.self_deafened
                             && guard.voice.current_channel_id == Some(info.channel_id)
@@ -203,14 +202,8 @@ impl ClientController {
                         if guard.screen.watching.remove(&session_id) {
                             hub_ctrl.close_sink(session_id);
                         }
-                        // Our own stop and a channel change have ended the share here already.
-                        if session_id == sess_ctrl.session_id()
-                            && guard.screen.unannounced_shares == 0
-                            && guard.stop_local_screen_share()
-                        {
-                            guard.screen.screen_share_notice = None;
-                            guard.screen.screen_share_error =
-                                Some("An admin stopped your screen share.".to_string());
+                        if session_id == sess_ctrl.session_id() {
+                            guard.on_own_share_stopped();
                         }
                         let snap = guard.build_snapshot().await;
                         drop(guard);
@@ -310,8 +303,11 @@ impl ClientController {
                         let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                     }
                     SessionEvent::ControlError { message } => {
-                        // A refused share is never announced.
-                        state_ctrl.write().await.screen.unannounced_shares = 0;
+                        let mut guard = state_ctrl.write().await;
+                        guard.on_control_error(&message);
+                        let snap = guard.build_snapshot().await;
+                        drop(guard);
+                        let _ = tx_ctrl.send(ControllerEvent::StateChanged(Box::new(snap)));
                         let _ = tx_ctrl.send(ControllerEvent::ChatError { message });
                     }
                     SessionEvent::Pong { rtt, .. } => {

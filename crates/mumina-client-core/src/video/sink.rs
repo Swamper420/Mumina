@@ -3,16 +3,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use mumina_protocol::{SessionId, VideoCodec, VideoFlags, VideoFrame};
-use mumina_video::{DecodeTarget, DecodedPicture, DecodedPixelFormat, H264Decoder};
+use mumina_video::{DecodeTarget, DecodedPicture};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use super::delay::DelayEstimator;
 use super::share_audio_rx::ShareAudioRx;
@@ -21,8 +19,6 @@ use crate::session::{ClientSession, ReceivedVideoFrame};
 /// Encoded frames buffered for a slow/absent UI consumer before skipping to a keyframe.
 const MAX_QUEUED_FRAMES: usize = 120;
 const MAX_QUEUED_BYTES: usize = 24 * 1024 * 1024;
-/// Frames buffered in front of the native decoder thread.
-const DECODER_QUEUE_FRAMES: usize = 8;
 /// Minimum spacing between our keyframe requests for one presenter.
 const KEYFRAME_REQUEST_COOLDOWN: Duration = Duration::from_millis(500);
 /// Downlink queueing delay that triggers a stream resync (drop backlog, restart at keyframe).
@@ -30,29 +26,23 @@ const RESYNC_DELAY_MS: u32 = 900;
 const RESYNC_COOLDOWN: Duration = Duration::from_secs(4);
 /// Without a UI pull for this long the viewer is considered idle (no keyframe nagging).
 const IDLE_AFTER: Duration = Duration::from_secs(3);
-/// Consecutive hardware decode failures before falling back to software decoding.
-const HW_DECODE_FAILURES_BEFORE_SW: u32 = 3;
 
+mod decoder;
+mod trouble;
+use decoder::{DecoderHandle, Fed, spawn_decoder};
+use trouble::Trouble;
 mod pull;
 pub use pull::*;
 mod hub;
 pub use hub::VideoSinkHub;
 #[cfg(test)]
 mod tests;
-struct DecoderHandle {
-    tx: SyncSender<VideoFrame>,
-    config: Arc<Mutex<DecodeTarget>>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for DecoderHandle {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-    }
-}
 
 struct SinkState {
     stream_id: u64,
+    /// Generation and revision of the format on the wire.
+    format: Option<(u32, u16)>,
+    trouble: Trouble,
     chain_ok: bool,
     last_seq: Option<u32>,
     codec: Option<VideoCodec>,
@@ -90,6 +80,8 @@ impl SinkState {
     fn new() -> Self {
         Self {
             stream_id: 0,
+            format: None,
+            trouble: Trouble::default(),
             chain_ok: false,
             last_seq: None,
             codec: None,
@@ -168,7 +160,9 @@ impl VideoSink {
             }
             return;
         }
-        if !st.viewer_active() {
+        // With a lasting problem the regular keyframes have to do: more of them would only make
+        // the picture worse for everyone else.
+        if !st.viewer_active() || st.trouble.problem(Instant::now()).is_some() {
             return;
         }
         if st
@@ -194,6 +188,22 @@ impl VideoSink {
         if stream_id < st.stream_id {
             return; // late frame from a stream that was replaced by a resync
         }
+        let format = (frame.generation, frame.format_rev);
+        if st.format != Some(format) {
+            if let Some((generation, _)) = st.format
+                && generation != frame.generation
+            {
+                if (frame.generation.wrapping_sub(generation) as i32) < 0 {
+                    return; // left over from the share before
+                }
+                // Another share with a clock and numbers of its own.
+                st.delay = DelayEstimator::new();
+                st.last_seq = None;
+                st.chain_ok = false;
+            }
+            st.format = Some(format);
+            st.trouble.on_new_format();
+        }
         if stream_id > st.stream_id {
             st.stream_id = stream_id;
             st.chain_ok = false;
@@ -207,6 +217,7 @@ impl VideoSink {
                 .is_none_or(|t| t.elapsed() >= RESYNC_COOLDOWN);
             if st.delay_ms > RESYNC_DELAY_MS && cooled && st.viewer_active() {
                 st.last_resync = Some(Instant::now());
+                st.trouble.on_download_behind(Instant::now());
                 st.resyncs += 1;
                 st.chain_ok = false;
                 st.clear_queue();
@@ -226,6 +237,10 @@ impl VideoSink {
         let contiguous = st
             .last_seq
             .is_some_and(|last| frame.seq == last.wrapping_add(1));
+        // Presenters number what they send without gaps, so the server has left something out.
+        if st.last_seq.is_some() && !contiguous && st.chain_ok && !self.local {
+            st.trouble.on_download_behind(Instant::now());
+        }
         st.last_seq = Some(frame.seq);
         if is_key {
             st.chain_ok = true;
@@ -241,19 +256,15 @@ impl VideoSink {
 
         let decoded_mode = matches!(st.mode, Some(VideoPullMode::Decoded(_)));
         if decoded_mode {
-            let sent = st
-                .decoder
-                .as_ref()
-                .map(|d| d.tx.try_send(frame))
-                .unwrap_or(Ok(()));
-            match sent {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
+            let fed = st.decoder.as_ref().map_or(Fed::Queued, |d| d.feed(frame));
+            match fed {
+                Fed::Queued => {}
+                Fed::Full => {
                     st.chain_ok = false;
                     st.dropped += 1;
                     self.want_keyframe(&mut st);
                 }
-                Err(TrySendError::Disconnected(_)) => {
+                Fed::Gone => {
                     st.decoder = None;
                     st.chain_ok = false;
                 }
@@ -274,19 +285,51 @@ impl VideoSink {
         self.notify.notify_waiters();
     }
 
-    fn on_decoded(&self, seq: u32, timestamp_us: u64, picture: DecodedPicture, decoder: &str) {
+    /// Show a picture. Returns the memory of the one before when nobody uses it any more.
+    fn on_decoded(
+        &self,
+        seq: u32,
+        timestamp_us: u64,
+        picture: DecodedPicture,
+        decoder: &str,
+    ) -> Option<Vec<u8>> {
         let mut st = self.lock();
         st.picture_counter += 1;
         st.frames_out += 1;
-        st.decoder_name = decoder.to_string();
-        st.latest = Some(Arc::new(DecodedFrame {
-            counter: st.picture_counter,
+        if st.decoder_name != decoder {
+            st.decoder_name = decoder.to_string();
+        }
+        let counter = st.picture_counter;
+        let before = st.latest.replace(Arc::new(DecodedFrame {
+            counter,
             seq,
             timestamp_us,
             picture,
         }));
         drop(st);
         self.notify.notify_waiters();
+        Arc::try_unwrap(before?).ok().map(|old| old.picture.data)
+    }
+
+    fn format(&self) -> (u32, u16) {
+        self.lock().format.unwrap_or_default()
+    }
+
+    /// The decoder leaves out what it cannot get done in time.
+    fn on_decoder_behind(&self) {
+        let mut st = self.lock();
+        st.trouble.on_decoder_behind(Instant::now());
+        self.want_keyframe(&mut st);
+    }
+
+    fn on_skipped(&self) {
+        self.lock().dropped += 1;
+    }
+
+    fn on_unsupported(&self, detail: String) {
+        let mut st = self.lock();
+        st.decoder_name = "unavailable".to_string();
+        st.trouble.on_unsupported(detail, Instant::now());
     }
 
     fn on_decode_error(&self) {
@@ -325,9 +368,7 @@ impl VideoSink {
                     ..target
                 };
                 if let Some(dec) = &st.decoder {
-                    if let Ok(mut c) = dec.config.lock() {
-                        *c = cfg;
-                    }
+                    dec.set_target(cfg);
                 } else {
                     if st.mode.is_some() {
                         // Switching from UI-side decoding: queued frames continue a chain the
@@ -341,7 +382,7 @@ impl VideoSink {
                     let mut fed_all = true;
                     while let Some(f) = st.queue.pop_front() {
                         st.queue_bytes = st.queue_bytes.saturating_sub(f.payload.len());
-                        if handle.tx.try_send(f).is_err() {
+                        if !matches!(handle.feed(f), Fed::Queued) {
                             fed_all = false;
                             break;
                         }
@@ -444,93 +485,8 @@ impl VideoSink {
             dropped_frames: st.dropped,
             keyframe_requests: st.keyframe_requests,
             resyncs: st.resyncs,
+            problem: st.trouble.problem(Instant::now()).cloned(),
             ..VideoStreamTelemetry::default()
-        }
-    }
-}
-
-fn spawn_decoder(sink: Weak<VideoSink>, cfg: DecodeTarget, prefer_hw: bool) -> DecoderHandle {
-    let (tx, rx) = sync_channel::<VideoFrame>(DECODER_QUEUE_FRAMES);
-    let config = Arc::new(Mutex::new(cfg));
-    let stop = Arc::new(AtomicBool::new(false));
-    let t_config = Arc::clone(&config);
-    let t_stop = Arc::clone(&stop);
-    let spawned = thread::Builder::new()
-        .name("mumina-video-dec".to_string())
-        .spawn(move || decoder_thread(&sink, &rx, &t_config, &t_stop, prefer_hw));
-    if let Err(err) = spawned {
-        warn!(error = %err, "failed to spawn video decoder thread");
-    }
-    DecoderHandle { tx, config, stop }
-}
-
-fn decoder_thread(
-    sink: &Weak<VideoSink>,
-    rx: &Receiver<VideoFrame>,
-    config: &Mutex<DecodeTarget>,
-    stop: &AtomicBool,
-    prefer_hw: bool,
-) {
-    let mut use_hw = prefer_hw;
-    let mut decoder: Option<H264Decoder> = None;
-    let mut consecutive_failures = 0u32;
-    while !stop.load(Ordering::Acquire) {
-        let frame = match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(f) => f,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
-        let Some(sink) = sink.upgrade() else {
-            break;
-        };
-        if decoder.is_none() {
-            match H264Decoder::open(use_hw) {
-                Ok(d) => {
-                    debug!(hw = ?d.hardware_name(), "opened H.264 decoder");
-                    decoder = Some(d);
-                }
-                Err(err) => {
-                    warn!(error = %err, "H.264 decoder unavailable");
-                    let mut st = sink.lock();
-                    st.decoder_name = format!("unavailable: {err}");
-                    drop(st);
-                    sink.on_decode_error();
-                    thread::sleep(Duration::from_millis(500));
-                    continue;
-                }
-            }
-        }
-        let Some(dec) = decoder.as_mut() else {
-            continue;
-        };
-        let cfg = config.lock().map(|c| *c).unwrap_or(DecodeTarget {
-            format: DecodedPixelFormat::I420,
-            max_width: 1920,
-            max_height: 1080,
-            allow_gpu: false,
-        });
-        match dec.decode(&frame.payload, &cfg) {
-            Ok(pictures) => {
-                consecutive_failures = 0;
-                let name = dec
-                    .hardware_name()
-                    .unwrap_or_else(|| "software".to_string());
-                for pic in pictures {
-                    sink.on_decoded(frame.seq, frame.timestamp_us, pic, &name);
-                }
-            }
-            Err(err) => {
-                consecutive_failures += 1;
-                debug!(error = %err, "H.264 decode error");
-                dec.flush();
-                sink.on_decode_error();
-                if use_hw && consecutive_failures >= HW_DECODE_FAILURES_BEFORE_SW {
-                    warn!("hardware H.264 decoding keeps failing; switching to software");
-                    use_hw = false;
-                    decoder = None;
-                    consecutive_failures = 0;
-                }
-            }
         }
     }
 }

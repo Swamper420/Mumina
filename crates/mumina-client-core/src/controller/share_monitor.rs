@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mumina_protocol::ScreenShareInfo;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
-use super::screen_share::request_share;
 use super::share_desk::{KnownUpload, NetPath, ShareDesk};
 use super::{ClientController, ControllerEvent, ControllerState};
 use crate::ClientSession;
@@ -21,6 +20,8 @@ use crate::video::{ShareControl, SharePipeline};
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Interfaces come and go for a moment when a network changes.
 const SETTLE: Duration = Duration::from_secs(1);
+/// A refusal explains what happens to the share within this time.
+const REFUSAL_COUNTS_FOR: Duration = Duration::from_secs(2);
 
 impl ClientController {
     pub(super) fn spawn_share_monitor(
@@ -77,7 +78,7 @@ impl ClientController {
                         info.bitrate_kbps = format.bitrate_kbps;
                         info.codec_profile = format.codec_profile;
                         info.encoder_name = control.encoder_info().encoder_name;
-                        let _ = request_share(&state, &session, &info).await;
+                        let _ = session.start_screen_share(&info).await;
                         let snap = {
                             let mut guard = state.write().await;
                             if let Some(local) = guard.screen.local_share.as_mut()
@@ -118,6 +119,43 @@ impl ClientController {
 }
 
 impl ControllerState {
+    /// The server ended our share, and it is the one that runs now.
+    pub(super) fn on_own_share_stopped(&mut self) {
+        let announced = self.screen.announced_share.take();
+        let current = self.screen.local_share.as_ref().map(|s| s.info.generation);
+        if current.is_some() && current == announced && self.stop_local_screen_share() {
+            self.screen.screen_share_notice = None;
+            let why = self.recent_refusal().map_or_else(
+                || "An admin stopped your screen share.".to_string(),
+                |why| format!("Screen sharing stopped: {why}"),
+            );
+            self.screen.screen_share_error = Some(why);
+        }
+    }
+
+    /// The server has not accepted the share that runs here.
+    pub(super) fn on_control_error(&mut self, message: &str) {
+        self.screen.last_refusal = Some((Instant::now(), message.to_string()));
+        self.end_refused_share();
+    }
+
+    pub(super) fn end_refused_share(&mut self) {
+        let current = self.screen.local_share.as_ref().map(|s| s.info.generation);
+        if current.is_some()
+            && current != self.screen.announced_share
+            && let Some(why) = self.recent_refusal()
+        {
+            self.stop_local_screen_share();
+            self.screen.screen_share_notice = None;
+            self.screen.screen_share_error = Some(format!("Screen sharing stopped: {why}"));
+        }
+    }
+
+    fn recent_refusal(&mut self) -> Option<String> {
+        let (at, message) = self.screen.last_refusal.take()?;
+        (at.elapsed() < REFUSAL_COUNTS_FOR).then_some(message)
+    }
+
     fn end_share_from_monitor(&mut self, generation: u32, why: &str) -> bool {
         let ours = |share: &mut super::ActiveLocalShare| share.info.generation == generation;
         let Some(local) = self.screen.local_share.take_if(ours) else {

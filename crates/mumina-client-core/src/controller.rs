@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 
 use directories::UserDirs;
 use mumina_audio::{
@@ -185,9 +186,11 @@ struct VoiceRuntime {
 
 struct ScreenShareRuntime {
     local_share: Option<ActiveLocalShare>,
-    /// Shares started here that the server has not announced yet. Until it has, a stop it
-    /// announces is about an earlier share, not the current one.
-    unannounced_shares: u32,
+    /// Generation of our share that the server has announced. A stop it announces while this is
+    /// another one than the current share is about an earlier share.
+    announced_share: Option<u32>,
+    /// The server's latest complaint. It names the reason just before it ends or refuses a share.
+    last_refusal: Option<(Instant, String)>,
     watching: BTreeSet<SessionId>,
     local_video_preview: bool,
     screen_share_error: Option<String>,
@@ -292,7 +295,7 @@ impl ControllerState {
     fn reset_video_receive(&mut self) {
         self.leave_watch_party();
         self.screen.watching.clear();
-        self.screen.unannounced_shares = 0;
+        self.screen.announced_share = None;
         self.screen.video_hub.close_all();
         self.screen.video_hub.set_session(None);
     }
@@ -666,7 +669,8 @@ impl ClientController {
             },
             screen: ScreenShareRuntime {
                 local_share: None,
-                unannounced_shares: 0,
+                announced_share: None,
+                last_refusal: None,
                 watching: BTreeSet::new(),
                 local_video_preview: false,
                 screen_share_error: None,
