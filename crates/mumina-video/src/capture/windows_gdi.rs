@@ -359,8 +359,7 @@ impl GdiScreenCapturer {
             self.canvas = None;
             return self.unreadable(now, "the shared monitor was disconnected");
         };
-        let resized =
-            (current.width, current.height) != (self.monitor.width, self.monitor.height);
+        let resized = (current.width, current.height) != (self.monitor.width, self.monitor.height);
         self.monitor = current;
         if resized || self.canvas.is_none() {
             self.canvas = None;

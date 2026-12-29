@@ -5,6 +5,8 @@
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;
+#[cfg(target_os = "windows")]
+pub mod d3d11;
 pub mod encode_trial;
 pub mod gpu;
 pub mod h264;
@@ -15,6 +17,8 @@ pub mod media;
 pub mod phone_camera;
 mod scale;
 pub mod screen_encoder;
+#[cfg(any(test, target_os = "windows"))]
+mod slots;
 pub mod sps;
 
 use std::time::Instant;

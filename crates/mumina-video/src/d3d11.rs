@@ -112,8 +112,7 @@ impl Drop for ComRef {
 /// A finished picture in a Direct3D 11 texture.
 ///
 /// Always a plain 2D texture in `DXGI_FORMAT_B8G8R8A8_UNORM` (full-range BT.709 RGB, alpha without
-/// meaning), at least `width` x `height` large with the picture in the top left corner. Its
-/// content does not change while this value lives.
+/// meaning) of exactly `width` x `height`. Its content does not change while this value lives.
 pub struct D3d11Texture {
     pub width: u32,
     pub height: u32,
@@ -134,6 +133,12 @@ impl std::fmt::Debug for D3d11Texture {
 }
 
 impl D3d11Texture {
+    /// Width and height of the `ID3D11Texture2D` itself. The picture fills it.
+    #[must_use]
+    pub const fn texture_size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// The `ID3D11Texture2D`, borrowed: valid as long as this value.
     #[must_use]
     pub const fn raw_texture(&self) -> *mut c_void {
@@ -144,6 +149,10 @@ impl D3d11Texture {
     #[must_use]
     pub const fn raw_device(&self) -> *mut c_void {
         self.device.as_ptr()
+    }
+
+    pub(crate) const fn device(&self) -> &ComRef {
+        &self.device
     }
 
     /// Copy the picture into `out` as tightly packed BGRA. Slow: waits for the GPU.
@@ -309,7 +318,10 @@ mod tests {
         let surface = first.finish();
         let copy = surface.clone();
         drop(surface);
-        assert!(pool.take().expect("take").is_none(), "a clone still uses it");
+        assert!(
+            pool.take().expect("take").is_none(),
+            "a clone still uses it"
+        );
         drop(copy);
         let again = pool.take().expect("take").expect("free");
         assert_eq!(again.raw_texture(), raw);

@@ -21,15 +21,6 @@ impl Rotation {
             _ => Self::None,
         }
     }
-
-    /// Size of the scanned-out picture for an upright one of `width` x `height`, and back.
-    #[must_use]
-    pub const fn turned(self, width: u32, height: u32) -> (u32, u32) {
-        match self {
-            Self::None | Self::Half => (width, height),
-            Self::Quarter | Self::ThreeQuarters => (height, width),
-        }
-    }
 }
 
 /// Pixels turned together, so that both pictures stay in the cache.
@@ -113,15 +104,18 @@ mod tests {
     }
 
     #[test]
-    fn sizes_and_codes_match_dxgi() {
-        for (code, size) in [
-            (0, (4, 3)),
-            (1, (4, 3)),
-            (2, (3, 4)),
-            (3, (4, 3)),
-            (4, (3, 4)),
-        ] {
-            assert_eq!(Rotation::from_dxgi(code).turned(4, 3), size, "{code}");
-        }
+    fn codes_match_dxgi() {
+        let turns = [0, 1, 2, 3, 4, 5].map(Rotation::from_dxgi);
+        assert_eq!(
+            turns,
+            [
+                Rotation::None,
+                Rotation::None,
+                Rotation::Quarter,
+                Rotation::Half,
+                Rotation::ThreeQuarters,
+                Rotation::None
+            ]
+        );
     }
 }

@@ -120,6 +120,22 @@ static HRESULT keep_pointer(MdxCapture *c, const DXGI_OUTDUPL_FRAME_INFO &info, 
 
 extern "C" {
 
+// Opens `output` with a device on its graphics card. Borrows both.
+MdxCapture *mdx_open_on(IDXGIOutput *output, ID3D11Device *device, char *err, int errlen) {
+    MdxCapture *c = new MdxCapture();
+    HRESULT hr = output->QueryInterface(__uuidof(IDXGIOutput1),
+                                        reinterpret_cast<void **>(c->output.put()));
+    if (FAILED(hr)) {
+        md3_error(err, errlen, "IDXGIOutput1 unavailable (Windows 8+ required)", hr);
+        delete c;
+        return nullptr;
+    }
+    c->device.share(device);
+    device->GetImmediateContext(c->context.put());
+    c->can_draw = SUCCEEDED(c->painter.open(device, err, errlen));
+    return c;
+}
+
 // Opens the display called `name` (as in MONITORINFOEXW::szDevice) on the graphics card it is
 // connected to. Follow with `mdx_duplicate`.
 MdxCapture *mdx_open(const wchar_t *name, char *err, int errlen) {
@@ -149,21 +165,14 @@ MdxCapture *mdx_open(const wchar_t *name, char *err, int errlen) {
         return nullptr;
     }
 
-    MdxCapture *c = new MdxCapture();
-    hr = output.as(c->output);
-    if (FAILED(hr)) {
-        md3_error(err, errlen, "IDXGIOutput1 unavailable (Windows 8+ required)", hr);
-        delete c;
-        return nullptr;
-    }
-    hr = md3_create_device(adapter.get(), c->device, c->context);
+    Com<ID3D11Device> device;
+    Com<ID3D11DeviceContext> context;
+    hr = md3_create_device(adapter.get(), device, context);
     if (FAILED(hr)) {
         md3_error(err, errlen, "D3D11CreateDevice failed", hr);
-        delete c;
         return nullptr;
     }
-    c->can_draw = SUCCEEDED(c->painter.open(c->device.get(), err, errlen));
-    return c;
+    return mdx_open_on(output.get(), device.get(), err, errlen);
 }
 
 // (Re)starts duplication. Returns S_OK or the HRESULT that says why not.

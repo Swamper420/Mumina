@@ -139,7 +139,8 @@ mod tests {
     #[test]
     fn monochrome_masks_are_stacked() {
         // One row: black, white, clear, inverted. Two bytes a row, as Windows pads them.
-        let shape = decode_shape(info(1, 4, 2, 2), &[0b0011_0000, 0, 0b0101_0000, 0]).expect("shape");
+        let shape =
+            decode_shape(info(1, 4, 2, 2), &[0b0011_0000, 0, 0b0101_0000, 0]).expect("shape");
         assert_eq!((shape.width, shape.height), (4, 1));
         assert_eq!(
             drawn(&shape),
@@ -165,7 +166,8 @@ mod tests {
 
     #[test]
     fn masked_colour_replaces_or_inverts() {
-        let shape = decode_shape(info(4, 2, 1, 8), &[1, 2, 3, 0, 255, 255, 255, 255]).expect("shape");
+        let shape =
+            decode_shape(info(4, 2, 1, 8), &[1, 2, 3, 0, 255, 255, 255, 255]).expect("shape");
         assert_eq!(drawn(&shape), [[1, 2, 3], [155, 135, 115]]);
     }
 
@@ -191,7 +193,12 @@ mod tests {
         let mut pointer = Pointer::default();
         pointer.moved(true, 10, 10);
         assert_eq!(pointer.placed(100, 50), None, "no shape yet");
-        pointer.reshaped(CursorImage::from_premultiplied(8, 4, (0, 0), vec![255; 128]));
+        pointer.reshaped(CursorImage::from_premultiplied(
+            8,
+            4,
+            (0, 0),
+            vec![255; 128],
+        ));
         let first = pointer.placed(100, 50).expect("placed");
         assert_eq!((first.x, first.y), (10, 10));
 

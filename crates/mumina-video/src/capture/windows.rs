@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use super::win_logic::nominal_hz;
 use super::windows_gdi::GdiScreenCapturer;
-use crate::capture::ScreenCapturer;
 #[cfg(mumina_dxgi)]
 use crate::CapturedFrame;
+use crate::capture::ScreenCapturer;
 use crate::{CaptureConfig, ScreenSource, ScreenSourceKind, VideoError};
 
 const SM_XVIRTUALSCREEN: i32 = 76;

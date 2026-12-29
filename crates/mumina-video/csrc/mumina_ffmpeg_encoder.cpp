@@ -51,6 +51,9 @@ static void encoder_free(MffEncoder *e) {
         vaapi_rate_detach(e->vaapi_rate); // the VA display went with the last device reference
     }
 #endif
+#ifdef _WIN32
+    d3d11_encoder_free(e->d3d11);
+#endif
     scaler_free(&e->scaler);
     delete e;
 }
@@ -130,7 +133,9 @@ static MffLiveBitrate live_bitrate_of(const MffEncoder *e, const char *name) {
 }
 
 // `encoder` may carry a ":sw" / ":hw" suffix for encoders exposing a hardware toggle (h264_mf).
-extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, int errlen) {
+// `d3d11_device` is null, or on Windows the device of the textures to encode.
+static MffEncoder *open_encoder(const MffEncoderConfig *cfg, void *d3d11_device, char *err,
+                                int errlen) {
     if (!mff_loaded()) {
         copy_err(err, errlen, "FFmpeg not loaded");
         return nullptr;
@@ -240,6 +245,20 @@ extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, 
     } else {
         ctx->pix_fmt = e->sw_fmt;
     }
+#ifdef _WIN32
+    if (d3d11_device) {
+        const bool software = std::strcmp(variant, "sw") == 0;
+        if (software) {
+            copy_err(err, errlen, "software encoders take no Direct3D 11 pictures");
+        }
+        if (software || d3d11_encoder_attach(e, name, d3d11_device, err, errlen) < 0) {
+            encoder_free(e);
+            return nullptr;
+        }
+    }
+#else
+    (void)d3d11_device;
+#endif
 
     AVDictionary *opts = nullptr;
     set_encoder_options(name, cfg, &opts, ctx);
@@ -275,6 +294,17 @@ extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, 
     }
     return e;
 }
+
+extern "C" MffEncoder *mff_encoder_open(const MffEncoderConfig *cfg, char *err, int errlen) {
+    return open_encoder(cfg, nullptr, err, errlen);
+}
+
+#ifdef _WIN32
+extern "C" MffEncoder *mff_encoder_open_d3d11(const MffEncoderConfig *cfg, void *device, char *err,
+                                              int errlen) {
+    return open_encoder(cfg, device, err, errlen);
+}
+#endif
 
 extern "C" void mff_encoder_close(MffEncoder *e) { encoder_free(e); }
 
@@ -350,6 +380,11 @@ extern "C" int mff_encoder_send(MffEncoder *e, const uint8_t *src, int src_w, in
     if (ret < 0) {
         return ret;
     }
+#ifdef _WIN32
+    if (e->d3d11) {
+        return d3d11_encoder_upload(e, e->sw_frame, force_idr, err, errlen);
+    }
+#endif
     if (!e->use_hw_frames) {
         return encoder_submit(e, e->sw_frame, force_idr, err, errlen);
     }

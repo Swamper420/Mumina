@@ -4,11 +4,11 @@ use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 
 use super::{ERR_LEN, ErrBuf};
-use crate::VideoError;
 use crate::hw::{DecodeTarget, DecodedPicture, DecodedPixelFormat, ensure_loaded, fit_dimensions};
+use crate::{GpuSurface, VideoError};
 
 #[repr(C)]
-struct RawDecoder {
+pub(super) struct RawDecoder {
     _private: [u8; 0],
 }
 
@@ -52,6 +52,8 @@ const SPARE_BUFFERS: usize = 4;
 pub struct H264Decoder {
     raw: *mut RawDecoder,
     spare: Vec<Vec<u8>>,
+    #[cfg(target_os = "windows")]
+    exporter: super::d3d11::Exporter,
 }
 
 // SAFETY: exclusively owned handle used only through `&mut self` on one thread at a time.
@@ -82,6 +84,8 @@ impl H264Decoder {
         Ok(Self {
             raw,
             spare: Vec::new(),
+            #[cfg(target_os = "windows")]
+            exporter: super::d3d11::Exporter::default(),
         })
     }
 
@@ -162,9 +166,37 @@ impl H264Decoder {
             }
             let src_w = u16::try_from(w.clamp(2, 8192)).unwrap_or(8192);
             let src_h = u16::try_from(h.clamp(2, 8192)).unwrap_or(8192);
+            if target.allow_gpu
+                && let Some(surface) = self.export(src_w, src_h)
+            {
+                pictures.push(DecodedPicture {
+                    width: src_w,
+                    height: src_h,
+                    format: target.format,
+                    data: Vec::new(),
+                    surface: Some(surface),
+                    timestamp_us: None,
+                });
+                continue;
+            }
             pictures.push(self.download(src_w, src_h, target)?);
         }
         Ok(pictures)
+    }
+
+    /// The picture just received, still on the GPU. `None` if this one has to go through CPU
+    /// memory.
+    #[cfg(target_os = "windows")]
+    fn export(&mut self, width: u16, height: u16) -> Option<GpuSurface> {
+        // SAFETY: live handle.
+        unsafe { self.exporter.export(self.raw, width, height) }
+    }
+
+    /// The picture just received, still on the GPU. `None` if this one has to go through CPU
+    /// memory.
+    #[cfg(not(target_os = "windows"))]
+    fn export(&mut self, _width: u16, _height: u16) -> Option<GpuSurface> {
+        None
     }
 
     /// The picture just received, in CPU memory.

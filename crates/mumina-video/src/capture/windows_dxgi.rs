@@ -271,7 +271,15 @@ pub struct DxgiScreenCapturer {
 
 impl DxgiScreenCapturer {
     pub fn open(monitor: WinMonitor, config: &CaptureConfig) -> Result<Self, VideoError> {
-        let mut dup = Duplicator::open(&monitor)?;
+        let dup = Duplicator::open(&monitor)?;
+        Self::start(dup, monitor, config)
+    }
+
+    fn start(
+        mut dup: Duplicator,
+        monitor: WinMonitor,
+        config: &CaptureConfig,
+    ) -> Result<Self, VideoError> {
         dup.duplicate().map_err(|hr| {
             VideoError::CaptureUnavailable(format!("DuplicateOutput failed (hr=0x{hr:08X})"))
         })?;
@@ -550,3 +558,7 @@ impl ScreenCapturer for DxgiScreenCapturer {
 
 /// `DXGI_ERROR_DEVICE_REMOVED`
 const DEVICE_REMOVED: u32 = 0x887A_0005;
+
+#[cfg(test)]
+#[path = "windows_dxgi_tests.rs"]
+mod tests;

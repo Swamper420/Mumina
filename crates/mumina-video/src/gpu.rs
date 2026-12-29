@@ -21,10 +21,18 @@ pub enum GpuSurface {
 
 impl GpuSurface {
     /// Copy the picture to CPU memory as tightly packed BGRA, for encoders that can't take it.
-    pub fn read_bgra(&self, _out: &mut Vec<u8>) -> Result<(), crate::VideoError> {
-        Err(crate::VideoError::CaptureFailed(
-            "this picture can't be copied out of the GPU".into(),
-        ))
+    pub fn read_bgra(&self, out: &mut Vec<u8>) -> Result<(), crate::VideoError> {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::D3d11(texture) => texture.read_bgra(out),
+            #[allow(unreachable_patterns)] // no other variant on some systems
+            _ => {
+                let _ = out;
+                Err(crate::VideoError::CaptureFailed(
+                    "this picture can't be copied out of the GPU".into(),
+                ))
+            }
+        }
     }
 }
 

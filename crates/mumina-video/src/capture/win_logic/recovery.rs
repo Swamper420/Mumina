@@ -147,19 +147,20 @@ mod tests {
         let mut now = start;
         let mut recovery = Recovery::default();
         recovery.failed(now, hr);
-        for attempts in 0.. {
-            assert!(attempts < 1000, "never gives up");
+        let mut attempts = 0;
+        loop {
             match recovery.next(now) {
                 Next::Wait(d) => now += d,
                 Next::GiveUp => return (now - start, attempts),
                 Next::Capture => panic!("nothing works yet"),
                 Next::Duplicate | Next::Reopen => {
+                    attempts += 1;
+                    assert!(attempts < 1000, "never gives up");
                     now += Duration::from_millis(1);
                     recovery.failed(now, hr);
                 }
             }
         }
-        unreachable!()
     }
 
     #[test]

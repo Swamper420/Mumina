@@ -32,7 +32,10 @@ impl Throughput {
     /// later ones move the average slowly.
     pub fn add(&mut self, spent: Duration) {
         let spent = spent.as_secs_f64();
-        self.seconds = Some(self.seconds.map_or(spent, |mean| mean + (spent - mean) * 0.1));
+        self.seconds = Some(
+            self.seconds
+                .map_or(spent, |mean| mean + (spent - mean) * 0.1),
+        );
     }
 
     /// Start over, e.g. at another picture size.

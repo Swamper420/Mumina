@@ -4,6 +4,8 @@
 // created/destroyed here; handles are never shared between threads concurrently.
 #![allow(unsafe_code)]
 
+#[cfg(target_os = "windows")]
+mod d3d11;
 mod decoder;
 mod encoder;
 

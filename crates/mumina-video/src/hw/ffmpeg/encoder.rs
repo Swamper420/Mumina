@@ -10,12 +10,12 @@ use crate::hw::{
 use crate::{CapturedFrame, GpuSurface, PixelFormat, VideoError};
 
 #[repr(C)]
-struct RawEncoder {
+pub(super) struct RawEncoder {
     _private: [u8; 0],
 }
 
 #[repr(C)]
-struct MffEncoderConfig {
+pub(super) struct MffEncoderConfig {
     encoder: *const c_char,
     width: i32,
     height: i32,
@@ -72,6 +72,9 @@ pub struct H264Encoder {
     raw: *mut RawEncoder,
     name: String,
     config: H264EncoderConfig,
+    /// The device whose textures it takes.
+    #[cfg(target_os = "windows")]
+    device: Option<crate::d3d11::ComRef>,
 }
 
 // SAFETY: the encoder handle is exclusively owned and only used through `&mut self`; FFmpeg
@@ -81,6 +84,15 @@ unsafe impl Send for H264Encoder {}
 impl H264Encoder {
     /// Open the named FFmpeg encoder (e.g. `h264_vaapi`, `h264_nvenc`, `h264_mf:hw`).
     pub fn open(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
+        Self::open_on(name, config, None)
+    }
+
+    /// With `gpu`, open it for pictures of that kind, or fail.
+    fn open_on(
+        name: &str,
+        config: &H264EncoderConfig,
+        gpu: Option<&GpuSurface>,
+    ) -> Result<Self, VideoError> {
         ensure_loaded()?;
         let c_name = CString::new(name)
             .map_err(|_| VideoError::CodecUnavailable("invalid encoder name".into()))?;
@@ -104,7 +116,19 @@ impl H264Encoder {
         };
         let mut err = ErrBuf::new();
         // SAFETY: `raw_cfg` and `c_name` outlive the call; error buffer length is correct.
-        let raw = unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) };
+        let raw = match gpu {
+            None => unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) },
+            #[cfg(target_os = "windows")]
+            Some(GpuSurface::D3d11(texture)) => unsafe {
+                super::d3d11::open_encoder(&raw_cfg, texture, &mut err)
+            },
+            #[allow(unreachable_patterns)] // no other variant on some systems
+            Some(_) => {
+                return Err(VideoError::CodecUnavailable(format!(
+                    "{name} takes no pictures from the GPU"
+                )));
+            }
+        };
         if raw.is_null() {
             return Err(VideoError::CodecUnavailable(err.message()));
         }
@@ -112,6 +136,8 @@ impl H264Encoder {
             raw,
             name: name.to_string(),
             config: *config,
+            #[cfg(target_os = "windows")]
+            device: gpu.map(|GpuSurface::D3d11(texture)| texture.device().clone()),
         })
     }
 
@@ -122,15 +148,14 @@ impl H264Encoder {
     /// answer a forced keyframe with a plain I-frame that a fresh decoder cannot start from.
     ///
     /// `gpu` is a picture of the kind that will be encoded, for encoders that must be opened on
-    /// the device it lives on.
+    /// the device it lives on. An encoder that can't take it fails to open.
     pub fn open_verified(
         name: &str,
         config: &H264EncoderConfig,
         gpu: Option<&GpuSurface>,
     ) -> Result<Self, VideoError> {
         const PROBE_FRAMES: u32 = 16;
-        let _ = gpu;
-        let mut enc = Self::open(name, config)?;
+        let mut enc = Self::open_on(name, config, gpu)?;
         let w = u32::from(config.width & !1);
         let h = u32::from(config.height & !1);
         let probe = CapturedFrame::cpu(
@@ -177,7 +202,7 @@ impl H264Encoder {
         if received < sent {
             // Encoder still holds test frames internally; reopen so they never reach watchers.
             drop(enc);
-            enc = Self::open(name, config)?;
+            enc = Self::open_on(name, config, gpu)?;
         }
         Ok(enc)
     }
@@ -199,8 +224,17 @@ impl H264Encoder {
 
     /// Whether [`Self::encode`] takes this picture from the GPU.
     #[must_use]
-    pub fn accepts(&self, _surface: &GpuSurface) -> bool {
-        false
+    pub fn accepts(&self, surface: &GpuSurface) -> bool {
+        match surface {
+            // The encoder keeps its device alive, so no other can have the same address.
+            #[cfg(target_os = "windows")]
+            GpuSurface::D3d11(texture) => self
+                .device
+                .as_ref()
+                .is_some_and(|device| device.as_ptr() == texture.raw_device()),
+            #[allow(unreachable_patterns)] // no other variant on some systems
+            _ => false,
+        }
     }
 
     /// What [`Self::set_bitrate_kbps`] does to this encoder.
@@ -243,6 +277,14 @@ impl H264Encoder {
         frame: &CapturedFrame,
         force_idr: bool,
     ) -> Result<Vec<EncodedPacket>, VideoError> {
+        #[cfg(target_os = "windows")]
+        if let Some(surface @ GpuSurface::D3d11(texture)) = &frame.surface
+            && self.accepts(surface)
+        {
+            // SAFETY: live handle, and `accepts` made sure that the texture is on its device.
+            unsafe { super::d3d11::send(self.raw, texture, force_idr) }?;
+            return self.drain();
+        }
         let bpp = frame.format.bytes_per_pixel();
         let needed = frame.stride.saturating_mul(frame.height as usize);
         if frame.width == 0
