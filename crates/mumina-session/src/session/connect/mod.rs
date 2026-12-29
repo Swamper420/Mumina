@@ -1,32 +1,29 @@
-//! QUIC connection setup, Ed25519 auth handshake, and background stream/datagram tasks.
+//! QUIC session startup and background control, chat, voice, and video stream tasks.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use mumina_crypto::IdentityKeypair;
 use mumina_net::{
-    ClientTransportOptions, PinnedFingerprintPolicy, STREAM_PRIORITY_CONTROL,
-    bind_client_endpoint_for, build_tofu_client_config_with_options,
-    build_voice_client_config_with_options, peer_cert_fingerprint, read_cbor_frame,
-    read_stream_kind, read_video_frame, recv_voice_datagram, write_cbor_frame, write_stream_kind,
-    write_voice_bind,
+    ClientTransportOptions, read_cbor_frame, read_stream_kind, read_video_frame,
+    recv_voice_datagram, write_cbor_frame,
 };
-use mumina_protocol::{
-    ChatFrame, ControlMessage, PROTOCOL_VERSION, SessionId, StreamKind, VOICE_BIND_OK,
-    VOICE_DATAGRAM_HEADER_LEN, VideoFrame,
-};
+use mumina_protocol::{ControlMessage, StreamKind, VOICE_DATAGRAM_HEADER_LEN, VideoFrame};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 
+mod chat_stream;
+mod handshake;
+mod voice_bind;
+
 use super::ClientSession;
-use super::types::{
-    AccountSnapshot, ChatHistoryPageRaw, ConnectParams, PendingEditHistoryMap, PendingHistoryMap,
-    PendingPosts, ReceivedVideoFrame, ReceivedVoiceDatagram, SessionEvent,
-};
+use super::types::{ConnectParams, ReceivedVideoFrame, ReceivedVoiceDatagram, SessionEvent};
 use crate::watch_party::WatchPartyRegistry;
 use crate::{ClientError, SessionOptions};
+use chat_stream::open_chat_stream;
+use handshake::connect_and_authenticate;
+use voice_bind::{VoiceSupervisorParams, supervise_voice_connection};
 
 impl ClientSession {
     /// Connect over QUIC with TOFU pinning and complete the challenge-response auth.
@@ -36,66 +33,19 @@ impl ClientSession {
         params: ConnectParams,
     ) -> Result<Self, ClientError> {
         let options = options.into();
-        let max_datagram_bytes = options.transport.max_datagram_bytes.clamp(512, 1450);
-        let client_cfg = build_tofu_client_config_with_options(
-            params.tofu_policy,
-            ClientTransportOptions {
-                keepalive_secs: options.transport.keepalive_secs,
-                max_datagram_bytes,
-            },
-        )?;
-        let endpoint = bind_client_endpoint_for(params.server_addr, client_cfg)?;
-
-        let conn = endpoint
-            .connect(params.server_addr, &params.server_name)
-            .map_err(mumina_net::NetError::from)?
-            .await
-            .map_err(mumina_net::NetError::from)?;
-
-        let server_cert_fingerprint = peer_cert_fingerprint(&conn)?;
-
-        let (mut ctrl_send, mut ctrl_recv) =
-            conn.open_bi().await.map_err(mumina_net::NetError::from)?;
-        let _ = ctrl_send.set_priority(STREAM_PRIORITY_CONTROL);
-        write_stream_kind(&mut ctrl_send, StreamKind::Control).await?;
-
-        let Some(hello_msg) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await? else {
-            return Err(ClientError::ChannelClosed);
-        };
-        let ControlMessage::ServerHello {
-            protocol_version,
-            server_name,
-            nonce,
-            max_upload_bytes,
-        } = hello_msg
-        else {
-            return Err(ClientError::UnexpectedProtocolMessage(format!(
-                "expected ServerHello, got {hello_msg:?}"
-            )));
-        };
-
-        // `ServerHello` is the first message and keeps its shape across protocol versions, so
-        // a version mismatch is always reported here rather than as a decode error.
-        if protocol_version != PROTOCOL_VERSION {
-            return Err(ClientError::ProtocolMismatch {
-                server: protocol_version,
-                client: PROTOCOL_VERSION,
-            });
-        }
-
-        let signature = identity.sign_auth_challenge(&nonce, &server_cert_fingerprint);
-        let auth_msg = ControlMessage::ClientAuth {
-            device_pubkey: identity.public_key_bytes(),
-            signature: signature.to_vec(),
-            credential: params.credential,
-        };
-        write_cbor_frame(&mut ctrl_send, &auth_msg).await?;
-
-        let Some(auth_reply) = read_cbor_frame::<ControlMessage>(&mut ctrl_recv).await? else {
-            return Err(ClientError::ChannelClosed);
-        };
-        let auth_received_at = Instant::now();
+        let server_addr = params.server_addr;
+        let connect_server_name = params.server_name.clone();
+        let hs = connect_and_authenticate(identity, &options, params).await?;
         let (
+            endpoint,
+            conn,
+            mut ctrl_send,
+            mut ctrl_recv,
+            server_name,
+            server_cert_fingerprint,
+            max_upload_bytes,
+            max_datagram_bytes,
+            auth_received_at,
             session_id,
             account,
             capabilities,
@@ -104,45 +54,26 @@ impl ClientSession {
             initial_shares,
             initial_parties,
             initial_voice_token,
-        ) = match auth_reply {
-            ControlMessage::AuthOk {
-                session_id,
-                account_id,
-                username,
-                display_name,
-                role,
-                channels,
-                peers,
-                active_screen_shares,
-                active_watch_parties,
-                capabilities,
-                voice_token,
-            } => (
-                session_id,
-                AccountSnapshot {
-                    account_id,
-                    username,
-                    display_name,
-                    role,
-                    device_pubkey: identity.public_key_bytes(),
-                },
-                capabilities,
-                channels,
-                peers,
-                active_screen_shares,
-                active_watch_parties,
-                voice_token,
-            ),
-            ControlMessage::AuthErr { reason, code } => {
-                conn.close(0u32.into(), b"auth rejected");
-                return Err(ClientError::Auth { code, reason });
-            }
-            other => {
-                return Err(ClientError::UnexpectedProtocolMessage(format!(
-                    "expected AuthOk or AuthErr, got {other:?}"
-                )));
-            }
-        };
+        ) = (
+            hs.endpoint,
+            hs.conn,
+            hs.ctrl_send,
+            hs.ctrl_recv,
+            hs.server_name,
+            hs.server_cert_fingerprint,
+            hs.max_upload_bytes,
+            hs.max_datagram_bytes,
+            hs.auth_received_at,
+            hs.session_id,
+            hs.account,
+            hs.capabilities,
+            hs.channels,
+            hs.initial_peers,
+            hs.initial_shares,
+            hs.initial_parties,
+            hs.initial_voice_token,
+        );
+
         let watch_parties = WatchPartyRegistry::new();
         for party in initial_parties {
             watch_parties
@@ -150,14 +81,14 @@ impl ClientSession {
                 .await;
         }
 
-        let mut peer_map = HashMap::new();
-        for peer in initial_peers {
-            peer_map.insert(peer.session_id, peer);
-        }
-        let mut share_map = HashMap::new();
-        for share in initial_shares {
-            share_map.insert(share.session_id, share);
-        }
+        let peer_map: HashMap<_, _> = initial_peers
+            .into_iter()
+            .map(|p| (p.session_id, p))
+            .collect();
+        let share_map: HashMap<_, _> = initial_shares
+            .into_iter()
+            .map(|s| (s.session_id, s))
+            .collect();
         let peers = Arc::new(RwLock::new(peer_map));
         let screen_shares = Arc::new(RwLock::new(share_map));
         let channels = Arc::new(RwLock::new(channels));
@@ -392,155 +323,14 @@ impl ClientSession {
                 .await;
         });
 
-        let (mut chat_send, mut chat_recv) =
-            conn.open_bi().await.map_err(mumina_net::NetError::from)?;
-        write_stream_kind(&mut chat_send, StreamKind::Chat).await?;
-
-        let (chat_tx, mut chat_rx) = mpsc::channel::<ChatFrame>(128);
-        let pending_history: Arc<Mutex<PendingHistoryMap>> = Arc::new(Mutex::new(HashMap::new()));
-        let pending_edit_history: Arc<Mutex<PendingEditHistoryMap>> =
-            Arc::new(Mutex::new(HashMap::new()));
-
-        let writer_conn = conn.clone();
-        let chat_writer_task = tokio::spawn(async move {
-            while let Some(frame) = chat_rx.recv().await {
-                if write_cbor_frame(&mut chat_send, &frame).await.is_err() {
-                    writer_conn.close(0u32.into(), b"chat write failed");
-                    break;
-                }
-            }
-            let _ = chat_send.finish();
-        });
-
-        let pending_posts = Arc::new(Mutex::new(PendingPosts::new()));
-        let receipts = pending_posts.clone();
-        let chat_events = event_tx.clone();
-        let chat_pending = Arc::clone(&pending_history);
-        let edit_history_pending = Arc::clone(&pending_edit_history);
-        // The server attaches the chat stream before sending its initial burst
-        // (avatars, emoji catalog, read state). Waiting for the first frame guarantees
-        // the peer will receive live chat broadcasts as soon as `connect()` returns.
-        let (chat_ready_tx, chat_ready_rx) = tokio::sync::oneshot::channel::<()>();
-        let mut chat_ready_tx = Some(chat_ready_tx);
-        let reader_conn = conn.clone();
-        let chat_reader_task = tokio::spawn(async move {
-            while let Ok(Some(frame)) = read_cbor_frame::<ChatFrame>(&mut chat_recv).await {
-                if let Some(tx) = chat_ready_tx.take() {
-                    let _ = tx.send(());
-                }
-                match frame {
-                    ChatFrame::Social(event) => {
-                        let _ = chat_events.send(SessionEvent::Social(event)).await;
-                    }
-                    ChatFrame::Committed {
-                        request_id,
-                        message_id,
-                    } => {
-                        if let Some(tx) = receipts.lock().await.remove(&request_id) {
-                            let _ = tx.send(Ok(message_id));
-                        }
-                    }
-                    ChatFrame::PinChanged {
-                        channel_id,
-                        message_id,
-                        pinned,
-                    } => {
-                        let _ = chat_events
-                            .send(SessionEvent::PinChanged {
-                                channel_id,
-                                message_id,
-                                pinned,
-                            })
-                            .await;
-                    }
-                    ChatFrame::AvatarChanged { pubkey, rgba } => {
-                        let _ = chat_events
-                            .send(SessionEvent::AvatarChanged {
-                                fingerprint: mumina_crypto::format_pubkey_fingerprint(&pubkey),
-                                rgba,
-                            })
-                            .await;
-                    }
-                    ChatFrame::MessageBroadcast(msg) => {
-                        let _ = chat_events.send(SessionEvent::ChatMessage(msg)).await;
-                    }
-                    ChatFrame::MessageUpdated(msg) => {
-                        let _ = chat_events
-                            .send(SessionEvent::ChatMessageUpdated(msg))
-                            .await;
-                    }
-                    ChatFrame::MessageDeleted {
-                        channel_id,
-                        message_id,
-                        deleted_at_unix_ms,
-                    } => {
-                        let _ = chat_events
-                            .send(SessionEvent::ChatMessageDeleted {
-                                channel_id,
-                                message_id,
-                                deleted_at_unix_ms,
-                            })
-                            .await;
-                    }
-                    ChatFrame::HistoryPage {
-                        request_id,
-                        channel_id,
-                        messages,
-                        has_more,
-                    } => {
-                        if let Some(waiter) = chat_pending.lock().await.remove(&request_id) {
-                            let _ = waiter.send(Ok(ChatHistoryPageRaw {
-                                channel_id,
-                                messages,
-                                has_more,
-                            }));
-                        }
-                    }
-                    ChatFrame::EditHistory {
-                        request_id, edits, ..
-                    } => {
-                        if let Some(waiter) = edit_history_pending.lock().await.remove(&request_id)
-                        {
-                            let _ = waiter.send(Ok(edits));
-                        }
-                    }
-                    ChatFrame::Error {
-                        request_id: Some(req_id),
-                        message,
-                    } => {
-                        if let Some(tx) = receipts.lock().await.remove(&req_id) {
-                            let _ = tx.send(Err(ClientError::ChatError(message)));
-                        } else if let Some(waiter) = chat_pending.lock().await.remove(&req_id) {
-                            let _ = waiter.send(Err(ClientError::ChatError(message)));
-                        } else if let Some(waiter) =
-                            edit_history_pending.lock().await.remove(&req_id)
-                        {
-                            let _ = waiter.send(Err(ClientError::ChatError(message)));
-                        }
-                    }
-                    ChatFrame::Error {
-                        request_id: None,
-                        message,
-                    } => {
-                        let _ = chat_events.send(SessionEvent::ChatError { message }).await;
-                    }
-                    _ => {}
-                }
-            }
-
-            // Chat has no independent resume handshake. Trigger the normal
-            // disconnect path instead of leaving a half-connected client.
-            reader_conn.close(0u32.into(), b"chat stream ended");
-            receipts.lock().await.clear();
-            let mut pending = chat_pending.lock().await;
-            for (_, waiter) in pending.drain() {
-                let _ = waiter.send(Err(ClientError::ChannelClosed));
-            }
-            let mut edit_pending = edit_history_pending.lock().await;
-            for (_, waiter) in edit_pending.drain() {
-                let _ = waiter.send(Err(ClientError::ChannelClosed));
-            }
-        });
+        let chat_stream = open_chat_stream(&conn, &event_tx).await?;
+        let chat_tx = chat_stream.chat_tx;
+        let pending_posts = chat_stream.pending_posts;
+        let pending_history = chat_stream.pending_history;
+        let pending_edit_history = chat_stream.pending_edit_history;
+        let chat_ready_rx = chat_stream.ready_rx;
+        let chat_writer_task = chat_stream.writer_task;
+        let chat_reader_task = chat_stream.reader_task;
 
         let dgram_conn = conn.clone();
         let rx_voice_bytes = Arc::new(AtomicU64::new(0));
@@ -571,8 +361,8 @@ impl ClientSession {
             tokio::spawn(supervise_voice_connection(VoiceSupervisorParams {
                 endpoint: endpoint.clone(),
                 main_conn: conn.clone(),
-                server_addr: params.server_addr,
-                server_name: params.server_name.clone(),
+                server_addr,
+                server_name: connect_server_name,
                 server_cert_fingerprint,
                 transport_options: ClientTransportOptions {
                     keepalive_secs: options.transport.keepalive_secs,
@@ -684,168 +474,4 @@ impl ClientSession {
             ],
         })
     }
-}
-
-struct VoiceSupervisorParams {
-    endpoint: mumina_net::quinn::Endpoint,
-    main_conn: mumina_net::quinn::Connection,
-    server_addr: SocketAddr,
-    server_name: String,
-    server_cert_fingerprint: [u8; 32],
-    transport_options: ClientTransportOptions,
-    session_id: SessionId,
-    initial_token: [u8; 16],
-    voice_conn: Arc<std::sync::RwLock<Option<mumina_net::quinn::Connection>>>,
-    control_tx: mpsc::Sender<ControlMessage>,
-    token_waiter: Arc<Mutex<Option<oneshot::Sender<[u8; 16]>>>>,
-    voice_tx: mpsc::Sender<ReceivedVoiceDatagram>,
-    rx_voice_bytes: Arc<AtomicU64>,
-    dropped_voice: Arc<AtomicU64>,
-}
-
-/// Maintains a dedicated audio-only QUIC connection on the same server UDP port (`VoiceBind`).
-/// If the audio-only connection ever fails or drops, voice falls back transparently to the main
-/// QUIC connection while this supervisor re-establishes it in the background.
-async fn supervise_voice_connection(params: VoiceSupervisorParams) {
-    let Ok(voice_cfg) = build_voice_client_config_with_options(
-        Arc::new(PinnedFingerprintPolicy {
-            expected_sha256: params.server_cert_fingerprint,
-        }),
-        params.transport_options,
-    ) else {
-        return;
-    };
-
-    let mut next_token = Some(params.initial_token);
-    let mut backoff = Duration::from_millis(250);
-
-    loop {
-        if params.main_conn.close_reason().is_some() {
-            break;
-        }
-        let token = match next_token.take() {
-            Some(tok) => tok,
-            None => match request_fresh_voice_token(&params.control_tx, &params.token_waiter).await
-            {
-                Some(tok) => tok,
-                None => break,
-            },
-        };
-
-        let bound_conn = tokio::time::timeout(
-            Duration::from_secs(4),
-            connect_and_bind_voice(
-                &params.endpoint,
-                voice_cfg.clone(),
-                params.server_addr,
-                &params.server_name,
-                params.session_id,
-                &token,
-            ),
-        )
-        .await
-        .ok()
-        .flatten();
-
-        if let Some(vconn) = bound_conn {
-            backoff = Duration::from_millis(250);
-            *params
-                .voice_conn
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(vconn.clone());
-
-            while let Ok(dgram) = recv_voice_datagram(&vconn).await {
-                let arrived_at = Instant::now();
-                params.rx_voice_bytes.fetch_add(
-                    (VOICE_DATAGRAM_HEADER_LEN + dgram.opus_payload.len()) as u64,
-                    Ordering::Relaxed,
-                );
-                if params
-                    .voice_tx
-                    .try_send(ReceivedVoiceDatagram {
-                        arrived_at,
-                        datagram: dgram,
-                    })
-                    .is_err()
-                {
-                    params.dropped_voice.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-
-            // Clear dedicated handle so TX falls back immediately to the main QUIC connection.
-            let mut guard = params
-                .voice_conn
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard
-                .as_ref()
-                .is_some_and(|c| c.stable_id() == vconn.stable_id())
-            {
-                *guard = None;
-            }
-            drop(guard);
-        }
-
-        if params.main_conn.close_reason().is_some() {
-            break;
-        }
-        tokio::select! {
-            () = tokio::time::sleep(backoff) => {}
-            _ = params.main_conn.closed() => break,
-        }
-        backoff = (backoff * 2).min(Duration::from_secs(10));
-    }
-}
-
-async fn request_fresh_voice_token(
-    control_tx: &mpsc::Sender<ControlMessage>,
-    waiter: &Arc<Mutex<Option<oneshot::Sender<[u8; 16]>>>>,
-) -> Option<[u8; 16]> {
-    let (tx, rx) = oneshot::channel();
-    *waiter.lock().await = Some(tx);
-    if control_tx
-        .send(ControlMessage::RequestVoiceToken)
-        .await
-        .is_err()
-    {
-        *waiter.lock().await = None;
-        return None;
-    }
-    match tokio::time::timeout(Duration::from_secs(4), rx).await {
-        Ok(Ok(token)) => Some(token),
-        _ => {
-            *waiter.lock().await = None;
-            None
-        }
-    }
-}
-
-async fn connect_and_bind_voice(
-    endpoint: &mumina_net::quinn::Endpoint,
-    voice_cfg: mumina_net::quinn::ClientConfig,
-    server_addr: SocketAddr,
-    server_name: &str,
-    session_id: SessionId,
-    token: &[u8; 16],
-) -> Option<mumina_net::quinn::Connection> {
-    let vconn = endpoint
-        .connect_with(voice_cfg, server_addr, server_name)
-        .ok()?
-        .await
-        .ok()?;
-    let (mut send, mut recv) = vconn.open_bi().await.ok()?;
-    if write_voice_bind(&mut send, session_id, token)
-        .await
-        .is_err()
-    {
-        vconn.close(0u32.into(), b"voice bind write failed");
-        return None;
-    }
-    let _ = send.finish();
-    let mut ack = [0u8; 1];
-    if recv.read_exact(&mut ack).await.is_err() || ack[0] != VOICE_BIND_OK {
-        vconn.close(0u32.into(), b"voice bind rejected");
-        return None;
-    }
-    Some(vconn)
 }

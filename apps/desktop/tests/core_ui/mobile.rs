@@ -179,8 +179,12 @@ fn camera_and_application_sound_selection() {
     assert!(dialog.get_camera());
     assert!(dialog.get_start_enabled());
     ui.global::<Theme>().set_touch(true);
-    dialog.set_camera_only(true);
     window.set_size(PhysicalSize::new(360, 640));
+    platform::update_timers_and_animations();
+    window.take_snapshot().unwrap();
+    dialog.set_source_index(0);
+    assert!(!dialog.get_camera());
+    assert!(dialog.get_start_enabled());
     platform::update_timers_and_animations();
     window.take_snapshot().unwrap();
     ui.invoke_handle_back();

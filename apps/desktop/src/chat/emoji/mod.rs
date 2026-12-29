@@ -1,23 +1,33 @@
 //! Shared 64×64 server emoji (static + server-converted animated video emojis),
 //! emoji search, composer autocomplete, and on-demand animation playback.
-use super::*;
-use crate::{EmojiItem, SettingsState};
-use mumina_client_core::guess_mime_from_filename;
-use mumina_protocol::{EMOJI_SIDE, PublicKeyBytes, Reaction, SocialEvent};
-use slint::{Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use std::collections::{BTreeMap, HashMap};
-use std::io::Cursor;
-use std::time::Duration;
 
-struct EmojiEntry {
-    owner: PublicKeyBytes,
-    hash: [u8; 8],
-    frame_delay_ms: u16,
-    frames: Vec<Image>,
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+use mumina_client_core::guess_mime_from_filename;
+use mumina_protocol::{PublicKeyBytes, Reaction, SocialEvent};
+use slint::{Image, ModelRc, SharedString, Timer, VecModel};
+
+use super::*;
+use crate::EmojiItem;
+
+mod decode;
+mod picker;
+#[cfg(test)]
+mod tests;
+
+use decode::{decode_frame, encode_png, load_cached_emoji, save_cached_emoji, scale_rgba};
+pub(in crate::chat) use picker::{ensure_anim_timer, sync, update_autocomplete};
+
+pub(super) struct EmojiEntry {
+    pub(super) owner: PublicKeyBytes,
+    pub(super) hash: [u8; 8],
+    pub(super) frame_delay_ms: u16,
+    pub(super) frames: Vec<Image>,
 }
 
 impl EmojiEntry {
-    fn frame_at(&self, tick_ms: u64) -> Image {
+    pub(super) fn frame_at(&self, tick_ms: u64) -> Image {
         if self.frames.is_empty() {
             return Image::default();
         }
@@ -29,20 +39,20 @@ impl EmojiEntry {
         self.frames[idx].clone()
     }
 
-    fn is_animated(&self) -> bool {
+    pub(super) fn is_animated(&self) -> bool {
         self.frames.len() > 1 && self.frame_delay_ms > 0
     }
 }
 
 #[derive(Default)]
-pub(super) struct Catalog {
-    own: Option<PublicKeyBytes>,
-    admin: bool,
-    icons: BTreeMap<String, EmojiEntry>,
+pub(in crate::chat) struct Catalog {
+    pub(super) own: Option<PublicKeyBytes>,
+    pub(super) admin: bool,
+    pub(super) icons: BTreeMap<String, EmojiEntry>,
     /// Nicknames of everyone online, fresher than the names stored with a reaction.
-    online: HashMap<PublicKeyBytes, String>,
-    tick_ms: u64,
-    anim_timer: Option<Timer>,
+    pub(super) online: HashMap<PublicKeyBytes, String>,
+    pub(super) tick_ms: u64,
+    pub(super) anim_timer: Option<Timer>,
 }
 
 impl Catalog {
@@ -75,7 +85,7 @@ impl Catalog {
     }
 
     /// "Kalle, Tappi and you reacted with :wave:".
-    fn who(&self, reaction: &Reaction) -> String {
+    pub(super) fn who(&self, reaction: &Reaction) -> String {
         let mut names = Vec::new();
         let mut unknown = 0;
         for (i, user) in reaction.users.iter().enumerate() {
@@ -183,304 +193,6 @@ impl Catalog {
         let emoji_only = rest.trim().is_empty() && found.len() <= 6;
         (ModelRc::new(VecModel::from(found)), emoji_only)
     }
-}
-
-fn filter_items(catalog: &Catalog, query: &str) -> Vec<EmojiItem> {
-    let q = query.trim().trim_matches(':').to_ascii_lowercase();
-    catalog
-        .icons
-        .iter()
-        .filter(|(key, _)| q.is_empty() || key.contains(&q))
-        .map(|(key, entry)| EmojiItem {
-            key: key.clone().into(),
-            picture: entry.frame_at(catalog.tick_ms),
-            mine: catalog.admin || Some(entry.owner) == catalog.own,
-            count: 0,
-            who: SharedString::new(),
-        })
-        .collect()
-}
-
-fn sync_emoji_model(
-    current: ModelRc<EmojiItem>,
-    set: impl FnOnce(ModelRc<EmojiItem>),
-    rows: Vec<EmojiItem>,
-) {
-    if let Some(vec) = current.as_any().downcast_ref::<VecModel<EmojiItem>>() {
-        crate::ui_util::sync_model(vec, rows);
-    } else {
-        set(ModelRc::new(VecModel::from(rows)));
-    }
-}
-
-fn tick_emoji_model(model: &ModelRc<EmojiItem>, anim_frames: &BTreeMap<String, Image>) {
-    let Some(vec) = model.as_any().downcast_ref::<VecModel<EmojiItem>>() else {
-        return;
-    };
-    for i in 0..vec.row_count() {
-        let Some(mut item) = vec.row_data(i) else {
-            continue;
-        };
-        let Some(frame) = anim_frames.get(item.key.as_str()) else {
-            continue;
-        };
-        if item.picture != *frame {
-            item.picture = frame.clone();
-            vec.set_row_data(i, item);
-        }
-    }
-}
-
-fn tick_chat_rows(chat_rows: &VecModel<crate::ChatRow>, anim_frames: &BTreeMap<String, Image>) {
-    for i in 0..chat_rows.row_count() {
-        let Some(row) = chat_rows.row_data(i) else {
-            continue;
-        };
-        if row.deleted {
-            continue;
-        }
-        if row.reactions.row_count() > 0 {
-            tick_emoji_model(&row.reactions, anim_frames);
-        }
-        if row.body_emojis.row_count() > 0 {
-            tick_emoji_model(&row.body_emojis, anim_frames);
-        }
-    }
-}
-
-pub(super) fn sync(app: &ChatPresenter) {
-    let store = app.store();
-    let emoji_query = store.get_emoji_search().to_string();
-    let reaction_query = store.get_reaction_search().to_string();
-    let st = app.conversation();
-    let catalog = &st.chat.emoji;
-    let custom = filter_items(catalog, "");
-    let choices = filter_items(catalog, &reaction_query);
-    let search_results = filter_items(catalog, &emoji_query);
-    drop(st);
-    sync_emoji_model(
-        store.get_custom_emoji(),
-        |m| store.set_custom_emoji(m),
-        custom,
-    );
-    sync_emoji_model(
-        store.get_emoji_choices(),
-        |m| store.set_emoji_choices(m),
-        choices,
-    );
-    sync_emoji_model(
-        store.get_emoji_search_results(),
-        |m| store.set_emoji_search_results(m),
-        search_results,
-    );
-}
-
-pub(super) fn update_autocomplete(app: &ChatPresenter, text: &str) {
-    let suggestions = {
-        let st = app.conversation();
-        let catalog = &st.chat.emoji;
-        if let Some(prefix) = trailing_emoji_query(text) {
-            let mut list: Vec<EmojiItem> = catalog
-                .icons
-                .iter()
-                .filter(|(key, _)| key.trim_matches(':').contains(prefix))
-                .take(6)
-                .map(|(key, entry)| EmojiItem {
-                    key: key.clone().into(),
-                    picture: entry.frame_at(catalog.tick_ms),
-                    count: 0,
-                    mine: false,
-                    who: SharedString::new(),
-                })
-                .collect();
-            // Sort prefix matches before substring matches.
-            list.sort_by_key(|item| !item.key.trim_matches(':').starts_with(prefix));
-            list
-        } else {
-            Vec::new()
-        }
-    };
-    let store = app.store();
-    sync_emoji_model(
-        store.get_emoji_autocomplete(),
-        |m| store.set_emoji_autocomplete(m),
-        suggestions,
-    );
-}
-
-fn trailing_emoji_query(text: &str) -> Option<&str> {
-    let colon = text.rfind(':')?;
-    // Require start-of-string or whitespace before `:`.
-    if colon > 0 && !text[..colon].chars().next_back()?.is_whitespace() {
-        return None;
-    }
-    let query = &text[colon + 1..];
-    if query.is_empty()
-        || query.len() > 24
-        || !query
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return None;
-    }
-    Some(query)
-}
-
-fn insert_emoji(app: &Rc<ChatPresenter>, key: &str) {
-    let store = app.store();
-    let current = store.get_composer().to_string();
-    let next = if let Some(prefix) = trailing_emoji_query(&current) {
-        let cut = current.len() - prefix.len() - 1;
-        format!("{}{key} ", &current[..cut])
-    } else if current.is_empty() || current.ends_with(char::is_whitespace) {
-        format!("{current}{key} ")
-    } else {
-        format!("{current} {key} ")
-    };
-    store.set_composer(next.clone().into());
-    store.set_emoji_autocomplete(ModelRc::default());
-    store.set_composer_focus(store.get_composer_focus().wrapping_add(1));
-    super::on_composer_edited(app, &next);
-}
-
-/// Start or stop the 100 ms animation timer based on whether any animated emoji exists.
-pub(super) fn ensure_anim_timer(app: &Rc<ChatPresenter>) {
-    let should_run = {
-        let st = app.conversation();
-        st.chat.emoji.has_animated()
-    };
-    if !should_run {
-        app.conversation_mut().chat.emoji.stop_timer();
-        return;
-    }
-    if app.conversation().chat.emoji.anim_timer.is_some() {
-        return;
-    }
-    let timer = Timer::default();
-    let weak = Rc::downgrade(app);
-    timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
-        let Some(app) = weak.upgrade() else { return };
-        let store = app.store();
-        let emoji_picker_open = store.get_emoji_picker_open();
-        let reaction_picker_open = !store.get_reaction_target().is_empty();
-        let autocomplete_open = store.get_emoji_autocomplete().row_count() > 0;
-        let settings_emoji = {
-            let ss = app.ui.global::<SettingsState>();
-            ss.get_open() && ss.get_tab() == "emoji"
-        };
-        let anim_frames: BTreeMap<String, Image> = {
-            let mut st = app.conversation_mut();
-            if !st.chat.emoji.has_animated() {
-                st.chat.emoji.stop_timer();
-                return;
-            }
-            st.chat.emoji.tick_ms = st.chat.emoji.tick_ms.wrapping_add(100);
-            let tick_ms = st.chat.emoji.tick_ms;
-            st.chat
-                .emoji
-                .icons
-                .iter()
-                .filter(|(_, entry)| entry.is_animated())
-                .map(|(k, entry)| (k.clone(), entry.frame_at(tick_ms)))
-                .collect()
-        };
-        if settings_emoji {
-            tick_emoji_model(&store.get_custom_emoji(), &anim_frames);
-        }
-        if reaction_picker_open {
-            tick_emoji_model(&store.get_emoji_choices(), &anim_frames);
-        }
-        if emoji_picker_open {
-            tick_emoji_model(&store.get_emoji_search_results(), &anim_frames);
-        }
-        if autocomplete_open {
-            tick_emoji_model(&store.get_emoji_autocomplete(), &anim_frames);
-        }
-        tick_chat_rows(&app.model.rows, &anim_frames);
-    });
-    app.conversation_mut().chat.emoji.anim_timer = Some(timer);
-}
-
-fn decode_frame(bytes: &[u8]) -> Option<Image> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let rgba = if img.width() == EMOJI_SIDE && img.height() == EMOJI_SIDE {
-        img.into_rgba8()
-    } else {
-        scale_rgba(img)
-    };
-    let buf = crate::pixels::rgba_from_bytes(rgba.as_raw(), EMOJI_SIDE, EMOJI_SIDE)?;
-    Some(Image::from_rgba8(buf))
-}
-
-fn emoji_cache_dir(server_fp: [u8; 32]) -> Option<std::path::PathBuf> {
-    let dirs = directories::ProjectDirs::from("org", "mumina", "Mumina")?;
-    let mut prefix = String::with_capacity(16);
-    for b in &server_fp[..8] {
-        use std::fmt::Write;
-        let _ = write!(&mut prefix, "{b:02x}");
-    }
-    Some(dirs.cache_dir().join("emoji_cache").join(prefix))
-}
-
-fn emoji_cache_path(server_fp: [u8; 32], name: &str, hash: [u8; 8]) -> Option<std::path::PathBuf> {
-    let mut h = String::with_capacity(16);
-    for b in &hash {
-        use std::fmt::Write;
-        let _ = write!(&mut h, "{b:02x}");
-    }
-    Some(emoji_cache_dir(server_fp)?.join(format!("{name}-{h}.bin")))
-}
-
-fn save_cached_emoji(
-    server_fp: [u8; 32],
-    name: &str,
-    hash: [u8; 8],
-    frame_delay_ms: u16,
-    frames: &[Vec<u8>],
-) {
-    let Some(path) = emoji_cache_path(server_fp, name, hash) else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let mut buf = Vec::with_capacity(4 + frames.iter().map(|f| 4 + f.len()).sum::<usize>());
-    buf.extend_from_slice(&frame_delay_ms.to_be_bytes());
-    buf.extend_from_slice(&(frames.len() as u16).to_be_bytes());
-    for f in frames {
-        buf.extend_from_slice(&(f.len() as u32).to_be_bytes());
-        buf.extend_from_slice(f);
-    }
-    let _ = std::fs::write(path, buf);
-}
-
-fn load_cached_emoji(
-    server_fp: [u8; 32],
-    name: &str,
-    hash: [u8; 8],
-) -> Option<(u16, Vec<Vec<u8>>)> {
-    let path = emoji_cache_path(server_fp, name, hash)?;
-    let raw = std::fs::read(path).ok()?;
-    if raw.len() < 4 {
-        return None;
-    }
-    let delay = u16::from_be_bytes([raw[0], raw[1]]);
-    let count = usize::from(u16::from_be_bytes([raw[2], raw[3]]));
-    let mut pos = 4;
-    let mut frames = Vec::with_capacity(count);
-    for _ in 0..count {
-        if pos + 4 > raw.len() {
-            return None;
-        }
-        let len = u32::from_be_bytes([raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]]) as usize;
-        pos += 4;
-        if pos + len > raw.len() {
-            return None;
-        }
-        frames.push(raw[pos..pos + len].to_vec());
-        pos += len;
-    }
-    Some((delay, frames))
 }
 
 pub fn social_event(app: &Rc<ChatPresenter>, event: SocialEvent) {
@@ -626,7 +338,7 @@ pub fn social_event(app: &Rc<ChatPresenter>, event: SocialEvent) {
     }
 }
 
-pub(super) fn install(app: &Rc<ChatPresenter>) {
+pub(in crate::chat) fn install(app: &Rc<ChatPresenter>) {
     let store = app.store();
     let a = app.clone();
     store.on_react(move |id, key| {
@@ -657,7 +369,7 @@ pub(super) fn install(app: &Rc<ChatPresenter>) {
     let a = app.clone();
     store.on_reaction_search_changed(move || sync(&a));
     let a = app.clone();
-    store.on_insert_emoji(move |key| insert_emoji(&a, key.as_str()));
+    store.on_insert_emoji(move |key| picker::insert_emoji(&a, key.as_str()));
     sync(app);
 }
 
@@ -740,138 +452,5 @@ fn change(app: &Rc<ChatPresenter>, name: &str, remove: bool) {
             Ok(()) => app.store().set_emoji_status("".into()),
             Err(e) => app.store().set_emoji_status(e.into()),
         },
-    );
-}
-
-fn scale_rgba(img: image::DynamicImage) -> image::RgbaImage {
-    let scaled = img
-        .resize(
-            EMOJI_SIDE,
-            EMOJI_SIDE,
-            image::imageops::FilterType::Lanczos3,
-        )
-        .into_rgba8();
-    let mut icon = image::RgbaImage::new(EMOJI_SIDE, EMOJI_SIDE);
-    image::imageops::overlay(
-        &mut icon,
-        &scaled,
-        i64::from((EMOJI_SIDE - scaled.width()) / 2),
-        i64::from((EMOJI_SIDE - scaled.height()) / 2),
-    );
-    icon
-}
-
-fn encode_png(rgba: &image::RgbaImage) -> Result<Vec<u8>, String> {
-    let mut out = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(rgba.clone())
-        .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    Ok(out.into_inner())
-}
-
-#[test]
-fn wide_images_have_transparent_margins_at_64x64() {
-    let img = image::RgbaImage::from_pixel(120, 60, image::Rgba([255, 0, 0, 255]));
-    let rgba = scale_rgba(image::DynamicImage::ImageRgba8(img));
-    assert_eq!(rgba.width(), EMOJI_SIDE);
-    assert_eq!(rgba.height(), EMOJI_SIDE);
-    let data = rgba.into_raw();
-    assert_eq!(data.len(), (EMOJI_SIDE * EMOJI_SIDE * 4) as usize);
-    assert_eq!(data[3], 0);
-    assert_eq!(data[(32 * EMOJI_SIDE * 4 + 3) as usize], 255);
-}
-
-#[test]
-fn sync_and_tick_preserve_vec_model_identity() {
-    let mut current: ModelRc<EmojiItem> = ModelRc::default();
-    let mut set_calls = 0;
-    let first_rows = vec![
-        EmojiItem {
-            key: ":party:".into(),
-            picture: Image::default(),
-            count: 0,
-            mine: true,
-            ..Default::default()
-        },
-        EmojiItem {
-            key: ":smile:".into(),
-            picture: Image::default(),
-            count: 1,
-            mine: false,
-            ..Default::default()
-        },
-    ];
-    sync_emoji_model(
-        current.clone(),
-        |m| {
-            set_calls += 1;
-            current = m;
-        },
-        first_rows,
-    );
-    assert_eq!(set_calls, 1);
-    let initial = current.clone();
-
-    // Subsequent sync updates the existing VecModel in place instead of replacing it.
-    sync_emoji_model(
-        current.clone(),
-        |m| {
-            set_calls += 1;
-            current = m;
-        },
-        vec![EmojiItem {
-            key: ":party:".into(),
-            picture: Image::default(),
-            count: 2,
-            mine: true,
-            ..Default::default()
-        }],
-    );
-    assert_eq!(set_calls, 1);
-    assert_eq!(current, initial);
-    assert_eq!(current.row_count(), 1);
-    assert_eq!(current.row_data(0).unwrap().count, 2);
-
-    // Ticking animated frames updates picture in place without replacing the model.
-    let buf = crate::pixels::rgba_from_bytes(&[255, 0, 0, 255], 1, 1).unwrap();
-    let frame = Image::from_rgba8(buf);
-    let mut anim_frames = BTreeMap::new();
-    anim_frames.insert(":party:".to_string(), frame.clone());
-    tick_emoji_model(&current, &anim_frames);
-    assert_eq!(current, initial);
-    assert_eq!(current.row_data(0).unwrap().picture, frame);
-}
-
-#[test]
-fn reactions_say_who_used_them() {
-    let (me, kalle, gone, stranger) = ([1; 32], [2; 32], [3; 32], [4; 32]);
-    let mut catalog = Catalog {
-        own: Some(me),
-        ..Catalog::default()
-    };
-    catalog.online.insert(kalle, "Kalle".into());
-    let reaction = |users: &[PublicKeyBytes], names: &[&str]| Reaction {
-        emoji: ":wave:".into(),
-        users: users.to_vec(),
-        names: names.iter().map(ToString::to_string).collect(),
-    };
-    // The current nickname wins over the stored one; offline people keep the stored one.
-    let all = reaction(&[kalle, me, gone], &["Old name", "Me", "Tappi"]);
-    assert_eq!(
-        catalog.who(&all),
-        "Kalle, Tappi and you reacted with :wave:"
-    );
-    assert_eq!(
-        catalog.who(&reaction(&[me], &["Me"])),
-        "You reacted with :wave:"
-    );
-    // An older server sends no names.
-    assert_eq!(
-        catalog.who(&reaction(&[kalle, gone, stranger], &[])),
-        "Kalle and 2 others reacted with :wave:"
-    );
-    assert_eq!(
-        catalog.who(&reaction(&[stranger], &[""])),
-        "Someone reacted with :wave:"
     );
 }
