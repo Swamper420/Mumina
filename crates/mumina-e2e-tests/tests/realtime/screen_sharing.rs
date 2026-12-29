@@ -22,8 +22,11 @@ fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mumina-screen-share-{tag}-{}", std::process::id()))
 }
 
-async fn wait_for_snapshot<F>(controller: &ClientController, timeout: Duration, mut pred: F)
-where
+pub(super) async fn wait_for_snapshot<F>(
+    controller: &ClientController,
+    timeout: Duration,
+    mut pred: F,
+) where
     F: FnMut(&mumina_client_core::ClientSnapshot) -> bool,
 {
     let deadline = Instant::now() + timeout;
@@ -67,8 +70,8 @@ async fn pull_encoded(
     frames
 }
 
-struct TestServer {
-    addr: SocketAddr,
+pub(super) struct TestServer {
+    pub addr: SocketAddr,
     store: ServerStore,
     fingerprint: String,
     shutdown_tx: watch::Sender<bool>,
@@ -76,7 +79,31 @@ struct TestServer {
     dir: PathBuf,
 }
 
-async fn start_server(tag: &str) -> TestServer {
+impl TestServer {
+    /// How to reach the server through a proxy.
+    pub fn at(&self, addr: SocketAddr) -> ServerAt<'_> {
+        ServerAt { server: self, addr }
+    }
+
+    pub async fn stop(self) {
+        let _ = self.shutdown_tx.send(true);
+        let _ = self.handle.await;
+        let _ = std::fs::remove_dir_all(self.dir);
+    }
+}
+
+pub(super) struct ServerAt<'a> {
+    server: &'a TestServer,
+    addr: SocketAddr,
+}
+
+impl<'a> From<&'a TestServer> for ServerAt<'a> {
+    fn from(server: &'a TestServer) -> Self {
+        server.at(server.addr)
+    }
+}
+
+pub(super) async fn start_server(tag: &str) -> TestServer {
     let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
     let fingerprint = format_cert_fingerprint(&cert.fingerprint_sha256);
     let dir = temp_dir(&format!("{tag}-server"));
@@ -98,12 +125,13 @@ async fn start_server(tag: &str) -> TestServer {
     }
 }
 
-async fn connect_client(
-    server: &TestServer,
+pub(super) async fn connect_client(
+    server: impl Into<ServerAt<'_>>,
     tag: &str,
     username: &str,
     configure: impl FnOnce(&mut mumina_client_core::ClientSettings),
 ) -> (ClientController, u16, PathBuf) {
+    let ServerAt { server, addr } = server.into();
     let dir = temp_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
     let controller = ClientController::open_in_dir(&dir).expect("open controller");
@@ -118,7 +146,7 @@ async fn connect_client(
             expected_fingerprint: Some(server.fingerprint.clone()),
             save_bookmark: false,
             bookmark_label: None,
-            ..invite_request(&server.store, server.addr, username).await
+            ..invite_request(&server.store, addr, username).await
         })
         .await
         .expect("connect")

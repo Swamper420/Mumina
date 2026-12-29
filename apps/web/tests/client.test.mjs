@@ -437,31 +437,56 @@ test('a late echo of Leave keeps the next call, a moderator removal still ends i
   assert.equal(voice.channelId, null);
 });
 
-test('WebTransport video chunks are joined into whole frames', async () => {
+test('WebTransport pictures and share sound are joined into whole frames', async () => {
+  const rust = readFileSync(new URL('../../../crates/mumina-protocol/src/lib.rs', import.meta.url), 'utf8');
+  const headerLen = Number(rust.match(/VIDEO_FRAME_HEADER_LEN: usize = (\d+)/)[1]);
   const frame = (payload) => {
-    const bytes = new Uint8Array(23 + payload.length);
-    new DataView(bytes.buffer).setUint32(19, payload.length);
-    bytes.set(payload, 23);
+    const bytes = new Uint8Array(headerLen + payload.length);
+    new DataView(bytes.buffer).setUint32(headerLen - 4, payload.length);
+    bytes.set(payload, headerLen);
     return bytes;
   };
-  const expected = [frame(new Uint8Array(3000).fill(7)), frame(Uint8Array.of(1, 2))];
-  const wire = Uint8Array.of(STREAM_KIND.VideoTrack, ...expected[0], ...expected[1]);
-  const got = [];
-  const transport = new MuminaTransport({ onVideo: (raw) => got.push(raw) });
   const stream = (bytes, size) => new ReadableStream({
     start(controller) {
       for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
       controller.close();
     },
   });
-  for (const size of [1, 700, wire.length]) {
-    got.length = 0;
-    await transport._readWtUni(stream(wire, size));
-    assert.deepEqual(got, expected);
+  const expected = [frame(new Uint8Array(3000).fill(7)), frame(Uint8Array.of(1, 2))];
+  const got = { pictures: [], sounds: [] };
+  const transport = new MuminaTransport({
+    onVideo: (raw) => got.pictures.push(raw),
+    onShareAudio: (raw) => got.sounds.push(raw),
+  });
+  for (const [kind, target, other] of [
+    [STREAM_KIND.VideoTrack, 'pictures', 'sounds'],
+    [STREAM_KIND.ShareAudio, 'sounds', 'pictures'],
+  ]) {
+    const wire = Uint8Array.of(kind, ...expected[0], ...expected[1]);
+    for (const size of [1, 700, wire.length]) {
+      got[target].length = 0;
+      await transport._readWtUni(stream(wire, size));
+      assert.deepEqual(got[target], expected);
+    }
+    got[target].length = 0;
+    const oversized = frame(Uint8Array.of(1));
+    new DataView(oversized.buffer).setUint32(headerLen - 4, 4 * 1024 * 1024 + 1);
+    await transport._readWtUni(stream(Uint8Array.of(kind, ...oversized), 700));
+    assert.deepEqual(got[target], []);
+    got[other].length = 0;
   }
-  got.length = 0;
-  const oversized = frame(Uint8Array.of(1));
-  new DataView(oversized.buffer).setUint32(19, 0xffffffff);
-  await transport._readWtUni(stream(Uint8Array.of(STREAM_KIND.VideoTrack, ...oversized), 700));
-  assert.deepEqual(got, []);
+});
+
+test('stream kinds and WebSocket tags are those of the server', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const kinds = read('../../../crates/mumina-protocol/src/lib.rs');
+  for (const [name, value] of Object.entries(STREAM_KIND)) {
+    assert.equal(Number(kinds.match(new RegExp(`\\b${name} = (0x[0-9a-fA-F]+)`))?.[1]), value, name);
+  }
+  const server = read('../../../crates/mumina-server/src/web/ws.rs');
+  const tags = [...read('../js/transport.js').matchAll(/^const (TAG_\w+) = (0x\w+)/gm)];
+  assert.ok(tags.length >= 8);
+  for (const [, name, value] of tags) {
+    assert.equal(server.match(new RegExp(`\\b${name}: u8 = (0x\\w+)`))?.[1], value, name);
+  }
 });

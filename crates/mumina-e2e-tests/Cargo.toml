@@ -24,3 +24,4 @@ mumina-racing.workspace = true
 mumina-server = { path = "../mumina-server" }
 mumina-video.workspace = true
 tokio.workspace = true
+tracing-subscriber.workspace = true

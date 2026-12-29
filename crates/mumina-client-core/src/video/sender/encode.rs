@@ -222,6 +222,7 @@ impl EncodeJob<'_> {
                 let queued = control.queue.push(Outgoing {
                     frame: out,
                     captured_at,
+                    blocked_before: control.blocked(),
                 });
                 if !queued {
                     return;

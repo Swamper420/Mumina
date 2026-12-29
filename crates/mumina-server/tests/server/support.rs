@@ -25,7 +25,7 @@ pub struct Server {
     pub dir: PathBuf,
     pub store: ServerStore,
     port: u16,
-    fingerprint: [u8; 32],
+    pub fingerprint: [u8; 32],
     shutdown: watch::Sender<bool>,
     handle: JoinHandle<Result<(), ServerError>>,
 }

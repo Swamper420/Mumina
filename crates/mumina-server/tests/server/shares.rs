@@ -18,9 +18,9 @@ use crate::accounts::clean_up;
 use crate::support::{Client, Server};
 
 const SOON: Duration = Duration::from_secs(5);
-const SIZE: (u16, u16) = (1280, 720);
+pub const SIZE: (u16, u16) = (1280, 720);
 
-fn start(generation: u32, format_rev: u16, (width, height): (u16, u16)) -> ControlMessage {
+pub fn start(generation: u32, format_rev: u16, (width, height): (u16, u16)) -> ControlMessage {
     ControlMessage::StartScreenShare {
         generation,
         format_rev,
@@ -54,18 +54,18 @@ fn picture(generation: u32, seq: u32, payload: Bytes) -> VideoFrame {
     }
 }
 
-fn delta(generation: u32, seq: u32) -> VideoFrame {
+pub fn delta(generation: u32, seq: u32) -> VideoFrame {
     picture(generation, seq, Bytes::from_static(b"delta"))
 }
 
-fn key(generation: u32, seq: u32) -> VideoFrame {
+pub fn key(generation: u32, seq: u32) -> VideoFrame {
     VideoFrame {
         flags: VideoFlags::KEYFRAME,
         ..picture(generation, seq, Bytes::from_static(b"key"))
     }
 }
 
-fn sound(generation: u32, seq: u32) -> VideoFrame {
+pub fn sound(generation: u32, seq: u32) -> VideoFrame {
     VideoFrame {
         codec: VideoCodec::Opus,
         width: 2,
@@ -75,7 +75,7 @@ fn sound(generation: u32, seq: u32) -> VideoFrame {
 }
 
 /// Send frames on a new stream.
-async fn stream(client: &Client, kind: StreamKind, frames: &[VideoFrame]) -> quinn::SendStream {
+pub async fn stream(client: &Client, kind: StreamKind, frames: &[VideoFrame]) -> quinn::SendStream {
     let mut send = client.conn.open_uni().await.expect("stream");
     let _ = send.set_priority(STREAM_PRIORITY_VIDEO);
     write_stream_kind(&mut send, kind).await.expect("kind");
@@ -83,16 +83,16 @@ async fn stream(client: &Client, kind: StreamKind, frames: &[VideoFrame]) -> qui
     send
 }
 
-async fn push(send: &mut quinn::SendStream, frames: &[VideoFrame]) {
+pub async fn push(send: &mut quinn::SendStream, frames: &[VideoFrame]) {
     for frame in frames {
         write_video_frame(send, frame).await.expect("frame");
     }
 }
 
 /// What a watcher gets, by kind of stream.
-struct Received {
-    pictures: mpsc::UnboundedReceiver<VideoFrame>,
-    sounds: mpsc::UnboundedReceiver<VideoFrame>,
+pub struct Received {
+    pub pictures: mpsc::UnboundedReceiver<VideoFrame>,
+    pub sounds: mpsc::UnboundedReceiver<VideoFrame>,
 }
 
 impl Received {
@@ -121,12 +121,12 @@ impl Received {
         Self { pictures, sounds }
     }
 
-    async fn picture(&mut self) -> VideoFrame {
+    pub async fn picture(&mut self) -> VideoFrame {
         let next = tokio::time::timeout(SOON, self.pictures.recv()).await;
         next.expect("a picture in time").expect("connected")
     }
 
-    async fn sound(&mut self) -> VideoFrame {
+    pub async fn sound(&mut self) -> VideoFrame {
         let next = tokio::time::timeout(SOON, self.sounds.recv()).await;
         next.expect("sound in time").expect("connected")
     }
@@ -140,7 +140,7 @@ impl Received {
     }
 }
 
-async fn join_voice(client: &mut Client) {
+pub async fn join_voice(client: &mut Client) {
     let channel_id = Some(1);
     client
         .send(ControlMessage::JoinChannel { channel_id })
@@ -151,7 +151,7 @@ async fn join_voice(client: &mut Client) {
         .await;
 }
 
-async fn started(client: &mut Client) -> ScreenShareInfo {
+pub async fn started(client: &mut Client) -> ScreenShareInfo {
     client
         .until("a share to start", |message| match message {
             ControlMessage::ScreenShareStarted(info) => Some(info),
@@ -179,7 +179,7 @@ async fn watch(client: &mut Client, presenter: &Client) {
         .await;
 }
 
-async fn keyframe_asked(client: &mut Client) {
+pub async fn keyframe_asked(client: &mut Client) {
     client
         .until("a keyframe request", |message| match message {
             ControlMessage::RequestVideoKeyframe => Some(()),
