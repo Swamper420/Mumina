@@ -45,6 +45,13 @@ const WINDOWS_HEADERS: [&str; 3] = [
 const FFMPEG_D3D11_SOURCE: &str = "csrc/mumina_d3d11_ffmpeg.cpp";
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        println!("cargo:rerun-if-changed=csrc/mumina_v4l2.c");
+        cc::Build::new()
+            .file("csrc/mumina_v4l2.c")
+            .flag("-std=gnu11")
+            .compile("mumina_v4l2");
+    }
     println!("cargo::rustc-check-cfg=cfg(mumina_ffmpeg)");
     println!("cargo::rustc-check-cfg=cfg(mumina_dxgi)");
     println!("cargo::rustc-check-cfg=cfg(mumina_pipewire)");

@@ -13,7 +13,6 @@ mod portal_request;
 mod x11;
 
 use std::env;
-use std::process::Command;
 
 use tracing::warn;
 
@@ -95,26 +94,6 @@ pub fn list_linux_sources() -> Vec<ScreenSource> {
     }
 
     sources
-}
-
-/// Strip environment variables that an AppImage runtime pointed into its own mount (`$APPDIR`)
-/// so system helpers such as `gst-launch-1.0` load the system's libraries and plugins.
-pub(super) fn scrub_appimage_env(cmd: &mut Command) {
-    let Some(appdir) = env::var_os("APPDIR") else {
-        return;
-    };
-    let appdir = appdir.to_string_lossy().into_owned();
-    if appdir.is_empty() {
-        return;
-    }
-    for (key, value) in env::vars_os() {
-        if key == "PATH" {
-            continue;
-        }
-        if value.to_string_lossy().contains(appdir.as_str()) {
-            cmd.env_remove(&key);
-        }
-    }
 }
 
 pub fn open_linux_capturer(

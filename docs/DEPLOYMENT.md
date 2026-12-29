@@ -339,6 +339,9 @@ linked**, and the build needs only its headers:
 - **Linux GPU encode/decode** needs the VA-API driver for your GPU (`intel-media-driver` or
   `mesa-va-drivers`) or the NVIDIA driver (NVENC/NVDEC). Windows needs only the normal GPU driver.
 
+- Linux webcams need read/write access to the appropriate `/dev/videoN` node.
+  Mumina uses V4L2 streaming directly for YUYV, NV12, RGB, BGR and MJPEG cameras.
+  Metadata-only nodes are skipped.
 - **Screen-share sound** works on Windows 10 2004+ and on Linux with a running PipeWire
   server and `libpipewire-0.3.so.0`. Linux can also isolate one playing app. Both platforms
   exclude Mumina’s own playback by default.

@@ -17,6 +17,7 @@ tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+zune-jpeg = "0.5.17"
 libc = "0.2"
 x11rb = { version = "0.14", default-features = false, features = ["damage", "randr", "shm", "xfixes"] }
 
