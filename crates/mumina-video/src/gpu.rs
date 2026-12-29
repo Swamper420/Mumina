@@ -5,8 +5,10 @@
 
 #[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::VideoError;
 #[cfg(target_os = "linux")]
@@ -18,6 +20,9 @@ use crate::capture::cursor::CursorImage;
 pub enum GpuSurface {
     #[cfg(target_os = "linux")]
     DmaBuf(Arc<DmaBuf>),
+    /// A BGRA texture. Captured pictures and decoded ones look the same.
+    #[cfg(target_os = "windows")]
+    D3d11(Arc<crate::d3d11::D3d11Texture>),
 }
 
 impl GpuSurface {
@@ -27,7 +32,9 @@ impl GpuSurface {
         match self {
             #[cfg(target_os = "linux")]
             Self::DmaBuf(buffer) => with_converter(|gpu| gpu.read_bgra(buffer, out)),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            Self::D3d11(texture) => texture.read_bgra(out),
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             _ => {
                 let _ = out;
                 Err(VideoError::CaptureFailed(

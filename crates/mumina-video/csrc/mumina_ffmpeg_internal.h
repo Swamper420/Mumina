@@ -147,6 +147,7 @@ struct MffEncoderConfig {
 enum MffLiveBitrate { MFF_LIVE_UNSUPPORTED = 0, MFF_LIVE_SEAMLESS = 1, MFF_LIVE_KEYFRAME = 2 };
 
 struct MffVaapiRate;
+struct MffD3d11;
 
 struct MffEncoder {
     AVCodecContext *ctx = nullptr;
@@ -163,6 +164,7 @@ struct MffEncoder {
     int64_t next_pts = 0;
     MffLiveBitrate live = MFF_LIVE_UNSUPPORTED;
     MffVaapiRate *vaapi_rate = nullptr;
+    MffD3d11 *d3d11 = nullptr; // Windows: opened for textures on this device
 };
 
 // Stamp a finished picture in the encoder's own pixel format and hand it to FFmpeg.
@@ -195,4 +197,16 @@ struct MffDecoder {
 MffVaapiRate *vaapi_rate_attach(AVBufferRef *hw_device);
 void vaapi_rate_set(MffVaapiRate *r, int64_t bits_per_second, int64_t vbv_bits);
 void vaapi_rate_detach(MffVaapiRate *r);
+#endif
+
+#ifdef _WIN32
+// ---------------------------------------------------------------------------------------
+// Direct3D 11 input (mumina_d3d11_ffmpeg.cpp)
+// ---------------------------------------------------------------------------------------
+
+// Set `e->ctx` up, before it is opened, for textures on `device` (an ID3D11Device).
+int d3d11_encoder_attach(MffEncoder *e, const char *name, void *device, char *err, int errlen);
+// Encode an NV12 picture from CPU memory with such an encoder.
+int d3d11_encoder_upload(MffEncoder *e, const AVFrame *nv12, int force_idr, char *err, int errlen);
+void d3d11_encoder_free(MffD3d11 *g);
 #endif

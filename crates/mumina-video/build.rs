@@ -27,17 +27,34 @@ const FFMPEG_SOURCES: [&str; 6] = [
     "csrc/mumina_media.cpp",
 ];
 
+/// The Windows shims that need nothing but the Windows SDK.
+const WINDOWS_SOURCES: [&str; 5] = [
+    "csrc/mumina_d3d11.cpp",
+    "csrc/mumina_d3d11_pointer.cpp",
+    "csrc/mumina_d3d11_convert.cpp",
+    "csrc/mumina_dxgi.cpp",
+    "csrc/mumina_camera.cpp",
+];
+const WINDOWS_HEADERS: [&str; 3] = [
+    "csrc/mumina_d3d11.h",
+    "csrc/mumina_d3d11_pointer.h",
+    "csrc/mumina_d3d11_convert.h",
+];
+/// Direct3D 11 pictures into and out of FFmpeg.
+const FFMPEG_D3D11_SOURCE: &str = "csrc/mumina_d3d11_ffmpeg.cpp";
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(mumina_ffmpeg)");
     println!("cargo::rustc-check-cfg=cfg(mumina_dxgi)");
     println!("cargo::rustc-check-cfg=cfg(mumina_pipewire)");
-    build_dxgi_capture();
+    build_windows_shims();
     build_pipewire_capture();
 
     println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg_internal.h");
     for file in FFMPEG_SOURCES {
         println!("cargo:rerun-if-changed={file}");
     }
+    println!("cargo:rerun-if-changed={FFMPEG_D3D11_SOURCE}");
     println!("cargo:rerun-if-env-changed=MUMINA_FFMPEG_DIR");
     println!("cargo:rerun-if-env-changed=MUMINA_REQUIRE_FFMPEG");
     println!("cargo:rerun-if-env-changed=MUMINA_DISABLE_FFMPEG");
@@ -72,6 +89,9 @@ fn main() {
         .files(FFMPEG_SOURCES)
         .define("__STDC_CONSTANT_MACROS", None)
         .warnings(false);
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        build.file(FFMPEG_D3D11_SOURCE);
+    }
     for dir in &include_dirs {
         build.include(dir);
     }
@@ -122,16 +142,17 @@ fn build_pipewire_capture() {
     println!("cargo:rustc-cfg=mumina_pipewire");
 }
 
-/// DXGI Desktop Duplication capture (Windows SDK headers only; no third-party dependency).
-fn build_dxgi_capture() {
-    println!("cargo:rerun-if-changed=csrc/mumina_dxgi.cpp");
-    println!("cargo:rerun-if-changed=csrc/mumina_camera.cpp");
+/// Screen and camera capture and Direct3D 11 pictures (Windows SDK headers only; no third-party
+/// dependency).
+fn build_windows_shims() {
+    for file in WINDOWS_SOURCES.iter().chain(&WINDOWS_HEADERS) {
+        println!("cargo:rerun-if-changed={file}");
+    }
     if !env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
         return;
     }
     let mut build = cc::Build::new();
-    build.cpp(true).file("csrc/mumina_dxgi.cpp").warnings(false);
-    build.file("csrc/mumina_camera.cpp");
+    build.cpp(true).files(WINDOWS_SOURCES).warnings(false);
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
         build.flag("/std:c++17").flag("/EHsc");
     } else {

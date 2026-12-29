@@ -15,7 +15,7 @@ pub(super) struct RawEncoder {
 }
 
 #[repr(C)]
-struct MffEncoderConfig {
+pub(super) struct MffEncoderConfig {
     encoder: *const c_char,
     width: i32,
     height: i32,
@@ -76,6 +76,9 @@ pub struct H264Encoder {
     raw: *mut RawEncoder,
     name: String,
     config: H264EncoderConfig,
+    /// The device whose textures it takes.
+    #[cfg(target_os = "windows")]
+    device: Option<crate::d3d11::ComRef>,
     #[cfg(target_os = "linux")]
     gpu: super::gpu_input::GpuInput,
 }
@@ -87,6 +90,16 @@ unsafe impl Send for H264Encoder {}
 impl H264Encoder {
     /// Open the named FFmpeg encoder (e.g. `h264_vaapi`, `h264_nvenc`, `h264_mf:hw`).
     pub fn open(name: &str, config: &H264EncoderConfig) -> Result<Self, VideoError> {
+        Self::open_on(name, config, None)
+    }
+
+    /// `gpu` is a picture of the kind that will be encoded, for encoders that have to be opened on
+    /// the device it is on.
+    fn open_on(
+        name: &str,
+        config: &H264EncoderConfig,
+        gpu: Option<&GpuSurface>,
+    ) -> Result<Self, VideoError> {
         ensure_loaded()?;
         let c_name = CString::new(name)
             .map_err(|_| VideoError::CodecUnavailable("invalid encoder name".into()))?;
@@ -110,7 +123,14 @@ impl H264Encoder {
         };
         let mut err = ErrBuf::new();
         // SAFETY: `raw_cfg` and `c_name` outlive the call; error buffer length is correct.
-        let raw = unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) };
+        let raw = match gpu {
+            #[cfg(target_os = "windows")]
+            Some(GpuSurface::D3d11(texture)) => unsafe {
+                super::d3d11::open_encoder(&raw_cfg, texture, &mut err)
+            },
+            // Elsewhere the encoder finds out with the first picture.
+            _ => unsafe { mff_encoder_open(&raw_cfg, err.ptr(), ERR_LEN as c_int) },
+        };
         if raw.is_null() {
             return Err(VideoError::CodecUnavailable(err.message()));
         }
@@ -118,6 +138,8 @@ impl H264Encoder {
             raw,
             name: name.to_string(),
             config: *config,
+            #[cfg(target_os = "windows")]
+            device: gpu.map(|GpuSurface::D3d11(texture)| texture.device().clone()),
             #[cfg(target_os = "linux")]
             gpu: super::gpu_input::GpuInput::default(),
         })
@@ -137,7 +159,7 @@ impl H264Encoder {
         gpu: Option<&GpuSurface>,
     ) -> Result<Self, VideoError> {
         const PROBE_FRAMES: u32 = 16;
-        let mut enc = Self::open(name, config)?;
+        let mut enc = Self::open_on(name, config, gpu)?;
         let w = u32::from(config.width & !1);
         let h = u32::from(config.height & !1);
         let probe = match gpu {
@@ -187,7 +209,7 @@ impl H264Encoder {
         if received < sent {
             // Encoder still holds test frames internally; reopen so they never reach watchers.
             drop(enc);
-            enc = Self::open(name, config)?;
+            enc = Self::open_on(name, config, gpu)?;
         }
         Ok(enc)
     }
@@ -211,9 +233,15 @@ impl H264Encoder {
     #[must_use]
     pub fn accepts(&self, surface: &GpuSurface) -> bool {
         match surface {
+            // The encoder keeps its device alive, so no other can have the same address.
+            #[cfg(target_os = "windows")]
+            GpuSurface::D3d11(texture) => self
+                .device
+                .as_ref()
+                .is_some_and(|device| device.as_ptr() == texture.raw_device()),
             #[cfg(target_os = "linux")]
             GpuSurface::DmaBuf(_) => self.gpu.usable(),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             _ => false,
         }
     }
@@ -258,6 +286,14 @@ impl H264Encoder {
         frame: &CapturedFrame,
         force_idr: bool,
     ) -> Result<Vec<EncodedPacket>, VideoError> {
+        #[cfg(target_os = "windows")]
+        if let Some(surface @ GpuSurface::D3d11(texture)) = &frame.surface
+            && self.accepts(surface)
+        {
+            // SAFETY: live handle, and `accepts` made sure that the texture is on its device.
+            unsafe { super::d3d11::send(self.raw, texture, force_idr) }?;
+            return self.drain();
+        }
         #[cfg(target_os = "linux")]
         if let Some(GpuSurface::DmaBuf(picture)) = &frame.surface {
             self.send_gpu(picture, force_idr)?;

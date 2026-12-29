@@ -12,12 +12,17 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod linux_camera;
 pub mod pace;
+#[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // only its tests run elsewhere
+mod win_logic;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 mod windows_camera;
 #[cfg(all(target_os = "windows", mumina_dxgi))]
 mod windows_dxgi;
+#[cfg(target_os = "windows")]
+mod windows_gdi;
 
 /// Pluggable screen capture source polled on a dedicated OS capture thread.
 pub trait ScreenCapturer: Send {

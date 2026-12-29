@@ -4,11 +4,11 @@ use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 
 use super::{ERR_LEN, ErrBuf};
-use crate::VideoError;
 use crate::hw::{DecodeTarget, DecodedPicture, DecodedPixelFormat, ensure_loaded, fit_dimensions};
+use crate::{GpuSurface, VideoError};
 
 #[repr(C)]
-struct RawDecoder {
+pub(super) struct RawDecoder {
     _private: [u8; 0],
 }
 
@@ -59,6 +59,8 @@ const SPARE_BUFFERS: usize = 4;
 pub struct H264Decoder {
     raw: *mut RawDecoder,
     spare: Vec<Vec<u8>>,
+    #[cfg(target_os = "windows")]
+    exporter: super::d3d11::Exporter,
 }
 
 // SAFETY: exclusively owned handle used only through `&mut self` on one thread at a time.
@@ -89,6 +91,8 @@ impl H264Decoder {
         Ok(Self {
             raw,
             spare: Vec::new(),
+            #[cfg(target_os = "windows")]
+            exporter: super::d3d11::Exporter::default(),
         })
     }
 
@@ -180,9 +184,28 @@ impl H264Decoder {
         Ok(pictures)
     }
 
-    /// The picture just received, left where it is on the GPU. `None` if the decoder can't share it.
+    /// The picture just received, left where it is on the GPU. `None` if this one has to go
+    /// through CPU memory.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn export(&mut self, width: u16, height: u16) -> Option<DecodedPicture> {
+        Some(DecodedPicture {
+            width,
+            height,
+            format: DecodedPixelFormat::Nv12,
+            data: Vec::new(),
+            surface: Some(self.surface(width, height)?),
+            timestamp_us: None,
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    fn surface(&mut self, width: u16, height: u16) -> Option<GpuSurface> {
+        // SAFETY: live handle, always the same one.
+        unsafe { self.exporter.export(self.raw, width, height) }
+    }
+
     #[cfg(target_os = "linux")]
-    fn export(&self, width: u16, height: u16) -> Option<DecodedPicture> {
+    fn surface(&self, _width: u16, _height: u16) -> Option<GpuSurface> {
         let mut err = ErrBuf::new();
         let buffer = super::dmabuf::describe(|out| {
             // SAFETY: live handle, a description to fill in and an error buffer.
@@ -190,17 +213,10 @@ impl H264Decoder {
         })
         .inspect_err(|_| tracing::debug!(error = err.message(), "keeping to CPU pictures"))
         .ok()??;
-        Some(DecodedPicture {
-            width,
-            height,
-            format: DecodedPixelFormat::Nv12,
-            data: Vec::new(),
-            surface: Some(crate::GpuSurface::DmaBuf(std::sync::Arc::new(buffer))),
-            timestamp_us: None,
-        })
+        Some(GpuSurface::DmaBuf(std::sync::Arc::new(buffer)))
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn export(&self, _width: u16, _height: u16) -> Option<DecodedPicture> {
         None
     }
