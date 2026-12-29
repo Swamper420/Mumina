@@ -93,7 +93,7 @@ Available quota subtracts unique stored content and the full declared sizes of a
 
 Unlisted attachments have no visible chat or library link. The unlisted byte count includes only content with no listed copy. Bots and pending posts can still need those files. The command leaves them in place.
 
-See [`deploy/mumina-server.toml.example`](../deploy/mumina-server.toml.example) for all configuration options (`max_users`, `max_upload_bytes`, `max_media_storage_bytes`, `allow_member_invites`, and optional `tls_cert_path` / `tls_key_path`).
+See [`deploy/mumina-server.toml.example`](../deploy/mumina-server.toml.example) for all configuration options (`max_users`, `max_upload_bytes`, `max_media_storage_bytes`, `max_screen_share_bitrate_kbps`, `allow_member_invites`, and optional `tls_cert_path` / `tls_key_path`).
 
 ### 2.1 Upgrading from v8
 
@@ -305,12 +305,21 @@ Swiping Mumina away from the recent apps disconnects it.
 
 ### 7.1 H.264 Screen Sharing (FFmpeg)
 
+**Bandwidth.** Before the first share, the client measures the upload to the server for a few seconds
+(40 MiB at most). A share uses up to 60 % of the result. The server sends every share once to each viewer, so its own
+upload is what usually runs out first: five viewers of a 20 Mbit/s share need 100 Mbit/s. To limit
+that, set `max_screen_share_bitrate_kbps` in `mumina-server.toml`. The clients then offer only the
+qualities that fit.
+
+**No fallback.** Shares are always H.264. A computer without a working H.264 encoder cannot share its
+screen, and says so.
+
 Gameplay screen sharing uses hardware H.264 through FFmpeg. FFmpeg is **loaded at runtime, never
 linked**, and the build needs only its headers:
 
 - **Development:** install FFmpeg development headers (`libavcodec-dev libavutil-dev libswscale-dev`
   on Debian/Ubuntu, `ffmpeg` on Arch). `build.rs` finds them via `pkg-config`. Without them the
-  client builds with JPEG-only screen sharing (it prints a cargo warning).
+  client builds, but can neither share nor watch screens (it prints a cargo warning).
 - **Release builds:** set `MUMINA_FFMPEG_DIR` to an extracted FFmpeg shared build (with `include/`,
   `lib/` or `bin/`) and set `MUMINA_REQUIRE_FFMPEG=1` so a missing FFmpeg fails the build. CI uses a
   SHA-256-pinned **LGPL** BtbN build (see `.github/workflows/release.yml`). It bundles

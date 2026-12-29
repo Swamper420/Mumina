@@ -58,7 +58,7 @@ sudo apt-get install build-essential cmake pkg-config libasound2-dev libdbus-1-d
     libfontconfig1-dev libfreetype-dev libxkbcommon-dev libopus-dev ffmpeg
 ```
 
-For H.264 screen sharing and video playback, also install the FFmpeg headers (`libavcodec-dev libavutil-dev libswscale-dev libavformat-dev libswresample-dev`). Without them, screen sharing falls back to JPEG tiles. Linux webcams also use GStreamer (`gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good`).
+For H.264 screen sharing and video playback, also install the FFmpeg headers (`libavcodec-dev libavutil-dev libswscale-dev libavformat-dev libswresample-dev`). Without them, screens cannot be shared or watched. Linux webcams also use GStreamer (`gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good`).
 
 ```sh
 # Server

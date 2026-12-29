@@ -53,7 +53,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-chicken/            # Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds (`sfx/`), roaming simulation
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
-│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments + pure-Rust tile-delta JPEG fallback (NO net/tokio/GUI)
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments; still-image JPEG encoder (NO net/tokio/GUI)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   ├── mumina-session/            # Shared headless QUIC sessions, auth, chat, files, media transfers, panels and party clocks
@@ -183,14 +183,18 @@ Protocol v10 requires matching clients, bots and servers. Keep the ServerHello f
 - `0x0D` **`Racing`** opens an optional bidirectional CBOR race stream after authentication (§4.6). This replaces tags 0x0B and 0x0C. The new track layout, 16-bit coordinates, 15° headings, sinking timer, impact data, spectators (`Prop::Spectator`, `Car.stained`, `Standings.downed`) require matching race clients and servers. Newer fields (`Track.hills`, `Car.damage`, `Car.line_grip`, `Paint.tires`, `LobbySummary.host_id`) have serde defaults, and `WatchLobbies` as the opening frame streams the list of open rooms instead of answering once. Clients up to 8.4 cannot decode the `Huge` layout and ignore circuits with more than 768 objects or 24 checkpoints. Existing v7 handshakes, voice, chat and control frames are unchanged.
 - `0x0F` **`Coop`** opens an optional bidirectional CBOR pet-chicken stream after authentication (§4.7, ADR 0014): `CoopRequest` up, `CoopEvent` down. A server without it leaves the feature unavailable; nothing else in v7 changes.
 - `0x0E` **`TrackLibrary`** carries one authenticated `TrackRequest` and `TrackResponse` per stream. List, save and remove return a catalog of names and ownership flags. Load returns a single validated circuit. Library operations work independently of joining the grid.
-- `0x10` **`VideoTrack`** (unidirectional QUIC stream of 23-byte binary-header `VideoFrame` packets):
-  - Codecs: `VideoCodec::H264` (one Annex-B access unit per frame, IDRs always carry SPS/PPS), or the fallbacks `Jpeg` and `JpegTiles`.
-  - The server stays codec-blind and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once) through bounded per-watcher queues.
-  - A watcher that drops a frame is gated until the next keyframe. Keyframe requests (`RequestScreenShareKeyframe`) are coalesced and rate-limited.
-  - The server reports presenter uplink queueing (`VideoUplinkReport`) for delay-based adaptive bitrate.
+- `0x10` **`VideoTrack`** (unidirectional QUIC stream of `VideoFrame`s: a 33-byte binary header and at most 4 MiB of payload; see ADR 0022):
+  - The codec is always `VideoCodec::H264`: one Annex-B access unit per frame, and IDRs carry SPS/PPS. Tags 1 and 2 (the JPEG codecs up to v9) are refused.
+  - The header carries the share's `generation`, a `format_rev` that goes up with every change of size or frame rate, a `seq` without gaps and the capture time in microseconds. A new `format_rev` starts with a keyframe.
+  - The server stays codec-blind, validates each header and stamps the authenticated `sender_id`. It forwards each presenter's stream to every subscribed watcher (`ControlMessage::WatchScreenShare{presenter, watch}`; a viewer may watch many presenters at once).
+  - Each watcher has its own picture queue, limited to 500 ms, about 8 MiB and max(2 × fps, 64) frames. On overflow it is dropped and the watcher continues at the next keyframe. Keyframe requests (`RequestScreenShareKeyframe`) are coalesced and rate-limited.
+  - `StartScreenShare` with the running generation is an update and keeps the watchers. Another generation is a new share.
+  - Every 250 ms in which anything arrived, the presenter gets a `VideoUplinkReport` with the queue delay (a median, so that single lost packets do not count) and the cumulative bytes of the generation.
+  - `max_screen_share_bitrate_kbps` in `mumina-server.toml` is advertised in `ServerCapabilities`. A higher announced bitrate is refused, and a share that stays above 125 % of it is stopped with a reason.
   - A lagging viewer can ask for a fresh watcher stream (`ResyncScreenShare`). Replaced streams are reset with `VIDEO_STREAM_RESTART_CODE`.
-  - Video streams run at QUIC priority -1, below chat and voice. See ADR 0002.
-  - **Share sound (ADR 0005):** a presenter may interleave `VideoCodec::Opus` frames (48 kHz stereo, 40 ms packets) with the pictures on the same track. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. The server forwards audio frames without keyframe gating, and a full watcher queue drops only the audio packet, never re-gating the picture.
+  - Video streams run at QUIC priority -1, below chat and voice.
+- `0x13` **`ShareAudio`** (unidirectional, priority 0): the sound of a share as `VideoFrame`s with `VideoCodec::Opus` (48 kHz stereo, 40 ms packets), on the clock and generation of the pictures. Large keyframes and resets of `VideoTrack` do not hold it up. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. Each watcher has a queue of 12 packets that drops the oldest.
+- `VideoProbe` (bidirectional): the upload test. The client sends generated records, and the server reports every 250 ms what arrived and how late. Limits: 40 MiB, 10 s, one per account, two per server, 3 s between two tests.
 
 ### 4.4 Bots & Watch Parties (see `docs/adr/0004-bots-and-watch-parties.md`)
 - **Bots:**
@@ -346,27 +350,31 @@ Global hotkeys differ sharply between Windows, Linux X11, and Linux Wayland. `mu
   - Linux: Wayland portal + PipeWire/GStreamer, or X11. X11 sources are listed only in X11 sessions: under Wayland `DISPLAY` is rootless XWayland, whose root window cannot be read (`XGetImage` → `BadMatch`). Xlib calls run inside a scoped `XErrorTrap`, so X protocol errors become `VideoError`s instead of reaching Xlib's default handler, which calls `exit()`.
   - Windows: DXGI Desktop Duplication, falling back to GDI at runtime.
   - Cameras use the same single presenter track and watch controls. Linux uses GStreamer V4L2, Windows uses Media Foundation, and Android passes NV21 previews through a JNI bridge for rotation and conversion in `mumina-video` (`phone_camera`), which can also composite the rear and front cameras into one picture where the phone streams both at once. Camera shares leave voice controls and saved screen audio preferences unchanged.
-  - Capture runs on a dedicated OS thread feeding a newest-wins frame slot.
-- **Encode (`mumina-video::screen_encoder`, dedicated OS thread):**
-  - `ScreenEncoder::open` never fails. It tries hardware H.264 (NVENC/AMF/QSV/VA-API/MF), then software (x264/OpenH264), then JPEG tiles, and records the outcome in `EncoderInfo` (shown in the UI).
+  - Capture runs on a dedicated OS thread feeding a newest-wins frame slot. Every backend draws the pointer into the picture.
+- **Setup (`mumina-client-core::share`, `controller/share_desk.rs`):** The Share Screen dialog only renders `ShareSetup` and sends intents. Screens and windows cannot be shared before the setup is complete; cameras start at 1080p and 30 fps without it.
+  - `upload_test` measures the upload to the server (`measure` decides, without I/O or a clock, so it runs against simulated links). Rates double from 1 to at most 64 Mbit/s. A rate just below the limit is then held for 2.6 s, and only a held rate counts.
+  - A result is reused for 7 days for the same server and network (`upload_tests.toml`). `route` identifies the network by a hash, never by a name or an address. Where the network cannot be identified, the result lasts as long as the connection.
+  - `device` opens the source and times the encoder with it. `eligible` offers the pairs of the table in `quality` that fit into 60 % of the measured upload, the server's limit, the source, and what the encoder sustains with 20 % to spare.
+- **Encode (`mumina-video::screen_encoder`, dedicated OS thread):** H.264 only, hardware first (NVENC/AMF/QSV/VA-API/MF), then software (x264/OpenH264). `open` fails when none works, and nothing is announced then. Keyframes come every 2 s.
   - FFmpeg is loaded at runtime by the C++ shim in `csrc/` (never linked). Search order: `MUMINA_FFMPEG_LIB_DIR`, the bundled `ffmpeg/` resource dir, then the OS path.
-- **Rate control:** `AbrController` reacts to server `VideoUplinkReport` queue delay. It backs off bitrate quickly, recovers slowly, and halves the frame rate under heavy congestion. Static screens are re-encoded as forced IDRs when a watcher needs one.
+- **Send (`mumina-client-core::video::sender`):**
+  - `Pacer` books every byte of a share. No rolling second exceeds the budget, at most 175 ms of it leave at once, and part of it stays free for the sound.
+  - When the queue is behind, pictures are skipped *before* they are encoded, so no reference is ever missing. A picture that would arrive too late is dropped together with everything up to the next keyframe.
+  - `Adaptation` follows `VideoUplinkReport`. The time that pictures waited for our own budget is subtracted first. Under pressure it trims the bitrate of the open encoder, then lowers the resolution, then the frame rate. It goes back up in steps after 15 to 20 healthy seconds, and undoes a step that brings the queue back. Encoder overload is tracked apart from the network.
+  - `share_monitor` looks at the route every 3 s. On another network the share pauses. It goes on with the stored result for that network, or ends and asks for a test.
+  - `MUMINA_SHARE_VIDEO_KBPS` fixes the video bitrate for benchmarks, within the budget. It is not a setting.
 - **Receive (`mumina-client-core::video::VideoSinkHub`):**
-  - One sink per presenter. Each sink validates the chain (sequence contiguity plus keyframe entry) and ignores stale stream generations.
-  - A sink resyncs when local queueing delay exceeds 900 ms. It requests keyframes only while the UI is actively pulling.
-  - Optional native decoding (FFmpeg hwaccel) runs on a dedicated OS thread.
-- **UI playback (`apps/desktop/src/video.rs`):**
-  - One Tokio task per watched presenter (and the local preview) long-polls `ClientController::pull_video` in `VideoPullMode::Decoded { Rgba, ≤1920×1080 }`. H.264 is decoded natively by FFmpeg (hwaccel when available); JPEG-tile streams arrive as `VideoPull::Encoded` and are composited in `pixels::JpegCompositor`.
-  - The newest picture goes to the UI thread through a `tokio::sync::watch` channel as a `SharedPixelBuffer`, so slow frames are skipped rather than queued, and is shown as a Slint `Image`.
-  - Each watched presenter gets its own tile in a grid with focus, fit, original size, and fullscreen controls. Fullscreen uses the native desktop window and keeps the selected stream mounted.
-
+  - One sink per presenter. Each sink validates the chain (sequence contiguity plus keyframe entry) and ignores older streams and generations.
+  - A decoder thread per sink decodes in order. When pictures wait longer than 350 ms for it, it goes on at the next keyframe. Hardware decoding falls back to software.
+  - A sink resyncs when the queueing delay exceeds 900 ms. It requests keyframes only while the UI is actively pulling, and none at all during a lasting problem, so that a slow viewer does not cost the others quality.
+  - `VideoStreamTelemetry.problem` says why a share plays badly *here*: not supported, decoder too slow, or download too slow. The viewer offers Retry and Stop watching.
 ### 6.4.1 Screen-Share Sound (see `docs/adr/0005-screen-share-audio.md`)
 - **Capture (`mumina-audio::share_audio`):**
   - Windows: WASAPI *process loopback* (`ActivateAudioInterfaceAsync("VAD\Process_Loopback")`) in **exclude** mode on Mumina's own process tree, so viewers hear all system sound except Mumina (no voice echo). The C++ shim lives in `crates/mumina-audio/csrc/mumina_loopback.cpp`; it needs Windows 10 2004 or newer.
   - Linux: one chosen application. `pw-record` opens an unconnected 48 kHz stereo capture node, and a linker thread watches `pw-dump` once per second and `pw-link`s every output stream of the chosen app (keyed by `application.process.binary`) to it. Mumina's own streams are never offered. Needs `pw-record`, `pw-dump` and `pw-link` (PipeWire tools) on `PATH`.
   - `SyntheticShareAudio` (a tone) serves headless tests.
-- **Send (`mumina-client-core::video::share_audio_tx`):** a dedicated `mumina-share-audio-enc` OS thread encodes 40 ms stereo Opus (`Application::Audio`, 128 kbps) and queues packets to the share's writer, which prefers audio over video. Packets are dropped (and counted) when the queue is full.
-- **Receive (`share_audio_rx`):** one `mumina-share-audio-play` OS thread per watched presenter decodes and feeds its own RT-safe `MediaAudioOutput` stream. A 60 ms cushion follows each underrun, and queued audio beyond 300 ms is skipped so sound stays near the picture. Per-presenter volume (0–200 %) and mute live in the viewer tile; deafen silences shared sound too.
+- **Send (`mumina-client-core::video::share_audio_tx`):** a dedicated `mumina-share-audio-enc` OS thread encodes 40 ms stereo Opus (`Application::Audio`, 128 kbps) and queues packets for the share's sound task, which has a `ShareAudio` stream of its own. A packet that finds no room in the budget within 120 ms is dropped and counted.
+- **Receive (`share_audio_rx`):** one `mumina-share-audio-play` OS thread per watched presenter decodes and feeds its own RT-safe `MediaAudioOutput` stream. A 60 ms cushion follows each underrun, and queued audio beyond 300 ms is skipped. `AvSync` compares when pictures and sound with the same timestamp are shown and heard, and adds silence or skips packets when they are more than 45 ms apart. Per-presenter volume (0–200 %) and mute live in the viewer tile; deafen silences shared sound too.
 - **Settings:** `screen_share_audio` (default on) and `screen_share_audio_app` (last Linux app). If capture cannot open, the share starts without sound and the UI shows a notice.
 
 ### 6.5 Bot Voice & Stereo Music I/O (`mumina-bot`, see `docs/adr/0006-stereo-bot-audio-and-music-bot.md`)
