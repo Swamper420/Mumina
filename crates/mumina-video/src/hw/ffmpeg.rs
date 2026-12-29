@@ -473,9 +473,32 @@ impl H264Decoder {
                 format,
                 data,
                 surface: None,
+                timestamp_us: None,
             });
         }
         Ok(pictures)
+    }
+
+    /// [`Self::decode`] for decoders that need the presentation time. FFmpeg finishes the picture
+    /// of an access unit before it returns.
+    pub fn decode_at(
+        &mut self,
+        access_unit: &[u8],
+        _timestamp_us: u64,
+        target: &DecodeTarget,
+    ) -> Result<Vec<DecodedPicture>, VideoError> {
+        self.decode(access_unit, target)
+    }
+
+    /// Pictures finished since the last call, without waiting.
+    pub fn poll(&mut self, _target: &DecodeTarget) -> Result<Vec<DecodedPicture>, VideoError> {
+        Ok(Vec::new())
+    }
+
+    /// Whether pictures are still on their way, so that [`Self::poll`] is worth calling.
+    #[must_use]
+    pub const fn has_pending(&self) -> bool {
+        false
     }
 }
 

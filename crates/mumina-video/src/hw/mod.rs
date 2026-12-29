@@ -216,6 +216,9 @@ pub struct DecodedPicture {
     /// Pixels in CPU memory, tightly packed. Empty when the picture is a `surface`.
     pub data: Vec<u8>,
     pub surface: Option<crate::GpuSurface>,
+    /// Presentation time of this picture, from decoders that finish pictures later than the access
+    /// unit they came with. `None` is the time of the access unit just passed in.
+    pub timestamp_us: Option<u64>,
 }
 
 /// `(encoder name, error)` pairs for candidates that failed to open or verify.

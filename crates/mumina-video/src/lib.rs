@@ -47,6 +47,10 @@ pub enum VideoError {
     InvalidFrame(String),
     #[error("video codec unavailable: {0}")]
     CodecUnavailable(String),
+    /// No decoder of this device can play the stream (profile, size or rate). Trying again doesn't
+    /// help until the stream changes.
+    #[error("{0}")]
+    Unsupported(String),
     #[error("video encode failed: {0}")]
     EncodeFailed(String),
     #[error("video decode failed: {0}")]

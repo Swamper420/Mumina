@@ -70,4 +70,22 @@ impl H264Decoder {
     ) -> Result<Vec<DecodedPicture>, VideoError> {
         Err(VideoError::CodecUnavailable(REASON.to_string()))
     }
+
+    pub fn decode_at(
+        &mut self,
+        access_unit: &[u8],
+        _timestamp_us: u64,
+        target: &DecodeTarget,
+    ) -> Result<Vec<DecodedPicture>, VideoError> {
+        self.decode(access_unit, target)
+    }
+
+    pub fn poll(&mut self, _target: &DecodeTarget) -> Result<Vec<DecodedPicture>, VideoError> {
+        Ok(Vec::new())
+    }
+
+    #[must_use]
+    pub const fn has_pending(&self) -> bool {
+        false
+    }
 }
