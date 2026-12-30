@@ -259,7 +259,8 @@ runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one i
     target/release/mumina-desktop <resources-dir> <version> dist
   ```
   `<resources-dir>` becomes `usr/lib/Mumina` inside the AppImage. The script ships `libopus`
-  beside the binary and points its RPATH at it.
+  beside the binary and points its RPATH at it. Release CI swaps the `mksquashfs` in appimagetool
+  for one from `build-mksquashfs.sh`, which keeps in-app updates small (`docs/adr/0024-delta-updates.md`).
 
 - **Windows (NSIS `.exe`, per-user install, no admin rights):**
   Requires MSVC Build Tools, CMake and [NSIS](https://nsis.sourceforge.io). Copy

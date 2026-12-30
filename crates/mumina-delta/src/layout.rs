@@ -9,8 +9,9 @@
 //! - changed blocks are patched unpacked and compressed again;
 //! - blocks whose compressed bytes this zstd cannot reproduce travel in the patch as they are.
 //!
-//! Reproducing blocks needs the zstd release that appimagetool's `mksquashfs` contains, which is
-//! why the workspace pins `zstd-sys`. With another one the patch is larger, but still correct.
+//! Reproducing blocks needs the zstd release that packed the AppImage, which is why release CI
+//! builds its own `mksquashfs` (`apps/desktop/packaging/linux/build-mksquashfs.sh`) and the
+//! workspace pins `zstd-sys`. With another one the patch is larger, but still correct.
 
 use std::io::Write;
 
@@ -29,7 +30,7 @@ const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Layout {
-    /// zstd release that reproduces the frames, such as `1.5.5`.
+    /// zstd release that reproduces the frames, such as `1.5.7`.
     zstd: String,
     level: i32,
     /// Parts of the old file that make up the source of the bsdiff patch.

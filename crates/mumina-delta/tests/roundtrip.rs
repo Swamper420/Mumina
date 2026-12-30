@@ -185,9 +185,11 @@ fn blocks_that_cannot_be_reproduced_still_arrive() {
     assert_eq!(std::fs::read(&out).unwrap(), new_data);
 }
 
-/// A changed pin would still work, but make every AppImage patch about ten times larger.
+/// Another version would still work, but make every AppImage patch several times larger.
 #[cfg(target_os = "linux")]
 #[test]
-fn zstd_is_the_one_in_appimagetool() {
-    assert_eq!(zstd::zstd_safe::version_string(), "1.5.5");
+fn zstd_is_the_one_that_packs_the_appimage() {
+    let script = include_str!("../../../apps/desktop/packaging/linux/build-mksquashfs.sh");
+    let pin = format!("ZSTD_VERSION={}", zstd::zstd_safe::version_string());
+    assert!(script.lines().any(|line| line == pin), "{pin}");
 }
