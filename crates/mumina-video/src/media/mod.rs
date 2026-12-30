@@ -19,6 +19,8 @@ use crate::{DecodedPixelFormat, VideoError};
 #[cfg(mumina_ffmpeg)]
 mod ffi;
 #[cfg(mumina_ffmpeg)]
+pub(crate) mod io;
+#[cfg(mumina_ffmpeg)]
 use ffi as imp;
 
 #[cfg(not(mumina_ffmpeg))]
@@ -82,11 +84,17 @@ pub struct MediaInfo {
     /// Output picture size (after aspect-fit); zero when there is no video track.
     pub width: u16,
     pub height: u16,
+    /// Of the upright picture: portrait videos are stored sideways.
     pub source_width: u32,
     pub source_height: u32,
     pub hardware_decoder: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
+    /// Pictures per 1000 seconds, and bitrates. 0 when unknown.
+    pub fps_milli: u32,
+    pub video_kbps: u32,
+    pub audio_kbps: u32,
+    pub hdr: bool,
 }
 
 /// One decoded unit. Borrowed data stays valid until the next `MediaDecoder` call.

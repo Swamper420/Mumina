@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 /// The FFmpeg shim. `mumina_media.cpp` (chat videos) compiles to an "unavailable" stub when the
 /// libavformat/libswresample headers are absent.
-const FFMPEG_SOURCES: [&str; 7] = [
+const FFMPEG_SOURCES: [&str; 10] = [
     "csrc/mumina_ffmpeg.cpp",
     "csrc/mumina_ffmpeg_encoder.cpp",
     "csrc/mumina_ffmpeg_decoder.cpp",
@@ -26,6 +26,9 @@ const FFMPEG_SOURCES: [&str; 7] = [
     "csrc/mumina_ffmpeg_dmabuf.cpp",
     "csrc/mumina_media.cpp",
     "csrc/mumina_media_video.cpp",
+    "csrc/mumina_media_turn.cpp",
+    "csrc/mumina_convert.cpp",
+    "csrc/mumina_convert_encode.cpp",
 ];
 
 /// The Windows shims that need nothing but the Windows SDK.
@@ -60,6 +63,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=csrc/mumina_ffmpeg_internal.h");
     println!("cargo:rerun-if-changed=csrc/mumina_media_internal.h");
+    println!("cargo:rerun-if-changed=csrc/mumina_convert_internal.h");
     for file in FFMPEG_SOURCES {
         println!("cargo:rerun-if-changed={file}");
     }

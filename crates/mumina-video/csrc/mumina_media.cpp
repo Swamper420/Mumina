@@ -15,31 +15,14 @@ extern "C" void *mff_open_library(const char *dirs, const char *base, int major,
 extern "C" void *mff_library_symbol(void *lib, const char *name);
 
 #ifdef MFM_AVAILABLE
-#define MFM_AVFORMAT(X)                                                                                      \
-    X(avformat_version)                                                                                      \
-    X(avformat_alloc_context)                                                                                \
-    X(avformat_open_input)                                                                                   \
-    X(avformat_find_stream_info)                                                                             \
-    X(avformat_close_input)                                                                                  \
-    X(av_find_best_stream)                                                                                   \
-    X(av_read_frame)                                                                                         \
-    X(av_seek_frame)                                                                                         \
-    X(avio_alloc_context)                                                                                    \
-    X(avio_context_free)
-
-#define MFM_SWRESAMPLE(X)                                                                                    \
-    X(swresample_version)                                                                                    \
-    X(swr_alloc_set_opts2)                                                                                   \
-    X(swr_init)                                                                                              \
-    X(swr_convert)                                                                                           \
-    X(swr_free)
-
-#define MFM_DECL(name) static decltype(&::name) m_##name = nullptr;
+#define MFM_DECL(name) decltype(&::name) m_##name = nullptr;
 MFM_AVFORMAT(MFM_DECL)
 MFM_SWRESAMPLE(MFM_DECL)
 #undef MFM_DECL
 
 static bool g_media_loaded = false;
+
+bool media_loaded() { return g_media_loaded; }
 
 extern "C" int mfm_available(void) { return 1; }
 
@@ -189,7 +172,7 @@ static void player_free(MfmPlayer *p) {
 // Demuxers accepted for chat attachments, bot audio playback, and single-image thumbnail scaling
 // (MP4/MOV/M4A, Matroska/WebM, Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV audio, raw
 // Y4M, plus safe in-memory single-image pipe demuxers). Never whitelist playlist/network demuxers.
-static const char *FORMAT_WHITELIST =
+const char *const MFM_FORMAT_WHITELIST =
     "mov,matroska,webm,ogg,mp3,flac,aac,aiff,avi,flv,mpegts,mpeg,wav,yuv4mpegpipe,"
     "jpeg_pipe,png_pipe,webp_pipe,bmp_pipe,mjpeg";
 
@@ -213,7 +196,7 @@ static MfmPlayer *mfm_open_player(MfmPlayer *p, int max_w, int max_h, int out_fm
     p->fmt->pb = p->avio;
     p->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
     AVDictionary *opts = nullptr;
-    p_av_dict_set(&opts, "format_whitelist", FORMAT_WHITELIST, 0);
+    p_av_dict_set(&opts, "format_whitelist", MFM_FORMAT_WHITELIST, 0);
     int ret = m_avformat_open_input(&p->fmt, nullptr, nullptr, &opts);
     p_av_dict_free(&opts);
     if (ret < 0) {
@@ -274,6 +257,7 @@ static MfmPlayer *mfm_open_player(MfmPlayer *p, int max_w, int max_h, int out_fm
         player_free(p);
         return nullptr;
     }
+    describe_tracks(p, info);
     if (p->actx) {
         info->has_audio = 1;
         std::snprintf(info->audio_codec, sizeof(info->audio_codec), "%s",
@@ -384,6 +368,20 @@ static int emit_audio(MfmPlayer *p, MfmItem *item, char *err, int errlen) {
     return 2;
 }
 
+extern "C" int mfm_seek(MfmPlayer *p, int64_t ms);
+
+// Some phones claim formats their decoder then fails on. Go on in software from where it was.
+static bool leave_mediacodec(MfmPlayer *p) {
+    if (!p->video.mediacodec) {
+        return false;
+    }
+    p->video.mediacodec = false;
+    p_avcodec_free_context(&p->vctx);
+    p->vctx = open_stream_decoder(p->fmt->streams[p->vidx], nullptr, nullptr, 0);
+    p->video.ctx = p->vctx;
+    return p->vctx && mfm_seek(p, p->next_video_ms) >= 0;
+}
+
 // Returns 1 = video picture, 2 = audio chunk, 0 = end of media, negative = error.
 extern "C" int mfm_next(MfmPlayer *p, MfmItem *item, char *err, int errlen) {
     if (!p || !item) {
@@ -400,6 +398,9 @@ extern "C" int mfm_next(MfmPlayer *p, MfmItem *item, char *err, int errlen) {
             if (ret == AVERROR_EOF) {
                 p->video_done = true;
             } else if (ret != AVERROR(EAGAIN)) {
+                if (leave_mediacodec(p)) {
+                    continue;
+                }
                 av_err(err, errlen, "video decode failed", ret);
                 return ret;
             }

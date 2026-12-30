@@ -28,6 +28,11 @@ struct MfmInfo {
     int32_t src_height;
     char video_codec[32];
     char audio_codec[32];
+    // What a conversion can expect to work with; 0 when unknown.
+    int32_t fps_milli;
+    int32_t video_kbps;
+    int32_t audio_kbps;
+    int32_t hdr;
 };
 
 // Mirrors `MediaItemRaw` in `src/media/ffi.rs`.
@@ -45,7 +50,57 @@ using MfmReadFn = int (*)(void *opaque, uint8_t *buf, int buf_size);
 using MfmSeekFn = int64_t (*)(void *opaque, int64_t offset, int whence);
 using MfmCloseFn = void (*)(void *opaque);
 
+#define MFM_AVFORMAT(X)                                                                                      \
+    X(avformat_version)                                                                                      \
+    X(avformat_alloc_context)                                                                                \
+    X(avformat_open_input)                                                                                   \
+    X(avformat_find_stream_info)                                                                             \
+    X(avformat_close_input)                                                                                  \
+    X(av_find_best_stream)                                                                                   \
+    X(av_read_frame)                                                                                         \
+    X(av_seek_frame)                                                                                         \
+    X(avio_alloc_context)                                                                                    \
+    X(avio_context_free)                                                                                     \
+    X(avformat_alloc_output_context2)                                                                        \
+    X(avformat_new_stream)                                                                                   \
+    X(avformat_write_header)                                                                                 \
+    X(av_interleaved_write_frame)                                                                            \
+    X(av_write_trailer)                                                                                      \
+    X(avformat_free_context)
+
+#define MFM_SWRESAMPLE(X)                                                                                    \
+    X(swresample_version)                                                                                    \
+    X(swr_alloc_set_opts2)                                                                                   \
+    X(swr_init)                                                                                              \
+    X(swr_convert)                                                                                           \
+    X(swr_free)
+
+// Resolved by `mfm_load`.
+#define MFM_EXTERN(name) extern decltype(&::name) m_##name;
 #ifdef MFM_AVAILABLE
+MFM_AVFORMAT(MFM_EXTERN)
+MFM_SWRESAMPLE(MFM_EXTERN)
+#undef MFM_EXTERN
+bool media_loaded();
+// Demuxers that may open a file someone sent or picked.
+extern const char *const MFM_FORMAT_WHITELIST;
+
+// How stored pictures have to be turned to be upright: phones store portrait videos sideways.
+// Sides are exchanged first, then the result is mirrored.
+struct MfmTurn {
+    bool swap = false;
+    bool flip_x = false;
+    bool flip_y = false;
+    bool any() const { return swap || flip_x || flip_y; }
+};
+MfmTurn stream_turn(const AVStream *st);
+// The same for a single picture (JPEGs carry it per frame).
+bool frame_turn(const AVFrame *f, MfmTurn *turn);
+// `src_w` x `src_h` elements of `size` bytes, turned into `dst`.
+void turn_plane(const MfmTurn &turn, uint8_t *dst, int dst_stride, const uint8_t *src, int src_stride,
+                int src_w, int src_h, int size);
+bool is_hdr(int transfer);
+
 enum { MFM_OUT_I420 = 0, MFM_OUT_RGBA = 1, MFM_OUT_NV12 = 2 };
 static const AVRational MS_TB = {1, 1000};
 
@@ -74,7 +129,9 @@ struct MfmPlayer {
     bool allow_gpu = false;
     int display_w = 0;
     int display_h = 0;
+    MfmTurn turn;
     std::vector<uint8_t> picture;
+    std::vector<uint8_t> unturned;
     int64_t next_video_ms = 0;
     // Audio output.
     int out_rate = 0;
@@ -90,6 +147,7 @@ struct MfmPlayer {
 
 int64_t frame_ms(MfmPlayer *, int, int64_t, int64_t);
 AVCodecContext *open_stream_decoder(AVStream *, MffDecoder *, char *, int);
+void describe_tracks(MfmPlayer *, MfmInfo *);
 bool setup_video(MfmPlayer *, MfmInfo *, int, int);
 int emit_video(MfmPlayer *, MfmItem *);
 void free_video(MfmPlayer *);

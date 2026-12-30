@@ -149,6 +149,9 @@ extern "C" void mff_decoder_close(MffDecoder *d) { decoder_free(d); }
 // Name of the active hardware device type ("vaapi", "d3d11va", "cuda", ...) or "" when the
 // decoder runs in software (including after a runtime hwaccel fallback).
 extern "C" const char *mff_decoder_hw_name(MffDecoder *d) {
+    if (d && d->mediacodec) {
+        return "mediacodec";
+    }
     if (!d || !d->hw_device || d->hw_failed) {
         return "";
     }
