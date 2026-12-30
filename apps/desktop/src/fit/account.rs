@@ -15,7 +15,7 @@ fn fill(ui: &AppWindow) {
     account.set_username("maximiliana.featherstonehaugh-wo".into());
     account.set_display_name(LONG.into());
     account.set_display_name_draft(LONG.into());
-    account.set_role("ADMIN".into());
+    account.set_role(BadgeKind::Superuser);
     account.set_is_admin(true);
     account.set_can_invite(true);
     account.set_can_make_superusers(true);

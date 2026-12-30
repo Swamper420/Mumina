@@ -12,7 +12,8 @@ use slint::{ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::{
-    ChannelDialogState, EditHistoryState, MenuState, ModerationState, ShareDialogState, TreeRow,
+    BadgeKind, ChannelDialogState, EditHistoryState, MenuState, ModerationState, ShareDialogState,
+    TreeRow,
 };
 use slint::ComponentHandle;
 
@@ -324,6 +325,31 @@ pub fn peer_name(snap: &ClientSnapshot, p: &PeerView) -> String {
         Some(device) => format!("{} · {device}", p.nickname),
         None => p.nickname.clone(),
     }
+}
+
+/// What `p` is, and how they are right now, for the menu that a click on them opens. The member
+/// list has the same emblems without words.
+pub fn badges(p: &PeerView, bots_muted: bool) -> (Vec<BadgeKind>, Vec<BadgeKind>) {
+    let pick = |all: &[(bool, BadgeKind)]| {
+        all.iter()
+            .filter_map(|(on, kind)| on.then_some(*kind))
+            .collect()
+    };
+    let roles = pick(&[
+        (p.is_superuser, BadgeKind::Superuser),
+        (p.is_admin && !p.is_superuser, BadgeKind::Admin),
+        (p.is_bot, BadgeKind::Bot),
+        (
+            p.local_muted || (p.is_bot && bots_muted),
+            BadgeKind::Silenced,
+        ),
+    ]);
+    let states = pick(&[
+        (p.server_muted, BadgeKind::Muted),
+        (p.self_muted, BadgeKind::MicOff),
+        (p.self_deafened, BadgeKind::Deafened),
+    ]);
+    (roles, states)
 }
 
 fn peer_row(

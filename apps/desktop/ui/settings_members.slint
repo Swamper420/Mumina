@@ -1,7 +1,7 @@
 // Settings → Members & Invites: invite people, and for admins the accounts of the server.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroComboBox, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { AeroButton, AeroComboBox, AeroLineEdit, Badge, BadgeKind, Banner, FieldRow, GroupBox, Led, Muted, Separator } from "widgets.slint";
 import { AccountRow, AccountState, InviteRow } from "account_state.slint";
 import { CopyRow } from "settings_account.slint";
 
@@ -9,7 +9,7 @@ component InviteBox inherits GroupBox {
     title: "Invite Someone";
     if AccountState.is-admin: FieldRow {
         label: "Joins as";
-        tip: "Admins can invite, mute, move, kick and ban people. Bots get a BOT badge.";
+        tip: "Admins can invite, mute, move, kick and ban people. Bots are marked as such.";
         AeroComboBox {
             model: AccountState.invite-roles;
             current-index <=> AccountState.invite-role;
@@ -235,21 +235,22 @@ component AccountView inherits VerticalLayout {
                 overflow: elide;
             }
         }
-        if root.data.admin: Tag {
-            text: root.data.superuser ? "SUPERUSER" : "ADMIN";
-            tone: root.data.superuser ? Theme.accent-party : Theme.led-warn;
+        // A phone has no room for the words next to a name.
+        if root.data.admin: Badge {
+            small: Theme.touch;
+            kind: root.data.superuser ? BadgeKind.superuser : BadgeKind.admin;
         }
-        if root.data.bot: Tag {
-            text: "BOT";
-            tone: Theme.accent-bot;
+        if root.data.bot: Badge {
+            small: Theme.touch;
+            kind: BadgeKind.bot;
         }
-        if root.data.muted: Tag {
-            text: "MUTED";
-            tone: Theme.led-danger;
+        if root.data.muted: Badge {
+            small: Theme.touch;
+            kind: BadgeKind.muted;
         }
-        if root.data.disabled: Tag {
-            text: "BANNED";
-            tone: Theme.led-danger;
+        if root.data.disabled: Badge {
+            small: Theme.touch;
+            kind: BadgeKind.banned;
         }
         if !root.data.is-self && !root.data.out-of-reach: VerticalLayout {
             alignment: center;

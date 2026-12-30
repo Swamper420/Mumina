@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::{ChannelDialogState, MenuState};
@@ -101,6 +101,9 @@ fn open_peer_menu(app: &Rc<MainPresenter>, sid: i32, x: f32, y: f32) {
     m.set_sharing(peer.screen_sharing);
     m.set_watching(snap.watching_session_ids.contains(&peer.session_id));
     m.set_username(peer.username.clone().into());
+    let (roles, states) = crate::view::badges(peer, snap.bots_muted);
+    m.set_role_badges(ModelRc::new(VecModel::from(roles)));
+    m.set_state_badges(ModelRc::new(VecModel::from(states)));
     m.set_own_account(
         snap.account
             .as_ref()

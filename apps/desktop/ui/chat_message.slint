@@ -2,7 +2,7 @@
 
 import { EmojiStrip } from "emoji.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, CopyButton, Muted, Tag, TipArea } from "widgets.slint";
+import { AeroButton, Badge, BadgeKind, CopyButton, Muted, TipArea } from "widgets.slint";
 import { ChatRow, ExtraAttachment, Store } from "store.slint";
 
 component AttachmentCard inherits Rectangle {
@@ -248,20 +248,17 @@ export component MessageRow inherits Rectangle {
                         tip: "@" + root.data.username;
                     }
                 }
-                if root.data.bot: Tag {
-                    text: "BOT";
-                    tone: Theme.accent-bot;
+                if root.data.bot: Badge {
+                    kind: BadgeKind.bot;
                 }
-                if root.data.pinned: Tag {
-                    text: "PINNED";
-                    tone: Theme.accent-live;
+                if root.data.pinned: Badge {
+                    kind: BadgeKind.pinned;
                     tip: Store.showing-pins ? "Show this message in chat" : "Pinned in this channel";
                     clickable: Store.showing-pins;
                     clicked => { Store.jump-message(root.index, false); }
                 }
-                if root.data.mentioned: Tag {
-                    text: "MENTIONED YOU";
-                    tone: Theme.accent-bot;
+                if root.data.mentioned: Badge {
+                    kind: BadgeKind.mention;
                     tip: "This message mentions you";
                 }
                 Text {

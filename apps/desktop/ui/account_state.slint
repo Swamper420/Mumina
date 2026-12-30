@@ -1,6 +1,8 @@
 // The signed-in account: its devices, pairing codes, and the server's members and invites
 // (`src/account.rs`).
 
+import { BadgeKind } from "widgets_badge.slint";
+
 export struct DeviceRow {
     id: string,
     label: string,
@@ -37,7 +39,7 @@ export global AccountState {
     in property <bool> connected;
     in property <string> server-name;
     in property <string> username;
-    in property <string> role;
+    in property <BadgeKind> role;
     in property <bool> is-admin;
     in property <bool> can-make-superusers;
     // Admins, and members of servers that let them.

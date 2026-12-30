@@ -2,7 +2,7 @@
 // window-filling fullscreen mode. `src/video.rs` draws the pictures.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroSlider, Banner, FlatIconButton, Tag, TipArea } from "widgets.slint";
+import { AeroButton, AeroSlider, Badge, BadgeKind, Banner, FlatIconButton, TipArea } from "widgets.slint";
 import { ShareTile, Store } from "store.slint";
 import { FullVideo } from "full_video.slint";
 
@@ -224,9 +224,10 @@ component ShareView inherits Rectangle {
                 spacing: 6px;
                 VerticalLayout {
                     alignment: center;
-                    Tag {
-                        text: root.tile.local ? "PREVIEW" : "LIVE";
-                        tone: root.tile.local ? Theme.text-accent : Theme.led-danger;
+                    Badge {
+                        kind: BadgeKind.live;
+                        text: root.tile.local ? "Preview" : "Live";
+                        tone: root.tile.local ? Theme.text-accent : Theme.text-danger;
                     }
                 }
                 Text {
@@ -364,9 +365,9 @@ component StageToolbar inherits Rectangle {
         }
         if Store.local-sharing: VerticalLayout {
             alignment: center;
-            Tag {
-                text: "YOU'RE LIVE";
-                tone: Theme.led-danger;
+            Badge {
+                kind: BadgeKind.live;
+                text: "You’re live";
                 tip: "You are sharing " + Store.local-share-source;
             }
         }

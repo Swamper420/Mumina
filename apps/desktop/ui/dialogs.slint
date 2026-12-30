@@ -2,7 +2,7 @@
 // channels. The Connect dialog is in `connect_dialog.slint`.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, ModalBackdrop, ScrollView, Separator } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Badge, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, ModalBackdrop, ScrollView, Separator } from "widgets.slint";
 import { ChannelDialogState, EditHistoryState, MenuState, Store } from "store.slint";
 import { ArcadeMenu } from "arcade.slint";
 import { AdminMenu, MoveMenu } from "moderation.slint";
@@ -98,6 +98,18 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
     }
     ContextMenuHeader {
         text: MenuState.title;
+    }
+    if MenuState.kind == 1 && MenuState.role-badges.length + MenuState.state-badges.length > 0: VerticalLayout {
+        padding-left: Theme.touch ? 10px : 8px;
+        padding-bottom: 5px;
+        spacing: 4px;
+        for row in [MenuState.role-badges, MenuState.state-badges]: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for badge in row: Badge {
+                kind: badge;
+            }
+        }
     }
     Separator { }
     if MenuState.kind == 1 && !MenuState.is-self: VerticalLayout {

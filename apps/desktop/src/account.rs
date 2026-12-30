@@ -14,7 +14,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::AccountInvitesPresenter;
 use crate::ui_util::string_model;
-use crate::{AccountState, SettingsState};
+use crate::{AccountState, BadgeKind, SettingsState};
 
 mod pairing;
 mod text;
@@ -362,15 +362,12 @@ pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
         }
         st.set_display_name(a.display_name.clone().into());
         st.set_username(a.username.clone().into());
-        st.set_role(
-            match a.role {
-                Role::Admin if a.superuser => "SUPERUSER",
-                Role::Admin => "ADMIN",
-                Role::Bot => "BOT",
-                Role::Member => "",
-            }
-            .into(),
-        );
+        st.set_role(match a.role {
+            Role::Admin if a.superuser => BadgeKind::Superuser,
+            Role::Admin => BadgeKind::Admin,
+            Role::Bot => BadgeKind::Bot,
+            Role::Member => BadgeKind::None,
+        });
         st.set_server_name(snap.server_name.clone().unwrap_or_default().into());
     }
     st.set_connected(account.is_some());

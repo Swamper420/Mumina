@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 mod account;
+mod badges;
 mod chat;
 mod clipboard;
 mod files;
