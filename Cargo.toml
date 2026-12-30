@@ -99,7 +99,7 @@ tar = { version = "0.4", default-features = false }
 
 # Delta updates (client patches)
 memmap2 = "0.9"
-minisign = "0.10"
+minisign = "0.11"
 qbsdiff = "1.4"
 zstd = { version = "0.14", default-features = false }
 # Exactly the zstd that packs the AppImage (apps/desktop/packaging/linux/build-mksquashfs.sh): other
